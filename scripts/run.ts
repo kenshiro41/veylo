@@ -13,40 +13,37 @@ const tasks: Record<string, { cmd: string[]; cwd?: string }> = {
   cf: { cmd: ["wrangler", ...process.argv.slice(3)], cwd: `${root}/apps/web` },
   "db:generate": { cmd: ["drizzle-kit", "generate"] },
   "db:migrate": {
-    cmd: ["wrangler", "d1", "migrations", "apply", "veylo-db", "--local"],
+    cmd: [
+      "wrangler",
+      "d1",
+      "migrations",
+      "apply",
+      "DB",
+      "--local",
+      "--config",
+      "wrangler.dev.jsonc",
+    ],
     cwd: `${root}/apps/web`,
   },
   "db:migrate:remote": {
-    cmd: ["wrangler", "d1", "migrations", "apply", "veylo-db", "--remote"],
+    cmd: [
+      "wrangler",
+      "d1",
+      "migrations",
+      "apply",
+      "DB",
+      "--remote",
+      "--config",
+      "wrangler.deploy.jsonc",
+    ],
     cwd: `${root}/apps/web`,
   },
   "deploy:check": { cmd: ["wrangler", "deploy", "--dry-run"], cwd: `${root}/apps/web` },
-  deploy: { cmd: ["wrangler", "deploy"], cwd: `${root}/apps/web` },
 };
 const selected = tasks[task];
 if (!selected) throw new Error(`Unknown task: ${task}`);
-if (task === "deploy") {
-  const config = Bun.JSONC.parse(await Bun.file(`${root}/apps/web/wrangler.jsonc`).text()) as {
-    vars: { APP_ORIGIN: string; RP_ID: string };
-    d1_databases: { database_id: string }[];
-  };
-  const origin = new URL(config.vars.APP_ORIGIN);
-  if (
-    origin.protocol !== "https:" ||
-    origin.origin !== config.vars.APP_ORIGIN ||
-    ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname) ||
-    /(^|\.)example\.com$/.test(origin.hostname) ||
-    origin.hostname !== config.vars.RP_ID ||
-    config.d1_databases.some((db: { database_id: string }) =>
-      db.database_id.startsWith("00000000-"),
-    )
-  )
-    throw new Error(
-      "公開前に wrangler.jsonc の APP_ORIGIN / RP_ID / D1 ID を本番環境に設定してください。",
-    );
-}
 if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
-if (task === "deploy" || task === "deploy:check") {
+if (task === "deploy:check") {
   const build = Bun.spawn([process.execPath, "run", "build"], {
     cwd: root,
     stdin: "inherit",

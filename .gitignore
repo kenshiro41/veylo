@@ -1,6 +1,7 @@
 node_modules/
 .tools/
 .wrangler/
+wrangler.deploy.jsonc
 .env
 .env.*
 !.env.example

@@ -4,17 +4,19 @@
   "main": "src/server.ts",
   "compatibility_date": "2026-11-10",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "routes": [{ "pattern": "veylo.ken41.com", "custom_domain": true }],
   "assets": {
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api", "/api/*"],
   },
   "observability": { "enabled": false },
-  "vars": { "APP_ORIGIN": "http://localhost:4317", "RP_ID": "localhost" },
+  "vars": { "APP_ORIGIN": "https://veylo.ken41.com", "RP_ID": "veylo.ken41.com" },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "veylo-db",
-      "database_id": "00000000-0000-0000-0000-000000000001",
+      // D1 ID は bun run deploy が解決し、wrangler.deploy.jsonc に出力する。
       "migrations_dir": "../../packages/db/migrations",
     },
   ],

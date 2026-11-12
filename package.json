@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -17,13 +17,15 @@
     "test:coverage": "bun scripts/run.ts test --coverage",
     "test:mutation": "bun scripts/mutation-test.ts",
     "lint": "bun scripts/run.ts lint",
+    "ci": "bun run typecheck && bun run lint && bun run test:deploy && bun run test:cloudflare",
     "test:e2e": "bun scripts/run.ts e2e",
     "test:pwa": "bun run build && VEYLO_PWA_TEST=1 bun scripts/run.ts e2e tests/e2e/pwa.spec.ts",
     "db:generate": "bun scripts/run.ts db:generate",
     "db:migrate": "bun scripts/run.ts db:migrate",
     "db:migrate:remote": "bun scripts/run.ts db:migrate:remote",
     "deploy:check": "bun scripts/run.ts deploy:check",
-    "deploy": "bun scripts/run.ts deploy",
+    "deploy": "bun scripts/deploy.ts",
+    "test:deploy": "bun test scripts/deploy.test.ts",
     "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/page-room.test.ts scripts/worker-runtime.test.ts"
   },
   "devDependencies": {

@@ -1,0 +1,103 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+type Config = {
+  name: string;
+  vars: { APP_ORIGIN: string; RP_ID: string };
+  d1_databases: { binding: string; database_name: string; database_id?: string }[];
+  r2_buckets: { binding: string; bucket_name: string }[];
+};
+
+export async function deploy(root: string) {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!accountId || !token)
+    throw new Error(
+      ".env または Cloudflare Workers Builds に CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN を設定してください。",
+    );
+  if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
+
+  async function api<T>(path: string, body?: { name: string }): Promise<T | null> {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/${path}`,
+      {
+        method: body ? "POST" : "GET",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    if (response.status === 404 && !body) return null;
+    const data = (await response.json()) as {
+      success: boolean;
+      result: T;
+      errors?: { message: string }[];
+    };
+    if (!response.ok || !data.success)
+      throw new Error(
+        `Cloudflare ${path}: ${data.errors?.map((error) => error.message).join(", ") || response.status}`,
+      );
+    return data.result;
+  }
+
+  const config = Bun.JSONC.parse(
+    await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text(),
+  ) as Config;
+  const appOrigin = config.vars.APP_ORIGIN;
+  const origin = new URL(appOrigin);
+  if (
+    origin.protocol !== "https:" ||
+    origin.origin !== appOrigin ||
+    ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname) ||
+    /(^|\.)example\.com$/.test(origin.hostname)
+  )
+    throw new Error(
+      "APP_ORIGIN には公開先の正確な HTTPS オリジンを指定してください（末尾の / は不要）。",
+    );
+  config.vars = { ...config.vars, APP_ORIGIN: appOrigin, RP_ID: origin.hostname };
+
+  for (const binding of config.d1_databases) {
+    const id = binding.database_id?.startsWith("00000000-") ? undefined : binding.database_id;
+    let db = await api<{ uuid: string }>(
+      `d1/database/${encodeURIComponent(id || binding.database_name)}`,
+    );
+    if (!db && id)
+      throw new Error(`設定済みの D1 ${id} が見つかりません。既存 DB の設定を確認してください。`);
+    if (!db) db = await api<{ uuid: string }>("d1/database", { name: binding.database_name });
+    if (!db?.uuid) throw new Error(`D1 ${binding.database_name} の ID を取得できませんでした。`);
+    binding.database_id = db.uuid;
+  }
+  for (const binding of config.r2_buckets) {
+    if (!(await api(`r2/buckets/${encodeURIComponent(binding.bucket_name)}`)))
+      await api("r2/buckets", { name: binding.bucket_name });
+  }
+
+  // Vite と CSP 生成に同じ本番設定を渡し、ローカル用の設定は書き換えない。
+  const configPath = `${root}/apps/web/wrangler.deploy.jsonc`;
+  await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  async function run(...args: string[]) {
+    const child = Bun.spawn([process.execPath, "run", ...args], {
+      cwd: root,
+      env: { ...process.env, VEYLO_DEPLOY_CONFIG: configPath },
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    const status = await child.exited;
+    if (status !== 0) throw new Error(`${args.join(" ")} failed (${status})`);
+  }
+  await run("build");
+  await run("db:migrate:remote");
+  // --config を付けず、Vite が生成したアセット付き設定へのリダイレクトを使う。
+  await run("cf", "deploy");
+  console.log(`Deployed: ${appOrigin}`);
+}
+
+if (import.meta.main) {
+  try {
+    await deploy(resolve(import.meta.dir, ".."));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
+}

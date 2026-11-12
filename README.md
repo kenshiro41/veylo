@@ -37,7 +37,7 @@ bun run dev
 
 名前とメモはワークスペースごとの鍵で暗号化されます。招待コードには鍵を復号する秘密が含まれるため、参加してほしい相手に安全な方法で伝えてください。この秘密や平文の鍵はサーバーへ送信しません。参加後に端末へ取得したメモはオフラインでも編集できます。バックアップには端末にある全ワークスペースのメモ・添付・暗号化した鍵を含みます。個人保管庫の鍵をローテーションしても共有ワークスペースの鍵は変わりません。メンバー削除・脱退と共有鍵のローテーションは現在の操作には含まれません。
 
-この修正を既存環境に反映する際は、アプリ更新前に `bun run db:migrate`（本番は `bun run db:migrate:remote`）で `0002_workspaces.sql` を適用してください。
+この修正を既存環境に反映する際は、ローカルでは `bun run db:migrate` で `0002_workspaces.sql` を適用してください。本番は `bun run deploy` がアプリの公開前に自動適用します。
 
 ## Notionからインポート
 
@@ -57,6 +57,7 @@ bun run dev
 bun --bun node_modules/@playwright/test/cli.js install chromium
 bun run typecheck
 bun run lint
+bun run test:deploy
 bun run test:cloudflare
 bun run test
 bun run test:coverage
@@ -93,12 +94,50 @@ bun install --lockfile-only --ignore-scripts
 
 ## デプロイ
 
-1. `.env.example` を `.env` にコピーし、Cloudflare のアカウントID / APIトークンを設定します。ローカル開発には不要です。
-2. `bun run cf d1 create veylo-db` と `bun run cf r2 bucket create veylo-files` でリソースを作成します。
-3. [apps/web/wrangler.jsonc](apps/web/wrangler.jsonc) の D1 ID、R2 名、`APP_ORIGIN`（公開先の正確な HTTPS オリジン）、`RP_ID`（そのホスト名）を設定します。`localhost` と仮の D1 ID のままでは公開コマンドを拒否します。
-4. `bun run db:migrate:remote` でリモート D1 に適用します。
-5. `bun run deploy:check` → `bun run deploy`。どちらも現在の設定でビルドし直し、Cloudflare Vite plugin が生成する Wrangler 設定を使用します。`--config wrangler.jsonc` で生成設定のリダイレクトを迂回しないでください。`APP_ORIGIN` は末尾の `/` を付けないオリジンとし、HTTPS の localhost も公開先として拒否します。
-6. 同じ HTTPS ドメインで Passkey 登録 / ログイン / 新規端末承認を検証します。RP ID を変更すると既存 Passkey は使えなくなります。
+Wrangler の設定を開発用と本番用に分けています。
+
+| 環境 | 設定ファイル | Worker / D1 / R2 | 公開先 |
+| --- | --- | --- | --- |
+| dev | [apps/web/wrangler.dev.jsonc](apps/web/wrangler.dev.jsonc) | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317` |
+| prod | [apps/web/wrangler.prod.jsonc](apps/web/wrangler.prod.jsonc) | `veylo` / `veylo-db` / `veylo-files` | `https://veylo.ken41.com` |
+
+`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定を使い、ローカルの D1 / R2 / Durable Objects で動作します。`bun run deploy` と Cloudflare Workers Builds での本番公開は prod 設定を使います。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
+
+初回だけ、Cloudflare で R2 を有効化し、同じアカウントに `ken41.com` のアクティブな Zone を用意します。`.env.example` を `.env` にコピーして `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` を入力してください。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートに **D1: Edit / Workers R2 Storage: Edit / Account Settings: Read** を追加します。`ken41.com` の Zone にも **Zone: Read / Workers Routes: Edit** を許可してください。ローカル開発には認証情報は不要です。
+
+依存関係を `bun install --frozen-lockfile` で導入した後、初回も更新時も次の一つのコマンドで公開できます。
+
+```sh
+bun run deploy
+```
+
+設定済みの D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します。既存環境の D1 ID を `wrangler.prod.jsonc` に設定している場合は、その ID を優先します。続いて本番ビルド → 未適用の D1 マイグレーション → Worker / 静的ファイル / Durable Objects の公開を順に実行し、途中で失敗すればそこで停止します。DB 移行後に Worker の公開が失敗した場合、適用済みの DB 移行は残ります。
+
+本番は `https://veylo.ken41.com` です。prod 設定の `routes` にカスタムドメインを指定しており、デプロイ時に Cloudflare が DNS レコードと証明書を管理します。`workers.dev` での公開は無効です。[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+
+本番の `APP_ORIGIN` は `https://veylo.ken41.com`、Passkey の `RP_ID` は `veylo.ken41.com` です。解決した D1 ID と合わせて、Git 管理外の `apps/web/wrangler.deploy.jsonc` に出力し、ビルドと CSP 生成にも同じ設定を渡します。dev / prod の元ファイルは書き換えません。公開後に同じ HTTPS ドメインで Passkey 登録 / ログイン / 新規端末承認を検証してください。公開ドメインを変更すると既存 Passkey は使えなくなります。
+
+`bun run deploy:check` は dev 設定でビルドと dry-run を行い、リモートリソースを変更しません。生成済みの本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/wrangler.deploy.jsonc" bun run deploy:check` を実行します。公開時は Cloudflare Vite plugin が生成するアセット付き Wrangler 設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。DB 移行だけを再実行する場合は `bun run db:migrate:remote` が生成済みの本番設定を使用します。
+
+### Cloudflare Workers Builds による CI/CD
+
+CI/CD は Cloudflare 側で実行します。初回デプロイ後、Cloudflare ダッシュボードで **Workers & Pages → veylo → Settings → Builds → Connect** を開き、GitHub の `kenshiro41/veylo` に接続してください。初回のみ Cloudflare Workers & Pages GitHub App を承認し、このリポジトリへのアクセスを許可します。[GitHub 連携の公式手順](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/)
+
+ビルド設定は Cloudflare 側に以下を保存します（Wrangler の `build.command` では Workers Builds の設定はできません）。
+
+| 設定 | 値 |
+| --- | --- |
+| Production branch | `main` |
+| Root directory | リポジトリのルート `/`（`apps/web` ではない） |
+| Build command | `bun install --frozen-lockfile && bun run ci` |
+| Deploy command | `bun run deploy` |
+| Preview builds / 非本番ブランチのビルド | 無効 |
+| API token | 初回デプロイと同じ権限のユーザー API トークン |
+| Build variable: `CLOUDFLARE_ACCOUNT_ID` | `.env` と同じアカウント ID |
+
+Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を使います。自動生成トークンを選ぶ場合は **D1: Edit** を追加してください。ビルド用の認証情報はランタイムの Variables & Secrets へは設定しません。Bun のバージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・[ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
+
+Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint → デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。ブラウザ / E2E テストは Chromium が必要なため、この CI には含めず、上記の確認コマンドで別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
 
 ページごとの `PageRoom` は `PAGES` Durable Object binding と `page-rooms-v1` の SQLite クラス移行で作成します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
 

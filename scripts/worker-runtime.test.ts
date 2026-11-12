@@ -12,7 +12,7 @@ let peerDevice: string;
 
 beforeAll(async () => {
   const config = Bun.JSONC.parse(
-    await Bun.file(new URL("../apps/web/wrangler.jsonc", import.meta.url)).text(),
+    await Bun.file(new URL("../apps/web/wrangler.prod.jsonc", import.meta.url)).text(),
   ) as {
     compatibility_date: string;
     compatibility_flags: string[];
