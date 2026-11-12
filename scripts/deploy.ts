@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 type Config = {
   name: string;
-  vars: { APP_ORIGIN: string; RP_ID: string };
+  vars: { APP_ORIGIN: string; RP_ID: string; TURNSTILE_SITE_KEY?: string };
   d1_databases: { binding: string; database_name: string; database_id?: string }[];
   r2_buckets: { binding: string; bucket_name: string }[];
 };
@@ -17,7 +19,7 @@ export async function deploy(root: string) {
     );
   if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
 
-  async function api<T>(path: string, body?: { name: string }): Promise<T | null> {
+  async function api<T>(path: string, body?: Record<string, unknown>): Promise<T | null> {
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/${path}`,
       {
@@ -56,6 +58,23 @@ export async function deploy(root: string) {
     );
   config.vars = { ...config.vars, APP_ORIGIN: appOrigin, RP_ID: origin.hostname };
 
+  type Widget = { name: string; sitekey: string; secret: string; domains: string[] };
+  const widgets = await api<Widget[]>("challenges/widgets");
+  const existing = widgets?.find(
+    (widget) => widget.name === "Veylo" && widget.domains.includes(origin.hostname),
+  );
+  const widget = existing
+    ? await api<Widget>(`challenges/widgets/${encodeURIComponent(existing.sitekey)}`)
+    : await api<Widget>("challenges/widgets", {
+        name: "Veylo",
+        domains: [origin.hostname],
+        mode: "managed",
+        clearance_level: "no_clearance",
+      });
+  if (!widget?.sitekey || !widget.secret || !widget.domains.includes(origin.hostname))
+    throw new Error("本番用 Turnstile のキーと許可ドメインを確認してください。");
+  config.vars.TURNSTILE_SITE_KEY = widget.sitekey;
+
   for (const binding of config.d1_databases) {
     const id = binding.database_id?.startsWith("00000000-") ? undefined : binding.database_id;
     let db = await api<{ uuid: string }>(
@@ -86,10 +105,19 @@ export async function deploy(root: string) {
     const status = await child.exited;
     if (status !== 0) throw new Error(`${args.join(" ")} failed (${status})`);
   }
-  await run("build");
-  await run("db:migrate:remote");
-  // --config を付けず、Vite が生成したアセット付き設定へのリダイレクトを使う。
-  await run("cf", "deploy");
+  const secretDir = await mkdtemp(join(tmpdir(), "veylo-turnstile-"));
+  const secretPath = join(secretDir, "secrets.json");
+  try {
+    await writeFile(secretPath, JSON.stringify({ TURNSTILE_SECRET_KEY: widget.secret }), {
+      mode: 0o600,
+    });
+    await run("build");
+    await run("db:migrate:remote");
+    // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
+    await run("cf", "deploy", "--secrets-file", secretPath);
+  } finally {
+    await rm(secretDir, { recursive: true, force: true });
+  }
   console.log(`Deployed: ${appOrigin}`);
 }
 

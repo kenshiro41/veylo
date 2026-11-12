@@ -1,4 +1,11 @@
 import { pullSchema, eventSchema, type Mutation } from "@veylo/shared";
+let turnstileHandler: ((sitekey: string) => Promise<void>) | undefined;
+export function setTurnstileHandler(handler: (sitekey: string) => Promise<void>) {
+  turnstileHandler = handler;
+  return () => {
+    if (turnstileHandler === handler) turnstileHandler = undefined;
+  };
+}
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -13,7 +20,7 @@ export async function request<T = unknown>(
   method = body === undefined ? "GET" : "POST",
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(`/api${path}`, {
+  const init: RequestInit = {
     method,
     credentials: "same-origin",
     headers:
@@ -21,8 +28,24 @@ export async function request<T = unknown>(
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
     signal,
-  });
-  const data = await response.json();
+  };
+  let response = await fetch(`/api${path}`, init);
+  let data = await response.json();
+  if (
+    response.status === 403 &&
+    data &&
+    typeof data === "object" &&
+    "error" in data &&
+    data.error === "TURNSTILE_REQUIRED" &&
+    "sitekey" in data &&
+    typeof data.sitekey === "string" &&
+    turnstileHandler
+  ) {
+    await turnstileHandler(data.sitekey);
+    signal?.throwIfAborted();
+    response = await fetch(`/api${path}`, init);
+    data = await response.json();
+  }
   if (!response.ok) throw new ApiError(response.status, data);
   return data as T;
 }

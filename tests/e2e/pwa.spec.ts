@@ -17,7 +17,7 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
   expect(health!.headers()["content-type"]).toContain("application/json");
   expect(await health!.json()).toEqual({ ok: true });
   const missing = await request.get("/api/missing");
-  expect(missing.status()).toBe(401);
+  expect(missing.status()).toBe(403);
   expect(missing.headers()["content-type"]).toContain("application/json");
   const root = await request.get("/api");
   expect(root.status()).toBeGreaterThanOrEqual(400);

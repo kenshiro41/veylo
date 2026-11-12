@@ -3,6 +3,7 @@ import { Miniflare } from "miniflare";
 import { tokenHash } from "../packages/auth/src/index";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
+import { humanCookie } from "../tests/fixtures/human";
 
 const origin = "https://vault.example.org";
 const pageId = crypto.randomUUID();
@@ -40,6 +41,8 @@ beforeAll(async () => {
           env: {
             APP_ORIGIN: { type: "json", value: origin },
             RP_ID: { type: "json", value: new URL(origin).hostname },
+            TURNSTILE_SITE_KEY: { type: "json", value: "0x4runtime-test" },
+            TURNSTILE_SECRET_KEY: { type: "json", value: "runtime-test-secret" },
             DB: { type: "d1", id: "runtime-test" },
             FILES: { type: "r2", name: "runtime-test" },
             PAGES: { type: "durable-object", worker: "veylo-runtime-test", exportName: "PageRoom" },
@@ -105,9 +108,10 @@ afterAll(async () => {
   await runtime?.dispose();
 });
 
-function request(
+async function request(
   path: string,
   init: { method?: string; body?: string; headers?: Record<string, string> } = {},
+  verified = true,
 ) {
   return runtime.dispatchFetch(`${origin}/api${path}`, {
     ...init,
@@ -115,8 +119,8 @@ function request(
       Origin: origin,
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
-      Cookie: "__Host-veylo_session=owner-token",
       ...init.headers,
+      Cookie: `${init.headers?.Cookie ?? "__Host-veylo_session=owner-token"}; ${verified ? await humanCookie("runtime-test-secret") : ""}`,
     },
   });
 }
@@ -137,6 +141,22 @@ test("workerd serves the API and generates WebAuthn challenges with Secure cooki
       })
     ).status,
   ).toBe(403);
+});
+
+test("workerd denies unverified and forged requests even with a valid account session", async () => {
+  const challenges = () => db.prepare("SELECT count(*) AS count FROM auth_challenges").first("count");
+  const before = await challenges();
+  for (const path of ["/auth/login/options", "/auth/register/verify", "/sync", "/keys", `/pages/${pageId}/socket`]) {
+    const response = await request(path, { method: "POST", body: "{}" }, false);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "TURNSTILE_REQUIRED", sitekey: "0x4runtime-test" });
+  }
+  expect(await challenges()).toBe(before);
+  const forged = await humanCookie("attacker-key");
+  expect((await request("/keys", { headers: { Cookie: `__Host-veylo_session=owner-token; ${forged}` } }, false)).status).toBe(403);
+  const expired = await humanCookie("runtime-test-secret", true, Date.now() - 1);
+  expect((await request("/keys", { headers: { Cookie: `__Host-veylo_session=owner-token; ${expired}` } }, false)).status).toBe(403);
+  expect((await request("/keys")).status).toBe(200);
 });
 
 test.each(["register", "login", "reauth"])(

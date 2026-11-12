@@ -17,6 +17,10 @@ bun run dev
 
 同期には「設定とセキュリティ → 端末管理」から Passkey を登録します。別のブラウザで同じ Passkey でログインし、既存端末の「設定とセキュリティ → 端末管理」で承認し、新端末で承認状態を確認してからマスターパスワードで解除してください。Passkey 認証だけでは保管庫は復号されません。
 
+クラウドへの接続には Cloudflare Turnstile の安全確認も必要です。サーバーがトークンの成功・ホスト名・用途を検証し、1時間有効な署名付き HttpOnly Cookie を発行します。パスキー登録・ログイン・同期・添付・ワークスペース操作と WebSocket は、この確認に加えて既存のセッション・端末承認を適用します。期限切れの WebSocket は送受信を停止し、再確認後に再接続します。ログアウト時にも確認 Cookie を削除します。未検証・改ざん・期限切れ・設定欠落・検証サービスの障害時はクラウド操作を許可しません。ローカル保管庫の解除・編集はオフラインでも利用できます。
+
+Turnstile はボット判定を追加する仕組みで、すべての自動化・攻撃の遮断や盗まれた Cookie の悪用防止を保証しません。既存のパスキー・端末承認・Origin 検証・レート制限も引き続き必要です。
+
 ## 操作
 
 - メモ: 新規ページ、親ページ、見出し・段落・各種リスト・コード・テーブル、ドラッグ操作、Markdown ショートカット、画像 / 添付（各5MB以下）、450ms 後の自動保存、全文検索、タグ、お気に入り、変更履歴。
@@ -103,7 +107,7 @@ Wrangler の設定を開発用と本番用に分けています。
 
 `bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定を使い、ローカルの D1 / R2 / Durable Objects で動作します。`bun run deploy` と Cloudflare Workers Builds での本番公開は prod 設定を使います。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
 
-初回だけ、Cloudflare で R2 を有効化し、同じアカウントに `ken41.com` のアクティブな Zone を用意します。`.env.example` を `.env` にコピーして `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` を入力してください。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートに **D1: Edit / Workers R2 Storage: Edit / Account Settings: Read** を追加します。`ken41.com` の Zone にも **Zone: Read / Workers Routes: Edit** を許可してください。ローカル開発には認証情報は不要です。
+初回だけ、Cloudflare で R2 を有効化し、同じアカウントに `ken41.com` のアクティブな Zone を用意します。`.env.example` を `.env` にコピーして `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` を入力してください。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートに **D1: Edit / Workers R2 Storage: Edit / Account Settings: Read / Turnstile の編集権限** を追加します。`ken41.com` の Zone にも **Zone: Read / Workers Routes: Edit** を許可してください。ローカル開発には認証情報は不要です。
 
 依存関係を `bun install --frozen-lockfile` で導入した後、初回も更新時も次の一つのコマンドで公開できます。
 
@@ -112,6 +116,8 @@ bun run deploy
 ```
 
 設定済みの D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します。既存環境の D1 ID を `wrangler.prod.jsonc` に設定している場合は、その ID を優先します。続いて本番ビルド → 未適用の D1 マイグレーション → Worker / 静的ファイル / Durable Objects の公開を順に実行し、途中で失敗すればそこで停止します。DB 移行後に Worker の公開が失敗した場合、適用済みの DB 移行は残ります。
+
+`bun run deploy` は公開ホスト用の `Veylo` Turnstile ウィジェットも再利用し、なければ作成します。公開キーは生成する `wrangler.deploy.jsonc` に設定し、秘密キーは権限を制限した一時ファイルから `wrangler deploy --secrets-file` でコードと同時に登録して、一時ファイルを削除します。秘密キーは Git・公開設定・ブラウザへ含めません。開発設定だけは Cloudflare の公式テストキーを使用します。本番またはローカル以外でテストキーを設定すると API は停止します。ブラウザの CSP は Turnstile のスクリプトと iframe のオリジンだけを追加で許可します。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)・[テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
 
 本番は `https://veylo.ken41.com` です。prod 設定の `routes` にカスタムドメインを指定しており、デプロイ時に Cloudflare が DNS レコードと証明書を管理します。`workers.dev` での公開は無効です。[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 

@@ -10,6 +10,7 @@ import type { Panel } from "./panel";
 import Gate from "./gate.client";
 import Workspace from "./workspace.client";
 import Panels from "./panels.client";
+import TurnstileChallenge from "./turnstile.client";
 
 export default function App() {
   const phase = useVault((state) => state.phase);
@@ -25,6 +26,7 @@ export default function App() {
   return (
     <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
       <div className={`app ${dark ? "dark" : ""}`}>
+        <TurnstileChallenge />
         {phase === "loading" ? (
           <div className="loading">
             <Brand />

@@ -33,6 +33,7 @@ interface Connection {
   userId: string;
   pageId: string;
   workspaceId?: string;
+  humanExpiresAt: number;
 }
 
 export class PageRoom {
@@ -56,9 +57,12 @@ export class PageRoom {
       userId: request.headers.get("X-Veylo-User") ?? "",
       pageId: new URL(request.url).pathname.split("/").at(-1) ?? "",
       workspaceId: request.headers.get("X-Veylo-Workspace") ?? undefined,
+      humanExpiresAt: Number(request.headers.get("X-Veylo-Human-Expires")),
     };
     if (
       !idSchema.safeParse(connection.pageId).success ||
+      !Number.isFinite(connection.humanExpiresAt) ||
+      connection.humanExpiresAt <= Date.now() ||
       (connection.workspaceId && !idSchema.safeParse(connection.workspaceId).success) ||
       !this.ctx.id.equals(
         this.env.PAGES.idFromName(
@@ -100,6 +104,10 @@ export class PageRoom {
     for (const socket of this.ctx.getWebSockets()) {
       try {
         const connection = socket.deserializeAttachment() as Connection;
+        if (!(connection.humanExpiresAt > Date.now())) {
+          socket.close(4003, "TURNSTILE_REQUIRED");
+          continue;
+        }
         if (
           connection.workspaceId !== source.workspaceId ||
           (!source.workspaceId && connection.userId !== source.userId) ||
@@ -119,6 +127,10 @@ export class PageRoom {
     let mutationId: string | undefined;
     try {
       const connection = socket.deserializeAttachment() as Connection;
+      if (!(connection.humanExpiresAt > Date.now())) {
+        socket.close(4003, "TURNSTILE_REQUIRED");
+        return;
+      }
       if (!(await this.authorized(connection))) {
         socket.close(1008, "SESSION_EXPIRED");
         return;

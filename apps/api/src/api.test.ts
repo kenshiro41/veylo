@@ -3,6 +3,7 @@ import { app, type Env } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import { REAUTH_LIFETIME } from "../../../packages/auth/src/index";
+import { humanCookie } from "../../../tests/fixtures/human";
 
 // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 const { accounts, items, webauthn } = vi.hoisted(() => ({
@@ -89,6 +90,8 @@ beforeEach(() => {
     } as unknown as DurableObjectNamespace,
     APP_ORIGIN: "http://localhost",
     RP_ID: "localhost",
+    TURNSTILE_SITE_KEY: "0x4test-site-key",
+    TURNSTILE_SECRET_KEY: "test-secret-key",
     RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
     AUTH_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
   };
@@ -100,12 +103,17 @@ beforeEach(() => {
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false });
 });
 
-function call(
+async function call(
   path: string,
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
   headers: Record<string, string> = {},
+  verified = true,
 ) {
+  const cookie = headers.Cookie ?? "veylo_session=session-token";
+  const human = verified
+    ? await humanCookie(env.TURNSTILE_SECRET_KEY, env.APP_ORIGIN.startsWith("https:"))
+    : "";
   return app.request(
     serverRequest(path, {
       method,
@@ -113,8 +121,8 @@ function call(
         Origin: env.APP_ORIGIN,
         "X-Veylo-Request": "1",
         "Content-Type": "application/json",
-        Cookie: "veylo_session=session-token",
         ...headers,
+        Cookie: [cookie, human].filter(Boolean).join("; "),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
@@ -140,6 +148,123 @@ const cookies = () =>
     .filter(([name]) => name.toLowerCase() === "set-cookie")
     .map(([, value]) => value)
     .join("; ");
+
+it.each([
+  ["/auth/register/options", "POST"],
+  ["/auth/register/verify", "POST"],
+  ["/auth/login/options", "POST"],
+  ["/auth/login/verify", "POST"],
+  ["/auth/reauth/options", "POST"],
+  ["/auth/reauth/verify", "POST"],
+  ["/sync", "POST"],
+  ["/keys", "GET"],
+  ["/workspaces", "GET"],
+  [`/files/${crypto.randomUUID()}`, "GET"],
+  [`/pages/${crypto.randomUUID()}/socket`, "GET"],
+])("rejects unverified requests to %s before storage or authentication", async (path, method) => {
+  const response = await call(path, method === "POST" ? {} : undefined, method, {}, false);
+  expect(await result(response)).toEqual({
+    status: 403,
+    body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
+  });
+  expect(accounts.session).not.toHaveBeenCalled();
+  expect(accounts.consumeChallenge).not.toHaveBeenCalled();
+  expect(accounts.register).not.toHaveBeenCalled();
+  expect(items.push).not.toHaveBeenCalled();
+});
+
+it("rejects expired, forged and differently signed human cookies even with a valid session", async () => {
+  for (const human of [
+    "veylo_human=forged",
+    await humanCookie(env.TURNSTILE_SECRET_KEY, false, Date.now() - 1),
+    await humanCookie("attacker-key", false),
+  ])
+    expect(
+      (await call("/keys", undefined, "GET", { Cookie: `veylo_session=x; ${human}` }, false))
+        .status,
+    ).toBe(403);
+  expect(accounts.session).not.toHaveBeenCalled();
+});
+
+it("validates Turnstile on the server and grants a signed Secure cookie without a login session", async () => {
+  env.APP_ORIGIN = "https://vault.example.org";
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ success: true, hostname: "vault.example.org", action: "api" }),
+  );
+  expect(
+    await result(
+      await call("/turnstile/verify", { token: "valid-token" }, "POST", { "CF-Connecting-IP": "192.0.2.1" }, false),
+    ),
+  ).toEqual({ status: 200, body: { ok: true } });
+  const payload = JSON.parse(String(fetch.mock.calls[0][1]?.body));
+  expect(fetch.mock.calls[0][0]).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
+  expect(payload).toEqual({ secret: env.TURNSTILE_SECRET_KEY, response: "valid-token", remoteip: "192.0.2.1" });
+  for (const attribute of ["__Host-veylo_human=", "Max-Age=3600", "HttpOnly", "Secure", "SameSite=Strict", "Path=/"])
+    expect(cookies()).toContain(attribute);
+  expect(cookies()).not.toContain(env.TURNSTILE_SECRET_KEY);
+  const human = cookies().split(";")[0];
+  expect((await call("/turnstile/status", undefined, "GET", { Cookie: human }, false)).status).toBe(200);
+  expect((await call("/keys", undefined, "GET", { Cookie: human }, false)).status).toBe(401);
+});
+
+it.each([
+  { success: false, "error-codes": ["timeout-or-duplicate"] },
+  { success: true, hostname: "evil.example", action: "api" },
+  { success: true, hostname: "localhost", action: "login" },
+  { success: true },
+  null,
+])("rejects invalid, replayed or incorrectly scoped Turnstile responses %j", async (verification) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(verification));
+  expect(await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false))).toEqual({
+    status: 403,
+    body: { error: "TURNSTILE_INVALID" },
+  });
+  expect(cookies()).toBe("");
+});
+
+it("fails closed when Siteverify is unavailable or its response is malformed", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch");
+  for (const response of [new Error("network"), new Response("{}", { status: 503 }), new Response("not JSON")]) {
+    if (response instanceof Error) fetch.mockRejectedValueOnce(response);
+    else fetch.mockResolvedValueOnce(response);
+    expect(await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false))).toEqual({
+      status: 503,
+      body: { error: "TURNSTILE_UNAVAILABLE" },
+    });
+  }
+  expect(cookies()).toBe("");
+});
+
+it("rejects missing configuration and test keys outside local development", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch");
+  for (const [origin, sitekey, secret] of [
+    ["https://vault.example.org", "", "secret"],
+    ["https://vault.example.org", "sitekey", ""],
+    ["https://vault.example.org", "1x00000000000000000000AA", "1x0000000000000000000000000000000AA"],
+    ["http://vault.example.org", "1x00000000000000000000AA", "1x0000000000000000000000000000000AA"],
+  ]) {
+    env.APP_ORIGIN = origin;
+    env.TURNSTILE_SITE_KEY = sitekey;
+    env.TURNSTILE_SECRET_KEY = secret;
+    for (const path of ["/turnstile/verify", "/auth/login/options"])
+      expect((await call(path, { token: "token" }, "POST", {}, false)).status).toBe(503);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(accounts.addChallenge).not.toHaveBeenCalled();
+});
+
+it("accepts official dummy verification only on local development origins", async () => {
+  env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
+  env.TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA";
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ success: true, hostname: "example.com" }));
+  expect((await call("/turnstile/verify", { token: "XXXX.DUMMY.TOKEN.XXXX" }, "POST", {}, false)).status).toBe(200);
+});
+
+it.each([undefined, "", "x".repeat(2049), 123])("rejects an invalid Turnstile token before validation", async (token) => {
+  const fetch = vi.spyOn(globalThis, "fetch");
+  expect((await call("/turnstile/verify", { token }, "POST", {}, false)).status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
   const workspace = {
@@ -551,7 +676,7 @@ it("rejects malformed JSON and invalid mutation IDs before accessing vault data"
         Origin: env.APP_ORIGIN,
         "X-Veylo-Request": "1",
         "Content-Type": "application/json",
-        Cookie: "veylo_session=x",
+        Cookie: `veylo_session=x; ${await humanCookie(env.TURNSTILE_SECRET_KEY, false)}`,
       },
       body: "{",
     }),

@@ -36,20 +36,23 @@ beforeEach(() => {
   changed.mockReset();
   failed.mockReset();
   vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
 });
 afterEach(() => {
   connection?.close();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-const start = (id: string) => {
+const start = async (id: string) => {
   connection = new PageSocket(id, changed, failed);
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(1));
   return Socket.instances.at(-1)!;
 };
 
 it("transports encrypted mutations, validates acknowledgements and delivers page events", async () => {
   const event = syncEvent();
-  const socket = start(event.item.id);
+  const socket = await start(event.item.id);
   expect(socket.url.pathname).toBe(`/api/pages/${event.item.id}/socket`);
   socket.open();
   const mutation = { id: event.mutationId, item: event.item, baseVersion: event.version - 1 };
@@ -63,7 +66,7 @@ it("transports encrypted mutations, validates acknowledgements and delivers page
 
 it("preserves conflict errors for automatic CRDT reconciliation", async () => {
   const event = syncEvent();
-  const socket = start(event.item.id);
+  const socket = await start(event.item.id);
   socket.open();
   const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
   const expected = expect(sent).rejects.toMatchObject({
@@ -81,13 +84,14 @@ it("preserves conflict errors for automatic CRDT reconciliation", async () => {
 
 it("retains unacknowledged changes after disconnect and reconnects without user action", async () => {
   const event = syncEvent();
-  const socket = start(event.item.id);
+  const socket = await start(event.item.id);
   socket.open();
   const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
   const rejected = expect(sent).rejects.toThrow("切断");
   socket.close();
   await rejected;
-  vi.advanceTimersByTime(1000);
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
   expect(Socket.instances).toHaveLength(2);
   Socket.instances[1].open();
   expect(changed).toHaveBeenCalledTimes(2);
@@ -95,22 +99,23 @@ it("retains unacknowledged changes after disconnect and reconnects without user 
 
 it("times out lost acknowledgements and stops reconnecting after an authorization failure", async () => {
   const event = syncEvent();
-  const socket = start(event.item.id);
+  const socket = await start(event.item.id);
   socket.open();
   const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
   const rejected = expect(sent).rejects.toThrow("タイムアウト");
   vi.advanceTimersByTime(10000);
   await rejected;
-  vi.advanceTimersByTime(1000);
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
   Socket.instances[1].close(1008);
   vi.advanceTimersByTime(60000);
   expect(Socket.instances).toHaveLength(2);
   expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }));
 });
 
-it("rejects events from other pages and cancels reconnect when the page closes", () => {
+it("rejects events from other pages and cancels reconnect when the page closes", async () => {
   const event = syncEvent();
-  const socket = start(crypto.randomUUID());
+  const socket = await start(crypto.randomUUID());
   socket.open();
   socket.message({ type: "event", event });
   expect(failed).toHaveBeenCalledWith(

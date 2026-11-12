@@ -1,8 +1,36 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, ApiError, request } from "./index";
+import { api, ApiError, request, setTurnstileHandler } from "./index";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("waits for human verification and retries only the rejected request once", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  const verify = vi.fn(async () => {});
+  const unregister = setTurnstileHandler(verify);
+  try {
+    expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });
+    expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey");
+    expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
+  } finally { unregister(); }
+});
+
+it("does not retry mutations after verification is rejected or the retry is denied", async () => {
+  const fetch = vi.fn(async () => Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }));
+  vi.stubGlobal("fetch", fetch);
+  const verify = vi.fn().mockRejectedValueOnce(new Error("cancelled")).mockResolvedValue(undefined);
+  const unregister = setTurnstileHandler(verify);
+  try {
+    await expect(request("/sync", {})).rejects.toThrow("cancelled");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await expect(request("/sync", {})).rejects.toMatchObject({ status: 403 });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(verify).toHaveBeenCalledTimes(2);
+  } finally { unregister(); }
+});
 
 it("performs an uncached GET with same-origin credentials and no JSON body", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ value: "ok" }));

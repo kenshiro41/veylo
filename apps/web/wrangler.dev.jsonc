@@ -9,7 +9,13 @@
     "run_worker_first": ["/api", "/api/*"],
   },
   "observability": { "enabled": false },
-  "vars": { "APP_ORIGIN": "http://localhost:4317", "RP_ID": "localhost" },
+  "vars": {
+    "APP_ORIGIN": "http://localhost:4317",
+    "RP_ID": "localhost",
+    // Cloudflare が公開している開発専用キー。本番では使用しない。
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA",
+  },
   "d1_databases": [
     {
       "binding": "DB",

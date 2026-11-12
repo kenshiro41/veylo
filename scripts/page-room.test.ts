@@ -35,11 +35,11 @@ mock.module("../packages/db/src/index.ts", () => ({
 }));
 const { PageRoom } = await import("../apps/api/src/page-room");
 
-function socket(sessionId = "approved") {
+function socket(sessionId = "approved", humanExpiresAt = Date.now() + 3600000) {
   return {
     send: mock(),
     close: mock(),
-    deserializeAttachment: () => ({ sessionId, userId, pageId }),
+    deserializeAttachment: () => ({ sessionId, userId, pageId, humanExpiresAt }),
   };
 }
 let sender: ReturnType<typeof socket>;
@@ -91,7 +91,11 @@ test("HTTP notifications use the same page room and session checks", async () =>
     room.fetch(
       new Request(`https://internal/${id}`, {
         method: "POST",
-        headers: { "X-Veylo-Session": sessionId, "X-Veylo-User": userId },
+        headers: {
+          "X-Veylo-Session": sessionId,
+          "X-Veylo-User": userId,
+          "X-Veylo-Human-Expires": String(Date.now() + 3600000),
+        },
         body: JSON.stringify(event),
       }),
     );
@@ -99,6 +103,22 @@ test("HTTP notifications use the same page room and session checks", async () =>
   expect(peer.send).toHaveBeenCalledTimes(1);
   expect((await notify(crypto.randomUUID(), "approved")).status).toBe(403);
   expect((await notify(pageId, "expired")).status).toBe(403);
+  expect(peer.send).toHaveBeenCalledTimes(1);
+});
+
+test("expired human verification cannot write or receive WebSocket events", async () => {
+  const expired = socket("approved", Date.now() - 1);
+  await room.webSocketMessage(expired as unknown as WebSocket, JSON.stringify(mutation()));
+  expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
+  expect(push).not.toHaveBeenCalled();
+  room = new PageRoom(
+    { getWebSockets: () => [expired, peer] } as unknown as DurableObjectState,
+    env,
+  );
+  expired.close.mockClear();
+  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
+  expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
+  expect(expired.send).not.toHaveBeenCalled();
   expect(peer.send).toHaveBeenCalledTimes(1);
 });
 

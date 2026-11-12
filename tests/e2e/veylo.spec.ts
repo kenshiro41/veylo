@@ -20,6 +20,14 @@ import {
 } from "../../packages/crypto/src/index";
 
 const master = "my very private master password";
+test.beforeEach(async ({ context }, info) => {
+  // Each scenario represents a different client, so its auth attempts have an independent limit.
+  await context.route("http://localhost:4317/api/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "CF-Connecting-IP": `192.0.2.${(info.line % 254) + 1}` },
+    }),
+  );
+});
 async function createVault(page: Page) {
   await page.goto("/");
   await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
@@ -74,6 +82,26 @@ async function register(page: Page) {
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   return verified;
 }
+
+test("Turnstileの安全確認なしでは認証・同期APIを実行できない", async ({ page, context }) => {
+  for (const path of ["/auth/login/options", "/auth/register/verify", "/sync"]) {
+    const response = await page.request.post(`/api${path}`, {
+      data: {},
+      headers: { Origin: "http://localhost:4317", "X-Veylo-Request": "1" },
+    });
+    expect(response.status()).toBe(403);
+    expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
+  }
+  await createVault(page);
+  await passkey(page);
+  expect((await register(page)).status()).toBe(200);
+  const human = (await context.cookies()).find((cookie) => cookie.name === "veylo_human");
+  expect(human).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
+  await context.clearCookies({ name: "veylo_human" });
+  const blocked = await page.request.get("/api/keys");
+  expect(blocked.status()).toBe(403);
+  expect(await blocked.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
+});
 
 test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
   page,
@@ -541,8 +569,8 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   const anonymous = await browser.newContext();
   const anon = await anonymous.newPage();
   await anon.goto("/");
-  expect((await api(anon, "/keys")).status).toBe(401);
-  expect((await api(anon, "/sync?cursor=0")).status).toBe(401);
+  expect(await api(anon, "/keys")).toMatchObject({ status: 403, body: { error: "TURNSTILE_REQUIRED" } });
+  expect(await api(anon, "/sync?cursor=0")).toMatchObject({ status: 403, body: { error: "TURNSTILE_REQUIRED" } });
   const csrf = await page.request.post("/api/logout", {
     headers: {
       Origin: "https://evil.example",
@@ -577,6 +605,8 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
 });
 test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ page }) => {
   await page.goto("/");
+  expect((await api(page, "/keys")).status).toBe(403);
+  expect((await api(page, "/turnstile/verify", { token: "XXXX.DUMMY.TOKEN.XXXX" })).status).toBe(200);
   expect((await api(page, "/keys")).status).toBe(401);
   const bad = await page.request.post("/api/auth/register/options", {
     headers: {

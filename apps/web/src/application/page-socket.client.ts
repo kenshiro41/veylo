@@ -1,4 +1,4 @@
-import { api, ApiError } from "@veylo/api-client";
+import { api, ApiError, request } from "@veylo/api-client";
 import { eventSchema, type Mutation, type SyncEvent } from "@veylo/shared";
 
 export class PageSocket {
@@ -25,7 +25,15 @@ export class PageSocket {
     this.connect();
   }
 
-  private connect() {
+  private async connect() {
+    if (this.stopped) return;
+    try {
+      await request("/turnstile/status");
+    } catch (error) {
+      this.failed(error);
+      if (!this.stopped) this.retry = setTimeout(() => this.connect(), 30000);
+      return;
+    }
     if (this.stopped) return;
     const url = new URL(`/api/pages/${this.pageId}/socket`, location.origin);
     if (this.workspaceId) url.searchParams.set("workspace", this.workspaceId);

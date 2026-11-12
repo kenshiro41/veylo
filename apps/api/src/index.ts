@@ -20,7 +20,7 @@ import {
 } from "@veylo/shared";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getCookie, setCookie } from "hono/cookie";
+import { getCookie, getSignedCookie, setCookie, setSignedCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
@@ -33,11 +33,16 @@ export interface Env {
   PAGES: DurableObjectNamespace;
   APP_ORIGIN: string;
   RP_ID: string;
+  TURNSTILE_SITE_KEY: string;
+  TURNSTILE_SECRET_KEY: string;
   RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
   AUTH_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 type Session = NonNullable<Awaited<ReturnType<D1AccountRepository["session"]>>>["session"];
-type AppEnv = { Bindings: Env; Variables: { session: Session; approved: boolean } };
+type AppEnv = {
+  Bindings: Env;
+  Variables: { session: Session; approved: boolean; turnstileExpiresAt: number };
+};
 type Ctx = Context<AppEnv>;
 const accounts = (c: Ctx) => new D1AccountRepository(c.env.DB);
 export const app = new Hono<AppEnv>();
@@ -50,6 +55,13 @@ const base64 = (b: Uint8Array) =>
     .replace(/=+$/, "");
 const secure = (c: Ctx) => new URL(c.env.APP_ORIGIN).protocol === "https:";
 const cookieName = (c: Ctx, name: string) => `${secure(c) ? "__Host-" : ""}veylo_${name}`;
+function turnstileConfigured(c: Ctx) {
+  const origin = new URL(c.env.APP_ORIGIN);
+  const local =
+    origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+  const keys = [c.env.TURNSTILE_SITE_KEY, c.env.TURNSTILE_SECRET_KEY];
+  return keys.every(Boolean) && (local || !keys.some((key) => /^[123]x000000/.test(key)));
+}
 function cookie(c: Ctx, name: string, value: string, maxAge: number) {
   setCookie(c, cookieName(c, name), value, {
     httpOnly: true,
@@ -79,7 +91,7 @@ app.use("*", async (c, next) => {
   )
     throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
   if (!c.env.RATE_LIMITER) throw new HTTPException(503, { message: "RATE_LIMITER_REQUIRED" });
-  const auth = c.req.path.startsWith("/api/auth/");
+  const auth = c.req.path.startsWith("/api/auth/") || c.req.path === "/api/turnstile/verify";
   if (
     auth &&
     (!c.env.AUTH_LIMITER ||
@@ -113,6 +125,65 @@ app.onError((error, c) => {
   );
 });
 app.get("/api/health", (c) => c.json({ ok: true }));
+app.post("/api/turnstile/verify", async (c) => {
+  const { token } = z.object({ token: z.string().min(1).max(2048) }).parse(await c.req.json());
+  const origin = new URL(c.env.APP_ORIGIN);
+  const testKey = c.env.TURNSTILE_SECRET_KEY === "1x0000000000000000000000000000000AA";
+  if (!turnstileConfigured(c))
+    throw new HTTPException(503, { message: "TURNSTILE_NOT_CONFIGURED" });
+  let verification;
+  try {
+    const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        secret: c.env.TURNSTILE_SECRET_KEY,
+        response: token,
+        remoteip: c.req.header("CF-Connecting-IP"),
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error("Siteverify failed");
+    verification = (await response.json()) as {
+      success?: boolean;
+      hostname?: string;
+      action?: string;
+    };
+  } catch {
+    throw new HTTPException(503, { message: "TURNSTILE_UNAVAILABLE" });
+  }
+  if (
+    verification?.success !== true ||
+    (!testKey && (verification.hostname !== origin.hostname || verification.action !== "api"))
+  )
+    throw new HTTPException(403, { message: "TURNSTILE_INVALID" });
+  const expiresAt = Date.now() + 3600000;
+  await setSignedCookie(c, cookieName(c, "human"), String(expiresAt), c.env.TURNSTILE_SECRET_KEY, {
+    httpOnly: true,
+    secure: secure(c),
+    sameSite: "Strict",
+    path: "/",
+    maxAge: 3600,
+  });
+  return c.json({ ok: true });
+});
+app.use("/api/*", async (c, next) => {
+  if (c.req.path === "/api/me" && !getCookie(c, cookieName(c, "session")))
+    throw new HTTPException(401, { message: "AUTH_REQUIRED" });
+  if (!turnstileConfigured(c))
+    throw new HTTPException(503, { message: "TURNSTILE_NOT_CONFIGURED" });
+  const clearance = await getSignedCookie(
+    c,
+    c.env.TURNSTILE_SECRET_KEY,
+    cookieName(c, "human"),
+  );
+  const expiresAt = typeof clearance === "string" ? Number(clearance) : 0;
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now())
+    return c.json({ error: "TURNSTILE_REQUIRED", sitekey: c.env.TURNSTILE_SITE_KEY }, 403);
+  c.set("turnstileExpiresAt", expiresAt);
+  await next();
+});
+app.get("/api/turnstile/status", (c) => c.json({ ok: true }));
 app.use("/api/*", async (c, next) => {
   if (/^\/api\/auth\/(register|login)\/(options|verify)$/.test(c.req.path)) return next();
   const value = getCookie(c, cookieName(c, "session"));
@@ -319,6 +390,7 @@ app.get("/api/me", (c) =>
 app.post("/api/logout", async (c) => {
   await accounts(c).removeSession(c.get("session").id);
   cookie(c, "session", "", 0);
+  cookie(c, "human", "", 0);
   return c.json({ ok: true });
 });
 app.get("/api/keys", async (c) => {
@@ -467,6 +539,7 @@ app.post("/api/sync", async (c) => {
         headers: {
           "X-Veylo-Session": c.get("session").id,
           "X-Veylo-User": userId,
+          "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
           ...(vault?.kind === "workspace" ? { "X-Veylo-Workspace": vault.id } : {}),
         },
         body: JSON.stringify(result.event),
@@ -498,6 +571,7 @@ app.get("/api/pages/:id/socket", async (c) => {
         Upgrade: "websocket",
         "X-Veylo-Session": session.id,
         "X-Veylo-User": session.userId,
+        "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
         ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),
       },
     }),

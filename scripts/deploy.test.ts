@@ -12,6 +12,12 @@ const baseConfig = Bun.JSONC.parse(source) as {
 };
 const accountId = "a".repeat(32);
 const dbId = "12345678-1234-4234-8234-123456789abc";
+const widget = {
+  name: "Veylo",
+  sitekey: "0x4production-sitekey",
+  secret: "test-turnstile-secret",
+  domains: ["veylo.ken41.com"],
+};
 const preconnect = globalThis.fetch.preconnect;
 const fetchMock = spyOn(globalThis, "fetch");
 const responses = new Map<string, { status?: number; result?: unknown }>();
@@ -49,11 +55,18 @@ beforeEach(async () => {
     import { appendFileSync } from "node:fs";
     const [task, ...args] = process.argv.slice(2);
     const config = await Bun.file(process.env.VEYLO_DEPLOY_CONFIG).json();
+    if (task === "cf") {
+      const secrets = await Bun.file(args[2]).json();
+      if (secrets.TURNSTILE_SECRET_KEY !== "test-turnstile-secret") process.exit(2);
+    }
     appendFileSync("commands.jsonl", JSON.stringify({ task, args, config }) + "\\n");
     if (await Bun.file("fail-task").text().catch(() => "") === task) process.exit(1);
   `,
   );
   responses.clear();
+  responses.set("GET challenges/widgets", { result: [widget] });
+  responses.set(`GET challenges/widgets/${widget.sitekey}`, { result: widget });
+  responses.set("POST challenges/widgets", { result: widget });
   responses.set("GET d1/database/veylo-db", { result: { uuid: dbId } });
   responses.set("POST d1/database", { result: { uuid: dbId } });
   responses.set("GET r2/buckets/veylo-files", { result: { name: "veylo-files" } });
@@ -103,6 +116,7 @@ async function commands() {
 }
 
 test("creates missing resources, then builds, migrates, and deploys without changing local config", async () => {
+  responses.set("GET challenges/widgets", { result: [] });
   responses.set("GET d1/database/veylo-db", { status: 404 });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
   await deploy(root);
@@ -110,6 +124,7 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
     RP_ID: "veylo.ken41.com",
+    TURNSTILE_SITE_KEY: widget.sitekey,
   });
   expect(generated.d1_databases[0]).toMatchObject({
     database_id: dbId,
@@ -122,17 +137,24 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect(generated.routes).toEqual([{ pattern: "veylo.ken41.com", custom_domain: true }]);
   expect(generated.r2_buckets[0].bucket_name).toBe("veylo-files");
   expect(JSON.stringify(generated)).not.toContain("test-token");
+  expect(JSON.stringify(generated)).not.toContain(widget.secret);
   expect(
     fetchMock.mock.calls
       .filter(([, init]) => init?.method === "POST")
       .map(([, init]) => JSON.parse(String(init?.body))),
-  ).toEqual([{ name: "veylo-db" }, { name: "veylo-files" }]);
+  ).toEqual([
+    { name: "Veylo", domains: ["veylo.ken41.com"], mode: "managed", clearance_level: "no_clearance" },
+    { name: "veylo-db" },
+    { name: "veylo-files" },
+  ]);
   expect((await commands()).map(({ task, args }) => [task, args])).toEqual([
     ["build", []],
     ["migrate", []],
-    ["cf", ["deploy"]],
+    ["cf", ["deploy", "--secrets-file", expect.any(String)]],
   ]);
   for (const command of await commands()) expect(command.config).toEqual(generated);
+  const deployed = (await commands()).find(({ task }) => task === "cf");
+  expect(await Bun.file(deployed.args[2]).exists()).toBe(false);
 });
 
 test("repeated deploys reuse existing resources and respect a configured database ID", async () => {
@@ -142,10 +164,10 @@ test("repeated deploys reuse existing resources and respect a configured databas
   responses.set(`GET d1/database/${dbId}`, { result: { uuid: dbId } });
   await deploy(root);
   await deploy(root);
-  expect(fetchMock.mock.calls).toHaveLength(4);
+  expect(fetchMock.mock.calls).toHaveLength(8);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
-  expect(generated.vars).toEqual(config.vars);
+  expect(generated.vars).toEqual({ ...config.vars, TURNSTILE_SITE_KEY: widget.sitekey });
 });
 
 test("production settings are used even if the shell contains a development origin", async () => {
@@ -155,8 +177,19 @@ test("production settings are used even if the shell contains a development orig
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
     RP_ID: "veylo.ken41.com",
+    TURNSTILE_SITE_KEY: widget.sitekey,
   });
-  expect(fetchMock.mock.calls).toHaveLength(2);
+  expect(fetchMock.mock.calls).toHaveLength(4);
+});
+
+test("Turnstile permission errors or missing secrets stop before build and deployment", async () => {
+  responses.set("GET challenges/widgets", { status: 403 });
+  await expect(deploy(root)).rejects.toThrow("API request failed");
+  expect(await commands()).toEqual([]);
+  responses.set("GET challenges/widgets", { result: [widget] });
+  responses.set(`GET challenges/widgets/${widget.sitekey}`, { result: { ...widget, secret: "" } });
+  await expect(deploy(root)).rejects.toThrow("Turnstile");
+  expect(await commands()).toEqual([]);
 });
 
 test.each([
