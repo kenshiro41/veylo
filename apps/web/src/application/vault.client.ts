@@ -21,7 +21,14 @@ import {
   encode,
   type Unlocked,
 } from "@veylo/crypto";
-import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
+import {
+  createItem,
+  itemSchema,
+  assertParent,
+  pageHierarchy,
+  reorderPages,
+  type Item,
+} from "@veylo/core";
 import {
   keyBundleSchema,
   attachmentSchema,
@@ -58,6 +65,26 @@ let crdt: typeof import("./page-crdt.client");
 const pageDocuments = new Map<string, PageDocument>();
 let socket: PageSocket | undefined;
 let realtimeEvents: SyncEvent[] = [];
+const dirtyPages = new Map<string, number>();
+let editSequence = 0;
+export function markPageDirty(id: string) {
+  const sequence = ++editSequence;
+  dirtyPages.set(id, sequence);
+  set({ unsaved: dirtyPages.size });
+  return sequence;
+}
+function savedPage(id: string, sequence: number) {
+  if (dirtyPages.get(id) === sequence) dirtyPages.delete(id);
+  set({ unsaved: dirtyPages.size, ...(dirtyPages.size === 0 ? { saveFailed: false } : {}) });
+}
+function failedSave(error: unknown) {
+  set({ saveFailed: true });
+  report(error);
+}
+function assertSaved() {
+  if (dirtyPages.size)
+    throw new Error("この端末に保存できていない変更があります。保存を再試行してください");
+}
 export const pageDocument = (id: string) => {
   const page = pageDocuments.get(id);
   if (!page) throw new Error("ページが見つかりません");
@@ -90,6 +117,8 @@ function clearPages() {
   realtimeEvents = [];
   for (const page of pageDocuments.values()) page.doc.destroy();
   pageDocuments.clear();
+  dirtyPages.clear();
+  set({ unsaved: 0, saveFailed: false });
 }
 let releaseEditorLock: (() => void) | undefined;
 async function acquireEditor() {
@@ -119,6 +148,8 @@ interface State {
   items: Item[];
   selected: string | null;
   pending: number;
+  unsaved: number;
+  saveFailed: boolean;
   conflicts: number;
   syncStatus: string;
   cloud: boolean;
@@ -132,6 +163,8 @@ export const useVault = create<State>(() => ({
   items: [],
   selected: null,
   pending: 0,
+  unsaved: 0,
+  saveFailed: false,
   conflicts: 0,
   syncStatus: "この端末に保存",
   cloud: false,
@@ -174,7 +207,16 @@ async function loadWorkspaces(remote = false) {
   const currentKeys = keys;
   await unlockWorkspaces(currentKeys, bundle, list);
   const workspaces = await Promise.all(
-    list.map(async (w) => ({ ...w, name: await decryptWorkspaceName(currentKeys.get(w.id)!, w) })),
+    list.map(async (w) => ({
+      ...w,
+      name: await decryptWorkspaceName(
+        currentKeys.get(w.id)!,
+        w,
+        bundle.vaults
+          .find((v) => v.id === w.id)
+          ?.previous.map((v) => itemKey(currentKeys, { vaultId: w.id, ...v })) ?? [],
+      ),
+    })),
   );
   if (epoch !== generation || useVault.getState().phase !== "open") return;
   const selected = useVault.getState().workspaceId ?? (await db.meta.get("workspaceId"))?.value;
@@ -194,6 +236,8 @@ async function updateWorkspaces(action: () => Promise<string | void>) {
     if (useVault.getState().phase !== "open") throw new Error("保管庫はロックされています");
     const id = await action();
     await loadWorkspaces();
+    await writes;
+    assertSaved();
     if (id) {
       if (!useVault.getState().workspaces.some((w) => w.id === id))
         throw new Error("ワークスペースが見つかりません");
@@ -383,7 +427,7 @@ async function refresh() {
   });
   const selected = useVault.getState().selected;
   set({
-    items,
+    items: pageHierarchy(items),
     selected: items.some((i) => i.id === selected) ? selected : (items[0]?.id ?? null),
     pending,
     conflicts,
@@ -486,12 +530,26 @@ export async function openVault(password: string, recovery = false) {
 export async function lockVault(keepEditor = false) {
   window.dispatchEvent(new Event("veylo:flush"));
   // A failed save must never prevent clearing decrypted state and releasing the editor lock.
-  await writes.catch(() => {});
+  let pendingWrites: Promise<void>;
+  do {
+    pendingWrites = writes;
+    await pendingWrites.catch(() => {});
+  } while (pendingWrites !== writes);
+  const unsaved = dirtyPages.size;
   generation++;
   keys.clear();
   clearPages();
   if (!keepEditor) releaseEditor();
-  set({ phase: "locked", items: [], selected: null, workspaces: [], workspaceId: null, error: "" });
+  set({
+    phase: "locked",
+    items: [],
+    selected: null,
+    workspaces: [],
+    workspaceId: null,
+    error: unsaved
+      ? "保存できていない変更がありました。ロックにより保存前の内容は破棄されました。保存済みデータを確認してください。"
+      : "",
+  });
   window.dispatchEvent(new Event("veylo:locked"));
 }
 export function save(item: Item, deleted = false) {
@@ -499,6 +557,7 @@ export function save(item: Item, deleted = false) {
   const state = useVault.getState();
   const vault = notesVault();
   const key = vault && keys.get(vault.id);
+  const epoch = generation;
   if (!key || !vault || state.phase !== "open")
     return Promise.reject(new Error("保管庫はロックされています"));
   const parsed = itemSchema.safeParse(item);
@@ -506,6 +565,7 @@ export function save(item: Item, deleted = false) {
   item = parsed.data;
   if (!deleted) assertParent(item, state.items);
   const previous = state.items.find((page) => page.id === item.id);
+  const sequence = markPageDirty(item.id);
   set({
     items: deleted
       ? state.items.filter((i) => i.id !== item.id)
@@ -514,6 +574,8 @@ export function save(item: Item, deleted = false) {
   const write = writes
     .catch(() => {})
     .then(async () => {
+      if (epoch !== generation || useVault.getState().phase !== "open")
+        throw new Error("保管庫はロックされています");
       let page = pageDocuments.get(item.id);
       if (!page) {
         page = crdt.loadPage(item, item.id);
@@ -529,11 +591,12 @@ export function save(item: Item, deleted = false) {
         crdt.pageDeleted(page),
       );
       await db.save(encrypted);
+      savedPage(item.id, sequence);
       set({ pending: await pendingCount() });
       if (socket) syncInBackground();
     });
   writes = write;
-  write.catch(report);
+  write.catch(failedSave);
   return write;
 }
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
@@ -543,6 +606,19 @@ export function updatePage(id: string, changes: PageChanges | ((item: Item) => P
   const current = state.items.find((item) => item.id === id);
   if (!current) return Promise.reject(new Error("ページが見つかりません"));
   return save({ ...current, ...(typeof changes === "function" ? changes(current) : changes) });
+}
+export async function retryLocalSaves() {
+  window.dispatchEvent(new Event("veylo:flush"));
+  let pendingWrites: Promise<void>;
+  do {
+    pendingWrites = writes;
+    await pendingWrites.catch(() => {});
+  } while (pendingWrites !== writes);
+  for (const id of dirtyPages.keys()) {
+    const page = pageDocument(id);
+    const item = useVault.getState().items.find((item) => item.id === id) ?? crdt.readPage(page);
+    await save(item, crdt.pageDeleted(page));
+  }
 }
 export async function add(parentId: string | null = null) {
   const item = createItem(parentId);
@@ -567,6 +643,7 @@ export function movePage(id: string, targetId: string, placement: "before" | "af
     return Promise.reject(new Error("保管庫はロックされています"));
   const changes = reorderPages(state.items, id, targetId, placement);
   if (!changes.length) return Promise.resolve();
+  const sequences = changes.map((page) => markPageDirty(page.id));
   set({
     items: state.items.map((page) => changes.find((change) => change.id === page.id) ?? page),
   });
@@ -597,10 +674,12 @@ export function movePage(id: string, targetId: string, placement: "before" | "af
       await db.transaction("rw", [db.items, db.queue, db.revisions], async () => {
         for (const page of encrypted) await db.save(page);
       });
+      changes.forEach((page, index) => savedPage(page.id, sequences[index]));
       set({ pending: await pendingCount() });
       if (socket) syncInBackground();
     });
-  writes = write.catch(() => {});
+  writes = write;
+  write.catch(failedSave);
   return write;
 }
 export function importNotion(data: NotionImport) {
@@ -866,6 +945,7 @@ export async function backup(password: string) {
   window.dispatchEvent(new Event("veylo:flush"));
   await verifyMaster(password);
   await writes;
+  assertSaved();
   const bundle = await db.bundle();
   return writeBackup(db, bundle!, keys, loadAttachment);
 }
@@ -923,22 +1003,93 @@ export async function conflicts() {
   );
 }
 export async function resolve(id: string, choice: "local" | "remote" | "both") {
-  const conflict = await db.conflicts.get(id);
-  if (!conflict) return;
-  const local = itemSchema.parse(await decryptItem(itemKey(keys, conflict.local), conflict.local));
-  await db.transaction("rw", [db.items, db.queue, db.conflicts], async () => {
-    await db.queue.where("item.id").equals(id).delete();
-    await db.items.put({ id, item: conflict.remote, version: conflict.version });
-    await db.conflicts.delete(id);
+  window.dispatchEvent(new Event("veylo:flush"));
+  const epoch = generation;
+  const vault = notesVault();
+  const key = vault && keys.get(vault.id);
+  const write = writes.then(async () => {
+    const conflict = await db.conflicts.get(id);
+    if (!conflict) return;
+    if (!vault || !key || epoch !== generation || useVault.getState().phase !== "open")
+      throw new Error("保管庫はロックされています");
+    assertSaved();
+    if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id)
+      throw new Error("競合の保管庫が一致しません");
+    const row = await db.items.get(id);
+    if (!row) throw new Error("ページが見つかりません");
+    const localValue = await decryptItem(itemKey(keys, row.item), row.item);
+    const remoteValue = await decryptItem(itemKey(keys, conflict.remote), conflict.remote);
+    const local = crdt.loadPage(localValue, row.item.revisionId, row.item.deleted);
+    let remote: PageDocument | undefined;
+    let copy: PageDocument | undefined;
+    try {
+      remote = crdt.loadPage(remoteValue, conflict.remote.revisionId, conflict.remote.deleted);
+      if (
+        local.id !== id ||
+        remote.id !== id ||
+        crdt.pageDeleted(local) !== row.item.deleted ||
+        crdt.pageDeleted(remote) !== conflict.remote.deleted
+      )
+        throw new Error("CRDT の識別情報が一致しません");
+      let encrypted: EncryptedItem | undefined;
+      if (choice !== "remote") {
+        if (choice === "both") {
+          const item = crdt.readPage(local);
+          const suffix = "（競合コピー）";
+          const value = {
+            ...item,
+            id: crypto.randomUUID(),
+            title: `${item.title.slice(0, 300 - suffix.length)}${suffix}`,
+            parentId: null,
+          };
+          copy = crdt.loadPage(value, value.id);
+        }
+        const page = copy ?? local;
+        encrypted = await encryptItem(
+          key,
+          vault.id,
+          vault.keyVersion,
+          page.id,
+          crdt.snapshotPage(page),
+          crdt.pageDeleted(page),
+        );
+      }
+      if (epoch !== generation || useVault.getState().phase !== "open")
+        throw new Error("保管庫はロックされています");
+      // Authenticate and encrypt both choices before atomically replacing the outbox.
+      await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
+        const current = await db.conflicts.get(id);
+        if (
+          current?.version !== conflict.version ||
+          current.remote.revisionId !== conflict.remote.revisionId ||
+          (await db.items.get(id))?.item.revisionId !== row.item.revisionId ||
+          dirtyPages.has(id)
+        )
+          throw new Error("競合が更新されました。内容を確認して再試行してください");
+        await db.queue.where("item.id").equals(id).delete();
+        await db.items.put({ id, item: conflict.remote, version: conflict.version });
+        await db.revisions.put({
+          id: conflict.remote.revisionId,
+          itemId: id,
+          item: conflict.remote,
+          version: conflict.version,
+        });
+        if (encrypted) await db.save(encrypted);
+        await db.conflicts.delete(id);
+      });
+      // Explicit selection discards the other branch, including its in-memory CRDT.
+      if (!dirtyPages.has(id)) {
+        pageDocuments.get(id)?.doc.destroy();
+        pageDocuments.delete(id);
+      }
+    } finally {
+      local.doc.destroy();
+      remote?.doc.destroy();
+      copy?.doc.destroy();
+    }
   });
-  if (choice === "local") await save(local, conflict.local.deleted);
-  if (choice === "both")
-    await save({
-      ...local,
-      id: crypto.randomUUID(),
-      title: `${local.title}（競合コピー）`,
-      parentId: null,
-    });
+  writes = write.catch(() => {});
+  await write;
   await refresh();
   await syncNow();
 }
@@ -991,6 +1142,9 @@ async function loadAttachment(id: string) {
 
 export async function rotate(vaultId: string, password: string, recoveryKey: string) {
   const bundle = useVault.getState().bundle!;
+  window.dispatchEvent(new Event("veylo:flush"));
+  await writes;
+  assertSaved();
   await lockVault(true);
   set({ phase: "loading" });
   try {

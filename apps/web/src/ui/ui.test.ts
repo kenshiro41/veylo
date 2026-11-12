@@ -156,6 +156,46 @@ it("searches page bodies without case sensitivity and restores the unfiltered hi
   await expect.element(navigation).toMatchTextContent(/Alpha.*Beta/);
 });
 
+it("shows a local write failure and retries it from the save status button", async () => {
+  const { a } = await workspace();
+  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  await page.getByLabelText("ページタイトル").fill("Retry title");
+  await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
+  await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+  await expect.poll(() => useVault.getState().unsaved).toBe(0);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.title).toBe("Retry title");
+});
+
+it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot", async () => {
+  const { a } = await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  await userEvent.click(document.querySelector<HTMLElement>(".bn-editor")!);
+  await userEvent.keyboard("body awaiting local storage");
+  expect(useVault.getState().unsaved).toBeGreaterThan(0);
+  await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
+  await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+  await expect.poll(() => useVault.getState().unsaved).toBe(0);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(JSON.stringify(useVault.getState().items.find((item) => item.id === a.id)?.blocks)).toContain("body awaiting local storage");
+});
+
+it("keeps the unsaved-change warning when a failed editor is unmounted by locking", async () => {
+  await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  vi.spyOn(db, "save").mockRejectedValue(new Error("disk full"));
+  await userEvent.click(document.querySelector<HTMLElement>(".bn-editor")!);
+  await userEvent.keyboard("text that cannot be saved");
+  await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect.element(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("alert").filter({ hasText: "保存できていない変更" })).toBeVisible();
+  expect(document.querySelector(".bn-editor")).toBeNull();
+});
+
 it("searches parent pages, cancels unmatched input and persists selection and removal", async () => {
   const { a, b } = await workspace();
   await page

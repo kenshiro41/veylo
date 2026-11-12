@@ -27,6 +27,7 @@ import {
   rotate,
   save,
   updatePage,
+  retryLocalSaves,
   syncNow,
   syncInBackground,
   updatePassword,
@@ -364,6 +365,98 @@ it("still locks and clears decrypted state after a local write failure", async (
   expect(await db.items.count()).toBe(1);
 });
 
+it("keeps a newer queued edit marked unsaved after an older write commits", async () => {
+  const item = createItem();
+  await save(item);
+  let releaseFirst!: () => void;
+  let releaseSecond!: () => void;
+  const firstGate = new Promise<void>((done) => {
+    releaseFirst = done;
+  });
+  const secondGate = new Promise<void>((done) => {
+    releaseSecond = done;
+  });
+  const persist = db.save.bind(db);
+  const saving = vi
+    .spyOn(db, "save")
+    .mockImplementationOnce(async (value) => {
+      await firstGate;
+      await persist(value);
+    })
+    .mockImplementationOnce(async (value) => {
+      await secondGate;
+      await persist(value);
+    });
+  const first = updatePage(item.id, { title: "first edit" });
+  const second = updatePage(item.id, { title: "second edit" });
+  try {
+    await expect.poll(() => saving.mock.calls.length).toBe(1);
+    expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: false });
+    releaseFirst();
+    await first;
+    expect(useVault.getState()).toMatchObject({ unsaved: 1 });
+  } finally {
+    releaseFirst();
+    releaseSecond();
+    await Promise.all([first, second]);
+  }
+  expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
+});
+
+it("retains a save failure warning through locking and prevents switching away from unsaved edits", async () => {
+  const item = createItem();
+  await save(item);
+  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  await expect(updatePage(item.id, { title: "not persisted" })).rejects.toThrow("disk full");
+  expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
+  await expect(switchWorkspace(initial.bundle.vaults[0].id)).rejects.toThrow();
+  expect(useVault.getState().items[0].title).toBe("not persisted");
+  await lockVault();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", unsaved: 0 });
+  expect(useVault.getState().error).toContain("保存できていない変更");
+});
+
+it("retries failed local edits while offline without requiring another edit", async () => {
+  const item = createItem();
+  await save(item);
+  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  await expect(updatePage(item.id, { title: "retry this title" })).rejects.toThrow("disk full");
+  await retryLocalSaves();
+  expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items[0].title).toBe("retry this title");
+});
+
+it("waits for writes appended while a lock is already waiting for storage", async () => {
+  const item = createItem();
+  await save(item);
+  let releaseFirst!: () => void;
+  let releaseSecond!: () => void;
+  const firstGate = new Promise<void>((done) => { releaseFirst = done; });
+  const secondGate = new Promise<void>((done) => { releaseSecond = done; });
+  const persist = db.save.bind(db);
+  const saving = vi.spyOn(db, "save")
+    .mockImplementationOnce(async (value) => { await firstGate; await persist(value); })
+    .mockImplementationOnce(async (value) => { await secondGate; await persist(value); });
+  const first = updatePage(item.id, { title: "first edit" });
+  let locked = false;
+  const locking = lockVault().then(() => { locked = true; });
+  const second = updatePage(item.id, { title: "edit while locking" });
+  try {
+    await expect.poll(() => saving.mock.calls.length).toBe(1);
+    releaseFirst();
+    await expect.poll(() => saving.mock.calls.length).toBe(2);
+    expect(locked).toBe(false);
+  } finally {
+    releaseFirst();
+    releaseSecond();
+    await Promise.all([first, second, locking]);
+  }
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items[0].title).toBe("edit while locking");
+});
+
 it("rejects invalid page structure before persisting or changing UI state", async () => {
   const item = createItem();
   expect(() => save({ ...item, title: "A".repeat(301) })).toThrow();
@@ -384,6 +477,54 @@ it("reparents children before tombstoning their parent and keeps both revisions 
   expect((await history(parent.id)).map((row) => row.item)).toEqual([parent, parent]);
   await remove({ ...child, parentId: null });
   expect(useVault.getState().selected).toBeNull();
+});
+
+it("presents a deterministic editable tree after concurrent moves create a CRDT parent cycle", async () => {
+  const a = { ...createItem(), id: "00000000-0000-4000-8000-000000000001" };
+  const b = { ...createItem(), id: "00000000-0000-4000-8000-000000000002" };
+  await save(a);
+  await save(b);
+  const vault = initial.bundle.vaults[0];
+  const stored = (await db.items.get(b.id))!.item;
+  const remotePage = loadPage(
+    await decryptItem(initial.keys.get(vault.id)!, stored),
+    stored.revisionId,
+  );
+  let remote;
+  try {
+    editPage(remotePage, { ...b, parentId: a.id });
+    remote = await encryptItem(
+      initial.keys.get(vault.id)!,
+      vault.id,
+      1,
+      b.id,
+      snapshotPage(remotePage),
+    );
+  } finally {
+    remotePage.doc.destroy();
+  }
+  await db.queue.clear();
+  await db.items.update(a.id, { version: 1 });
+  await db.items.update(b.id, { version: 1 });
+  await updatePage(a.id, { parentId: b.id });
+  mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) return { item: body.item, mutationId: body.id, version: 2, cursor: 1 };
+    return {
+      events: [{ item: remote, mutationId: remote.revisionId, version: 2, cursor: 2 }],
+      cursor: 2,
+      more: false,
+    };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  await syncNow();
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.parentId).toBeNull();
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
+  await updatePage(b.id, { title: "still editable" });
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.parentId).toBeNull();
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.title).toBe("still editable");
 });
 
 it("keeps history newest first and returns no revisions for an unknown page", async () => {
@@ -790,6 +931,93 @@ it.each(["local", "remote", "both"] as const)(
     await expect(resolve("missing", choice)).resolves.toBeUndefined();
   },
 );
+
+it.each(["local", "both"] as const)(
+  "keeps the entire conflict and outbox when saving the %s resolution fails",
+  async (choice) => {
+    const item = { ...createItem(), title: "local title" };
+    await save(item);
+    const row = (await db.items.get(item.id))!;
+    const vault = initial.bundle.vaults[0];
+    const remote = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, item.id, {
+      ...item,
+      title: "remote title",
+    });
+    const conflict = { id: item.id, local: row.item, remote, version: 2 };
+    await db.conflicts.put(conflict);
+    const queue = await db.queue.toArray();
+    const revisions = await db.revisions.toArray();
+    const fail = () => {
+      throw new Error("disk full during conflict resolution");
+    };
+    db.queue.hook("creating", fail);
+    try {
+      await expect(resolve(item.id, choice)).rejects.toThrow("disk full");
+    } finally {
+      db.queue.hook("creating").unsubscribe(fail);
+    }
+    expect(await db.items.get(item.id)).toEqual(row);
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.conflicts.get(item.id)).toEqual(conflict);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+  },
+);
+
+it("resolves with the latest local edit instead of the stale conflict preview", async () => {
+  const item = { ...createItem(), title: "initial local edit" };
+  await save(item);
+  const local = (await db.items.get(item.id))!.item;
+  const vault = initial.bundle.vaults[0];
+  const remote = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, item.id, {
+    ...item,
+    title: "remote title",
+  });
+  await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+  await updatePage(item.id, { title: "new edit after conflict detection" });
+  await resolve(item.id, "local");
+  expect(useVault.getState().items[0].title).toBe("new edit after conflict detection");
+});
+
+it("authenticates the remote choice before removing local edits", async () => {
+  const item = createItem();
+  await save(item);
+  const row = (await db.items.get(item.id))!;
+  const remote = { ...row.item, content: { ...row.item.content, data: "AAAA" } };
+  const conflict = { id: item.id, local: row.item, remote, version: 2 };
+  await db.conflicts.put(conflict);
+  const queue = await db.queue.toArray();
+  await expect(resolve(item.id, "remote")).rejects.toThrow();
+  expect(await db.items.get(item.id)).toEqual(row);
+  expect(await db.queue.toArray()).toEqual(queue);
+  expect(await db.conflicts.get(item.id)).toEqual(conflict);
+});
+
+it("keeps both conflict choices when the local title is already at its length limit", async () => {
+  const item = { ...createItem(), title: "A".repeat(300) };
+  await save(item);
+  const local = (await db.items.get(item.id))!.item;
+  const vault = initial.bundle.vaults[0];
+  const remote = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, item.id, {
+    ...item,
+    title: "remote title",
+  });
+  await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+  await resolve(item.id, "both");
+  expect(useVault.getState().items).toHaveLength(2);
+  expect(useVault.getState().items.find((page) => page.id !== item.id)?.title).toHaveLength(300);
+});
+
+it("opens renamed personal workspaces after rotating their vault key", async () => {
+  await renameWorkspace("個人メモ");
+  const item = createItem();
+  await save(item);
+  await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+  expect(useVault.getState().workspaces[0].name).toBe("個人メモ");
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().workspaces[0].name).toBe("個人メモ");
+  expect(useVault.getState().items).toEqual([item]);
+});
 
 it.each([
   [new Uint8Array([137, 80, 78, 71]), "image/png"],

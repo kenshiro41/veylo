@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
 import { orderedPages, type Item } from "@veylo/core";
-import { useVault, syncNow, lockVault } from "../application/vault.client";
+import { useVault, syncNow, lockVault, retryLocalSaves } from "../application/vault.client";
 import { IconButton, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
@@ -103,20 +103,29 @@ function SyncStatus({ panel }: { panel: (panel: Panel) => void }) {
   const state = useVault(
     useShallow((state) => ({
       pending: state.pending,
+      unsaved: state.unsaved,
+      saveFailed: state.saveFailed,
       conflicts: state.conflicts,
       syncStatus: state.syncStatus,
     })),
   );
   return (
     <>
-      <button className="sync-button" onClick={() => run(syncNow)}>
-        <Icon name={state.pending ? "sync" : "check"} size={14} />
+      <button
+        className="sync-button"
+        onClick={() => run(state.unsaved ? retryLocalSaves : syncNow)}
+      >
+        <Icon name={state.pending || state.unsaved ? "sync" : "check"} size={14} />
         <span>
-          {!navigator.onLine
-            ? "オフライン"
-            : state.pending
-              ? `${state.pending}件の未同期`
-              : state.syncStatus}
+          {state.unsaved
+            ? state.saveFailed
+              ? "この端末への保存に失敗"
+              : "この端末に保存しています…"
+            : !navigator.onLine
+              ? "オフライン"
+              : state.pending
+                ? `${state.pending}件の未同期`
+                : state.syncStatus}
         </span>
       </button>
       {state.conflicts > 0 && (

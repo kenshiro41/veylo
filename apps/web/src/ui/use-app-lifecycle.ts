@@ -23,10 +23,15 @@ export function useAppLifecycle(onLocked: () => void) {
       if (useVault.getState().phase === "open" && Date.now() - last >= 300000) run(lockVault);
     }, 5000);
     const sync = setInterval(syncInBackground, 30000);
+    const leaving = (event: BeforeUnloadEvent) => {
+      if (!useVault.getState().unsaved) return;
+      event.preventDefault();
+    };
     window.addEventListener("pointerdown", activity);
     window.addEventListener("keydown", activity);
     window.addEventListener("online", syncInBackground);
     window.addEventListener("veylo:locked", onLocked);
+    window.addEventListener("beforeunload", leaving);
     return () => {
       clearInterval(timer);
       clearInterval(sync);
@@ -34,6 +39,7 @@ export function useAppLifecycle(onLocked: () => void) {
       window.removeEventListener("keydown", activity);
       window.removeEventListener("online", syncInBackground);
       window.removeEventListener("veylo:locked", onLocked);
+      window.removeEventListener("beforeunload", leaving);
     };
   }, [onLocked]);
 }
