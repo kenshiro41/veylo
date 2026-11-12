@@ -1,0 +1,121 @@
+import { z } from "zod";
+
+export const idSchema = z.string().uuid();
+const b64 = z
+  .string()
+  .min(1)
+  .max(8_000_000)
+  .regex(/^[A-Za-z0-9_-]+$/);
+export const envelopeSchema = z.object({ v: z.literal(1), iv: b64.length(16), data: b64 });
+export type Envelope = z.infer<typeof envelopeSchema>;
+export const kdfSchema = z.object({
+  algorithm: z.literal("argon2id"),
+  salt: b64,
+  memory: z.literal(65536),
+  iterations: z.literal(3),
+  parallelism: z.literal(1),
+});
+const wrappedVaultSchema = z.object({
+  keyVersion: z.number().int().positive(),
+  master: envelopeSchema,
+  recovery: envelopeSchema,
+});
+export const vaultKeySchema = wrappedVaultSchema.extend({
+  id: idSchema,
+  // Retain retired vault keys so existing encrypted backups remain recoverable.
+  kind: z.enum(["notes", "passwords"]),
+  previous: z.array(wrappedVaultSchema).max(100).default([]),
+});
+export const keyBundleSchema = z
+  .object({
+    v: z.literal(1),
+    id: idSchema,
+    kdf: kdfSchema,
+    vaults: z.array(vaultKeySchema).min(1).max(2),
+  })
+  .refine(
+    (b) =>
+      b.vaults.some((v) => v.kind === "notes") &&
+      new Set(b.vaults.map((v) => v.kind)).size === b.vaults.length &&
+      new Set(b.vaults.map((v) => v.id)).size === b.vaults.length,
+  );
+export type KeyBundle = z.infer<typeof keyBundleSchema>;
+export const encryptedItemSchema = z.object({
+  id: idSchema,
+  vaultId: idSchema,
+  revisionId: idSchema,
+  cryptoVersion: z.literal(1),
+  keyVersion: z.number().int().positive(),
+  updatedAt: z.number().int().nonnegative(),
+  deleted: z.boolean(),
+  wrappedKey: envelopeSchema,
+  content: envelopeSchema.extend({
+    data: b64.max(1_000_000, "ページが大きすぎます。複数のページに分けてください。"),
+  }),
+});
+export type EncryptedItem = z.infer<typeof encryptedItemSchema>;
+export const mutationSchema = z
+  .object({ id: idSchema, baseVersion: z.number().int().nonnegative(), item: encryptedItemSchema })
+  .refine((m) => m.id === m.item.revisionId);
+export type Mutation = z.infer<typeof mutationSchema>;
+export const eventSchema = z
+  .object({
+    cursor: z.number().int().positive(),
+    mutationId: idSchema,
+    version: z.number().int().positive(),
+    item: encryptedItemSchema,
+  })
+  .refine((e) => e.mutationId === e.item.revisionId);
+export type SyncEvent = z.infer<typeof eventSchema>;
+export const pullSchema = z.object({
+  events: z.array(eventSchema),
+  cursor: z.number().int().nonnegative(),
+  more: z.boolean(),
+});
+export const attachmentSchema = z.object({
+  id: idSchema,
+  vaultId: idSchema,
+  keyVersion: z.number().int().positive(),
+  wrappedKey: envelopeSchema,
+  content: envelopeSchema,
+});
+export type Attachment = z.infer<typeof attachmentSchema>;
+export const workspaceAccessSchema = z.object({
+  vaultId: idSchema,
+  keyVersion: z.number().int().positive(),
+  wrappedKey: envelopeSchema,
+});
+export const workspaceSchema = z.object({
+  id: idSchema,
+  ownerId: idSchema,
+  metadata: envelopeSchema.nullable(),
+  access: workspaceAccessSchema.optional(),
+});
+export type Workspace = z.infer<typeof workspaceSchema>;
+export const workspaceNameSchema = z
+  .string()
+  .trim()
+  .min(1, "名前を入力してください")
+  .max(100, "名前は100文字以内にしてください");
+export const backupSchema = z.object({
+  format: z.literal("veylo-backup"),
+  version: z.literal(1),
+  bundle: keyBundleSchema,
+  items: z.array(encryptedItemSchema).max(10000),
+  attachments: z.array(attachmentSchema).max(1000),
+  workspaces: z.array(workspaceSchema).max(1000).optional(),
+  manifest: envelopeSchema,
+});
+export type Backup = z.infer<typeof backupSchema>;
+export const conflictSchema = z.object({
+  item: encryptedItemSchema,
+  version: z.number().int().positive(),
+});
+export const deviceSchema = z.object({
+  id: idSchema,
+  name: z.string().max(100),
+  status: z.enum(["pending", "approved", "revoked"]),
+  createdAt: z.number(),
+  lastSeenAt: z.number(),
+});
+export type Device = z.infer<typeof deviceSchema>;

@@ -1,0 +1,122 @@
+import { afterEach, expect, it } from "vitest";
+import * as Y from "yjs";
+import { createItem } from "@veylo/core";
+import {
+  editPage,
+  loadPage,
+  mergePage,
+  pageDeleted,
+  prepareBody,
+  readPage,
+  snapshotPage,
+  type PageDocument,
+} from "./page-crdt.client";
+
+const documents: PageDocument[] = [];
+const load = (...args: Parameters<typeof loadPage>) => {
+  const page = loadPage(...args);
+  documents.push(page);
+  return page;
+};
+afterEach(() => {
+  for (const page of documents.splice(0)) page.doc.destroy();
+});
+function text(page: PageDocument) {
+  const find = (node: Y.XmlFragment | Y.XmlElement): Y.XmlText | undefined => {
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlText) return child;
+      if (child instanceof Y.XmlElement) {
+        const found = find(child);
+        if (found) return found;
+      }
+    }
+  };
+  return find(page.doc.getXmlFragment("body"))!;
+}
+function forks() {
+  const item = {
+    ...createItem(),
+    blocks: [{ id: "paragraph", type: "paragraph", content: "base" }],
+  };
+  const original = load(item, crypto.randomUUID());
+  prepareBody(original);
+  return [load(snapshotPage(original), original.base), load(snapshotPage(original), original.base)];
+}
+
+it("converges concurrent character edits and independent page fields in either delivery order", () => {
+  const [a, b] = forks();
+  text(a).insert(0, "A");
+  text(b).insert(4, "B");
+  editPage(a, { ...readPage(a), title: "new title" });
+  editPage(b, { ...readPage(b), favorite: true });
+  mergePage(a, b);
+  mergePage(b, a);
+  expect(readPage(a)).toEqual(readPage(b));
+  expect(readPage(a)).toMatchObject({ title: "new title", favorite: true });
+  expect(text(a).toString()).toBe("AbaseB");
+  mergePage(a, b);
+  expect(text(a).toString()).toBe("AbaseB");
+});
+
+it("retains CRDT history across encrypted snapshot reloads and later offline edits", () => {
+  const [a, b] = forks();
+  text(a).delete(0, 1);
+  const reopened = load(JSON.parse(JSON.stringify(snapshotPage(a))), crypto.randomUUID());
+  text(b).insert(4, " offline");
+  mergePage(reopened, b);
+  mergePage(b, reopened);
+  expect(text(reopened).toString()).toBe("ase offline");
+  expect(readPage(reopened)).toEqual(readPage(b));
+});
+
+it("migrates the same legacy revision on two devices without duplicating its initial blocks", () => {
+  const item = { ...createItem(), blocks: [{ type: "paragraph", content: "legacy" }] };
+  const revision = crypto.randomUUID();
+  const a = load(item, revision);
+  const b = load(item, revision);
+  prepareBody(a);
+  prepareBody(b);
+  text(a).insert(0, "A");
+  text(b).insert(6, "B");
+  mergePage(a, b);
+  mergePage(b, a);
+  expect(text(a).toString()).toBe("AlegacyB");
+  expect(readPage(a).blocks).toHaveLength(1);
+  expect(readPage(a)).toEqual(readPage(b));
+});
+
+it("preserves page deletion when another device edits its text offline", () => {
+  const [a, b] = forks();
+  editPage(a, readPage(a), undefined, true);
+  text(b).insert(4, " offline");
+  mergePage(a, b);
+  mergePage(b, a);
+  expect(pageDeleted(a)).toBe(true);
+  expect(pageDeleted(b)).toBe(true);
+  expect(text(a).toString()).toBe("base offline");
+});
+
+it("converges conflicting metadata and supports explicit programmatic body replacement", () => {
+  const [a, b] = forks();
+  editPage(a, {
+    ...readPage(a),
+    title: "a",
+    blocks: [{ id: "paragraph", type: "paragraph", content: "replacement" }],
+  });
+  editPage(b, { ...readPage(b), title: "b" });
+  mergePage(a, b);
+  mergePage(b, a);
+  expect(readPage(a)).toEqual(readPage(b));
+  expect(text(a).toString()).toBe("replacement");
+});
+
+it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state", () => {
+  const [a] = forks();
+  const before = snapshotPage(a);
+  expect(mergePage(a, load(createItem(), crypto.randomUUID()))).toBe(false);
+  expect(mergePage(a, load(readPage(a), crypto.randomUUID()))).toBe(false);
+  expect(snapshotPage(a)).toEqual(before);
+  expect(() => load({ ...before, id: crypto.randomUUID() }, a.base)).toThrow("ID");
+  expect(() => load({ ...before, title: "forged" }, a.base)).toThrow("一致");
+  expect(() => load({ ...before, crdt: { ...before.crdt, v: 2 } }, a.base)).toThrow("形式");
+});

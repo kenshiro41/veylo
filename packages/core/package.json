@@ -1,0 +1,12 @@
+{
+  "name": "@veylo/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@veylo/shared": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

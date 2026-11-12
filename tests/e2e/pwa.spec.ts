@@ -1,0 +1,70 @@
+import { test, expect } from "@playwright/test";
+import { notionZip } from "../fixtures/notion-export";
+
+test("production assets preserve CSP and API navigation reaches the Worker", async ({ page, request }) => {
+  test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
+  const response = await page.goto("/");
+  const csp = response!.headers()["content-security-policy"];
+  expect(csp).toContain("'sha256-");
+  expect(csp.split("; ").find((part) => part.startsWith("script-src"))).not.toContain(
+    "'unsafe-inline'",
+  );
+  await expect(page.getByRole("button", { name: "保管庫をつくる", exact: true })).toBeVisible();
+  const health = await page.goto("/api/health");
+  expect(health!.headers()["content-type"]).toContain("application/json");
+  expect(await health!.json()).toEqual({ ok: true });
+  const missing = await request.get("/api/missing");
+  expect(missing.status()).toBe(401);
+  expect(missing.headers()["content-type"]).toContain("application/json");
+  const root = await request.get("/api");
+  expect(root.status()).toBeGreaterThanOrEqual(400);
+  expect(root.headers()["content-type"]).not.toContain("text/html");
+});
+
+test("PWA shell reloads offline without caching API responses", async ({ page, context }) => {
+  test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
+  await page.goto("/");
+  await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
+  await page.getByLabel("マスターパスワード（確認）").fill("offline production password");
+  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
+  await page.getByRole("button", { name: "安全な場所に保管しました", exact: true }).click();
+  await expect(page.locator(".bn-editor")).toBeVisible();
+  await page.getByLabel("ページタイトル").fill("PWA private note");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller)
+      await new Promise<void>((resolve) =>
+        navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), {
+          once: true,
+        }),
+      );
+  });
+  const cacheURLs = await page.evaluate(async () => {
+    const urls: string[] = [];
+    for (const name of await caches.keys())
+      for (const request of await (await caches.open(name)).keys()) urls.push(request.url);
+    return urls;
+  });
+  expect(cacheURLs.some((url) => url.includes("/api/"))).toBe(false);
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("PWA private note");
+  await expect(page.locator(".bn-editor")).toBeVisible();
+  await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
+  await page.getByLabel("Notionエクスポートファイル").setInputFiles({
+    name: "notion.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(notionZip()),
+  });
+  await expect(
+    page.getByText("4ページ・2件の添付を追加します。既存のページは変更しません。", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "インポート", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("仕事");
+  await expect(page.locator(".bn-editor")).toContainText("移行テストの本文");
+  await context.setOffline(false);
+});

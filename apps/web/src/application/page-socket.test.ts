@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PageSocket } from "./page-socket.client";
+import { syncEvent } from "../../../../tests/fixtures/encrypted";
+
+class Socket {
+  static OPEN = 1;
+  static instances: Socket[] = [];
+  readyState = 0;
+  onopen?: () => void;
+  onmessage?: (event: { data: string }) => void;
+  onclose?: (event: { code: number }) => void;
+  onerror?: () => void;
+  send = vi.fn();
+  constructor(readonly url: URL) {
+    Socket.instances.push(this);
+  }
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  message(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) });
+  }
+  close(code = 1000) {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.onclose?.({ code });
+  }
+}
+let connection: PageSocket;
+const changed = vi.fn();
+const failed = vi.fn();
+beforeEach(() => {
+  vi.useFakeTimers();
+  Socket.instances = [];
+  changed.mockReset();
+  failed.mockReset();
+  vi.stubGlobal("WebSocket", Socket);
+});
+afterEach(() => {
+  connection?.close();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+const start = (id: string) => {
+  connection = new PageSocket(id, changed, failed);
+  return Socket.instances.at(-1)!;
+};
+
+it("transports encrypted mutations, validates acknowledgements and delivers page events", async () => {
+  const event = syncEvent();
+  const socket = start(event.item.id);
+  expect(socket.url.pathname).toBe(`/api/pages/${event.item.id}/socket`);
+  socket.open();
+  const mutation = { id: event.mutationId, item: event.item, baseVersion: event.version - 1 };
+  const sent = connection.push(mutation);
+  expect(socket.send).toHaveBeenCalledWith(JSON.stringify(mutation));
+  socket.message({ type: "ack", mutationId: mutation.id, event });
+  await expect(sent).resolves.toEqual(event);
+  socket.message({ type: "event", event });
+  expect(changed).toHaveBeenLastCalledWith(event);
+});
+
+it("preserves conflict errors for automatic CRDT reconciliation", async () => {
+  const event = syncEvent();
+  const socket = start(event.item.id);
+  socket.open();
+  const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
+  const expected = expect(sent).rejects.toMatchObject({
+    status: 409,
+    data: { item: event.item, version: 1 },
+  });
+  socket.message({
+    type: "error",
+    mutationId: event.mutationId,
+    status: 409,
+    data: { item: event.item, version: 1 },
+  });
+  await expected;
+});
+
+it("retains unacknowledged changes after disconnect and reconnects without user action", async () => {
+  const event = syncEvent();
+  const socket = start(event.item.id);
+  socket.open();
+  const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
+  const rejected = expect(sent).rejects.toThrow("切断");
+  socket.close();
+  await rejected;
+  vi.advanceTimersByTime(1000);
+  expect(Socket.instances).toHaveLength(2);
+  Socket.instances[1].open();
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+
+it("times out lost acknowledgements and stops reconnecting after an authorization failure", async () => {
+  const event = syncEvent();
+  const socket = start(event.item.id);
+  socket.open();
+  const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
+  const rejected = expect(sent).rejects.toThrow("タイムアウト");
+  vi.advanceTimersByTime(10000);
+  await rejected;
+  vi.advanceTimersByTime(1000);
+  Socket.instances[1].close(1008);
+  vi.advanceTimersByTime(60000);
+  expect(Socket.instances).toHaveLength(2);
+  expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }));
+});
+
+it("rejects events from other pages and cancels reconnect when the page closes", () => {
+  const event = syncEvent();
+  const socket = start(crypto.randomUUID());
+  socket.open();
+  socket.message({ type: "event", event });
+  expect(failed).toHaveBeenCalledWith(
+    expect.objectContaining({ message: expect.stringContaining("ページID") }),
+  );
+  connection.close();
+  vi.advanceTimersByTime(60000);
+  expect(Socket.instances).toHaveLength(1);
+});

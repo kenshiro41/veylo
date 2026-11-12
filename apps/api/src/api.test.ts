@@ -1,0 +1,877 @@
+import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
+import { app, type Env } from "./index";
+import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+import { REAUTH_LIFETIME } from "../../../packages/auth/src/index";
+
+// Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+const { accounts, items, webauthn } = vi.hoisted(() => ({
+  accounts: {
+    account: vi.fn(),
+    session: vi.fn(),
+    passkey: vi.fn(),
+    addChallenge: vi.fn(),
+    consumeChallenge: vi.fn(),
+    register: vi.fn(),
+    advanceCounter: vi.fn(),
+    reauthenticate: vi.fn(),
+    deviceByToken: vi.fn(),
+    addDevice: vi.fn(),
+    removeSession: vi.fn(),
+    startSession: vi.fn(),
+    updateKeys: vi.fn(),
+    listDevices: vi.fn(),
+    changeDevice: vi.fn(),
+    listSessions: vi.fn(),
+    vault: vi.fn(),
+    addAttachment: vi.fn(),
+    attachment: vi.fn(),
+    listWorkspaces: vi.fn(),
+    createWorkspace: vi.fn(),
+    renameWorkspace: vi.fn(),
+    addInvitation: vi.fn(),
+    invitation: vi.fn(),
+    joinWorkspace: vi.fn(),
+  },
+  items: { pull: vi.fn(), push: vi.fn() },
+  webauthn: {
+    generateAuthenticationOptions: vi.fn(),
+    generateRegistrationOptions: vi.fn(),
+    verifyAuthenticationResponse: vi.fn(),
+    verifyRegistrationResponse: vi.fn(),
+  },
+}));
+vi.mock("@veylo/db", () => ({
+  D1AccountRepository: function () {
+    return accounts;
+  },
+  D1ItemRepository: function () {
+    return items;
+  },
+}));
+vi.mock("@simplewebauthn/server", () => webauthn);
+
+const bundle = legacy.bundle;
+const userId = bundle.id;
+const deviceId = crypto.randomUUID();
+const session = {
+  id: "session-hash",
+  userId,
+  deviceId,
+  reauthAt: Date.now(),
+  expiresAt: Date.now() + 600000,
+  createdAt: Date.now(),
+};
+let env: Env;
+let files: { get: ReturnType<typeof vi.fn>; put: ReturnType<typeof vi.fn> };
+let appendHeader: MockInstance<Headers["append"]>;
+let setHeader: MockInstance<Headers["set"]>;
+afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  appendHeader = vi.spyOn(Headers.prototype, "append");
+  setHeader = vi.spyOn(Headers.prototype, "set");
+  for (const mock of [
+    ...Object.values(accounts),
+    ...Object.values(items),
+    ...Object.values(webauthn),
+  ])
+    mock.mockReset();
+  files = {
+    get: vi.fn().mockResolvedValue(null),
+    put: vi.fn().mockResolvedValue({ etag: "etag" }),
+  };
+  env = {
+    DB: {} as D1Database,
+    FILES: files as unknown as R2Bucket,
+    PAGES: {
+      idFromName: vi.fn((name) => name),
+      get: vi.fn(() => ({ fetch: vi.fn().mockResolvedValue(new Response(null, { status: 204 })) })),
+    } as unknown as DurableObjectNamespace,
+    APP_ORIGIN: "http://localhost",
+    RP_ID: "localhost",
+    RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+    AUTH_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+  };
+  accounts.session.mockResolvedValue({
+    session: { ...session, reauthAt: Date.now() },
+    device: { id: deviceId, status: "approved" },
+  });
+  accounts.account.mockResolvedValue({ id: userId, bundle, bundleVersion: 1 });
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false });
+});
+
+function call(
+  path: string,
+  body?: unknown,
+  method = body === undefined ? "GET" : "POST",
+  headers: Record<string, string> = {},
+) {
+  return app.request(
+    serverRequest(path, {
+      method,
+      headers: {
+        Origin: env.APP_ORIGIN,
+        "X-Veylo-Request": "1",
+        "Content-Type": "application/json",
+        Cookie: "veylo_session=session-token",
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    undefined,
+    env,
+  );
+}
+function serverRequest(path: string, init: RequestInit) {
+  const request = new Request(`http://localhost/api${path}`, init);
+  // Browser Request strips server-only Origin/Cookie headers; Hono receives them on the Worker.
+  const headers = new Headers(init.headers);
+  if (typeof init.body === "string" && !headers.has("Content-Length"))
+    headers.set("Content-Length", String(new TextEncoder().encode(init.body).length));
+  Object.defineProperty(request, "headers", { value: headers });
+  return request;
+}
+async function result(response: Response) {
+  return { status: response.status, body: await response.json() };
+}
+// Browser Response hides Set-Cookie; inspect the outgoing headers before that browser filter.
+const cookies = () =>
+  [...appendHeader.mock.calls, ...setHeader.mock.calls]
+    .filter(([name]) => name.toLowerCase() === "set-cookie")
+    .map(([, value]) => value)
+    .join("; ");
+
+it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
+  const workspace = {
+    id: crypto.randomUUID(),
+    ownerId: userId,
+    metadata: bundle.vaults[0].master,
+    access: { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: bundle.vaults[0].master },
+  };
+  accounts.listWorkspaces.mockResolvedValue([workspace]);
+  expect((await result(await call("/workspaces"))).body).toEqual([workspace]);
+  expect((await call("/workspaces", workspace)).status).toBe(201);
+  expect((await call("/workspaces", { ...workspace, ownerId: crypto.randomUUID() })).status).toBe(
+    400,
+  );
+  expect(
+    (
+      await call("/workspaces", {
+        ...workspace,
+        access: { ...workspace.access, vaultId: crypto.randomUUID() },
+      })
+    ).status,
+  ).toBe(400);
+  const sharedVault = { id: workspace.id, userId, kind: "workspace", keyVersion: 1 };
+  accounts.vault.mockResolvedValue(sharedVault);
+  expect(
+    (await call(`/workspaces/${workspace.id}`, { metadata: workspace.metadata }, "PUT")).status,
+  ).toBe(200);
+  const invitation = {
+    id: crypto.randomUUID(),
+    token: "A".repeat(43),
+    encryptedKey: workspace.metadata,
+  };
+  expect((await call(`/workspaces/${workspace.id}/invitations`, invitation)).status).toBe(201);
+  expect(accounts.addInvitation).toHaveBeenCalledWith(
+    expect.objectContaining({ tokenHash: expect.any(String), workspaceId: workspace.id }),
+  );
+  expect(accounts.addInvitation.mock.calls[0][0].tokenHash).not.toBe(invitation.token);
+  accounts.vault.mockResolvedValue({ ...sharedVault, userId: crypto.randomUUID() });
+  expect(
+    (await call(`/workspaces/${workspace.id}`, { metadata: workspace.metadata }, "PUT")).status,
+  ).toBe(403);
+  expect((await call(`/workspaces/${workspace.id}/invitations`, invitation)).status).toBe(403);
+  expect((await call("/workspaces/invitations/preview", invitation)).status).toBe(404);
+  accounts.invitation.mockResolvedValue({ ...workspace, encryptedKey: invitation.encryptedKey });
+  expect((await call("/workspaces/invitations/preview", invitation)).status).toBe(200);
+  accounts.joinWorkspace.mockResolvedValue(true);
+  expect((await call("/workspaces/join", { ...invitation, access: workspace.access })).status).toBe(
+    200,
+  );
+  accounts.joinWorkspace.mockResolvedValue(false);
+  expect((await call("/workspaces/join", { ...invitation, access: workspace.access })).status).toBe(
+    409,
+  );
+});
+
+it("scopes shared sync to a membership and the workspace owner's stream", async () => {
+  const ownerId = crypto.randomUUID();
+  const workspaceId = crypto.randomUUID();
+  const change = encryptedItem({ vaultId: workspaceId });
+  const mutation = { id: change.revisionId, baseVersion: 0, item: change };
+  accounts.vault.mockResolvedValue({
+    id: workspaceId,
+    userId: ownerId,
+    kind: "workspace",
+    keyVersion: 1,
+  });
+  items.push.mockResolvedValue({ ok: true, event: syncEvent(change) });
+  expect((await call("/sync", mutation)).status).toBe(200);
+  expect(items.push).toHaveBeenCalledWith(ownerId, mutation);
+  items.pull.mockResolvedValue({ events: [], cursor: 0, more: false });
+  expect((await call(`/sync?workspace=${workspaceId}&cursor=0`)).status).toBe(200);
+  expect(items.pull).toHaveBeenCalledWith(ownerId, 0, workspaceId);
+  accounts.vault.mockResolvedValue(undefined);
+  expect((await call(`/sync?workspace=${workspaceId}`)).status).toBe(404);
+  expect((await call("/sync", mutation)).status).toBe(404);
+});
+
+it("serves public health with security headers and no storage access", async () => {
+  const response = await app.request("/api/health", {}, env);
+  expect(await result(response.clone())).toEqual({ status: 200, body: { ok: true } });
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(accounts.session).not.toHaveBeenCalled();
+});
+
+it("guards page sockets by exact origin, session, approval and page identity", async () => {
+  const id = crypto.randomUUID();
+  expect((await call(`/pages/${id}/socket`)).status).toBe(426);
+  expect(
+    (
+      await call(`/pages/${id}/socket`, undefined, "GET", {
+        Origin: "https://evil.example",
+        Upgrade: "websocket",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (await call("/pages/invalid/socket", undefined, "GET", { Upgrade: "websocket" })).status,
+  ).toBe(400);
+  expect(
+    (await call(`/pages/${id}/socket`, undefined, "GET", { Cookie: "", Upgrade: "websocket" }))
+      .status,
+  ).toBe(401);
+  accounts.session.mockResolvedValueOnce({ session, device: { status: "pending" } });
+  expect(
+    (await call(`/pages/${id}/socket`, undefined, "GET", { Upgrade: "websocket" })).status,
+  ).toBe(403);
+  await call(`/pages/${id}/socket`, undefined, "GET", {
+    Upgrade: "websocket",
+    "X-Veylo-User": "forged",
+  });
+  expect(env.PAGES.idFromName).toHaveBeenLastCalledWith(`${userId}:${id}`);
+  const stub = vi.mocked(env.PAGES.get).mock.results.at(-1)!.value;
+  const forwarded = vi.mocked(stub.fetch).mock.calls[0][0] as Request;
+  expect(forwarded.headers.get("X-Veylo-User")).toBe(userId);
+  expect(forwarded.headers.get("X-Veylo-Session")).toBe(session.id);
+});
+
+it.each<Record<string, string>>([
+  { Origin: "https://evil.example" },
+  { Origin: "" },
+  { "X-Veylo-Request": "" },
+  { "Content-Type": "text/plain" },
+  { "Content-Type": "" },
+])(
+  "rejects mutation requests with invalid CSRF headers %j before touching storage",
+  async (headers) => {
+    expect(await result(await call("/sync", {}, "POST", headers))).toEqual({
+      status: 403,
+      body: { error: "ORIGIN_REJECTED" },
+    });
+    expect(accounts.session).not.toHaveBeenCalled();
+  },
+);
+
+it("accepts JSON charset parameters but limits oversized bodies", async () => {
+  const response = await call("/logout", {}, "POST", {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+  expect(response.status).toBe(200);
+  const huge = await app.request(
+    serverRequest("/sync", {
+      method: "POST",
+      headers: { "Content-Length": "1100001" },
+      body: "x",
+    }),
+    undefined,
+    env,
+  );
+  expect(huge.status).toBe(413);
+  expect(accounts.vault).not.toHaveBeenCalled();
+});
+
+it("fails closed without a rate limiter and rejects exhausted API and auth limits", async () => {
+  env.RATE_LIMITER = undefined as unknown as Env["RATE_LIMITER"];
+  expect(await result(await call("/health"))).toEqual({
+    status: 503,
+    body: { error: "RATE_LIMITER_REQUIRED" },
+  });
+  env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
+  expect((await call("/health")).status).toBe(429);
+  env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: true }) };
+  env.AUTH_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
+  expect((await call("/auth/login/options", {})).status).toBe(429);
+  env.AUTH_LIMITER = undefined as unknown as Env["AUTH_LIMITER"];
+  expect((await call("/auth/login/options", {})).status).toBe(429);
+  expect(webauthn.generateAuthenticationOptions).not.toHaveBeenCalled();
+});
+
+it("keys auth and API throttling by the connecting IP", async () => {
+  webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
+  await call("/auth/login/options", {}, "POST", { "CF-Connecting-IP": "192.0.2.1" });
+  expect(env.AUTH_LIMITER.limit).toHaveBeenCalledWith({ key: "192.0.2.1" });
+  expect(env.RATE_LIMITER.limit).toHaveBeenCalledWith({ key: "auth:192.0.2.1" });
+  await call("/health");
+  expect(env.RATE_LIMITER.limit).toHaveBeenCalledWith({ key: "api:local" });
+});
+
+it("rejects missing, expired, and revoked sessions", async () => {
+  expect(await result(await call("/me", undefined, "GET", { Cookie: "" }))).toEqual({
+    status: 401,
+    body: { error: "AUTH_REQUIRED" },
+  });
+  accounts.session.mockResolvedValueOnce(undefined);
+  expect(await result(await call("/me"))).toEqual({
+    status: 401,
+    body: { error: "SESSION_EXPIRED" },
+  });
+  accounts.session.mockResolvedValueOnce({ session, device: { status: "revoked" } });
+  expect((await call("/me")).status).toBe(401);
+});
+
+it("allows pending devices to inspect identity and logout, but denies data access", async () => {
+  accounts.session.mockResolvedValue({ session, device: { status: "pending" } });
+  expect(await result(await call("/me"))).toEqual({
+    status: 200,
+    body: { userId, deviceId, approved: false },
+  });
+  for (const path of ["/keys", "/devices", "/sessions", "/sync", `/files/${crypto.randomUUID()}`])
+    expect(await result(await call(path))).toEqual({
+      status: 403,
+      body: { error: "DEVICE_APPROVAL_REQUIRED" },
+    });
+  const logout = await call("/logout", {});
+  expect(logout.status).toBe(200);
+  expect(cookies()).toContain("veylo_session=;");
+  expect(accounts.removeSession).toHaveBeenCalledWith(session.id);
+});
+
+it("returns only the current account's keys, devices, and sessions", async () => {
+  accounts.listDevices.mockResolvedValue([{ id: deviceId }]);
+  accounts.listSessions.mockResolvedValue([{ deviceId }]);
+  expect(await result(await call("/keys"))).toEqual({ status: 200, body: { bundle, version: 1 } });
+  expect(await result(await call("/devices"))).toEqual({ status: 200, body: [{ id: deviceId }] });
+  expect(await result(await call("/sessions"))).toEqual({ status: 200, body: [{ deviceId }] });
+  expect(accounts.listDevices).toHaveBeenCalledWith(userId);
+  expect(accounts.listSessions).toHaveBeenCalledWith(userId);
+});
+
+it("requires recent authentication for key and device changes at the exact expiry boundary", async () => {
+  const now = 1_800_000_000_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    accounts.session.mockResolvedValue({
+      session: { ...session, reauthAt: now - REAUTH_LIFETIME - 1 },
+      device: { status: "approved" },
+    });
+    for (const [path, body] of [
+      ["/keys", { bundle, baseVersion: 1 }],
+      [`/devices/${deviceId}/revoke`, {}],
+    ] as const)
+      expect(await result(await call(path, body))).toEqual({
+        status: 403,
+        body: { error: "REAUTH_REQUIRED" },
+      });
+    accounts.session.mockResolvedValue({
+      session: { ...session, reauthAt: now - REAUTH_LIFETIME },
+      device: { status: "approved" },
+    });
+    accounts.changeDevice.mockResolvedValue(true);
+    expect((await call(`/devices/${deviceId}/revoke`, {})).status).toBe(200);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it.each(["approve", "revoke"])(
+  "applies %s only to an owned device and returns 404 when unavailable",
+  async (action) => {
+    accounts.changeDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await result(await call(`/devices/${deviceId}/${action}`, {}))).toEqual({
+      status: 200,
+      body: { ok: true },
+    });
+    expect(accounts.changeDevice).toHaveBeenCalledWith(userId, deviceId, action);
+    expect((await call(`/devices/${deviceId}/${action}`, {})).status).toBe(404);
+    expect((await call(`/devices/invalid/${action}`, {})).status).toBe(400);
+    expect((await call(`/devices/${deviceId}/other`, {})).status).toBe(400);
+  },
+);
+
+it("accepts compatible key updates and a single-version rotation, rejecting stale compare-and-swap", async () => {
+  accounts.updateKeys
+    .mockResolvedValueOnce({ bundleVersion: 2 })
+    .mockResolvedValueOnce({ bundleVersion: 2 })
+    .mockResolvedValueOnce(undefined);
+  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toEqual({
+    status: 200,
+    body: { version: 2 },
+  });
+  const rotated = {
+    ...bundle,
+    vaults: bundle.vaults.map((v) => ({
+      ...v,
+      keyVersion: v.keyVersion + 1,
+      previous: [
+        ...v.previous,
+        { keyVersion: v.keyVersion, master: v.master, recovery: v.recovery },
+      ],
+    })),
+  };
+  expect((await call("/keys", { bundle: rotated, baseVersion: 1 })).status).toBe(200);
+  expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
+  expect((await call("/keys", { bundle, baseVersion: 2 })).status).toBe(409);
+  expect(
+    await result(
+      await call("/keys", { bundle: { ...bundle, id: crypto.randomUUID() }, baseVersion: 2 }),
+    ),
+  ).toEqual({ status: 409, body: { error: "KEY_CONFLICT" } });
+  accounts.account.mockResolvedValueOnce(undefined);
+  expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
+});
+
+it.each(["account", "vault-id", "vault-kind", "version-jump", "missing-vault", "history-loss"])(
+  "rejects a key update that changes %s",
+  async (kind) => {
+    const changed = structuredClone(bundle);
+    if (kind === "account") changed.id = crypto.randomUUID();
+    if (kind === "vault-id") changed.vaults[0].id = crypto.randomUUID();
+    if (kind === "vault-kind")
+      changed.vaults.reverse().forEach((v, i) => {
+        v.kind = i === 0 ? "notes" : "passwords";
+      });
+    if (kind === "version-jump") changed.vaults[0].keyVersion += 2;
+    if (kind === "missing-vault") changed.vaults.pop();
+    if (kind === "history-loss")
+      accounts.account.mockResolvedValueOnce({
+        bundle: {
+          ...bundle,
+          vaults: bundle.vaults.map((v) => ({
+            ...v,
+            previous: [{ keyVersion: 1, master: v.master, recovery: v.recovery }],
+          })),
+        },
+        bundleVersion: 1,
+      });
+    expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
+      status: 400,
+      body: { error: "VAULT_IDENTITY_MISMATCH" },
+    });
+    expect(accounts.updateKeys).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
+  "rejects unsafe sync cursor %s",
+  async (cursor) => {
+    expect((await call(`/sync?cursor=${cursor}`)).status).toBe(400);
+    expect(items.pull).not.toHaveBeenCalled();
+  },
+);
+
+it("defaults a missing cursor to zero and preserves repository error semantics", async () => {
+  items.pull.mockResolvedValueOnce({ events: [], cursor: 0, more: false });
+  expect(await result(await call("/sync"))).toEqual({
+    status: 200,
+    body: { events: [], cursor: 0, more: false },
+  });
+  expect(items.pull).toHaveBeenCalledWith(userId, 0);
+  for (const [error, status, message] of [
+    ["SYNC_ROLLBACK", 409, "SYNC_ROLLBACK"],
+    ["MUTATION_REUSE", 409, "MUTATION_REUSE"],
+    ["ITEM_NOT_FOUND", 404, "NOT_FOUND"],
+    ["SQL secret detail", 500, "REQUEST_FAILED"],
+  ] as const) {
+    items.pull.mockRejectedValueOnce(new Error(error));
+    expect(await result(await call("/sync?cursor=1"))).toEqual({
+      status,
+      body: { error: message },
+    });
+  }
+});
+
+it("accepts current and historical keys, returning precise conflicts and rejecting unknown versions", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const mutation = { id: item.revisionId, baseVersion: 0, item };
+  const event = syncEvent(item);
+  items.push
+    .mockResolvedValueOnce({ ok: true, event })
+    .mockResolvedValueOnce({ ok: false, item, version: 2 });
+  expect(await result(await call("/sync", mutation))).toEqual({ status: 200, body: event });
+  expect(items.push).toHaveBeenCalledWith(userId, mutation);
+  expect(await result(await call("/sync", mutation))).toEqual({
+    status: 409,
+    body: { item, version: 2 },
+  });
+  expect(
+    await result(await call("/sync", { ...mutation, item: { ...item, keyVersion: 999 } })),
+  ).toEqual({ status: 422, body: { error: "KEY_REFRESH_REQUIRED" } });
+  accounts.account.mockResolvedValueOnce({
+    bundle: {
+      ...bundle,
+      vaults: [
+        { ...bundle.vaults[0], keyVersion: 2, previous: [{ ...bundle.vaults[0], keyVersion: 1 }] },
+      ],
+    },
+  });
+  items.push.mockResolvedValueOnce({ ok: true, event });
+  expect((await call("/sync", mutation)).status).toBe(200);
+});
+
+it.each([undefined, { deleted: true, kind: "notes" }, { deleted: false, kind: "passwords" }])(
+  "denies sync into unavailable or retired vault %j",
+  async (vault) => {
+    accounts.vault.mockResolvedValueOnce(vault);
+    const item = encryptedItem();
+    expect((await call("/sync", { id: item.revisionId, baseVersion: 0, item })).status).toBe(404);
+    expect(items.push).not.toHaveBeenCalled();
+  },
+);
+
+it("rejects malformed JSON and invalid mutation IDs before accessing vault data", async () => {
+  const response = await app.request(
+    serverRequest("/sync", {
+      method: "POST",
+      headers: {
+        Origin: env.APP_ORIGIN,
+        "X-Veylo-Request": "1",
+        "Content-Type": "application/json",
+        Cookie: "veylo_session=x",
+      },
+      body: "{",
+    }),
+    undefined,
+    env,
+  );
+  expect(await result(response)).toEqual({ status: 400, body: { error: "INVALID_REQUEST" } });
+  const item = encryptedItem();
+  expect((await call("/sync", { id: crypto.randomUUID(), baseVersion: 0, item })).status).toBe(400);
+  expect(accounts.vault).not.toHaveBeenCalled();
+});
+
+it("uploads immutable attachments under the account namespace and accepts exact retries", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+    status: 200,
+    body: { id: asset.id },
+  });
+  expect(files.put).toHaveBeenCalledWith(`${userId}/${asset.id}`, JSON.stringify(asset), {
+    httpMetadata: { contentType: "application/octet-stream" },
+    onlyIf: { etagDoesNotMatch: "*" },
+  });
+  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(200);
+  expect(files.put).toHaveBeenCalledTimes(1);
+  expect(accounts.addAttachment).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: asset.id,
+      userId,
+      vaultId: asset.vaultId,
+      objectKey: `${userId}/${asset.id}`,
+    }),
+  );
+  files.get.mockResolvedValueOnce({ text: async () => "different encrypted content" });
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+    status: 409,
+    body: { error: "IMMUTABLE_FILE" },
+  });
+  files.put.mockResolvedValueOnce(null);
+  expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(409);
+});
+
+it("validates attachment ownership, path identity and stored JSON before returning bytes", async () => {
+  const item = encryptedItem();
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  expect((await call(`/files/${crypto.randomUUID()}`, asset, "PUT")).status).toBe(404);
+  for (const vault of [
+    undefined,
+    { deleted: true, kind: "notes" },
+    { deleted: false, kind: "passwords" },
+  ]) {
+    accounts.vault.mockResolvedValueOnce(vault);
+    expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(404);
+  }
+  expect(files.put).not.toHaveBeenCalled();
+  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  accounts.attachment.mockResolvedValue({
+    vaultId: asset.vaultId,
+    objectKey: `${userId}/${asset.id}`,
+  });
+  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({ status: 200, body: asset });
+  expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
+  accounts.vault.mockResolvedValueOnce(undefined);
+  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  files.get.mockResolvedValueOnce({ text: async () => "{" });
+  expect((await call(`/files/${asset.id}`)).status).toBe(400);
+  expect((await call("/files/invalid")).status).toBe(400);
+});
+
+it("issues single-use registration challenges with secure production cookie attributes", async () => {
+  env.APP_ORIGIN = "https://vault.example.org";
+  env.RP_ID = "vault.example.org";
+  accounts.account.mockResolvedValueOnce(undefined);
+  webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "challenge-value" });
+  const response = await call("/auth/register/options", { bundleId: userId });
+  expect(response.status).toBe(200);
+  expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
+  expect(
+    cookies()
+      .split(";")
+      .map((attribute) => attribute.trim()),
+  ).toEqual(
+    expect.arrayContaining(["Max-Age=300", "Path=/", "HttpOnly", "Secure", "SameSite=Strict"]),
+  );
+  expect(accounts.addChallenge).toHaveBeenCalledWith(
+    expect.objectContaining({
+      purpose: "register",
+      userId,
+      sessionId: null,
+      challenge: "challenge-value",
+    }),
+  );
+  expect(webauthn.generateRegistrationOptions).toHaveBeenCalledWith(
+    expect.objectContaining({
+      rpID: env.RP_ID,
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    }),
+  );
+  expect((await call("/auth/register/options", { bundleId: userId })).status).toBe(409);
+});
+
+it("rejects missing, consumed, cross-account and invalid registration challenges", async () => {
+  expect(await result(await call("/auth/register/verify", {}))).toEqual({
+    status: 400,
+    body: { error: "CHALLENGE_MISSING" },
+  });
+  const headers = { Cookie: "veylo_challenge=challenge-token" };
+  expect(await result(await call("/auth/register/verify", {}, "POST", headers))).toEqual({
+    status: 400,
+    body: { error: "CHALLENGE_EXPIRED" },
+  });
+  accounts.consumeChallenge.mockResolvedValue({
+    userId: crypto.randomUUID(),
+    challenge: "challenge",
+    deviceId,
+  });
+  const body = { response: {}, bundle, name: "browser" };
+  expect((await call("/auth/register/verify", body, "POST", headers)).status).toBe(400);
+  accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
+  for (const response of [null, [], "", false])
+    expect(
+      (await call("/auth/register/verify", { ...body, response }, "POST", headers)).status,
+    ).toBe(400);
+  webauthn.verifyRegistrationResponse.mockRejectedValueOnce(new Error("signature"));
+  expect(await result(await call("/auth/register/verify", body, "POST", headers))).toEqual({
+    status: 400,
+    body: { error: "PASSKEY_INVALID" },
+  });
+  for (const verified of [{ verified: false }, { verified: true }]) {
+    webauthn.verifyRegistrationResponse.mockResolvedValueOnce(verified);
+    expect((await call("/auth/register/verify", body, "POST", headers)).status).toBe(400);
+  }
+  expect(accounts.register).not.toHaveBeenCalled();
+});
+
+it.each([undefined, ["internal"]])(
+  "registers verified credentials and stores hashed tokens with transports %j",
+  async (transports) => {
+    accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
+    webauthn.verifyRegistrationResponse.mockResolvedValue({
+      verified: true,
+      registrationInfo: {
+        credential: {
+          id: "credential-id",
+          publicKey: new Uint8Array([251, 255]),
+          counter: 0,
+          transports,
+        },
+      },
+    });
+    const response = await call(
+      "/auth/register/verify",
+      { response: {}, bundle, name: "browser" },
+      "POST",
+      { Cookie: "veylo_challenge=x" },
+    );
+    expect(await result(response.clone())).toEqual({
+      status: 200,
+      body: { userId, deviceId, approved: true },
+    });
+    expect(accounts.register).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bundle,
+        deviceId,
+        name: "browser",
+        credential: {
+          id: "credential-id",
+          publicKey: "-_8",
+          counter: 0,
+          transports: transports ?? [],
+        },
+        deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      }),
+    );
+    expect(webauthn.verifyRegistrationResponse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedChallenge: "challenge",
+        expectedOrigin: env.APP_ORIGIN,
+        expectedRPID: env.RP_ID,
+        requireUserVerification: true,
+      }),
+    );
+    expect(cookies()).toContain("veylo_session=");
+    expect(cookies()).toContain("veylo_device=");
+  },
+);
+
+it("binds reauthentication challenges to both the current account and session", async () => {
+  webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
+  expect((await call("/auth/reauth/options", {})).status).toBe(200);
+  expect(accounts.addChallenge).toHaveBeenCalledWith(
+    expect.objectContaining({ purpose: "reauth", userId, sessionId: session.id }),
+  );
+  expect((await call("/auth/login/options", {})).status).toBe(200);
+  expect(accounts.addChallenge).toHaveBeenLastCalledWith(
+    expect.objectContaining({ purpose: "login", userId: null, sessionId: null }),
+  );
+});
+
+function authentication() {
+  accounts.consumeChallenge.mockResolvedValue({
+    userId,
+    sessionId: session.id,
+    deviceId,
+    challenge: "challenge",
+  });
+  accounts.passkey.mockResolvedValue({
+    id: "credential-id",
+    userId,
+    publicKey: "-_8",
+    counter: 1,
+    transports: ["internal"],
+  });
+  accounts.advanceCounter.mockResolvedValue({ counter: 2 });
+  webauthn.verifyAuthenticationResponse.mockResolvedValue({
+    verified: true,
+    authenticationInfo: { newCounter: 2 },
+  });
+}
+const authHeaders = {
+  Cookie: "veylo_challenge=x; veylo_session=old-session; veylo_device=known-device",
+};
+
+it("rejects absent credentials, invalid signatures and failed counter compare-and-swap", async () => {
+  authentication();
+  accounts.passkey.mockResolvedValueOnce(undefined);
+  expect(
+    (await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)).status,
+  ).toBe(400);
+  webauthn.verifyAuthenticationResponse.mockRejectedValueOnce(new Error("signature"));
+  expect(
+    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
+  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  webauthn.verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false });
+  expect(
+    (await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)).status,
+  ).toBe(400);
+  accounts.advanceCounter.mockResolvedValueOnce(undefined);
+  expect(
+    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
+  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(accounts.startSession).not.toHaveBeenCalled();
+});
+
+it("refuses reauthentication with another account or session and updates only the bound session", async () => {
+  authentication();
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    userId: crypto.randomUUID(),
+    sessionId: session.id,
+  });
+  expect(
+    (await call("/auth/reauth/verify", { id: "credential-id" }, "POST", authHeaders)).status,
+  ).toBe(400);
+  accounts.consumeChallenge.mockResolvedValueOnce({ userId, sessionId: "other-session" });
+  expect(
+    (await call("/auth/reauth/verify", { id: "credential-id" }, "POST", authHeaders)).status,
+  ).toBe(400);
+  expect(
+    await result(await call("/auth/reauth/verify", { id: "credential-id" }, "POST", authHeaders)),
+  ).toEqual({ status: 200, body: { ok: true } });
+  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.startSession).not.toHaveBeenCalled();
+});
+
+it("replaces the previous session for known approved devices and denies revoked ones", async () => {
+  authentication();
+  accounts.deviceByToken
+    .mockResolvedValueOnce({ id: deviceId, status: "approved" })
+    .mockResolvedValueOnce({ id: deviceId, status: "revoked" });
+  expect(
+    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
+  ).toEqual({ status: 200, body: { userId, deviceId, approved: true } });
+  expect(accounts.advanceCounter).toHaveBeenCalledWith("credential-id", 1, 2);
+  expect(webauthn.verifyAuthenticationResponse).toHaveBeenCalledWith(
+    expect.objectContaining({
+      credential: {
+        id: "credential-id",
+        publicKey: new Uint8Array([251, 255]),
+        counter: 1,
+        transports: ["internal"],
+      },
+      requireUserVerification: true,
+    }),
+  );
+  expect(accounts.removeSession).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f]{64}$/));
+  expect(accounts.startSession).toHaveBeenCalledWith(
+    expect.objectContaining({ userId, deviceId, id: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+  );
+  expect(
+    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
+  ).toEqual({ status: 403, body: { error: "DEVICE_REVOKED" } });
+  expect(accounts.startSession).toHaveBeenCalledTimes(1);
+});
+
+it("creates pending devices when no cookie is present and fails if persistence cannot create one", async () => {
+  authentication();
+  accounts.addDevice
+    .mockResolvedValueOnce({ id: deviceId, status: "pending" })
+    .mockResolvedValueOnce(undefined);
+  const response = await call("/auth/login/verify", { id: "credential-id" }, "POST", {
+    Cookie: "veylo_challenge=x",
+  });
+  expect(await result(response.clone())).toEqual({
+    status: 200,
+    body: { userId, deviceId, approved: false },
+  });
+  expect(cookies()).toContain("veylo_device=");
+  expect(accounts.addDevice).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userId,
+      status: "pending",
+      tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    }),
+  );
+  expect(accounts.removeSession).not.toHaveBeenCalled();
+  expect(
+    (await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)).status,
+  ).toBe(500);
+});

@@ -1,0 +1,143 @@
+# Veylo
+
+メモのための、ブラウザ内で暗号化するローカルファーストのワークスペース。TanStack Start / React 19 / Astryx / BlockNote と Hono を、一つの Cloudflare Worker として動かします。
+
+開発・型チェック・ビルド・テスト・Wrangler は **Bun 1.4.3 以上**で実行します。Node.js のインストールは不要です。本番サーバーの実行環境は Cloudflare workerd、暗号処理の実行環境はブラウザです。
+
+## 起動
+
+```sh
+cd /home/ken41/veylo
+bun install --frozen-lockfile
+bun run db:migrate
+bun run dev
+```
+
+<http://localhost:4317> を開き、12文字以上のマスターパスワードで保管庫を作成します。表示される復旧キーを安全な別の場所へ保管してください。ローカル利用にアカウントは不要です。登録前のアイテムも暗号化されて IndexedDB に保存されます。
+
+同期には「設定とセキュリティ → 端末管理」から Passkey を登録します。別のブラウザで同じ Passkey でログインし、既存端末の「設定とセキュリティ → 端末管理」で承認し、新端末で承認状態を確認してからマスターパスワードで解除してください。Passkey 認証だけでは保管庫は復号されません。
+
+## 操作
+
+- メモ: 新規ページ、親ページ、見出し・段落・各種リスト・コード・テーブル、ドラッグ操作、Markdown ショートカット、画像 / 添付（各5MB以下）、450ms 後の自動保存、全文検索、タグ、お気に入り、変更履歴。
+- 保管庫: 5分の無操作ロック、手動ロック、マスターパスワード変更、復旧キーによる解除とマスターパスワード再設定、VMK ローテーション。
+- 同期: ページごとの Yjs CRDT と Durable Objects / WebSocket、暗号文の outbox、再接続・冪等再送、削除同期。開いている同じページの同時編集は自動統合し、ほかのページの取得には30秒ごと / 再接続 / 手動の差分同期も使います。
+- バックアップ: 現在の全アイテム（削除状態を含む）と添付を暗号化形式で書き出し、マニフェスト認証後に復元。参照されている未取得の添付はオンラインで取得・検証してから書き出します。最大64MB。変更履歴の全世代はバックアップに含めません。復元は既存のアイテムを上書きせず、同一保管庫に不足するアイテムを追加します。
+- PWA: 本番ビルドで有効。アプリのコードと公開シェルをキャッシュし、オフラインで再読み込み・解除・編集できます。API 応答はキャッシュしません。端末で未取得の添付はオンラインで一度開く必要があります。
+- サイドバー: 右端をドラッグして幅を変更できます。境界にフォーカスすると矢印キー・Home・Endでも調整でき、幅はブラウザ内に保存されます。上部をまとめてスクロールし、タグと下部の設定・ロック操作は固定します。
+- ページ一覧: 親の直下に子をまとめ、字下げ・ガイド線・開閉ボタンで階層を表示します。同じ階層のページはドラッグ、またはAlt＋↑↓で並べ替えできます。子ページは親と一緒に移動します。並び順は暗号化して保存・同期し、ページを編集しても変わりません。
+
+パスワード管理機能は廃止しました。新しい保管庫はメモ専用です。既存の暗号化データと鍵は消去せず、旧保管庫やバックアップのメモを読み込めます。旧パスワード用データは一覧表示・編集・新規同期せず、暗号化バックアップには保持します。マスターパスワードと復旧キーによる保護は継続します。
+
+## ワークスペースの設定・参加
+
+サイドバー上部の選択欄でワークスペースを切り替え、その横の設定ボタン（または「設定とセキュリティ → ワークスペース」）から名前の変更・新規作成・招待・参加を操作できます。既存のメモは個人ワークスペースに引き継がれます。個人ワークスペースは自分専用で、名前を変更できます。
+
+追加ワークスペースの作成・招待・参加には、オンライン接続とパスキーでのログイン・端末承認が必要です。所有者は名前の変更と招待コードの発行ができ、参加者はそのワークスペースのすべてのメモを閲覧・編集できます。招待コードは7日間有効・1回限りで、受け取った側の「ワークスペースに参加」に入力します。個人メモや他のワークスペースは共有されません。
+
+名前とメモはワークスペースごとの鍵で暗号化されます。招待コードには鍵を復号する秘密が含まれるため、参加してほしい相手に安全な方法で伝えてください。この秘密や平文の鍵はサーバーへ送信しません。参加後に端末へ取得したメモはオフラインでも編集できます。バックアップには端末にある全ワークスペースのメモ・添付・暗号化した鍵を含みます。個人保管庫の鍵をローテーションしても共有ワークスペースの鍵は変わりません。メンバー削除・脱退と共有鍵のローテーションは現在の操作には含まれません。
+
+この修正を既存環境に反映する際は、アプリ更新前に `bun run db:migrate`（本番は `bun run db:migrate:remote`）で `0002_workspaces.sql` を適用してください。
+
+## Notionからインポート
+
+1. Notionのページの「… → エクスポート」で **Markdown & CSV** を選択し、サブページとそのフォルダーを含めて書き出します。ワークスペース全体のエクスポートも同形式で取り込めます。[Notionの公式手順](https://www.notion.com/help/export-your-content)
+2. Veyloの保管庫を解除し、「設定とセキュリティ → 保管庫 → Notionからインポート」を開きます。ページ一覧の追加ボタンの横からも開けます。
+3. ZIPを解凍せず選択し、ページ数・添付数と注意事項を確認して「インポート」を押します。取り込んだページが開き、そのまま編集できます。単独のUTF-8 Markdown / CSVにも対応します。
+
+タイトル、本文の標準的なブロック、フォルダーに基づく親子関係、エクスポート内のページ間リンク、画像・ファイルを取り込みます。NotionのページURLも、同じエクスポートに対応するページがあれば内部リンクに変換します。CSVは編集可能な通常の表になります。本文から参照されない同梱ファイルは「その他の添付ファイル」ページにまとめます。
+
+解析・変換・暗号化はブラウザ内で行い、平文のZIPや本文をサーバーへアップロードしません。検証と暗号化がすべて成功した後、ページ・添付・同期キューを一つのIndexedDBトランザクションで保存します。既存ページは上書きしません。同じエクスポートを再度取り込むとコピーが追加されます。
+
+入力ZIPと展開処理の累計は各64MB、各添付は5MB、Markdown / CSVは各512KB、取り込みページ・添付は各1000件、ZIP内のエントリーは5000件までです。CSVは100列・50000セルまで。変換後のページには既存の暗号文サイズ制限も適用します。Notion固有のデータベースのビュー・数式・リレーション、コメント、履歴、装飾や複雑なレイアウトの完全再現は対象外です。外部メディアは取得せずリンクに変換し、欠けた参照は取り込み前に表示します。HTML / PDF形式のエクスポートは対応していません。
+
+## 確認コマンド
+
+```sh
+bun --bun node_modules/@playwright/test/cli.js install chromium
+bun run typecheck
+bun run lint
+bun run test:cloudflare
+bun run test
+bun run test:coverage
+# 独立して実行（実装を一時的に書き換えてから復元するため、dev / 他のテストと同時実行しない）
+bun run test:mutation
+bun run test:e2e
+# 起動中の dev / preview を終了してから実行
+bun run test:pwa
+bun run build
+bun run deploy:check
+bun audit
+```
+
+`test` は Vitest Browser Mode を Bun で起動し、実際の Chromium / Web Crypto / IndexedDB で暗号と同期を検証します。Node のワーカープロセスに依存しません。`test:cloudflare` は本番と同じ互換日・フラグで API を workerd に読み込み、実 D1 / SQLite Durable Objects / WebSocket による保存・冪等再送・Hibernation 復帰・端末失効も検証します。`test:e2e` は仮想 WebAuthn 認証器、D1、R2、実 UI を利用します。`test:pwa` は本番ビルドと本番プレビューを使い、オフライン再読み込みを検証します。これらのテストにはローカルポートを開ける環境が必要です。
+
+`test:coverage` は未読込の実装も含めて計測し、`coverage/index.html` と JSON を生成します。`test:mutation` は重要な条件の変異を一つずつ検証し、`mutation-results/summary.json` に検出・生存・等価判定の理由を残します。網羅的なStrykerスコアとは区別しています。[計測範囲・結果・未達成箇所](docs/VERIFICATION.md)
+
+Vite+ と Cloudflare の Bun 互換処理は [scripts/bun-compat.ts](scripts/bun-compat.ts) に限定しています。Bun 内蔵 undici shim が Miniflare の dispatcher を無視する既知問題を、同じバージョンの実 undici で置換します。アプリの本番コードには含めません。[互換性の調査](docs/COMPATIBILITY.md)
+
+## バージョンと修正リリース
+
+アプリ全体のバージョンはルートの `package.json` の `version` だけで管理し、`0.1.0` から開始します。各モジュールの `apps/*/package.json` と `packages/*/package.json` には `version` を定義しません。設定画面にはルートの値を参照してアプリ全体のバージョンを表示します。
+
+修正リリースごとに、アプリ全体のパッチ番号を1つ上げます（`0.1.0` → `0.1.1` → `0.1.2`）。同じリリース内での複数の修正は1回の更新にまとめます。
+
+修正リリースでは、リポジトリのルートで次を実行します。
+
+```sh
+bun pm version patch --no-git-tag-version
+bun install --lockfile-only --ignore-scripts
+```
+
+ルートの `package.json` と更新された `bun.lock` を修正と一緒にコミットし、上記の確認コマンドで検証してからビルド・デプロイします。暗号・バックアップ・同期形式や DB スキーマのバージョンは、リリース番号とは別に互換性に基づいて管理します。
+
+## デプロイ
+
+1. `.env.example` を `.env` にコピーし、Cloudflare のアカウントID / APIトークンを設定します。ローカル開発には不要です。
+2. `bun run cf d1 create veylo-db` と `bun run cf r2 bucket create veylo-files` でリソースを作成します。
+3. [apps/web/wrangler.jsonc](apps/web/wrangler.jsonc) の D1 ID、R2 名、`APP_ORIGIN`（公開先の正確な HTTPS オリジン）、`RP_ID`（そのホスト名）を設定します。`localhost` と仮の D1 ID のままでは公開コマンドを拒否します。
+4. `bun run db:migrate:remote` でリモート D1 に適用します。
+5. `bun run deploy:check` → `bun run deploy`。どちらも現在の設定でビルドし直し、Cloudflare Vite plugin が生成する Wrangler 設定を使用します。`--config wrangler.jsonc` で生成設定のリダイレクトを迂回しないでください。`APP_ORIGIN` は末尾の `/` を付けないオリジンとし、HTTPS の localhost も公開先として拒否します。
+6. 同じ HTTPS ドメインで Passkey 登録 / ログイン / 新規端末承認を検証します。RP ID を変更すると既存 Passkey は使えなくなります。
+
+ページごとの `PageRoom` は `PAGES` Durable Object binding と `page-rooms-v1` の SQLite クラス移行で作成します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
+
+既存ページは最初の編集で CRDT 状態を追加します。同じ旧リビジョンから移行した端末同士は統合できます。共通の CRDT 履歴を持たない旧形式との競合では、従来の手動選択を残します。文字列・タグなど同じメタデータ欄の同時変更は Yjs の規則で一つに収束し、本文の文字編集は統合します。古いクライアントは CRDT 状態を保持しないため、同期端末をまとめて更新してください。CRDT の履歴も既存のページ暗号文サイズ上限に含みます。
+
+`nodejs_compat` は Workers の互換 API フラグで、開発に Node.js ランタイムを導入するものではありません。D1 マイグレーションにはスキーマと同期 / 鍵更新の原子的なトリガーがあります。Drizzle の自動生成に加えて `0001_atomic_events.sql` を必ず適用してください。
+
+### Cloudflare の実行環境と Free プラン
+
+本番は `workerd` + `nodejs_compat`（互換日 `2026-11-10`）です。この互換日では Node.js 互換機能は標準で有効になり、既存の明示フラグもそのまま使用できます。[Node.js 互換 API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)。Bun は開発・ビルド用で、本番リクエストに Bun API / Node.js サーバーは不要です。Argon2id、復号、Notion 解析はブラウザ内で実行します。
+
+公開シェルは TanStack Start の SPA モードで `dist/client/index.html` に事前生成し、Workers Static Assets から配信します。毎回の React SSR は不要です。生成した `_headers` はインラインスクリプトの SHA-256 を許可し、固定 nonce に依存しません。`/api` と `/api/*` は `run_worker_first` に指定してあり、ブラウザから直接開いても SPA の HTML へ置き換わりません。`bun run test:pwa` で本番プレビューの CSP・API ルーティング・オフライン再読込みを検証できます。
+
+Free プランにもデプロイできる構成ですが、**全機能が常に無料枠内で動くという保証はありません**。特に Passkey 検証、大きなページ、最大5MBの添付 JSON の検証・変換は、Free の CPU 上限を超える可能性があります。最大サイズを含めた本番運用は Workers Paid を推奨します。ローカルの workerd は本番の CPU 上限を再現しないため、Free を使う場合は公開先で CPU 時間と `exceededCpu` を確認してください。[Workers の制限](https://developers.cloudflare.com/workers/platform/limits/)
+
+| 対象            | Free の主な上限と実装側の対応                                                                                                                                                                                                                                                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker          | API 等の Worker 呼出しは10万件/日、CPU 10ms/リクエスト、メモリ128MB。画面は静的配信し、同期は最大100件かつ暗号文約1MBまでに分割します（単独で1MBを超える既存イベントは1件で返して進行を保証）。[公式制限](https://developers.cloudflare.com/workers/platform/limits/)                                                                                                             |
+| D1              | 1DB 500MB、全DB合計5GB、読み取り500万行/日、書き込み10万行/日、50クエリ/リクエスト、100パラメータ/SQL、行2MB。履歴鍵の登録は10件ずつの SQL を単一の原子的バッチにまとめます。通常 API 本文は1,100,000バイトまでです。[制限](https://developers.cloudflare.com/d1/platform/limits/)・[料金](https://developers.cloudflare.com/d1/platform/pricing/)                                |
+| Durable Objects | Free で利用できる SQLite 版を `new_sqlite_classes` で作成します。10万リクエスト/日、実行時間13,000 GB-s/日。WebSocket は Hibernation API を使用し、配信先の認可は一度の D1 クエリで確認します。25秒ごとのアプリの ping は認可を再確認するため休止中も起動し、D1 読取りと実行時間を消費します。[料金と無料枠](https://developers.cloudflare.com/durable-objects/platform/pricing/) |
+| R2              | Standard の無料枠は10GB-month、Class A 100万回/月、Class B 1000万回/月。添付 API 本文は Base64 化を含め7,100,000バイトまでです。R2 の有効化が別途必要で、無料枠を超える利用は従量課金です。[料金](https://developers.cloudflare.com/r2/pricing/)                                                                                                                                  |
+
+D1 には現在のアイテムに加えて変更履歴・同期イベントも保存され、各変更で複数行と索引への書込みが発生します。日次上限や保存容量に達するとクラウド操作が失敗するため、Cloudflare 側で利用量を確認してください。ブラウザ内の編集・暗号化バックアップはクラウドの利用枠に依存しません。
+
+## 構成と設計
+
+```text
+apps/web          TanStack Start、React、Astryx、BlockNote、Application ユースケース
+apps/api          Hono、Passkey、セッション、端末認可、暗号文 API
+packages/core     Item、階層ルール、DB 非依存の Repository 契約
+packages/crypto   Argon2id、AES-GCM、鍵ラップ、復旧、バックアップ認証
+packages/sync     outbox、カーソル、CAS 応答、競合 / 再送制御
+packages/storage  暗号文専用 Dexie ストア
+packages/api-client 検証付き同期通信
+packages/auth     セッショントークン、ハッシュ、有効期間
+packages/db       Drizzle スキーマ、D1 Repositories、SQL マイグレーション
+packages/shared   暗号 / 同期 / API のバージョン付き Zod スキーマ
+```
+
+[アーキテクチャ](docs/ARCHITECTURE.md) · [セキュリティ設計と限界](docs/SECURITY.md) · [公式ドキュメントと互換性](docs/COMPATIBILITY.md) · [検証結果](docs/VERIFICATION.md) · [実装計画](docs/PLAN.md)
+
+ブラウザや拡張機能自体の侵害、解除中の端末へのアクセス、既に復号済みの端末からの情報回収は E2EE で防げません。端末失効は以後のサーバーアクセスを止めるもので、オフライン端末から既存データを遠隔消去しません。初回端末での悪意あるサーバーによる完全な履歴巻き戻しを検証する外部チェックポイントはありません。実運用前には独立した暗号 / WebAuthn / 運用のレビューを実施してください。

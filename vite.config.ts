@@ -1,0 +1,48 @@
+import { defineConfig } from "vite-plus";
+import { playwright } from "@vitest/browser-playwright";
+import { d1Command } from "./tests/fixtures/d1-command";
+
+export default defineConfig({
+  server: { preTransformRequests: false },
+  optimizeDeps: {
+    entries: ["apps/web/src/ui/*.tsx"],
+    exclude: ["@tanstack/react-start/server-entry"],
+  },
+  test: {
+    include: ["packages/**/*.test.ts", "apps/**/*.test.ts", "tests/**/*.test.ts"],
+    testTimeout: 30000,
+    coverage: {
+      provider: "v8",
+      include: ["packages/*/src/**/*.ts", "apps/*/src/**/*.{ts,tsx}", "apps/web/pwa.ts"],
+      exclude: ["**/*.test.ts", "apps/web/src/routeTree.gen.ts"],
+      reporter: ["text", "json", "json-summary", "html"],
+      thresholds: {
+        statements: 86,
+        branches: 84,
+        functions: 77,
+        lines: 87,
+        "packages/{api-client,auth,core,shared,storage,sync}/src/index.ts": {
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
+        },
+        "apps/api/src/index.ts": { statements: 100, branches: 100, functions: 100, lines: 100 },
+        "packages/crypto/src/index.ts": {
+          statements: 100,
+          branches: 98,
+          functions: 100,
+          lines: 100,
+        },
+        "packages/db/src/**/*.ts": { statements: 100, branches: 95, functions: 100, lines: 100 },
+      },
+    },
+    browser: {
+      enabled: true,
+      headless: true,
+      provider: playwright(),
+      instances: [{ browser: "chromium", viewport: { width: 1280, height: 900 } }],
+      commands: { d1: d1Command },
+    },
+  },
+});

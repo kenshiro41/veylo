@@ -1,0 +1,122 @@
+import * as Y from "yjs";
+import { BlockNoteEditor, type Block } from "@blocknote/core";
+import { blocksToYXmlFragment, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
+import { itemSchema, type Item } from "@veylo/core";
+import { decode, encode } from "@veylo/crypto";
+import { idSchema } from "@veylo/shared";
+
+export interface PageDocument {
+  doc: Y.Doc;
+  id: string;
+  base: string;
+}
+let converter: BlockNoteEditor | undefined;
+const editor = () => (converter ??= BlockNoteEditor.create());
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const identify = (blocks: unknown[], path: string): unknown[] =>
+  blocks.map((value, i) => {
+    const block = value as Record<string, unknown>;
+    const id = `${path}-${i}`;
+    return {
+      ...block,
+      id: block.id ?? id,
+      ...(Array.isArray(block.children) ? { children: identify(block.children, id) } : {}),
+    };
+  });
+function writeBody(page: PageDocument, blocks: unknown[]) {
+  blocksToYXmlFragment(
+    editor(),
+    identify(blocks.length ? blocks : [{ type: "paragraph", content: [] }], page.id) as Block[],
+    page.doc.getXmlFragment("body"),
+  );
+}
+
+export function readPage(page: PageDocument): Item {
+  const fields = page.doc.getMap("page").toJSON();
+  if (fields.richText)
+    fields.blocks = yXmlFragmentToBlocks(editor(), page.doc.getXmlFragment("body"));
+  const item = itemSchema.parse(fields);
+  if (item.id !== page.id) throw new Error("CRDT のページIDが一致しません");
+  return item;
+}
+
+export function loadPage(value: unknown, revisionId: string, deleted = false): PageDocument {
+  const item = itemSchema.parse(value);
+  const state = (value as { crdt?: { v: number; base: string; state: string } }).crdt;
+  const doc = new Y.Doc();
+  try {
+    if (state !== undefined) {
+      if (
+        state.v !== 1 ||
+        !idSchema.safeParse(state.base).success ||
+        typeof state.state !== "string" ||
+        state.state.length > 1_000_000 ||
+        !/^[A-Za-z0-9_-]+$/.test(state.state)
+      )
+        throw new Error("CRDT の形式が不正です");
+      Y.applyUpdate(doc, decode(state.state), "remote");
+    } else {
+      // All devices migrating the same legacy revision must share the same seed operations.
+      const clientId = doc.clientID;
+      doc.clientID = 0;
+      doc.transact(() => {
+        const fields = doc.getMap("page");
+        for (const [key, value] of Object.entries(item)) fields.set(key, value);
+        fields.set("deleted", deleted);
+        writeBody({ doc, id: item.id, base: revisionId }, item.blocks);
+      });
+      doc.clientID = clientId;
+    }
+    const page = { doc, id: item.id, base: state?.base ?? revisionId };
+    if (!equal(readPage(page), item)) throw new Error("CRDT とページ本文が一致しません");
+    return page;
+  } catch (error) {
+    doc.destroy();
+    throw error;
+  }
+}
+
+export function pageDeleted(page: PageDocument) {
+  return page.doc.getMap("page").get("deleted") === true;
+}
+
+export function snapshotPage(page: PageDocument) {
+  return {
+    ...readPage(page),
+    crdt: { v: 1, base: page.base, state: encode(Y.encodeStateAsUpdate(page.doc)) },
+  };
+}
+
+export function prepareBody(page: PageDocument) {
+  if (page.doc.getMap("page").get("richText")) return;
+  page.doc.getMap("page").set("richText", true);
+}
+
+export function editPage(page: PageDocument, item: Item, previous?: Item, deleted = false) {
+  page.doc.transact(() => {
+    const fields = page.doc.getMap("page");
+    for (const [key, value] of Object.entries(item)) {
+      if (previous && equal(previous[key as keyof Item], value)) continue;
+      if (key === "blocks" && !equal(readPage(page).blocks, value))
+        writeBody(page, value as unknown[]);
+      if ((key !== "blocks" || !fields.get("richText")) && !equal(fields.get(key), value))
+        fields.set(key, value);
+    }
+    // Deleting a page must not be undone by an offline content edit.
+    if (deleted) fields.set("deleted", true);
+  });
+}
+
+export function mergePage(local: PageDocument, remote: PageDocument) {
+  if (local.id !== remote.id || local.base !== remote.base) return false;
+  const update = Y.encodeStateAsUpdate(remote.doc);
+  const candidate = loadPage(snapshotPage(local), local.base);
+  try {
+    Y.applyUpdate(candidate.doc, update, "remote");
+    readPage(candidate);
+  } finally {
+    candidate.doc.destroy();
+  }
+  Y.applyUpdate(local.doc, update, "remote");
+  return true;
+}

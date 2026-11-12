@@ -1,0 +1,91 @@
+import Dexie, { type EntityTable } from "dexie";
+import type { EncryptedItem, KeyBundle, Mutation, SyncEvent, Attachment } from "@veylo/shared";
+export interface LocalItem {
+  id: string;
+  item: EncryptedItem;
+  version: number;
+}
+export interface Conflict {
+  id: string;
+  local: EncryptedItem;
+  remote: EncryptedItem;
+  version: number;
+}
+export interface Meta {
+  key: string;
+  value: unknown;
+}
+export class LocalStore extends Dexie {
+  items!: EntityTable<LocalItem, "id">;
+  queue!: EntityTable<Mutation, "id">;
+  conflicts!: EntityTable<Conflict, "id">;
+  revisions!: EntityTable<
+    { id: string; itemId: string; item: EncryptedItem; version?: number },
+    "id"
+  >;
+  meta!: EntityTable<Meta, "key">;
+  attachments!: EntityTable<{ id: string; asset: Attachment; uploaded: number }, "id">;
+  constructor(name = "veylo-v1") {
+    super(name);
+    this.version(1).stores({
+      items: "id",
+      queue: "id, item.id",
+      conflicts: "id",
+      revisions: "id, itemId",
+      meta: "key",
+      attachments: "id, uploaded",
+    });
+  }
+  async bundle() {
+    return (await this.meta.get("bundle"))?.value as KeyBundle | undefined;
+  }
+  async save(item: EncryptedItem) {
+    await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
+      const previous = await this.items.get(item.id);
+      await this.revisions.put({ id: item.revisionId, itemId: item.id, item });
+      await this.items.put({ id: item.id, item, version: previous?.version ?? 0 });
+      await this.queue.where("item.id").equals(item.id).delete();
+      await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
+    });
+  }
+  async apply(event: SyncEvent) {
+    await this.transaction(
+      "rw",
+      [this.items, this.queue, this.conflicts, this.revisions],
+      async () => {
+        const current = await this.items.get(event.item.id);
+        const known = await this.revisions.get(event.item.revisionId);
+        if (known?.version && known.version !== event.version)
+          throw new Error("過去の暗号文の再送を検出しました");
+        if (current && event.version <= current.version) {
+          if (
+            event.version === current.version &&
+            !(await this.queue.where("item.id").equals(event.item.id).count()) &&
+            current.item.revisionId !== event.item.revisionId
+          )
+            throw new Error("同期データの差し替えを検出しました");
+          return;
+        }
+        const pending = (await this.queue.toArray()).some(
+          (m) => m.item.id === event.item.id && m.id !== event.mutationId,
+        );
+        if (current && pending && current.item.revisionId !== event.item.revisionId) {
+          await this.conflicts.put({
+            id: event.item.id,
+            local: current.item,
+            remote: event.item,
+            version: event.version,
+          });
+        } else {
+          await this.items.put({ id: event.item.id, item: event.item, version: event.version });
+        }
+        await this.revisions.put({
+          id: event.item.revisionId,
+          itemId: event.item.id,
+          item: event.item,
+          version: event.version,
+        });
+      },
+    );
+  }
+}

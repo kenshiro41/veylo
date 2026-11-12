@@ -1,0 +1,95 @@
+{
+  "format": "veylo-backup",
+  "version": 1,
+  "bundle": {
+    "v": 1,
+    "id": "74784355-b62a-418b-afd1-efad62eaecc7",
+    "kdf": {
+      "algorithm": "argon2id",
+      "salt": "1_LJPT0bXSXJPK-W45C8Ew",
+      "memory": 65536,
+      "iterations": 3,
+      "parallelism": 1
+    },
+    "vaults": [
+      {
+        "keyVersion": 1,
+        "master": {
+          "v": 1,
+          "iv": "FC8ev7DshZNn90kI",
+          "data": "wfjtflZshI6jqDL_rxF0kugGPlfza8PAnkndD6OqiNtjmayBGSHuTzSqUk4R7abB"
+        },
+        "recovery": {
+          "v": 1,
+          "iv": "hykdF8ZdfBTBhR0y",
+          "data": "KwYw6wrBBvhy2FyPKoWKd-sAcSt8PO2nyPdB2bmxAwhtgYk3Y3rvABEsK8vq3a7a"
+        },
+        "id": "23342fcd-8c78-4b98-9905-978312b0be0d",
+        "kind": "notes",
+        "previous": []
+      },
+      {
+        "keyVersion": 1,
+        "master": {
+          "v": 1,
+          "iv": "kSM1p9gefaVWa3lg",
+          "data": "hvHIGsrf9VeXpfPXNBtyAPKrCL1TzvSfATLfYIDh2NWAzjgdDoSG5NA0A9Bo1F5m"
+        },
+        "recovery": {
+          "v": 1,
+          "iv": "F-hs8wBDMpDBHM5_",
+          "data": "mnETookFk4nXq8QsxDPajAUQum_MH6Mhkjc1RgBiS9Bs3plKJQilrbL99oBXzdEI"
+        },
+        "id": "04413abd-774e-447d-b492-e7bb081b6b53",
+        "kind": "passwords",
+        "previous": []
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "0fb3d8ea-af2b-4c17-a9c0-5c126a954ff9",
+      "vaultId": "23342fcd-8c78-4b98-9905-978312b0be0d",
+      "revisionId": "0f6e4a32-1bda-4f0e-b8b4-6303de78b929",
+      "cryptoVersion": 1,
+      "keyVersion": 1,
+      "updatedAt": 1794416088840,
+      "deleted": false,
+      "wrappedKey": {
+        "v": 1,
+        "iv": "NiJYnLnaeXeur7K3",
+        "data": "T6QrVnjrTQZ_ZiyTbALEjkqC1hJzjY7Ck29HtMxLhVCRbLczMU9uPPuxHfUJOavD"
+      },
+      "content": {
+        "v": 1,
+        "iv": "_xorxpHvoZPvXsnW",
+        "data": "NrRiKFDJMGYym5xPrvTgmGaOTc-REuZoxBDIUM0rYfVTBvUb5y2NZx-RSXk3tF9C8_Nxw6iuLDu1mzNVndmU8s920wLPbJZpOdz4W2A_k-MGVmJ1FScfgYX-jAXCFKTnIm8VJAjy5By5qP2KDKgeqgEXp3xiIZlUtxd9UtP2gjIfl3K3QDFf2aapTxdqo1FsKxq3e05iF98icuLhkb4VfKV3FL_7MaH06NHMvj5HvwTSLY72KwZwNWvv9QBiFmFNE3MeDU9gthvRRnIyiw2aCewUBVxrJWqJ74y6kMkO172NwbB6zMZenCOGgdEojMhA5lRZaKsmyYUTmWsKld6v0Z-8sonrviqZa80w4yHY"
+      }
+    },
+    {
+      "id": "9204c39e-89a8-41e7-80e2-efaa08f64600",
+      "vaultId": "04413abd-774e-447d-b492-e7bb081b6b53",
+      "revisionId": "cef76e2f-b20a-47a5-984e-74af49475139",
+      "cryptoVersion": 1,
+      "keyVersion": 1,
+      "updatedAt": 1794416088846,
+      "deleted": false,
+      "wrappedKey": {
+        "v": 1,
+        "iv": "xn7DRxUz62QC7kUx",
+        "data": "EzNzshdMP6QUa-TjUmn-7BA2bov9xO-HEXsFNxiw8gs5ckosqYLxXsNoaedHBsgi"
+      },
+      "content": {
+        "v": 1,
+        "iv": "12SIcxYSofo86GX9",
+        "data": "QTeCsdHW34fycshwyIWkKNo005XbBAqaMCqpJ5Hi0R3x-POZqOP7q3HES5zyrNpItaBIPsV9uheArKjV2ncvYVpz5aO_scJ782wj6NVsvNBgkE4QpD4rWdmrQQ10jAZJ03kK32NT4QSViYFLDKBaxgqB6E4ia2SCo4obqlaGwOPuaMhM3BJRiUJdP8g9ZNjI53iminq72M3yGmjAaYChsXyPCVKnyEjDqgmBHE2Wco78mimBka8G0plcfgJAqUvadwzpd-TZRuifDtzNfaOjNcpZmThQfp33WVwc-w9POs8mehTOUuYNN3j41OqlO3ArlKCjYw"
+      }
+    }
+  ],
+  "attachments": [],
+  "manifest": {
+    "v": 1,
+    "iv": "xfhotPojoKQvHFN7",
+    "data": "NidjcXHtBW7zh4yoNUzx_7BVGWkDjayu6eTQDaHrMNPxbMPIE1HA8RJTyF2kE0iY"
+  }
+}

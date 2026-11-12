@@ -1,0 +1,472 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LocalStore } from "@veylo/storage";
+import { ApiError } from "@veylo/api-client";
+import type { EncryptedItem, Mutation, SyncEvent } from "@veylo/shared";
+import { synchronize } from "./index";
+import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
+import { encryptedItem } from "../../../tests/fixtures/encrypted";
+
+const vaultId = crypto.randomUUID();
+const encrypted = (id = crypto.randomUUID()) =>
+  encryptedItem({ id, vaultId, updatedAt: Date.now() });
+function server() {
+  const events: SyncEvent[] = [];
+  const items = new Map<string, SyncEvent>();
+  return {
+    events,
+    items,
+    async push(m: Mutation) {
+      const retry = events.find((e) => e.mutationId === m.id);
+      if (retry) return retry;
+      const current = items.get(m.item.id);
+      if ((current?.version ?? 0) !== m.baseVersion)
+        throw new ApiError(409, { item: current!.item, version: current!.version });
+      const event = {
+        cursor: events.length + 1,
+        mutationId: m.id,
+        version: m.baseVersion + 1,
+        item: m.item,
+      };
+      events.push(event);
+      items.set(m.item.id, event);
+      return event;
+    },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
+  };
+}
+const stores: LocalStore[] = [];
+function store() {
+  const db = new LocalStore(`veylo-test-${crypto.randomUUID()}`);
+  stores.push(db);
+  return db;
+}
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const db of stores.splice(0)) await db.delete();
+});
+
+describe("sync trust boundaries and recovery", () => {
+  it.each(["item", "vault"])(
+    "rejects a conflict for a different %s without replacing local data",
+    async (field) => {
+      const db = store();
+      const item = encrypted();
+      await db.save(item);
+      const remote = {
+        ...item,
+        ...(field === "item" ? { id: crypto.randomUUID() } : { vaultId: crypto.randomUUID() }),
+      };
+      await expect(
+        synchronize(db, {
+          ...server(),
+          async push() {
+            throw new ApiError(409, { item: remote, version: 1 });
+          },
+        }),
+      ).rejects.toThrow("一致");
+      expect((await db.items.get(item.id))?.item).toEqual(item);
+      expect(await db.conflicts.count()).toBe(0);
+      expect(await db.queue.count()).toBe(1);
+    },
+  );
+  it("acknowledges a sent revision after its local item was removed without recreating it", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.save(item);
+    const transport = server();
+    await synchronize(db, {
+      ...transport,
+      async push(m) {
+        const event = await transport.push(m);
+        await db.items.delete(item.id);
+        return event;
+      },
+      async pull(cursor) {
+        return { events: [], cursor, more: false };
+      },
+    });
+    expect(await db.items.count()).toBe(0);
+    expect(await db.queue.count()).toBe(0);
+    expect((await db.revisions.get(item.revisionId))?.version).toBe(1);
+  });
+
+  it("retains an orphaned queued change when the server reports a conflict", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.save(item);
+    await db.items.delete(item.id);
+    await synchronize(db, {
+      ...server(),
+      async push() {
+        throw new ApiError(409, { item, version: 1 });
+      },
+    });
+    expect(await db.queue.count()).toBe(1);
+    expect(await db.conflicts.count()).toBe(0);
+  });
+  it.each(["mutation", "revision", "item", "version"])(
+    "rejects a mismatched %s acknowledgement without losing the pending edit",
+    async (field) => {
+      const db = store();
+      const item = encrypted();
+      await db.save(item);
+      const transport = server();
+      await expect(
+        synchronize(db, {
+          ...transport,
+          async push(m) {
+            const event = await transport.push(m);
+            if (field === "mutation") event.mutationId = crypto.randomUUID();
+            if (field === "revision")
+              event.item = { ...event.item, revisionId: crypto.randomUUID() };
+            if (field === "item") event.item = { ...event.item, id: crypto.randomUUID() };
+            if (field === "version") event.version++;
+            return event;
+          },
+        }),
+      ).rejects.toThrow("一致");
+      expect((await db.queue.toArray())[0]).toEqual({ id: item.revisionId, item, baseVersion: 0 });
+      expect((await db.items.get(item.id))?.version).toBe(0);
+    },
+  );
+
+  it("skips a queued snapshot superseded by an edit before its turn to send", async () => {
+    const db = store();
+    const a = encrypted();
+    const b = encrypted();
+    await db.save(a);
+    await db.save(b);
+    const first = (await db.queue.toArray())[0];
+    const second = first.item.id === a.id ? b : a;
+    const edited = { ...second, revisionId: crypto.randomUUID() };
+    const transport = server();
+    await synchronize(db, {
+      ...transport,
+      async push(m) {
+        await db.save(edited);
+        return transport.push(m);
+      },
+    });
+    expect(transport.events).toHaveLength(1);
+    expect((await db.queue.toArray())[0].item).toEqual(edited);
+    await synchronize(db, transport);
+    expect(transport.events.at(-1)?.item).toEqual(edited);
+    expect(await db.queue.count()).toBe(0);
+  });
+
+  it("rejects malformed and rolled-back conflicts and retains the local mutation", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.apply({ item, mutationId: item.revisionId, cursor: 4, version: 4 });
+    const local = { ...item, revisionId: crypto.randomUUID() };
+    await db.save(local);
+    const transport = server();
+    for (const data of [{}, { item, version: 3 }]) {
+      await expect(
+        synchronize(db, {
+          ...transport,
+          async push() {
+            throw new ApiError(409, data);
+          },
+        }),
+      ).rejects.toThrow();
+      expect(await db.conflicts.count()).toBe(0);
+      expect((await db.queue.toArray())[0].item).toEqual(local);
+    }
+  });
+
+  it("consumes every page and resumes from the last committed cursor after a pull failure", async () => {
+    const db = store();
+    const a = encrypted();
+    const b = encrypted();
+    const transport = server();
+    const cursors: number[] = [];
+    let fail = true;
+    const paginated = {
+      ...transport,
+      async pull(cursor: number) {
+        cursors.push(cursor);
+        if (cursor === 1 && fail) {
+          fail = false;
+          throw new TypeError("offline");
+        }
+        const item = cursor === 0 ? a : b;
+        const next = cursor + 1;
+        return {
+          events: [{ item, mutationId: item.revisionId, cursor: next, version: 1 }],
+          cursor: next,
+          more: cursor === 0,
+        };
+      },
+    };
+    await expect(synchronize(db, paginated)).rejects.toThrow("offline");
+    expect((await db.meta.get("cursor"))?.value).toBe(1);
+    expect(await db.items.count()).toBe(1);
+    await synchronize(db, paginated);
+    expect(cursors).toEqual([0, 1, 1]);
+    expect((await db.meta.get("cursor"))?.value).toBe(2);
+    expect((await db.items.get(b.id))?.item).toEqual(b);
+  });
+
+  it.each(["mismatch", "duplicate", "beyond", "unknown-vault"])(
+    "rejects a %s pull page without advancing the persisted cursor",
+    async (kind) => {
+      const db = store();
+      await db.meta.put({ key: "cursor", value: 1 });
+      const item = encrypted();
+      const event = { item, mutationId: item.revisionId, cursor: 2, version: 1 };
+      let events = [event];
+      let cursor = 2;
+      if (kind === "mismatch") cursor = 3;
+      if (kind === "duplicate") events = [event, event];
+      if (kind === "beyond") events = [{ ...event, cursor: 3 }, event];
+      if (kind === "unknown-vault")
+        await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
+      await expect(
+        synchronize(db, {
+          ...server(),
+          async pull() {
+            return { events, cursor, more: false };
+          },
+        }),
+      ).rejects.toThrow();
+      expect((await db.meta.get("cursor"))?.value).toBe(1);
+      expect(await db.items.count()).toBe(kind === "duplicate" ? 1 : 0);
+    },
+  );
+
+  it("serializes simultaneous synchronizations with the actual browser lock", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.save(item);
+    const transport = server();
+    let release!: () => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const push = vi.fn(async (m: Mutation) => {
+      started();
+      await gate;
+      return transport.push(m);
+    });
+    const first = synchronize(db, { ...transport, push });
+    await entered;
+    const second = synchronize(db, { ...transport, push });
+    try {
+      const locks = await navigator.locks.query();
+      expect(locks.held?.filter((lock) => lock.name === "veylo-sync")).toHaveLength(1);
+      expect(locks.pending?.filter((lock) => lock.name === "veylo-sync")).toHaveLength(1);
+    } finally {
+      release();
+      await Promise.all([first, second]);
+    }
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(transport.events).toHaveLength(1);
+    expect(await db.queue.count()).toBe(0);
+  });
+
+  it("also synchronizes when the LockManager is unavailable", async () => {
+    vi.spyOn(navigator, "locks", "get").mockReturnValue(undefined as unknown as LockManager);
+    const db = store();
+    await db.save(encrypted());
+    await synchronize(db, server());
+    expect(await db.queue.count()).toBe(0);
+    expect((await db.meta.get("cursor"))?.value).toBe(1);
+  });
+});
+describe("local-first synchronization", () => {
+  it("rejects an unknown vault without discarding its pending change", async () => {
+    const db = store();
+    await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
+    await db.save(encrypted());
+    const transport = server();
+    await expect(synchronize(db, transport)).rejects.toThrow("不正な保管庫");
+    expect(await db.queue.count()).toBe(1);
+    expect(transport.events).toHaveLength(0);
+  });
+  it("syncs notes while retaining retired vault data locally", async () => {
+    const db = store();
+    await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
+    for (const item of legacyBackup.items) await db.save(item as EncryptedItem);
+    const transport = server();
+    await synchronize(db, transport);
+    const notesId = legacyBackup.bundle.vaults.find((v) => v.kind === "notes")!.id;
+    expect(transport.events).toHaveLength(1);
+    expect(transport.events[0].item.vaultId).toBe(notesId);
+    expect(await db.items.count()).toBe(2);
+    expect(await db.queue.count()).toBe(1);
+  });
+  it("keeps encrypted offline edits and coalesces pending updates without losing history", async () => {
+    const db = store();
+    const a = encrypted();
+    const b = { ...a, revisionId: crypto.randomUUID() };
+    await db.save(a);
+    await db.save(b);
+    expect(await db.queue.count()).toBe(1);
+    expect(await db.revisions.count()).toBe(2);
+    expect((await db.items.get(a.id))?.item).toEqual(b);
+    const transport = server();
+    await synchronize(db, transport);
+    expect(await db.queue.count()).toBe(0);
+    expect(transport.events[0].item).toEqual(b);
+  });
+  it("retries the same mutation after a lost response without duplicate events", async () => {
+    const db = store();
+    const a = encrypted();
+    await db.save(a);
+    const transport = server();
+    let lost = true;
+    const flaky = {
+      ...transport,
+      async push(m: Mutation) {
+        const result = await transport.push(m);
+        if (lost) {
+          lost = false;
+          throw new TypeError("connection lost");
+        }
+        return result;
+      },
+    };
+    await expect(synchronize(db, flaky)).rejects.toThrow("connection lost");
+    expect(await db.queue.count()).toBe(1);
+    await synchronize(db, flaky);
+    expect(transport.events).toHaveLength(1);
+    expect(await db.queue.count()).toBe(0);
+  });
+  it("propagates tombstones and incremental cursors to a second device", async () => {
+    const a = store();
+    const b = store();
+    const transport = server();
+    const item = encrypted();
+    await a.save(item);
+    await synchronize(a, transport);
+    await synchronize(b, transport);
+    await a.save({ ...item, deleted: true, revisionId: crypto.randomUUID() });
+    await synchronize(a, transport);
+    await synchronize(b, transport);
+    expect((await b.items.get(item.id))?.item.deleted).toBe(true);
+    expect((await b.meta.get("cursor"))?.value).toBe(2);
+  });
+  it("preserves both versions of simultaneous edits and blocks automatic overwrite", async () => {
+    const a = store();
+    const b = store();
+    const transport = server();
+    const item = encrypted();
+    await a.save(item);
+    await synchronize(a, transport);
+    await synchronize(b, transport);
+    const local = { ...item, revisionId: crypto.randomUUID() };
+    const remote = { ...item, revisionId: crypto.randomUUID() };
+    await a.save(local);
+    await b.save(remote);
+    await synchronize(a, transport);
+    await synchronize(b, transport);
+    const conflict = await b.conflicts.get(item.id);
+    expect(conflict?.local).toEqual(remote);
+    expect(conflict?.remote).toEqual(local);
+    expect(await b.queue.count()).toBe(1);
+    await synchronize(b, transport);
+    expect(transport.events).toHaveLength(2);
+  });
+  it("rebases an edit made while its previous revision is in flight", async () => {
+    const db = store();
+    const transport = server();
+    const a = encrypted();
+    const b = { ...a, revisionId: crypto.randomUUID() };
+    await db.save(a);
+    let changed = false;
+    await synchronize(db, {
+      ...transport,
+      async push(m) {
+        const event = await transport.push(m);
+        if (!changed) {
+          changed = true;
+          await db.save(b);
+        }
+        return event;
+      },
+    });
+    const queue = await db.queue.toArray();
+    expect(queue).toHaveLength(1);
+    expect(queue[0].baseVersion).toBe(1);
+    await synchronize(db, transport);
+    expect(transport.items.get(a.id)?.item).toEqual(b);
+  });
+  it("accepts historical pull events after multiple acknowledged pushes", async () => {
+    const db = store();
+    const transport = server();
+    const a = encrypted();
+    await db.save(a);
+    await synchronize(db, transport);
+    await db.meta.put({ key: "cursor", value: 0 });
+    await db.save({ ...a, revisionId: crypto.randomUUID() });
+    await synchronize(db, transport);
+    expect((await db.items.get(a.id))?.version).toBe(2);
+  });
+  it("rejects a cursor rollback and a non-progressing page", async () => {
+    const db = store();
+    await db.meta.put({ key: "cursor", value: 10 });
+    const transport = server();
+    await expect(
+      synchronize(db, {
+        ...transport,
+        async pull() {
+          return { events: [], cursor: 9, more: false };
+        },
+      }),
+    ).rejects.toThrow("巻き戻し");
+    await expect(
+      synchronize(db, {
+        ...transport,
+        async pull() {
+          return { events: [], cursor: 10, more: true };
+        },
+      }),
+    ).rejects.toThrow();
+  });
+  it("does not acknowledge a failed request", async () => {
+    const db = store();
+    await db.save(encrypted());
+    const transport = server();
+    await expect(
+      synchronize(db, {
+        ...transport,
+        async push() {
+          throw new ApiError(401, {});
+        },
+      }),
+    ).rejects.toThrow();
+    expect(await db.queue.count()).toBe(1);
+  });
+  it("rejects replaying an acknowledged old ciphertext as a new version", async () => {
+    const db = store();
+    const transport = server();
+    const item = encrypted();
+    await db.save(item);
+    await synchronize(db, transport);
+    await expect(db.apply({ ...transport.events[0], cursor: 2, version: 2 })).rejects.toThrow(
+      "再送",
+    );
+  });
+  it("rejects acknowledgements for a different mutation", async () => {
+    const db = store();
+    const transport = server();
+    await db.save(encrypted());
+    await expect(
+      synchronize(db, {
+        ...transport,
+        async push(m) {
+          return { ...(await transport.push(m)), mutationId: crypto.randomUUID() };
+        },
+      }),
+    ).rejects.toThrow("一致");
+    expect(await db.queue.count()).toBe(1);
+  });
+});

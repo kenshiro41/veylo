@@ -1,0 +1,85 @@
+import type { LocalStore } from "@veylo/storage";
+import { api, ApiError } from "@veylo/api-client";
+import { conflictSchema, type SyncEvent } from "@veylo/shared";
+export async function synchronize(db: LocalStore, transport = api, vaultId?: string) {
+  // A browser-wide lock also serializes sync across open tabs.
+  const run = async () => {
+    const bundle = await db.bundle();
+    const queue = await db.queue.toArray();
+    for (const mutation of queue) {
+      if (vaultId && mutation.item.vaultId !== vaultId) continue;
+      const vault = bundle?.vaults.find((v) => v.id === mutation.item.vaultId);
+      if (bundle && !vault && !vaultId) throw new Error("不正な保管庫の同期要求を検出しました");
+      if (vault && vault.kind !== "notes") continue;
+      if (await db.conflicts.get(mutation.item.id)) continue;
+      try {
+        const queued = await db.queue.get(mutation.id);
+        if (!queued) continue;
+        const event = await transport.push(queued);
+        if (
+          event.mutationId !== queued.id ||
+          event.item.revisionId !== queued.id ||
+          event.item.id !== queued.item.id ||
+          event.version !== queued.baseVersion + 1
+        )
+          throw new Error("同期応答が送信した変更と一致しません");
+        await db.transaction("rw", [db.items, db.queue, db.revisions], async () => {
+          const latest = await db.items.get(mutation.item.id);
+          if (latest) await db.items.put({ ...latest, version: event.version });
+          await db.queue.delete(mutation.id);
+          await db.queue
+            .where("item.id")
+            .equals(mutation.item.id)
+            .modify({ baseVersion: event.version });
+          await db.revisions.update(event.item.revisionId, { version: event.version });
+        });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409) throw error;
+        const conflict = conflictSchema.parse(error.data);
+        const remote = conflict.item;
+        if (remote.id !== mutation.item.id || remote.vaultId !== mutation.item.vaultId)
+          throw new Error("同期応答が送信した変更と一致しません");
+        const local = await db.items.get(mutation.item.id);
+        if (local && conflict.version < local.version)
+          throw new Error("同期バージョンの巻き戻しを検出しました");
+        if (local)
+          await db.conflicts.put({
+            id: mutation.item.id,
+            local: local.item,
+            remote,
+            version: conflict.version,
+          });
+      }
+    }
+    const cursorKey =
+      vaultId && !bundle?.vaults.some((v) => v.id === vaultId) ? `cursor:${vaultId}` : "cursor";
+    let cursor = Number((await db.meta.get(cursorKey))?.value ?? 0);
+    let more = true;
+    while (more) {
+      const page = await transport.pull(cursor);
+      if (page.cursor < cursor || (page.more && page.cursor === cursor))
+        throw new Error("同期カーソルの巻き戻しを検出しました");
+      if (page.cursor !== (page.events.at(-1)?.cursor ?? cursor))
+        throw new Error("同期カーソルがイベントと一致しません");
+      const bundle = await db.bundle();
+      for (const event of page.events) {
+        if (event.cursor <= cursor) throw new Error("同期イベントの順序が不正です");
+        if (
+          event.cursor > page.cursor ||
+          (vaultId
+            ? event.item.vaultId !== vaultId
+            : bundle && !bundle.vaults.some((v) => v.id === event.item.vaultId))
+        )
+          throw new Error("不正な同期イベント");
+        await db.apply(event as SyncEvent);
+        cursor = event.cursor;
+      }
+      cursor = page.cursor;
+      more = page.more;
+      await db.meta.put({ key: cursorKey, value: cursor });
+    }
+  };
+  if (typeof navigator !== "undefined" && navigator.locks)
+    return navigator.locks.request("veylo-sync", run);
+  return run();
+}

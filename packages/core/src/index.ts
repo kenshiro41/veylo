@@ -1,0 +1,103 @@
+import { z } from "zod";
+export type { ItemRepository } from "./repository";
+export const itemSchema = z.object({
+  id: z.string().uuid(),
+  kind: z.literal("notes"),
+  title: z.string().max(300),
+  icon: z.string().max(16),
+  tags: z
+    .array(z.string().max(40, "タグ名は40文字以内で入力してください。"))
+    .max(
+      20,
+      "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+    ),
+  parentId: z.string().uuid().nullable(),
+  favorite: z.boolean(),
+  order: z.number().finite().default(0),
+  blocks: z.array(z.unknown()).max(10000),
+});
+export type Item = z.infer<typeof itemSchema>;
+export function createItem(parentId: string | null = null): Item {
+  return {
+    id: crypto.randomUUID(),
+    kind: "notes",
+    title: "無題のページ",
+    icon: "📄",
+    tags: [],
+    parentId,
+    favorite: false,
+    order: 0,
+    blocks: [],
+  };
+}
+const compareOrder = (a: Item, b: Item) => a.order - b.order || a.id.localeCompare(b.id);
+export function orderedPages(items: Item[]) {
+  const children = new Map<string | null, Item[]>();
+  for (const item of items) {
+    const siblings = children.get(item.parentId) ?? [];
+    siblings.push(item);
+    children.set(item.parentId, siblings);
+  }
+  for (const siblings of children.values()) siblings.sort(compareOrder);
+  const result: Item[] = [];
+  const seen = new Set<string>();
+  const append = (roots: Item[]) => {
+    const pending = roots.toReversed();
+    while (pending.length) {
+      const item = pending.pop()!;
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      result.push(item);
+      pending.push(...(children.get(item.id)?.toReversed() ?? []));
+    }
+  };
+  append(children.get(null) ?? []);
+  append([...items].sort(compareOrder));
+  return result;
+}
+export function reorderPages(
+  items: Item[],
+  id: string,
+  targetId: string,
+  placement: "before" | "after",
+) {
+  const item = items.find((page) => page.id === id);
+  const target = items.find((page) => page.id === targetId);
+  if (!item || !target || id === targetId) return [];
+  if (item.parentId !== target.parentId) throw new Error("同じ階層のページに移動してください");
+  const original = items.filter((page) => page.parentId === item.parentId).sort(compareOrder);
+  const siblings = original.filter((page) => page.id !== id);
+  const index =
+    siblings.findIndex((page) => page.id === targetId) + (placement === "after" ? 1 : 0);
+  siblings.splice(index, 0, item);
+  if (siblings.every((page, i) => page.id === original[i].id)) return [];
+  const previous = siblings[index - 1]?.order;
+  const next = siblings[index + 1]?.order;
+  const order =
+    previous === undefined
+      ? next! - 1
+      : next === undefined
+        ? previous + 1
+        : previous + (next - previous) / 2;
+  if (
+    Number.isFinite(order) &&
+    (previous === undefined || order > previous) &&
+    (next === undefined || order < next)
+  )
+    return [{ ...item, order }];
+  // 旧データの同順位や浮動小数点の桁不足がある場合だけ、兄弟ページの順位を振り直す。
+  return siblings
+    .map((page, order) => ({ ...page, order }))
+    .filter((page, i) => page.order !== siblings[i].order);
+}
+export function assertParent(item: Item, items: Item[]) {
+  const seen = new Set([item.id]);
+  let parent = item.parentId;
+  while (parent) {
+    if (seen.has(parent)) throw new Error("ページを循環させることはできません");
+    seen.add(parent);
+    const next = items.find((i) => i.id === parent);
+    if (!next || next.kind !== item.kind) throw new Error("親ページが見つかりません");
+    parent = next.parentId;
+  }
+}

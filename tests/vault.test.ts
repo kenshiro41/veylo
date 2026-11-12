@@ -1,0 +1,721 @@
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  add,
+  attachmentUrl,
+  backup,
+  checkApproval,
+  conflicts,
+  connect,
+  connectKeys,
+  createWorkspace,
+  renameWorkspace,
+  switchWorkspace,
+  inviteToWorkspace,
+  joinWorkspace,
+  createVault,
+  db,
+  disconnect,
+  history,
+  initialize,
+  lockVault,
+  movePage,
+  openVault,
+  remove,
+  report,
+  resolve,
+  restore,
+  rotate,
+  save,
+  syncNow,
+  updatePassword,
+  uploadAttachment,
+  useVault,
+  verifyMaster,
+} from "../apps/web/src/application/vault.client";
+import { createItem, orderedPages } from "../packages/core/src/index";
+import {
+  createBackup,
+  decryptItem,
+  encryptAttachment,
+  encryptItem,
+  itemKey,
+  setup,
+  unlock,
+  verifyBackup,
+  newWorkspace,
+  workspaceKeyBytes,
+  encryptWorkspaceInvitation,
+  encode,
+} from "../packages/crypto/src/index";
+import { ApiError } from "../packages/api-client/src/index";
+import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/page-crdt.client";
+
+const password = "vault behavior test master password";
+let initial: Awaited<ReturnType<typeof setup>>;
+beforeAll(async () => {
+  initial = await setup(password);
+});
+beforeEach(async () => {
+  await db.open();
+  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  await db.meta.put({ key: "bundle", value: initial.bundle });
+  await openVault(initial.recoveryKey, true);
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  try {
+    await lockVault();
+  } finally {
+    await db.delete();
+    useVault.setState(useVault.getInitialState(), true);
+  }
+});
+
+function mockApi(handler: (path: string, body: any, method: string) => unknown | Promise<unknown>) {
+  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
+    Response.json(
+      input === "/api/workspaces" && (init?.method ?? "GET") === "GET"
+        ? ((await db.meta.get("workspaces"))?.value ?? [])
+        : await handler(
+            String(input),
+            init?.body ? JSON.parse(String(init.body)) : undefined,
+            init?.method ?? "GET",
+          ),
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+it("renames the personal workspace, isolates offline workspace edits, and backs up their keys", async () => {
+  await renameWorkspace("  自分のノート  ");
+  const personal = useVault.getState().workspaceId!;
+  const item = { ...createItem(), title: "personal only" };
+  await save(item);
+  const shared = await newWorkspace(initial.bundle, initial.keys, "チーム");
+  const cached = (await db.meta.get("workspaces"))!.value as object[];
+  await db.meta.put({ key: "workspaces", value: [...cached, shared] });
+  await lockVault();
+  expect(useVault.getState().workspaces).toEqual([]);
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().workspaces.map((w) => w.name)).toEqual(["自分のノート", "チーム"]);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([]);
+  const page = { ...createItem(), title: "shared only" };
+  const saving = save(page);
+  await switchWorkspace(personal);
+  await saving;
+  expect(useVault.getState().items).toEqual([item]);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([page]);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState()).toMatchObject({ workspaceId: shared.id, items: [page] });
+  const text = await backup(password);
+  expect(text).not.toContain("personal only");
+  expect(text).not.toContain("チーム");
+  const verified = await verifyBackup(JSON.parse(text), password);
+  expect(verified.backup.items).toHaveLength(2);
+  expect(verified.keys.has(shared.id)).toBe(true);
+  await lockVault();
+  await db.delete();
+  await db.open();
+  useVault.setState(useVault.getInitialState(), true);
+  await restore(text, password);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([page]);
+  await switchWorkspace(personal);
+  expect(useVault.getState().items).toEqual([item]);
+  await expect(renameWorkspace(" ")).rejects.toThrow("名前を入力");
+});
+
+it("requires a connected approved account to create or join a workspace", async () => {
+  await expect(createWorkspace("Team")).rejects.toThrow("パスキー");
+  await expect(joinWorkspace("invalid")).rejects.toThrow("パスキー");
+  await expect(inviteToWorkspace()).rejects.toThrow("パスキー");
+  useVault.setState({ cloud: true, approved: true });
+  await expect(joinWorkspace("invalid")).rejects.toThrow("招待コード");
+  await expect(inviteToWorkspace()).rejects.toThrow("所有者");
+});
+
+it("does not consume an invitation when its workspace metadata cannot be authenticated", async () => {
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "Invited team");
+  const raw = await workspaceKeyBytes(initial.keys, initial.bundle, workspace);
+  const id = crypto.randomUUID();
+  const token = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const encryptedKey = await encryptWorkspaceInvitation(raw, workspace.id, id, secret);
+  raw.fill(0);
+  const fetch = mockApi(() => ({
+    ...workspace,
+    metadata: initial.bundle.vaults[0].master,
+    encryptedKey,
+  }));
+  useVault.setState({ cloud: true, approved: true });
+  await expect(joinWorkspace(`${id}.${token}.${secret}`)).rejects.toThrow();
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces/invitations/preview"]);
+  expect(useVault.getState().workspaces).toHaveLength(1);
+});
+
+it("creates ordered siblings and children, selects new pages, and preserves edits across locking", async () => {
+  await add();
+  const root = useVault.getState().items[0];
+  await add(root.id);
+  await add();
+  const state = useVault.getState();
+  expect(state.items.map((item) => item.order)).toEqual([0, 0, 1]);
+  expect(state.selected).toBe(state.items[2].id);
+  const edited = {
+    ...root,
+    title: "private title",
+    tags: ["tag"],
+    blocks: [{ type: "paragraph", content: "secret body" }],
+  };
+  const pending = save(edited);
+  edited.title = "caller mutation";
+  await pending;
+  expect(useVault.getState().items.find((item) => item.id === root.id)?.title).toBe(
+    "private title",
+  );
+  expect(useVault.getState().pending).toBe(3);
+  expect(JSON.stringify(await db.items.toArray())).not.toContain("secret body");
+  await lockVault();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((item) => item.id === root.id)?.title).toBe(
+    "private title",
+  );
+});
+
+it("refuses writes and moves while locked without changing persisted content", async () => {
+  const item = createItem();
+  await save(item);
+  await lockVault();
+  await expect(save({ ...item, title: "locked write" })).rejects.toThrow("ロック");
+  await expect(movePage(item.id, item.id, "before")).rejects.toThrow("ロック");
+  expect(await db.revisions.count()).toBe(1);
+});
+
+it("still locks and clears decrypted state after a local write failure", async () => {
+  const failure = () => {
+    throw new Error("storage unavailable");
+  };
+  db.queue.hook("creating", failure);
+  try {
+    await expect(save(createItem())).rejects.toThrow("storage unavailable");
+  } finally {
+    db.queue.hook("creating").unsubscribe(failure);
+  }
+  await expect(lockVault()).resolves.toBeUndefined();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
+  await openVault(initial.recoveryKey, true);
+  await save(createItem());
+  expect(await db.items.count()).toBe(1);
+});
+
+it("rejects invalid page structure before persisting or changing UI state", async () => {
+  const item = createItem();
+  expect(() => save({ ...item, title: "A".repeat(301) })).toThrow();
+  expect(() => save({ ...item, parentId: item.id })).toThrow("循環");
+  expect(await db.items.count()).toBe(0);
+  expect(useVault.getState().items).toEqual([]);
+});
+
+it("reparents children before tombstoning their parent and keeps both revisions in history", async () => {
+  const parent = createItem();
+  const child = createItem(parent.id);
+  await save(parent);
+  await save(child);
+  await remove(parent);
+  expect(useVault.getState().items).toEqual([{ ...child, parentId: null }]);
+  expect(useVault.getState().selected).toBe(child.id);
+  expect((await db.items.get(parent.id))?.item.deleted).toBe(true);
+  expect((await history(parent.id)).map((row) => row.item)).toEqual([parent, parent]);
+  await remove({ ...child, parentId: null });
+  expect(useVault.getState().selected).toBeNull();
+});
+
+it("keeps history newest first and returns no revisions for an unknown page", async () => {
+  const item = createItem();
+  vi.spyOn(Date, "now").mockReturnValue(100);
+  await save(item);
+  vi.spyOn(Date, "now").mockReturnValue(200);
+  await save({ ...item, title: "new title" });
+  const entries = await history(item.id);
+  expect(entries.map((entry) => [entry.date, entry.item.title])).toEqual([
+    [200, "new title"],
+    [100, item.title],
+  ]);
+  expect(new Set(entries.map((entry) => entry.id)).size).toBe(2);
+  expect(await history(crypto.randomUUID())).toEqual([]);
+});
+
+it("persists reordering and treats already ordered moves as a no-op", async () => {
+  await add();
+  await add();
+  const [a, b] = useVault.getState().items;
+  await movePage(a.id, b.id, "before");
+  expect(await db.revisions.count()).toBe(2);
+  await movePage(b.id, a.id, "before");
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(orderedPages(useVault.getState().items).map((item) => item.id)).toEqual([b.id, a.id]);
+  expect(await db.revisions.count()).toBe(3);
+});
+
+it("rejects an incorrect password and clears decrypted state after encountering corrupted stored data", async () => {
+  await save(createItem());
+  await lockVault();
+  await expect(openVault("wrong password")).rejects.toThrow();
+  expect(useVault.getState().phase).toBe("locked");
+  const row = (await db.items.toArray())[0];
+  await db.items.put({
+    ...row,
+    item: { ...row.item, content: { ...row.item.content, data: "AAAA" } },
+  });
+  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
+});
+
+it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking", async (kind) => {
+  const item = createItem();
+  const vault = initial.bundle.vaults[0];
+  const encrypted = await encryptItem(
+    initial.keys.get(vault.id)!,
+    kind === "unknown-vault" ? crypto.randomUUID() : vault.id,
+    1,
+    item.id,
+    { ...item, id: crypto.randomUUID() },
+  );
+  await db.items.put({ id: item.id, item: encrypted, version: 0 });
+  await lockVault();
+  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow(
+    kind === "unknown-vault" ? "不正な保管庫" : "識別情報",
+  );
+  expect(useVault.getState().items).toEqual([]);
+});
+
+it("keeps an existing vault when creation is requested again", async () => {
+  await expect(createVault(password)).rejects.toThrow("既に作成");
+  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(useVault.getState().phase).toBe("locked");
+});
+
+it("initializes for local use when unauthenticated and does not bind a different account", async () => {
+  await lockVault();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(Response.json({ error: "AUTH_REQUIRED" }, { status: 401 })),
+  );
+  await initialize();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", cloud: false, approved: false });
+  mockApi(() => ({ approved: true, userId: crypto.randomUUID() }));
+  await initialize();
+  expect(useVault.getState().cloud).toBe(false);
+  await db.meta.delete("bundle");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+  await initialize();
+  expect(useVault.getState().phase).toBe("setup");
+  await expect(openVault(password)).resolves.toBeUndefined();
+});
+
+it("loads remote keys, rejects rollback and substitution, and locks after a key change", async () => {
+  await db.meta.put({ key: "keyVersion", value: 2 });
+  mockApi(() => ({ bundle: initial.bundle, version: 1 }));
+  await expect(connectKeys()).rejects.toThrow("巻き戻し");
+  mockApi(() => ({ bundle: { ...initial.bundle, id: crypto.randomUUID() }, version: 2 }));
+  await expect(connectKeys()).rejects.toThrow("別の保管庫");
+  const changed = {
+    ...initial.bundle,
+    kdf: { ...initial.bundle.kdf, salt: "AAAAAAAAAAAAAAAAAAAAAA" },
+  };
+  mockApi(() => ({ bundle: changed, version: 2 }));
+  await expect(connectKeys()).rejects.toThrow("差し替え");
+  expect(await db.bundle()).toEqual(initial.bundle);
+  mockApi(() => ({ bundle: changed, version: 3 }));
+  await connectKeys();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: changed, items: [] });
+  expect((await db.meta.get("keyVersion"))?.value).toBe(3);
+});
+
+it("uploads a local key bundle only when the cloud has none", async () => {
+  const fetch = mockApi((path, body, method) =>
+    method === "POST" ? { version: 1 } : { bundle: null, version: 0 },
+  );
+  await connectKeys();
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({
+    bundle: initial.bundle,
+    baseVersion: 0,
+  });
+  expect((await db.meta.get("keyVersion"))?.value).toBe(1);
+});
+
+it("keeps the vault unlocked when remote keys differ only in JSON property order", async () => {
+  const { v, id, kdf, vaults } = initial.bundle;
+  mockApi(() => ({ bundle: { vaults, kdf, id, v }, version: 1 }));
+  await connectKeys();
+  expect(useVault.getState().phase).toBe("open");
+  await save(createItem());
+  expect(await db.items.count()).toBe(1);
+});
+
+it("locks and persists a first remote bundle when no local vault exists", async () => {
+  await lockVault();
+  await db.meta.delete("bundle");
+  useVault.setState({ bundle: undefined, phase: "setup" });
+  mockApi(() => ({ bundle: initial.bundle, version: 1 }));
+  await connectKeys();
+  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: initial.bundle });
+});
+
+it("checks device approval and avoids synchronization while pending", async () => {
+  const fetch = mockApi(() => ({ approved: false }));
+  expect(await checkApproval()).toBe(false);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(useVault.getState().approved).toBe(false);
+});
+
+it("skips synchronization unless connected, approved, and online", async () => {
+  const fetch = mockApi(() => {
+    throw new Error("unexpected request");
+  });
+  await syncNow();
+  useVault.setState({ cloud: true });
+  await syncNow();
+  useVault.setState({ approved: true });
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await syncNow();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("uploads attachments before page mutations, acknowledges edits, and retries network failures", async () => {
+  const item = createItem();
+  await save(item);
+  const attachment = await uploadAttachment(new File(["file bytes"], "secret.txt"), item);
+  useVault.setState({ cloud: true, approved: true });
+  const fetch = mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (path.startsWith("/api/files/")) return { id: attachment.slice(11) };
+    if (body)
+      return { item: body.item, mutationId: body.id, version: body.baseVersion + 1, cursor: 1 };
+    return { events: [], cursor: 0, more: false };
+  });
+  await syncNow();
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/keys",
+    "/api/workspaces",
+    `/api/files/${attachment.slice(11)}`,
+    "/api/sync",
+    "/api/sync?cursor=0",
+  ]);
+  expect(useVault.getState()).toMatchObject({ pending: 0, conflicts: 0, syncStatus: "同期済み" });
+  expect((await db.attachments.toArray())[0].uploaded).toBe(1);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+  await syncNow();
+  expect(useVault.getState()).toMatchObject({ syncStatus: "同期を再試行します", error: "" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status: 403 })));
+  await syncNow();
+  expect(useVault.getState().error).toContain("端末承認");
+});
+
+it("automatically merges encrypted CRDT conflicts and retries from the remote version", async () => {
+  const item = createItem();
+  await save(item);
+  const original = (await db.items.get(item.id))!.item;
+  const v = initial.bundle.vaults[0];
+  const key = initial.keys.get(v.id)!;
+  const remotePage = loadPage(await decryptItem(key, original), original.revisionId);
+  editPage(remotePage, { ...item, favorite: true });
+  let remote = await encryptItem(key, v.id, 1, item.id, snapshotPage(remotePage));
+  remotePage.doc.destroy();
+  let version = 1;
+  const events = [{ item: remote, mutationId: remote.revisionId, version, cursor: 1 }];
+  await save({ ...item, title: "local title" });
+  useVault.setState({ cloud: true, approved: true });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/sync") {
+        const mutation = JSON.parse(String(init?.body));
+        if (mutation.baseVersion !== version)
+          return Response.json({ item: remote, version }, { status: 409 });
+        remote = mutation.item;
+        version++;
+        const event = { item: remote, mutationId: mutation.id, version, cursor: version };
+        events.push(event);
+        return Response.json(event);
+      }
+      const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
+      const page = events.filter((event) => event.cursor > cursor);
+      return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+    }),
+  );
+  await syncNow();
+  await expect.poll(() => useVault.getState().pending).toBe(0);
+  expect(useVault.getState().items).toMatchObject([{ title: "local title", favorite: true }]);
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await decryptItem(key, remote)).toMatchObject({
+    title: "local title",
+    favorite: true,
+    crdt: { v: 1 },
+  });
+  expect(JSON.stringify(await db.items.toArray())).not.toContain("local title");
+});
+
+it("exports a complete encrypted backup and never overwrites newer edits when restoring", async () => {
+  const item = createItem();
+  await save(item);
+  await uploadAttachment(new File(["secret bytes"], "secret.txt"), item);
+  const text = await backup(password);
+  expect(text).not.toContain("secret bytes");
+  const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey, true);
+  expect(verified.backup.items).toHaveLength(1);
+  expect(verified.backup.attachments).toHaveLength(1);
+  await save({ ...item, title: "newer edit" });
+  await restore(text, initial.recoveryKey, true);
+  expect(useVault.getState().items[0].title).toBe("newer edit");
+  expect(await db.items.count()).toBe(1);
+});
+
+it("downloads linked remote files before creating a complete offline backup", async () => {
+  const vault = initial.bundle.vaults[0];
+  const asset = await encryptAttachment(
+    initial.keys.get(vault.id)!,
+    vault.id,
+    1,
+    new TextEncoder().encode("remote PDF bytes"),
+  );
+  const item = {
+    ...createItem(),
+    blocks: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "link",
+            href: `#file=${asset.id}`,
+            content: [{ type: "text", text: "manual.pdf", styles: {} }],
+          },
+        ],
+      },
+    ],
+  };
+  await save(item);
+  const fetch = mockApi(() => asset);
+  const text = await backup(password);
+  const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey, true);
+  expect(verified.backup.attachments).toEqual([asset]);
+  expect(fetch).toHaveBeenCalledWith(
+    `/api/files/${asset.id}`,
+    expect.objectContaining({ method: "GET" }),
+  );
+});
+
+it("restores missing pages and attachments into an empty store and queues them for sync", async () => {
+  const item = createItem();
+  await save(item);
+  await uploadAttachment(new File(["bytes"], "file"), item);
+  const text = await backup(password);
+  await lockVault();
+  await db.delete();
+  await db.open();
+  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  await restore(text, initial.recoveryKey, true);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 1 });
+  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await db.revisions.count()).toBe(1);
+  expect((await db.attachments.toArray())[0].uploaded).toBe(0);
+});
+
+it("rejects backups with payload identity mismatches before importing data", async () => {
+  const v = initial.bundle.vaults[0];
+  const item = createItem();
+  const encrypted = await encryptItem(initial.keys.get(v.id)!, v.id, 1, item.id, {
+    ...item,
+    id: crypto.randomUUID(),
+  });
+  const invalid = await createBackup(initial.bundle, initial.keys, [encrypted], []);
+  await expect(restore(JSON.stringify(invalid), initial.recoveryKey, true)).rejects.toThrow(
+    "識別情報",
+  );
+  expect(await db.items.count()).toBe(0);
+});
+
+it("rejects a different vault or incompatible key bundle without losing current pages", async () => {
+  await save(createItem());
+  const other = await setup(password);
+  const foreign = await createBackup(other.bundle, other.keys, [], []);
+  await expect(restore(JSON.stringify(foreign), other.recoveryKey, true)).rejects.toThrow(
+    "別の保管庫",
+  );
+  const compatible = await createBackup(initial.bundle, initial.keys, [], []);
+  await db.meta.put({
+    key: "bundle",
+    value: { ...initial.bundle, kdf: { ...initial.bundle.kdf, salt: "AAAAAAAAAAAAAAAAAAAAAA" } },
+  });
+  await expect(restore(JSON.stringify(compatible), initial.recoveryKey, true)).rejects.toThrow(
+    "既存の鍵",
+  );
+  expect(await db.items.count()).toBe(1);
+});
+
+it.each(["local", "remote", "both"] as const)(
+  "resolves conflicts choosing %s and keeps the expected content",
+  async (choice) => {
+    const item = { ...createItem(), title: "local title" };
+    await save(item);
+    const local = (await db.items.get(item.id))!.item;
+    const v = initial.bundle.vaults[0];
+    const remote = await encryptItem(initial.keys.get(v.id)!, v.id, 1, item.id, {
+      ...item,
+      title: "remote title",
+    });
+    await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+    const listed = await conflicts();
+    expect(listed[0].localItem).toEqual(item);
+    expect(listed[0].remoteItem.title).toBe("remote title");
+    await resolve(item.id, choice);
+    expect(await db.conflicts.count()).toBe(0);
+    const pages = useVault.getState().items;
+    expect(pages.map((page) => page.title).sort()).toEqual(
+      choice === "both"
+        ? ["local title（競合コピー）", "remote title"]
+        : [choice === "local" ? "local title" : "remote title"],
+    );
+    expect(await db.queue.count()).toBe(choice === "remote" ? 0 : 1);
+    if (choice === "local") expect((await db.queue.toArray())[0].baseVersion).toBe(2);
+    if (choice === "both") expect(pages.find((page) => page.id !== item.id)?.parentId).toBeNull();
+    await expect(resolve("missing", choice)).resolves.toBeUndefined();
+  },
+);
+
+it.each([
+  [new Uint8Array([137, 80, 78, 71]), "image/png"],
+  [new Uint8Array([255, 216, 255]), "image/jpeg"],
+  [new TextEncoder().encode("GIF89a"), "image/gif"],
+  [new TextEncoder().encode("GIF87a"), "image/gif"],
+  [new TextEncoder().encode("RIFF0000WEBP"), "image/webp"],
+  [new TextEncoder().encode("<svg>script</svg>"), "application/octet-stream"],
+  [new Uint8Array(), "application/octet-stream"],
+])(
+  "serves decrypted attachment bytes with the detected safe type %s -> %s",
+  async (bytes, type) => {
+    const url = await uploadAttachment(
+      new File([bytes as BlobPart], "untrusted.html"),
+      createItem(),
+    );
+    const objectUrl = await attachmentUrl(url);
+    try {
+      const response = await fetch(objectUrl);
+      expect(response.headers.get("Content-Type")).toBe(type);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  },
+);
+
+it("refuses external attachment URLs and mismatched IDs from the server", async () => {
+  await expect(attachmentUrl("https://example.org/tracker.png")).rejects.toThrow("外部");
+  const v = initial.bundle.vaults[0];
+  const asset = await encryptAttachment(initial.keys.get(v.id)!, v.id, 1, new Uint8Array([1]));
+  const fetch = mockApi(() => asset);
+  await expect(attachmentUrl(`veylo-file:${crypto.randomUUID()}`)).rejects.toThrow("添付ID");
+  expect(await db.attachments.count()).toBe(0);
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
+  expect(await attachmentUrl(`veylo-file:${asset.id}`)).toBe("blob:test");
+  expect((await db.attachments.get(asset.id))?.uploaded).toBe(1);
+  await attachmentUrl(`veylo-file:${asset.id}`);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(createUrl).toHaveBeenCalledTimes(2);
+});
+
+it("does not expose a downloaded attachment after the vault locks during the download", async () => {
+  const v = initial.bundle.vaults[0];
+  const asset = await encryptAttachment(initial.keys.get(v.id)!, v.id, 1, new Uint8Array([1]));
+  mockApi(async () => {
+    await lockVault();
+    return asset;
+  });
+  await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow();
+  expect(useVault.getState().phase).toBe("locked");
+});
+
+it("rewraps the master password while keeping existing content and recovery access", async () => {
+  const item = createItem();
+  await save(item);
+  await verifyMaster(password);
+  await updatePassword(password, "replacement master password");
+  await expect(verifyMaster(password)).rejects.toThrow();
+  await lockVault();
+  await openVault("replacement master password");
+  expect(useVault.getState().items).toEqual([item]);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items).toEqual([item]);
+});
+
+it("rotates keys and reencrypts current items and tombstones while retaining old history", async () => {
+  const item = createItem();
+  await save(item);
+  const deleted = createItem();
+  await save(deleted, true);
+  await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
+  expect((await db.items.toArray()).map((row) => row.item.keyVersion)).toEqual([2, 2]);
+  expect((await db.items.get(deleted.id))?.item.deleted).toBe(true);
+  expect(await history(item.id)).toHaveLength(2);
+  const reopened = await unlock((await db.bundle())!, initial.recoveryKey, true);
+  for (const row of await db.items.toArray())
+    expect(await decryptItem(itemKey(reopened, row.item), row.item)).toMatchObject(
+      row.id === item.id ? item : deleted,
+    );
+});
+
+it("locks and clears content when rotation fails", async () => {
+  await save(createItem());
+  await expect(
+    rotate(initial.bundle.vaults[0].id, "wrong password", initial.recoveryKey),
+  ).rejects.toThrow();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
+  expect(await db.bundle()).toEqual(initial.bundle);
+});
+
+it("disconnects the cloud session while keeping local data", async () => {
+  await save(createItem());
+  useVault.setState({ cloud: true, approved: true });
+  const fetch = mockApi(() => ({ ok: true }));
+  await disconnect();
+  expect(fetch).toHaveBeenCalledWith("/api/logout", expect.objectContaining({ method: "POST" }));
+  expect(useVault.getState()).toMatchObject({
+    cloud: false,
+    approved: false,
+    syncStatus: "この端末に保存",
+  });
+  expect(await db.items.count()).toBe(1);
+});
+
+it.each([
+  [new ApiError(401, {}), "ログイン"],
+  [new ApiError(403, {}), "端末承認"],
+  [new ApiError(500, {}), "500"],
+  [new Error("specific failure"), "specific failure"],
+  [undefined, "処理に失敗"],
+  [null, "処理に失敗"],
+])("reports a useful user-visible failure for %s", (error, expected) => {
+  report(error);
+  expect(useVault.getState().error).toContain(expected);
+});
+
+it("refuses password verification and registration when no vault exists", async () => {
+  await lockVault();
+  await db.meta.delete("bundle");
+  useVault.setState({ bundle: undefined });
+  await expect(verifyMaster(password)).rejects.toThrow("保管庫がありません");
+  await expect(connect("register")).rejects.toThrow("先に");
+  await expect(updatePassword(password, "new password here")).resolves.toBeUndefined();
+});

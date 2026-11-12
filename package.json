@@ -1,0 +1,57 @@
+{
+  "name": "veylo",
+  "version": "0.1.11",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/run.ts web dev",
+    "build": "bun scripts/run.ts web build",
+    "preview": "bun scripts/run.ts web preview",
+    "cf": "bun scripts/run.ts cf",
+    "typecheck": "bun scripts/run.ts typecheck",
+    "test": "bun scripts/run.ts test",
+    "test:coverage": "bun scripts/run.ts test --coverage",
+    "test:mutation": "bun scripts/mutation-test.ts",
+    "lint": "bun scripts/run.ts lint",
+    "test:e2e": "bun scripts/run.ts e2e",
+    "test:pwa": "bun run build && VEYLO_PWA_TEST=1 bun scripts/run.ts e2e tests/e2e/pwa.spec.ts",
+    "db:generate": "bun scripts/run.ts db:generate",
+    "db:migrate": "bun scripts/run.ts db:migrate",
+    "db:migrate:remote": "bun scripts/run.ts db:migrate:remote",
+    "deploy:check": "bun scripts/run.ts deploy:check",
+    "deploy": "bun scripts/run.ts deploy",
+    "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/page-room.test.ts scripts/worker-runtime.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261110.1",
+    "@playwright/test": "1.65.0",
+    "@types/bun": "1.4.4",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitest/browser-playwright": "5.1.0",
+    "@vitest/coverage-v8": "5.1.0",
+    "drizzle-kit": "0.31.11",
+    "fflate": "0.8.3",
+    "miniflare": "5.20261103.0-beta",
+    "typescript": "7.0.2",
+    "undici": "7.30.1",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+    "vite-plus": "1.6.0",
+    "vitest": "5.1.0",
+    "wrangler": "4.160.0"
+  },
+  "overrides": {
+    "esbuild": "0.28.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+    "vitest": "5.1.0"
+  },
+  "engines": {
+    "bun": ">=1.4.3"
+  },
+  "packageManager": "bun@1.4.3"
+}

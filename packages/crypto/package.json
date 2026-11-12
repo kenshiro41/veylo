@@ -1,0 +1,12 @@
+{
+  "name": "@veylo/crypto",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@veylo/shared": "workspace:*",
+    "hash-wasm": "4.13.0"
+  }
+}

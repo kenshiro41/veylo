@@ -1,0 +1,350 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Miniflare } from "miniflare";
+import { tokenHash } from "../packages/auth/src/index";
+import { encryptedItem } from "../tests/fixtures/encrypted";
+import legacy from "../tests/fixtures/legacy-backup.json";
+
+const origin = "https://vault.example.org";
+const pageId = crypto.randomUUID();
+let runtime: Miniflare;
+let db: D1Database;
+let peerDevice: string;
+
+beforeAll(async () => {
+  const config = Bun.JSONC.parse(
+    await Bun.file(new URL("../apps/web/wrangler.jsonc", import.meta.url)).text(),
+  ) as {
+    compatibility_date: string;
+    compatibility_flags: string[];
+    ratelimits: { name: string; namespace_id: string; simple: { limit: number; period: 60 } }[];
+  };
+  const build = await Bun.build({
+    entrypoints: [new URL("../apps/api/src/index.ts", import.meta.url).pathname],
+    target: "browser",
+    format: "esm",
+  });
+  if (!build.success) throw new AggregateError(build.logs, "Worker bundle failed");
+  runtime = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "veylo-runtime-test",
+          compatibilityDate: config.compatibility_date,
+          compatibilityFlags: config.compatibility_flags,
+          limits: { subrequests: 50 },
+          manifest: {
+            mainModule: "worker.js",
+            modules: { "worker.js": { type: "esm", contents: await build.outputs[0].text() } },
+          },
+          exports: { PageRoom: { type: "durable-object", storage: "sqlite" } },
+          env: {
+            APP_ORIGIN: { type: "json", value: origin },
+            RP_ID: { type: "json", value: new URL(origin).hostname },
+            DB: { type: "d1", id: "runtime-test" },
+            FILES: { type: "r2", name: "runtime-test" },
+            PAGES: { type: "durable-object", worker: "veylo-runtime-test", exportName: "PageRoom" },
+            ...Object.fromEntries(
+              config.ratelimits.map((binding) => [
+                binding.name,
+                {
+                  type: "rate-limit" as const,
+                  namespace: binding.namespace_id,
+                  simple: binding.simple,
+                },
+              ]),
+            ),
+          },
+        },
+      },
+    ],
+  });
+  db = (await runtime.getD1Database("DB")) as unknown as D1Database;
+  for (const name of ["0000_young_marrow.sql", "0001_atomic_events.sql", "0002_workspaces.sql"]) {
+    const sql = await Bun.file(
+      new URL(`../packages/db/migrations/${name}`, import.meta.url),
+    ).text();
+    for (const statement of sql.split("--> statement-breakpoint"))
+      if (statement.trim()) await db.prepare(statement).run();
+  }
+  await db.batch([
+    db
+      .prepare("INSERT INTO users (id, bundle, created_at) VALUES (?, ?, ?)")
+      .bind(legacy.bundle.id, JSON.stringify(legacy.bundle), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
+      )
+      .bind(legacy.bundle.vaults[0].id, legacy.bundle.id, Date.now()),
+  ]);
+  for (const token of ["owner-token", "peer-token"]) {
+    const deviceId = crypto.randomUUID();
+    peerDevice = deviceId;
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at) VALUES (?, ?, ?, 'runtime-test', 'approved', ?, ?)",
+        )
+        .bind(deviceId, legacy.bundle.id, deviceId, Date.now(), Date.now()),
+      db
+        .prepare(
+          "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(
+          await tokenHash(token),
+          legacy.bundle.id,
+          deviceId,
+          Date.now() + 600000,
+          Date.now(),
+          Date.now(),
+        ),
+    ]);
+  }
+}, 30000);
+
+afterAll(async () => {
+  await runtime?.dispose();
+});
+
+function request(
+  path: string,
+  init: { method?: string; body?: string; headers?: Record<string, string> } = {},
+) {
+  return runtime.dispatchFetch(`${origin}/api${path}`, {
+    ...init,
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      "X-Veylo-Request": "1",
+      Cookie: "__Host-veylo_session=owner-token",
+      ...init.headers,
+    },
+  });
+}
+
+test("workerd serves the API and generates WebAuthn challenges with Secure cookies", async () => {
+  expect(await (await request("/health")).json()).toEqual({ ok: true });
+  const options = await request("/auth/login/options", { method: "POST", body: "{}" });
+  expect(options.status).toBe(200);
+  expect(options.headers.get("Set-Cookie")).toContain("__Host-veylo_challenge=");
+  expect(options.headers.get("Set-Cookie")).toContain("Secure");
+  expect(await options.json()).toMatchObject({ rpId: new URL(origin).hostname });
+  expect(
+    (
+      await request("/auth/login/options", {
+        method: "POST",
+        body: "{}",
+        headers: { Origin: "https://other.example.org" },
+      })
+    ).status,
+  ).toBe(403);
+});
+
+async function connect(token: string) {
+  const response = await request(`/pages/${pageId}/socket`, {
+    headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${token}` },
+  });
+  expect(response.status).toBe(101);
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  const socket = response.webSocket!;
+  socket.accept();
+  return socket;
+}
+function receive(socket: Awaited<ReturnType<typeof connect>>, type: string) {
+  return new Promise<string>((resolve) => {
+    const listener = (event: { data: unknown }) => {
+      const data = String(event.data);
+      if ((data === "pong" ? "pong" : JSON.parse(data).type) !== type) return;
+      socket.removeEventListener("message", listener);
+      resolve(data);
+    };
+    socket.addEventListener("message", listener);
+  });
+}
+
+test("native WebSockets persist, replay, hibernate and reject revoked peers", async () => {
+  const owner = await connect("owner-token");
+  const peer = await connect("peer-token");
+  try {
+    const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
+    const mutation = { id: item.revisionId, baseVersion: 0, item };
+    const ack = receive(owner, "ack");
+    const event = receive(peer, "event");
+    owner.send(JSON.stringify(mutation));
+    const saved = JSON.parse(await ack).event;
+    expect(saved).toMatchObject({ version: 1, item });
+    expect(JSON.parse(await event).event).toEqual(saved);
+
+    await runtime.unsafeEvictDurableObject("veylo-runtime-test", "PageRoom", {
+      name: `${legacy.bundle.id}:${pageId}`,
+      webSockets: "hibernate",
+    });
+    const pong = receive(owner, "pong");
+    owner.send("ping");
+    expect(await pong).toBe("pong");
+    const replay = receive(owner, "ack");
+    owner.send(JSON.stringify(mutation));
+    expect(JSON.parse(await replay).event).toEqual(saved);
+    expect(await db.prepare("SELECT count(*) AS count FROM sync_events").first("count")).toBe(1);
+
+    const updated = { ...item, revisionId: crypto.randomUUID() };
+    const notification = receive(peer, "event");
+    const response = await request("/sync", {
+      method: "POST",
+      body: JSON.stringify({ id: updated.revisionId, baseVersion: 1, item: updated }),
+    });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(await notification).event).toEqual(await response.json());
+
+    await db.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").bind(peerDevice).run();
+    const closed = new Promise<number>((resolve) =>
+      peer.addEventListener("close", (event) => resolve(event.code), { once: true }),
+    );
+    const next = { ...item, revisionId: crypto.randomUUID() };
+    const finalAck = receive(owner, "ack");
+    owner.send(JSON.stringify({ id: next.revisionId, baseVersion: 2, item: next }));
+    expect(JSON.parse(await finalAck).event.version).toBe(3);
+    expect(await closed).toBe(1008);
+  } finally {
+    owner.close(1000);
+    peer.close(1000);
+  }
+}, 15000);
+
+test("different accounts share only their joined workspace over HTTP, R2 and WebSocket", async () => {
+  const memberId = crypto.randomUUID();
+  const memberVault = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const memberBundle = {
+    ...legacy.bundle,
+    id: memberId,
+    vaults: [{ ...legacy.bundle.vaults[0], id: memberVault }],
+  };
+  await db.batch([
+    db
+      .prepare("INSERT INTO users (id, bundle, created_at) VALUES (?, ?, ?)")
+      .bind(memberId, JSON.stringify(memberBundle), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
+      )
+      .bind(memberVault, memberId, Date.now()),
+    db
+      .prepare(
+        "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at) VALUES (?, ?, ?, 'member', 'approved', ?, ?)",
+      )
+      .bind(deviceId, memberId, deviceId, Date.now(), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        await tokenHash("member-token"),
+        memberId,
+        deviceId,
+        Date.now() + 600000,
+        Date.now(),
+        Date.now(),
+      ),
+  ]);
+  const memberHeaders = { Cookie: "__Host-veylo_session=member-token" };
+  const workspaceId = crypto.randomUUID();
+  const envelope = legacy.bundle.vaults[0].master;
+  const access = { vaultId: legacy.bundle.vaults[0].id, keyVersion: 1, wrappedKey: envelope };
+  const workspace = { id: workspaceId, ownerId: legacy.bundle.id, metadata: envelope, access };
+  expect(
+    (await request("/workspaces", { method: "POST", body: JSON.stringify(workspace) })).status,
+  ).toBe(201);
+  expect((await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).status).toBe(
+    404,
+  );
+  const id = crypto.randomUUID();
+  const token = "A".repeat(43);
+  expect(
+    (
+      await request(`/workspaces/${workspaceId}/invitations`, {
+        method: "POST",
+        body: JSON.stringify({ id, token, encryptedKey: envelope }),
+      })
+    ).status,
+  ).toBe(201);
+  const join = { id, token, access: { ...access, vaultId: memberVault } };
+  expect(
+    (
+      await request("/workspaces/join", {
+        method: "POST",
+        headers: memberHeaders,
+        body: JSON.stringify(join),
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await request("/workspaces/join", {
+        method: "POST",
+        headers: memberHeaders,
+        body: JSON.stringify(join),
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await request(`/workspaces/${workspaceId}`, {
+        method: "PUT",
+        headers: memberHeaders,
+        body: JSON.stringify({ metadata: envelope }),
+      })
+    ).status,
+  ).toBe(403);
+
+  const sharedPage = crypto.randomUUID();
+  const sockets = [];
+  for (const sessionToken of ["owner-token", "member-token"]) {
+    const response = await request(`/pages/${sharedPage}/socket?workspace=${workspaceId}`, {
+      headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${sessionToken}` },
+    });
+    expect(response.status).toBe(101);
+    response.webSocket!.accept();
+    sockets.push(response.webSocket!);
+  }
+  const [owner, member] = sockets;
+  try {
+    const item = encryptedItem({ id: sharedPage, vaultId: workspaceId });
+    const ack = receive(member, "ack");
+    const event = receive(owner, "event");
+    member.send(JSON.stringify({ id: item.revisionId, baseVersion: 0, item }));
+    expect(JSON.parse(await ack).event.item).toEqual(item);
+    expect(JSON.parse(await event).event.item).toEqual(item);
+    const shared = (await (
+      await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })
+    ).json()) as { events: { item: unknown }[] };
+    expect(shared.events.map((e) => e.item)).toEqual([item]);
+    const personal = (await (await request("/sync", { headers: memberHeaders })).json()) as {
+      events: unknown[];
+    };
+    expect(personal.events).toEqual([]);
+    const asset = {
+      id: crypto.randomUUID(),
+      vaultId: workspaceId,
+      keyVersion: 1,
+      wrappedKey: envelope,
+      content: envelope,
+    };
+    expect(
+      (
+        await request(`/files/${asset.id}`, {
+          method: "PUT",
+          headers: memberHeaders,
+          body: JSON.stringify(asset),
+        })
+      ).status,
+    ).toBe(200);
+    expect(await (await request(`/files/${asset.id}`)).json()).toEqual(asset);
+    const rejected = receive(member, "error");
+    const wrong = { ...item, vaultId: memberVault, revisionId: crypto.randomUUID() };
+    member.send(JSON.stringify({ id: wrong.revisionId, baseVersion: 1, item: wrong }));
+    expect(JSON.parse(await rejected).status).toBe(403);
+  } finally {
+    owner.close(1000);
+    member.close(1000);
+  }
+}, 15000);

@@ -1,0 +1,13 @@
+{
+  "name": "@veylo/sync",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@veylo/api-client": "workspace:*",
+    "@veylo/shared": "workspace:*",
+    "@veylo/storage": "workspace:*"
+  }
+}

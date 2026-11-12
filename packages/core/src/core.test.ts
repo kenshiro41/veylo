@@ -1,0 +1,174 @@
+import { expect, it } from "vitest";
+import { assertParent, createItem, itemSchema, orderedPages, reorderPages } from "./index";
+it("creates notes and rejects retired item types", () => {
+  expect(itemSchema.parse(createItem())).toMatchObject({
+    kind: "notes",
+    title: "無題のページ",
+    blocks: [],
+  });
+  expect(itemSchema.safeParse({ ...createItem(), kind: "passwords" }).success).toBe(false);
+});
+it("keeps old notes compatible and orders pages with their descendants", () => {
+  const { order: _order, ...legacy } = createItem();
+  expect(itemSchema.parse(legacy).order).toBe(0);
+  const a = { ...createItem(), order: 0 };
+  const b = { ...createItem(), order: 1 };
+  const child = createItem(a.id);
+  expect(orderedPages([b, child, a]).map((page) => page.id)).toEqual([a.id, child.id, b.id]);
+  const changes = reorderPages([a, child, b], b.id, a.id, "before");
+  expect(changes).toHaveLength(1);
+  expect(orderedPages([a, child, changes[0]]).map((page) => page.id)).toEqual([
+    b.id,
+    a.id,
+    child.id,
+  ]);
+  expect(() => reorderPages([a, child], a.id, child.id, "before")).toThrow("同じ階層");
+  expect(reorderPages([a, b], b.id, a.id, "after")).toEqual([]);
+});
+it("renumbers only when adjacent positions cannot hold another page", () => {
+  const a = { ...createItem(), order: 0 };
+  const b = { ...createItem(), order: 0 };
+  const last = { ...createItem(), order: 2 };
+  const initial = orderedPages([a, b, last]);
+  const changes = reorderPages(initial, last.id, initial[1].id, "before");
+  const next = initial.map((page) => changes.find((change) => change.id === page.id) ?? page);
+  expect(orderedPages(next).map((page) => page.id)).toEqual([
+    initial[0].id,
+    last.id,
+    initial[1].id,
+  ]);
+  expect(new Set(next.map((page) => page.order)).size).toBe(3);
+  expect(a.order).toBe(0);
+  const adjacent = [{ ...a, order: 1 }, { ...b, order: 1 + Number.EPSILON }, last];
+  const precise = reorderPages(adjacent, last.id, b.id, "before");
+  expect(
+    orderedPages(
+      adjacent.map((page) => precise.find((change) => change.id === page.id) ?? page),
+    ).map((page) => page.id),
+  ).toEqual([a.id, last.id, b.id]);
+});
+it("rejects cycles and missing parents", () => {
+  const a = createItem();
+  const b = createItem(a.id);
+  expect(() => assertParent({ ...a, parentId: b.id }, [a, b])).toThrow();
+  expect(() => assertParent({ ...a, parentId: crypto.randomUUID() }, [a])).toThrow(
+    "親ページが見つかりません",
+  );
+});
+
+it("creates independent defaults and accepts valid multi-level parents", () => {
+  const root = createItem();
+  const child = createItem(root.id);
+  const grandchild = createItem(child.id);
+  expect(root.id).not.toBe(child.id);
+  expect(root).toMatchObject({ parentId: null, icon: "📄", tags: [], favorite: false, order: 0 });
+  root.tags.push("root only");
+  expect(child.tags).toEqual([]);
+  expect(() => assertParent(root, [root, child])).not.toThrow();
+  expect(() => assertParent(grandchild, [root, child])).not.toThrow();
+  expect(() => assertParent({ ...root, parentId: root.id }, [root])).toThrow("循環");
+});
+
+it.each([
+  ["titles over 300 characters", { title: "a".repeat(301) }],
+  ["icons over 16 characters", { icon: "a".repeat(17) }],
+  ["more than 20 tags", { tags: Array(21).fill("tag") }],
+  ["tags over 40 characters", { tags: ["a".repeat(41)] }],
+  ["more than 10000 blocks", { blocks: Array(10001).fill(null) }],
+  ["positive infinite order", { order: Infinity }],
+  ["negative infinite order", { order: -Infinity }],
+  ["NaN order", { order: NaN }],
+  ["undefined parents", { parentId: undefined }],
+  ["null titles", { title: null }],
+  ["undefined titles", { title: undefined }],
+  ["null tags", { tags: null }],
+  ["null blocks", { blocks: null }],
+])("rejects %s", (_description, change) => {
+  expect(itemSchema.safeParse({ ...createItem(), ...change }).success).toBe(false);
+});
+
+it("accepts exact limits, empty content, and negative finite ordering", () => {
+  const item = {
+    ...createItem(),
+    title: "a".repeat(300),
+    icon: "a".repeat(16),
+    tags: Array(20).fill("a".repeat(40)),
+    blocks: Array(10000).fill(null),
+    order: -Number.MAX_VALUE,
+  };
+  expect(itemSchema.parse(item)).toEqual(item);
+  expect(itemSchema.parse({ ...createItem(), title: "", icon: "" }).title).toBe("");
+});
+
+it("orders orphaned and cyclic input once per page without changing the input", () => {
+  const a = { ...createItem(), order: 1 };
+  const b = { ...createItem(a.id), order: 2 };
+  a.parentId = b.id;
+  const orphan = { ...createItem(crypto.randomUUID()), order: 0 };
+  const snapshot = structuredClone([b, a, orphan]);
+  expect(orderedPages([])).toEqual([]);
+  expect(orderedPages([b, a, orphan]).map((item) => item.id)).toEqual([orphan.id, a.id, b.id]);
+  expect([b, a, orphan]).toEqual(snapshot);
+});
+
+it("breaks equal ordering ties by ID regardless of input order", () => {
+  const a = { ...createItem(), id: "00000000-0000-4000-8000-000000000001" };
+  const b = { ...createItem(), id: "00000000-0000-4000-8000-000000000002" };
+  expect(orderedPages([b, a])).toEqual([a, b]);
+});
+
+it("treats missing pages and moves onto themselves as no-ops", () => {
+  const a = createItem();
+  expect(reorderPages([a], a.id, a.id, "before")).toEqual([]);
+  expect(reorderPages([a], "missing", a.id, "after")).toEqual([]);
+  expect(reorderPages([a], a.id, "missing", "before")).toEqual([]);
+});
+
+it("changes only the moved page when ordinary siblings leave room for its position", () => {
+  const pages = [0, 1, 2, 3].map((order) => ({ ...createItem(), order }));
+  for (const [source, target, placement] of [
+    [0, 3, "after"],
+    [3, 1, "before"],
+  ] as const) {
+    const changes = reorderPages(pages, pages[source].id, pages[target].id, placement);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].id).toBe(pages[source].id);
+    expect({ ...changes[0], order: pages[source].order }).toEqual(pages[source]);
+  }
+});
+
+it("preserves the expected sequence and descendants for every move in small sibling sets", () => {
+  // Exhaustive finite-domain properties need no random seed or additional dependency.
+  for (const orders of [
+    [0, 1, 2, 3],
+    [0, 0, 0, 0],
+    [-Number.MAX_VALUE, 0, Number.EPSILON, Number.MAX_VALUE],
+  ]) {
+    const pages = orders.map((order, i) => ({
+      ...createItem(),
+      order,
+      id: `00000000-0000-4000-8000-00000000000${i}`,
+    }));
+    const child = createItem(pages[1].id);
+    const input = [...pages.toReversed(), child];
+    const snapshot = structuredClone(input);
+    for (const source of pages)
+      for (const target of pages)
+        for (const placement of ["before", "after"] as const) {
+          const changes = reorderPages(input, source.id, target.id, placement);
+          const expected = [...pages];
+          if (source !== target) {
+            expected.splice(expected.indexOf(source), 1);
+            expected.splice(expected.indexOf(target) + Number(placement === "after"), 0, source);
+          }
+          const result = orderedPages(
+            input.map((page) => changes.find((change) => change.id === page.id) ?? page),
+          );
+          expect(result.map((page) => page.id)).toEqual(
+            expected.flatMap((page) => (page === pages[1] ? [page.id, child.id] : [page.id])),
+          );
+          expect(changes.every((change) => Number.isFinite(change.order))).toBe(true);
+          expect(input).toEqual(snapshot);
+        }
+  }
+});

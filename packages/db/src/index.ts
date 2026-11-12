@@ -1,0 +1,134 @@
+import { drizzle } from "drizzle-orm/d1";
+import { and, eq, gt, asc, sql } from "drizzle-orm";
+import type { ItemRepository } from "@veylo/core";
+import type { Mutation, SyncEvent } from "@veylo/shared";
+import * as schema from "./schema";
+export { D1AccountRepository, type ChallengePurpose } from "./accounts";
+
+export const database = (binding: D1Database) => drizzle(binding, { schema, casing: "snake_case" });
+export class D1ItemRepository implements ItemRepository {
+  private db;
+  constructor(binding: D1Database) {
+    this.db = database(binding);
+  }
+  private async event(userId: string, mutationId: string): Promise<SyncEvent | undefined> {
+    const row = await this.db
+      .select()
+      .from(schema.syncEvents)
+      .where(
+        and(eq(schema.syncEvents.userId, userId), eq(schema.syncEvents.mutationId, mutationId)),
+      )
+      .get();
+    return (
+      row && {
+        cursor: row.cursor,
+        mutationId: row.mutationId,
+        version: row.version,
+        item: row.ciphertext,
+      }
+    );
+  }
+  async push(userId: string, mutation: Mutation) {
+    const replay = await this.event(userId, mutation.id);
+    if (replay) {
+      if (replay.item.vaultId !== mutation.item.vaultId) throw new Error("ITEM_NOT_FOUND");
+      if (JSON.stringify(replay.item) !== JSON.stringify(mutation.item))
+        throw new Error("MUTATION_REUSE");
+      return { ok: true as const, event: replay };
+    }
+    const e = mutation.item;
+    const row = {
+      id: e.id,
+      userId,
+      vaultId: e.vaultId,
+      revisionId: e.revisionId,
+      cryptoVersion: e.cryptoVersion,
+      keyVersion: e.keyVersion,
+      version: mutation.baseVersion + 1,
+      updatedAt: e.updatedAt,
+      deleted: e.deleted,
+      ciphertext: e,
+    };
+    if (mutation.baseVersion === 0) {
+      await this.db.insert(schema.items).values(row).onConflictDoNothing().run();
+    } else {
+      await this.db
+        .update(schema.items)
+        .set(row)
+        .where(
+          and(
+            eq(schema.items.id, e.id),
+            eq(schema.items.userId, userId),
+            eq(schema.items.vaultId, e.vaultId),
+            eq(schema.items.version, mutation.baseVersion),
+          ),
+        )
+        .run();
+    }
+    // SQLite triggers record history and the event in the same transaction as the CAS.
+    const saved = await this.event(userId, mutation.id);
+    if (saved) {
+      if (JSON.stringify(saved.item) !== JSON.stringify(mutation.item))
+        throw new Error("MUTATION_REUSE");
+      return { ok: true as const, event: saved };
+    }
+    const current = await this.db
+      .select()
+      .from(schema.items)
+      .where(
+        and(
+          eq(schema.items.id, e.id),
+          eq(schema.items.userId, userId),
+          eq(schema.items.vaultId, e.vaultId),
+        ),
+      )
+      .get();
+    if (!current) throw new Error("ITEM_NOT_FOUND");
+    return { ok: false as const, item: current.ciphertext, version: current.version };
+  }
+  async pull(userId: string, cursor: number, vaultId?: string) {
+    const scope = and(
+      eq(schema.syncEvents.userId, userId),
+      sql`${schema.syncEvents.itemId} in (
+      select i.id from items i inner join vaults v on v.id = i.vault_id
+      where ${vaultId ? sql`v.id = ${vaultId}` : sql`v.kind != 'workspace'`}
+    )`,
+    );
+    const latest = await this.db
+      .select({ cursor: sql<number>`coalesce(max(${schema.syncEvents.cursor}), 0)` })
+      .from(schema.syncEvents)
+      .where(scope)
+      .get();
+    if (cursor > (latest?.cursor ?? 0)) throw new Error("SYNC_ROLLBACK");
+    const sizes = await this.db
+      .select({ size: sql<number>`length(cast(${schema.syncEvents.ciphertext} as blob))` })
+      .from(schema.syncEvents)
+      .where(and(scope, gt(schema.syncEvents.cursor, cursor)))
+      .orderBy(asc(schema.syncEvents.cursor))
+      .limit(101);
+    // Bound the bytes before loading JSON into the Worker's 128 MB isolate.
+    let count = 0;
+    let bytes = 0;
+    for (const row of sizes.slice(0, 100)) {
+      if (count > 0 && bytes + row.size > 1_000_000) break;
+      bytes += row.size;
+      count++;
+    }
+    const rows = count
+      ? await this.db
+          .select()
+          .from(schema.syncEvents)
+          .where(and(scope, gt(schema.syncEvents.cursor, cursor)))
+          .orderBy(asc(schema.syncEvents.cursor))
+          .limit(count)
+      : [];
+    const events = rows.map((r) => ({
+      cursor: r.cursor,
+      mutationId: r.mutationId,
+      version: r.version,
+      item: r.ciphertext,
+    }));
+    return { events, cursor: events.at(-1)?.cursor ?? cursor, more: sizes.length > count };
+  }
+}
+export { schema, eq, and, sql };

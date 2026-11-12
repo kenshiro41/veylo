@@ -1,0 +1,98 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import server from "./server";
+import type { Env } from "../../api/src/index";
+
+const handlers = vi.hoisted(() => ({ html: vi.fn(), api: vi.fn() }));
+vi.mock("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
+vi.mock("@veylo/api", () => ({ default: { fetch: handlers.api } }));
+beforeEach(() => {
+  handlers.html
+    .mockReset()
+    .mockResolvedValue(
+      new Response("html", { headers: { "Content-Type": "text/html; charset=utf-8" } }),
+    );
+  handlers.api.mockReset().mockResolvedValue(Response.json({ ok: true }));
+});
+const env = (origin: string) => ({ APP_ORIGIN: origin }) as Env;
+const context = {} as ExecutionContext;
+
+it.each(["/api", "/api/me"])(
+  "delegates %s with the original bindings and context",
+  async (path) => {
+    const request = new Request(`https://vault.example.org${path}`);
+    const bindings = env("https://vault.example.org");
+    const response = await server.fetch(request, bindings, context);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(handlers.api).toHaveBeenCalledExactlyOnceWith(request, bindings, context);
+    expect(handlers.html).not.toHaveBeenCalled();
+  },
+);
+
+it("sets production security headers and a fresh nonce matching the rendering context", async () => {
+  const bindings = env("https://vault.example.org");
+  const a = await server.fetch(new Request(bindings.APP_ORIGIN), bindings, context);
+  const b = await server.fetch(new Request(bindings.APP_ORIGIN), bindings, context);
+  const nonceA = handlers.html.mock.calls[0][1].context.nonce;
+  const nonceB = handlers.html.mock.calls[1][1].context.nonce;
+  expect(nonceA).not.toBe(nonceB);
+  expect(atob(nonceA)).toHaveLength(24);
+  expect(a.headers.get("Content-Security-Policy")).toContain(
+    `script-src 'self' 'nonce-${nonceA}' 'wasm-unsafe-eval';`,
+  );
+  expect(b.headers.get("Content-Security-Policy")).toContain(`'nonce-${nonceB}'`);
+  expect(a.headers.get("Content-Security-Policy")).not.toContain("'unsafe-eval'");
+  expect(a.headers.get("Content-Security-Policy")).toContain(
+    "connect-src 'self' wss://vault.example.org;",
+  );
+  expect(a.headers.get("Strict-Transport-Security")).toBe("max-age=31536000; includeSubDomains");
+  expect(a.headers.get("Cache-Control")).toBe("no-store");
+  expect(a.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(a.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(a.headers.get("Referrer-Policy")).toBe("no-referrer");
+  expect(a.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+});
+
+it.each(["http://localhost:4317", "http://127.0.0.1:4317"])(
+  "permits development sockets only on %s",
+  async (origin) => {
+    const response = await server.fetch(new Request(origin), env(origin), context);
+    expect(response.headers.get("Content-Security-Policy")).toContain(
+      "'unsafe-eval' 'unsafe-inline'",
+    );
+    expect(response.headers.get("Content-Security-Policy")).toContain(
+      origin.replace(/^http/, "ws"),
+    );
+    expect(response.headers.has("Strict-Transport-Security")).toBe(false);
+  },
+);
+
+it("preserves non-HTML responses, status codes and cache directives", async () => {
+  handlers.html.mockResolvedValueOnce(
+    new Response("asset", {
+      status: 201,
+      statusText: "Created",
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600" },
+    }),
+  );
+  const response = await server.fetch(
+    new Request("https://vault.example.org/asset"),
+    env("https://vault.example.org"),
+    context,
+  );
+  expect(response.status).toBe(201);
+  expect(response.statusText).toBe("Created");
+  expect(response.headers.get("Cache-Control")).toBe("public, max-age=3600");
+  expect(await response.text()).toBe("asset");
+  handlers.html.mockResolvedValueOnce(
+    new Response(null, { status: 302, headers: { Location: "/" } }),
+  );
+  expect(
+    (
+      await server.fetch(
+        new Request("https://vault.example.org/redirect"),
+        env("https://vault.example.org"),
+        context,
+      )
+    ).headers.get("Location"),
+  ).toBe("/");
+});

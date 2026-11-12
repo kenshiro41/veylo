@@ -1,0 +1,70 @@
+import { beforeAll, expect, it } from "vitest";
+import {
+  setup,
+  unlock,
+  newWorkspace,
+  unlockWorkspaces,
+  workspaceKeyBytes,
+  wrapWorkspaceKey,
+  encryptWorkspaceInvitation,
+  openWorkspaceInvitation,
+  decryptWorkspaceName,
+  encryptItem,
+  decryptItem,
+  itemKey,
+  encode,
+  rotateVault,
+} from "./index";
+
+let owner: Awaited<ReturnType<typeof setup>>;
+let member: Awaited<ReturnType<typeof setup>>;
+beforeAll(async () => {
+  owner = await setup("owner workspace master password");
+  member = await setup("member workspace master password");
+});
+
+it("shares only the invited workspace key and binds its ciphertext to the recipient", async () => {
+  const workspace = await newWorkspace(owner.bundle, owner.keys, "Shared team");
+  await unlockWorkspaces(owner.keys, owner.bundle, [workspace]);
+  const raw = await workspaceKeyBytes(owner.keys, owner.bundle, workspace);
+  const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const id = crypto.randomUUID();
+  const encrypted = await encryptWorkspaceInvitation(raw, workspace.id, id, secret);
+  const incoming = await openWorkspaceInvitation(encrypted, workspace.id, id, secret);
+  expect(incoming).toEqual(raw);
+  raw.fill(0);
+  const joined = {
+    ...workspace,
+    access: await wrapWorkspaceKey(member.bundle, member.keys, workspace.id, incoming),
+  };
+  incoming.fill(0);
+  await unlockWorkspaces(member.keys, member.bundle, [joined]);
+  expect(await decryptWorkspaceName(member.keys.get(workspace.id)!, joined)).toBe("Shared team");
+  const item = await encryptItem(
+    owner.keys.get(workspace.id)!,
+    workspace.id,
+    1,
+    crypto.randomUUID(),
+    { title: "shared text" },
+  );
+  expect(await decryptItem(itemKey(member.keys, item), item)).toEqual({ title: "shared text" });
+  expect(() =>
+    itemKey(member.keys, { vaultId: owner.bundle.vaults[0].id, keyVersion: 1 }),
+  ).toThrow();
+  await expect(unlockWorkspaces(member.keys, member.bundle, [workspace])).rejects.toThrow();
+  await expect(
+    openWorkspaceInvitation(encrypted, crypto.randomUUID(), id, secret),
+  ).rejects.toThrow();
+  await expect(
+    openWorkspaceInvitation(encrypted, workspace.id, id, encode(new Uint8Array(32))),
+  ).rejects.toThrow();
+  const rotated = await rotateVault(
+    owner.bundle,
+    owner.bundle.vaults[0].id,
+    "owner workspace master password",
+    owner.recoveryKey,
+  );
+  const reopened = await unlock(rotated, owner.recoveryKey, true);
+  await unlockWorkspaces(reopened, rotated, [workspace]);
+  expect(await decryptItem(itemKey(reopened, item), item)).toEqual({ title: "shared text" });
+});

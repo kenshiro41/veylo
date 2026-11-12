@@ -1,0 +1,178 @@
+import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import type { Envelope, KeyBundle, EncryptedItem } from "@veylo/shared";
+
+export const users = sqliteTable("users", {
+  id: text().primaryKey(),
+  bundle: text({ mode: "json" }).$type<KeyBundle>().notNull(),
+  bundleVersion: integer().notNull().default(1),
+  createdAt: integer().notNull(),
+});
+export const devices = sqliteTable(
+  "devices",
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    tokenHash: text().notNull().unique(),
+    name: text().notNull(),
+    status: text({ enum: ["pending", "approved", "revoked"] }).notNull(),
+    createdAt: integer().notNull(),
+    lastSeenAt: integer().notNull(),
+  },
+  (t) => [index("devices_user").on(t.userId)],
+);
+export const passkeys = sqliteTable("passkeys", {
+  id: text().primaryKey(),
+  userId: text()
+    .notNull()
+    .references(() => users.id),
+  publicKey: text().notNull(),
+  counter: integer().notNull(),
+  transports: text({ mode: "json" }).$type<string[]>().notNull(),
+  createdAt: integer().notNull(),
+});
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    deviceId: text()
+      .notNull()
+      .references(() => devices.id),
+    expiresAt: integer().notNull(),
+    reauthAt: integer().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [index("sessions_user").on(t.userId)],
+);
+export const vaults = sqliteTable(
+  "vaults",
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    kind: text().notNull(),
+    cryptoVersion: integer().notNull().default(1),
+    keyVersion: integer().notNull(),
+    updatedAt: integer().notNull(),
+    deleted: integer({ mode: "boolean" }).notNull().default(false),
+  },
+  (t) => [index("vaults_user_kind").on(t.userId, t.kind)],
+);
+export const vaultKeys = sqliteTable(
+  "vault_keys",
+  {
+    id: text().primaryKey(),
+    vaultId: text()
+      .notNull()
+      .references(() => vaults.id),
+    keyVersion: integer().notNull(),
+    master: text({ mode: "json" }).$type<Envelope>().notNull(),
+    recovery: text({ mode: "json" }).$type<Envelope>().notNull(),
+    cryptoVersion: integer().notNull().default(1),
+    updatedAt: integer().notNull(),
+  },
+  (t) => [uniqueIndex("vault_keys_version").on(t.vaultId, t.keyVersion)],
+);
+export const items = sqliteTable(
+  "items",
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    vaultId: text()
+      .notNull()
+      .references(() => vaults.id),
+    revisionId: text().notNull().unique(),
+    cryptoVersion: integer().notNull(),
+    keyVersion: integer().notNull(),
+    version: integer().notNull(),
+    updatedAt: integer().notNull(),
+    deleted: integer({ mode: "boolean" }).notNull(),
+    ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
+  },
+  (t) => [index("items_vault").on(t.vaultId)],
+);
+export const itemRevisions = sqliteTable(
+  "item_revisions",
+  {
+    id: text().primaryKey(),
+    itemId: text()
+      .notNull()
+      .references(() => items.id),
+    userId: text().notNull(),
+    version: integer().notNull(),
+    ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [index("revisions_item").on(t.itemId)],
+);
+export const syncEvents = sqliteTable(
+  "sync_events",
+  {
+    cursor: integer().primaryKey({ autoIncrement: true }),
+    userId: text().notNull(),
+    mutationId: text().notNull().unique(),
+    itemId: text().notNull(),
+    version: integer().notNull(),
+    ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [index("events_user_cursor").on(t.userId, t.cursor)],
+);
+export const challenges = sqliteTable("auth_challenges", {
+  id: text().primaryKey(),
+  challenge: text().notNull(),
+  purpose: text({ enum: ["register", "login", "reauth", "add-passkey"] }).notNull(),
+  userId: text(),
+  sessionId: text(),
+  deviceId: text().notNull(),
+  expiresAt: integer().notNull(),
+});
+export const attachments = sqliteTable("attachments", {
+  id: text().primaryKey(),
+  userId: text().notNull(),
+  vaultId: text()
+    .notNull()
+    .references(() => vaults.id),
+  objectKey: text().notNull(),
+  createdAt: integer().notNull(),
+});
+
+export const workspaces = sqliteTable("workspaces", {
+  id: text()
+    .primaryKey()
+    .references(() => vaults.id),
+  ownerId: text()
+    .notNull()
+    .references(() => users.id),
+  metadata: text({ mode: "json" }).$type<Envelope>(),
+});
+export const workspaceMembers = sqliteTable(
+  "workspace_members",
+  {
+    id: text().primaryKey(),
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    access: text({ mode: "json" }).$type<import("@veylo/shared").Workspace["access"]>().notNull(),
+  },
+  (t) => [uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId)],
+);
+export const workspaceInvitations = sqliteTable("workspace_invitations", {
+  id: text().primaryKey(),
+  workspaceId: text()
+    .notNull()
+    .references(() => workspaces.id),
+  tokenHash: text().notNull(),
+  encryptedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
+  expiresAt: integer().notNull(),
+});
