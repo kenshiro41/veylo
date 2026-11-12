@@ -6,7 +6,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@veylo/core": "workspace:*",
     "@veylo/shared": "workspace:*",
     "dexie": "4.4.7"
   }

@@ -26,7 +26,9 @@ import {
   restore,
   rotate,
   save,
+  updatePage,
   syncNow,
+  syncInBackground,
   updatePassword,
   uploadAttachment,
   useVault,
@@ -195,6 +197,154 @@ it("refuses writes and moves while locked without changing persisted content", a
   await expect(save({ ...item, title: "locked write" })).rejects.toThrow("ロック");
   await expect(movePage(item.id, item.id, "before")).rejects.toThrow("ロック");
   expect(await db.revisions.count()).toBe(1);
+});
+
+it("combines rapid partial edits and editor flushes without reverting other fields", async () => {
+  const item = createItem();
+  await save(item);
+  const title = updatePage(item.id, { title: "Latest title" });
+  const favorite = updatePage(item.id, (current) => ({ favorite: !current.favorite }));
+  const body = updatePage(item.id, { blocks: [{ type: "paragraph", content: "Latest body" }] });
+  await Promise.all([title, favorite, body]);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items[0]).toMatchObject({
+    title: "Latest title",
+    favorite: true,
+    blocks: [{ content: "Latest body" }],
+  });
+  await expect(updatePage(crypto.randomUUID(), { title: "Missing" })).rejects.toThrow(
+    "見つかりません",
+  );
+  await lockVault();
+  await expect(updatePage(item.id, { title: "Locked" })).rejects.toThrow("ロック");
+});
+
+it("joins overlapping syncs and waits for changes requested during the first pass", async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pulls = 0;
+  const fetch = mockApi(async (path) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    pulls++;
+    await blocked;
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  const first = syncNow();
+  await expect.poll(() => pulls).toBe(1);
+  let finished = false;
+  const second = syncNow().then(() => {
+    finished = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(finished).toBe(false);
+  release();
+  await Promise.all([first, second]);
+  expect(pulls).toBe(2);
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/keys")).toHaveLength(2);
+  expect(useVault.getState().syncStatus).toBe("同期済み");
+});
+
+it("propagates a shared sync failure to every caller and allows the next retry", async () => {
+  let reject!: (error: Error) => void;
+  const response = new Promise<Response>((_resolve, fail) => {
+    reject = fail;
+  });
+  const fetch = vi.fn().mockReturnValue(response);
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ cloud: true, approved: true });
+  const first = syncNow();
+  await expect.poll(() => fetch.mock.calls.length).toBe(1);
+  const second = syncNow();
+  const results = Promise.allSettled([first, second]);
+  reject(new TypeError("offline"));
+  expect((await results).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect(useVault.getState().syncStatus).toBe("同期を再試行します");
+  mockApi((path) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [], cursor: 0, more: false },
+  );
+  await syncNow();
+  expect(useVault.getState().syncStatus).toBe("同期済み");
+});
+
+it("waits for synchronization requested while the previous result is being published", async () => {
+  let pulls = 0;
+  mockApi((path) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    pulls++;
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  let requested = false;
+  const unsubscribe = useVault.subscribe((state) => {
+    if (!requested && state.syncStatus === "同期済み") {
+      requested = true;
+      void syncNow();
+    }
+  });
+  try {
+    await syncNow();
+    expect(pulls).toBe(2);
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("keeps pages created while a synchronization refresh reads older stored rows", async () => {
+  const original = createItem();
+  await save(original);
+  mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+    return { events: [], cursor: 0, more: false };
+  });
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const readRows = db.items.toArray.bind(db.items);
+  const read = vi.spyOn(db.items, "toArray").mockImplementationOnce(() =>
+    readRows().then(async (rows) => {
+      await blocked;
+      return rows;
+    }),
+  );
+  useVault.setState({ cloud: true, approved: true });
+  const syncing = syncNow();
+  await expect.poll(() => read.mock.calls.length).toBe(1);
+  const added = { ...createItem(), title: "Created during refresh" };
+  await save(added);
+  await updatePage(original.id, { title: "Edited during refresh" });
+  release();
+  await syncing;
+  expect(useVault.getState().items).toEqual([
+    { ...original, title: "Edited during refresh" },
+    added,
+  ]);
+  expect(useVault.getState().pending).toBe(2);
+});
+
+it("coalesces concurrent initialization without relocking an open vault", async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = mockApi(async () => {
+    await blocked;
+    return { approved: false, userId: initial.bundle.id };
+  });
+  const first = initialize();
+  const second = initialize();
+  await expect.poll(() => fetch.mock.calls.length).toBeGreaterThan(0);
+  release();
+  await Promise.all([first, second]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(useVault.getState().phase).toBe("open");
 });
 
 it("still locks and clears decrypted state after a local write failure", async () => {
@@ -386,7 +536,7 @@ it("skips synchronization unless connected, approved, and online", async () => {
   await syncNow();
   useVault.setState({ approved: true });
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  await syncNow();
+  await expect(syncNow()).rejects.toThrow("オフライン");
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -413,11 +563,32 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
   expect(useVault.getState()).toMatchObject({ pending: 0, conflicts: 0, syncStatus: "同期済み" });
   expect((await db.attachments.toArray())[0].uploaded).toBe(1);
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
-  await syncNow();
+  await expect(syncNow()).rejects.toThrow("offline");
   expect(useVault.getState()).toMatchObject({ syncStatus: "同期を再試行します", error: "" });
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status: 403 })));
-  await syncNow();
-  expect(useVault.getState().error).toContain("端末承認");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({}, { status: 403 })),
+  );
+  await expect(syncNow()).rejects.toMatchObject({ status: 403 });
+  expect(useVault.getState().error).toBe("");
+  syncInBackground();
+  await expect.poll(() => useVault.getState().error).toContain("端末承認");
+});
+
+it("announces network failures from background synchronization through the retry indicator", async () => {
+  useVault.setState({ cloud: true, approved: true });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+  syncInBackground();
+  await expect.poll(() => useVault.getState().syncStatus).toBe("同期を再試行します");
+  expect(useVault.getState().error).toBe("");
+});
+
+it("reports unexpected initialization errors while preserving local access", async () => {
+  mockApi(() => {
+    throw new Error("Initialization failed");
+  });
+  await initialize();
+  expect(useVault.getState()).toMatchObject({ phase: "open", error: "Initialization failed" });
 });
 
 it("automatically merges encrypted CRDT conflicts and retries from the remote version", async () => {
@@ -479,6 +650,33 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   await restore(text, initial.recoveryKey, true);
   expect(useVault.getState().items[0].title).toBe("newer edit");
   expect(await db.items.count()).toBe(1);
+});
+
+it.each(["backup", "delete"])("flushes pending editor changes before %s", async (operation) => {
+  const item = createItem();
+  await save(item);
+  const flush = () => {
+    void updatePage(item.id, { title: "Pending editor change" });
+  };
+  window.addEventListener("veylo:flush", flush, { once: true });
+  try {
+    if (operation === "backup") {
+      const text = await backup(password);
+      const { backup: data, keys } = await verifyBackup(JSON.parse(text), password);
+      expect(await decryptItem(itemKey(keys, data.items[0]), data.items[0])).toMatchObject({
+        title: "Pending editor change",
+      });
+    } else {
+      await remove(item);
+      const row = (await db.items.get(item.id))!;
+      expect(row.item.deleted).toBe(true);
+      expect(await decryptItem(itemKey(initial.keys, row.item), row.item)).toMatchObject({
+        title: "Pending editor change",
+      });
+    }
+  } finally {
+    window.removeEventListener("veylo:flush", flush);
+  }
 });
 
 it("downloads linked remote files before creating a complete offline backup", async () => {

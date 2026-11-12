@@ -365,6 +365,7 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
   await restored.getByRole("dialog").getByLabel("マスターパスワード", { exact: true }).fill(master);
   await restored.getByRole("button", { name: "検証して復元", exact: true }).click();
   await expect(restored.getByLabel("ページタイトル")).toHaveValue("Private note");
+  await expect(restored.getByRole("dialog")).not.toBeVisible();
   await expect(restored.getByRole("navigation", { name: "保管庫" })).not.toContainText(
     "パスワード",
   );
@@ -382,6 +383,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     .getByRole("button", { name: /未同期|同期済み|同期を再試行/ })
     .first()
     .click();
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
   await expect
     .poll(
       async () => pullSchema.parse((await api(page, "/sync?cursor=0")).body).events.at(-1)?.item,

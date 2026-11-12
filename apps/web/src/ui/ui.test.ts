@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import App from "./app.client";
 import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
 import { createItem } from "@veylo/core";
-import { setup } from "@veylo/crypto";
+import { setup, encryptAttachment } from "@veylo/crypto";
 import "../styles.css";
 
 let root: Root;
@@ -39,6 +39,7 @@ afterEach(async () => {
   container.remove();
   viewport.remove();
   useVault.setState(useVault.getInitialState(), true);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 const mount = () => flushSync(() => root.render(createElement(App)));
@@ -142,6 +143,85 @@ it("filters collapsed descendants, tags and favorites and persists edits through
     icon: "🌿",
   });
   expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
+});
+
+it("searches page bodies without case sensitivity and restores the unfiltered hierarchy", async () => {
+  const { a } = await workspace();
+  await save({ ...a, blocks: [{ type: "paragraph", content: "Unique body content" }] });
+  await page.getByLabelText("ページを検索").fill("UNIQUE BODY");
+  const navigation = page.getByRole("navigation", { name: "ページ一覧" });
+  await expect.element(navigation).toMatchTextContent(/Alpha/);
+  await expect.element(navigation).not.toMatchTextContent(/Beta/);
+  await page.getByLabelText("ページを検索").fill("");
+  await expect.element(navigation).toMatchTextContent(/Alpha.*Beta/);
+});
+
+it("releases an attachment URL that finishes loading after its editor is closed", async () => {
+  const { a } = await workspace();
+  const vault = initial.bundle.vaults[0];
+  const asset = await encryptAttachment(
+    initial.keys.get(vault.id)!,
+    vault.id,
+    1,
+    new Uint8Array([1]),
+  );
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const requests = vi.fn().mockReturnValue(pending);
+  vi.stubGlobal("fetch", requests);
+  const created = vi.spyOn(URL, "createObjectURL");
+  const revoked = vi.spyOn(URL, "revokeObjectURL");
+  await save({ ...a, blocks: [{ type: "image", props: { url: `veylo-file:${asset.id}` } }] });
+  await expect.poll(() => requests.mock.calls.length).toBe(1);
+  await page
+    .getByRole("navigation", { name: "ページ一覧" })
+    .getByRole("button", { name: /Beta/ })
+    .click();
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
+  release(Response.json(asset));
+  await expect.poll(() => created.mock.results.length).toBe(1);
+  await expect.poll(() => revoked.mock.calls).toContainEqual([created.mock.results[0].value]);
+});
+
+it("fetches device data only when device settings are opened", async () => {
+  await workspace();
+  flushSync(() => useVault.setState({ selected: null, cloud: true, approved: true }));
+  const requests = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([{}]));
+  vi.stubGlobal("fetch", requests);
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "バックアップを書き出す" })).toBeVisible();
+  await page.getByRole("button", { name: "ワークスペース", exact: true }).click();
+  await expect.element(page.getByRole("heading", { name: "現在のワークスペース" })).toBeVisible();
+  expect(requests).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "端末管理", exact: true }).click();
+  await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
+  expect(requests.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
+});
+
+it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "鍵と復旧", exact: true }).click();
+  await page.getByLabelText("現在のマスターパスワード", { exact: true }).fill("current secret");
+  await page.getByLabelText("新しいマスターパスワード（12文字以上）").fill("replacement secret");
+  await expect.element(page.getByLabelText("マスターパスワード", { exact: true })).toHaveValue("");
+  await page.getByLabelText("マスターパスワード", { exact: true }).fill("rotation secret");
+  await page.getByLabelText("復旧キー", { exact: true }).fill("recovery secret");
+  await expect
+    .element(page.getByLabelText("現在のマスターパスワード", { exact: true }))
+    .toHaveValue("current secret");
+  await page.getByLabelText("復旧キーで変更する").click();
+  await page.getByRole("button", { name: "保管庫", exact: true }).click();
+  await expect.element(page.getByLabelText("マスターパスワードで確認")).toHaveValue("");
+  await page.getByRole("button", { name: "鍵と復旧", exact: true }).click();
+  await expect.element(page.getByLabelText("復旧キーで変更する")).not.toBeChecked();
+  for (const input of document.querySelectorAll<HTMLInputElement>('dialog input[type="password"]'))
+    expect(input.value).toBe("");
 });
 
 it("searches page tags, selects multiple existing tags and saves additions and removals", async () => {

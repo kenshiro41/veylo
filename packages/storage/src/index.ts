@@ -66,9 +66,11 @@ export class LocalStore extends Dexie {
             throw new Error("同期データの差し替えを検出しました");
           return;
         }
-        const pending = (await this.queue.toArray()).some(
-          (m) => m.item.id === event.item.id && m.id !== event.mutationId,
-        );
+        const pending = await this.queue
+          .where("item.id")
+          .equals(event.item.id)
+          .filter((mutation) => mutation.id !== event.mutationId)
+          .count();
         if (current && pending && current.item.revisionId !== event.item.revisionId) {
           await this.conflicts.put({
             id: event.item.id,

@@ -1,0 +1,96 @@
+import { createElement, StrictMode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { useVault } from "../application/vault.client";
+import { useAsyncAction } from "./use-async-action";
+
+let root: Root;
+let container: HTMLDivElement;
+beforeEach(() => {
+  useVault.setState(useVault.getInitialState(), true);
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  flushSync(() => root.unmount());
+  container.remove();
+  useVault.setState(useVault.getInitialState(), true);
+});
+
+function Form({ action, completed }: { action: () => Promise<unknown>; completed?: () => void }) {
+  const { busy, message, perform } = useAsyncAction();
+  return createElement(
+    "form",
+    {
+      onSubmit: (event) => {
+        event.preventDefault();
+        void perform(action, "Saved", completed);
+      },
+    },
+    createElement("button", { type: "submit", disabled: busy }, "Save"),
+    message && createElement("p", { role: "status" }, message),
+  );
+}
+const mount = (action: () => Promise<unknown>, completed?: () => void) =>
+  flushSync(() =>
+    root.render(createElement(StrictMode, null, createElement(Form, { action, completed }))),
+  );
+
+it("runs simultaneous submissions once and shows success only after completion", async () => {
+  let release!: () => void;
+  const action = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  mount(action);
+  const form = container.querySelector("form")!;
+  flushSync(() => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(action).toHaveBeenCalledTimes(1);
+  await expect.element(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  release();
+  await expect.element(page.getByRole("status")).toHaveTextContent("Saved");
+  await expect.element(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+});
+
+it("clears a previous success and reports a failed subsequent submission", async () => {
+  const action = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("Failed"));
+  mount(action);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.element(page.getByRole("status")).toHaveTextContent("Saved");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => useVault.getState().error).toBe("Failed");
+  expect(container.querySelector('[role="status"]')).toBeNull();
+});
+
+it.each(["success", "failure"])(
+  "suppresses completion after a closed form's %s while keeping failures visible",
+  async (outcome) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve, reject) => {
+      finish = () => (outcome === "success" ? resolve() : reject(new Error("Old form failed")));
+    });
+    const completed = vi.fn();
+    mount(() => pending, completed);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    flushSync(() => root.render(null));
+    mount(async () => {});
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useVault.getState().error).toBe(outcome === "failure" ? "Old form failed" : "");
+    expect(completed).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    await expect.element(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  },
+);

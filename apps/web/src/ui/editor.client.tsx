@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
-import { useCreateBlockNote } from "@blocknote/react";
+import { SideMenuController, useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { createExtension } from "@blocknote/core";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import type { Item } from "@veylo/core";
 import {
-  save,
+  updatePage,
   report,
   uploadAttachment,
   attachmentUrl,
@@ -16,11 +16,13 @@ import {
 } from "../application/vault.client";
 import { prepareBody } from "../application/page-crdt.client";
 import "@blocknote/ariakit/style.css";
+import "./editor.css";
 
 export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
   const latest = useRef(item);
   latest.current = item;
   const urls = useRef(new Set<string>());
+  const lifecycle = useRef(0);
   const page = pageDocument(item.id);
   prepareBody(page);
   const cloud = useVault((state) => state.cloud);
@@ -75,8 +77,11 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
       ],
       uploadFile: (file) => uploadAttachment(file, latest.current),
       resolveFileUrl: async (value) => {
+        const epoch = lifecycle.current;
         const url = await attachmentUrl(value);
-        urls.current.add(url);
+        if (epoch !== lifecycle.current) {
+          URL.revokeObjectURL(url);
+        } else urls.current.add(url);
         return url;
       },
     }),
@@ -90,7 +95,7 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
       if (!dirty.current) return;
       dirty.current = false;
       try {
-        void save({ ...latest.current, blocks: editor.document }).catch((e) => {
+        void updatePage(item.id, { blocks: editor.document }).catch((e) => {
           dirty.current = true;
           report(e);
         });
@@ -111,6 +116,7 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      lifecycle.current++;
       flush();
       unsubscribe();
       window.removeEventListener("veylo:flush", flush);
@@ -120,5 +126,34 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
       urls.current.clear();
     };
   }, [editor]);
-  return <BlockNoteView editor={editor} theme={dark ? "dark" : "light"} />;
+  return (
+    <BlockNoteView editor={editor} theme={dark ? "dark" : "light"} sideMenu={false}>
+      <SideMenuController
+        floatingUIOptions={{
+          useFloatingOptions: {
+            placement: "left",
+            middleware: [
+              {
+                name: "blockContentCenter",
+                fn: ({ elements, y }) => {
+                  const reference = elements.reference;
+                  const block = reference instanceof Element ? reference : reference.contextElement;
+                  const content = block?.querySelector(".bn-block-content");
+                  if (!block || !content) return {};
+                  // Center on this block's content, excluding nested child blocks.
+                  const blockRect = block.getBoundingClientRect();
+                  const contentRect = content.getBoundingClientRect();
+                  return {
+                    y:
+                      y +
+                      (contentRect.top + contentRect.bottom - blockRect.top - blockRect.bottom) / 2,
+                  };
+                },
+              },
+            ],
+          },
+        }}
+      />
+    </BlockNoteView>
+  );
 }

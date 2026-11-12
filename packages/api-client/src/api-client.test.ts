@@ -14,6 +14,7 @@ it("performs an uncached GET with same-origin credentials and no JSON body", asy
     headers: {},
     body: undefined,
     cache: "no-store",
+    signal: undefined,
   });
 });
 
@@ -39,6 +40,14 @@ it("honors an explicit method", async () => {
   vi.stubGlobal("fetch", fetch);
   await request("/files/file", { data: "encrypted" }, "PUT");
   expect(fetch).toHaveBeenCalledWith("/api/files/file", expect.objectContaining({ method: "PUT" }));
+});
+
+it("cancels requests through the browser's AbortSignal", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await expect(request("/me", undefined, "GET", controller.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
 });
 
 it.each([400, 401, 403, 409, 429, 500])(

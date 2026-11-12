@@ -1,0 +1,106 @@
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createItem, type Item } from "@veylo/core";
+import { usePageLinks } from "./use-page-links";
+
+const vault = vi.hoisted(() => ({
+  state: { items: [] as Item[], selected: null as string | null },
+  set: vi.fn(),
+  attachment: vi.fn(),
+  report: vi.fn(),
+}));
+vi.mock("../application/vault.client", () => ({
+  useVault: { getState: () => vault.state, setState: vault.set },
+  attachmentUrl: vault.attachment,
+  report: vault.report,
+}));
+let root: Root;
+let container: HTMLDivElement;
+let originalUrl: string;
+const choose = vi.fn();
+function Links({ href }: { href: string }) {
+  return createElement(
+    "main",
+    { onClickCapture: usePageLinks(choose) },
+    createElement("a", { href }, "Linked file"),
+  );
+}
+beforeEach(() => {
+  originalUrl = location.href;
+  window.history.replaceState(window.history.state, "", location.pathname);
+  vault.state.items = [createItem()];
+  vault.state.selected = null;
+  vault.set.mockReset();
+  vault.attachment.mockReset();
+  vault.report.mockReset();
+  choose.mockReset();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  flushSync(() => root.unmount());
+  container.remove();
+  window.history.replaceState(window.history.state, "", originalUrl);
+  vi.restoreAllMocks();
+});
+const mount = (href: string) => flushSync(() => root.render(createElement(Links, { href })));
+const click = () =>
+  container
+    .querySelector("a")!
+    .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+it("follows initial page hashes and removes the hash listener when unmounted", () => {
+  const item = vault.state.items[0];
+  window.history.replaceState(window.history.state, "", `#page=${item.id}`);
+  mount("#");
+  expect(vault.set).toHaveBeenCalledExactlyOnceWith({ selected: item.id });
+  flushSync(() => root.render(null));
+  window.dispatchEvent(new Event("hashchange"));
+  expect(vault.set).toHaveBeenCalledTimes(1);
+});
+
+it("selects an internal page and reports a missing destination", () => {
+  const item = vault.state.items[0];
+  mount(`#page=${item.id}`);
+  expect(click()).toBe(false);
+  expect(choose).toHaveBeenCalledExactlyOnceWith(item);
+  expect(location.hash).toBe(`#page=${item.id}`);
+  mount(`#page=${crypto.randomUUID()}`);
+  click();
+  expect(vault.report).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "リンク先のページが見つかりません" }),
+  );
+});
+
+it("releases delayed attachment URLs without downloading after the workspace has closed", async () => {
+  let release!: (url: string) => void;
+  vault.attachment.mockReturnValue(
+    new Promise<string>((resolve) => {
+      release = resolve;
+    }),
+  );
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const revoked = vi.spyOn(URL, "revokeObjectURL");
+  mount(`#file=${crypto.randomUUID()}`);
+  click();
+  flushSync(() => root.render(null));
+  const url = URL.createObjectURL(new Blob(["file"]));
+  release(url);
+  await expect.poll(() => revoked.mock.calls).toContainEqual([url]);
+  expect(download).not.toHaveBeenCalled();
+});
+
+it("revokes completed downloads and clears their timer when the workspace unmounts", async () => {
+  const url = URL.createObjectURL(new Blob(["file"]));
+  vault.attachment.mockResolvedValue(url);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const revoked = vi.spyOn(URL, "revokeObjectURL");
+  mount(`#file=${crypto.randomUUID()}`);
+  click();
+  await expect.poll(() => download.mock.calls.length).toBe(1);
+  flushSync(() => root.render(null));
+  expect(revoked).toHaveBeenCalledExactlyOnceWith(url);
+});

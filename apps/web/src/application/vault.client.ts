@@ -8,8 +8,6 @@ import {
   itemKey,
   changePassword,
   rotateVault,
-  createBackup,
-  verifyBackup,
   encryptAttachment,
   decryptAttachment,
   newWorkspace,
@@ -33,25 +31,28 @@ import {
   idSchema,
   pullSchema,
   type KeyBundle,
-  type Attachment,
   type EncryptedItem,
   type SyncEvent,
   type Workspace,
 } from "@veylo/shared";
 import { synchronize } from "@veylo/sync";
 import { api, request, ApiError } from "@veylo/api-client";
+import { writeBackup, readBackup, restoreMissing } from "./backup.client";
 import { PageSocket } from "./page-socket.client";
 import type { PageDocument } from "./page-crdt.client";
-import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
+import { authenticate, reauthenticate } from "./passkeys.client";
+export { reauthenticate } from "./passkeys.client";
 import type { NotionImport } from "./notion-import.client";
+import { persistNotionImport } from "./notion-import-storage.client";
 
 export const db = new LocalStore();
 let keys: Unlocked = new Map();
 let generation = 0;
+// Queue recovery never replaces the original operation promise returned to its caller.
 let writes = Promise.resolve();
-let syncing = false;
 let syncAgain = false;
-let syncDone = Promise.resolve();
+let syncDone: Promise<void> | undefined;
+let initializing: Promise<void> | undefined;
 let changingWorkspace = false;
 let crdt: typeof import("./page-crdt.client");
 const pageDocuments = new Map<string, PageDocument>();
@@ -70,7 +71,7 @@ export function watchPage(id: string) {
     id,
     (event) => {
       if (event) realtimeEvents.push(event);
-      void syncNow();
+      syncInBackground();
     },
     report,
     state.workspaces.find((w) => w.id === state.workspaceId)?.access
@@ -189,7 +190,7 @@ async function updateWorkspaces(action: () => Promise<string | void>) {
   try {
     window.dispatchEvent(new Event("veylo:flush"));
     await writes;
-    await syncDone;
+    await syncDone?.catch(reportSyncFailure);
     if (useVault.getState().phase !== "open") throw new Error("保管庫はロックされています");
     const id = await action();
     await loadWorkspaces();
@@ -205,7 +206,7 @@ async function updateWorkspaces(action: () => Promise<string | void>) {
   } finally {
     changingWorkspace = false;
   }
-  void syncNow();
+  syncInBackground();
 }
 export async function switchWorkspace(id: string) {
   await updateWorkspaces(async () => id);
@@ -334,8 +335,8 @@ async function refresh() {
   const epoch = generation;
   const currentKeys = keys;
   const rows = await db.items.toArray();
-  const items: Item[] = [];
   for (const row of rows) {
+    if (epoch !== generation) return;
     const vault = useVault.getState().bundle?.vaults.find((v) => v.id === row.item.vaultId);
     const shared = useVault
       .getState()
@@ -363,11 +364,23 @@ async function refresh() {
     const item = crdt.readPage(page);
     if (item.id !== row.id || item.kind !== "notes")
       throw new Error("アイテムの識別情報が不正です");
-    if (!crdt.pageDeleted(page)) items.push(item);
   }
-  const pending = await pendingCount();
-  const conflicts = await conflictCount();
+  let currentWrites: Promise<void>;
+  let pending: number;
+  let conflicts: number;
+  // Include edits queued while stored snapshots were being decrypted.
+  do {
+    currentWrites = writes;
+    await currentWrites.catch(() => {});
+    pending = await pendingCount();
+    conflicts = await conflictCount();
+  } while (currentWrites !== writes);
   if (epoch !== generation) return;
+  const ids = new Set([...rows.map((row) => row.id), ...pageDocuments.keys()]);
+  const items = [...ids].flatMap((id) => {
+    const page = pageDocuments.get(id);
+    return page && !crdt.pageDeleted(page) ? [crdt.readPage(page)] : [];
+  });
   const selected = useVault.getState().selected;
   set({
     items,
@@ -376,19 +389,24 @@ async function refresh() {
     conflicts,
   });
 }
-export async function initialize() {
+export function initialize() {
+  return (initializing ??= initializeVault().finally(() => {
+    initializing = undefined;
+  }));
+}
+async function initializeVault() {
   const bundle = await db.bundle();
-  set({ bundle, phase: bundle ? "locked" : "setup" });
+  if (useVault.getState().phase !== "open") set({ bundle, phase: bundle ? "locked" : "setup" });
   try {
     const me = await request<{ approved: boolean; userId: string }>("/me");
     if (bundle && bundle.id !== me.userId) throw new Error("アカウントと保管庫が一致しません");
     set({ cloud: true, approved: me.approved });
     if (me.approved) {
-      await connectKeys();
       await syncNow();
     }
-  } catch {
-    /* Local use does not require an authentication session. */
+  } catch (error) {
+    if (!(error instanceof TypeError) && !(error instanceof ApiError && error.status === 401))
+      report(error);
   }
 }
 export async function createVault(password: string) {
@@ -512,11 +530,19 @@ export function save(item: Item, deleted = false) {
       );
       await db.save(encrypted);
       set({ pending: await pendingCount() });
-      if (socket) void syncNow();
+      if (socket) syncInBackground();
     });
   writes = write;
   write.catch(report);
   return write;
+}
+type PageChanges = Partial<Omit<Item, "id" | "kind">>;
+export function updatePage(id: string, changes: PageChanges | ((item: Item) => PageChanges)) {
+  const state = useVault.getState();
+  if (state.phase !== "open") return Promise.reject(new Error("保管庫はロックされています"));
+  const current = state.items.find((item) => item.id === id);
+  if (!current) return Promise.reject(new Error("ページが見つかりません"));
+  return save({ ...current, ...(typeof changes === "function" ? changes(current) : changes) });
 }
 export async function add(parentId: string | null = null) {
   const item = createItem(parentId);
@@ -572,7 +598,7 @@ export function movePage(id: string, targetId: string, placement: "before" | "af
         for (const page of encrypted) await db.save(page);
       });
       set({ pending: await pendingCount() });
-      if (socket) void syncNow();
+      if (socket) syncInBackground();
     });
   writes = write.catch(() => {});
   return write;
@@ -590,67 +616,11 @@ export function importNotion(data: NotionImport) {
     .catch(() => {})
     .then(async () => {
       assertOpen();
-      const links = new Map<string, string>();
-      const attachments: { id: string; asset: Attachment; uploaded: number }[] = [];
-      for (const file of data.attachments) {
-        assertOpen();
-        const asset = await encryptAttachment(key!, vault!.id, vault!.keyVersion, file.bytes);
-        links.set(`veylo-file:${file.reference}`, `veylo-file:${asset.id}`);
-        links.set(`#file=${file.reference}`, `#file=${asset.id}`);
-        attachments.push({ id: asset.id, asset, uploaded: 0 });
-      }
-      const rewrite = (value: unknown): unknown => {
-        if (Array.isArray(value)) return value.map(rewrite);
-        if (typeof value !== "object" || value === null) return value;
-        return Object.fromEntries(
-          Object.entries(value).map(([field, child]) => [
-            field,
-            (field === "url" || field === "href") && typeof child === "string"
-              ? (links.get(child) ?? child)
-              : rewrite(child),
-          ]),
-        );
-      };
-      const pages = data.pages.map((page) => itemSchema.parse(rewrite(page)));
-      const nextOrder = new Map<string | null, number>();
-      for (const page of useVault.getState().items)
-        nextOrder.set(page.parentId, Math.max(nextOrder.get(page.parentId) ?? -1, page.order));
-      for (const page of pages) {
-        page.order = (nextOrder.get(page.parentId) ?? -1) + 1;
-        nextOrder.set(page.parentId, page.order);
-      }
-      const allPages = [...useVault.getState().items, ...pages];
-      const encrypted: EncryptedItem[] = [];
-      for (const page of pages) {
-        assertOpen();
-        assertParent(page, allPages);
-        const document = crdt.loadPage(page, page.id);
-        try {
-          encrypted.push(
-            await encryptItem(
-              key!,
-              vault!.id,
-              vault!.keyVersion,
-              page.id,
-              crdt.snapshotPage(document),
-            ),
-          );
-        } finally {
-          document.doc.destroy();
-        }
-      }
-      assertOpen();
-      // 暗号化・検証を終えてから一括保存し、失敗時の半端な取り込みを防ぐ。
-      await db.transaction("rw", [db.items, db.queue, db.revisions, db.attachments], async () => {
-        assertOpen();
-        await db.items.bulkAdd(encrypted.map((item) => ({ id: item.id, item, version: 0 })));
-        await db.queue.bulkAdd(
-          encrypted.map((item) => ({ id: item.revisionId, baseVersion: 0, item })),
-        );
-        await db.revisions.bulkAdd(
-          encrypted.map((item) => ({ id: item.revisionId, itemId: item.id, item })),
-        );
-        await db.attachments.bulkAdd(attachments);
+      const pages = await persistNotionImport(db, data, {
+        vault: vault!,
+        key: key!,
+        getItems: () => useVault.getState().items,
+        assertOpen,
       });
       const pending = await pendingCount();
       if (epoch === generation && useVault.getState().phase === "open") {
@@ -666,6 +636,8 @@ export function importNotion(data: NotionImport) {
   return write;
 }
 export async function remove(item: Item) {
+  window.dispatchEvent(new Event("veylo:flush"));
+  item = useVault.getState().items.find((current) => current.id === item.id) ?? item;
   for (const child of useVault.getState().items.filter((i) => i.parentId === item.id))
     await save({ ...child, parentId: item.parentId });
   await save(item, true);
@@ -735,56 +707,82 @@ async function mergeConflicts() {
   await merge;
 }
 
-export async function syncNow() {
-  const state = useVault.getState();
-  if (!state.cloud || !state.approved || !navigator.onLine || changingWorkspace) return;
-  if (syncing) {
+function reportSyncFailure(error: unknown) {
+  set({ syncStatus: "同期を再試行します" });
+  // Network failures keep the outbox and use the retry indicator; other failures need a notice.
+  if (!(error instanceof TypeError)) report(error);
+}
+export function syncInBackground() {
+  void syncNow().catch(reportSyncFailure);
+}
+export function syncNow(): Promise<void> {
+  if (syncDone) {
     syncAgain = true;
-    return;
+    return syncDone;
   }
-  syncing = true;
-  let finish!: () => void;
-  syncDone = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  syncAgain = false;
+  const state = useVault.getState();
+  if (!state.cloud || !state.approved || changingWorkspace) return Promise.resolve();
+  if (!navigator.onLine)
+    return Promise.reject(new TypeError("オフラインです。オンラインに戻ってから同期してください"));
+  syncDone = runSync().then(
+    () => {
+      syncDone = undefined;
+      if (syncAgain) return syncNow();
+    },
+    (error: unknown) => {
+      syncDone = undefined;
+      throw error;
+    },
+  );
+  return syncDone;
+}
+async function runSync() {
   set({ syncStatus: "同期しています…" });
   try {
-    window.dispatchEvent(new Event("veylo:flush"));
-    await writes;
-    await connectKeys();
-    await loadWorkspaces(true);
-    const vaultId = notesVault()!.id;
-    const shared = useVault.getState().workspaces.some((w) => w.id === vaultId && w.access);
-    for (const row of await db.attachments
-      .where("uploaded")
-      .equals(0)
-      .filter((r) => r.asset.vaultId === notesVault()?.id)
-      .toArray()) {
-      await request(`/files/${row.id}`, row.asset, "PUT");
-      await db.attachments.update(row.id, { uploaded: 1 });
-    }
-    const events = realtimeEvents;
-    realtimeEvents = [];
-    for (const event of events) {
-      if (event.item.vaultId !== notesVault()?.id) throw new Error("不正な保管庫の同期要求です");
-      await db.apply(event);
-    }
-    await synchronize(
-      db,
-      {
-        ...api,
-        pull: shared
-          ? async (cursor) =>
-              pullSchema.parse(await request(`/sync?workspace=${vaultId}&cursor=${cursor}`))
-          : api.pull,
-        push: (mutation) => (socket ? socket.push(mutation) : api.push(mutation)),
-      },
-      vaultId,
+    do {
+      syncAgain = false;
+      window.dispatchEvent(new Event("veylo:flush"));
+      await writes;
+      await connectKeys();
+      await loadWorkspaces(true);
+      const vaultId = notesVault()!.id;
+      const shared = useVault.getState().workspaces.some((w) => w.id === vaultId && w.access);
+      for (const row of await db.attachments
+        .where("uploaded")
+        .equals(0)
+        .filter((r) => r.asset.vaultId === vaultId)
+        .toArray()) {
+        await request(`/files/${row.id}`, row.asset, "PUT");
+        await db.attachments.update(row.id, { uploaded: 1 });
+      }
+      const events = realtimeEvents;
+      realtimeEvents = [];
+      for (const event of events) {
+        if (event.item.vaultId !== vaultId) throw new Error("不正な保管庫の同期要求です");
+        await db.apply(event);
+      }
+      await synchronize(
+        db,
+        {
+          ...api,
+          pull: shared
+            ? async (cursor) =>
+                pullSchema.parse(await request(`/sync?workspace=${vaultId}&cursor=${cursor}`))
+            : api.pull,
+          push: (mutation) => (socket ? socket.push(mutation) : api.push(mutation)),
+        },
+        vaultId,
+      );
+      await mergeConflicts();
+      await writes;
+      if (useVault.getState().phase === "open") await refresh();
+    } while (
+      syncAgain &&
+      useVault.getState().cloud &&
+      useVault.getState().approved &&
+      navigator.onLine &&
+      !changingWorkspace
     );
-    await mergeConflicts();
-    await writes;
-    if (useVault.getState().phase === "open") await refresh();
     set({
       syncStatus: "同期済み",
       pending: await pendingCount(),
@@ -792,37 +790,12 @@ export async function syncNow() {
     });
   } catch (e) {
     set({ syncStatus: "同期を再試行します" });
-    if (!(e instanceof TypeError)) report(e);
-  } finally {
-    syncing = false;
-    finish();
-    if (syncAgain) {
-      syncAgain = false;
-      queueMicrotask(() => void syncNow());
-    }
+    throw e;
   }
 }
 export async function connect(mode: "register" | "login") {
   const bundle = await db.bundle();
-  if (mode === "register" && !bundle) throw new Error("先にこの端末で保管庫を作成してください");
-  let session: { approved: boolean; userId: string };
-  if (mode === "register") {
-    const options = await request<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
-      "/auth/register/options",
-      { bundleId: bundle!.id },
-    );
-    const response = await startRegistration({ optionsJSON: options });
-    session = await request("/auth/register/verify", { response, bundle, name: "このブラウザ" });
-  } else {
-    const options = await request<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(
-      "/auth/login/options",
-      {},
-    );
-    session = await request(
-      "/auth/login/verify",
-      await startAuthentication({ optionsJSON: options }),
-    );
-  }
+  const session = await authenticate(mode, bundle);
   const bound = (await db.meta.get("userId"))?.value;
   if ((bound && bound !== session.userId) || (bundle && bundle.id !== session.userId)) {
     await request("/logout", {});
@@ -831,7 +804,6 @@ export async function connect(mode: "register" | "login") {
   await db.meta.put({ key: "userId", value: session.userId });
   set({ cloud: true, approved: session.approved });
   if (!session.approved) return;
-  await connectKeys();
   await syncNow();
 }
 export async function connectKeys() {
@@ -865,17 +837,9 @@ export async function checkApproval() {
   const me = await request<{ approved: boolean }>("/me");
   set({ approved: me.approved });
   if (me.approved) {
-    await connectKeys();
     await syncNow();
   }
   return me.approved;
-}
-export async function reauthenticate() {
-  const options = await request<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(
-    "/auth/reauth/options",
-    {},
-  );
-  await request("/auth/reauth/verify", await startAuthentication({ optionsJSON: options }));
 }
 export async function verifyMaster(password: string) {
   const b = useVault.getState().bundle;
@@ -899,97 +863,20 @@ export async function updatePassword(old: string, password: string, recovery = f
   set({ bundle: next });
 }
 export async function backup(password: string) {
+  window.dispatchEvent(new Event("veylo:flush"));
   await verifyMaster(password);
   await writes;
   const bundle = await db.bundle();
-  const rows = await db.items.toArray();
-  const ids = new Set<string>();
-  for (const row of rows) {
-    const content = JSON.stringify(await decryptItem(itemKey(keys, row.item), row.item));
-    for (const match of content.matchAll(/(?:veylo-file:|#file=)([0-9a-f-]{36})/g))
-      ids.add(match[1]);
-  }
-  for (const id of ids) await loadAttachment(id);
-  const assets = (await db.attachments.toArray()).map((r) => r.asset);
-  for (const asset of assets) await decryptAttachment(keys, asset);
-  const text = JSON.stringify(
-    await createBackup(
-      bundle!,
-      keys,
-      rows.map((r) => r.item),
-      assets,
-      await cachedWorkspaces(),
-    ),
-    null,
-    2,
-  );
-  if (new TextEncoder().encode(text).length > 64 * 1024 * 1024)
-    throw new Error("バックアップは64MBまでです。添付ファイルを整理してください");
-  return text;
+  return writeBackup(db, bundle!, keys, loadAttachment);
 }
 export async function restore(text: string, password: string, recovery = false) {
-  const { backup: data, keys: restoredKeys } = await verifyBackup(
-    JSON.parse(text),
-    password,
-    recovery,
-  );
-  crdt = await import("./page-crdt.client");
   const existing = await db.bundle();
-  if (existing && existing.id !== data.bundle.id)
-    throw new Error("別の保管庫への復元は新しいブラウザプロファイルで実行してください");
-  for (const item of data.items) {
-    const shared = data.workspaces?.some((w) => w.id === item.vaultId && w.access);
-    if (!shared && data.bundle.vaults.find((v) => v.id === item.vaultId)?.kind !== "notes")
-      continue;
-    const raw = await decryptItem(itemKey(restoredKeys, item), item);
-    const value = itemSchema.parse(raw);
-    if (value.id !== item.id || value.kind !== "notes")
-      throw new Error("バックアップの識別情報が不正です");
-    const document = crdt.loadPage(raw, item.revisionId, item.deleted);
-    try {
-      if (crdt.pageDeleted(document) !== item.deleted)
-        throw new Error("CRDT の削除状態が一致しません");
-    } finally {
-      document.doc.destroy();
-    }
-  }
-  if (existing && JSON.stringify(keyBundleSchema.parse(existing)) !== JSON.stringify(data.bundle))
-    throw new Error(
-      "既存の鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
-    );
+  const { backup: data, keys: restoredKeys } = await readBackup(text, password, recovery, existing);
+  crdt = await import("./page-crdt.client");
   // Import only missing items: restoring an old backup must never overwrite newer edits.
   await acquireEditor();
   try {
-    await db.transaction(
-      "rw",
-      [db.meta, db.items, db.queue, db.revisions, db.attachments],
-      async () => {
-        if (!existing) await db.meta.put({ key: "bundle", value: data.bundle });
-        if (data.workspaces) {
-          const cached = await cachedWorkspaces();
-          await db.meta.put({
-            key: "workspaces",
-            value: [
-              ...cached,
-              ...data.workspaces.filter((w) => !cached.some((c) => c.id === w.id)),
-            ],
-          });
-        }
-        for (const item of data.items)
-          if (!(await db.items.get(item.id))) {
-            await db.items.put({ id: item.id, item, version: 0 });
-            if (
-              data.bundle.vaults.find((v) => v.id === item.vaultId)?.kind === "notes" ||
-              data.workspaces?.some((w) => w.id === item.vaultId && w.access)
-            )
-              await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
-            await db.revisions.put({ id: item.revisionId, itemId: item.id, item });
-          }
-        for (const asset of data.attachments)
-          if (!(await db.attachments.get(asset.id)))
-            await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
-      },
-    );
+    await restoreMissing(db, data);
     keys = restoredKeys;
     generation++;
     set({ bundle: existing ?? data.bundle, phase: "open" });
@@ -1040,7 +927,7 @@ export async function resolve(id: string, choice: "local" | "remote" | "both") {
   if (!conflict) return;
   const local = itemSchema.parse(await decryptItem(itemKey(keys, conflict.local), conflict.local));
   await db.transaction("rw", [db.items, db.queue, db.conflicts], async () => {
-    for (const m of await db.queue.toArray()) if (m.item.id === id) await db.queue.delete(m.id);
+    await db.queue.where("item.id").equals(id).delete();
     await db.items.put({ id, item: conflict.remote, version: conflict.version });
     await db.conflicts.delete(id);
   });

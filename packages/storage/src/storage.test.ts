@@ -105,3 +105,19 @@ it("keeps a newer local edit when the same acknowledged version is pulled again"
   expect((await db.items.get(item.id))?.item).toEqual(local);
   expect(await db.conflicts.count()).toBe(0);
 });
+
+it("applies remote updates while retaining pending changes for other pages", async () => {
+  const item = encryptedItem();
+  await db.apply(syncEvent(item));
+  const pending = Array.from({ length: 100 }, () => {
+    const item = encryptedItem();
+    return { id: item.revisionId, baseVersion: 0, item };
+  });
+  await db.queue.bulkAdd(pending);
+  const next = { ...item, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(next, 2));
+  expect(await db.items.get(item.id)).toEqual({ id: item.id, item: next, version: 2 });
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await db.queue.toArray()).toEqual(expect.arrayContaining(pending));
+  expect(await db.queue.count()).toBe(pending.length);
+});

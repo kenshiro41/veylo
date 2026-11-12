@@ -1,13 +1,20 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { prepareNotionImport, type NotionImport } from "../application/notion-import.client";
-import { importNotion } from "../application/vault.client";
+import { importNotion, report } from "../application/vault.client";
 
 export default function NotionImportForm({ close }: { close: () => void }) {
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   const [preview, setPreview] = useState<NotionImport>();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const busy = Boolean(status);
   return (
     <div className="notion-import">
       <ol>
@@ -29,15 +36,15 @@ export default function NotionImportForm({ close }: { close: () => void }) {
             setPreview(undefined);
             setError("");
             if (!file) return;
-            setBusy(true);
             setStatus("ファイルを読み込んでいます…");
             try {
-              setPreview(await prepareNotionImport(file));
+              const data = await prepareNotionImport(file);
+              if (active.current) setPreview(data);
             } catch (error) {
-              setError(error instanceof Error ? error.message : "ファイルを読み込めません");
+              if (active.current)
+                setError(error instanceof Error ? error.message : "ファイルを読み込めません");
             } finally {
-              setBusy(false);
-              setStatus("");
+              if (active.current) setStatus("");
             }
           }}
         />
@@ -84,17 +91,17 @@ export default function NotionImportForm({ close }: { close: () => void }) {
           isLoading={busy}
           onClick={async () => {
             if (!preview) return;
-            setBusy(true);
             setError("");
             setStatus("暗号化して保存しています…");
             try {
               await importNotion(preview);
-              close();
+              if (active.current) close();
             } catch (error) {
-              setError(error instanceof Error ? error.message : "インポートに失敗しました");
+              if (active.current)
+                setError(error instanceof Error ? error.message : "インポートに失敗しました");
+              else report(error);
             } finally {
-              setBusy(false);
-              setStatus("");
+              if (active.current) setStatus("");
             }
           }}
         />

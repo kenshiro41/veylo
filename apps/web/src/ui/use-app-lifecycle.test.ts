@@ -1,0 +1,98 @@
+import { createElement, StrictMode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useAppLifecycle } from "./use-app-lifecycle";
+
+const vault = vi.hoisted(() => ({
+  state: { phase: "open" },
+  initialize: vi.fn(),
+  lock: vi.fn(),
+  sync: vi.fn(),
+  report: vi.fn(),
+}));
+vi.mock("../application/vault.client", () => ({
+  initialize: vault.initialize,
+  lockVault: vault.lock,
+  syncInBackground: vault.sync,
+  report: vault.report,
+  useVault: { getState: () => vault.state },
+}));
+
+let root: Root;
+let container: HTMLDivElement;
+const locked = vi.fn();
+function Lifecycle() {
+  useAppLifecycle(locked);
+  return null;
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-12T00:00:00Z"));
+  vault.state.phase = "open";
+  vault.initialize.mockReset().mockResolvedValue(undefined);
+  vault.lock.mockReset().mockImplementation(async () => {
+    vault.state.phase = "locked";
+  });
+  vault.sync.mockReset();
+  vault.report.mockReset();
+  locked.mockReset();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  flushSync(() => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+});
+const mount = () =>
+  flushSync(() => root.render(createElement(StrictMode, null, createElement(Lifecycle))));
+
+it("keeps one periodic sync after Strict Mode remounting and handles reconnection", async () => {
+  mount();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(vault.sync).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event("online"));
+  expect(vault.sync).toHaveBeenCalledTimes(2);
+});
+
+it.each(["pointerdown", "keydown"])(
+  "resets the idle deadline on %s and locks only an open vault",
+  async (activity) => {
+    mount();
+    await vi.advanceTimersByTimeAsync(295000);
+    expect(vault.lock).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event(activity));
+    await vi.advanceTimersByTimeAsync(295000);
+    expect(vault.lock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(vault.lock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(vault.lock).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("removes timers and external event subscriptions when unmounted", async () => {
+  mount();
+  window.dispatchEvent(new Event("veylo:locked"));
+  expect(locked).toHaveBeenCalledTimes(1);
+  flushSync(() => root.render(null));
+  window.dispatchEvent(new Event("online"));
+  window.dispatchEvent(new Event("veylo:locked"));
+  await vi.advanceTimersByTimeAsync(600000);
+  expect(vault.sync).not.toHaveBeenCalled();
+  expect(vault.lock).not.toHaveBeenCalled();
+  expect(locked).toHaveBeenCalledTimes(1);
+});
+
+it("reports initialization and automatic lock failures", async () => {
+  vault.initialize.mockRejectedValue(new Error("Initialization failed"));
+  vault.lock.mockRejectedValue(new Error("Lock failed"));
+  mount();
+  await vi.advanceTimersByTimeAsync(300000);
+  expect(vault.report).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "Initialization failed" }),
+  );
+  expect(vault.report).toHaveBeenCalledWith(expect.objectContaining({ message: "Lock failed" }));
+});

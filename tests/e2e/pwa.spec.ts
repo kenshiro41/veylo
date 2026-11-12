@@ -1,7 +1,10 @@
 import { test, expect } from "@playwright/test";
 import { notionZip } from "../fixtures/notion-export";
 
-test("production assets preserve CSP and API navigation reaches the Worker", async ({ page, request }) => {
+test("production assets preserve CSP and API navigation reaches the Worker", async ({
+  page,
+  request,
+}) => {
   test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
   const response = await page.goto("/");
   const csp = response!.headers()["content-security-policy"];
@@ -54,6 +57,11 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("PWA private note");
   await expect(page.locator(".bn-editor")).toBeVisible();
+  await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "15px");
+  await expect(page.locator(".bn-editor .bn-block-content").first()).toHaveCSS(
+    "border-radius",
+    "4px",
+  );
   await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
   await page.getByLabel("Notionエクスポートファイル").setInputFiles({
     name: "notion.zip",

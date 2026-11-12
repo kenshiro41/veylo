@@ -1,6 +1,6 @@
 import type { LocalStore } from "@veylo/storage";
 import { api, ApiError } from "@veylo/api-client";
-import { conflictSchema, type SyncEvent } from "@veylo/shared";
+import { conflictSchema } from "@veylo/shared";
 export async function synchronize(db: LocalStore, transport = api, vaultId?: string) {
   // A browser-wide lock also serializes sync across open tabs.
   const run = async () => {
@@ -71,7 +71,7 @@ export async function synchronize(db: LocalStore, transport = api, vaultId?: str
             : bundle && !bundle.vaults.some((v) => v.id === event.item.vaultId))
         )
           throw new Error("不正な同期イベント");
-        await db.apply(event as SyncEvent);
+        await db.apply(event);
         cursor = event.cursor;
       }
       cursor = page.cursor;

@@ -11,6 +11,7 @@ export async function request<T = unknown>(
   path: string,
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
@@ -19,6 +20,7 @@ export async function request<T = unknown>(
       body === undefined ? {} : { "Content-Type": "application/json", "X-Veylo-Request": "1" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
+    signal,
   });
   const data = await response.json();
   if (!response.ok) throw new ApiError(response.status, data);

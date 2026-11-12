@@ -62,7 +62,6 @@ it.each(["register", "login"] as const)(
       `/api/auth/${mode}/options`,
       `/api/auth/${mode}/verify`,
       "/api/keys",
-      "/api/keys",
       "/api/workspaces",
       "/api/sync?cursor=0",
     ]);

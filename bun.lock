@@ -49,7 +49,6 @@
         "@tanstack/react-start": "1.169.5",
         "@veylo/api": "workspace:*",
         "@veylo/api-client": "workspace:*",
-        "@veylo/auth": "workspace:*",
         "@veylo/core": "workspace:*",
         "@veylo/crypto": "workspace:*",
         "@veylo/shared": "workspace:*",
@@ -108,7 +107,6 @@
     "packages/storage": {
       "name": "@veylo/storage",
       "dependencies": {
-        "@veylo/core": "workspace:*",
         "@veylo/shared": "workspace:*",
         "dexie": "4.4.7",
       },

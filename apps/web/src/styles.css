@@ -922,52 +922,6 @@ textarea::placeholder {
   margin-left: auto;
   font-size: 8px;
 }
-.document .bn-container[data-color-scheme] {
-  --bn-colors-editor-background: var(--paper);
-  --bn-colors-editor-text: var(--ink);
-  --bn-colors-selected-background: var(--accent);
-  --bn-colors-selected-text: var(--color-on-accent);
-  --bn-font-family: Inter, -apple-system, BlinkMacSystemFont, "Yu Gothic", sans-serif;
-  font-size: 14px;
-}
-.document .bn-editor {
-  padding-inline: 0;
-  background: var(--paper);
-  color: var(--ink);
-  line-height: 1.95;
-  font-size: 13px;
-}
-.document .bn-editor .bn-block-content {
-  padding-block: 5px;
-}
-.document .bn-editor .bn-inline-content {
-  color: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  letter-spacing: inherit;
-  margin: 0;
-}
-.document .bn-editor [data-content-type="heading"]:not([data-level]),
-.document .bn-editor [data-content-type="heading"][data-level="1"] {
-  --level: 27px;
-}
-.document .bn-editor [data-content-type="heading"][data-level="2"] {
-  --level: 19px;
-  letter-spacing: 0.3px;
-}
-.document .bn-editor [data-content-type="heading"][data-level="3"] {
-  --level: 16px;
-}
-.document .bn-editor h2 {
-  font-weight: 500;
-}
-.document .bn-editor [data-content-type="checkListItem"] > div:has(> input) {
-  height: 1lh;
-}
-.document .bn-editor input[type="checkbox"] {
-  height: 1lh;
-  accent-color: var(--accent);
-}
 .empty-state {
   display: flex;
   align-items: center;
@@ -1337,9 +1291,6 @@ textarea::placeholder {
   }
   .document-properties {
     font-size: 9px;
-  }
-  .document .bn-editor {
-    font-size: 13px;
   }
   .document-footer {
     font-size: 8px;

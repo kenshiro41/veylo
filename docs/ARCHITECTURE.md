@@ -22,7 +22,30 @@ flowchart LR
   START[TanStack Start: Router / 公開 SSR シェル] --> UI
 ```
 
-Presentation は `apps/web/src/ui`。フォームと BlockNote のイベントをユースケースへ渡し、鍵や Dexie を直接操作しません。Application は `apps/web/src/application/vault.client.ts` と `packages/sync`。Domain は `packages/core`。Infrastructure は `crypto`、`storage`、`api-client`、`db`、`auth` です。`shared` はバージョン付き転送形式の検証です。
+Presentation は `apps/web/src/ui`。フォームと BlockNote のイベントをユースケースへ渡し、鍵や Dexie を直接操作しません。Application は `apps/web/src/application` と `packages/sync`。Domain は `packages/core`。Infrastructure は `crypto`、`storage`、`api-client`、`db`、`auth` です。`shared` はバージョン付き転送形式の検証です。
+
+| モジュール | 所有する責務 |
+| --- | --- |
+| `ui/app.client` | 保管庫の段階に応じた画面の組立て、表示中パネル、初回の復旧キー表示 |
+| `ui/use-app-lifecycle` | 初期化、自動ロック、定期同期、外部イベントと後始末。テーマは同ファイルの別フック |
+| `ui/gate.client` | 保管庫作成・解除の入力と表示 |
+| `ui/workspace.client` | レイアウト、幅変更、モバイル表示、ページ一覧の導出 |
+| `ui/sidebar.client` | 検索・絞込み、内部のPageTreeが階層開閉・並べ替えを所有 |
+| `ui/document.client` | propsから文書・プロパティを描画するステートレスな表示 |
+| `ui/use-page-links` | ハッシュと内部リンク、添付ダウンロードとURLの寿命 |
+| `ui/settings.client` / `workspace-settings.client` | 設定とワークスペース操作。それぞれのフォームが入力を所有 |
+| `ui/panels.client` / `restore.client` | ダイアログの切替と、履歴・競合・削除・復元ごとの状態・非同期取得 |
+| `application/passkeys.client` | WebAuthn登録・ログイン・再認証の通信手続き |
+| `application/backup.client` | バックアップ生成・検証・不足レコードの原子的な復元 |
+| `application/notion-import-storage.client` | 添付参照の置換、検証・暗号化、取込レコードの一括保存 |
+
+画面間で使う表示部品は `ui/components.client`、パネルの型は `ui/panel` に置き、機能からアプリ本体への逆向きのimportを避けます。Notionの保存モジュールは開始時から読み込める軽量な依存に保ち、CRDTは解除時に読み込まれた同じモジュールを利用します。機能の分割によりオフライン操作に新たなコード取得を要求しません。
+
+ページの通常編集は `updatePage(id, changes)` に変更したフィールドだけを渡し、呼出し時の最新状態へ反映します。新規作成・履歴復元の全体保存は `save` を使います。エディタの遅延保存がタイトルやタグを古い描画値で上書きしないよう、本文の保存も部分更新に統一しています。同期による再読込みは、復号中に追加された書込みの完了を待ち、最新のページ文書から表示状態を作ります。バックアップ・削除もエディタの未保存変更を確定してから進みます。
+
+設定のバックアップ・パスワード変更・鍵ローテーションは、それぞれのフォームが入力を所有し、タブを離れると破棄します。同じ鍵を変更する二つの操作だけは実行状態を共有して重複を防ぎます。`useAsyncAction` は送信中・結果表示・重複送信抑止・画面離脱後の成功表示と完了処理の抑止を担当します。開始済みの操作が失敗した場合は、画面を閉じていても共有エラー通知に届けます。ワークスペースに属するダイアログは切替時に状態を作り直し、保管庫全体の復元画面は復元完了まで維持します。同期件数と接続表示は、それぞれの小さな表示コンポーネントだけでストアを購読します。
+
+初期化では認証なし・ネットワーク断だけをローカル利用として扱い、それ以外の異常は通知します。同期は失敗を呼出し元へ返し、定期処理・WebSocket通知は `syncInBackground` が失敗を受けて再試行表示・必要なエラー通知へ変換します。書込み列の回復用catchは、呼出し元へ返す元のPromiseを置き換えません。ロックは保存失敗で鍵の破棄が妨げられないよう継続します。
 
 TanStack Start がルーティング、HTML シェル、アセットと Worker のサーバーエントリを所有します。`/api/*` を Hono に渡し、認証や同期エンドポイントを重複して Server Functions に実装しません。保管庫ルートは `ssr: false`、画面は `ClientOnly` と lazy import。復号済み Item、VMK、KEK、マスターパスワードを loader / Server Function / router context に入れません。サーバーへ渡す router context は CSP nonce だけです。
 
@@ -74,6 +97,8 @@ SQLite trigger がアイテム更新と履歴 / 同期イベント、鍵束 CAS 
 7. カーソルの逆行・停止、確認済み revision のバージョン変更、同じ鍵束バージョンでの内容変更を拒否します。サーバー側も、自分の最新イベントより先のカーソルを拒否します。
 
 同じブラウザの同期は Web Locks で直列化します。解除中の編集タブも一つに制限して、古いタブによるローカル編集の上書きを防ぎます。鍵ローテーション中は編集を閉じたまま排他制御を保持します。各 API 呼出しは同じ mutation ID を再利用します。ネットワークの順序、クライアント時計、サーバーが機密データを読めることを前提にしません。
+
+同じタブの `syncNow` 呼出しは実行中の Promise を共有し、その間に要求された追加同期まで完了してから解決します。失敗は呼出し元にも伝わるため、設定画面が同期完了前や失敗時に成功を表示しません。定期同期・WebSocket通知からの実行は再試行状態を表示して終了し、ネットワーク障害による未処理の Promise 拒否を残しません。初期化の同時呼出しもまとめ、解除済みの保管庫を再マウントでロックしません。
 
 `PAGES` は `userId:pageId` で Durable Object を分離します。開いているページだけ `/api/pages/:id/socket` に接続し、切断時は上限30秒の再接続、接続時は outbox と差分取得を再実行します。HTTP 更新も同じ部屋に通知します。Hibernation の接続 attachment にはセッションのハッシュ・所有者・ページIDだけを保持し、平文や鍵を渡しません。暗号文の永続化と ACK の後にイベントを配信し、受信側は既存の revision / version 検証を通します。
 
