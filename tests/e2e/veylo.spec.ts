@@ -87,16 +87,22 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
     await createVault(page);
     await passkey(page);
     await register(page);
-    const personalId = await page.getByLabel("ワークスペースを切り替え").inputValue();
+    const personalId = workspaceSchema
+      .array()
+      .parse((await api(page, "/workspaces")).body)
+      .find((workspace) => !workspace.access)!.id;
     await page.getByLabel("ページタイトル").fill("所有者の個人メモ");
     await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
     await page.getByLabel("ワークスペース名", { exact: true }).fill("個人ノート");
     await page.getByRole("button", { name: "名前を保存", exact: true }).click();
-    await expect(page.locator(".profile option:checked")).toHaveText("個人ノート");
+    await expect(page.locator(".workspace-select button")).toHaveText("個人ノート");
     await page.getByLabel("新しいワークスペース名").fill("チームA");
     await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
-    await expect(page.locator(".profile option:checked")).toHaveText("チームA");
-    const sharedId = await page.getByLabel("ワークスペースを切り替え").inputValue();
+    await expect(page.locator(".workspace-select button")).toHaveText("チームA");
+    const sharedId = workspaceSchema
+      .array()
+      .parse((await api(page, "/workspaces")).body)
+      .find((workspace) => workspace.id !== personalId)!.id;
     await page.getByRole("button", { name: "閉じる", exact: true }).click();
     await page.getByRole("button", { name: "ページを追加", exact: true }).click();
     await page.getByLabel("ページタイトル").fill("共同メモ");
@@ -105,12 +111,15 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
     await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
     await page.getByLabel("新しいワークスペース名").fill("チームB");
     await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
-    await expect(page.locator(".profile option:checked")).toHaveText("チームB");
+    await expect(page.locator(".workspace-select button")).toHaveText("チームB");
     await page.getByRole("button", { name: "閉じる", exact: true }).click();
     await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
       "共同メモ",
     );
-    await page.getByLabel("ワークスペースを切り替え").selectOption(sharedId);
+    await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+    await page.getByPlaceholder("ワークスペースを検索", { exact: true }).fill("ームA");
+    await expect(page.getByRole("option", { name: "チームB", exact: true })).toHaveCount(0);
+    await page.getByRole("option", { name: "チームA", exact: true }).click();
     await expect(page.getByLabel("ページタイトル")).toHaveValue("共同メモ");
     await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
     await page.getByRole("button", { name: "招待コードを発行", exact: true }).click();
@@ -124,7 +133,7 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
     await member.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
     await member.getByLabel("受け取った招待コード").fill(code);
     await member.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
-    await expect(member.locator(".profile option:checked")).toHaveText("チームA");
+    await expect(member.locator(".workspace-select button")).toHaveText("チームA");
     await expect(member.getByLabel("ワークスペース名", { exact: true })).toBeDisabled();
     await member.getByRole("button", { name: "閉じる", exact: true }).click();
     await expect(member.getByLabel("ページタイトル")).toHaveValue("共同メモ");
@@ -151,7 +160,9 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
       ),
     ).toBe(true);
 
-    await page.getByLabel("ワークスペースを切り替え").selectOption(personalId);
+    await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+    await page.getByPlaceholder("ワークスペースを検索", { exact: true }).fill("個人");
+    await page.getByRole("option", { name: "個人ノート", exact: true }).click();
     await expect(page.getByLabel("ページタイトル")).toHaveValue("所有者の個人メモ");
     await memberContext.setOffline(true);
     await member.getByRole("button", { name: "ロック", exact: true }).click();
@@ -313,7 +324,9 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   await expect(page.locator(".bn-editor")).toContainText("offline private memo");
   await page.getByRole("button", { name: "ページを追加", exact: true }).click();
   await page.getByLabel("ページタイトル").fill("子ページ");
-  await page.getByLabel("親ページ", { exact: true }).selectOption({ label: "秘密のプロジェクト" });
+  await page.getByRole("button", { name: /^親ページ / }).click();
+  await page.getByPlaceholder("親ページを検索", { exact: true }).fill("プロジェクト");
+  await page.getByRole("option", { name: "秘密のプロジェクト", exact: true }).click();
   await page.getByLabel("ページを検索").fill("子ページ");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).toContainText("子ページ");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
@@ -853,7 +866,9 @@ test("階層を開閉し、親子関係を保ってページ順を変更・保�
   await page.getByLabel("ページタイトル").fill("親ページB");
   await page.getByRole("button", { name: "ページを追加", exact: true }).click();
   await page.getByLabel("ページタイトル").fill("子ページA");
-  await page.getByLabel("親ページ", { exact: true }).selectOption({ label: "親ページA" });
+  await page.getByRole("button", { name: /^親ページ / }).click();
+  await page.getByPlaceholder("親ページを検索", { exact: true }).fill("親ページA");
+  await page.getByRole("option", { name: "親ページA", exact: true }).click();
   await page.getByRole("button", { name: "ページを追加", exact: true }).click();
   await page.getByLabel("ページタイトル").fill("親ページC");
   const row = (title: string) => page.locator(".page-tree .page-link").filter({ hasText: title });
@@ -916,9 +931,7 @@ test("Notion ZIPをオフラインで取り込み、階層・内部リンク・�
   await expect(page.locator(".page-tree .page-link")).toHaveCount(5);
   await page.getByRole("link", { name: "子ページ", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("子ページ");
-  await expect(page.getByLabel("親ページ", { exact: true }).locator("option:checked")).toHaveText(
-    "仕事",
-  );
+  await expect(page.getByRole("button", { name: /^親ページ / })).toHaveText("仕事");
   await expect(page.locator(".bn-editor")).toContainText("const answer = 42;");
   await expect
     .poll(() =>

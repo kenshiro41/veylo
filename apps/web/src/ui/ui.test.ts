@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import App from "./app.client";
 import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
@@ -154,6 +154,52 @@ it("searches page bodies without case sensitivity and restores the unfiltered hi
   await expect.element(navigation).not.toMatchTextContent(/Beta/);
   await page.getByLabelText("ページを検索").fill("");
   await expect.element(navigation).toMatchTextContent(/Alpha.*Beta/);
+});
+
+it("searches parent pages, cancels unmatched input and persists selection and removal", async () => {
+  const { a, b } = await workspace();
+  await page
+    .getByRole("navigation", { name: "ページ一覧" })
+    .getByRole("button", { name: /Beta/ })
+    .click();
+  const parent = page.getByRole("button", { name: /^親ページ / });
+  const search = page.getByPlaceholder("親ページを検索", { exact: true });
+  await expect.element(parent).toHaveTextContent("Alpha");
+  await parent.click();
+  await expect
+    .element(page.getByRole("option", { name: "Beta", exact: true }))
+    .not.toBeInTheDocument();
+  await search.fill("no match");
+  await expect.element(page.getByRole("option")).not.toBeInTheDocument();
+  await expect.element(page.getByText("結果が見つかりません", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
+  await parent.click();
+  await expect.element(search).toHaveValue("");
+  await search.fill("なし");
+  await page.getByRole("option", { name: "親ページなし", exact: true }).click();
+  await expect.element(parent).toHaveTextContent("親ページなし");
+  await parent.click();
+  await search.fill("LPH");
+  await expect.element(page.getByRole("option", { name: "Alpha", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "親ページなし", exact: true }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await expect.element(parent).toHaveTextContent("Alpha");
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
+  await page
+    .getByRole("navigation", { name: "ページ一覧" })
+    .getByRole("button", { name: /Beta/ })
+    .click();
+  await parent.click();
+  await search.fill("なし");
+  await page.getByRole("option", { name: "親ページなし", exact: true }).click();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBeNull();
 });
 
 it("releases an attachment URL that finishes loading after its editor is closed", async () => {

@@ -3,6 +3,7 @@
 @import "@astryxdesign/theme-neutral/theme.css";
 
 :root {
+  scrollbar-gutter: stable;
   font-family:
     Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Hiragino Kaku Gothic ProN",
     "Yu Gothic", sans-serif;
@@ -413,6 +414,7 @@ textarea::placeholder {
   min-height: 100dvh;
 }
 .sidebar {
+  --sidebar-padding: 18px;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
   height: 100dvh;
@@ -420,7 +422,7 @@ textarea::placeholder {
   top: 0;
   display: flex;
   flex-direction: column;
-  padding: 28px 18px 0;
+  padding: 28px var(--sidebar-padding) 0;
   overflow: hidden;
 }
 .sidebar-header {
@@ -431,6 +433,8 @@ textarea::placeholder {
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  margin-right: calc(-1 * var(--sidebar-padding));
+  padding-right: var(--sidebar-padding);
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
@@ -495,15 +499,10 @@ textarea::placeholder {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.profile select {
+.workspace-select {
   flex: 1;
   min-width: 0;
   width: 100%;
-  padding: 6px 0;
-  color: var(--ink);
-  background: transparent;
-  border: 0;
-  text-overflow: ellipsis;
 }
 .sidebar-search {
   display: flex;
@@ -685,6 +684,8 @@ textarea::placeholder {
   gap: 6px;
   flex-wrap: wrap;
   padding: 4px 9px 20px;
+  margin-right: calc(-1 * var(--sidebar-padding));
+  padding-right: calc(9px + var(--sidebar-padding));
   max-height: 20dvh;
   overflow-y: auto;
   flex-shrink: 0;
@@ -891,17 +892,10 @@ textarea::placeholder {
   max-width: 100%;
   width: 280px;
 }
-.property-row select {
-  font-size: 10px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 4px 2px;
+.parent-select {
+  min-width: 0;
+  max-width: 100%;
   width: 200px;
-}
-.property-row select option {
-  background: var(--paper);
-  color: var(--ink);
 }
 .document-rule {
   height: 1px;
@@ -957,7 +951,7 @@ textarea::placeholder {
   color: var(--ink) !important;
   border: 1px solid var(--line) !important;
   border-radius: 14px !important;
-  padding: 28px !important;
+  padding: 0 !important;
   max-height: 88dvh;
   overflow-y: auto;
   box-shadow: 0 20px 80px #0002;
@@ -965,6 +959,13 @@ textarea::placeholder {
 .modal::backdrop {
   background: #0f172a50;
   backdrop-filter: blur(3px);
+}
+/* Dialog の内側でスクロールし、内容が flex で縮んだり切れたりするのを防ぐ。 */
+.modal > div {
+  display: block;
+  padding: 44px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .modal-head {
   display: flex;
@@ -1211,8 +1212,7 @@ textarea::placeholder {
     padding: 40px 65px;
   }
   .sidebar {
-    padding-left: 14px;
-    padding-right: 14px;
+    --sidebar-padding: 14px;
   }
   .gate-message h1 {
     font-size: 34px;
@@ -1352,8 +1352,8 @@ textarea::placeholder {
     top: 22px;
     right: 20px;
   }
-  .modal {
-    padding: 22px !important;
+  .modal > div {
+    padding: 38px;
   }
   .modal h2 {
     font-size: 16px;

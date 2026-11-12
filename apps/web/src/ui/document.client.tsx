@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
+import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
 import type { Item } from "@veylo/core";
@@ -125,22 +126,28 @@ export default function Document({
             <Icon name="note" size={13} />
             親ページ
           </span>
-          <select
-            aria-label="親ページ"
-            value={selected.parentId ?? ""}
-            onChange={(e) =>
-              run(() => updatePage(selected.id, { parentId: e.target.value || null }))
-            }
-          >
-            <option value="">親ページなし</option>
-            {pages
-              .filter((i) => i.id !== selected.id)
-              .map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.title}
-                </option>
-              ))}
-          </select>
+          <InternationalizationProvider locale="ja-JP" messages={{ "ja-JP": jaJP }}>
+            <Selector
+              key={selected.id}
+              label="親ページ"
+              isLabelHidden
+              containerClassName="parent-select"
+              size="sm"
+              variant="ghost"
+              options={[
+                { value: "", label: "親ページなし" },
+                ...pages
+                  .filter((i) => i.id !== selected.id)
+                  .map((i) => ({ value: i.id, label: i.title || "無題" })),
+              ]}
+              value={selected.parentId ?? ""}
+              hasSearch
+              searchPlaceholder="親ページを検索"
+              onChange={(value) =>
+                run(() => updatePage(selected.id, { parentId: value || null }))
+              }
+            />
+          </InternationalizationProvider>
         </div>
       </div>
       <div className="document-rule" />

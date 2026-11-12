@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { Selector } from "@astryxdesign/core/Selector";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
 import type { Item } from "@veylo/core";
 import { useVault, add, movePage, switchWorkspace, lockVault } from "../application/vault.client";
 import { Brand, IconButton, SecurityIcon } from "./components.client";
@@ -40,17 +43,20 @@ export default function Sidebar({
           <span className="avatar">
             {state.workspaces.find((w) => w.id === state.workspaceId)?.name.slice(0, 1)}
           </span>
-          <select
-            aria-label="ワークスペースを切り替え"
-            value={state.workspaceId ?? ""}
-            onChange={(e) => run(() => switchWorkspace(e.target.value))}
-          >
-            {state.workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
+          <InternationalizationProvider locale="ja-JP" messages={{ "ja-JP": jaJP }}>
+            <Selector
+              label="ワークスペースを切り替え"
+              isLabelHidden
+              containerClassName="workspace-select"
+              size="sm"
+              variant="ghost"
+              options={state.workspaces.map((w) => ({ value: w.id, label: w.name }))}
+              value={state.workspaceId ?? ""}
+              hasSearch
+              searchPlaceholder="ワークスペースを検索"
+              onChange={(value) => run(() => switchWorkspace(value))}
+            />
+          </InternationalizationProvider>
           <IconButton
             name="settings"
             label="ワークスペースの設定"
