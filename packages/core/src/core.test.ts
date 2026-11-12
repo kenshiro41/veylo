@@ -1,5 +1,38 @@
 import { expect, it } from "vitest";
-import { assertParent, createItem, itemSchema, orderedPages, reorderPages } from "./index";
+import {
+  assertParent,
+  createItem,
+  itemSchema,
+  pageHierarchy,
+  orderedPages,
+  reorderPages,
+} from "./index";
+
+it("projects every three-page parent graph to the same forest in either input order", () => {
+  const base = [createItem(), createItem(), createItem()];
+  const parents = [null, ...base.map((page) => page.id)];
+  for (let graph = 0; graph < 64; graph++) {
+    const pages = base.map((page, i) => ({
+      ...page,
+      parentId: parents[Math.floor(graph / 4 ** i) % 4],
+    }));
+    const before = structuredClone(pages);
+    const forward = pageHierarchy(pages);
+    expect(pageHierarchy(pages.toReversed()).toReversed()).toEqual(forward);
+    for (const page of forward) expect(() => assertParent(page, forward)).not.toThrow();
+    expect(pages).toEqual(before);
+  }
+});
+
+it("keeps orphaned pages and handles ten thousand nested parents without recursion", () => {
+  const orphan = createItem(crypto.randomUUID());
+  expect(pageHierarchy([orphan])).toEqual([{ ...orphan, parentId: null }]);
+  const pages = Array.from({ length: 10_000 }, () => createItem());
+  pages.forEach((page, i) => {
+    page.parentId = pages[i + 1]?.id ?? null;
+  });
+  expect(pageHierarchy(pages)).toEqual(pages);
+});
 it("creates notes and rejects retired item types", () => {
   expect(itemSchema.parse(createItem())).toMatchObject({
     kind: "notes",

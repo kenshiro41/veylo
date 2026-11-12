@@ -120,3 +120,33 @@ it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state"
   expect(() => load({ ...before, title: "forged" }, a.base)).toThrow("一致");
   expect(() => load({ ...before, crdt: { ...before.crdt, v: 2 } }, a.base)).toThrow("形式");
 });
+
+it("converges three offline editors across all snapshot orders, duplicates and reopenings", () => {
+  const [a, b] = forks();
+  const c = load(snapshotPage(a), a.base);
+  text(a).insert(0, "A");
+  text(b).insert(4, "B");
+  text(c).insert(2, "C");
+  editPage(a, { ...readPage(a), title: "title A" });
+  editPage(b, { ...readPage(b), title: "title B", favorite: true });
+  editPage(c, { ...readPage(c), tags: ["offline"] });
+  const states = [a, b, c].map(snapshotPage);
+  const results = [];
+  for (const order of [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ]) {
+    const target = load(states[order[0]], a.base);
+    for (const index of [...order, ...order.toReversed()])
+      expect(mergePage(target, load(states[index], a.base))).toBe(true);
+    const reopened = load(snapshotPage(target), a.base);
+    expect(text(reopened).toString()).toBe("AbaCseB");
+    results.push(readPage(reopened));
+  }
+  for (const result of results)
+    expect(result).toEqual({ ...results[0], favorite: true, tags: ["offline"] });
+});

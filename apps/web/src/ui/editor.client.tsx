@@ -13,6 +13,7 @@ import {
   pageDocument,
   watchPage,
   useVault,
+  markPageDirty,
 } from "../application/vault.client";
 import { prepareBody } from "../application/page-crdt.client";
 import "@blocknote/ariakit/style.css";
@@ -92,7 +93,7 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
   useEffect(() => {
     const flush = () => {
       clearTimeout(timer.current);
-      if (!dirty.current) return;
+      if (!dirty.current || useVault.getState().phase !== "open") return;
       dirty.current = false;
       try {
         void updatePage(item.id, { blocks: editor.document }).catch((e) => {
@@ -106,6 +107,7 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
     };
     const unsubscribe = editor.onChange(() => {
       dirty.current = true;
+      markPageDirty(item.id);
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, 450);
     }, false);

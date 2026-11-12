@@ -404,14 +404,33 @@ export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, worksp
 export async function encryptWorkspaceName(key: CryptoKey, id: string, name: string) {
   return seal(key, encoder.encode(workspaceNameSchema.parse(name)), workspaceAAD(id, "name"));
 }
-export async function decryptWorkspaceName(key: CryptoKey, workspace: Workspace) {
-  return workspace.metadata
-    ? workspaceNameSchema.parse(
+export async function decryptWorkspaceName(
+  key: CryptoKey,
+  workspace: Workspace,
+  previous: CryptoKey[] = [],
+) {
+  if (!workspace.metadata) return "マイワークスペース";
+  // v1 names have no keyVersion; retained VMKs also recover names made before rotation.
+  for (let index = 0; ; index++) {
+    try {
+      return workspaceNameSchema.parse(
         new TextDecoder().decode(
-          await open(key, workspace.metadata, workspaceAAD(workspace.id, "name")),
+          await open(
+            index === 0 ? key : previous[index - 1],
+            workspace.metadata,
+            workspaceAAD(workspace.id, "name"),
+          ),
         ),
+      );
+    } catch (error) {
+      if (
+        !(error instanceof DOMException) ||
+        error.name !== "OperationError" ||
+        index === previous.length
       )
-    : "マイワークスペース";
+        throw error;
+    }
+  }
 }
 export async function newWorkspace(
   bundle: KeyBundle,

@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalStore } from "@veylo/storage";
 import { ApiError } from "@veylo/api-client";
-import type { EncryptedItem, Mutation, SyncEvent } from "@veylo/shared";
+import {
+  encryptedItemSchema,
+  type EncryptedItem,
+  type Mutation,
+  type SyncEvent,
+} from "@veylo/shared";
 import { synchronize } from "./index";
 import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
@@ -107,7 +112,7 @@ describe("sync trust boundaries and recovery", () => {
     expect(await db.queue.count()).toBe(1);
     expect(await db.conflicts.count()).toBe(0);
   });
-  it.each(["mutation", "revision", "item", "version"])(
+  it.each(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
     "rejects a mismatched %s acknowledgement without losing the pending edit",
     async (field) => {
       const db = store();
@@ -124,6 +129,9 @@ describe("sync trust boundaries and recovery", () => {
               event.item = { ...event.item, revisionId: crypto.randomUUID() };
             if (field === "item") event.item = { ...event.item, id: crypto.randomUUID() };
             if (field === "version") event.version++;
+            if (field === "ciphertext")
+              event.item = { ...event.item, content: { ...event.item.content, data: "AQAB" } };
+            if (field === "vault") event.item = { ...event.item, vaultId: crypto.randomUUID() };
             return event;
           },
         }),
@@ -302,6 +310,23 @@ describe("local-first synchronization", () => {
     expect(transport.events[0].item.vaultId).toBe(notesId);
     expect(await db.items.count()).toBe(2);
     expect(await db.queue.count()).toBe(1);
+  });
+  it("advances the personal cursor through historical retired-vault events", async () => {
+    const db = store();
+    await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
+    const notesId = legacyBackup.bundle.vaults.find((v) => v.kind === "notes")!.id;
+    const retired = encryptedItemSchema.parse(
+      legacyBackup.items.find((item) => item.vaultId !== notesId),
+    );
+    const transport = server();
+    await transport.push({ id: retired.revisionId, baseVersion: 0, item: retired });
+    const note = encryptedItem({ vaultId: notesId });
+    await db.save(note);
+    await synchronize(db, transport, notesId);
+    expect((await db.meta.get("cursor"))?.value).toBe(2);
+    expect((await db.items.get(note.id))?.item).toEqual(note);
+    expect((await db.items.get(retired.id))?.item).toEqual(retired);
+    expect(await db.queue.count()).toBe(0);
   });
   it("keeps encrypted offline edits and coalesces pending updates without losing history", async () => {
     const db = store();

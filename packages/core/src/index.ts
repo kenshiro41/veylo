@@ -31,6 +31,32 @@ export function createItem(parentId: string | null = null): Item {
   };
 }
 const compareOrder = (a: Item, b: Item) => a.order - b.order || a.id.localeCompare(b.id);
+export function pageHierarchy(items: Item[]) {
+  const pages = new Map(items.map((item) => [item.id, item]));
+  const visited = new Set<string>();
+  const roots = new Set<string>();
+  for (const item of items) {
+    const path = new Map<string, number>();
+    const chain: Item[] = [];
+    let current: Item | undefined = item;
+    while (current && !visited.has(current.id)) {
+      const cycle = path.get(current.id);
+      if (cycle !== undefined) {
+        // Independent CRDT parent fields can form cycles; every device projects the same root.
+        roots.add(
+          chain.slice(cycle).reduce((id, page) => (page.id < id ? page.id : id), current.id),
+        );
+        break;
+      }
+      path.set(current.id, chain.length);
+      chain.push(current);
+      if (current.parentId && !pages.has(current.parentId)) roots.add(current.id);
+      current = current.parentId ? pages.get(current.parentId) : undefined;
+    }
+    for (const page of chain) visited.add(page.id);
+  }
+  return items.map((item) => (roots.has(item.id) ? { ...item, parentId: null } : item));
+}
 export function orderedPages(items: Item[]) {
   const children = new Map<string | null, Item[]>();
   for (const item of items) {

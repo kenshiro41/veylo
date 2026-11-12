@@ -1,6 +1,6 @@
 import type { LocalStore } from "@veylo/storage";
 import { api, ApiError } from "@veylo/api-client";
-import { conflictSchema } from "@veylo/shared";
+import { conflictSchema, encryptedItemSchema } from "@veylo/shared";
 export async function synchronize(db: LocalStore, transport = api, vaultId?: string) {
   // A browser-wide lock also serializes sync across open tabs.
   const run = async () => {
@@ -20,7 +20,9 @@ export async function synchronize(db: LocalStore, transport = api, vaultId?: str
           event.mutationId !== queued.id ||
           event.item.revisionId !== queued.id ||
           event.item.id !== queued.item.id ||
-          event.version !== queued.baseVersion + 1
+          event.version !== queued.baseVersion + 1 ||
+          JSON.stringify(encryptedItemSchema.parse(event.item)) !==
+            JSON.stringify(encryptedItemSchema.parse(queued.item))
         )
           throw new Error("同期応答が送信した変更と一致しません");
         await db.transaction("rw", [db.items, db.queue, db.revisions], async () => {
@@ -53,6 +55,7 @@ export async function synchronize(db: LocalStore, transport = api, vaultId?: str
     }
     const cursorKey =
       vaultId && !bundle?.vaults.some((v) => v.id === vaultId) ? `cursor:${vaultId}` : "cursor";
+    const personalScope = !vaultId || bundle?.vaults.some((v) => v.id === vaultId);
     let cursor = Number((await db.meta.get(cursorKey))?.value ?? 0);
     let more = true;
     while (more) {
@@ -66,9 +69,9 @@ export async function synchronize(db: LocalStore, transport = api, vaultId?: str
         if (event.cursor <= cursor) throw new Error("同期イベントの順序が不正です");
         if (
           event.cursor > page.cursor ||
-          (vaultId
-            ? event.item.vaultId !== vaultId
-            : bundle && !bundle.vaults.some((v) => v.id === event.item.vaultId))
+          (personalScope
+            ? bundle && !bundle.vaults.some((v) => v.id === event.item.vaultId)
+            : event.item.vaultId !== vaultId)
         )
           throw new Error("不正な同期イベント");
         await db.apply(event);

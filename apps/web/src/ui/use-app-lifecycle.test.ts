@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAppLifecycle } from "./use-app-lifecycle";
 
 const vault = vi.hoisted(() => ({
-  state: { phase: "open" },
+  state: { phase: "open", unsaved: 0 },
   initialize: vi.fn(),
   lock: vi.fn(),
   sync: vi.fn(),
@@ -30,6 +30,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-12T00:00:00Z"));
   vault.state.phase = "open";
+  vault.state.unsaved = 0;
   vault.initialize.mockReset().mockResolvedValue(undefined);
   vault.lock.mockReset().mockImplementation(async () => {
     vault.state.phase = "locked";
@@ -84,6 +85,23 @@ it("removes timers and external event subscriptions when unmounted", async () =>
   expect(vault.sync).not.toHaveBeenCalled();
   expect(vault.lock).not.toHaveBeenCalled();
   expect(locked).toHaveBeenCalledTimes(1);
+});
+
+it("warns before leaving only while changes have not reached local storage", () => {
+  mount();
+  const leave = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(leave()).toBe(false);
+  vault.state.unsaved = 1;
+  expect(leave()).toBe(true);
+  vault.state.unsaved = 0;
+  expect(leave()).toBe(false);
+  flushSync(() => root.render(null));
+  vault.state.unsaved = 1;
+  expect(leave()).toBe(false);
 });
 
 it("reports initialization and automatic lock failures", async () => {

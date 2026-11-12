@@ -210,6 +210,47 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
   }
 }, 15000);
 
+test("a D1 trigger failure rolls back the write without ACK and the same mutation can retry", async () => {
+  const before = await db
+    .prepare("SELECT revision_id, version FROM items WHERE id = ?")
+    .bind(pageId)
+    .first<{ revision_id: string; version: number }>();
+  const count = () => db.prepare("SELECT count(*) AS count FROM sync_events").first("count");
+  const events = await count();
+  const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
+  const mutation = { id: item.revisionId, baseVersion: before!.version, item };
+  await db
+    .prepare(`CREATE TRIGGER review_write_failure BEFORE INSERT ON sync_events
+    WHEN NEW.mutation_id = '${mutation.id}' BEGIN
+      SELECT RAISE(ABORT, 'injected durable write failure');
+    END`)
+    .run();
+  const socket = await connect("owner-token");
+  try {
+    const failure = receive(socket, "error");
+    socket.send(JSON.stringify(mutation));
+    expect(JSON.parse(await failure)).toMatchObject({ type: "error", status: 500 });
+    expect(await count()).toBe(events);
+    expect(
+      await db.prepare("SELECT revision_id, version FROM items WHERE id = ?").bind(pageId).first(),
+    ).toEqual(before);
+    expect(
+      await db
+        .prepare("SELECT count(*) AS count FROM item_revisions WHERE id = ?")
+        .bind(mutation.id)
+        .first("count"),
+    ).toBe(0);
+    await db.prepare("DROP TRIGGER review_write_failure").run();
+    const ack = receive(socket, "ack");
+    socket.send(JSON.stringify(mutation));
+    expect(JSON.parse(await ack).event).toMatchObject({ version: before!.version + 1, item });
+    expect(await count()).toBe(Number(events) + 1);
+  } finally {
+    await db.prepare("DROP TRIGGER IF EXISTS review_write_failure").run();
+    socket.close();
+  }
+});
+
 test("different accounts share only their joined workspace over HTTP, R2 and WebSocket", async () => {
   const memberId = crypto.randomUUID();
   const memberVault = crypto.randomUUID();

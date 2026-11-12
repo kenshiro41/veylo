@@ -9,6 +9,7 @@ import {
   encryptWorkspaceInvitation,
   openWorkspaceInvitation,
   decryptWorkspaceName,
+  encryptWorkspaceName,
   encryptItem,
   decryptItem,
   itemKey,
@@ -21,6 +22,36 @@ let member: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => {
   owner = await setup("owner workspace master password");
   member = await setup("member workspace master password");
+});
+
+it("authenticates legacy personal names with retained keys and still rejects tampering", async () => {
+  const vault = owner.bundle.vaults[0];
+  const personal = {
+    id: vault.id,
+    ownerId: owner.bundle.id,
+    metadata: await encryptWorkspaceName(owner.keys.get(vault.id)!, vault.id, "Personal name"),
+  };
+  const rotated = await rotateVault(
+    owner.bundle,
+    vault.id,
+    "owner workspace master password",
+    owner.recoveryKey,
+  );
+  const keys = await unlock(rotated, owner.recoveryKey, true);
+  const current = keys.get(vault.id)!;
+  const previous = [keys.get(`${vault.id}:1`)!];
+  await expect(decryptWorkspaceName(current, personal)).rejects.toThrow();
+  expect(await decryptWorkspaceName(current, personal, previous)).toBe("Personal name");
+  await expect(
+    decryptWorkspaceName(current, { ...personal, id: crypto.randomUUID() }, previous),
+  ).rejects.toThrow();
+  await expect(
+    decryptWorkspaceName(
+      current,
+      { ...personal, metadata: { ...personal.metadata, data: "AAAA" } },
+      previous,
+    ),
+  ).rejects.toThrow();
 });
 
 it("shares only the invited workspace key and binds its ciphertext to the recipient", async () => {
