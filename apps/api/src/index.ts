@@ -20,7 +20,7 @@ import {
 } from "@veylo/shared";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
@@ -149,7 +149,7 @@ async function consume(c: Ctx, purpose: ChallengePurpose) {
   const raw = getCookie(c, cookieName(c, "challenge"));
   if (!raw) throw new HTTPException(400, { message: "CHALLENGE_MISSING" });
   const row = await accounts(c).consumeChallenge(await tokenHash(raw), purpose);
-  deleteCookie(c, cookieName(c, "challenge"), { path: "/" });
+  cookie(c, "challenge", "", 0);
   if (!row) throw new HTTPException(400, { message: "CHALLENGE_EXPIRED" });
   return row;
 }
@@ -318,7 +318,7 @@ app.get("/api/me", (c) =>
 );
 app.post("/api/logout", async (c) => {
   await accounts(c).removeSession(c.get("session").id);
-  deleteCookie(c, cookieName(c, "session"), { path: "/" });
+  cookie(c, "session", "", 0);
   return c.json({ ok: true });
 });
 app.get("/api/keys", async (c) => {

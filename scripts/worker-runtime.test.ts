@@ -139,6 +139,32 @@ test("workerd serves the API and generates WebAuthn challenges with Secure cooki
   ).toBe(403);
 });
 
+test.each(["register", "login", "reauth"])(
+  "HTTPS %s verification consumes its challenge and expires its Secure cookie",
+  async (purpose) => {
+    const options = await request(`/auth/${purpose}/options`, {
+      method: "POST",
+      body: JSON.stringify(purpose === "register" ? { bundleId: crypto.randomUUID() } : {}),
+    });
+    expect(options.status).toBe(200);
+    const challenge = options.headers.get("Set-Cookie")!.split(";")[0];
+    const init = {
+      method: "POST",
+      body: "null",
+      headers: { Cookie: `__Host-veylo_session=owner-token; ${challenge}` },
+    };
+    const verification = await request(`/auth/${purpose}/verify`, init);
+    expect(verification.status).toBe(400);
+    expect(await verification.json()).toEqual({ error: "INVALID_REQUEST" });
+    const expired = verification.headers.get("Set-Cookie")!;
+    for (const attribute of ["__Host-veylo_challenge=;", "Max-Age=0", "Path=/", "Secure"])
+      expect(expired).toContain(attribute);
+    const replay = await request(`/auth/${purpose}/verify`, init);
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toEqual({ error: "CHALLENGE_EXPIRED" });
+  },
+);
+
 async function connect(token: string) {
   const response = await request(`/pages/${pageId}/socket`, {
     headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${token}` },

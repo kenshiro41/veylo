@@ -350,6 +350,17 @@ it("allows pending devices to inspect identity and logout, but denies data acces
   expect(accounts.removeSession).toHaveBeenCalledWith(session.id);
 });
 
+it("logs out over HTTPS and expires the Secure host session cookie", async () => {
+  env.APP_ORIGIN = "https://vault.example.org";
+  const response = await call("/logout", {}, "POST", {
+    Cookie: "__Host-veylo_session=session-token",
+  });
+  expect(await result(response)).toEqual({ status: 200, body: { ok: true } });
+  expect(accounts.removeSession).toHaveBeenCalledWith(session.id);
+  for (const attribute of ["__Host-veylo_session=;", "Max-Age=0", "Path=/", "Secure"])
+    expect(cookies()).toContain(attribute);
+});
+
 it("returns only the current account's keys, devices, and sessions", async () => {
   accounts.listDevices.mockResolvedValue([{ id: deviceId }]);
   accounts.listSessions.mockResolvedValue([{ deviceId }]);
