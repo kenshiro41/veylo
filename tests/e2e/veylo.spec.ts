@@ -24,7 +24,10 @@ test.beforeEach(async ({ context }, info) => {
   // Each scenario represents a different client, so its auth attempts have an independent limit.
   await context.route("http://localhost:4317/api/**", (route) =>
     route.continue({
-      headers: { ...route.request().headers(), "CF-Connecting-IP": `192.0.2.${(info.line % 254) + 1}` },
+      headers: {
+        ...route.request().headers(),
+        "CF-Connecting-IP": `192.0.2.${(info.line % 254) + 1}`,
+      },
     }),
   );
 });
@@ -83,6 +86,77 @@ async function register(page: Page) {
   return verified;
 }
 
+test("ページURLを履歴に積み、戻る・進む・再読込で本文とロックを維持する", async ({ page }) => {
+  await createVault(page);
+  const firstURL = page.url();
+  expect(new URL(firstURL).pathname).toMatch(/^\/[0-9a-f-]{36}\/pages\/[0-9a-f-]{36}$/);
+  await page.getByLabel("ページタイトル").fill("最初のページ");
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("無題のページ");
+  await page.getByLabel("ページタイトル").fill("次のページ");
+  const secondURL = page.url();
+  expect(secondURL).not.toBe(firstURL);
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type("saved before browser back");
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "このページを削除しますか？" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(firstURL);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("最初のページ");
+  await page.goForward();
+  await expect(page).toHaveURL(secondURL);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("次のページ");
+  await expect(page.locator(".bn-editor")).toContainText("saved before browser back");
+  const length = await page.evaluate(() => history.length);
+  await page
+    .getByRole("navigation", { name: "ページ一覧" })
+    .getByRole("button", { name: /次のページ/ })
+    .click();
+  expect(await page.evaluate(() => history.length)).toBe(length);
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.reload();
+  await expect(page).toHaveURL(secondURL);
+  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(page.getByText("saved before browser back")).toHaveCount(0);
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("次のページ");
+  await expect(page.locator(".bn-editor")).toContainText("saved before browser back");
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.goto(firstURL);
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("最初のページ");
+});
+
+test("不正・存在しない・権限のないページURLは別のメモを表示しない", async ({ page }) => {
+  await createVault(page);
+  const original = new URL(page.url());
+  const [, workspaceId, , pageId] = original.pathname.split("/");
+  for (const path of [
+    `/${crypto.randomUUID()}/pages/${pageId}`,
+    `/${workspaceId}/pages/${crypto.randomUUID()}`,
+    `/${workspaceId}/pages/invalid-id`,
+  ]) {
+    await page.getByRole("button", { name: "ロック", exact: true }).click();
+    await page.goto(path);
+    await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+    await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "ページを開けません", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
+    await expect(page.locator(".bn-editor")).toHaveCount(0);
+  }
+  await page
+    .getByRole("navigation", { name: "ページ一覧" })
+    .getByRole("button", { name: /使い方/ })
+    .click();
+  await expect(page).toHaveURL(original.href);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+});
+
 test("Turnstileの安全確認なしでは認証・同期APIを実行できない", async ({ page, context }) => {
   for (const path of ["/auth/login/options", "/auth/register/verify", "/sync"]) {
     const response = await page.request.post(`/api${path}`, {
@@ -134,6 +208,8 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
     await page.getByRole("button", { name: "閉じる", exact: true }).click();
     await page.getByRole("button", { name: "ページを追加", exact: true }).click();
     await page.getByLabel("ページタイトル").fill("共同メモ");
+    const sharedURL = page.url();
+    expect(new URL(sharedURL).pathname).toMatch(new RegExp(`^/${sharedId}/pages/[0-9a-f-]{36}$`));
     await page.locator(".bn-editor").click();
     await page.keyboard.type("Shared text");
     await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
@@ -192,6 +268,12 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
     await page.getByPlaceholder("ワークスペースを検索", { exact: true }).fill("個人");
     await page.getByRole("option", { name: "個人ノート", exact: true }).click();
     await expect(page.getByLabel("ページタイトル")).toHaveValue("所有者の個人メモ");
+    await page.getByRole("button", { name: "ロック", exact: true }).click();
+    await page.goto(sharedURL);
+    await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+    await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+    await expect(page.locator(".workspace-select button")).toHaveText("チームA");
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
     await memberContext.setOffline(true);
     await member.getByRole("button", { name: "ロック", exact: true }).click();
     await member.getByLabel("マスターパスワード", { exact: true }).fill(master);

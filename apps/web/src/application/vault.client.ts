@@ -428,7 +428,7 @@ async function refresh() {
   const selected = useVault.getState().selected;
   set({
     items: pageHierarchy(items),
-    selected: items.some((i) => i.id === selected) ? selected : (items[0]?.id ?? null),
+    selected: selected ?? items[0]?.id ?? null,
     pending,
     conflicts,
   });

@@ -26,6 +26,8 @@ VMK と KEK は非 extractable な CryptoKey としてメモリに持ちます�
 
 並び順の `order` はタイトルや親IDと同じ暗号化Item本文に含め、サーバーやlocalStorageへ平文で保存しません。サイドバーの幅だけを表示設定としてlocalStorageに保持します。ページのドラッグデータは不透明なページIDのみで、タイトルや本文をDataTransferに追加しません。
 
+ページURLは `/{workspaceId}/pages/{pageId}` で、両IDは `crypto.randomUUID()` で生成する公開可能な識別子です。IDは閲覧権限や秘密鍵として扱いません。URLにはタイトル・本文・鍵・招待トークンを含めず、ページを開くには保管庫の解除と既存のワークスペース権限が必要です。存在しないページと権限がないページは同じ案内を表示します。URLのIDはブラウザ履歴や配信サーバーから見えますが、外部サイトへは既存の `Referrer-Policy: no-referrer` により送信しません。
+
 ## 認証と鍵権限
 
 WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分、有効な purpose とユーザー / セッションに束縛してサーバーに保持。verify の前に DELETE RETURNING で一度だけ消費します。署名、RP ID、正確な Origin、user verification、credential counter を SimpleWebAuthn で検証。counter 更新も CAS で競合を検出します。

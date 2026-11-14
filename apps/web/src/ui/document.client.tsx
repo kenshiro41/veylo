@@ -14,6 +14,7 @@ import type { Panel } from "./panel";
 const Editor = lazy(() => import("./editor.client"));
 export default function Document({
   item: selected,
+  missing = false,
   pages,
   tags,
   shared,
@@ -21,6 +22,7 @@ export default function Document({
   panel,
 }: {
   item: Item | undefined;
+  missing?: boolean;
   pages: Item[];
   tags: string[];
   shared: boolean;
@@ -163,8 +165,12 @@ export default function Document({
   ) : (
     <div className="empty-state">
       <span>✳</span>
-      <h1>ページがありません</h1>
-      <p>ページを作成してメモを追加できます。</p>
+      <h1>{missing ? "ページを開けません" : "ページがありません"}</h1>
+      <p>
+        {missing
+          ? "ページが見つからないか、アクセス権限がありません。サイドバーからページを選択してください。"
+          : "ページを作成してメモを追加できます。"}
+      </p>
       <Button
         label="ページを作成"
         variant="primary"

@@ -10,6 +10,10 @@ const vault = vi.hoisted(() => ({
   set: vi.fn(),
   attachment: vi.fn(),
   report: vi.fn(),
+  push: vi.fn(),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  useRouter: () => ({ history: { push: vault.push } }),
 }));
 vi.mock("../application/vault.client", () => ({
   useVault: { getState: () => vault.state, setState: vault.set },
@@ -35,6 +39,7 @@ beforeEach(() => {
   vault.set.mockReset();
   vault.attachment.mockReset();
   vault.report.mockReset();
+  vault.push.mockReset();
   choose.mockReset();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -52,27 +57,25 @@ const click = () =>
     .querySelector("a")!
     .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 
-it("follows initial page hashes and removes the hash listener when unmounted", () => {
-  const item = vault.state.items[0];
-  window.history.replaceState(window.history.state, "", `#page=${item.id}`);
-  mount("#");
-  expect(vault.set).toHaveBeenCalledExactlyOnceWith({ selected: item.id });
-  flushSync(() => root.render(null));
-  window.dispatchEvent(new Event("hashchange"));
-  expect(vault.set).toHaveBeenCalledTimes(1);
-});
-
 it("selects an internal page and reports a missing destination", () => {
   const item = vault.state.items[0];
   mount(`#page=${item.id}`);
   expect(click()).toBe(false);
   expect(choose).toHaveBeenCalledExactlyOnceWith(item);
-  expect(location.hash).toBe(`#page=${item.id}`);
+  expect(location.hash).toBe("");
   mount(`#page=${crypto.randomUUID()}`);
   click();
   expect(vault.report).toHaveBeenCalledWith(
-    expect.objectContaining({ message: "リンク先のページが見つかりません" }),
+    expect.objectContaining({ message: "ページが見つからないか、アクセス権限がありません" }),
   );
+});
+
+it("opens workspace page links through the router", () => {
+  const path = `/${crypto.randomUUID()}/pages/${crypto.randomUUID()}`;
+  mount(path);
+  expect(click()).toBe(false);
+  expect(vault.push).toHaveBeenCalledExactlyOnceWith(path);
+  expect(choose).not.toHaveBeenCalled();
 });
 
 it("releases delayed attachment URLs without downloading after the workspace has closed", async () => {

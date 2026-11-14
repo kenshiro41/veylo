@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { Button } from "@astryxdesign/core/Button";
@@ -6,18 +6,28 @@ import { useVault } from "../application/vault.client";
 import { Brand, Modal, ErrorNotice } from "./components.client";
 import { Icon } from "./icon";
 import { useAppLifecycle, useTheme } from "./use-app-lifecycle";
+import { usePageNavigation } from "./use-page-navigation";
 import type { Panel } from "./panel";
 import Gate from "./gate.client";
 import Workspace from "./workspace.client";
 import Panels from "./panels.client";
 import TurnstileChallenge from "./turnstile.client";
 
+export function RoutedApp() {
+  usePageNavigation();
+  return <App />;
+}
+
 export default function App() {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
+  const selectedId = useVault((state) => state.selected);
   const [panel, setPanel] = useState<Panel>(null);
   const [recovery, setRecovery] = useState("");
   const { dark, toggleDark } = useTheme();
+  useEffect(() => {
+    setPanel((current) => (current === "delete" || current === "history" ? null : current));
+  }, [selectedId]);
   const onLocked = useCallback(() => {
     setPanel(null);
     setRecovery("");

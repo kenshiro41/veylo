@@ -88,6 +88,7 @@ export default function Workspace({
         </header>
         <Document
           item={selected}
+          missing={selectedId !== null}
           pages={pages}
           tags={tags}
           shared={shared}

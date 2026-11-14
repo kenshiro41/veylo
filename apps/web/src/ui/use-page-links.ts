@@ -1,24 +1,17 @@
 import { useEffect, useRef, type MouseEventHandler } from "react";
+import { useRouter } from "@tanstack/react-router";
+import { idSchema } from "@veylo/shared";
 import type { Item } from "@veylo/core";
 import { attachmentUrl, report, useVault } from "../application/vault.client";
 import { run } from "./use-async-action";
 
 export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HTMLElement> {
+  const router = useRouter({ warn: false });
   const lifecycle = useRef(0);
   const downloads = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
-    const followPageLink = () => {
-      const id = new URLSearchParams(location.hash.slice(1)).get("page");
-      if (id && useVault.getState().items.some((item) => item.id === id)) {
-        window.dispatchEvent(new Event("veylo:flush"));
-        useVault.setState({ selected: id });
-      }
-    };
-    followPageLink();
-    window.addEventListener("hashchange", followPageLink);
     return () => {
       lifecycle.current++;
-      window.removeEventListener("hashchange", followPageLink);
       for (const [url, timer] of downloads.current) {
         clearTimeout(timer);
         URL.revokeObjectURL(url);
@@ -31,8 +24,27 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
     if (!(event.target instanceof Element)) return;
     const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
     const target = anchor && new URL(anchor.href, location.href);
-    if (!target || target.origin !== location.origin || target.pathname !== location.pathname)
+    if (!target || target.origin !== location.origin) return;
+    const path = /^\/([^/]+)\/pages\/([^/]+)\/?$/.exec(target.pathname);
+    if (path && router && !target.hash) {
+      if (
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey ||
+        anchor?.target === "_blank" ||
+        anchor?.hasAttribute("download")
+      )
+        return;
+      if (!idSchema.safeParse(path[1]).success || !idSchema.safeParse(path[2]).success) return;
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new Event("veylo:flush"));
+      router.history.push(target.pathname);
       return;
+    }
+    if (target.pathname !== location.pathname && target.pathname !== "/") return;
     const match = /^#(page|file)=([0-9a-f-]{36})$/.exec(target.hash);
     if (!match) return;
     event.preventDefault();
@@ -41,8 +53,7 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
       const item = useVault.getState().items.find((item) => item.id === match[2]);
       if (item) {
         choose(item);
-        window.history.replaceState(window.history.state, "", target.hash);
-      } else report(new Error("リンク先のページが見つかりません"));
+      } else report(new Error("ページが見つからないか、アクセス権限がありません"));
     } else {
       const epoch = lifecycle.current;
       const name = anchor?.textContent || "添付ファイル";
