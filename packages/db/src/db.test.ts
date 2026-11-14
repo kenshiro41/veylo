@@ -328,6 +328,20 @@ it("approves pending devices once, isolates account tokens, and revokes all thei
   expect(await accounts.vault(other.bundle.id, input.bundle.vaults[0].id)).toBeUndefined();
 });
 
+it("updates only the named account device and preserves its approval and tokens", async () => {
+  const input = await register();
+  const other = await register();
+  await accounts.updateDeviceName(other.bundle.id, input.deviceId, "wrong account");
+  expect((await accounts.listDevices(input.bundle.id))[0].name).toBe(input.name);
+  const before = await accounts.deviceByToken(input.bundle.id, input.deviceHash);
+  await accounts.updateDeviceName(input.bundle.id, input.deviceId, "Windows · Chrome 142.0.0.0");
+  expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toEqual({
+    ...before,
+    name: "Windows · Chrome 142.0.0.0",
+  });
+  expect((await accounts.listDevices(other.bundle.id))[0].name).toBe(other.name);
+});
+
 it("updates a key bundle with CAS and atomically projects current and historical key rows", async () => {
   const input = await register();
   const next = {

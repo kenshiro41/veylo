@@ -18,6 +18,7 @@ const { accounts, items, webauthn } = vi.hoisted(() => ({
     reauthenticate: vi.fn(),
     deviceByToken: vi.fn(),
     addDevice: vi.fn(),
+    updateDeviceName: vi.fn(),
     removeSession: vi.fn(),
     startSession: vi.fn(),
     updateKeys: vi.fn(),
@@ -55,6 +56,8 @@ vi.mock("@simplewebauthn/server", () => webauthn);
 const bundle = legacy.bundle;
 const userId = bundle.id;
 const deviceId = crypto.randomUUID();
+const chromeUserAgent =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 const session = {
   id: "session-hash",
   userId,
@@ -455,8 +458,35 @@ it("rejects missing, expired, and revoked sessions", async () => {
     body: { error: "SESSION_EXPIRED" },
   });
   accounts.session.mockResolvedValueOnce({ session, device: { status: "revoked" } });
-  expect((await call("/me")).status).toBe(401);
+  expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(
+    401,
+  );
+  expect(accounts.updateDeviceName).not.toHaveBeenCalled();
 });
+
+it.each(["approved", "pending"])(
+  "refreshes the current %s device name from its own browser without changing its approval",
+  async (status) => {
+    const device = { id: deviceId, status, name: "このブラウザ" };
+    accounts.session.mockResolvedValue({ session, device });
+    const response = await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });
+    expect(await result(response)).toEqual({
+      status: 200,
+      body: { userId, deviceId, approved: status === "approved" },
+    });
+    expect(accounts.updateDeviceName).toHaveBeenCalledExactlyOnceWith(
+      userId,
+      deviceId,
+      "Windows · Chrome 142.0.0.0",
+    );
+    accounts.updateDeviceName.mockClear();
+    device.name = "Windows · Chrome 142.0.0.0";
+    await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });
+    await call("/me", undefined, "GET", { "User-Agent": "unknown" });
+    await call("/me");
+    expect(accounts.updateDeviceName).not.toHaveBeenCalled();
+  },
+);
 
 it("allows pending devices to inspect identity and logout, but denies data access", async () => {
   accounts.session.mockResolvedValue({ session, device: { status: "pending" } });
@@ -843,9 +873,9 @@ it.each([undefined, ["internal"]])(
     });
     const response = await call(
       "/auth/register/verify",
-      { response: {}, bundle, name: "browser" },
+      { response: {}, bundle },
       "POST",
-      { Cookie: "veylo_challenge=x" },
+      { Cookie: "veylo_challenge=x", "User-Agent": chromeUserAgent },
     );
     expect(await result(response.clone())).toEqual({
       status: 200,
@@ -855,7 +885,7 @@ it.each([undefined, ["internal"]])(
       expect.objectContaining({
         bundle,
         deviceId,
-        name: "browser",
+        name: "Windows · Chrome 142.0.0.0",
         credential: {
           id: "credential-id",
           publicKey: "-_8",
@@ -993,6 +1023,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
     .mockResolvedValueOnce(undefined);
   const response = await call("/auth/login/verify", { id: "credential-id" }, "POST", {
     Cookie: "veylo_challenge=x",
+    "User-Agent": chromeUserAgent,
   });
   expect(await result(response.clone())).toEqual({
     status: 200,
@@ -1003,6 +1034,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
     expect.objectContaining({
       userId,
       status: "pending",
+      name: "Windows · Chrome 142.0.0.0",
       tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
     }),
   );
@@ -1010,4 +1042,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
   expect(
     (await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)).status,
   ).toBe(500);
+  expect(accounts.addDevice).toHaveBeenLastCalledWith(
+    expect.objectContaining({ name: "OS不明 · ブラウザ不明" }),
+  );
 });

@@ -11,7 +11,7 @@ export async function authenticate(mode: "register" | "login", bundle?: KeyBundl
       { bundleId: bundle!.id },
     );
     const response = await startRegistration({ optionsJSON: options });
-    session = await request("/auth/register/verify", { response, bundle, name: "このブラウザ" });
+    session = await request("/auth/register/verify", { response, bundle });
   } else {
     const options = await request<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(
       "/auth/login/options",

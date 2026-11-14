@@ -24,6 +24,7 @@ import { getCookie, getSignedCookie, setCookie, setSignedCookie } from "hono/coo
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
+import { deviceName } from "./device-name";
 import { pushPage } from "./page-room";
 export { PageRoom } from "./page-room";
 
@@ -191,6 +192,9 @@ app.use("/api/*", async (c, next) => {
   const row = await accounts(c).session(await tokenHash(value));
   if (!row || row.device.status === "revoked")
     throw new HTTPException(401, { message: "SESSION_EXPIRED" });
+  const name = deviceName(c.req.header("User-Agent"));
+  if (name && name !== row.device.name)
+    await accounts(c).updateDeviceName(row.session.userId, row.device.id, name);
   c.set("session", row.session);
   c.set("approved", row.device.status === "approved");
   if (row.device.status !== "approved" && !["/api/me", "/api/logout"].includes(c.req.path))
@@ -241,11 +245,10 @@ app.post("/api/auth/register/options", async (c) => {
 });
 app.post("/api/auth/register/verify", async (c) => {
   const ch = await consume(c, "register");
-  const { response, bundle, name } = z
+  const { response, bundle } = z
     .object({
       response: object<RegistrationResponseJSON>(),
       bundle: keyBundleSchema,
-      name: z.string().min(1).max(100),
     })
     .parse(await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
@@ -270,7 +273,7 @@ app.post("/api/auth/register/verify", async (c) => {
     bundle,
     deviceId: ch.deviceId,
     deviceHash: await tokenHash(deviceToken),
-    name,
+    name: deviceName(c.req.header("User-Agent")) ?? "OS不明 · ブラウザ不明",
     sessionHash: await tokenHash(sessionToken),
     expiresAt: now + SESSION_LIFETIME,
     credential: {
@@ -352,7 +355,7 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
     device = await db.addDevice({
       id: ch.deviceId,
       userId: credential.userId,
-      name: "新しいブラウザ",
+      name: deviceName(c.req.header("User-Agent")) ?? "OS不明 · ブラウザ不明",
       tokenHash: await tokenHash(newToken),
       status: "pending",
       createdAt: now,

@@ -146,6 +146,13 @@ export class D1AccountRepository {
   addDevice(input: typeof devices.$inferInsert) {
     return this.db.insert(devices).values(input).returning().get();
   }
+  updateDeviceName(userId: string, deviceId: string, name: string) {
+    return this.db
+      .update(devices)
+      .set({ name })
+      .where(and(eq(devices.userId, userId), eq(devices.id, deviceId)))
+      .run();
+  }
   removeSession(hash: string) {
     return this.db.delete(sessions).where(eq(sessions.id, hash)).run();
   }
