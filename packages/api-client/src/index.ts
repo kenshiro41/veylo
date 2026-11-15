@@ -27,10 +27,16 @@ export async function request<T = unknown>(
       body === undefined ? {} : { "Content-Type": "application/json", "X-Veylo-Request": "1" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
-    signal,
   };
-  let response = await fetch(`/api${path}`, init);
-  let data = await response.json();
+  const send = async () => {
+    const timeout = AbortSignal.timeout(30_000);
+    const response = await fetch(`/api${path}`, {
+      ...init,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    return { response, data: await response.json() };
+  };
+  let { response, data } = await send();
   if (
     response.status === 403 &&
     data &&
@@ -43,8 +49,7 @@ export async function request<T = unknown>(
   ) {
     await turnstileHandler(data.sitekey);
     signal?.throwIfAborted();
-    response = await fetch(`/api${path}`, init);
-    data = await response.json();
+    ({ response, data } = await send());
   }
   if (!response.ok) throw new ApiError(response.status, data);
   return data as T;

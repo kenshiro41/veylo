@@ -121,6 +121,45 @@ it("lets an unapproved browser log out and retry without losing its local accoun
   expect(await db.bundle()).toEqual(initial.bundle);
 });
 
+it.each(["retry", "logout"])("allows %s after synchronization times out without losing local data", async (action) => {
+  await save(createItem());
+  useVault.setState({ cloud: true, approved: true });
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/sync" && init?.method === "POST") {
+      const mutation = JSON.parse(String(init.body));
+      return Response.json({ mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 });
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  }).mockImplementationOnce((_path, init) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const syncing = syncNow();
+  const failure = expect(syncing).rejects.toMatchObject({ name: "TimeoutError" });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const logout = action === "logout" ? disconnect() : undefined;
+  deadline.abort(new DOMException("request timed out", "TimeoutError"));
+  await failure;
+  if (action === "retry") {
+    expect(useVault.getState()).toMatchObject({ cloud: true, approved: true, syncStatus: "同期を再試行します" });
+    expect(await db.queue.count()).toBe(1);
+    await syncNow();
+    expect(useVault.getState().syncStatus).toBe("同期済み");
+    expect(await db.queue.count()).toBe(0);
+  } else {
+    await logout;
+    expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
+    expect(useVault.getState().cloud).toBe(false);
+    expect(await db.queue.count()).toBe(1);
+  }
+  expect(await db.items.count()).toBe(1);
+  expect(await db.bundle()).toEqual(initial.bundle);
+});
+
 it("reauthenticates before ending all cloud sessions and retains local keys", async () => {
   useVault.setState({ cloud: true, approved: true });
   const fetch = vi.fn(async (_path: string) => Response.json({ challenge: "challenge" }));
