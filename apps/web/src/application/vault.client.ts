@@ -1083,7 +1083,13 @@ export async function history(itemId: string) {
   const rows = await db.revisions.where("itemId").equals(itemId).toArray();
   return Promise.all(
     rows
-      .sort((a, b) => b.item.updatedAt - a.item.updatedAt)
+      // Legacy rows without ordering metadata retain their timestamp fallback.
+      .sort((a, b) =>
+        (b.version ?? b.baseVersion ?? 0) - (a.version ?? a.baseVersion ?? 0) ||
+        Number(a.version !== undefined) - Number(b.version !== undefined) ||
+        (b.localOrder ?? 0) - (a.localOrder ?? 0) ||
+        b.item.updatedAt - a.item.updatedAt,
+      )
       .map(async (r) => ({
         id: r.id,
         date: r.item.updatedAt,

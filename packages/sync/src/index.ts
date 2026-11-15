@@ -33,6 +33,13 @@ export async function synchronize(db: LocalStore, transport = api, vaultId?: str
             .where("item.id")
             .equals(mutation.item.id)
             .modify({ baseVersion: event.version });
+          const localOrder = (await db.revisions.get(event.item.revisionId))?.localOrder ?? 0;
+          // Saves made during the push follow its version; legacy rows predate localOrder.
+          await db.revisions
+            .where("itemId")
+            .equals(event.item.id)
+            .filter((r) => r.version === undefined && (r.localOrder ?? 0) > localOrder)
+            .modify({ baseVersion: event.version });
           await db.revisions.update(event.item.revisionId, { version: event.version });
         });
       } catch (error) {

@@ -49,7 +49,9 @@ it("rolls back items, revisions, and pending mutations together on a failed tran
   ).rejects.toThrow("disk failure");
   expect((await db.items.get(item.id))?.item).toEqual(item);
   expect(await db.queue.toArray()).toEqual([{ id: item.revisionId, baseVersion: 0, item }]);
-  expect(await db.revisions.toArray()).toEqual([{ id: item.revisionId, itemId: item.id, item }]);
+  expect(await db.revisions.toArray()).toEqual([
+    { id: item.revisionId, itemId: item.id, item, baseVersion: 0, localOrder: 1 },
+  ]);
 });
 
 it("rejects substitution at an acknowledged version without changing stored data", async () => {

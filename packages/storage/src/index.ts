@@ -20,7 +20,14 @@ export class LocalStore extends Dexie {
   queue!: EntityTable<Mutation, "id">;
   conflicts!: EntityTable<Conflict, "id">;
   revisions!: EntityTable<
-    { id: string; itemId: string; item: EncryptedItem; version?: number },
+    {
+      id: string;
+      itemId: string;
+      item: EncryptedItem;
+      version?: number;
+      baseVersion?: number;
+      localOrder?: number;
+    },
     "id"
   >;
   meta!: EntityTable<Meta, "key">;
@@ -42,7 +49,13 @@ export class LocalStore extends Dexie {
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
-      await this.revisions.put({ id: item.revisionId, itemId: item.id, item });
+      await this.revisions.put({
+        id: item.revisionId,
+        itemId: item.id,
+        item,
+        baseVersion: previous?.version ?? 0,
+        localOrder: (await this.revisions.where("itemId").equals(item.id).count()) + 1,
+      });
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0 });
       await this.queue.where("item.id").equals(item.id).delete();
       await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
@@ -82,6 +95,7 @@ export class LocalStore extends Dexie {
           await this.items.put({ id: event.item.id, item: event.item, version: event.version });
         }
         await this.revisions.put({
+          ...known,
           id: event.item.revisionId,
           itemId: event.item.id,
           item: event.item,

@@ -53,6 +53,9 @@ import {
   encode,
 } from "../packages/crypto/src/index";
 import { ApiError } from "../packages/api-client/src/index";
+import { synchronize } from "../packages/sync/src/index";
+import type { Mutation } from "../packages/shared/src/index";
+import { syncEvent } from "./fixtures/encrypted";
 import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/page-crdt.client";
 
 const password = "vault behavior test master password";
@@ -889,6 +892,77 @@ it("keeps history newest first and returns no revisions for an unknown page", as
   ]);
   expect(new Set(entries.map((entry) => entry.id)).size).toBe(2);
   expect(await history(crypto.randomUUID())).toEqual([]);
+});
+
+it.each([100, 200])("keeps offline history in save order when the clock changes to %s", async (time) => {
+  const item = createItem();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(200);
+  await save(item);
+  clock.mockReturnValue(time);
+  await save({ ...item, title: "second save" });
+  await lockVault();
+  db.close();
+  await db.open();
+  await openVault(initial.recoveryKey, true);
+  clock.mockReturnValue(50);
+  await save({ ...item, title: "third save" });
+  expect((await history(item.id)).map((entry) => [entry.date, entry.item.title])).toEqual([
+    [50, "third save"],
+    [time, "second save"],
+    [200, item.title],
+  ]);
+});
+
+it("orders remote history by acknowledged version despite a backwards clock", async () => {
+  const item = createItem();
+  const vault = initial.bundle.vaults[0];
+  const key = initial.keys.get(vault.id)!;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(300);
+  const first = await encryptItem(key, vault.id, 1, item.id, item);
+  await db.apply(syncEvent(first, 7));
+  clock.mockReturnValue(100);
+  const second = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "remote edit" });
+  await db.apply(syncEvent(second, 8));
+  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+    "remote edit", item.title,
+  ]);
+});
+
+it.each(["coalesced", "in-flight", "legacy in-flight"])("keeps coalesced history ordered across sync (%s)", async (mode) => {
+  const inFlight = mode !== "coalesced";
+  const item = createItem();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(300);
+  await save(item);
+  if (mode === "legacy in-flight") {
+    const encrypted = (await db.items.get(item.id))!.item;
+    await db.revisions.put({ id: encrypted.revisionId, itemId: item.id, item: encrypted });
+  }
+  const edit = async () => {
+    clock.mockReturnValue(200);
+    await save({ ...item, title: "second save" });
+    clock.mockReturnValue(100);
+    await save({ ...item, title: "third save" });
+  };
+  if (!inFlight) await edit();
+  let pushes = 0;
+  const transport = {
+    async push(mutation: Mutation) {
+      if (++pushes === 1 && inFlight) await edit();
+      return syncEvent(mutation.item, mutation.baseVersion + 1);
+    },
+    async pull(cursor: number) { return { events: [], cursor, more: false }; },
+  };
+  const expected = ["third save", "second save", item.title];
+  await synchronize(db, transport);
+  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+  await synchronize(db, transport);
+  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+  expect(await db.queue.count()).toBe(0);
+  clock.mockReturnValue(50);
+  await save({ ...item, title: "fourth save" });
+  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(["fourth save", ...expected]);
+  await synchronize(db, transport);
+  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(["fourth save", ...expected]);
 });
 
 it("persists reordering and treats already ordered moves as a no-op", async () => {
