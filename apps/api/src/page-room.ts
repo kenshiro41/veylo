@@ -117,8 +117,8 @@ export class PageRoom {
           continue;
         }
         socket.send(message);
-      } catch (error) {
-        console.error(error);
+      } catch {
+        console.error("WS_BROADCAST_FAILED");
         socket.close(1011, "CONNECTION_FAILED");
       }
     }
@@ -183,7 +183,7 @@ export class PageRoom {
             : error instanceof Error && ["MUTATION_REUSE", "SYNC_ROLLBACK"].includes(error.message)
               ? 409
               : 500;
-      if (status === 500) console.error(error);
+      if (status === 500) console.error("WS_SYNC_FAILED");
       socket.send(
         JSON.stringify({ type: "error", mutationId, status, data: { error: "SYNC_FAILED" } }),
       );
@@ -194,8 +194,8 @@ export class PageRoom {
     socket.close(code, reason);
   }
 
-  webSocketError(socket: WebSocket, error: unknown) {
-    console.error(error);
+  webSocketError(socket: WebSocket, _error: unknown) {
+    console.error("WS_CONNECTION_FAILED");
     socket.close(1011, "CONNECTION_FAILED");
   }
 }

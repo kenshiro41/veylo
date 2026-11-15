@@ -184,13 +184,16 @@ test("rejects unknown vault keys and retains precise CAS conflicts for client me
   expect(peer.send).not.toHaveBeenCalled();
 });
 
-test("logs unexpected WebSocket errors without exposing their details to clients", async () => {
-  const failure = new Error("private database diagnostic");
+test("logs only fixed failure codes for WebSocket writes, broadcasts and connection errors", async () => {
+  const change = mutation();
+  const failure = new Error(
+    `Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${pageId},${JSON.stringify(change.item)}`,
+    { cause: new Error("private database diagnostic") },
+  );
   const logged = spyOn(console, "error").mockImplementation(() => {});
   try {
     push.mockRejectedValueOnce(failure);
-    await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
-    expect(logged).toHaveBeenCalledWith(failure);
+    await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
     expect(JSON.parse(sender.send.mock.calls[0][0])).toMatchObject({
       status: 500, data: { error: "SYNC_FAILED" },
     });
@@ -202,7 +205,11 @@ test("logs unexpected WebSocket errors without exposing their details to clients
 
     room.webSocketError(sender as unknown as WebSocket, failure);
     expect(sender.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
-    expect(logged).toHaveBeenCalledTimes(3);
+    expect(logged.mock.calls).toEqual([
+      ["WS_SYNC_FAILED"],
+      ["WS_BROADCAST_FAILED"],
+      ["WS_CONNECTION_FAILED"],
+    ]);
   } finally {
     logged.mockRestore();
   }

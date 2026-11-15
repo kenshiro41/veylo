@@ -12,9 +12,8 @@
   },
   "upload_source_maps": true,
   "observability": {
-    "enabled": true,
-    "head_sampling_rate": 1,
-    "traces": { "enabled": true, "head_sampling_rate": 1 },
+    "enabled": false,
+    "traces": { "enabled": false },
   },
   "vars": { "APP_ORIGIN": "https://veylo.ken41.com", "RP_ID": "veylo.ken41.com" },
   "d1_databases": [

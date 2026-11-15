@@ -47,7 +47,7 @@ WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分�
 - img / media / worker は self とローカル Blob 等に限定。外部ファイル URL の自動読込みを拒否。HTML / SVG 添付の実行を禁止。
 - 変更 API は正確な Origin、`X-Veylo-Request: 1`、JSON Content-Type を要求。CORS を開放しません。SameSite に加え、ヘッダー / Origin も検証します。
 - ページの WebSocket は正確な Origin と HttpOnly セッション Cookie・承認済み端末を接続時に検証します。部屋は所有者とページIDで分離し、送信・配信・25秒ごとの ping でも D1 のセッションと端末状態を再検証します。接続 attachment はセッションのハッシュだけを保持します。各フレームにサイズ制限とセッション単位の rate limit を適用し、別ページの mutation を拒否します。CRDT 状態も本文と同じ E2EE の内側で、サーバーへ平文・鍵・カーソル位置を送信しません。
-- HSTS（HTTPS 本番）、nosniff、no-referrer、frame-ancestors none、object-src none、base-uri none。API は no-store。Cookie / token / 暗号文の内部エラーをログに出しません。Workers observability もデフォルト無効です。
+- HSTS（HTTPS 本番）、nosniff、no-referrer、frame-ancestors none、object-src none、base-uri none。API は no-store。API / WebSocket の予期しないエラーは固定の障害コードだけを記録し、例外の message / stack / cause、SQL と引数、Cookie / token / ID / 暗号文はログに出しません。本番の Workers observability（ログ・トレース）はデフォルト無効です。ローカル開発では有効にしています。
 - 認証系20件 / 分、その他 API 300件 / 分の Cloudflare rate limit。binding がない場合は fail closed。Cloudflare の実 IP ヘッダーをキーにします。
 - 全入力を Zod で検証し、Repository のクエリに所有者を含めます。R2 は所有者の名前空間に固定。Drizzle のバインドパラメータを使用します。
 - 本番は事前生成した公開シェルを静的配信します。開発時 / 事前生成時の SSR も公開シェルだけ。CSP nonce を除き秘密情報を router context / hydration payload に含めません。暗号ライブラリの KDF / 復号はクライアントモジュールに限定。Server Functions で平文を扱いません。

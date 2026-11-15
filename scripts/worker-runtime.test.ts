@@ -10,6 +10,7 @@ const pageId = crypto.randomUUID();
 let runtime: Miniflare;
 let db: D1Database;
 let peerDevice: string;
+const runtimeLogs: string[] = [];
 
 beforeAll(async () => {
   const config = Bun.JSONC.parse(
@@ -26,6 +27,7 @@ beforeAll(async () => {
   });
   if (!build.success) throw new AggregateError(build.logs, "Worker bundle failed");
   runtime = new Miniflare({
+    handleStructuredLogs: (log) => runtimeLogs.push(log.message),
     workers: [
       {
         config: {
@@ -273,9 +275,18 @@ test("a D1 trigger failure rolls back the write without ACK and the same mutatio
     .run();
   const socket = await connect("owner-token");
   try {
+    const logStart = runtimeLogs.length;
+    const response = await request("/sync", { method: "POST", body: JSON.stringify(mutation) });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "REQUEST_FAILED" });
     const failure = receive(socket, "error");
     socket.send(JSON.stringify(mutation));
     expect(JSON.parse(await failure)).toMatchObject({ type: "error", status: 500 });
+    const logged = runtimeLogs.slice(logStart).join("\n");
+    expect(logged).toContain("API_REQUEST_FAILED");
+    expect(logged).toContain("WS_SYNC_FAILED");
+    for (const value of ["Failed query", "params:", "injected durable write failure", legacy.bundle.id, pageId, item.content.data])
+      expect(logged).not.toContain(value);
     expect(await count()).toBe(events);
     expect(
       await db.prepare("SELECT revision_id, version FROM items WHERE id = ?").bind(pageId).first(),

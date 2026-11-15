@@ -117,7 +117,7 @@ app.onError((error, c) => {
     return c.json({ error: error.message }, 409);
   if (error instanceof z.ZodError || error instanceof SyntaxError)
     return c.json({ error: "INVALID_REQUEST" }, 400);
-  console.error(error);
+  console.error("API_REQUEST_FAILED");
   return c.json({ error: "REQUEST_FAILED" }, 500);
 });
 app.get("/api/health", (c) => c.json({ ok: true }));

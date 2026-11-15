@@ -700,7 +700,22 @@ it("defaults a missing cursor to zero and preserves repository error semantics",
       body: { error: message },
     });
   }
-  expect(logged).toHaveBeenCalledExactlyOnceWith(new Error("SQL secret detail"));
+  expect(logged).toHaveBeenCalledExactlyOnceWith("API_REQUEST_FAILED");
+});
+
+it("logs only a fixed failure code when a database write error contains private parameters", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  items.push.mockRejectedValueOnce(
+    new Error(`Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${item.id},${JSON.stringify(item)}`, {
+      cause: new Error("private database diagnostic"),
+    }),
+  );
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 500,
+    body: { error: "REQUEST_FAILED" },
+  });
+  expect(logged).toHaveBeenCalledExactlyOnceWith("API_REQUEST_FAILED");
 });
 
 it("accepts current and historical keys, returning precise conflicts and rejecting unknown versions", async () => {
