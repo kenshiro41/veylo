@@ -3,7 +3,7 @@ import { LocalStore } from "@veylo/storage";
 import { createItem } from "@veylo/core";
 import { setup, encryptItem, encryptAttachment, createBackup } from "@veylo/crypto";
 import type { Backup } from "@veylo/shared";
-import { readBackup, restoreMissing } from "./backup.client";
+import { readBackup, restoreMissing, writeBackup } from "./backup.client";
 
 let initial: Awaited<ReturnType<typeof setup>>;
 let data: Backup;
@@ -36,6 +36,33 @@ it("authenticates backup content and adds only missing records on repeated resto
   expect(await db.queue.count()).toBe(1);
   expect(await db.revisions.count()).toBe(1);
   expect(await db.attachments.count()).toBe(1);
+});
+
+it("exports and restores 1001 small attachments accumulated in the vault", async () => {
+  const vault = initial.bundle.vaults[0];
+  const key = initial.keys.get(vault.id)!;
+  const assets = [];
+  for (let i = 0; i < 1001; i++)
+    assets.push(await encryptAttachment(key, vault.id, 1, new Uint8Array([i % 256])));
+  await db.attachments.bulkPut(assets.map((asset) => ({ id: asset.id, asset, uploaded: 0 })));
+
+  const text = await writeBackup(
+    db,
+    initial.bundle,
+    initial.keys,
+    async (id) => (await db.attachments.get(id))!.asset,
+  );
+  expect(new TextEncoder().encode(text).length).toBeLessThan(64 * 1024 * 1024);
+  const verified = await readBackup(text, initial.recoveryKey, true);
+  expect(verified.backup.attachments).toEqual(
+    (await db.attachments.toArray()).map((row) => row.asset),
+  );
+
+  await db.attachments.clear();
+  await restoreMissing(db, verified.backup);
+  expect(await db.attachments.count()).toBe(1001);
+  const restored = await db.attachments.bulkGet(assets.map((asset) => asset.id));
+  expect(restored.map((row) => row?.asset)).toEqual(assets);
 });
 
 it("rolls back the whole restore if attachment storage fails", async () => {

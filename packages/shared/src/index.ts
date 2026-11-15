@@ -102,7 +102,7 @@ export const backupSchema = z.object({
   version: z.literal(1),
   bundle: keyBundleSchema,
   items: z.array(encryptedItemSchema).max(10000),
-  attachments: z.array(attachmentSchema).max(1000),
+  attachments: z.array(attachmentSchema),
   workspaces: z.array(workspaceSchema).max(1000).optional(),
   manifest: envelopeSchema,
 });

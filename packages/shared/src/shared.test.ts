@@ -118,19 +118,24 @@ it("validates backup format and limits while accepting empty collections", () =>
     { version: 2 },
     { manifest: null },
     { items: Array(10001).fill(legacy.items[0]) },
-    {
-      attachments: Array(1001).fill({
-        id: crypto.randomUUID(),
-        vaultId: legacy.bundle.vaults[0].id,
-        keyVersion: 1,
-        wrappedKey: legacy.manifest,
-        content: legacy.manifest,
-      }),
-    },
   ])
     expect(backupSchema.safeParse({ ...legacy, ...change }).success).toBe(false);
   const item = encryptedItem();
   expect(attachmentSchema.safeParse({ ...item, keyVersion: 0 }).success).toBe(false);
+});
+
+it("accepts backups with more than 1000 attachments and still validates each attachment", () => {
+  const asset = {
+    id: crypto.randomUUID(),
+    vaultId: legacy.bundle.vaults[0].id,
+    keyVersion: 1,
+    wrappedKey: legacy.manifest,
+    content: legacy.manifest,
+  };
+  const attachments = Array(1001).fill(asset);
+  expect(backupSchema.parse({ ...legacy, attachments }).attachments).toHaveLength(1001);
+  attachments[1000] = { ...asset, keyVersion: 0 };
+  expect(backupSchema.safeParse({ ...legacy, attachments }).success).toBe(false);
 });
 
 it("accepts all device states and rejects unrecognized states and oversized names", () => {
