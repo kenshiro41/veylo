@@ -135,6 +135,7 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect(await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text()).toBe(source);
   expect(await Bun.file(`${root}/apps/web/wrangler.dev.jsonc`).text()).toBe(devSource);
   expect(generated.name).toBe("veylo");
+  expect(generated.triggers).toEqual({ crons: ["0 * * * *"] });
   expect(generated.observability).toMatchObject({
     enabled: false,
     traces: { enabled: false },

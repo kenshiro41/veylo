@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
-import { app, type Env } from "./index";
+import { app, scheduled, type Env } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import { REAUTH_LIFETIME, tokenHash } from "../../../packages/auth/src/index";
@@ -21,6 +21,7 @@ const { accounts, items, webauthn } = vi.hoisted(() => ({
     updateDeviceName: vi.fn(),
     removeSession: vi.fn(),
     removeSessions: vi.fn(),
+    removeExpiredAuthData: vi.fn(),
     startSession: vi.fn(),
     updateKeys: vi.fn(),
     listDevices: vi.fn(),
@@ -105,6 +106,21 @@ beforeEach(() => {
   });
   accounts.account.mockResolvedValue({ id: userId, bundle, bundleVersion: 1 });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false });
+});
+
+it("waits for scheduled auth cleanup and reports database failures", async () => {
+  const cleanup = Promise.withResolvers<void>();
+  accounts.removeExpiredAuthData.mockReturnValueOnce(cleanup.promise);
+  let finished = false;
+  const task = scheduled({} as ScheduledController, env).then(() => { finished = true; });
+  await Promise.resolve();
+  expect(finished).toBe(false);
+  cleanup.resolve();
+  await task;
+  expect(finished).toBe(true);
+  expect(accounts.removeExpiredAuthData).toHaveBeenCalledExactlyOnceWith();
+  accounts.removeExpiredAuthData.mockRejectedValueOnce(new Error("D1 unavailable"));
+  await expect(scheduled({} as ScheduledController, env)).rejects.toThrow("D1 unavailable");
 });
 
 async function call(

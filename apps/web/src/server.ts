@@ -1,7 +1,8 @@
 import handler from "@tanstack/react-start/server-entry";
-import api, { type Env } from "@veylo/api";
+import api, { scheduled, type Env } from "@veylo/api";
 export { PageRoom } from "@veylo/api";
 export default {
+  scheduled,
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(request.url).pathname;
     if (path === "/api" || path.startsWith("/api/")) return api.fetch(request, env, ctx);

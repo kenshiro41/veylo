@@ -621,4 +621,7 @@ app.get("/api/files/:id", async (c) => {
   if (!file) throw new HTTPException(404);
   return c.json(attachmentSchema.parse(JSON.parse(await file.text())));
 });
+export async function scheduled(_controller: ScheduledController, env: Env) {
+  await new D1AccountRepository(env.DB).removeExpiredAuthData();
+}
 export default app;

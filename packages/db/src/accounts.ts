@@ -1,4 +1,4 @@
-import { and, eq, gt, or, sql } from "drizzle-orm";
+import { and, eq, gt, lte, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { KeyBundle, Workspace, Envelope } from "@veylo/shared";
 import {
@@ -158,6 +158,14 @@ export class D1AccountRepository {
   }
   removeSessions(userId: string) {
     return this.db.delete(sessions).where(eq(sessions.userId, userId)).run();
+  }
+  removeExpiredAuthData() {
+    const now = Date.now();
+    return this.db.batch([
+      this.db.delete(challenges).where(lte(challenges.expiresAt, now)),
+      this.db.delete(sessions).where(lte(sessions.expiresAt, now)),
+      this.db.delete(workspaceInvitations).where(lte(workspaceInvitations.expiresAt, now)),
+    ]);
   }
   async startSession(input: typeof sessions.$inferInsert) {
     await this.db.batch([

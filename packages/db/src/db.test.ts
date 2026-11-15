@@ -256,6 +256,55 @@ it("expires sessions precisely and only lists active sessions owned by the accou
   }
 });
 
+it("removes only expired auth data and preserves devices, keys, and note history", async () => {
+  const input = await register();
+  const vault = input.bundle.vaults[0];
+  const workspace = {
+    id: crypto.randomUUID(), ownerId: input.bundle.id, metadata: null,
+    access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
+  };
+  await accounts.createWorkspace(input.bundle.id, workspace);
+  const note = mutation(vault.id);
+  await items.push(input.bundle.id, note);
+  const db = database(d1);
+  const protectedTables = [
+    schema.users, schema.devices, schema.passkeys, schema.vaults, schema.vaultKeys,
+    schema.items, schema.itemRevisions, schema.syncEvents, schema.workspaces, schema.workspaceMembers,
+  ];
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    for (const expiresAt of [now - 1, now, now + 1]) {
+      for (const purpose of ["register", "login", "reauth", "add-passkey"] as const)
+        await accounts.addChallenge({
+          id: crypto.randomUUID(), challenge: "random", purpose,
+          deviceId: input.deviceId, expiresAt,
+        });
+      await accounts.startSession({
+        id: crypto.randomUUID(), userId: input.bundle.id, deviceId: input.deviceId,
+        expiresAt, reauthAt: now, createdAt: now,
+      });
+      await accounts.addInvitation({
+        id: crypto.randomUUID(), workspaceId: workspace.id, tokenHash: "hash",
+        encryptedKey: vault.master, expiresAt,
+      });
+    }
+    const tables = [schema.challenges, schema.sessions, schema.workspaceInvitations];
+    const active = await Promise.all(tables.map(async (table) =>
+      (await db.select().from(table)).filter((row) => row.expiresAt > now),
+    ));
+    const before = await Promise.all(protectedTables.map((table) => db.select().from(table)));
+    await accounts.removeExpiredAuthData();
+    expect(await Promise.all(tables.map((table) => db.select().from(table)))).toEqual(active);
+    await accounts.removeExpiredAuthData();
+    expect(await Promise.all(tables.map((table) => db.select().from(table)))).toEqual(active);
+    expect(await Promise.all(protectedTables.map((table) => db.select().from(table)))).toEqual(before);
+    expect(await accounts.session(input.sessionHash)).toBeTruthy();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("advances credential counters with compare-and-swap and rejects concurrent stale updates", async () => {
   const input = await register();
   const results = await Promise.all([

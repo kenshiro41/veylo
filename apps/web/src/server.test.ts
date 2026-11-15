@@ -2,9 +2,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import server from "./server";
 import type { Env } from "../../api/src/index";
 
-const handlers = vi.hoisted(() => ({ html: vi.fn(), api: vi.fn() }));
+const handlers = vi.hoisted(() => ({ html: vi.fn(), api: vi.fn(), scheduled: vi.fn() }));
 vi.mock("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
-vi.mock("@veylo/api", () => ({ default: { fetch: handlers.api } }));
+vi.mock("@veylo/api", () => ({ default: { fetch: handlers.api }, scheduled: handlers.scheduled }));
 beforeEach(() => {
   handlers.html
     .mockReset()
@@ -15,6 +15,10 @@ beforeEach(() => {
 });
 const env = (origin: string) => ({ APP_ORIGIN: origin }) as Env;
 const context = {} as ExecutionContext;
+
+it("exports the API's scheduled handler on the deployed worker", () => {
+  expect(server.scheduled).toBe(handlers.scheduled);
+});
 
 it.each(["/api", "/api/me"])(
   "delegates %s with the original bindings and context",
