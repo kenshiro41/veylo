@@ -159,6 +159,32 @@ export default function Sidebar({
   );
 }
 
+function searchableText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(searchableText).join("");
+  if (!value || typeof value !== "object") return "";
+  const node = value as Record<string, unknown>;
+  if (typeof node.text === "string") return node.text;
+  if (Array.isArray(node.rows)) return node.rows.map(searchableText).join("\n");
+  if (Array.isArray(node.cells)) return node.cells.map(searchableText).join("\t");
+  const text = [searchableText(node.content)];
+  if (
+    typeof node.type === "string" &&
+    ["file", "image", "video", "audio"].includes(node.type) &&
+    node.props &&
+    typeof node.props === "object"
+  ) {
+    const props = node.props as Record<string, unknown>;
+    if (typeof props.url === "string" && props.url) {
+      if ((node.type === "file" || props.showPreview === false) && typeof props.name === "string")
+        text.push(props.name);
+      if (typeof props.caption === "string") text.push(props.caption);
+    }
+  }
+  if (Array.isArray(node.children)) text.push(...node.children.map(searchableText));
+  return text.join("\n");
+}
+
 function PageTree({
   pages,
   query,
@@ -202,7 +228,7 @@ function PageTree({
         (!favorites || i.favorite) &&
         (!tag || i.tags.includes(tag)) &&
         (!search ||
-          `${i.title} ${i.tags.join(" ")} ${JSON.stringify(i.blocks)}`
+          `${i.title} ${i.tags.join(" ")} ${i.blocks.map(searchableText).join("\n")}`
             .toLowerCase()
             .includes(search)),
     );

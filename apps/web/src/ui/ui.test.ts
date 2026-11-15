@@ -156,6 +156,138 @@ it("searches page bodies without case sensitivity and restores the unfiltered hi
   await expect.element(navigation).toMatchTextContent(/Alpha.*Beta/);
 });
 
+it("searches visible phrases across formatting, links, nested blocks and table cells", async () => {
+  const { b } = await workspace();
+  await save({
+    ...b,
+    blocks: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Hello ", styles: {} },
+          { type: "text", text: "world", styles: { bold: true } },
+          {
+            type: "link",
+            href: "https://example.com",
+            content: [
+              { type: "text", text: " and a ", styles: {} },
+              { type: "text", text: "link", styles: { italic: true } },
+            ],
+          },
+          { type: "text", text: ' with "quotes" and C:\\notes', styles: {} },
+        ],
+        children: [{ type: "bulletListItem", content: "Nested sentence" }],
+      },
+      {
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [
+            {
+              cells: [
+                [
+                  { type: "text", text: "Legacy ", styles: {} },
+                  { type: "text", text: "cell", styles: { italic: true } },
+                ],
+                "Adjacent cell",
+              ],
+            },
+          ],
+        },
+      },
+      {
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [
+            {
+              cells: [
+                { type: "tableCell", content: "Modern cell" },
+                { type: "tableCell", content: "Another cell" },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        type: "file",
+        props: { url: "veylo-file:attachment", name: "添付資料.pdf", caption: "説明文" },
+      },
+      {
+        type: "image",
+        props: { url: "veylo-file:image", name: "hidden-image-name", caption: "画像の説明" },
+      },
+      {
+        type: "video",
+        props: { url: "veylo-file:video", name: "動画.mp4", showPreview: false },
+      },
+    ],
+  });
+  const search = page.getByLabelText("ページを検索");
+  const navigation = page.getByRole("navigation", { name: "ページ一覧" });
+  for (const query of [
+    "HELLO WORLD AND A LINK",
+    'with "quotes"',
+    "C:\\notes",
+    "Nested sentence",
+    "Legacy cell",
+    "Modern cell",
+    "添付資料.pdf",
+    "説明文",
+    "画像の説明",
+    "動画.mp4",
+  ]) {
+    await search.fill(query);
+    await expect.element(navigation).toMatchTextContent(/Beta/);
+    await expect.element(navigation).not.toMatchTextContent(/Alpha/);
+  }
+  for (const query of ["sentenceLegacy", "cellAdjacent", "cellAnother", "hidden-image-name"]) {
+    await search.fill(query);
+    await expect.element(navigation).toMatchTextContent(/見つかりませんでした/);
+  }
+});
+
+it("excludes block metadata from search while retaining titles, tags and literal body words", async () => {
+  const { b } = await workspace();
+  await save({
+    ...b,
+    blocks: [
+      {
+        id: "internal-block-id",
+        type: "paragraph",
+        props: { textColor: "red" },
+        content: [
+          { type: "text", text: "Visible sentence", styles: { bold: true } },
+          { type: "link", href: "https://hidden-destination.example", content: "link label" },
+        ],
+      },
+    ],
+  });
+  const search = page.getByLabelText("ページを検索");
+  const navigation = page.getByRole("navigation", { name: "ページ一覧" });
+  for (const query of [
+    "type",
+    "content",
+    "paragraph",
+    "styles",
+    "bold",
+    "red",
+    "internal-block-id",
+    "hidden-destination",
+  ]) {
+    await search.fill(query);
+    await expect.element(navigation).toMatchTextContent(/見つかりませんでした/);
+  }
+  for (const query of ["BETA", "PERSONAL", "link label"]) {
+    await search.fill(query);
+    await expect.element(navigation).toMatchTextContent(/Beta/);
+    await expect.element(navigation).not.toMatchTextContent(/Alpha/);
+  }
+  await save({ ...b, blocks: [{ type: "paragraph", content: "type content" }] });
+  await search.fill("type content");
+  await expect.element(navigation).toMatchTextContent(/Beta/);
+});
+
 it("shows a local write failure and retries it from the save status button", async () => {
   const { a } = await workspace();
   vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
