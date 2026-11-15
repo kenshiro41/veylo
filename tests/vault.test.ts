@@ -593,6 +593,59 @@ it("keeps an existing vault when creation is requested again", async () => {
   expect(useVault.getState().phase).toBe("locked");
 });
 
+it.each(["meta", "items", "queue", "revisions"] as const)(
+  "rolls back vault creation when %s fails and retries with a usable recovery key and editor lock",
+  async (table) => {
+    await lockVault();
+    await db.delete();
+    await db.open();
+    useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+    const phases: string[] = [];
+    const unsubscribe = useVault.subscribe((state) => phases.push(state.phase));
+    const fail = () => {
+      throw new DOMException("disk full", "QuotaExceededError");
+    };
+    db[table].hook("creating", fail);
+    try {
+      await expect(createVault(password)).rejects.toThrow("disk full");
+    } finally {
+      db[table].hook("creating").unsubscribe(fail);
+      unsubscribe();
+    }
+    expect(await db.bundle()).toBeUndefined();
+    expect(await db.items.count()).toBe(0);
+    expect(await db.queue.count()).toBe(0);
+    expect(await db.revisions.count()).toBe(0);
+    expect(useVault.getState().bundle).toBeUndefined();
+    expect(useVault.getState()).toMatchObject({
+      phase: "setup",
+      items: [],
+      selected: null,
+      workspaces: [],
+      workspaceId: null,
+      pending: 0,
+      unsaved: 0,
+      saveFailed: false,
+    });
+    expect(phases).not.toContain("open");
+    await expect(save(createItem())).rejects.toThrow("ロック");
+    await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+      expect(lock).not.toBeNull();
+    });
+
+    const recoveryKey = await createVault(password);
+    const bundle = (await db.bundle())!;
+    expect((await unlock(bundle, recoveryKey, true)).has(bundle.vaults[0].id)).toBe(true);
+    expect(useVault.getState()).toMatchObject({ phase: "open", pending: 1 });
+    await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+      expect(lock).toBeNull();
+    });
+    await lockVault();
+    await openVault(recoveryKey, true);
+    expect(useVault.getState().items).toEqual([expect.objectContaining({ title: "使い方" })]);
+  },
+);
+
 it("initializes for local use when unauthenticated and does not bind a different account", async () => {
   await lockVault();
   vi.stubGlobal(

@@ -198,14 +198,18 @@ async function loadWorkspaces(remote = false) {
     list = workspaceSchema.array().parse(await request("/workspaces"));
     await db.meta.put({ key: "workspaces", value: list });
   }
+  if (useVault.getState().phase !== "open") return;
+  const epoch = generation;
+  const state = await workspaceState(bundle, keys, list);
+  if (epoch !== generation || useVault.getState().phase !== "open") return;
+  set(state);
+}
+async function workspaceState(bundle: KeyBundle, currentKeys: Unlocked, list: Workspace[]) {
   const personal = bundle.vaults.find((v) => v.kind === "notes")!;
   if (!list.some((w) => w.id === personal.id))
     list.unshift({ id: personal.id, ownerId: bundle.id, metadata: null });
   if (list.some((w) => !w.access && (w.id !== personal.id || w.ownerId !== bundle.id)))
     throw new Error("ワークスペースの識別情報が不正です");
-  if (useVault.getState().phase !== "open") return;
-  const epoch = generation;
-  const currentKeys = keys;
   await unlockWorkspaces(currentKeys, bundle, list);
   const workspaces = await Promise.all(
     list.map(async (w) => ({
@@ -219,12 +223,11 @@ async function loadWorkspaces(remote = false) {
       ),
     })),
   );
-  if (epoch !== generation || useVault.getState().phase !== "open") return;
   const selected = useVault.getState().workspaceId ?? (await db.meta.get("workspaceId"))?.value;
-  set({
+  return {
     workspaces,
     workspaceId: workspaces.some((w) => w.id === selected) ? (selected as string) : personal.id,
-  });
+  };
 }
 async function updateWorkspaces(action: () => Promise<string | void>) {
   if (changingWorkspace || useVault.getState().phase !== "open")
@@ -464,6 +467,8 @@ async function initializeVault() {
 }
 export async function createVault(password: string) {
   await acquireEditor();
+  let createdKeys: Unlocked | undefined;
+  let page: PageDocument | undefined;
   try {
     const existing = await db.bundle();
     if (existing) {
@@ -471,12 +476,9 @@ export async function createVault(password: string) {
       throw new Error("保管庫は既に作成されています。マスターパスワードで解除してください");
     }
     const result = await setup(password);
+    createdKeys = result.keys;
     crdt = await import("./page-crdt.client");
-    await db.meta.put({ key: "bundle", value: result.bundle });
-    keys = result.keys;
-    generation++;
-    set({ bundle: result.bundle, phase: "open" });
-    await loadWorkspaces();
+    const workspaces = await workspaceState(result.bundle, result.keys, await cachedWorkspaces());
     const welcome = createItem();
     welcome.title = "使い方";
     welcome.icon = "🌿";
@@ -507,10 +509,36 @@ export async function createVault(password: string) {
           "変更は端末で暗号化して自動保存され、オフラインでも編集できます。パスキーを登録すると、承認した端末間で暗号化したメモを同期できます。",
       },
     ];
-    await save(welcome);
-    set({ selected: welcome.id });
+    page = crdt.loadPage(welcome, welcome.id);
+    const vault = result.bundle.vaults[0];
+    const encrypted = await encryptItem(
+      result.keys.get(vault.id)!,
+      vault.id,
+      vault.keyVersion,
+      welcome.id,
+      crdt.snapshotPage(page),
+    );
+    // Commit keys and initial content together before exposing an editable vault.
+    await db.transaction("rw", [db.meta, db.items, db.queue, db.revisions], async () => {
+      await db.meta.put({ key: "bundle", value: result.bundle });
+      await db.save(encrypted);
+    });
+    keys = result.keys;
+    generation++;
+    pageDocuments.set(welcome.id, page);
+    set({
+      bundle: result.bundle,
+      phase: "open",
+      ...workspaces,
+      items: [welcome],
+      selected: welcome.id,
+      pending: 1,
+      error: "",
+    });
     return result.recoveryKey;
   } catch (error) {
+    createdKeys?.clear();
+    page?.doc.destroy();
     releaseEditor();
     throw error;
   }
