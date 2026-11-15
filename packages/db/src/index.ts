@@ -91,7 +91,7 @@ export class D1ItemRepository implements ItemRepository {
       eq(schema.syncEvents.userId, userId),
       sql`${schema.syncEvents.itemId} in (
       select i.id from items i inner join vaults v on v.id = i.vault_id
-      where ${vaultId ? sql`v.id = ${vaultId}` : sql`v.kind != 'workspace'`}
+      where ${vaultId ? sql`v.id = ${vaultId}` : sql`v.user_id = ${userId} and v.kind != 'workspace'`}
     )`,
     );
     const latest = await this.db

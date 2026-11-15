@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { commands } from "vitest/browser";
 import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
+import type { Statement } from "../../../tests/fixtures/d1-command";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
 import { keyBundleSchema, type Mutation, type Workspace } from "@veylo/shared";
@@ -488,6 +489,33 @@ it("rejects competing payloads that reuse a mutation ID even when neither initia
   const rejected = results.find((result) => result.status === "rejected");
   expect(rejected && rejected.reason.message).toContain("MUTATION_REUSE");
   expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(1);
+});
+
+it("uses owner and vault indexes for every personal sync query without scanning all items", async () => {
+  const owner = await register();
+  const other = await register();
+  const personal = mutation(owner.bundle.vaults[0].id);
+  await items.push(owner.bundle.id, personal);
+  await items.push(other.bundle.id, mutation(other.bundle.vaults[0].id));
+  const prepare = d1.prepare.bind(d1);
+  const queries = vi.spyOn(d1, "prepare");
+  try {
+    const page = await items.pull(owner.bundle.id, 0);
+    expect(page.events.map((event) => event.item.id)).toEqual([personal.item.id]);
+    const statements = queries.mock.results.map(({ value }) => value as Statement);
+    expect(statements).toHaveLength(3);
+    for (const { sql, params } of statements) {
+      const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...params)
+        .all<{ detail: string }>();
+      const details = plan.results.map((row) => row.detail).join("\n");
+      expect(details).not.toMatch(/\bSCAN i\b/);
+      expect(details).toContain("INDEX vaults_user_kind (user_id=?)");
+      expect(details).toContain("INDEX items_vault (vault_id=?)");
+    }
+  } finally {
+    queries.mockRestore();
+  }
 });
 
 it("paginates 101 ordered events without omissions and rejects a cursor beyond account history", async () => {
