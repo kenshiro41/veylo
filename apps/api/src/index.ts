@@ -113,7 +113,7 @@ app.use("*", async (c, next) => {
 app.onError((error, c) => {
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
   if (error.message === "ITEM_NOT_FOUND") return c.json({ error: "NOT_FOUND" }, 404);
-  if (["SYNC_ROLLBACK", "MUTATION_REUSE"].includes(error.message))
+  if (["SYNC_ROLLBACK", "MUTATION_REUSE", "LAST_APPROVED_DEVICE"].includes(error.message))
     return c.json({ error: error.message }, 409);
   return c.json(
     {
@@ -166,6 +166,12 @@ app.post("/api/turnstile/verify", async (c) => {
     path: "/",
     maxAge: 3600,
   });
+  return c.json({ ok: true });
+});
+app.post("/api/logout", async (c) => {
+  const raw = getCookie(c, cookieName(c, "session"));
+  if (raw) await accounts(c).removeSession(await tokenHash(raw));
+  for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
   return c.json({ ok: true });
 });
 app.use("/api/*", async (c, next) => {
@@ -349,8 +355,7 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   let device = deviceToken
     ? await db.deviceByToken(credential.userId, await tokenHash(deviceToken))
     : undefined;
-  if (device?.status === "revoked") throw new HTTPException(403, { message: "DEVICE_REVOKED" });
-  if (!device) {
+  if (!device || device.status === "revoked") {
     const newToken = randomToken();
     device = await db.addDevice({
       id: ch.deviceId,
@@ -390,12 +395,6 @@ app.get("/api/me", (c) =>
     approved: c.get("approved"),
   }),
 );
-app.post("/api/logout", async (c) => {
-  await accounts(c).removeSession(c.get("session").id);
-  cookie(c, "session", "", 0);
-  cookie(c, "human", "", 0);
-  return c.json({ ok: true });
-});
 app.get("/api/keys", async (c) => {
   const row = await accounts(c).account(c.get("session").userId);
   return c.json({ bundle: row!.bundle, version: row!.bundleVersion });
@@ -441,6 +440,12 @@ app.post("/api/devices/:id/:action", async (c) => {
 app.get("/api/sessions", async (c) =>
   c.json(await accounts(c).listSessions(c.get("session").userId)),
 );
+app.post("/api/sessions/revoke", async (c) => {
+  recent(c);
+  await accounts(c).removeSessions(c.get("session").userId);
+  for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
+  return c.json({ ok: true });
+});
 app.get("/api/workspaces", async (c) =>
   c.json(await accounts(c).listWorkspaces(c.get("session").userId)),
 );

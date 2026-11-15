@@ -156,6 +156,9 @@ export class D1AccountRepository {
   removeSession(hash: string) {
     return this.db.delete(sessions).where(eq(sessions.id, hash)).run();
   }
+  removeSessions(userId: string) {
+    return this.db.delete(sessions).where(eq(sessions.userId, userId)).run();
+  }
   async startSession(input: typeof sessions.$inferInsert) {
     await this.db.batch([
       this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
@@ -198,11 +201,24 @@ export class D1AccountRepository {
       .update(devices)
       .set({ status: action === "approve" ? "approved" : "revoked" })
       .where(
-        and(eq(devices.id, id), eq(devices.userId, userId), eq(devices.status, current.status)),
+        and(
+          eq(devices.id, id),
+          eq(devices.userId, userId),
+          eq(devices.status, current.status),
+          // Check in the UPDATE so concurrent revocations cannot remove every approved device.
+          action === "revoke" && current.status === "approved"
+            ? sql`exists (select 1 from devices as other where other.user_id = ${userId}
+                and other.id <> ${id} and other.status = 'approved')`
+            : undefined,
+        ),
       )
       .returning()
       .get();
-    if (!changed) return false;
+    if (!changed) {
+      if (action === "revoke" && current.status === "approved")
+        throw new Error("LAST_APPROVED_DEVICE");
+      return false;
+    }
     if (action === "revoke")
       await this.db
         .delete(sessions)

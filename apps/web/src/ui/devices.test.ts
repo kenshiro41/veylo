@@ -6,6 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DeviceSettings from "./devices.client";
 import { useVault } from "../application/vault.client";
 
+vi.mock("@simplewebauthn/browser", () => ({
+  startAuthentication: vi.fn(async () => ({ id: "authentication-response" })),
+}));
+
 let root: Root;
 let container: HTMLDivElement;
 const fetch = vi.fn<typeof globalThis.fetch>();
@@ -57,6 +61,35 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
   await expect.element(page.getByRole("button", { name: "失効", exact: true })).toBeVisible();
   flushSync(() => useVault.setState({ syncStatus: "同期済み", pending: 3 }));
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
+});
+
+it("lets a pending device leave its session and return to the login choices", async () => {
+  useVault.setState({ cloud: true, approved: false });
+  fetch.mockResolvedValue(Response.json({ ok: true }));
+  mount();
+  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "パスキーでログイン", exact: true })).toBeVisible();
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/logout"]);
+});
+
+it("ends the current browser's revoked session without refetching protected data or reporting an error", async () => {
+  const current = device("approved");
+  useVault.setState({ cloud: true, approved: true, deviceId: current.id });
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/devices") return Response.json([current, device("approved")]);
+    if (url === "/api/sessions") return Response.json([{}]);
+    return Response.json({ challenge: "challenge", ok: true });
+  });
+  mount();
+  await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
+  await page.getByRole("button", { name: "失効", exact: true }).nth(0).click();
+  await expect.element(page.getByRole("button", { name: "パスキーでログイン", exact: true })).toBeVisible();
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, error: "", deviceId: undefined });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/devices", "/api/sessions", "/api/auth/reauth/options", "/api/auth/reauth/verify",
+    `/api/devices/${current.id}/revoke`, "/api/logout",
+  ]);
 });
 
 it.each(["unmount", "unapproved"])(

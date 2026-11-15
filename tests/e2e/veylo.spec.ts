@@ -494,6 +494,44 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
   );
   await clean.close();
 });
+test("セッション失効・ログアウト後も同じパスキーで再ログインし、最後の承認済み端末を保護する", async ({ page }) => {
+  await createVault(page);
+  await passkey(page);
+  await register(page);
+  await page.getByLabel("ページタイトル").fill("再ログイン後も残るメモ");
+  await page.locator(".sync-button").click();
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  const devices = deviceSchema.array().parse((await api(page, "/devices")).body);
+  expect(await api(page, `/devices/${devices[0].id}/revoke`, {})).toEqual({
+    status: 409, body: { error: "LAST_APPROVED_DEVICE" },
+  });
+  const settings = async () => {
+    await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+    await page.getByRole("button", { name: "端末管理", exact: true }).click();
+  };
+  // End the server session while the open app still believes it is connected.
+  expect((await api(page, "/logout", {})).status).toBe(200);
+  await page.locator(".sync-button").click();
+  await expect(page.getByRole("alert")).toContainText("パスキーでログイン");
+  await settings();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+    await expect(page.getByText("1個の有効なセッション", { exact: true })).toBeVisible();
+    expect((await api(page, "/me")).body).toMatchObject({ approved: true, deviceId: devices[0].id });
+    await page.getByRole("button", { name: attempt === 0 ? "すべてのセッションを終了" : "セッションを終了", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
+    await settings();
+  }
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
+});
+
 test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({ page, browser }) => {
   const recovery = await createVault(page);
   const auth = await passkey(page);
@@ -648,6 +686,21 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   );
   expect((await api(page, `/devices/${pending.id}/revoke`, {})).status).toBe(200);
   expect((await api(newPage, "/sync?cursor=0")).status).toBe(401);
+  await newPage.locator(".sync-button").click();
+  await expect(newPage.getByRole("alert")).toContainText("パスキーでログイン");
+  await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await newPage.getByRole("button", { name: "端末管理", exact: true }).click();
+  await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await expect(newPage.getByRole("button", { name: "承認状態を確認", exact: true })).toBeVisible();
+  const updatedDevices = deviceSchema.array().parse((await api(page, "/devices")).body);
+  expect(updatedDevices.find((d) => d.id === pending.id)?.status).toBe("revoked");
+  const replacement = updatedDevices.find((d) => d.status === "pending")!;
+  expect(replacement.id).not.toBe(pending.id);
+  expect((await api(newPage, "/keys")).status).toBe(403);
+  expect((await api(page, `/devices/${replacement.id}/approve`, {})).status).toBe(200);
+  await newPage.getByRole("button", { name: "承認状態を確認", exact: true }).click();
+  await expect(newPage.getByText("2個の有効なセッション", { exact: true })).toBeVisible();
+  await newPage.getByRole("button", { name: "閉じる", exact: true }).click();
   const anonymous = await browser.newContext();
   const anon = await anonymous.newPage();
   await anon.goto("/");

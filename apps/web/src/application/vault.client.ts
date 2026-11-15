@@ -154,6 +154,7 @@ interface State {
   syncStatus: string;
   cloud: boolean;
   approved: boolean;
+  deviceId?: string;
   error: string;
   workspaces: (Workspace & { name: string })[];
   workspaceId: string | null;
@@ -362,14 +363,21 @@ const pendingCount = () => db.queue.filter((m) => m.item.vaultId === notesVault(
 const conflictCount = () =>
   db.conflicts.filter((c) => c.local.vaultId === notesVault()?.id).count();
 export const report = (e: unknown) => {
+  if (e instanceof ApiError && e.status === 401) clearCloudSession();
+  const code =
+    e instanceof ApiError && e.data && typeof e.data === "object" && "error" in e.data
+      ? e.data.error
+      : undefined;
   set({
     error:
       e instanceof ApiError
-        ? e.status === 401
-          ? "同期にはパスキーでログインしてください"
-          : e.status === 403
-            ? "端末承認またはパスキーでの再認証が必要です"
-            : `サーバーとの処理に失敗しました (${e.status})`
+        ? code === "LAST_APPROVED_DEVICE"
+          ? "最後の承認済み端末は失効できません。先に別の端末を承認してください"
+          : e.status === 401
+            ? "同期にはパスキーでログインしてください"
+            : e.status === 403
+              ? "端末承認またはパスキーでの再認証が必要です"
+              : `サーバーとの処理に失敗しました (${e.status})`
         : e instanceof Error
           ? e.message
           : "処理に失敗しました",
@@ -442,13 +450,14 @@ async function initializeVault() {
   const bundle = await db.bundle();
   if (useVault.getState().phase !== "open") set({ bundle, phase: bundle ? "locked" : "setup" });
   try {
-    const me = await request<{ approved: boolean; userId: string }>("/me");
+    const me = await request<{ approved: boolean; userId: string; deviceId: string }>("/me");
     if (bundle && bundle.id !== me.userId) throw new Error("アカウントと保管庫が一致しません");
-    set({ cloud: true, approved: me.approved });
+    set({ cloud: true, approved: me.approved, deviceId: me.deviceId });
     if (me.approved) {
       await syncNow();
     }
   } catch (error) {
+    if (error instanceof ApiError && error.status === 401) clearCloudSession();
     if (!(error instanceof TypeError) && !(error instanceof ApiError && error.status === 401))
       report(error);
   }
@@ -787,7 +796,7 @@ async function mergeConflicts() {
 }
 
 function reportSyncFailure(error: unknown) {
-  set({ syncStatus: "同期を再試行します" });
+  if (useVault.getState().cloud) set({ syncStatus: "同期を再試行します" });
   // Network failures keep the outbox and use the retry indicator; other failures need a notice.
   if (!(error instanceof TypeError)) report(error);
 }
@@ -868,20 +877,23 @@ async function runSync() {
       conflicts: await conflictCount(),
     });
   } catch (e) {
-    set({ syncStatus: "同期を再試行します" });
+    if (e instanceof ApiError && e.status === 401) clearCloudSession();
+    else set({ syncStatus: "同期を再試行します" });
     throw e;
   }
 }
 export async function connect(mode: "register" | "login") {
+  await initializing;
+  await syncDone?.catch(reportSyncFailure);
   const bundle = await db.bundle();
   const session = await authenticate(mode, bundle);
   const bound = (await db.meta.get("userId"))?.value;
   if ((bound && bound !== session.userId) || (bundle && bundle.id !== session.userId)) {
-    await request("/logout", {});
+    await disconnect();
     throw new Error("このローカル保管庫は別のアカウントに接続されています");
   }
   await db.meta.put({ key: "userId", value: session.userId });
-  set({ cloud: true, approved: session.approved });
+  set({ cloud: true, approved: session.approved, deviceId: session.deviceId, error: "" });
   if (!session.approved) return;
   await syncNow();
 }
@@ -1196,10 +1208,16 @@ export async function rotate(vaultId: string, password: string, recoveryKey: str
     throw error;
   }
 }
-export async function disconnect() {
-  await request("/logout", {});
+export async function disconnect(all = false) {
+  await initializing;
+  await syncDone?.catch(reportSyncFailure);
+  if (all) await reauthenticate();
+  await request(all ? "/sessions/revoke" : "/logout", {});
+  clearCloudSession();
+}
+function clearCloudSession() {
   socket?.close();
   socket = undefined;
   realtimeEvents = [];
-  set({ cloud: false, approved: false, syncStatus: "この端末に保存" });
+  set({ cloud: false, approved: false, deviceId: undefined, syncStatus: "この端末に保存" });
 }

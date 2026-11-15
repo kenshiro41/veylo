@@ -4,7 +4,7 @@ import type { KeyBundle } from "@veylo/shared";
 
 export async function authenticate(mode: "register" | "login", bundle?: KeyBundle) {
   if (mode === "register" && !bundle) throw new Error("先にこの端末で保管庫を作成してください");
-  let session: { approved: boolean; userId: string };
+  let session: { approved: boolean; userId: string; deviceId: string };
   if (mode === "register") {
     const options = await request<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
       "/auth/register/options",

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest
 import { app, type Env } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-import { REAUTH_LIFETIME } from "../../../packages/auth/src/index";
+import { REAUTH_LIFETIME, tokenHash } from "../../../packages/auth/src/index";
 import { humanCookie } from "../../../tests/fixtures/human";
 
 // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
@@ -20,6 +20,7 @@ const { accounts, items, webauthn } = vi.hoisted(() => ({
     addDevice: vi.fn(),
     updateDeviceName: vi.fn(),
     removeSession: vi.fn(),
+    removeSessions: vi.fn(),
     startSession: vi.fn(),
     updateKeys: vi.fn(),
     listDevices: vi.fn(),
@@ -396,11 +397,13 @@ it.each<Record<string, string>>([
 ])(
   "rejects mutation requests with invalid CSRF headers %j before touching storage",
   async (headers) => {
-    expect(await result(await call("/sync", {}, "POST", headers))).toEqual({
-      status: 403,
-      body: { error: "ORIGIN_REJECTED" },
-    });
+    for (const path of ["/sync", "/logout"])
+      expect(await result(await call(path, {}, "POST", headers))).toEqual({
+        status: 403,
+        body: { error: "ORIGIN_REJECTED" },
+      });
     expect(accounts.session).not.toHaveBeenCalled();
+    expect(accounts.removeSession).not.toHaveBeenCalled();
   },
 );
 
@@ -502,7 +505,17 @@ it("allows pending devices to inspect identity and logout, but denies data acces
   const logout = await call("/logout", {});
   expect(logout.status).toBe(200);
   expect(cookies()).toContain("veylo_session=;");
-  expect(accounts.removeSession).toHaveBeenCalledWith(session.id);
+  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
+  expect((await call("/sessions/revoke", {})).status).toBe(403);
+  expect(accounts.removeSessions).not.toHaveBeenCalled();
+});
+
+it("ends all account sessions after recent authentication while preserving approved devices", async () => {
+  expect(await result(await call("/sessions/revoke", {}))).toEqual({ status: 200, body: { ok: true } });
+  expect(accounts.removeSessions).toHaveBeenCalledExactlyOnceWith(userId);
+  expect(accounts.changeDevice).not.toHaveBeenCalled();
+  for (const name of ["session", "human", "challenge"])
+    expect(cookies()).toContain(`veylo_${name}=;`);
 });
 
 it("logs out over HTTPS and expires the Secure host session cookie", async () => {
@@ -511,9 +524,30 @@ it("logs out over HTTPS and expires the Secure host session cookie", async () =>
     Cookie: "__Host-veylo_session=session-token",
   });
   expect(await result(response)).toEqual({ status: 200, body: { ok: true } });
-  expect(accounts.removeSession).toHaveBeenCalledWith(session.id);
+  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
   for (const attribute of ["__Host-veylo_session=;", "Max-Age=0", "Path=/", "Secure"])
     expect(cookies()).toContain(attribute);
+});
+
+it.each(["", "veylo_session=expired-session"])(
+  "logs out without human verification even when the session is missing or expired (%s)",
+  async (cookie) => {
+    accounts.session.mockResolvedValue(undefined);
+    expect(await result(await call("/logout", {}, "POST", { Cookie: cookie }, false))).toEqual({
+      status: 200, body: { ok: true },
+    });
+    expect(accounts.session).not.toHaveBeenCalled();
+    expect(accounts.removeSession).toHaveBeenCalledTimes(cookie ? 1 : 0);
+    for (const name of ["session", "human", "challenge"])
+      expect(cookies()).toContain(`veylo_${name}=;`);
+  },
+);
+
+it("reports an attempt to revoke the final approved device as a recoverable conflict", async () => {
+  accounts.changeDevice.mockRejectedValue(new Error("LAST_APPROVED_DEVICE"));
+  expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toEqual({
+    status: 409, body: { error: "LAST_APPROVED_DEVICE" },
+  });
 });
 
 it("returns only the current account's keys, devices, and sessions", async () => {
@@ -536,6 +570,7 @@ it("requires recent authentication for key and device changes at the exact expir
     });
     for (const [path, body] of [
       ["/keys", { bundle, baseVersion: 1 }],
+      ["/sessions/revoke", {}],
       [`/devices/${deviceId}/revoke`, {}],
     ] as const)
       expect(await result(await call(path, body))).toEqual({
@@ -986,11 +1021,9 @@ it("refuses reauthentication with another account or session and updates only th
   expect(accounts.startSession).not.toHaveBeenCalled();
 });
 
-it("replaces the previous session for known approved devices and denies revoked ones", async () => {
+it("replaces the previous session for known approved devices", async () => {
   authentication();
-  accounts.deviceByToken
-    .mockResolvedValueOnce({ id: deviceId, status: "approved" })
-    .mockResolvedValueOnce({ id: deviceId, status: "revoked" });
+  accounts.deviceByToken.mockResolvedValue({ id: deviceId, status: "approved" });
   expect(
     await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
   ).toEqual({ status: 200, body: { userId, deviceId, approved: true } });
@@ -1010,10 +1043,21 @@ it("replaces the previous session for known approved devices and denies revoked 
   expect(accounts.startSession).toHaveBeenCalledWith(
     expect.objectContaining({ userId, deviceId, id: expect.stringMatching(/^[0-9a-f]{64}$/) }),
   );
+  expect(accounts.startSession).toHaveBeenCalledTimes(1);
+});
+
+it("allows a revoked browser to log in as a new pending device without restoring its approval", async () => {
+  authentication();
+  const replacement = crypto.randomUUID();
+  accounts.deviceByToken.mockResolvedValue({ id: deviceId, status: "revoked" });
+  accounts.addDevice.mockResolvedValue({ id: replacement, status: "pending" });
   expect(
     await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
-  ).toEqual({ status: 403, body: { error: "DEVICE_REVOKED" } });
-  expect(accounts.startSession).toHaveBeenCalledTimes(1);
+  ).toEqual({ status: 200, body: { userId, deviceId: replacement, approved: false } });
+  expect(accounts.addDevice).toHaveBeenCalledWith(expect.objectContaining({ userId, status: "pending" }));
+  expect(accounts.startSession).toHaveBeenCalledWith(expect.objectContaining({ deviceId: replacement }));
+  expect(accounts.changeDevice).not.toHaveBeenCalled();
+  expect(cookies()).toMatch(/veylo_device=[A-Za-z0-9_-]{43}/);
 });
 
 it("creates pending devices when no cookie is present and fails if persistence cannot create one", async () => {

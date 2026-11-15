@@ -1,13 +1,17 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { setup } from "@veylo/crypto";
+import { ApiError } from "@veylo/api-client";
 import {
   connect,
+  disconnect,
   db,
   initialize,
   lockVault,
   openVault,
   reauthenticate,
+  report,
   rotate,
+  syncNow,
   updatePassword,
   useVault,
 } from "./vault.client";
@@ -81,9 +85,86 @@ it("keeps a new pending device from reading keys or synchronizing", async () => 
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+it("returns to login after a revoked session is detected, preserves local keys, and reconnects", async () => {
+  useVault.setState({ cloud: true, approved: true });
+  await db.meta.put({ key: "userId", value: initial.bundle.id });
+  const fetch = vi.fn(async (path: string) => {
+    if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
+    if (path.endsWith("/verify")) return Response.json({ userId: initial.bundle.id, approved: true });
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return Response.json({ events: [], cursor: 0, more: false });
+  }).mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(syncNow()).rejects.toMatchObject({ status: 401 });
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
+  expect(await db.bundle()).toEqual(initial.bundle);
+  await connect("login");
+  expect(useVault.getState()).toMatchObject({ cloud: true, approved: true, syncStatus: "同期済み", error: "" });
+});
+
+it("lets an unapproved browser log out and retry without losing its local account binding", async () => {
+  useVault.setState({ cloud: true, approved: false });
+  await db.meta.put({ key: "userId", value: initial.bundle.id });
+  const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  await disconnect();
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
+  expect((await db.meta.get("userId"))?.value).toBe(initial.bundle.id);
+  expect(await db.bundle()).toEqual(initial.bundle);
+});
+
+it("reauthenticates before ending all cloud sessions and retains local keys", async () => {
+  useVault.setState({ cloud: true, approved: true });
+  const fetch = vi.fn(async (_path: string) => Response.json({ challenge: "challenge" }));
+  vi.stubGlobal("fetch", fetch);
+  await disconnect(true);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/auth/reauth/options", "/api/auth/reauth/verify", "/api/sessions/revoke",
+  ]);
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
+  expect(await db.bundle()).toEqual(initial.bundle);
+});
+
+it("keeps the current session when ending all sessions is cancelled", async () => {
+  useVault.setState({ cloud: true, approved: true });
+  passkey.authentication.mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"));
+  const fetch = vi.fn().mockResolvedValue(Response.json({ challenge: "challenge" }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(disconnect(true)).rejects.toMatchObject({ name: "NotAllowedError" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(useVault.getState()).toMatchObject({ cloud: true, approved: true });
+});
+
+it("clears stale login state when checking approval reports an expired session", () => {
+  useVault.setState({ cloud: true, approved: false });
+  report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false });
+});
+
+it("waits for stale initialization to finish before starting a new login", async () => {
+  let expire!: (response: Response) => void;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/me") return new Promise<Response>((resolve) => { expire = resolve; });
+    if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
+    if (path.endsWith("/verify")) return Response.json({ userId: initial.bundle.id, approved: false });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const starting = initialize();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const login = connect("login");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(passkey.authentication).not.toHaveBeenCalled();
+  expire(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+  await Promise.all([starting, login]);
+  expect(useVault.getState()).toMatchObject({ cloud: true, approved: false, error: "" });
+});
+
 it.each(["bundle", "bound-user"])(
   "logs out a mismatched %s account without binding or replacing local keys",
   async (kind) => {
+    useVault.setState({ cloud: true, approved: true });
     const foreign = crypto.randomUUID();
     if (kind === "bound-user") await db.meta.put({ key: "userId", value: foreign });
     const fetch = vi

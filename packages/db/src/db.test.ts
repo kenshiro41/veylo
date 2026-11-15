@@ -268,6 +268,22 @@ it("advances credential counters with compare-and-swap and rejects concurrent st
   expect(await accounts.advanceCounter("missing", 0, 1)).toBeUndefined();
 });
 
+it("ends every account session without losing device approval or affecting other accounts", async () => {
+  const input = await register();
+  const other = await register();
+  await accounts.startSession({
+    id: crypto.randomUUID(), userId: input.bundle.id, deviceId: input.deviceId,
+    expiresAt: Date.now() + 60000, reauthAt: Date.now(), createdAt: Date.now(),
+  });
+  expect(await accounts.listSessions(input.bundle.id)).toHaveLength(2);
+  await accounts.removeSessions(input.bundle.id);
+  await accounts.removeSessions(input.bundle.id);
+  expect(await accounts.listSessions(input.bundle.id)).toEqual([]);
+  expect(await accounts.session(input.sessionHash)).toBeUndefined();
+  expect(await accounts.session(other.sessionHash)).toBeTruthy();
+  expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toMatchObject({ status: "approved" });
+});
+
 it("reauthenticates only the selected session and removes it on logout", async () => {
   const input = await register();
   const now = Date.now() + 100;
@@ -326,6 +342,26 @@ it("approves pending devices once, isolates account tokens, and revokes all thei
   expect(listed.find((d) => d.id === device.id)?.status).toBe("revoked");
   expect(listed.every((d) => !("tokenHash" in d))).toBe(true);
   expect(await accounts.vault(other.bundle.id, input.bundle.vaults[0].id)).toBeUndefined();
+});
+
+it("preserves the last approved device and its sessions, including concurrent revocations", async () => {
+  const input = await register();
+  await register(); // Another account's device cannot keep this account accessible.
+  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow("LAST_APPROVED_DEVICE");
+  expect(await accounts.session(input.sessionHash)).toBeTruthy();
+  const second = await accounts.addDevice({
+    id: crypto.randomUUID(), userId: input.bundle.id, tokenHash: crypto.randomUUID(),
+    name: "second browser", status: "pending", createdAt: Date.now(), lastSeenAt: Date.now(),
+  });
+  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow("LAST_APPROVED_DEVICE");
+  await accounts.changeDevice(input.bundle.id, second!.id, "approve");
+  const results = await Promise.allSettled([
+    accounts.changeDevice(input.bundle.id, input.deviceId, "revoke"),
+    accounts.changeDevice(input.bundle.id, second!.id, "revoke"),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled" && r.value)).toHaveLength(1);
+  expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+  expect((await accounts.listDevices(input.bundle.id)).filter((d) => d.status === "approved")).toHaveLength(1);
 });
 
 it("updates only the named account device and preserves its approval and tokens", async () => {

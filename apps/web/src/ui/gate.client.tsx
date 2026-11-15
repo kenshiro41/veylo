@@ -6,11 +6,12 @@ import {
   openVault,
   connect,
   checkApproval,
+  disconnect,
   report,
 } from "../application/vault.client";
 import { Brand, Field, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
-import { run } from "./use-async-action";
+import { useAsyncAction } from "./use-async-action";
 
 export default function Gate({
   onCreated,
@@ -27,6 +28,7 @@ export default function Gate({
   const [confirm, setConfirm] = useState("");
   const [recovering, setRecovering] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { busy: authenticating, perform } = useAsyncAction();
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -125,7 +127,7 @@ export default function Gate({
               label={creating ? "保管庫をつくる" : "保管庫を解除"}
               variant="primary"
               type="submit"
-              isLoading={busy}
+              isLoading={busy || authenticating}
               width="100%"
             />
           </form>
@@ -150,13 +152,26 @@ export default function Gate({
             label={cloud && !approved ? "端末の承認を確認する" : "パスキーでログイン"}
             icon={<Icon name="key" />}
             width="100%"
-            onClick={() => run(cloud && !approved ? checkApproval : () => connect("login"))}
+            isLoading={busy || authenticating}
+            onClick={() =>
+              void perform(async () => {
+                if (cloud && !approved) await checkApproval();
+                else await connect("login");
+              })
+            }
           />
           <button className="text-button restore-link" onClick={onRestore}>
             暗号化バックアップから復元
           </button>
           {cloud && !approved && (
-            <p className="notice">既存端末の「設定 → 端末管理」で、この端末を承認してください。</p>
+            <>
+              <p className="notice">既存端末の「設定 → 端末管理」で、この端末を承認してください。</p>
+              <Button
+                label="セッションを終了"
+                isLoading={authenticating}
+                onClick={() => void perform(disconnect)}
+              />
+            </>
           )}
         </div>
       </section>
