@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -12,7 +12,7 @@
     "build": "bun scripts/run.ts web build",
     "preview": "bun scripts/run.ts web preview",
     "cf": "bun scripts/run.ts cf",
-    "typecheck": "bun scripts/run.ts typecheck",
+    "typecheck": "bun check",
     "test": "bun scripts/run.ts test",
     "test:coverage": "bun scripts/run.ts test --coverage",
     "test:mutation": "bun scripts/mutation-test.ts",
@@ -40,8 +40,6 @@
     "drizzle-kit": "0.31.11",
     "fflate": "0.8.3",
     "miniflare": "5.20261103.0-beta",
-    "typescript": "7.0.2",
-    "undici": "8.12.4",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
     "vite-plus": "1.6.0",
     "vitest": "5.1.0",

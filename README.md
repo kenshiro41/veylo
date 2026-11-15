@@ -4,6 +4,8 @@
 
 開発・型チェック・ビルド・テスト・Wrangler は **Bun 1.4.3 以上**で実行します。Node.js のインストールは不要です。本番サーバーの実行環境は Cloudflare workerd、暗号処理の実行環境はブラウザです。
 
+型チェックは Bun 内蔵の `bun check` を使い、`typescript` パッケージのインストールは不要です。エディタはエディタ側の TypeScript を使用します。
+
 ## 起動
 
 ```sh
@@ -81,7 +83,7 @@ bun audit
 
 `test:coverage` は未読込の実装も含めて計測し、`coverage/index.html` と JSON を生成します。`test:mutation` は重要な条件の変異を一つずつ検証し、`mutation-results/summary.json` に検出・生存・等価判定の理由を残します。網羅的なStrykerスコアとは区別しています。[計測範囲・結果・未達成箇所](docs/VERIFICATION.md)
 
-Vite+ と Cloudflare の Bun 互換処理は [scripts/bun-compat.ts](scripts/bun-compat.ts) に限定しています。Bun 内蔵 undici shim が Miniflare の dispatcher を無視する既知問題を、同じバージョンの実 undici で置換します。アプリの本番コードには含めません。[互換性の調査](docs/COMPATIBILITY.md)
+Vite+ と Cloudflare の Bun 互換処理は [scripts/bun-compat.ts](scripts/bun-compat.ts) に限定しています。Bun 内蔵 undici shim が Miniflare の dispatcher を無視する既知問題を、Miniflare の依存から読み込んだ実 undici で置換します。undici を直接依存として追加せず、Miniflare と同じ実装を使います。アプリの本番コードには含めません。[互換性の調査](docs/COMPATIBILITY.md)
 
 ## バージョンと修正リリース
 

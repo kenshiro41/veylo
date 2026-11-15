@@ -6,7 +6,6 @@ const path = `${root}/node_modules/.bin:${process.env.PATH}`;
 const [task, command, ...args] = process.argv.slice(2);
 const tasks: Record<string, { cmd: string[]; cwd?: string }> = {
   web: { cmd: ["vp", command ?? "dev", ...args], cwd: `${root}/apps/web` },
-  typecheck: { cmd: ["tsc", "--noEmit"] },
   test: { cmd: ["vp", "test", "run", "--config", "vite.config.ts", ...process.argv.slice(3)] },
   lint: { cmd: ["vp", "lint", ...process.argv.slice(3)] },
   e2e: { cmd: ["playwright", "test", ...process.argv.slice(3)] },
