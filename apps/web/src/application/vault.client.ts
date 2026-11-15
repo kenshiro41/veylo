@@ -965,11 +965,22 @@ export async function verifyMaster(password: string) {
   if (!b) throw new Error("保管庫がありません");
   await unlock(b, password);
 }
+async function requireKeyChangeCloud() {
+  const registered =
+    (await db.meta.get("userId"))?.value || (await db.meta.get("keyVersion"))?.value;
+  const { cloud, approved } = useVault.getState();
+  if ((registered || cloud) && (!cloud || !approved || !navigator.onLine))
+    throw new Error(
+      "クラウド登録済みの保管庫の鍵変更には、端末管理でログイン・端末承認を行い、オンラインで操作してください",
+    );
+  return cloud;
+}
 export async function updatePassword(old: string, password: string, recovery = false) {
   const bundle = useVault.getState().bundle;
   if (!bundle) return;
+  const cloud = await requireKeyChangeCloud();
   const next = await changePassword(bundle, old, password, recovery);
-  if (useVault.getState().cloud) {
+  if (cloud) {
     await reauthenticate();
     const version = Number((await db.meta.get("keyVersion"))?.value ?? 0);
     const result = await request<{ version: number }>("/keys", {
@@ -1182,6 +1193,7 @@ async function loadAttachment(id: string) {
 
 export async function rotate(vaultId: string, password: string, recoveryKey: string) {
   const bundle = useVault.getState().bundle!;
+  const cloud = await requireKeyChangeCloud();
   window.dispatchEvent(new Event("veylo:flush"));
   await writes;
   assertSaved();
@@ -1189,7 +1201,7 @@ export async function rotate(vaultId: string, password: string, recoveryKey: str
   set({ phase: "loading" });
   try {
     const next = await rotateVault(bundle, vaultId, password, recoveryKey);
-    if (useVault.getState().cloud) {
+    if (cloud) {
       await reauthenticate();
       const version = Number((await db.meta.get("keyVersion"))?.value);
       const result = await request<{ version: number }>("/keys", {
