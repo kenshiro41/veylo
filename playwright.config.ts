@@ -13,7 +13,7 @@ export default defineConfig({
   webServer: {
     command: process.env.VEYLO_PWA_TEST ? "bun run preview" : "bun run dev",
     url: "http://localhost:4317",
-    reuseExistingServer: !process.env.CI && !process.env.VEYLO_PWA_TEST,
+    reuseExistingServer: false,
     timeout: 60000,
   },
 });

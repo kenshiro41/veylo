@@ -71,8 +71,8 @@ bun run test
 bun run test:coverage
 # 独立して実行（実装を一時的に書き換えてから復元するため、dev / 他のテストと同時実行しない）
 bun run test:mutation
-bun run test:e2e
 # 起動中の dev / preview を終了してから実行
+bun run test:e2e
 bun run test:pwa
 bun run build
 bun run deploy:check
