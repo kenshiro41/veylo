@@ -1,19 +1,25 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { changePassword, setup } from "@veylo/crypto";
 import { ApiError } from "@veylo/api-client";
+import { createItem } from "@veylo/core";
+import { readPage } from "./page-crdt.client";
 import {
   connect,
   disconnect,
   db,
   initialize,
   lockVault,
+  markPageDirty,
   openVault,
+  pageDocument,
   reauthenticate,
   report,
   rotate,
+  save,
   syncNow,
   updatePassword,
   useVault,
+  watchPage,
 } from "./vault.client";
 
 const passkey = vi.hoisted(() => ({ registration: vi.fn(), authentication: vi.fn() }));
@@ -394,6 +400,65 @@ it("reauthenticates cloud rotation before publishing keys and synchronizing", as
   expect((await db.meta.get("keyVersion"))?.value).toBe(8);
   expect((await db.bundle())?.vaults[0].keyVersion).toBe(2);
   expect(useVault.getState()).toMatchObject({ phase: "open", syncStatus: "同期済み" });
+});
+
+it("clears reopened page state when synchronization fails after key rotation", async () => {
+  const item = { ...createItem(), title: "Private page" };
+  await save(item);
+  useVault.setState({ cloud: true, approved: true });
+  await db.meta.put({ key: "keyVersion", value: 7 });
+  const close = vi.fn();
+  const Socket = vi.fn(
+    class {
+      close = close;
+    },
+  );
+  vi.stubGlobal("WebSocket", Socket);
+  let published = initial.bundle;
+  let page: ReturnType<typeof pageDocument> | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
+      if (path === "/api/keys" && init?.method === "POST") {
+        published = JSON.parse(String(init.body)).bundle;
+        return Response.json({ version: 8 });
+      }
+      if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path.startsWith("/api/sync")) {
+        expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
+        page = pageDocument(item.id);
+        expect(readPage(page)).toEqual(item);
+        markPageDirty(item.id);
+        useVault.setState({ saveFailed: true });
+        watchPage(item.id);
+        await vi.waitFor(() => expect(Socket).toHaveBeenCalledOnce());
+        throw new TypeError("sync unavailable");
+      }
+      return Response.json({ ok: true });
+    }),
+  );
+
+  await expect(
+    rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey),
+  ).rejects.toThrow("sync unavailable");
+  expect(() => pageDocument(item.id)).toThrow("ページが見つかりません");
+  expect(page?.doc.isDestroyed).toBe(true);
+  expect(close).toHaveBeenCalledOnce();
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    items: [],
+    selected: null,
+    workspaces: [],
+    workspaceId: null,
+    unsaved: 0,
+    saveFailed: false,
+  });
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(2);
+  expect((await db.meta.get("keyVersion"))?.value).toBe(8);
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
 });
 
 it("initializes an authenticated session and synchronizes only after approval", async () => {

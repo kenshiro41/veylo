@@ -1286,6 +1286,8 @@ export async function rotate(vaultId: string, password: string, recoveryKey: str
     await syncNow();
   } catch (error) {
     keys.clear();
+    clearPages();
+    generation++;
     releaseEditor();
     set({
       bundle: await db.bundle(),
