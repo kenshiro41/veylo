@@ -77,11 +77,19 @@ export async function deploy(root: string) {
 
   for (const binding of config.d1_databases) {
     const id = binding.database_id?.startsWith("00000000-") ? undefined : binding.database_id;
-    let db = await api<{ uuid: string }>(
-      `d1/database/${encodeURIComponent(id || binding.database_name)}`,
-    );
+    let db = id ? await api<{ uuid: string }>(`d1/database/${encodeURIComponent(id)}`) : undefined;
     if (!db && id)
       throw new Error(`設定済みの D1 ${id} が見つかりません。既存 DB の設定を確認してください。`);
+    if (!id) {
+      for (let page = 1; ; page++) {
+        const databases = await api<{ uuid: string; name: string }[]>(
+          `d1/database?name=${encodeURIComponent(binding.database_name)}&per_page=100&page=${page}`,
+        );
+        if (!databases) throw new Error(`D1 ${binding.database_name} の検索に失敗しました。`);
+        db = databases.find((database) => database.name === binding.database_name);
+        if (db || databases.length < 100) break;
+      }
+    }
     if (!db) db = await api<{ uuid: string }>("d1/database", { name: binding.database_name });
     if (!db?.uuid) throw new Error(`D1 ${binding.database_name} の ID を取得できませんでした。`);
     binding.database_id = db.uuid;

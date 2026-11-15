@@ -12,6 +12,7 @@ const baseConfig = Bun.JSONC.parse(source) as {
 };
 const accountId = "a".repeat(32);
 const dbId = "12345678-1234-4234-8234-123456789abc";
+const databaseSearch = "GET d1/database?name=veylo-db&per_page=100&page=1";
 const widget = {
   name: "Veylo",
   sitekey: "0x4production-sitekey",
@@ -67,7 +68,7 @@ beforeEach(async () => {
   responses.set("GET challenges/widgets", { result: [widget] });
   responses.set(`GET challenges/widgets/${widget.sitekey}`, { result: widget });
   responses.set("POST challenges/widgets", { result: widget });
-  responses.set("GET d1/database/veylo-db", { result: { uuid: dbId } });
+  responses.set(databaseSearch, { result: [{ name: "veylo-db", uuid: dbId }] });
   responses.set("POST d1/database", { result: { uuid: dbId } });
   responses.set("GET r2/buckets/veylo-files", { result: { name: "veylo-files" } });
   responses.set("POST r2/buckets", { result: { name: "veylo-files" } });
@@ -75,7 +76,8 @@ beforeEach(async () => {
   fetchMock.mockImplementation(
     Object.assign(
       async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-        const path = new URL(String(input)).pathname.split(`/accounts/${accountId}/`)[1];
+        const url = new URL(String(input));
+        const path = url.pathname.split(`/accounts/${accountId}/`)[1] + url.search;
         expect(init?.headers).toMatchObject({ Authorization: "Bearer test-token" });
         const key = `${init?.method} ${path}`;
         const response = responses.get(key);
@@ -117,7 +119,7 @@ async function commands() {
 
 test("creates missing resources, then builds, migrates, and deploys without changing local config", async () => {
   responses.set("GET challenges/widgets", { result: [] });
-  responses.set("GET d1/database/veylo-db", { status: 404 });
+  responses.set(databaseSearch, { result: [] });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
   await deploy(root);
   const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
@@ -155,6 +157,50 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   for (const command of await commands()) expect(command.config).toEqual(generated);
   const deployed = (await commands()).find(({ task }) => task === "cf");
   expect(await Bun.file(deployed.args[2]).exists()).toBe(false);
+});
+
+test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
+  "repeated deploys resolve the existing database by name when the ID is %s",
+  async (id) => {
+    const config = structuredClone(baseConfig);
+    config.d1_databases[0].database_id = id;
+    await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
+    await deploy(root);
+    await deploy(root);
+    expect(fetchMock.mock.calls).toHaveLength(8);
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+    const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+    expect(generated.d1_databases[0].database_id).toBe(dbId);
+  },
+);
+
+test("resolves an exact database name on a later search page", async () => {
+  responses.set(databaseSearch, {
+    result: Array.from({ length: 100 }, (_, index) => ({
+      name: `veylo-db-${index}`,
+      uuid: `other-${index}`,
+    })),
+  });
+  responses.set("GET d1/database?name=veylo-db&per_page=100&page=2", {
+    result: [{ name: "veylo-db", uuid: dbId }],
+  });
+  await deploy(root);
+  const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+  expect(generated.d1_databases[0].database_id).toBe(dbId);
+  expect(fetchMock.mock.calls).toHaveLength(5);
+  expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+});
+
+test("creates a database when the search only returns different names", async () => {
+  responses.set(databaseSearch, { result: [{ name: "veylo-db-backup", uuid: "other-id" }] });
+  await deploy(root);
+  expect(
+    fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "POST")
+      .map(([, init]) => JSON.parse(String(init?.body))),
+  ).toEqual([{ name: "veylo-db" }]);
+  const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+  expect(generated.d1_databases[0].database_id).toBe(dbId);
 });
 
 test("repeated deploys reuse existing resources and respect a configured database ID", async () => {
@@ -217,9 +263,19 @@ test("missing credentials stop before any API calls or child commands", async ()
   expect(await commands()).toEqual([]);
 });
 
-test("permission errors stop without attempting to create a replacement database", async () => {
-  responses.set("GET d1/database/veylo-db", { status: 403 });
-  await expect(deploy(root)).rejects.toThrow("API request failed");
+test.each([403, 404, 500])(
+  "a database search returning %s stops without creating a replacement database",
+  async (status) => {
+    responses.set(databaseSearch, { status });
+    await expect(deploy(root)).rejects.toThrow(status === 404 ? "検索" : "API request failed");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    expect(await commands()).toEqual([]);
+  },
+);
+
+test("a database search result without a UUID stops without creating a replacement database", async () => {
+  responses.set(databaseSearch, { result: [{ name: "veylo-db" }] });
+  await expect(deploy(root)).rejects.toThrow("ID を取得");
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
