@@ -1,4 +1,4 @@
-import { beforeEach, expect, mock, test } from "bun:test";
+import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { encryptedItem, syncEvent } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
 import type { Env } from "../apps/api/src/index";
@@ -182,4 +182,28 @@ test("rejects unknown vault keys and retains precise CAS conflicts for client me
     data: { item: change.item, version: 2 },
   });
   expect(peer.send).not.toHaveBeenCalled();
+});
+
+test("logs unexpected WebSocket errors without exposing their details to clients", async () => {
+  const failure = new Error("private database diagnostic");
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    push.mockRejectedValueOnce(failure);
+    await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
+    expect(logged).toHaveBeenCalledWith(failure);
+    expect(JSON.parse(sender.send.mock.calls[0][0])).toMatchObject({
+      status: 500, data: { error: "SYNC_FAILED" },
+    });
+    expect(sender.send.mock.calls[0][0]).not.toContain(failure.message);
+
+    peer.send.mockImplementationOnce(() => { throw failure; });
+    await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
+    expect(peer.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
+
+    room.webSocketError(sender as unknown as WebSocket, failure);
+    expect(sender.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
+    expect(logged).toHaveBeenCalledTimes(3);
+  } finally {
+    logged.mockRestore();
+  }
 });

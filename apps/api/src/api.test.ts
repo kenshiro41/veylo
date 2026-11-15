@@ -675,6 +675,7 @@ it.each(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
 );
 
 it("defaults a missing cursor to zero and preserves repository error semantics", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   items.pull.mockResolvedValueOnce({ events: [], cursor: 0, more: false });
   expect(await result(await call("/sync"))).toEqual({
     status: 200,
@@ -693,6 +694,7 @@ it("defaults a missing cursor to zero and preserves repository error semantics",
       body: { error: message },
     });
   }
+  expect(logged).toHaveBeenCalledExactlyOnceWith(new Error("SQL secret detail"));
 });
 
 it("accepts current and historical keys, returning precise conflicts and rejecting unknown versions", async () => {
