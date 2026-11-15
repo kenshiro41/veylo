@@ -8,7 +8,7 @@ class Socket {
   readyState = 0;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
-  onclose?: (event: { code: number }) => void;
+  onclose?: (event: { code: number; reason: string }) => void;
   onerror?: () => void;
   send = vi.fn();
   constructor(readonly url: URL) {
@@ -21,10 +21,10 @@ class Socket {
   message(data: unknown) {
     this.onmessage?.({ data: JSON.stringify(data) });
   }
-  close(code = 1000) {
+  close(code = 1000, reason = "") {
     if (this.readyState === 3) return;
     this.readyState = 3;
-    this.onclose?.({ code });
+    this.onclose?.({ code, reason });
   }
 }
 let connection: PageSocket;
@@ -97,6 +97,41 @@ it("retains unacknowledged changes after disconnect and reconnects without user 
   expect(changed).toHaveBeenCalledTimes(2);
 });
 
+it("retries rate-limited changes after the limit period without reporting an authentication failure", async () => {
+  const event = syncEvent();
+  const socket = await start(event.item.id);
+  socket.open();
+  const mutation = { id: event.mutationId, item: event.item, baseVersion: 0 };
+  const sent = connection.push(mutation);
+  const rejected = expect(sent).rejects.toThrow("切断");
+  socket.close(1008, "RATE_LIMITED");
+  await rejected;
+  expect(failed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(59999);
+  expect(Socket.instances).toHaveLength(1);
+  expect(socket.send).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(Socket.instances).toHaveLength(2);
+  const reconnected = Socket.instances[1];
+  reconnected.open();
+  expect(changed).toHaveBeenCalledTimes(2);
+  const retried = connection.push(mutation);
+  expect(reconnected.send).toHaveBeenCalledWith(JSON.stringify(mutation));
+  reconnected.message({ type: "ack", mutationId: mutation.id, event });
+  await expect(retried).resolves.toEqual(event);
+  expect(failed).not.toHaveBeenCalled();
+});
+
+it("cancels a rate-limit retry when the page closes", async () => {
+  const socket = await start(syncEvent().item.id);
+  socket.open();
+  socket.close(1008, "RATE_LIMITED");
+  connection.close();
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(Socket.instances).toHaveLength(1);
+  expect(failed).not.toHaveBeenCalled();
+});
+
 it("times out lost acknowledgements and stops reconnecting after an authorization failure", async () => {
   const event = syncEvent();
   const socket = await start(event.item.id);
@@ -107,7 +142,7 @@ it("times out lost acknowledgements and stops reconnecting after an authorizatio
   await rejected;
   await vi.advanceTimersByTimeAsync(1000);
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
-  Socket.instances[1].close(1008);
+  Socket.instances[1].close(1008, "SESSION_EXPIRED");
   vi.advanceTimersByTime(60000);
   expect(Socket.instances).toHaveLength(2);
   expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }));

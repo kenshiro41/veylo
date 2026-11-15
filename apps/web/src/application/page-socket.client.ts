@@ -80,11 +80,14 @@ export class PageSocket {
         socket.close();
       }
     };
-    socket.onclose = ({ code }) => {
+    socket.onclose = ({ code, reason }) => {
       clearInterval(this.heartbeat);
       for (const id of this.pending.keys())
         this.finish(id)?.reject(new TypeError("WebSocket が切断されました"));
-      if (code === 1008) {
+      if (code === 1008 && reason === "RATE_LIMITED") {
+        // Wait for the server's 60-second rate-limit window before reconnecting.
+        this.delay = 60000;
+      } else if (code === 1008 && reason === "SESSION_EXPIRED") {
         this.stopped = true;
         this.failed(new ApiError(401, {}));
       }
