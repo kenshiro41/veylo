@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { version as appVersion } from "../../../../package.json";
 import App from "./app.client";
 import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
 import { createItem } from "@veylo/core";
@@ -401,6 +402,18 @@ it("releases an attachment URL that finishes loading after its editor is closed"
   release(Response.json(asset));
   await expect.poll(() => created.mock.results.length).toBe(1);
   await expect.poll(() => revoked.mock.calls).toContainEqual([created.mock.results[0].value]);
+});
+
+it("shows the release version in both the sidebar and settings", async () => {
+  await workspace();
+  const version = `Veylo ${appVersion}`;
+  await expect
+    .element(page.getByRole("complementary").getByText(version, { exact: true }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog").getByText(version, { exact: true }))
+    .toBeVisible();
 });
 
 it("fetches device data only when device settings are opened", async () => {

@@ -4,6 +4,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
 import type { Item } from "@veylo/core";
+import { version as appVersion } from "../../../../package.json";
 import { useVault, add, movePage, switchWorkspace, lockVault } from "../application/vault.client";
 import { Brand, IconButton, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
@@ -152,7 +153,7 @@ export default function Sidebar({
         </button>
         <div className="sidebar-foot">
           <CloudStatus />
-          <small>Veylo 1.0</small>
+          <small>Veylo {appVersion}</small>
         </div>
       </div>
     </>
