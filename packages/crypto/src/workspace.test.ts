@@ -24,6 +24,30 @@ beforeAll(async () => {
   member = await setup("member workspace master password");
 });
 
+it.each([31, 33])("rejects an authenticated workspace key with %i bytes", async (size) => {
+  const id = crypto.randomUUID();
+  const raw = new Uint8Array(size);
+  const access = await wrapWorkspaceKey(owner.bundle, owner.keys, id, raw);
+  await expect(workspaceKeyBytes(owner.keys, owner.bundle, {
+    id, ownerId: owner.bundle.id, metadata: null, access,
+  })).rejects.toThrow("ワークスペースの鍵が不正");
+  const invitationId = crypto.randomUUID();
+  const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const encrypted = await encryptWorkspaceInvitation(raw, id, invitationId, secret);
+  await expect(openWorkspaceInvitation(encrypted, id, invitationId, secret))
+    .rejects.toThrow("招待コードが不正");
+});
+
+it("rejects a shared workspace that would overwrite a personal vault key", async () => {
+  const vault = owner.bundle.vaults[0];
+  const original = owner.keys.get(vault.id);
+  const access = await wrapWorkspaceKey(owner.bundle, owner.keys, vault.id, new Uint8Array(32));
+  await expect(unlockWorkspaces(owner.keys, owner.bundle, [{
+    id: vault.id, ownerId: owner.bundle.id, metadata: null, access,
+  }])).rejects.toThrow("識別情報が不正");
+  expect(owner.keys.get(vault.id)).toBe(original);
+});
+
 it("authenticates legacy personal names with retained keys and still rejects tampering", async () => {
   const vault = owner.bundle.vaults[0];
   const personal = {

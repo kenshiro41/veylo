@@ -54,6 +54,32 @@ afterEach(async () => {
 });
 
 describe("sync trust boundaries and recovery", () => {
+  it("rejects another workspace's pull event without changing either sync cursor", async () => {
+    const db = store();
+    const workspaceId = crypto.randomUUID();
+    await db.meta.bulkPut([
+      { key: "bundle", value: legacyBackup.bundle },
+      { key: "cursor", value: 8 },
+      { key: `cursor:${workspaceId}`, value: 2 },
+    ]);
+    const item = encrypted();
+    await expect(synchronize(db, {
+      ...server(),
+      async pull(cursor) {
+        expect(cursor).toBe(2);
+        return {
+          events: [{ item, mutationId: item.revisionId, cursor: 3, version: 1 }],
+          cursor: 3,
+          more: false,
+        };
+      },
+    }, workspaceId)).rejects.toThrow("不正な同期イベント");
+    expect((await db.meta.get(`cursor:${workspaceId}`))?.value).toBe(2);
+    expect((await db.meta.get("cursor"))?.value).toBe(8);
+    expect(await db.items.count()).toBe(0);
+    expect(await db.revisions.count()).toBe(0);
+  });
+
   it.each(["item", "vault"])(
     "rejects a conflict for a different %s without replacing local data",
     async (field) => {

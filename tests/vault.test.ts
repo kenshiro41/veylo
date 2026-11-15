@@ -50,11 +50,12 @@ import {
   newWorkspace,
   workspaceKeyBytes,
   encryptWorkspaceInvitation,
+  openWorkspaceInvitation,
   encode,
 } from "../packages/crypto/src/index";
 import { ApiError } from "../packages/api-client/src/index";
 import { synchronize } from "../packages/sync/src/index";
-import type { Mutation } from "../packages/shared/src/index";
+import type { Envelope, Mutation, Workspace } from "../packages/shared/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/page-crdt.client";
 
@@ -256,6 +257,102 @@ it("requires a connected approved account to create or join a workspace", async 
   useVault.setState({ cloud: true, approved: true });
   await expect(joinWorkspace("invalid")).rejects.toThrow("招待コード");
   await expect(inviteToWorkspace()).rejects.toThrow("所有者");
+});
+
+it("refuses workspace operations while locked without sending a request", async () => {
+  await lockVault();
+  const fetch = mockApi(() => ({}));
+  await expect(createWorkspace("Team")).rejects.toThrow("解除してください");
+  await expect(inviteToWorkspace()).rejects.toThrow("解除してください");
+  await expect(joinWorkspace("invalid")).rejects.toThrow("解除してください");
+  await expect(switchWorkspace(crypto.randomUUID())).rejects.toThrow("解除してから");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("keeps the current workspace after a missing switch target and permits retry", async () => {
+  const personalId = useVault.getState().workspaceId;
+  const storedId = await db.meta.get("workspaceId");
+  const page = createItem();
+  await save(page);
+  await expect(switchWorkspace(crypto.randomUUID())).rejects.toThrow("見つかりません");
+  expect(useVault.getState()).toMatchObject({ workspaceId: personalId, items: [page] });
+  expect(await db.meta.get("workspaceId")).toEqual(storedId);
+  await renameWorkspace("Still usable");
+  expect(useVault.getState().workspaces[0].name).toBe("Still usable");
+});
+
+it.each(["id", "owner"])("rejects a cached personal workspace with a forged %s", async (field) => {
+  const personalId = useVault.getState().workspaceId!;
+  await lockVault();
+  await db.meta.put({ key: "workspaces", value: [{
+    id: field === "id" ? crypto.randomUUID() : personalId,
+    ownerId: field === "owner" ? crypto.randomUUID() : initial.bundle.id,
+    metadata: null,
+  }] });
+  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow("識別情報が不正");
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
+});
+
+it("creates, renames and invites to a shared workspace, then joins with another account", async () => {
+  let created: Workspace | undefined;
+  let invitation: { id: string; token: string; encryptedKey: Envelope } | undefined;
+  const fetch = mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: useVault.getState().bundle, version: 1 };
+    if (path.startsWith("/api/sync")) return { events: [], cursor: 0, more: false };
+    if (path === "/api/workspaces") created = body;
+    if (path.endsWith("/invitations")) invitation = body;
+    if (path === "/api/workspaces/invitations/preview")
+      return { ...created, encryptedKey: invitation!.encryptedKey };
+    return {};
+  });
+  useVault.setState({ cloud: true, approved: true });
+  const personalId = useVault.getState().workspaceId;
+  await createWorkspace("Team");
+  await syncNow();
+  const sharedId = useVault.getState().workspaceId!;
+  expect(sharedId).not.toBe(personalId);
+  expect(useVault.getState().workspaces.find((w) => w.id === sharedId)?.name).toBe("Team");
+  await renameWorkspace("Renamed team");
+  await syncNow();
+  expect(useVault.getState().workspaces.find((w) => w.id === sharedId)?.name).toBe("Renamed team");
+  created = useVault.getState().workspaces.find((w) => w.id === sharedId);
+  const code = await inviteToWorkspace();
+  const [id, token, secret] = code.split(".");
+  expect(invitation).toMatchObject({ id, token });
+  expect(JSON.stringify(fetch.mock.calls)).not.toContain(secret);
+  const raw = await openWorkspaceInvitation(
+    invitation!.encryptedKey, sharedId, id, secret,
+  );
+  expect(raw).toEqual(await workspaceKeyBytes(initial.keys, initial.bundle, created!));
+  raw.fill(0);
+  await lockVault();
+  await db.delete();
+  await db.open();
+  const member = await setup("invited member master password");
+  await db.meta.put({ key: "bundle", value: member.bundle });
+  useVault.setState(useVault.getInitialState(), true);
+  await openVault(member.recoveryKey, true);
+  useVault.setState({ cloud: true, approved: true });
+  await joinWorkspace(code);
+  await syncNow();
+  expect(useVault.getState()).toMatchObject({ workspaceId: sharedId });
+  const joined = useVault.getState().workspaces.find((w) => w.id === sharedId)!;
+  expect(joined).toMatchObject({ name: "Renamed team", ownerId: initial.bundle.id });
+  expect(joined.access?.vaultId).toBe(member.bundle.vaults[0].id);
+  await expect(renameWorkspace("Unauthorized rename")).rejects.toThrow("所有者");
+  await expect(inviteToWorkspace()).rejects.toThrow("所有者");
+  await expect(joinWorkspace(code)).rejects.toThrow("既に参加");
+});
+
+it.each([
+  `invalid.${"A".repeat(43)}.${"A".repeat(43)}`,
+  `${crypto.randomUUID()}.invalid.${"A".repeat(43)}`,
+  `${crypto.randomUUID()}.${"A".repeat(43)}.invalid`,
+])("rejects a malformed invitation before sending it: %s", async (code) => {
+  const fetch = mockApi(() => ({}));
+  useVault.setState({ cloud: true, approved: true });
+  await expect(joinWorkspace(code)).rejects.toThrow("招待コードが不正");
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it.each([false, true])(

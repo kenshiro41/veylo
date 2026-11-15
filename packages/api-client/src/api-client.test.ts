@@ -9,6 +9,31 @@ afterEach(() => {
 
 const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
 
+it("keeps the current verification handler when an older registration is removed", async () => {
+  const fetch = vi.fn(async () => Response.json(
+    { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 },
+  ));
+  vi.stubGlobal("fetch", fetch);
+  const previous = vi.fn(async () => {});
+  const current = vi.fn(async () => {});
+  const removePrevious = setTurnstileHandler(previous);
+  const removeCurrent = setTurnstileHandler(current);
+  try {
+    removePrevious();
+    await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
+    expect(previous).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledExactlyOnceWith("sitekey");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    removeCurrent();
+    await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
+    expect(current).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    removePrevious();
+    removeCurrent();
+  }
+});
+
 it.each([
   ["headers", false], ["headers", true], ["body", false], ["body", true],
 ] as const)("times out stalled %s with caller signal: %s", async (stage, withCaller) => {

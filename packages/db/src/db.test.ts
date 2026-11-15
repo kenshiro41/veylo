@@ -111,6 +111,10 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   const shared = mutation(workspace.id);
   await items.push(owner.bundle.id, personal);
   await items.push(owner.bundle.id, shared);
+  await expect(items.push(owner.bundle.id, {
+    ...shared,
+    item: { ...shared.item, vaultId: other.id },
+  })).rejects.toThrow("ITEM_NOT_FOUND");
   await items.push(owner.bundle.id, mutation(other.id));
   expect((await items.pull(owner.bundle.id, 0)).events.map((e) => e.item.id)).toEqual([
     personal.item.id,
@@ -129,6 +133,24 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   expect(
     await accounts.joinWorkspace(outsider.bundle.id, expiredId, invite.tokenHash, access),
   ).toBe(false);
+});
+
+it("renames personal and shared workspaces only for their owner", async () => {
+  const owner = await register();
+  const member = await register();
+  const vault = owner.bundle.vaults[0];
+  const workspace: Workspace = {
+    id: crypto.randomUUID(), ownerId: owner.bundle.id, metadata: null,
+    access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
+  };
+  await accounts.createWorkspace(owner.bundle.id, workspace);
+  await accounts.renameWorkspace(owner.bundle.id, vault.id, vault.master);
+  await accounts.renameWorkspace(owner.bundle.id, workspace.id, vault.master);
+  expect((await accounts.listWorkspaces(owner.bundle.id)).map((w) => w.metadata))
+    .toEqual([vault.master, vault.master]);
+  await accounts.renameWorkspace(member.bundle.id, workspace.id, vault.recovery);
+  expect((await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id)?.metadata)
+    .toEqual(vault.master);
 });
 
 it("consumes a workspace invitation atomically when two accounts join concurrently", async () => {
@@ -631,6 +653,8 @@ it("inserts attachment metadata idempotently under foreign-key constraints", asy
   };
   await accounts.addAttachment(attachment);
   await accounts.addAttachment(attachment);
+  expect(await accounts.attachment(attachment.id)).toEqual(attachment);
+  expect(await accounts.attachment(crypto.randomUUID())).toBeUndefined();
   const stored = await database(d1).select().from(schema.attachments);
   expect(stored.filter((row) => row.id === attachment.id)).toEqual([attachment]);
 });

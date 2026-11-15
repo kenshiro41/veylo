@@ -362,6 +362,58 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   expect((await call("/sync", mutation)).status).toBe(404);
 });
 
+it.each([undefined, { userId, kind: "passwords" }])(
+  "denies workspace renaming and invitations without an eligible owned vault: %j",
+  async (vault) => {
+    const id = crypto.randomUUID();
+    accounts.vault.mockResolvedValue(vault);
+    expect((await call(`/workspaces/${id}`, { metadata: bundle.vaults[0].master }, "PUT")).status)
+      .toBe(403);
+    expect((await call(`/workspaces/${id}/invitations`, {
+      id: crypto.randomUUID(), token: "A".repeat(43), encryptedKey: bundle.vaults[0].master,
+    })).status).toBe(403);
+    expect(accounts.renameWorkspace).not.toHaveBeenCalled();
+    expect(accounts.addInvitation).not.toHaveBeenCalled();
+  },
+);
+
+it("returns a retryable error when a saved sync event cannot be broadcast", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const mutation = { id: item.revisionId, baseVersion: 0, item };
+  items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
+  vi.mocked(env.PAGES.get).mockReturnValue({
+    fetch: vi.fn().mockResolvedValue(new Response(null, { status: 503 })),
+  } as unknown as DurableObjectStub);
+  expect(await result(await call("/sync", mutation))).toEqual({
+    status: 503, body: { error: "REALTIME_UNAVAILABLE" },
+  });
+  expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation);
+});
+
+it.each(["workspace", "notes", undefined])(
+  "checks workspace membership before forwarding a shared socket: %s",
+  async (kind) => {
+    const id = crypto.randomUUID();
+    const workspaceId = crypto.randomUUID();
+    accounts.vault.mockResolvedValue(kind ? { id: workspaceId, kind } : undefined);
+    const forward = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.mocked(env.PAGES.get).mockReturnValue({ fetch: forward } as unknown as DurableObjectStub);
+    const response = await call(`/pages/${id}/socket?workspace=${workspaceId}`, undefined, "GET", {
+      Upgrade: "websocket",
+    });
+    expect(response.status).toBe(kind === "workspace" ? 204 : 404);
+    if (kind === "workspace") {
+      expect(env.PAGES.idFromName).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${id}`);
+      const request = forward.mock.calls[0][0] as Request;
+      expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
+      expect(request.headers.get("X-Veylo-User")).toBe(userId);
+      expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
+    } else {
+      expect(env.PAGES.get).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it("serves public health with security headers and no storage access", async () => {
   const response = await app.request("/api/health", {}, env);
   expect(await result(response.clone())).toEqual({ status: 200, body: { ok: true } });
@@ -859,6 +911,9 @@ it("validates attachment ownership, path identity and stored JSON before returni
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
   accounts.vault.mockResolvedValueOnce(undefined);
   expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  files.get.mockResolvedValueOnce(null);
+  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
   files.get.mockResolvedValueOnce({ text: async () => "{" });
   expect((await call(`/files/${asset.id}`)).status).toBe(400);
   expect((await call("/files/invalid")).status).toBe(400);
@@ -930,9 +985,12 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
   expect(accounts.register).not.toHaveBeenCalled();
 });
 
-it.each([undefined, ["internal"]])(
-  "registers verified credentials and stores hashed tokens with transports %j",
-  async (transports) => {
+it.each([
+  { transports: undefined, userAgent: "" },
+  { transports: ["internal"], userAgent: chromeUserAgent },
+])(
+  "registers verified credentials and stores hashed tokens with %j",
+  async ({ transports, userAgent }) => {
     accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
     webauthn.verifyRegistrationResponse.mockResolvedValue({
       verified: true,
@@ -949,7 +1007,7 @@ it.each([undefined, ["internal"]])(
       "/auth/register/verify",
       { response: {}, bundle },
       "POST",
-      { Cookie: "veylo_challenge=x", "User-Agent": chromeUserAgent },
+      { Cookie: "veylo_challenge=x", "User-Agent": userAgent },
     );
     expect(await result(response.clone())).toEqual({
       status: 200,
@@ -959,7 +1017,7 @@ it.each([undefined, ["internal"]])(
       expect.objectContaining({
         bundle,
         deviceId,
-        name: "Windows · Chrome 142.0.0.0",
+        name: userAgent ? "Windows · Chrome 142.0.0.0" : "OS不明 · ブラウザ不明",
         credential: {
           id: "credential-id",
           publicKey: "-_8",
