@@ -102,15 +102,10 @@ app.onError((error, c) => {
   if (error.message === "ITEM_NOT_FOUND") return c.json({ error: "NOT_FOUND" }, 404);
   if (["SYNC_ROLLBACK", "MUTATION_REUSE"].includes(error.message))
     return c.json({ error: error.message }, 409);
-  return c.json(
-    {
-      error:
-        error instanceof z.ZodError || error instanceof SyntaxError
-          ? "INVALID_REQUEST"
-          : "REQUEST_FAILED",
-    },
-    error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 500,
-  );
+  if (error instanceof z.ZodError || error instanceof SyntaxError)
+    return c.json({ error: "INVALID_REQUEST" }, 400);
+  console.error(error);
+  return c.json({ error: "REQUEST_FAILED" }, 500);
 });
 app.get("/api/health", (c) => c.json({ ok: true }));
 app.use("/api/*", async (c, next) => {

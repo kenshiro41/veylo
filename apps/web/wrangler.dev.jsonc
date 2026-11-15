@@ -8,7 +8,12 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api", "/api/*"],
   },
-  "observability": { "enabled": false },
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": { "enabled": true, "head_sampling_rate": 1 },
+  },
   "vars": { "APP_ORIGIN": "http://localhost:4317", "RP_ID": "localhost" },
   "d1_databases": [
     {
