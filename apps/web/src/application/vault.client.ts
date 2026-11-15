@@ -575,7 +575,21 @@ export async function openVault(password: string, recovery = false) {
   set({ bundle, phase: "open", error: "" });
   try {
     await loadWorkspaces();
-    await refresh();
+    try {
+      await refresh();
+    } catch (error) {
+      const personalId = personalVault()!.id;
+      if (useVault.getState().workspaceId === personalId) throw error;
+      generation++;
+      clearPages();
+      set({ workspaceId: personalId, items: [], selected: null });
+      await refresh();
+      await db.meta.put({ key: "workspaceId", value: personalId });
+      set({
+        error:
+          "共有ワークスペースを開けなかったため、個人ワークスペースに戻りました。共有メモは削除していません。所有者に確認してください",
+      });
+    }
   } catch (e) {
     keys.clear();
     clearPages();

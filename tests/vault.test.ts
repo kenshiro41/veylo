@@ -144,6 +144,101 @@ it("requires a connected approved account to create or join a workspace", async 
   await expect(inviteToWorkspace()).rejects.toThrow("所有者");
 });
 
+it.each([false, true])(
+  "returns to personal notes when the last shared workspace has an unreadable note (recovery=%s)",
+  async (recovery) => {
+    const personal = useVault.getState().workspaceId!;
+    const item = { ...createItem(), title: "Personal notes" };
+    await save(item);
+    const broken = await newWorkspace(initial.bundle, initial.keys, "Broken team");
+    const healthy = await newWorkspace(initial.bundle, initial.keys, "Healthy team");
+    await db.meta.put({ key: "workspaces", value: [broken, healthy] });
+    await switchWorkspace(broken.id);
+    await save({ ...createItem(), id: "00000000-0000-4000-8000-000000000001" });
+    const unreadable = { ...createItem(), id: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    const badItem = await encryptItem(
+      initial.keys.get(personal)!,
+      broken.id,
+      1,
+      unreadable.id,
+      unreadable,
+    );
+    await db.apply({ item: badItem, mutationId: badItem.revisionId, version: 1, cursor: 1 });
+    await lockVault();
+
+    await openVault(recovery ? initial.recoveryKey : password, recovery);
+
+    expect(useVault.getState()).toMatchObject({
+      phase: "open",
+      workspaceId: personal,
+      items: [item],
+      selected: item.id,
+    });
+    expect(useVault.getState().error).toContain("個人ワークスペースに戻りました");
+    expect(useVault.getState().workspaces.find((w) => w.id === broken.id)?.name).toBe("Broken team");
+    expect((await db.meta.get("workspaceId"))?.value).toBe(personal);
+    expect((await db.items.get(badItem.id))?.item).toEqual(badItem);
+    expect((await db.revisions.get(badItem.revisionId))?.item).toEqual(badItem);
+    expect(await db.queue.where("item.id").equals(badItem.id).count()).toBe(0);
+    await updatePage(item.id, { title: "Still editable" });
+    expect((await db.items.get(item.id))?.item.vaultId).toBe(personal);
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+    expect(useVault.getState()).toMatchObject({
+      workspaceId: personal,
+      items: [{ ...item, title: "Still editable" }],
+      error: "",
+    });
+    await switchWorkspace(healthy.id);
+    const sharedItem = { ...createItem(), title: "Healthy shared notes" };
+    await save(sharedItem);
+    expect(useVault.getState().items).toEqual([sharedItem]);
+    await switchWorkspace(personal);
+    expect(useVault.getState().items).toEqual([{ ...item, title: "Still editable" }]);
+  },
+);
+
+it("stays locked and clears shared notes when the personal fallback also cannot be read", async () => {
+  const personal = useVault.getState().workspaceId!;
+  const item = createItem();
+  await save(item);
+  const row = (await db.items.get(item.id))!;
+  await db.items.put({
+    ...row,
+    item: { ...row.item, content: { ...row.item.content, data: "AAAA" } },
+  });
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  await db.meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const sharedItem = createItem();
+  await save(sharedItem);
+  const unreadable = createItem();
+  const badItem = await encryptItem(
+    initial.keys.get(personal)!,
+    shared.id,
+    1,
+    unreadable.id,
+    unreadable,
+  );
+  await db.apply({ item: badItem, mutationId: badItem.revisionId, version: 1, cursor: 1 });
+  await lockVault();
+
+  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow();
+
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    items: [],
+    selected: null,
+    workspaces: [],
+    workspaceId: null,
+  });
+  await db.items.delete(item.id);
+  await db.items.delete(badItem.id);
+  await openVault(initial.recoveryKey, true);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([sharedItem]);
+});
+
 it("opens personal and healthy shared notes when a cached shared name cannot be decrypted", async () => {
   const personal = useVault.getState().workspaceId!;
   const item = { ...createItem(), title: "Personal notes" };
