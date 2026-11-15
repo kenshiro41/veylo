@@ -41,9 +41,11 @@ import {
   decryptItem,
   encryptAttachment,
   encryptItem,
+  encryptWorkspaceName,
   itemKey,
   setup,
   unlock,
+  unlockWorkspaces,
   verifyBackup,
   newWorkspace,
   workspaceKeyBytes,
@@ -140,6 +142,147 @@ it("requires a connected approved account to create or join a workspace", async 
   useVault.setState({ cloud: true, approved: true });
   await expect(joinWorkspace("invalid")).rejects.toThrow("招待コード");
   await expect(inviteToWorkspace()).rejects.toThrow("所有者");
+});
+
+it("opens personal and healthy shared notes when a cached shared name cannot be decrypted", async () => {
+  const personal = useVault.getState().workspaceId!;
+  const item = { ...createItem(), title: "Personal notes" };
+  await save(item);
+  const broken = await newWorkspace(initial.bundle, initial.keys, "Broken team");
+  const healthy = await newWorkspace(initial.bundle, initial.keys, "Healthy team");
+  broken.metadata = await encryptWorkspaceName(initial.keys.get(personal)!, broken.id, "Wrong key");
+  await db.meta.put({ key: "workspaces", value: [broken, healthy] });
+  await lockVault();
+
+  await openVault(initial.recoveryKey, true);
+
+  expect(useVault.getState()).toMatchObject({
+    phase: "open",
+    workspaceId: personal,
+    items: [item],
+  });
+  expect(useVault.getState().error).toContain("ワークスペース名を復号できません");
+  expect(useVault.getState().workspaces.find((w) => w.id === broken.id)?.name).toBe(
+    "名前を復号できないワークスペース",
+  );
+  expect(useVault.getState().workspaces.find((w) => w.id === healthy.id)?.name).toBe(
+    "Healthy team",
+  );
+  await switchWorkspace(healthy.id);
+  const sharedItem = { ...createItem(), title: "Healthy shared notes" };
+  await save(sharedItem);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items).toEqual([sharedItem]);
+  await switchWorkspace(personal);
+  expect(useVault.getState().items).toEqual([item]);
+});
+
+it("keeps authenticated cached names through bad cloud metadata and accepts repaired names", async () => {
+  const personal = useVault.getState().workspaceId!;
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "Last good name");
+  const healthy = await newWorkspace(initial.bundle, initial.keys, "Healthy team");
+  await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+  await db.meta.put({ key: "workspaces", value: [workspace, healthy] });
+  const badMetadata = await encryptWorkspaceName(
+    initial.keys.get(personal)!,
+    workspace.id,
+    "Wrong key",
+  );
+  const healthyMetadata = await encryptWorkspaceName(
+    initial.keys.get(personal)!,
+    personal,
+    "Personal name",
+  );
+  let remote = [
+    { ...workspace, metadata: badMetadata },
+    healthy,
+    {
+      id: personal,
+      ownerId: initial.bundle.id,
+      metadata: healthyMetadata,
+    },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      Response.json(
+        path === "/api/keys"
+          ? { bundle: initial.bundle, version: 1 }
+          : path === "/api/workspaces"
+            ? remote
+            : { events: [], cursor: 0, more: false },
+      ),
+    ),
+  );
+  useVault.setState({ cloud: true, approved: true });
+
+  await syncNow();
+
+  expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)).toMatchObject({
+    name: "Last good name",
+    metadata: workspace.metadata,
+  });
+  expect(useVault.getState().workspaces.find((w) => w.id === personal)?.name).toBe("Personal name");
+  expect(useVault.getState()).toMatchObject({ phase: "open", syncStatus: "同期済み" });
+  const cached = (await db.meta.get("workspaces"))!.value;
+  expect(cached).toEqual([workspace, healthy, remote[2]]);
+  expect(JSON.stringify(cached)).not.toContain("Last good name");
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.name).toBe(
+    "Last good name",
+  );
+
+  remote = [
+    {
+      ...workspace,
+      metadata: await encryptWorkspaceName(
+        initial.keys.get(workspace.id)!,
+        workspace.id,
+        "Repaired name",
+      ),
+    },
+    healthy,
+    remote[2],
+  ];
+  await syncNow();
+  expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.name).toBe(
+    "Repaired name",
+  );
+  expect((await db.meta.get("workspaces"))!.value).toEqual(remote);
+});
+
+it("does not replace cached workspace names with unverified cloud metadata while locked", async () => {
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "Last good name");
+  await db.meta.put({ key: "workspaces", value: [workspace] });
+  await lockVault();
+  const badMetadata = await encryptWorkspaceName(
+    initial.keys.get(initial.bundle.vaults[0].id)!,
+    workspace.id,
+    "Wrong key",
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      Response.json(
+        path === "/api/keys"
+          ? { bundle: initial.bundle, version: 1 }
+          : path === "/api/workspaces"
+            ? [{ ...workspace, metadata: badMetadata }]
+            : { events: [], cursor: 0, more: false },
+      ),
+    ),
+  );
+  useVault.setState({ cloud: true, approved: true });
+
+  await syncNow();
+
+  expect((await db.meta.get("workspaces"))!.value).toEqual([workspace]);
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.name).toBe(
+    "Last good name",
+  );
 });
 
 it("does not consume an invitation when its workspace metadata cannot be authenticated", async () => {

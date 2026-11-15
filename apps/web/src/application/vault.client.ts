@@ -188,7 +188,8 @@ async function cachedWorkspaces() {
 async function loadWorkspaces(remote = false) {
   const bundle = useVault.getState().bundle;
   if (!bundle) return;
-  let list = await cachedWorkspaces();
+  const cached = await cachedWorkspaces();
+  let list = cached;
   if (remote) {
     const pending = (await db.meta.get("workspaceNamePending"))?.value as Workspace | undefined;
     if (pending) {
@@ -196,37 +197,57 @@ async function loadWorkspaces(remote = false) {
       await db.meta.delete("workspaceNamePending");
     }
     list = workspaceSchema.array().parse(await request("/workspaces"));
-    await db.meta.put({ key: "workspaces", value: list });
   }
   if (useVault.getState().phase !== "open") return;
   const epoch = generation;
-  const state = await workspaceState(bundle, keys, list);
+  const state = await workspaceState(bundle, keys, list, cached);
+  if (epoch !== generation || useVault.getState().phase !== "open") return;
+  if (remote)
+    await db.meta.put({
+      key: "workspaces",
+      value: workspaceSchema.array().parse(state.workspaces),
+    });
   if (epoch !== generation || useVault.getState().phase !== "open") return;
   set(state);
 }
-async function workspaceState(bundle: KeyBundle, currentKeys: Unlocked, list: Workspace[]) {
+async function workspaceState(
+  bundle: KeyBundle,
+  currentKeys: Unlocked,
+  list: Workspace[],
+  cached: Workspace[] = [],
+) {
   const personal = bundle.vaults.find((v) => v.kind === "notes")!;
   if (!list.some((w) => w.id === personal.id))
     list.unshift({ id: personal.id, ownerId: bundle.id, metadata: null });
   if (list.some((w) => !w.access && (w.id !== personal.id || w.ownerId !== bundle.id)))
     throw new Error("ワークスペースの識別情報が不正です");
   await unlockWorkspaces(currentKeys, bundle, list);
+  let nameFailed = false;
   const workspaces = await Promise.all(
-    list.map(async (w) => ({
-      ...w,
-      name: await decryptWorkspaceName(
-        currentKeys.get(w.id)!,
-        w,
+    list.map(async (w) => {
+      const previousKeys =
         bundle.vaults
           .find((v) => v.id === w.id)
-          ?.previous.map((v) => itemKey(currentKeys, { vaultId: w.id, ...v })) ?? [],
-      ),
-    })),
+          ?.previous.map((v) => itemKey(currentKeys, { vaultId: w.id, ...v })) ?? [];
+      const previous = cached.find((c) => c.id === w.id && c.ownerId === w.ownerId);
+      for (const candidate of previous ? [w, { ...w, metadata: previous.metadata }] : [w]) {
+        try {
+          const name = await decryptWorkspaceName(currentKeys.get(w.id)!, candidate, previousKeys);
+          return { ...candidate, name };
+        } catch {
+          nameFailed = true;
+        }
+      }
+      return { ...w, name: "名前を復号できないワークスペース" };
+    }),
   );
   const selected = useVault.getState().workspaceId ?? (await db.meta.get("workspaceId"))?.value;
   return {
     workspaces,
     workspaceId: workspaces.some((w) => w.id === selected) ? (selected as string) : personal.id,
+    ...(nameFailed
+      ? { error: "一部のワークスペース名を復号できません。所有者に確認してください" }
+      : {}),
   };
 }
 async function updateWorkspaces(action: () => Promise<string | void>) {
