@@ -1361,7 +1361,9 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   expect(verified.backup.items).toHaveLength(1);
   expect(verified.backup.attachments).toHaveLength(1);
   await save({ ...item, title: "newer edit" });
+  const newer = await db.items.get(item.id);
   await restore(text, initial.recoveryKey, true);
+  expect(await db.items.get(item.id)).toEqual(newer);
   expect(useVault.getState().items[0].title).toBe("newer edit");
   expect(await db.items.count()).toBe(1);
 });

@@ -55,9 +55,9 @@ const groups: [string, string, [string, string][]][] = [
     [
       ["event.version <= current.version", "event.version < current.version"],
       ["current.item.revisionId !== event.item.revisionId", "false"],
-      ["m.id !== event.mutationId", "true"],
+      ["mutation.id !== event.mutationId", "true"],
       ['await this.queue.where("item.id").equals(item.id).delete()', "await this.queue.clear()"],
-      ["previous?.version ?? 0", "0"],
+      ["version: previous?.version ?? 0", "version: 0"],
     ],
   ],
   [
@@ -111,7 +111,7 @@ const groups: [string, string, [string, string][]][] = [
       ["credential.userId !== ch.userId", "false"],
       ["if (!result.verified)", "if (false)"],
       ["if (!updated)", "if (false)"],
-      ['device?.status === "revoked"', "false"],
+      ['if (!device || device.status === "revoked")', "if (!device)"],
       ["asset.id !== id", "false"],
       ['onlyIf: { etagDoesNotMatch: "*" }', "onlyIf: {}"],
     ],
@@ -139,7 +139,7 @@ const groups: [string, string, [string, string][]][] = [
       ["mutation.baseVersion + 1", "mutation.baseVersion + 2"],
       ["eq(schema.items.version, mutation.baseVersion)", "sql`1 = 1`"],
       ["eq(schema.items.userId, userId)", "sql`1 = 1`"],
-      ["rows.length > 100", "rows.length >= 100"],
+      ["sizes.length > count", "sizes.length >= count"],
       ["cursor > (latest?.cursor ?? 0)", "false"],
       ["JSON.stringify(replay.item) !== JSON.stringify(mutation.item)", "false"],
     ],
@@ -148,12 +148,18 @@ const groups: [string, string, [string, string][]][] = [
     "apps/web/src/application/vault.client.ts",
     "tests/vault.test.ts",
     [
-      ["await writes.catch(() => {});", "await writes;"],
-      ["if (!row.item.deleted)", "if (true)"],
+      ["await currentWrites.catch(() => {});", "await currentWrites;"],
+      ["page && !crdt.pageDeleted(page)", "page"],
       ["if (remote.version < localVersion)", "if (false)"],
-      ["if (!(await db.items.get(item.id)))", "if (true)"],
       ["if (asset.id !== id)", "if (false)"],
-      ['if (choice === "local")', "if (false)"],
+      ['if (choice !== "remote")', "if (false)"],
+    ],
+  ],
+  [
+    "apps/web/src/application/backup.client.ts",
+    "tests/vault.test.ts",
+    [
+      ["if (!(await db.items.get(item.id)))", "if (true)"],
       ["(?:veylo-file:|#file=)", "veylo-file:"],
     ],
   ],
@@ -183,11 +189,20 @@ const groups: [string, string, [string, string][]][] = [
   ],
 ];
 const directory = resolve("mutation-results");
-await mkdir(directory, { recursive: true });
-const equivalentReason = (file: string, from: string) =>
-  file === "packages/storage/src/index.ts" && from === "m.id !== event.mutationId"
-    ? "For reachable store states, a queued mutation is the current revision. If its ID matches the event, the following revision comparison already prevents a conflict."
-    : undefined;
+const equivalentReason = (file: string, from: string) => {
+  if (file === "packages/storage/src/index.ts" && from === "mutation.id !== event.mutationId")
+    return "For reachable store states, a queued mutation is the current revision. If its ID matches the event, the following revision comparison already prevents a conflict.";
+  if (
+    file === "packages/sync/src/index.ts" &&
+    (from === "event.item.revisionId !== queued.id" || from === "event.item.id !== queued.item.id")
+  )
+    return "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID.";
+  if (
+    file === "apps/web/src/application/vault.client.ts" &&
+    from === "if (!session.approved) return"
+  )
+    return "connect stores session.approved in state before calling syncNow, which independently refuses to sync an unapproved device.";
+};
 type TestReport = {
   success: boolean;
   numFailedTests: number;
@@ -236,6 +251,12 @@ for (const [file, , changes] of groups) {
   for (const [from] of changes)
     if (!source.includes(from)) throw new Error(`Mutation target not found in ${file}: ${from}`);
 }
+if (process.argv.includes("--check")) {
+  const count = groups.reduce((total, [, , changes]) => total + changes.length, 0);
+  console.log(`Validated ${count} mutation targets`);
+  process.exit(0);
+}
+await mkdir(directory, { recursive: true });
 if ((await run(undefined, "baseline")) !== "survived")
   throw new Error("Baseline tests must pass before mutation testing");
 let active: { file: string; original: string; mutated: string } | undefined;
