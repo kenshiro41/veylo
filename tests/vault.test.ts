@@ -135,6 +135,117 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   await expect(renameWorkspace(" ")).rejects.toThrow("名前を入力");
 });
 
+it.each(["personal", "shared"])(
+  "keeps pending %s edits visible and syncs them after switching workspaces",
+  async (source) => {
+    const personal = useVault.getState().workspaceId!;
+    const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+    const idle = await newWorkspace(initial.bundle, initial.keys, "Idle team");
+    await db.meta.put({ key: "workspaces", value: [shared, idle] });
+    const sourceId = source === "personal" ? personal : shared.id;
+    const destinationId = source === "personal" ? shared.id : personal;
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await switchWorkspace(sourceId);
+    const item = { ...createItem(), title: "Offline edit" };
+    await save(item);
+    const attachment = await uploadAttachment(new File(["bytes"], "file.txt"), item);
+    await switchWorkspace(destinationId);
+    expect(useVault.getState()).toMatchObject({ pending: 1, items: [], workspaceId: destinationId });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const fetch = mockApi((path, body) => {
+      if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+      if (path.startsWith("/api/files/")) return { id: attachment.slice(11) };
+      if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+      return { events: [], cursor: 0, more: false };
+    });
+    useVault.setState({ cloud: true, approved: true });
+
+    await syncNow();
+
+    expect(await db.queue.count()).toBe(0);
+    expect(useVault.getState()).toMatchObject({
+      pending: 0,
+      items: [],
+      workspaceId: destinationId,
+      syncStatus: "同期済み",
+    });
+    const paths = fetch.mock.calls.map(([path]) => path);
+    expect(paths).toContain("/api/sync?cursor=0");
+    expect(paths).toContain(`/api/sync?workspace=${shared.id}&cursor=0`);
+    expect(paths.some((path) => String(path).includes(idle.id))).toBe(false);
+    expect(paths.indexOf(`/api/files/${attachment.slice(11)}`)).toBeLessThan(
+      paths.indexOf("/api/sync"),
+    );
+    expect((await db.attachments.toArray())[0].uploaded).toBe(1);
+    expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(0);
+    expect((await db.meta.get("cursor"))?.value).toBe(0);
+  },
+);
+
+it("retains pending shared edits after a background upload fails and retries without reopening it", async () => {
+  const personal = useVault.getState().workspaceId!;
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  await db.meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const item = createItem();
+  await save(item);
+  await switchWorkspace(personal);
+  let fail = true;
+  mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) {
+      if (fail) throw new TypeError("offline");
+      return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+    }
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+
+  await expect(syncNow()).rejects.toThrow("offline");
+
+  expect(await db.queue.count()).toBe(1);
+  expect(useVault.getState()).toMatchObject({ pending: 1, syncStatus: "同期を再試行します" });
+  fail = false;
+  await syncNow();
+  expect(await db.queue.count()).toBe(0);
+  expect(useVault.getState()).toMatchObject({ pending: 0, workspaceId: personal, items: [] });
+});
+
+it.each(["removed", "conflicted"])(
+  "keeps pending edits visible when their inactive workspace is %s",
+  async (condition) => {
+    const personal = useVault.getState().workspaceId!;
+    const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+    await db.meta.put({ key: "workspaces", value: [shared] });
+    await switchWorkspace(shared.id);
+    const item = createItem();
+    await save(item);
+    const queued = (await db.queue.toArray())[0];
+    await switchWorkspace(personal);
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces")
+        return Response.json(condition === "removed" ? [] : [shared]);
+      if (init?.method === "POST")
+        return Response.json({ item: queued.item, version: 1 }, { status: 409 });
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ cloud: true, approved: true });
+
+    if (condition === "removed")
+      await expect(syncNow()).rejects.toThrow("不正な保管庫のアイテム");
+    else await syncNow();
+
+    expect(await db.queue.toArray()).toEqual([queued]);
+    expect(useVault.getState()).toMatchObject({ pending: 1, workspaceId: personal, items: [] });
+    expect(await db.conflicts.count()).toBe(condition === "conflicted" ? 1 : 0);
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
+      condition === "conflicted" ? 1 : 0,
+    );
+  },
+);
+
 it("requires a connected approved account to create or join a workspace", async () => {
   await expect(createWorkspace("Team")).rejects.toThrow("パスキー");
   await expect(joinWorkspace("invalid")).rejects.toThrow("パスキー");

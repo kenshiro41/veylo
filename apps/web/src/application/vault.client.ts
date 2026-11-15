@@ -383,7 +383,7 @@ export async function joinWorkspace(code: string) {
   });
 }
 
-const pendingCount = () => db.queue.filter((m) => m.item.vaultId === notesVault()?.id).count();
+const pendingCount = () => db.queue.count();
 const conflictCount = () =>
   db.conflicts.filter((c) => c.local.vaultId === notesVault()?.id).count();
 export const report = (e: unknown) => {
@@ -896,37 +896,45 @@ async function runSync() {
       await writes;
       await connectKeys();
       await loadWorkspaces(true);
-      const vaultId = notesVault()!.id;
-      const shared = useVault.getState().workspaces.some((w) => w.id === vaultId && w.access);
-      for (const row of await db.attachments
-        .where("uploaded")
-        .equals(0)
-        .filter((r) => r.asset.vaultId === vaultId)
-        .toArray()) {
-        await request(`/files/${row.id}`, row.asset, "PUT");
-        await db.attachments.update(row.id, { uploaded: 1 });
-      }
+      const currentVaultId = notesVault()!.id;
+      const workspaces = await cachedWorkspaces();
+      const pendingVaultIds = (await db.queue.toArray()).map((m) => m.item.vaultId);
       const events = realtimeEvents;
       realtimeEvents = [];
       for (const event of events) {
-        if (event.item.vaultId !== vaultId) throw new Error("不正な保管庫の同期要求です");
+        if (event.item.vaultId !== currentVaultId) throw new Error("不正な保管庫の同期要求です");
         await db.apply(event);
       }
-      await synchronize(
-        db,
-        {
-          ...api,
-          pull: shared
-            ? async (cursor) =>
-                pullSchema.parse(await request(`/sync?workspace=${vaultId}&cursor=${cursor}`))
-            : api.pull,
-          push: (mutation) => (socket ? socket.push(mutation) : api.push(mutation)),
-        },
-        vaultId,
-      );
-      await mergeConflicts();
-      await writes;
-      if (useVault.getState().phase === "open") await refresh();
+      for (const vaultId of new Set([currentVaultId, ...pendingVaultIds])) {
+        const shared = workspaces.some((w) => w.id === vaultId && w.access);
+        if (vaultId !== personalVault()!.id && !shared) continue;
+        for (const row of await db.attachments
+          .where("uploaded")
+          .equals(0)
+          .filter((r) => r.asset.vaultId === vaultId)
+          .toArray()) {
+          await request(`/files/${row.id}`, row.asset, "PUT");
+          await db.attachments.update(row.id, { uploaded: 1 });
+        }
+        await synchronize(
+          db,
+          {
+            ...api,
+            pull: shared
+              ? async (cursor) =>
+                  pullSchema.parse(await request(`/sync?workspace=${vaultId}&cursor=${cursor}`))
+              : api.pull,
+            push: (mutation) =>
+              socket && vaultId === currentVaultId ? socket.push(mutation) : api.push(mutation),
+          },
+          vaultId,
+        );
+        if (vaultId === currentVaultId) {
+          await mergeConflicts();
+          await writes;
+          if (useVault.getState().phase === "open") await refresh();
+        }
+      }
     } while (
       syncAgain &&
       useVault.getState().cloud &&
