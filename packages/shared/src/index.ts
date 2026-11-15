@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const idSchema = z.string().uuid();
+export const idSchema = z.uuid();
 const b64 = z
   .string()
   .min(1)

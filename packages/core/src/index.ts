@@ -1,7 +1,7 @@
 import { z } from "zod";
 export type { ItemRepository } from "./repository";
 export const itemSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   kind: z.literal("notes"),
   title: z.string().max(300),
   icon: z.string().max(16),
@@ -11,9 +11,9 @@ export const itemSchema = z.object({
       20,
       "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
     ),
-  parentId: z.string().uuid().nullable(),
+  parentId: z.uuid().nullable(),
   favorite: z.boolean(),
-  order: z.number().finite().default(0),
+  order: z.number().default(0),
   blocks: z.array(z.unknown()).max(10000),
 });
 export type Item = z.infer<typeof itemSchema>;

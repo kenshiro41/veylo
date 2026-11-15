@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import {
   useVault,
@@ -29,7 +29,7 @@ export default function Gate({
   const [recovering, setRecovering] = useState(false);
   const [busy, setBusy] = useState(false);
   const { busy: authenticating, perform } = useAsyncAction();
-  async function submit(e: FormEvent) {
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     try {

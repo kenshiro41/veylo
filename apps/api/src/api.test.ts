@@ -666,6 +666,12 @@ it.each(["account", "vault-id", "vault-kind", "version-jump", "missing-vault", "
   },
 );
 
+it.each(["0", "1", "9007199254740991"])("accepts safe sync cursor %s", async (cursor) => {
+  items.pull.mockResolvedValueOnce({ events: [], cursor: Number(cursor), more: false });
+  expect((await call(`/sync?cursor=${cursor}`)).status).toBe(200);
+  expect(items.pull).toHaveBeenCalledWith(userId, Number(cursor));
+});
+
 it.each(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
   "rejects unsafe sync cursor %s",
   async (cursor) => {

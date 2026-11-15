@@ -517,12 +517,7 @@ app.get("/api/sync", async (c) => {
   return c.json(
     await new D1ItemRepository(c.env.DB).pull(
       vault ? vault.userId : userId,
-      z.coerce
-        .number()
-        .int()
-        .nonnegative()
-        .safe()
-        .parse(c.req.query("cursor") ?? "0"),
+      z.coerce.number().int().nonnegative().parse(c.req.query("cursor") ?? "0"),
       ...(workspaceId ? [workspaceId] : []),
     ),
   );
