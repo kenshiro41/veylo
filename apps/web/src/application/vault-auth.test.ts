@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { setup } from "@veylo/crypto";
+import { changePassword, setup } from "@veylo/crypto";
 import { ApiError } from "@veylo/api-client";
 import {
   connect,
@@ -313,6 +313,64 @@ it("persists a successfully reauthenticated password change and its cloud versio
   await openVault("replacement master password");
   expect(useVault.getState().phase).toBe("open");
 });
+
+it.each(["password", "recovery", "rotation", "sync"] as const)(
+  "rolls back both local key records after a failed %s save and recovers through sync",
+  async (operation) => {
+    useVault.setState({ cloud: true, approved: true });
+    await db.meta.put({ key: "keyVersion", value: 7 });
+    const replacement = "replacement master password";
+    let published =
+      operation === "sync"
+        ? await changePassword(initial.bundle, password, replacement)
+        : initial.bundle;
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
+      if (path.endsWith("/verify")) return Response.json({ ok: true });
+      if (path === "/api/keys" && init?.method === "POST") {
+        const payload = JSON.parse(String(init.body));
+        expect(payload.baseVersion).toBe(7);
+        published = payload.bundle;
+        return Response.json({ version: 8 });
+      }
+      if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const fail = (_changes: unknown, key: unknown) => {
+      if (key === (operation === "sync" ? "keyVersion" : "bundle"))
+        throw new DOMException("disk full", "QuotaExceededError");
+    };
+    db.meta.hook("updating", fail);
+    try {
+      const change =
+        operation === "sync"
+          ? syncNow()
+          : operation === "rotation"
+            ? rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey)
+            : updatePassword(
+                operation === "recovery" ? initial.recoveryKey : password,
+                replacement,
+                operation === "recovery",
+              );
+      await expect(change).rejects.toThrow("disk full");
+    } finally {
+      db.meta.hook("updating").unsubscribe(fail);
+    }
+    db.close();
+    await db.open();
+    expect(await db.bundle()).toEqual(initial.bundle);
+    expect((await db.meta.get("keyVersion"))?.value).toBe(7);
+    expect(useVault.getState().bundle).toEqual(initial.bundle);
+    await syncNow();
+    expect(await db.bundle()).toEqual(published);
+    expect((await db.meta.get("keyVersion"))?.value).toBe(8);
+    expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: published });
+    await openVault(operation === "rotation" ? password : replacement);
+    expect(useVault.getState().phase).toBe("open");
+  },
+);
 
 it("reauthenticates cloud rotation before publishing keys and synchronizing", async () => {
   useVault.setState({ cloud: true, approved: true });

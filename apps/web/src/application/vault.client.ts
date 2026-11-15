@@ -925,6 +925,12 @@ export async function connect(mode: "register" | "login") {
   if (!session.approved) return;
   await syncNow();
 }
+async function saveKeyBundle(bundle: KeyBundle, version?: number) {
+  await db.transaction("rw", db.meta, async () => {
+    await db.meta.put({ key: "bundle", value: bundle });
+    if (version !== undefined) await db.meta.put({ key: "keyVersion", value: version });
+  });
+}
 export async function connectKeys() {
   const remote = await request<{ bundle: KeyBundle | null; version: number }>("/keys");
   const local = await db.bundle();
@@ -944,8 +950,7 @@ export async function connectKeys() {
     const memoryChanged =
       memory && JSON.stringify(keyBundleSchema.parse(memory)) !== JSON.stringify(remote.bundle);
     if (memoryChanged && useVault.getState().phase === "open") await lockVault();
-    await db.meta.put({ key: "bundle", value: remote.bundle });
-    await db.meta.put({ key: "keyVersion", value: remote.version });
+    await saveKeyBundle(remote.bundle, remote.version);
     if (!local || memoryChanged || !memory) set({ bundle: remote.bundle, phase: "locked" });
   } else if (local) {
     const result = await request<{ version: number }>("/keys", { bundle: local, baseVersion: 0 });
@@ -980,16 +985,17 @@ export async function updatePassword(old: string, password: string, recovery = f
   if (!bundle) return;
   const cloud = await requireKeyChangeCloud();
   const next = await changePassword(bundle, old, password, recovery);
+  let version: number | undefined;
   if (cloud) {
     await reauthenticate();
-    const version = Number((await db.meta.get("keyVersion"))?.value ?? 0);
+    const baseVersion = Number((await db.meta.get("keyVersion"))?.value ?? 0);
     const result = await request<{ version: number }>("/keys", {
       bundle: next,
-      baseVersion: version,
+      baseVersion,
     });
-    await db.meta.put({ key: "keyVersion", value: result.version });
+    version = result.version;
   }
-  await db.meta.put({ key: "bundle", value: next });
+  await saveKeyBundle(next, version);
   set({ bundle: next });
 }
 export async function backup(password: string) {
@@ -1201,16 +1207,17 @@ export async function rotate(vaultId: string, password: string, recoveryKey: str
   set({ phase: "loading" });
   try {
     const next = await rotateVault(bundle, vaultId, password, recoveryKey);
+    let version: number | undefined;
     if (cloud) {
       await reauthenticate();
-      const version = Number((await db.meta.get("keyVersion"))?.value);
+      const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
       const result = await request<{ version: number }>("/keys", {
         bundle: next,
-        baseVersion: version,
+        baseVersion,
       });
-      await db.meta.put({ key: "keyVersion", value: result.version });
+      version = result.version;
     }
-    await db.meta.put({ key: "bundle", value: next });
+    await saveKeyBundle(next, version);
     const opened = await unlock(next, password);
     const vault = next.vaults.find((v) => v.id === vaultId)!;
     for (const row of await db.items.toArray())
