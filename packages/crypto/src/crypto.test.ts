@@ -125,7 +125,8 @@ describe("vault encryption", () => {
       await expect(setup(invalid)).rejects.toThrow("12文字");
       await expect(changePassword(initial.bundle, password, invalid)).rejects.toThrow("12文字");
     }
-    const boundary = await setup("a".repeat(12));
+    const boundaryPassword = "n7!Qm2$Vx9@L";
+    const boundary = await setup(boundaryPassword);
     const item = await encryptItem(
       boundary.keys.get(boundary.bundle.vaults[0].id)!,
       boundary.bundle.vaults[0].id,
@@ -134,8 +135,58 @@ describe("vault encryption", () => {
       null,
     );
     expect(
-      await decryptItem(itemKey(await unlock(boundary.bundle, "a".repeat(12)), item), item),
+      await decryptItem(itemKey(await unlock(boundary.bundle, boundaryPassword), item), item),
     ).toBeNull();
+  });
+
+  it.each(["aaaaaaaaaaaa", "password123456", "qwertyuiopasdfgh", "😀".repeat(6)])(
+    "rejects guessable new master passwords during setup, change, and recovery: %s",
+    async (weak) => {
+      await expect(setup(weak)).rejects.toThrow("推測されやすい");
+      await expect(changePassword(initial.bundle, password, weak)).rejects.toThrow("推測されやすい");
+      await expect(
+        changePassword(initial.bundle, initial.recoveryKey, weak, true),
+      ).rejects.toThrow("推測されやすい");
+      await expect(unlock(initial.bundle, password)).resolves.toBeInstanceOf(Map);
+    },
+  );
+
+  it("derives different keys from fresh salts for the same password", async () => {
+    const other = await setup(password);
+    expect(decode(other.bundle.kdf.salt)).toHaveLength(16);
+    expect(other.bundle.kdf.salt).not.toBe(initial.bundle.kdf.salt);
+    const key = await derive(password, initial.bundle.kdf);
+    const otherKey = await derive(password, other.bundle.kdf);
+    const envelope = await seal(key, new Uint8Array([1, 2, 3]), "salt isolation");
+    await expect(open(otherKey, envelope, "salt isolation")).rejects.toThrow();
+    const changed = await changePassword(initial.bundle, password, password);
+    expect(changed.kdf.salt).not.toBe(initial.bundle.kdf.salt);
+    await expect(unlock(changed, password)).resolves.toBeInstanceOf(Map);
+  });
+
+  it("still unlocks weak legacy passwords and upgrades them without changing item keys", async () => {
+    const vault = initial.bundle.vaults[0];
+    const aad = JSON.stringify(["veylo", 1, "vmk", initial.bundle.id, vault.id, 1, "master"]);
+    const raw = await open(await derive(password, initial.bundle.kdf), vault.master, aad);
+    const legacy = {
+      ...initial.bundle,
+      vaults: [
+        { ...vault, master: await seal(await derive("aaaaaaaaaaaa", initial.bundle.kdf), raw, aad) },
+      ],
+    };
+    raw.fill(0);
+    const item = await encryptItem(
+      initial.keys.get(vault.id)!,
+      vault.id,
+      1,
+      crypto.randomUUID(),
+      "legacy",
+    );
+    const backup = await createBackup(legacy, initial.keys, [item], []);
+    await expect(verifyBackup(backup, "aaaaaaaaaaaa")).resolves.toHaveProperty("keys");
+    const changed = await changePassword(legacy, "aaaaaaaaaaaa", password);
+    expect(await decryptItem(itemKey(await unlock(changed, password), item), item)).toBe("legacy");
+    await expect(unlock(changed, "aaaaaaaaaaaa")).rejects.toThrow();
   });
 
   it("rejects unsupported envelope versions, invalid IVs, and mismatched AAD", async () => {

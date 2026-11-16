@@ -132,7 +132,10 @@ function PasswordSettings({ busy, perform }: ReturnType<typeof useAsyncAction>) 
   return (
     <>
       <h3 className="settings-heading">マスターパスワードの変更</h3>
-      <p>復旧キーを使って、新しいパスワードを設定することもできます。</p>
+      <p>
+        複数の無関係な単語を組み合わせるか、パスワード生成機能を使って設定してください。
+        復旧キーを使って変更することもできます。
+      </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();

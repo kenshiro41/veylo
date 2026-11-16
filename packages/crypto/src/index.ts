@@ -92,8 +92,24 @@ export async function derive(password: string, kdf: KeyBundle["kdf"]) {
 const wrapAAD = (bundleId: string, vaultId: string, version: number, purpose: string) =>
   JSON.stringify(["veylo", 1, "vmk", bundleId, vaultId, version, purpose]);
 export type Unlocked = Map<string, CryptoKey>;
-export async function setup(password: string) {
+async function validateNewPassword(password: string) {
   if (password.length < 12) throw new Error("マスターパスワードは12文字以上にしてください");
+  const [{ ZxcvbnFactory }, common, en] = await Promise.all([
+    import("@zxcvbn-ts/core"),
+    import("@zxcvbn-ts/language-common"),
+    import("@zxcvbn-ts/language-en"),
+  ]);
+  const strength = new ZxcvbnFactory({
+    graphs: common.adjacencyGraphs,
+    dictionary: { ...common.dictionary, ...en.dictionary },
+  }).check(password, ["veylo"]);
+  if (strength.score < 3)
+    throw new Error(
+      "推測されやすいパスワードです。複数の無関係な単語を組み合わせるか、パスワード生成機能を使ってください。",
+    );
+}
+export async function setup(password: string) {
+  await validateNewPassword(password);
   const id = crypto.randomUUID();
   const recoveryRaw = random();
   const recoveryKey = encode(recoveryRaw);
@@ -156,7 +172,7 @@ export async function changePassword(
   password: string,
   recovery = false,
 ): Promise<KeyBundle> {
-  if (password.length < 12) throw new Error("マスターパスワードは12文字以上にしてください");
+  await validateNewPassword(password);
   const oldKey = recovery ? await aes(old) : await derive(old, bundle.kdf);
   const kdf = { ...bundle.kdf, salt: encode(random(16)) };
   const next = await derive(password, kdf);
