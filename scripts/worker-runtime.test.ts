@@ -441,6 +441,89 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
     const wrong = { ...item, vaultId: memberVault, revisionId: crypto.randomUUID() };
     member.send(JSON.stringify({ id: wrong.revisionId, baseVersion: 1, item: wrong }));
     expect(JSON.parse(await rejected).status).toBe(403);
+
+    const unused = { id: crypto.randomUUID(), token: "B".repeat(43), encryptedKey: envelope };
+    expect(
+      (
+        await request(`/workspaces/${workspaceId}/invitations`, {
+          method: "POST",
+          body: JSON.stringify(unused),
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request(`/workspaces/${workspaceId}/stop-sharing`, {
+          method: "POST",
+          body: JSON.stringify({ access, metadata: envelope, baseVersion: 1 }),
+        })
+      ).status,
+    ).toBe(200);
+    for (const path of [`/sync?workspace=${workspaceId}`, `/files/${asset.id}`])
+      expect((await request(path, { headers: memberHeaders })).status).toBe(404);
+    expect(
+      (
+        await request(`/pages/${sharedPage}/socket?workspace=${workspaceId}`, {
+          headers: { ...memberHeaders, Upgrade: "websocket" },
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await request("/workspaces/join", {
+          method: "POST",
+          headers: memberHeaders,
+          body: JSON.stringify({ ...join, id: unused.id, token: unused.token }),
+        })
+      ).status,
+    ).toBe(409);
+    const stale = { ...item, revisionId: crypto.randomUUID() };
+    expect(
+      (
+        await request("/sync", {
+          method: "POST",
+          body: JSON.stringify({ id: stale.revisionId, baseVersion: 1, item: stale }),
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await request("/sync", {
+          method: "POST",
+          headers: memberHeaders,
+          body: JSON.stringify({ id: stale.revisionId, baseVersion: 1, item: stale }),
+        })
+      ).status,
+    ).toBe(404);
+    const closed = new Promise<number>((resolve) =>
+      member.addEventListener("close", (event) => resolve(event.code), { once: true }),
+    );
+    const fresh = { ...item, keyVersion: 2, revisionId: crypto.randomUUID() };
+    const nextAck = receive(owner, "ack");
+    owner.send(JSON.stringify({ id: fresh.revisionId, baseVersion: 1, item: fresh }));
+    expect(JSON.parse(await nextAck).event).toMatchObject({ item: fresh, version: 2 });
+    expect(await closed).toBe(1008);
+    const renewed = { ...unused, id: crypto.randomUUID(), keyVersion: 2 };
+    expect(
+      (
+        await request(`/workspaces/${workspaceId}/invitations`, {
+          method: "POST",
+          body: JSON.stringify(renewed),
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request("/workspaces/join", {
+          method: "POST",
+          headers: memberHeaders,
+          body: JSON.stringify({ ...join, id: renewed.id, token: renewed.token }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).status,
+    ).toBe(200);
   } finally {
     owner.close(1000);
     member.close(1000);

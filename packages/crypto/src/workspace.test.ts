@@ -15,6 +15,9 @@ import {
   itemKey,
   encode,
   rotateVault,
+  rotateWorkspace,
+  encryptAttachment,
+  decryptAttachment,
 } from "./index";
 
 let owner: Awaited<ReturnType<typeof setup>>;
@@ -22,6 +25,58 @@ let member: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => {
   owner = await setup("owner workspace master password");
   member = await setup("member workspace master password");
+});
+
+it("rotates a shared key while retaining history and distributing all generations only on reinvitation", async () => {
+  const original = await newWorkspace(owner.bundle, owner.keys, "Shared history");
+  await unlockWorkspaces(owner.keys, owner.bundle, [original]);
+  const oldKeys = new Map(owner.keys);
+  const oldItem = await encryptItem(
+    oldKeys.get(original.id)!,
+    original.id,
+    1,
+    crypto.randomUUID(),
+    { title: "before" },
+  );
+  const asset = await encryptAttachment(
+    oldKeys.get(original.id)!,
+    original.id,
+    1,
+    new Uint8Array([1, 2, 3]),
+  );
+  const next = await rotateWorkspace(owner.bundle, owner.keys, original);
+  await unlockWorkspaces(owner.keys, owner.bundle, [next]);
+  expect(next.keyVersion).toBe(2);
+  expect(await decryptWorkspaceName(owner.keys.get(next.id)!, next)).toBe("Shared history");
+  expect(await decryptItem(itemKey(owner.keys, oldItem), oldItem)).toEqual({ title: "before" });
+  expect(await decryptAttachment(owner.keys, asset)).toEqual(new Uint8Array([1, 2, 3]));
+  const current = await encryptItem(owner.keys.get(next.id)!, next.id, 2, oldItem.id, {
+    title: "after",
+  });
+  await expect(decryptItem(oldKeys.get(next.id)!, current)).rejects.toThrow();
+  const raw = await workspaceKeyBytes(owner.keys, owner.bundle, next);
+  const id = crypto.randomUUID();
+  const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+  try {
+    const invitation = await encryptWorkspaceInvitation(raw, next.id, id, secret);
+    const incoming = await openWorkspaceInvitation(invitation, next.id, id, secret);
+    try {
+      const joined = {
+        ...next,
+        access: await wrapWorkspaceKey(member.bundle, member.keys, next.id, incoming),
+      };
+      await unlockWorkspaces(member.keys, member.bundle, [joined]);
+      expect(await decryptItem(itemKey(member.keys, current), current)).toEqual({ title: "after" });
+      expect(await decryptAttachment(member.keys, asset)).toEqual(new Uint8Array([1, 2, 3]));
+    } finally {
+      incoming.fill(0);
+    }
+  } finally {
+    raw.fill(0);
+  }
+  await expect(
+    unlockWorkspaces(owner.keys, owner.bundle, [{ ...next, keyVersion: 1 }]),
+  ).rejects.toThrow("鍵が不正");
 });
 
 it.each([31, 33])("rejects an authenticated workspace key with %i bytes", async (size) => {

@@ -16,16 +16,9 @@ export async function pushPage(env: Env, userId: string, mutation: Mutation) {
   const vault = await accounts.vault(userId, mutation.item.vaultId);
   if (!vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
     throw new HTTPException(404);
-  if (vault.kind === "workspace") {
-    if (mutation.item.keyVersion !== 1)
-      throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
-    return new D1ItemRepository(env.DB).push(vault.userId, mutation);
-  }
-  const owner = await accounts.account(userId);
-  const key = owner!.bundle.vaults.find((v) => v.id === vault.id)!;
-  if (![key, ...key.previous].some((k) => k.keyVersion === mutation.item.keyVersion))
+  if (mutation.item.keyVersion !== vault.keyVersion)
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
-  return new D1ItemRepository(env.DB).push(userId, mutation);
+  return new D1ItemRepository(env.DB).push(vault.userId ?? userId, mutation, userId);
 }
 
 interface Connection {
@@ -178,11 +171,14 @@ export class PageRoom {
       const status =
         error instanceof HTTPException
           ? error.status
-          : error instanceof z.ZodError || error instanceof SyntaxError
-            ? 400
-            : error instanceof Error && ["MUTATION_REUSE", "SYNC_ROLLBACK"].includes(error.message)
-              ? 409
-              : 500;
+          : error instanceof Error && error.message === "KEY_REFRESH_REQUIRED"
+            ? 422
+            : error instanceof z.ZodError || error instanceof SyntaxError
+              ? 400
+              : error instanceof Error &&
+                  ["MUTATION_REUSE", "SYNC_ROLLBACK"].includes(error.message)
+                ? 409
+                : 500;
       if (status === 500) console.error("WS_SYNC_FAILED");
       socket.send(
         JSON.stringify({ type: "error", mutationId, status, data: { error: "SYNC_FAILED" } }),

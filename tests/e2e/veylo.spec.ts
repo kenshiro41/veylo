@@ -279,6 +279,36 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
     await member.getByLabel("マスターパスワード", { exact: true }).fill(master);
     await member.getByRole("button", { name: "保管庫を解除", exact: true }).click();
     await expect(member.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
+
+    await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+    await page.getByRole("button", { name: "全員への共有を停止して鍵を更新", exact: true }).click();
+    await expect(page.locator('p[role="status"]')).toContainText("共有を停止して鍵を更新しました");
+    await page.getByRole("button", { name: "閉じる", exact: true }).click();
+    await page.getByLabel("ページタイトル").fill("共有停止後のメモ");
+    await expect
+      .poll(async () =>
+        pullSchema
+          .parse((await api(page, `/sync?workspace=${sharedId}`)).body)
+          .events.some((event) => event.item.keyVersion === 2),
+      )
+      .toBe(true);
+    await expect(member.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
+    await memberContext.setOffline(false);
+    await expect(member.locator(".workspace-select button")).not.toHaveText("チームA");
+    expect((await api(member, `/sync?workspace=${sharedId}`)).status).toBe(404);
+
+    await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+    await page.getByRole("button", { name: "招待コードを発行", exact: true }).click();
+    const renewed = await page
+      .getByRole("textbox", { name: "招待コード", exact: true })
+      .inputValue();
+    await page.getByRole("button", { name: "閉じる", exact: true }).click();
+    await member.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+    await member.getByLabel("受け取った招待コード").fill(renewed);
+    await member.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
+    await expect(member.locator(".workspace-select button")).toHaveText("チームA");
+    await member.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(member.getByLabel("ページタイトル")).toHaveValue("共有停止後のメモ");
   } finally {
     await memberContext.close();
   }

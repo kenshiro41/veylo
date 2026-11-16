@@ -1,5 +1,12 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { changePassword, setup } from "@veylo/crypto";
+import {
+  changePassword,
+  setup,
+  newWorkspace,
+  decryptItem,
+  itemKey,
+  unlockWorkspaces,
+} from "@veylo/crypto";
 import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import { readPage } from "./page-crdt.client";
@@ -20,6 +27,8 @@ import {
   updatePassword,
   useVault,
   watchPage,
+  stopSharing,
+  switchWorkspace,
 } from "./vault.client";
 
 const passkey = vi.hoisted(() => ({ registration: vi.fn(), authentication: vi.fn() }));
@@ -33,6 +42,7 @@ let initial: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => {
   initial = await setup(password);
 });
+
 beforeEach(async () => {
   await db.open();
   useVault.setState(useVault.getInitialState(), true);
@@ -48,6 +58,63 @@ afterEach(async () => {
   useVault.setState(useVault.getInitialState(), true);
   vi.unstubAllGlobals();
 });
+
+it.each([false, true])(
+  "recovers sharing-key publication after a lost response: %s",
+  async (lostResponse) => {
+    const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared notes");
+    let remote = workspace;
+    await db.meta.put({ key: "workspaces", value: [workspace] });
+    await switchWorkspace(workspace.id);
+    const item = { ...createItem(), title: "preserved" };
+    await save(item);
+    const previousKeys = new Map(initial.keys);
+    await unlockWorkspaces(previousKeys, initial.bundle, [workspace]);
+    const before = (await db.items.get(item.id))!.item;
+    expect(await decryptItem(itemKey(previousKeys, before), before)).toMatchObject(item);
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
+      if (path.endsWith("/verify")) return Response.json({ ok: true });
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([remote]);
+      if (path.endsWith("/stop-sharing")) {
+        const body = JSON.parse(String(init?.body));
+        remote = {
+          ...workspace,
+          keyVersion: body.baseVersion + 1,
+          access: body.access,
+          metadata: body.metadata,
+        };
+        if (lostResponse) throw new TypeError("response lost");
+        return Response.json({ ok: true });
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return Response.json({ item: body.item, mutationId: body.id, version: 1, cursor: 1 });
+      }
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ cloud: true, approved: true });
+    if (lostResponse) await expect(stopSharing()).rejects.toThrow("response lost");
+    else await stopSharing();
+    await syncNow();
+    expect(passkey.authentication).toHaveBeenCalledTimes(1);
+    const publication = fetch.mock.calls.map(([path]) => path);
+    expect(publication.indexOf("/api/auth/reauth/verify")).toBeLessThan(
+      publication.indexOf(`/api/workspaces/${workspace.id}/stop-sharing`),
+    );
+    expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.keyVersion).toBe(2);
+    expect(useVault.getState().items).toEqual([item]);
+    const row = (await db.items.get(item.id))!;
+    expect(row.item.keyVersion).toBe(2);
+    await expect(decryptItem(previousKeys.get(workspace.id)!, row.item)).rejects.toThrow();
+    expect(await db.queue.count()).toBe(0);
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+    expect(useVault.getState().items).toEqual([item]);
+  },
+);
 
 it.each(["register", "login"] as const)(
   "connects an approved %s session and validates the local account before syncing",
@@ -514,6 +581,6 @@ it("initializes an authenticated session and synchronizes only after approval", 
     phase: "locked",
     cloud: true,
     approved: true,
-    syncStatus: "同期済み",
+    syncStatus: "保管庫を解除して同期してください",
   });
 });

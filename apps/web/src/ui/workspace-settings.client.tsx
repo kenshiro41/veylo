@@ -7,6 +7,7 @@ import {
   renameWorkspace,
   inviteToWorkspace,
   joinWorkspace,
+  stopSharing,
 } from "../application/vault.client";
 import { Field } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
@@ -133,6 +134,22 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
               </p>
             </>
           )}
+          <h3 className="settings-heading">共有を停止</h3>
+          <p>
+            自分以外の全員と未使用の招待コードを失効し、今後の編集に使う鍵を更新します。
+            必要な人は新しいコードで再招待してください。取得済みの平文や過去の鍵は回収できません。
+          </p>
+          <Button
+            label="全員への共有を停止して鍵を更新"
+            isLoading={busy}
+            isDisabled={!connected}
+            onClick={() =>
+              void perform(async () => {
+                await stopSharing();
+                setInvitation("");
+              }, "共有を停止して鍵を更新しました")
+            }
+          />
         </>
       )}
       <h3 className="settings-heading">ワークスペースに参加</h3>

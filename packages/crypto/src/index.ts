@@ -315,9 +315,10 @@ export async function encryptAttachment(
   vaultId: string,
   keyVersion: number,
   bytes: Uint8Array,
+  id: string = crypto.randomUUID(),
 ): Promise<Attachment> {
   if (bytes.length > 5 * 1024 * 1024) throw new Error("添付は5MBまでです");
-  const meta = { id: crypto.randomUUID(), vaultId, keyVersion };
+  const meta = { id, vaultId, keyVersion };
   const raw = random();
   try {
     return {
@@ -415,7 +416,7 @@ export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, works
     workspace.access.wrappedKey,
     workspaceAAD(workspace.id, `member:${bundle.id}`),
   );
-  if (raw.length !== 32) {
+  if (raw.length !== 32 * (workspace.keyVersion ?? 1)) {
     raw.fill(0);
     throw new Error("ワークスペースの鍵が不正です");
   }
@@ -428,7 +429,11 @@ export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, worksp
       throw new Error("ワークスペースの識別情報が不正です");
     const raw = await workspaceKeyBytes(keys, bundle, workspace);
     try {
-      keys.set(workspace.id, await aes(raw));
+      for (let offset = 0; offset < raw.length; offset += 32) {
+        const key = await aes(raw.subarray(offset, offset + 32));
+        keys.set(`${workspace.id}:${offset / 32 + 1}`, key);
+        if (offset + 32 === raw.length) keys.set(workspace.id, key);
+      }
     } finally {
       raw.fill(0);
     }
@@ -483,6 +488,28 @@ export async function newWorkspace(
     raw.fill(0);
   }
 }
+export async function rotateWorkspace(bundle: KeyBundle, keys: Unlocked, workspace: Workspace) {
+  const version = workspace.keyVersion ?? 1;
+  if (version >= 101) throw new Error("ワークスペースの鍵の更新上限に達しました");
+  const previous = await workspaceKeyBytes(keys, bundle, workspace);
+  const raw = new Uint8Array(previous.length + 32);
+  const next = random();
+  try {
+    raw.set(previous);
+    raw.set(next, previous.length);
+    const name = await decryptWorkspaceName(keys.get(workspace.id)!, workspace);
+    return {
+      ...workspace,
+      keyVersion: version + 1,
+      metadata: await encryptWorkspaceName(await aes(next), workspace.id, name),
+      access: await wrapWorkspaceKey(bundle, keys, workspace.id, raw),
+    };
+  } finally {
+    previous.fill(0);
+    next.fill(0);
+    raw.fill(0);
+  }
+}
 export async function encryptWorkspaceInvitation(
   raw: Uint8Array,
   id: string,
@@ -502,7 +529,7 @@ export async function openWorkspaceInvitation(
     encrypted,
     workspaceAAD(id, `invite:${invitationId}`),
   );
-  if (raw.length !== 32) {
+  if (raw.length < 32 || raw.length > 32 * 101 || raw.length % 32 !== 0) {
     raw.fill(0);
     throw new Error("招待コードが不正です");
   }

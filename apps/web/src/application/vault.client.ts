@@ -11,6 +11,7 @@ import {
   encryptAttachment,
   decryptAttachment,
   newWorkspace,
+  rotateWorkspace,
   unlockWorkspaces,
   encryptWorkspaceName,
   decryptWorkspaceName,
@@ -179,7 +180,9 @@ const personalVault = () => useVault.getState().bundle?.vaults.find((v) => v.kin
 const notesVault = () => {
   const state = useVault.getState();
   const workspace = state.workspaces.find((w) => w.id === state.workspaceId && w.access);
-  return workspace ? { id: workspace.id, keyVersion: 1, kind: "notes" as const } : personalVault();
+  return workspace
+    ? { id: workspace.id, keyVersion: workspace.keyVersion ?? 1, kind: "notes" as const }
+    : personalVault();
 };
 
 async function cachedWorkspaces() {
@@ -197,6 +200,15 @@ async function loadWorkspaces(remote = false) {
       await db.meta.delete("workspaceNamePending");
     }
     list = workspaceSchema.array().parse(await request("/workspaces"));
+    for (const workspace of list) {
+      const previous = cached.find((w) => w.id === workspace.id);
+      if ((workspace.keyVersion ?? 1) < (previous?.keyVersion ?? 1))
+        throw new Error("鍵バージョンの巻き戻しを検出しました");
+    }
+    const active = new Set(list.map((w) => w.id));
+    list.push(
+      ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
+    );
   }
   if (useVault.getState().phase !== "open") return;
   const epoch = generation;
@@ -207,9 +219,14 @@ async function loadWorkspaces(remote = false) {
   if (remote)
     await db.meta.put({
       key: "workspaces",
-      value: workspaceSchema.array().parse(state.workspaces),
+      value: workspaceSchema.array().parse([...state.workspaces, ...list.filter((w) => w.revoked)]),
     });
   if (epoch !== generation || useVault.getState().phase !== "open") return;
+  if (useVault.getState().workspaceId !== state.workspaceId) {
+    generation++;
+    clearPages();
+    set({ items: [], selected: null });
+  }
   keys = currentKeys;
   set(state);
 }
@@ -227,22 +244,28 @@ async function workspaceState(
   await unlockWorkspaces(currentKeys, bundle, list);
   let nameFailed = false;
   const workspaces = await Promise.all(
-    list.map(async (w) => {
-      const previousKeys =
-        bundle.vaults
-          .find((v) => v.id === w.id)
-          ?.previous.map((v) => itemKey(currentKeys, { vaultId: w.id, ...v })) ?? [];
-      const previous = cached.find((c) => c.id === w.id && c.ownerId === w.ownerId);
-      for (const candidate of previous ? [w, { ...w, metadata: previous.metadata }] : [w]) {
-        try {
-          const name = await decryptWorkspaceName(currentKeys.get(w.id)!, candidate, previousKeys);
-          return { ...candidate, name };
-        } catch {
-          nameFailed = true;
+    list
+      .filter((w) => !w.revoked)
+      .map(async (w) => {
+        const previousKeys =
+          bundle.vaults
+            .find((v) => v.id === w.id)
+            ?.previous.map((v) => itemKey(currentKeys, { vaultId: w.id, ...v })) ?? [];
+        const previous = cached.find((c) => c.id === w.id && c.ownerId === w.ownerId);
+        for (const candidate of previous ? [w, { ...w, metadata: previous.metadata }] : [w]) {
+          try {
+            const name = await decryptWorkspaceName(
+              currentKeys.get(w.id)!,
+              candidate,
+              previousKeys,
+            );
+            return { ...candidate, name };
+          } catch {
+            nameFailed = true;
+          }
         }
-      }
-      return { ...w, name: "名前を復号できないワークスペース" };
-    }),
+        return { ...w, name: "名前を復号できないワークスペース" };
+      }),
   );
   const selected = useVault.getState().workspaceId ?? (await db.meta.get("workspaceId"))?.value;
   return {
@@ -337,11 +360,34 @@ export async function inviteToWorkspace() {
   const raw = await workspaceKeyBytes(keys, state.bundle!, workspace);
   try {
     const encryptedKey = await encryptWorkspaceInvitation(raw, workspace.id, id, secret);
-    await request(`/workspaces/${workspace.id}/invitations`, { id, token, encryptedKey });
+    await request(`/workspaces/${workspace.id}/invitations`, {
+      id,
+      token,
+      encryptedKey,
+      keyVersion: workspace.keyVersion ?? 1,
+    });
     return `${id}.${token}.${secret}`;
   } finally {
     raw.fill(0);
   }
+}
+export async function stopSharing() {
+  requireWorkspaceCloud();
+  await updateWorkspaces(async () => {
+    const state = useVault.getState();
+    const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
+    if (!workspace?.access || workspace.ownerId !== state.bundle!.id)
+      throw new Error("共有を停止できるのは所有者だけです");
+    const next = await rotateWorkspace(state.bundle!, keys, workspace);
+    await reauthenticate();
+    await request(`/workspaces/${workspace.id}/stop-sharing`, {
+      access: next.access,
+      metadata: next.metadata,
+      baseVersion: workspace.keyVersion ?? 1,
+    });
+    await loadWorkspaces(true);
+    return workspace.id;
+  });
 }
 export async function joinWorkspace(code: string) {
   requireWorkspaceCloud();
@@ -377,7 +423,7 @@ export async function joinWorkspace(code: string) {
       await request("/workspaces/join", { id, token, access });
       await db.meta.put({
         key: "workspaces",
-        value: [...(await cachedWorkspaces()), candidate],
+        value: [...(await cachedWorkspaces()).filter((w) => w.id !== candidate.id), candidate],
       });
       return workspace.id;
     } finally {
@@ -435,7 +481,8 @@ async function refresh() {
     const shared = useVault
       .getState()
       .workspaces.some((w) => w.id === row.item.vaultId && w.access);
-    if (!vault && !shared) throw new Error("不正な保管庫のアイテムを検出しました");
+    if (!vault && !shared && !currentKeys.has(row.item.vaultId))
+      throw new Error("不正な保管庫のアイテムを検出しました");
     if (row.item.vaultId !== notesVault()?.id) continue;
     const key = itemKey(currentKeys, row.item);
     const value = await decryptItem(key, row.item);
@@ -913,6 +960,10 @@ async function runSync() {
       window.dispatchEvent(new Event("veylo:flush"));
       await writes;
       await connectKeys();
+      if (useVault.getState().phase !== "open") {
+        set({ syncStatus: "保管庫を解除して同期してください" });
+        return;
+      }
       await loadWorkspaces(true);
       const currentVaultId = notesVault()!.id;
       const workspaces = await cachedWorkspaces();
@@ -925,14 +976,63 @@ async function runSync() {
         await db.apply(event);
       }
       for (const vaultId of new Set([currentVaultId, ...pendingVaultIds])) {
-        const shared = workspaces.some((w) => w.id === vaultId && w.access);
+        const shared = workspaces.some((w) => w.id === vaultId && w.access && !w.revoked);
         if (vaultId !== personalVault()!.id && !shared) continue;
+        const version = shared
+          ? (workspaces.find((w) => w.id === vaultId)!.keyVersion ?? 1)
+          : personalVault()!.keyVersion;
+        const upgrade = writes.then(async () => {
+          const epoch = generation;
+          for (const queued of await db.queue.toArray()) {
+            if (queued.item.vaultId !== vaultId || queued.item.keyVersion === version) continue;
+            if (queued.item.keyVersion > version)
+              throw new Error("鍵バージョンの巻き戻しを検出しました");
+            await validateIncomingItem(queued.item);
+            const value = await decryptItem(itemKey(keys, queued.item), queued.item);
+            const item = await encryptItem(
+              keys.get(vaultId)!,
+              vaultId,
+              version,
+              queued.item.id,
+              value,
+              queued.item.deleted,
+            );
+            if (epoch !== generation || useVault.getState().phase !== "open")
+              throw new Error("保管庫はロックされています");
+            await db.save(item);
+          }
+        });
+        writes = upgrade.catch(() => {});
+        await upgrade;
         for (const row of await db.attachments
           .where("uploaded")
           .equals(0)
           .filter((r) => r.asset.vaultId === vaultId)
           .toArray()) {
-          await request(`/files/${row.id}`, row.asset, "PUT");
+          let asset = row.asset;
+          if (asset.keyVersion !== version) {
+            // A lost upload response may leave an immutable historical file on the server.
+            try {
+              const existing = attachmentSchema.parse(await request(`/files/${row.id}`));
+              if (JSON.stringify(existing) !== JSON.stringify(attachmentSchema.parse(asset)))
+                throw new Error("添付データの差し替えを検出しました");
+              await db.attachments.update(row.id, { uploaded: 1 });
+              continue;
+            } catch (error) {
+              if (!(error instanceof ApiError) || error.status !== 404) throw error;
+            }
+            const epoch = generation;
+            const bytes = await decryptAttachment(keys, asset);
+            try {
+              asset = await encryptAttachment(keys.get(vaultId)!, vaultId, version, bytes, row.id);
+            } finally {
+              bytes.fill(0);
+            }
+            if (epoch !== generation || useVault.getState().phase !== "open")
+              throw new Error("保管庫はロックされています");
+            await db.attachments.put({ ...row, asset });
+          }
+          await request(`/files/${row.id}`, asset, "PUT");
           await db.attachments.update(row.id, { uploaded: 1 });
         }
         await synchronize(

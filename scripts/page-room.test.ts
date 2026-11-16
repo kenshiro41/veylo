@@ -77,7 +77,7 @@ const mutation = () => {
 test("WebSocket writes persist before ack and broadcast, and exclude revoked recipients", async () => {
   const change = mutation();
   await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
-  expect(push).toHaveBeenCalledWith(userId, change);
+  expect(push).toHaveBeenCalledWith(userId, change, userId);
   expect(sender.send.mock.calls.map(([data]) => JSON.parse(data).type)).toEqual(["ack", "event"]);
   const message = JSON.parse(peer.send.mock.calls[0][0]);
   expect(message).toEqual({ type: "event", event: syncEvent(change.item) });
@@ -181,6 +181,19 @@ test("rejects unknown vault keys and retains precise CAS conflicts for client me
     status: 409,
     data: { item: change.item, version: 2 },
   });
+  expect(peer.send).not.toHaveBeenCalled();
+});
+
+test("rejects retired WebSocket write keys, including rotations racing with persistence", async () => {
+  const change = mutation();
+  const rotated = { ...legacy.bundle.vaults[0], deleted: false, keyVersion: 2 };
+  vault.mockResolvedValueOnce(rotated).mockResolvedValueOnce(rotated);
+  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
+  expect(JSON.parse(sender.send.mock.calls.at(-1)![0]).status).toBe(422);
+  expect(push).not.toHaveBeenCalled();
+  push.mockRejectedValueOnce(new Error("KEY_REFRESH_REQUIRED"));
+  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
+  expect(JSON.parse(sender.send.mock.calls.at(-1)![0]).status).toBe(422);
   expect(peer.send).not.toHaveBeenCalled();
 });
 

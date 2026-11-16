@@ -88,6 +88,8 @@ export const workspaceAccessSchema = z.object({
 export const workspaceSchema = z.object({
   id: idSchema,
   ownerId: idSchema,
+  keyVersion: z.number().int().min(1).max(101).optional(),
+  revoked: z.boolean().optional(),
   metadata: envelopeSchema.nullable(),
   access: workspaceAccessSchema.optional(),
 });

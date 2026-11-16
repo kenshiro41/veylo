@@ -260,8 +260,16 @@ export class D1AccountRepository {
       )
       .get();
   }
-  addAttachment(input: typeof attachments.$inferInsert) {
-    return this.db.insert(attachments).values(input).onConflictDoNothing().run();
+  addAttachment(input: typeof attachments.$inferInsert, keyVersion = 1, actorId = input.userId) {
+    return this.db
+      .insert(attachments)
+      .select(sql`select ${input.id}, ${input.userId}, ${input.vaultId},
+      ${input.objectKey}, ${input.createdAt} from vaults v where v.id = ${input.vaultId}
+      and v.user_id = ${input.userId} and v.deleted = 0 and v.key_version = ${keyVersion}
+      and (v.user_id = ${actorId} or exists (select 1 from workspace_members m
+        where m.workspace_id = v.id and m.user_id = ${actorId}))`)
+      .onConflictDoNothing()
+      .run();
   }
   attachment(id: string) {
     return this.db.select().from(attachments).where(eq(attachments.id, id)).get();
@@ -278,11 +286,13 @@ export class D1AccountRepository {
       .select({
         id: workspaces.id,
         ownerId: workspaces.ownerId,
+        keyVersion: vaults.keyVersion,
         metadata: workspaces.metadata,
         access: workspaceMembers.access,
       })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+      .innerJoin(vaults, eq(vaults.id, workspaces.id))
       .where(eq(workspaceMembers.userId, userId));
     return [{ id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null }, ...shared];
   }
@@ -321,20 +331,83 @@ export class D1AccountRepository {
       })
       .run();
   }
-  addInvitation(input: typeof workspaceInvitations.$inferInsert) {
-    return this.db.insert(workspaceInvitations).values(input).run();
+  async stopSharing(userId: string, workspace: Workspace, baseVersion: number) {
+    const memberId = crypto.randomUUID();
+    const access = JSON.stringify(workspace.access);
+    const ownsCurrent = sql`exists (select 1 from vaults where id = ${workspace.id}
+      and user_id = ${userId} and kind = 'workspace' and deleted = 0
+      and key_version = ${baseVersion} and exists (select 1 from workspace_members
+        where workspace_id = ${workspace.id} and user_id = ${userId}))`;
+    const metadataMatches = sql`exists (select 1 from workspaces where id = ${workspace.id}
+      and metadata = ${JSON.stringify(workspace.metadata)})`;
+    // A fresh owner membership ID prevents identical retries from repeating cleanup after a failed CAS.
+    const ownsNext = sql`exists (select 1 from workspace_members m inner join vaults v
+      on v.id = m.workspace_id where m.workspace_id = ${workspace.id}
+      and m.id = ${memberId} and m.user_id = ${userId} and m.access = ${access}
+      and v.user_id = ${userId} and v.key_version = ${baseVersion + 1}) and ${metadataMatches}`;
+    const result = await this.db.batch([
+      this.db
+        .update(workspaces)
+        .set({ metadata: workspace.metadata })
+        .where(and(eq(workspaces.id, workspace.id), ownsCurrent)),
+      this.db
+        .update(workspaceMembers)
+        .set({ id: memberId, access: workspace.access! })
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspace.id),
+            eq(workspaceMembers.userId, userId),
+            ownsCurrent,
+            metadataMatches,
+          ),
+        ),
+      this.db
+        .update(vaults)
+        .set({ keyVersion: baseVersion + 1, updatedAt: Date.now() })
+        .where(
+          and(
+            eq(vaults.id, workspace.id),
+            ownsCurrent,
+            sql`exists (select 1 from workspace_members where workspace_id = ${workspace.id}
+          and id = ${memberId} and user_id = ${userId} and access = ${access})`,
+          ),
+        ),
+      this.db
+        .delete(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspace.id),
+            sql`${workspaceMembers.userId} <> ${userId}`,
+            ownsNext,
+          ),
+        ),
+      this.db
+        .delete(workspaceInvitations)
+        .where(and(eq(workspaceInvitations.workspaceId, workspace.id), ownsNext)),
+    ]);
+    return result[0].meta.changes === 1;
+  }
+  addInvitation(input: typeof workspaceInvitations.$inferInsert, keyVersion = 1) {
+    return this.db
+      .insert(workspaceInvitations)
+      .select(sql`select ${input.id}, ${input.workspaceId},
+      ${input.tokenHash}, ${JSON.stringify(input.encryptedKey)}, ${input.expiresAt}
+      from vaults where id = ${input.workspaceId} and deleted = 0 and key_version = ${keyVersion}`)
+      .run();
   }
   invitation(id: string, hash: string) {
     return this.db
       .select({
         id: workspaces.id,
         ownerId: workspaces.ownerId,
+        keyVersion: vaults.keyVersion,
         metadata: workspaces.metadata,
         encryptedKey: workspaceInvitations.encryptedKey,
         expiresAt: workspaceInvitations.expiresAt,
       })
       .from(workspaceInvitations)
       .innerJoin(workspaces, eq(workspaces.id, workspaceInvitations.workspaceId))
+      .innerJoin(vaults, eq(vaults.id, workspaces.id))
       .where(
         and(
           eq(workspaceInvitations.id, id),

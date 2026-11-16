@@ -113,6 +113,7 @@ app.use("*", async (c, next) => {
 app.onError((error, c) => {
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
   if (error.message === "ITEM_NOT_FOUND") return c.json({ error: "NOT_FOUND" }, 404);
+  if (error.message === "KEY_REFRESH_REQUIRED") return c.json({ error: error.message }, 422);
   if (["SYNC_ROLLBACK", "MUTATION_REUSE", "LAST_APPROVED_DEVICE"].includes(error.message))
     return c.json({ error: error.message }, 409);
   if (error instanceof z.ZodError || error instanceof SyntaxError)
@@ -470,26 +471,51 @@ app.put("/api/workspaces/:id", async (c) => {
   await accounts(c).renameWorkspace(userId, id, metadata);
   return c.json({ ok: true });
 });
+app.post("/api/workspaces/:id/stop-sharing", async (c) => {
+  recent(c);
+  const id = idSchema.parse(c.req.param("id"));
+  const { access, metadata, baseVersion } = z
+    .object({
+      access: workspaceAccessSchema,
+      metadata: envelopeSchema,
+      baseVersion: z.number().int().min(1).max(100),
+    })
+    .parse(await c.req.json());
+  const userId = c.get("session").userId;
+  const vault = await accounts(c).vault(userId, id);
+  if (!vault || vault.userId !== userId || vault.kind !== "workspace" || vault.deleted)
+    throw new HTTPException(403);
+  await validAccess(c, access);
+  if (
+    !(await accounts(c).stopSharing(userId, { id, ownerId: userId, access, metadata }, baseVersion))
+  )
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  return c.json({ ok: true });
+});
 const invitationTokenSchema = z.object({
   id: idSchema,
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 app.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = idSchema.parse(c.req.param("id"));
-  const { id, token, encryptedKey } = invitationTokenSchema
-    .extend({ encryptedKey: envelopeSchema })
+  const { id, token, encryptedKey, keyVersion } = invitationTokenSchema
+    .extend({ encryptedKey: envelopeSchema, keyVersion: z.number().int().positive().default(1) })
     .parse(await c.req.json());
   const vault = await accounts(c).vault(c.get("session").userId, workspaceId);
   if (!vault || vault.userId !== c.get("session").userId || vault.kind !== "workspace")
     throw new HTTPException(403);
   const expiresAt = Date.now() + 7 * 86400000;
-  await accounts(c).addInvitation({
-    id,
-    workspaceId,
-    tokenHash: await tokenHash(token),
-    encryptedKey,
-    expiresAt,
-  });
+  const result = await accounts(c).addInvitation(
+    {
+      id,
+      workspaceId,
+      tokenHash: await tokenHash(token),
+      encryptedKey,
+      expiresAt,
+    },
+    keyVersion,
+  );
+  if (result.meta.changes !== 1) throw new HTTPException(409, { message: "KEY_CONFLICT" });
   return c.json({ expiresAt }, 201);
 });
 app.post("/api/workspaces/invitations/preview", async (c) => {
@@ -589,8 +615,13 @@ app.put("/api/files/:id", async (c) => {
   const vault = await db.vault(userId, asset.vaultId);
   if (asset.id !== id || !vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
     throw new HTTPException(404);
+  if (asset.keyVersion !== vault.keyVersion)
+    throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
   const ownerId = vault.userId ?? userId;
-  const objectKey = `${ownerId}/${id}`;
+  const objectKey = `${ownerId}/${id}${asset.keyVersion === 1 ? "" : `/${asset.keyVersion}`}`;
+  const registered = await db.attachment(id);
+  if (registered && registered.objectKey !== objectKey)
+    throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
   const serialized = JSON.stringify(asset);
   const existing = await c.env.FILES.get(objectKey);
   if (existing && (await existing.text()) !== serialized)
@@ -602,13 +633,19 @@ app.put("/api/files/:id", async (c) => {
     });
     if (!stored) throw new HTTPException(409);
   }
-  await db.addAttachment({
-    id,
-    userId: ownerId,
-    vaultId: asset.vaultId,
-    objectKey,
-    createdAt: Date.now(),
-  });
+  const stored = await db.addAttachment(
+    {
+      id,
+      userId: ownerId,
+      vaultId: asset.vaultId,
+      objectKey,
+      createdAt: Date.now(),
+    },
+    asset.keyVersion,
+    userId,
+  );
+  if (stored.meta.changes === 0 && !(await db.attachment(id)))
+    throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
   return c.json({ id });
 });
 app.get("/api/files/:id", async (c) => {

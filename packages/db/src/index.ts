@@ -28,7 +28,7 @@ export class D1ItemRepository implements ItemRepository {
       }
     );
   }
-  async push(userId: string, mutation: Mutation) {
+  async push(userId: string, mutation: Mutation, actorId = userId) {
     const replay = await this.event(userId, mutation.id);
     if (replay) {
       if (replay.item.vaultId !== mutation.item.vaultId) throw new Error("ITEM_NOT_FOUND");
@@ -49,8 +49,18 @@ export class D1ItemRepository implements ItemRepository {
       deleted: e.deleted,
       ciphertext: e,
     };
+    const authorized = sql`exists (select 1 from vaults v where v.id = ${e.vaultId}
+      and v.user_id = ${userId} and v.deleted = 0 and v.key_version = ${e.keyVersion}
+      and (v.user_id = ${actorId} or exists (select 1 from workspace_members m
+        where m.workspace_id = v.id and m.user_id = ${actorId})))`;
     if (mutation.baseVersion === 0) {
-      await this.db.insert(schema.items).values(row).onConflictDoNothing().run();
+      await this.db
+        .insert(schema.items)
+        .select(sql`select ${e.id}, ${userId}, ${e.vaultId},
+        ${e.revisionId}, ${e.cryptoVersion}, ${e.keyVersion}, ${row.version}, ${e.updatedAt},
+        ${Number(e.deleted)}, ${JSON.stringify(e)} where ${authorized}`)
+        .onConflictDoNothing()
+        .run();
     } else {
       await this.db
         .update(schema.items)
@@ -61,6 +71,7 @@ export class D1ItemRepository implements ItemRepository {
             eq(schema.items.userId, userId),
             eq(schema.items.vaultId, e.vaultId),
             eq(schema.items.version, mutation.baseVersion),
+            authorized,
           ),
         )
         .run();
@@ -72,6 +83,21 @@ export class D1ItemRepository implements ItemRepository {
         throw new Error("MUTATION_REUSE");
       return { ok: true as const, event: saved };
     }
+    const vault = await this.db
+      .select()
+      .from(schema.vaults)
+      .where(
+        and(
+          eq(schema.vaults.id, e.vaultId),
+          eq(schema.vaults.userId, userId),
+          eq(schema.vaults.deleted, false),
+          sql`(${schema.vaults.userId} = ${actorId} or exists (select 1 from workspace_members m
+        where m.workspace_id = ${e.vaultId} and m.user_id = ${actorId}))`,
+        ),
+      )
+      .get();
+    if (!vault) throw new Error("ITEM_NOT_FOUND");
+    if (vault.keyVersion !== e.keyVersion) throw new Error("KEY_REFRESH_REQUIRED");
     const current = await this.db
       .select()
       .from(schema.items)

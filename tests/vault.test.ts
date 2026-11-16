@@ -53,6 +53,9 @@ import {
   encryptWorkspaceInvitation,
   openWorkspaceInvitation,
   encode,
+  rotateVault,
+  rotateWorkspace,
+  decryptAttachment,
 } from "../packages/crypto/src/index";
 import { ApiError } from "../packages/api-client/src/index";
 import { synchronize } from "../packages/sync/src/index";
@@ -238,9 +241,7 @@ it.each(["removed", "conflicted"])(
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ cloud: true, approved: true });
 
-    if (condition === "removed")
-      await expect(syncNow()).rejects.toThrow("不正な保管庫のアイテム");
-    else await syncNow();
+    await syncNow();
 
     expect(await db.queue.toArray()).toEqual([queued]);
     expect(useVault.getState()).toMatchObject({ pending: 1, workspaceId: personal, items: [] });
@@ -248,8 +249,32 @@ it.each(["removed", "conflicted"])(
     expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
       condition === "conflicted" ? 1 : 0,
     );
+    if (condition === "removed") {
+      expect((await db.meta.get("workspaces"))?.value).toContainEqual({ ...shared, revoked: true });
+      await lockVault();
+      await openVault(initial.recoveryKey, true);
+      expect(useVault.getState()).toMatchObject({ workspaceId: personal, items: [] });
+      expect(await db.queue.toArray()).toEqual([queued]);
+    }
   },
 );
+
+it("rejects a workspace key generation rollback without replacing cached keys", async () => {
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  const opened = new Map(initial.keys);
+  await unlockWorkspaces(opened, initial.bundle, [shared]);
+  const next = await rotateWorkspace(initial.bundle, opened, shared);
+  await db.meta.put({ key: "workspaces", value: [next] });
+  await switchWorkspace(shared.id);
+  const fetch = vi.fn(async (path: string) =>
+    Response.json(path === "/api/keys" ? { bundle: initial.bundle, version: 1 } : [shared]),
+  );
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ cloud: true, approved: true });
+  await expect(syncNow()).rejects.toThrow("鍵バージョンの巻き戻し");
+  expect(useVault.getState().workspaces.find((w) => w.id === shared.id)?.keyVersion).toBe(2);
+  expect((await db.meta.get("workspaces"))?.value).toContainEqual(next);
+});
 
 it("requires a connected approved account to create or join a workspace", async () => {
   await expect(createWorkspace("Team")).rejects.toThrow("パスキー");
@@ -1850,6 +1875,110 @@ it("locks and clears content when rotation fails", async () => {
   ).rejects.toThrow();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
   expect(await db.bundle()).toEqual(initial.bundle);
+});
+
+it.each([false, true])(
+  "upgrades offline edits and attachments after rotation, including lost uploads: %s",
+  async (alreadyUploaded) => {
+    const item = createItem();
+    await save(item);
+    const vault = initial.bundle.vaults[0];
+    const original = await encryptAttachment(
+      initial.keys.get(vault.id)!,
+      vault.id,
+      1,
+      new Uint8Array([7, 8, 9]),
+    );
+    await db.attachments.put({ id: original.id, asset: original, uploaded: 0 });
+    const next = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
+    let fail = !alreadyUploaded;
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path.startsWith("/api/files/")) {
+        if (init?.method === "GET")
+          return alreadyUploaded
+            ? Response.json(original)
+            : Response.json({ error: "NOT_FOUND" }, { status: 404 });
+        if (fail) throw new TypeError("upload interrupted");
+        return Response.json({ id: original.id });
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(body.item.keyVersion).toBe(2);
+        return Response.json({ item: body.item, mutationId: body.id, version: 1, cursor: 1 });
+      }
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ cloud: true, approved: true });
+    await syncNow();
+    expect(useVault.getState().phase).toBe("locked");
+    expect((await db.queue.toArray())[0].item.keyVersion).toBe(1);
+    await openVault(initial.recoveryKey, true);
+    if (fail) {
+      await expect(syncNow()).rejects.toThrow("upload interrupted");
+      expect(await db.queue.count()).toBe(1);
+      expect((await db.attachments.get(original.id))?.uploaded).toBe(0);
+      fail = false;
+    }
+    await syncNow();
+    expect(await db.queue.count()).toBe(0);
+    expect(useVault.getState().items).toEqual([item]);
+    const stored = (await db.attachments.get(original.id))!;
+    expect(stored).toMatchObject({
+      uploaded: 1,
+      asset: { id: original.id, keyVersion: alreadyUploaded ? 1 : 2 },
+    });
+    expect(
+      await decryptAttachment(await unlock(next, initial.recoveryKey, true), stored.asset),
+    ).toEqual(new Uint8Array([7, 8, 9]));
+    if (alreadyUploaded)
+      expect(
+        fetch.mock.calls.filter(
+          ([path, init]) => path.startsWith("/api/files/") && init?.method === "PUT",
+        ),
+      ).toHaveLength(0);
+  },
+);
+
+it("recovers an unacknowledged old-key write through a conflict after rotation", async () => {
+  const item = createItem();
+  await save(item);
+  const original = (await db.items.get(item.id))!.item;
+  const vault = initial.bundle.vaults[0];
+  const next = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
+  const events = [syncEvent(original)];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      expect(body.item.keyVersion).toBe(2);
+      if (body.baseVersion === 0)
+        return Response.json({ item: original, version: 1 }, { status: 409 });
+      expect(body.baseVersion).toBe(1);
+      const event = { ...syncEvent(body.item), version: 2, cursor: 2 };
+      events.push(event);
+      return Response.json(event);
+    }
+    const cursor = Number(new URL(path, "http://localhost").searchParams.get("cursor"));
+    return Response.json({
+      events: events.filter((event) => event.cursor > cursor),
+      cursor: events.at(-1)!.cursor,
+      more: false,
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ cloud: true, approved: true });
+  await syncNow();
+  await openVault(initial.recoveryKey, true);
+  await syncNow();
+  expect(events).toHaveLength(2);
+  expect(await db.queue.count()).toBe(0);
+  expect(await db.conflicts.count()).toBe(0);
+  expect(useVault.getState().items).toEqual([item]);
+  expect(await db.items.get(item.id)).toMatchObject({ version: 2, item: { keyVersion: 2 } });
 });
 
 it("disconnects the cloud session while keeping local data", async () => {

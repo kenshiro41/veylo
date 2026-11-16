@@ -36,6 +36,7 @@ const { accounts, items, webauthn } = vi.hoisted(() => ({
     addInvitation: vi.fn(),
     invitation: vi.fn(),
     joinWorkspace: vi.fn(),
+    stopSharing: vi.fn(),
   },
   items: { pull: vi.fn(), push: vi.fn() },
   webauthn: {
@@ -105,6 +106,8 @@ beforeEach(() => {
     device: { id: deviceId, status: "approved" },
   });
   accounts.account.mockResolvedValue({ id: userId, bundle, bundleVersion: 1 });
+  accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
+  accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false });
 });
 
@@ -320,6 +323,7 @@ it("validates workspace keys and ownership for creation, renaming and invitation
   expect((await call(`/workspaces/${workspace.id}/invitations`, invitation)).status).toBe(201);
   expect(accounts.addInvitation).toHaveBeenCalledWith(
     expect.objectContaining({ tokenHash: expect.any(String), workspaceId: workspace.id }),
+    1,
   );
   expect(accounts.addInvitation.mock.calls[0][0].tokenHash).not.toBe(invitation.token);
   accounts.vault.mockResolvedValue({ ...sharedVault, userId: crypto.randomUUID() });
@@ -353,7 +357,7 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   });
   items.push.mockResolvedValue({ ok: true, event: syncEvent(change) });
   expect((await call("/sync", mutation)).status).toBe(200);
-  expect(items.push).toHaveBeenCalledWith(ownerId, mutation);
+  expect(items.push).toHaveBeenCalledWith(ownerId, mutation, userId);
   items.pull.mockResolvedValue({ events: [], cursor: 0, more: false });
   expect((await call(`/sync?workspace=${workspaceId}&cursor=0`)).status).toBe(200);
   expect(items.pull).toHaveBeenCalledWith(ownerId, 0, workspaceId);
@@ -387,7 +391,7 @@ it("returns a retryable error when a saved sync event cannot be broadcast", asyn
   expect(await result(await call("/sync", mutation))).toEqual({
     status: 503, body: { error: "REALTIME_UNAVAILABLE" },
   });
-  expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation);
+  expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
 });
 
 it.each(["workspace", "notes", undefined])(
@@ -797,7 +801,7 @@ it("logs only a fixed failure code when a database write error contains private 
   expect(logged).toHaveBeenCalledExactlyOnceWith("API_REQUEST_FAILED");
 });
 
-it("accepts current and historical keys, returning precise conflicts and rejecting unknown versions", async () => {
+it("accepts current keys and precise conflicts but rejects retired and unknown write keys", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   const mutation = { id: item.revisionId, baseVersion: 0, item };
   const event = syncEvent(item);
@@ -805,7 +809,7 @@ it("accepts current and historical keys, returning precise conflicts and rejecti
     .mockResolvedValueOnce({ ok: true, event })
     .mockResolvedValueOnce({ ok: false, item, version: 2 });
   expect(await result(await call("/sync", mutation))).toEqual({ status: 200, body: event });
-  expect(items.push).toHaveBeenCalledWith(userId, mutation);
+  expect(items.push).toHaveBeenCalledWith(userId, mutation, userId);
   expect(await result(await call("/sync", mutation))).toEqual({
     status: 409,
     body: { item, version: 2 },
@@ -813,16 +817,41 @@ it("accepts current and historical keys, returning precise conflicts and rejecti
   expect(
     await result(await call("/sync", { ...mutation, item: { ...item, keyVersion: 999 } })),
   ).toEqual({ status: 422, body: { error: "KEY_REFRESH_REQUIRED" } });
-  accounts.account.mockResolvedValueOnce({
+  accounts.vault.mockResolvedValueOnce({ ...bundle.vaults[0], keyVersion: 2 });
+  expect((await call("/sync", mutation)).status).toBe(422);
+  expect(items.push).toHaveBeenCalledTimes(2);
+});
+
+it("rejects an offline write encrypted with a retired key before persisting it", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  accounts.account.mockResolvedValue({
     bundle: {
       ...bundle,
       vaults: [
-        { ...bundle.vaults[0], keyVersion: 2, previous: [{ ...bundle.vaults[0], keyVersion: 1 }] },
+        {
+          ...bundle.vaults[0],
+          keyVersion: 2,
+          previous: [bundle.vaults[0]],
+        },
       ],
     },
   });
-  items.push.mockResolvedValueOnce({ ok: true, event });
-  expect((await call("/sync", mutation)).status).toBe(200);
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], keyVersion: 2 });
+  items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 422,
+    body: { error: "KEY_REFRESH_REQUIRED" },
+  });
+  expect(items.push).not.toHaveBeenCalled();
+});
+
+it("reports a key change racing with persistence as requiring a refresh", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  items.push.mockRejectedValueOnce(new Error("KEY_REFRESH_REQUIRED"));
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 422,
+    body: { error: "KEY_REFRESH_REQUIRED" },
+  });
 });
 
 it.each([undefined, { deleted: true, kind: "notes" }, { deleted: false, kind: "passwords" }])(
@@ -883,6 +912,8 @@ it("uploads immutable attachments under the account namespace and accepts exact 
       vaultId: asset.vaultId,
       objectKey: `${userId}/${asset.id}`,
     }),
+    1,
+    userId,
   );
   files.get.mockResolvedValueOnce({ text: async () => "different encrypted content" });
   expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
@@ -891,6 +922,86 @@ it("uploads immutable attachments under the account namespace and accepts exact 
   });
   files.put.mockResolvedValueOnce(null);
   expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(409);
+});
+
+it("requires a recently authenticated workspace owner and valid wrapping key to stop sharing", async () => {
+  const id = crypto.randomUUID();
+  const access = {
+    vaultId: bundle.vaults[0].id,
+    keyVersion: 1,
+    wrappedKey: bundle.vaults[0].master,
+  };
+  const body = { access, metadata: bundle.vaults[0].master, baseVersion: 1 };
+  accounts.vault.mockResolvedValue({ id, userId, kind: "workspace", keyVersion: 1 });
+  accounts.stopSharing.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(200);
+  expect(accounts.stopSharing).toHaveBeenCalledWith(
+    userId,
+    { id, ownerId: userId, access, metadata: body.metadata },
+    1,
+  );
+  expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(409);
+  expect(
+    (
+      await call(`/workspaces/${id}/stop-sharing`, {
+        ...body,
+        access: { ...access, vaultId: crypto.randomUUID() },
+      })
+    ).status,
+  ).toBe(400);
+  for (const vault of [
+    undefined,
+    { userId: crypto.randomUUID(), kind: "workspace" },
+    { userId, kind: "notes" },
+    { userId, kind: "workspace", deleted: true },
+  ]) {
+    accounts.vault.mockResolvedValueOnce(vault);
+    expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(403);
+  }
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1 },
+    device: { status: "approved" },
+  });
+  expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(403);
+  expect(accounts.stopSharing).toHaveBeenCalledTimes(2);
+});
+
+it("rejects an invitation created with a retired workspace key", async () => {
+  const id = crypto.randomUUID();
+  accounts.vault.mockResolvedValueOnce({ id, userId, kind: "workspace", keyVersion: 2 });
+  accounts.addInvitation.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect(
+    (
+      await call(`/workspaces/${id}/invitations`, {
+        id: crypto.randomUUID(),
+        token: "A".repeat(43),
+        encryptedKey: bundle.vaults[0].master,
+      })
+    ).status,
+  ).toBe(409);
+});
+
+it("rejects old-generation file writes and fences metadata registration against rotation", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], keyVersion: 2 });
+  expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(422);
+  expect(files.put).not.toHaveBeenCalled();
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect((await call(`/files/${asset.id}`, { ...asset, keyVersion: 2 }, "PUT")).status).toBe(422);
+  expect(files.put).toHaveBeenCalledWith(
+    `${userId}/${asset.id}/2`,
+    expect.any(String),
+    expect.any(Object),
+  );
+  accounts.attachment.mockResolvedValueOnce({ objectKey: `${userId}/${asset.id}` });
+  expect((await call(`/files/${asset.id}`, { ...asset, keyVersion: 2 }, "PUT")).status).toBe(409);
 });
 
 it("validates attachment ownership, path identity and stored JSON before returning bytes", async () => {

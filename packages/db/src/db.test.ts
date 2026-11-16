@@ -97,6 +97,7 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   expect(await accounts.invitation(invite.id, invite.tokenHash)).toBeUndefined();
   expect(await accounts.listWorkspaces(member.bundle.id)).toContainEqual({
     ...workspace,
+    keyVersion: 1,
     access: memberAccess,
   });
   expect(await accounts.vault(member.bundle.id, workspace.id)).toMatchObject({
@@ -133,6 +134,112 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   expect(
     await accounts.joinWorkspace(outsider.bundle.id, expiredId, invite.tokenHash, access),
   ).toBe(false);
+});
+
+it("atomically stops sharing, rejects stale rotations and invitations, and fences old writes", async () => {
+  const owner = await register();
+  const member = await register();
+  const other = await register();
+  const vault = owner.bundle.vaults[0];
+  const workspace: Workspace = {
+    id: crypto.randomUUID(),
+    ownerId: owner.bundle.id,
+    metadata: vault.master,
+    access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
+  };
+  await accounts.createWorkspace(owner.bundle.id, workspace);
+  const invitation = {
+    id: crypto.randomUUID(),
+    workspaceId: workspace.id,
+    tokenHash: "token",
+    encryptedKey: vault.master,
+    expiresAt: Date.now() + 60000,
+  };
+  await accounts.addInvitation(invitation);
+  await accounts.joinWorkspace(member.bundle.id, invitation.id, invitation.tokenHash, {
+    ...workspace.access!,
+    vaultId: member.bundle.vaults[0].id,
+  });
+  const pending = { ...invitation, id: crypto.randomUUID() };
+  await accounts.addInvitation(pending);
+  const change = mutation(workspace.id);
+  await items.push(owner.bundle.id, change, member.bundle.id);
+  const next = {
+    ...workspace,
+    keyVersion: 2,
+    metadata: vault.recovery,
+    access: { ...workspace.access!, wrappedKey: vault.recovery },
+  };
+  expect(await accounts.stopSharing(member.bundle.id, next, 1)).toBe(false);
+  await d1
+    .prepare(
+      "CREATE TRIGGER test_stop_sharing_failure BEFORE DELETE ON workspace_invitations BEGIN SELECT RAISE(ABORT, 'test interruption'); END",
+    )
+    .run();
+  try {
+    await expect(accounts.stopSharing(owner.bundle.id, next, 1)).rejects.toThrow();
+  } finally {
+    await d1.prepare("DROP TRIGGER test_stop_sharing_failure").run();
+  }
+  expect(await accounts.vault(member.bundle.id, workspace.id)).toMatchObject({ keyVersion: 1 });
+  expect(
+    (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id),
+  ).toMatchObject({ metadata: workspace.metadata, access: workspace.access });
+  expect(await accounts.invitation(pending.id, pending.tokenHash)).toBeDefined();
+  const results = await Promise.all([
+    accounts.stopSharing(owner.bundle.id, next, 1),
+    accounts.stopSharing(owner.bundle.id, { ...next, access: workspace.access }, 1),
+  ]);
+  expect(results.filter(Boolean)).toHaveLength(1);
+  const current = (await accounts.listWorkspaces(owner.bundle.id)).find(
+    (w) => w.id === workspace.id,
+  )!;
+  expect(current.keyVersion).toBe(2);
+  expect(await accounts.vault(member.bundle.id, workspace.id)).toBeUndefined();
+  expect(await accounts.approvedWorkspaceSessions(workspace.id)).toEqual([
+    { id: owner.sessionHash },
+  ]);
+  expect(await accounts.invitation(pending.id, pending.tokenHash)).toBeUndefined();
+  expect(
+    await accounts.joinWorkspace(other.bundle.id, pending.id, pending.tokenHash, workspace.access!),
+  ).toBe(false);
+  expect(
+    (await accounts.addInvitation({ ...pending, id: crypto.randomUUID() }, 1)).meta.changes,
+  ).toBe(0);
+  const stale = mutation(workspace.id, change.item.id, 1);
+  await expect(items.push(owner.bundle.id, stale)).rejects.toThrow("KEY_REFRESH_REQUIRED");
+  await expect(items.push(owner.bundle.id, mutation(workspace.id))).rejects.toThrow(
+    "KEY_REFRESH_REQUIRED",
+  );
+  const fresh = mutation(workspace.id, change.item.id, 1);
+  fresh.item.keyVersion = 2;
+  await expect(items.push(owner.bundle.id, fresh, member.bundle.id)).rejects.toThrow(
+    "ITEM_NOT_FOUND",
+  );
+  expect(await items.push(owner.bundle.id, fresh)).toMatchObject({
+    ok: true,
+    event: { version: 2 },
+  });
+  const file = {
+    id: crypto.randomUUID(),
+    userId: owner.bundle.id,
+    vaultId: workspace.id,
+    objectKey: "test/2",
+    createdAt: Date.now(),
+  };
+  expect((await accounts.addAttachment(file, 1)).meta.changes).toBe(0);
+  expect((await accounts.addAttachment(file, 2, member.bundle.id)).meta.changes).toBe(0);
+  expect((await accounts.addAttachment(file, 2)).meta.changes).toBe(1);
+  expect(await accounts.stopSharing(owner.bundle.id, { ...next, metadata: vault.master }, 1)).toBe(
+    false,
+  );
+  expect(
+    (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id),
+  ).toEqual(current);
+  const renewed = { ...pending, id: crypto.randomUUID() };
+  await accounts.addInvitation(renewed, 2);
+  expect(await accounts.stopSharing(owner.bundle.id, current, 1)).toBe(false);
+  expect(await accounts.invitation(renewed.id, renewed.tokenHash)).toBeDefined();
 });
 
 it("renames personal and shared workspaces only for their owner", async () => {
