@@ -12,6 +12,7 @@ import {
   report,
 } from "../application/vault.client";
 import { Icon } from "./icon";
+import { Field } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
 
 async function loadDevices(signal?: AbortSignal) {
@@ -25,6 +26,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
   const approved = useVault((state) => state.approved);
   const currentDeviceId = useVault((state) => state.deviceId);
   const { busy, message, perform } = useAsyncAction();
+  const [approvalId, setApprovalId] = useState("");
   const [data, setData] = useState<{ devices: Device[]; sessionCount: number }>({
     devices: [],
     sessionCount: 0,
@@ -67,6 +69,9 @@ export default function DeviceSettings({ close }: { close: () => void }) {
       ) : !approved ? (
         <>
           <p className="notice">既存の端末からこのブラウザを承認してください。</p>
+          <Field label="この端末の承認ID">
+            <input readOnly value={currentDeviceId ?? ""} />
+          </Field>
           <Button label="承認状態を確認" isLoading={busy} onClick={() => void perform(checkApproval)} />
           <Button
             label="セッションを終了"
@@ -95,6 +100,19 @@ export default function DeviceSettings({ close }: { close: () => void }) {
           <h3 className="settings-heading">
             登録端末 <small>{data.sessionCount}個の有効なセッション</small>
           </h3>
+          {data.devices.some((device) => device.status === "pending") && (
+            <>
+              <p>新しい端末に表示された承認IDを入力してください。一致する端末だけを承認できます。</p>
+              <Field label="新しい端末の承認ID">
+                <input
+                  value={approvalId}
+                  onChange={(e) => setApprovalId(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </Field>
+            </>
+          )}
           {data.devices.map((device) => (
             <div className="device-row" key={device.id}>
               <span className="device-icon">
@@ -116,6 +134,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
                 <Button
                   label={device.status === "pending" ? "承認" : "失効"}
                   size="sm"
+                  isDisabled={device.status === "pending" && approvalId.trim() !== device.id}
                   onClick={() =>
                     void perform(async () => {
                       await reauthenticate();
@@ -123,6 +142,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
                         `/devices/${device.id}/${device.status === "pending" ? "approve" : "revoke"}`,
                         {},
                       );
+                      setApprovalId("");
                       if (device.id === currentDeviceId) await disconnect();
                       else setData(await loadDevices());
                     }, "端末を更新しました")

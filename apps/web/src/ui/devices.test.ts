@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DeviceSettings from "./devices.client";
+import Gate from "./gate.client";
 import { useVault } from "../application/vault.client";
 
 vi.mock("@simplewebauthn/browser", () => ({
@@ -43,6 +44,53 @@ it("requests no device data before login and device approval", async () => {
   flushSync(() => useVault.setState({ cloud: true }));
   await expect.element(page.getByRole("button", { name: "承認状態を確認" })).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["gate", "settings"])("shows the pending browser's full approval ID in %s", async (screen) => {
+  const id = crypto.randomUUID();
+  useVault.setState({ cloud: true, approved: false, deviceId: id });
+  flushSync(() => root.render(screen === "gate"
+    ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn() })
+    : createElement(DeviceSettings, { close: vi.fn() })));
+  await expect.element(page.getByLabelText("この端末の承認ID")).toHaveValue(id);
+  expect(page.getByLabelText("この端末の承認ID").element()).toHaveAttribute("readonly");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("approves only the pending browser whose full ID was entered, even when names and prefixes match", async () => {
+  const first = { ...device("pending"), id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001" };
+  const second = { ...first, id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002" };
+  const current = device("approved");
+  useVault.setState({ cloud: true, approved: true, deviceId: current.id });
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/devices") return Response.json([current, first, second]);
+    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === `/api/devices/${second.id}/approve`) second.status = "approved";
+    return Response.json({ challenge: "challenge", ok: true });
+  });
+  mount();
+  const approveFirst = page.getByRole("button", { name: "承認", exact: true }).nth(0);
+  const approveSecond = page.getByRole("button", { name: "承認", exact: true }).nth(1);
+  await expect.element(approveFirst).toBeDisabled();
+  await expect.element(approveSecond).toBeDisabled();
+  const input = page.getByLabelText("新しい端末の承認ID");
+  await input.fill(first.id.slice(0, 8));
+  await expect.element(approveFirst).toBeDisabled();
+  await expect.element(approveSecond).toBeDisabled();
+  await input.fill(first.id);
+  await expect.element(approveFirst).toBeEnabled();
+  await expect.element(approveSecond).toBeDisabled();
+  await input.fill(second.id);
+  await expect.element(approveFirst).toBeDisabled();
+  await expect.element(approveSecond).toBeEnabled();
+  await approveSecond.click();
+  await expect.element(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await expect.element(input).toHaveValue("");
+  await expect.element(approveFirst).toBeDisabled();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/devices", "/api/sessions", "/api/auth/reauth/options", "/api/auth/reauth/verify",
+    `/api/devices/${second.id}/approve`, "/api/devices", "/api/sessions",
+  ]);
 });
 
 it("loads approved devices and sessions without refetching on unrelated vault changes", async () => {

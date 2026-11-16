@@ -574,6 +574,16 @@ it("allows pending devices to inspect identity and logout, but denies data acces
   expect(logout.status).toBe(200);
   expect(cookies()).toContain("veylo_session=;");
   expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
+  for (const [path, body] of [
+    [`/devices/${deviceId}/approve`, {}],
+    ["/auth/reauth/options", {}],
+    ["/keys", { bundle, baseVersion: 1 }],
+  ] as const)
+    expect(await result(await call(path, body))).toEqual({
+      status: 403, body: { error: "DEVICE_APPROVAL_REQUIRED" },
+    });
+  expect(accounts.changeDevice).not.toHaveBeenCalled();
+  expect(accounts.updateKeys).not.toHaveBeenCalled();
   expect((await call("/sessions/revoke", {})).status).toBe(403);
   expect(accounts.removeSessions).not.toHaveBeenCalled();
 });
@@ -639,6 +649,7 @@ it("requires recent authentication for key and device changes at the exact expir
     for (const [path, body] of [
       ["/keys", { bundle, baseVersion: 1 }],
       ["/sessions/revoke", {}],
+      [`/devices/${deviceId}/approve`, {}],
       [`/devices/${deviceId}/revoke`, {}],
     ] as const)
       expect(await result(await call(path, body))).toEqual({

@@ -23,6 +23,7 @@ export default function Gate({
   const phase = useVault((state) => state.phase);
   const cloud = useVault((state) => state.cloud);
   const approved = useVault((state) => state.approved);
+  const deviceId = useVault((state) => state.deviceId);
   const creating = phase === "setup";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -166,6 +167,9 @@ export default function Gate({
           {cloud && !approved && (
             <>
               <p className="notice">既存端末の「設定 → 端末管理」で、この端末を承認してください。</p>
+              <Field label="この端末の承認ID">
+                <input readOnly value={deviceId ?? ""} />
+              </Field>
               <Button
                 label="セッションを終了"
                 isLoading={authenticating}

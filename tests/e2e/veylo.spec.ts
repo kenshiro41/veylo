@@ -590,18 +590,25 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   };
   collision.item.revisionId = collision.id;
   expect((await api(page, "/sync", collision)).status).toBe(409);
-  const credentials = await auth.cdp.send("WebAuthn.getCredentials", {
-    authenticatorId: auth.authenticatorId,
-  });
   const second = await browser.newContext();
   const newPage = await second.newPage();
   await newPage.goto("/");
   const otherAuth = await passkey(newPage);
-  for (const credential of credentials.credentials)
-    await otherAuth.cdp.send("WebAuthn.addCredential", {
-      authenticatorId: otherAuth.authenticatorId,
-      credential,
+  // The emulated security key moves between browsers; keep its signature counter in sync.
+  async function copyPasskey(source: typeof auth, destination: typeof auth) {
+    const { credentials } = await source.cdp.send("WebAuthn.getCredentials", {
+      authenticatorId: source.authenticatorId,
     });
+    await destination.cdp.send("WebAuthn.clearCredentials", {
+      authenticatorId: destination.authenticatorId,
+    });
+    for (const credential of credentials)
+      await destination.cdp.send("WebAuthn.addCredential", {
+        authenticatorId: destination.authenticatorId,
+        credential,
+      });
+  }
+  await copyPasskey(auth, otherAuth);
   await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(
     newPage.getByText("既存端末の「設定 → 端末管理」で、この端末を承認してください。"),
@@ -611,8 +618,22 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   const list = deviceSchema.array().parse((await api(page, "/devices")).body);
   const pending = list.find((d) => d.status === "pending")!;
   expect(pending).toBeTruthy();
-  expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(200);
+  await expect(newPage.getByLabel("この端末の承認ID")).toHaveValue(pending.id);
+  expect((await api(newPage, `/devices/${pending.id}/approve`, {})).status).toBe(403);
+  await copyPasskey(otherAuth, auth);
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "端末管理", exact: true }).click();
+  const approve = page.getByRole("button", { name: "承認", exact: true });
+  await expect(approve).toBeDisabled();
+  await page.getByLabel("新しい端末の承認ID").fill(pending.id);
+  await approve.click();
+  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await copyPasskey(auth, otherAuth);
+  expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(404);
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await newPage.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
+  await expect(newPage.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(newPage.getByLabel("ページタイトル")).not.toBeVisible();
   const pageSockets: string[] = [];
   newPage.on("websocket", (socket) => pageSockets.push(socket.url()));
   await newPage.getByLabel("マスターパスワード", { exact: true }).fill(master);
