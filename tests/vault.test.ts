@@ -56,6 +56,8 @@ import {
   rotateVault,
   rotateWorkspace,
   decryptAttachment,
+  open,
+  seal,
 } from "../packages/crypto/src/index";
 import { ApiError } from "../packages/api-client/src/index";
 import { synchronize } from "../packages/sync/src/index";
@@ -1440,7 +1442,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
   expect(JSON.stringify(await db.items.toArray())).not.toContain("local title");
 });
 
-it.each(["ciphertext", "document", "vault", "revision", "key-generation", "payload-id", "tombstone", "crdt"])(
+it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
   "rejects an unauthentic %s update before replacing saved CRDT data or advancing the cursor",
   async (change) => {
     const item = createItem();
@@ -1453,10 +1455,8 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation", "paylo
       id: string;
       crdt: { state: string };
     };
-    if (change === "payload-id") value.id = crypto.randomUUID();
-    if (change === "crdt") value.crdt.state = "AAAA";
     const remote = await encryptItem(
-      initial.keys.get(vault.id)!, vault.id, 1, item.id, value, change === "tombstone",
+      initial.keys.get(vault.id)!, vault.id, 1, item.id, value,
     );
     if (change === "ciphertext") remote.content.data = "AAAA";
     if (change === "document") remote.id = crypto.randomUUID();
@@ -1478,6 +1478,107 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation", "paylo
     await lockVault();
     await openVault(initial.recoveryKey, true);
     expect(useVault.getState().items).toEqual([item]);
+  },
+);
+
+it.each([
+  ["pull", "crdt"], ["conflict", "crdt"], ["realtime", "crdt"],
+  ["pull", "payload-id"], ["pull", "tombstone"], ["pull", "schema"], ["pull", "json"],
+])(
+  "isolates an authenticated %s update with invalid %s, syncs later pages, and restores good history",
+  async (channel, invalid) => {
+    const item = createItem();
+    await save(item);
+    if (channel !== "conflict") await db.queue.clear();
+    const good = (await db.items.get(item.id))!.item;
+    const vault = initial.bundle.vaults[0];
+    const key = initial.keys.get(vault.id)!;
+    const value = (await decryptItem(key, good)) as { id: string; title: unknown; crdt: { state: string } };
+    if (invalid === "crdt") value.crdt.state = "AAAA";
+    if (invalid === "payload-id") value.id = crypto.randomUUID();
+    if (invalid === "schema") value.title = 123;
+    const bad = await encryptItem(key, vault.id, 1, item.id, value, invalid === "tombstone");
+    if (invalid === "json") {
+      const aad = (purpose: string) => JSON.stringify([
+        "veylo", 1, purpose, bad.vaultId, bad.id, bad.revisionId,
+        bad.keyVersion, bad.updatedAt, bad.deleted,
+      ]);
+      const raw = await open(key, bad.wrappedKey, aad("item-key"));
+      try {
+        const contentKey = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+        bad.content = await seal(contentKey, new TextEncoder().encode("{"), aad("content"));
+      } finally {
+        raw.fill(0);
+      }
+    }
+    const otherItem = { ...createItem(), title: "healthy page" };
+    const otherPage = loadPage(otherItem, otherItem.id);
+    let other: EncryptedItem;
+    try {
+      other = await encryptItem(key, vault.id, 1, otherItem.id, snapshotPage(otherPage));
+    } finally {
+      otherPage.doc.destroy();
+    }
+    let version = 1;
+    let remote = bad;
+    const events = [syncEvent(bad), syncEvent(other, 2)];
+    let receive!: (event: { data: string }) => void;
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        set onmessage(handler: typeof receive) {
+          receive = handler;
+        }
+        close() {}
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json([]);
+        if (path === "/api/turnstile/status") return Response.json({ ok: true });
+        if (path === "/api/sync") {
+          const mutation = JSON.parse(String(init?.body));
+          if (mutation.baseVersion !== version)
+            return Response.json({ item: remote, version }, { status: 409 });
+          remote = mutation.item;
+          version++;
+          const event = { ...syncEvent(remote, events.length + 1), version };
+          events.push(event);
+          return Response.json(event);
+        }
+        const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
+        const page = events.filter((event) => event.cursor > cursor);
+        return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+      }),
+    );
+    useVault.setState({ cloud: true, approved: true });
+    const stop = channel === "realtime" ? watchPage(item.id) : () => {};
+    try {
+      if (channel === "realtime") {
+        await expect.poll(() => typeof receive).toBe("function");
+        receive({ data: JSON.stringify({ type: "event", event: events[0] }) });
+      }
+      await syncNow();
+      expect((await db.items.get(item.id))?.item).toEqual(good);
+      expect(useVault.getState().items).toEqual(expect.arrayContaining([item, otherItem]));
+      expect(useVault.getState().error).toContain("隔離");
+      expect((await db.meta.get("cursor"))?.value).toBe(2);
+      expect(await db.revisions.get(bad.revisionId)).toBeUndefined();
+      expect(await db.conflicts.count()).toBe(0);
+      expect((await history(item.id)).some((r) => r.id === good.revisionId)).toBe(true);
+      await lockVault();
+      await openVault(initial.recoveryKey, true);
+      expect(useVault.getState().items).toEqual(expect.arrayContaining([item, otherItem]));
+      await save((await history(item.id)).find((r) => r.id === good.revisionId)!.item);
+      await syncNow();
+      expect(await db.queue.count()).toBe(0);
+      expect(await decryptItem(key, remote)).toMatchObject(item);
+      expect(await db.meta.get(`quarantine:${vault.id}:${item.id}`)).toBeUndefined();
+    } finally {
+      stop();
+    }
   },
 );
 

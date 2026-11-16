@@ -17,6 +17,54 @@ it("loads absent and persisted bundles", async () => {
   expect(await db.bundle()).toEqual(value);
 });
 
+it("keeps only the latest rejected snapshot and ignores stale events for a quarantined new page", async () => {
+  const item = encryptedItem();
+  const later = { ...item, revisionId: crypto.randomUUID() };
+  const key = `quarantine:${item.vaultId}:${item.id}`;
+  await db.quarantine(item, 1, 1);
+  await db.quarantine(later, 2, 2);
+  await db.quarantine(item, 1, 1);
+  expect((await db.meta.get(key))?.value).toEqual({ item: later, version: 2 });
+  expect(await db.meta.where("key").startsWith("quarantine:").count()).toBe(1);
+  await db.apply(syncEvent(item));
+  expect(await db.items.count()).toBe(0);
+  expect(await db.revisions.count()).toBe(0);
+  const repaired = { ...item, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(repaired, 3));
+  expect((await db.items.get(item.id))?.item).toEqual(repaired);
+  expect(await db.meta.get(key)).toBeUndefined();
+});
+
+it("retains a newer valid conflict when an older rejected event arrives", async () => {
+  const item = encryptedItem();
+  await db.apply(syncEvent(item));
+  await db.save({ ...item, revisionId: crypto.randomUUID() });
+  const remote = { ...item, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(remote, 3));
+  const before = await db.conflicts.get(item.id);
+  await db.quarantine({ ...item, revisionId: crypto.randomUUID() }, 2, 2);
+  expect(await db.conflicts.get(item.id)).toEqual(before);
+  expect((await db.items.get(item.id))?.version).toBe(1);
+  expect(await db.meta.get(`quarantine:${item.vaultId}:${item.id}`)).toBeUndefined();
+});
+
+it("rolls back quarantine and version changes if rebasing the pending edit fails", async () => {
+  const item = encryptedItem();
+  await db.save(item);
+  const before = await db.items.get(item.id);
+  const queued = await db.queue.toArray();
+  const fail = () => { throw new Error("disk full"); };
+  db.queue.hook("updating", fail);
+  try {
+    await expect(db.quarantine({ ...item, revisionId: crypto.randomUUID() }, 2, 2)).rejects.toThrow("disk full");
+  } finally {
+    db.queue.hook("updating").unsubscribe(fail);
+  }
+  expect(await db.items.get(item.id)).toEqual(before);
+  expect(await db.queue.toArray()).toEqual(queued);
+  expect(await db.meta.toArray()).toEqual([]);
+});
+
 it("coalesces only the edited item, retains history, and uses its acknowledged base version", async () => {
   const a = encryptedItem();
   const b = encryptedItem();

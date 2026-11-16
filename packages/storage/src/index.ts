@@ -61,6 +61,28 @@ export class LocalStore extends Dexie {
       await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
     });
   }
+  async quarantine(item: EncryptedItem, version: number, cursor?: number) {
+    await this.transaction("rw", [this.items, this.queue, this.conflicts, this.meta], async () => {
+      const key = `quarantine:${item.vaultId}:${item.id}`;
+      const previous = (await this.meta.get(key))?.value as { version: number } | undefined;
+      const current = await this.items.get(item.id);
+      const conflict = await this.conflicts.get(item.id);
+      if (cursor !== undefined) {
+        const headKey = `sync-head:${item.vaultId}`;
+        const head = Number((await this.meta.get(headKey))?.value ?? 0);
+        if (cursor > head) await this.meta.put({ key: headKey, value: cursor });
+      }
+      if (version <= Math.max(current?.version ?? 0, previous?.version ?? 0, conflict?.version ?? 0))
+        return;
+      // Keep only the latest rejected ciphertext per page, outside usable data and history.
+      await this.meta.put({ key, value: { item, version } });
+      if (current) {
+        await this.items.update(item.id, { version });
+        await this.queue.where("item.id").equals(item.id).modify({ baseVersion: version });
+        await this.conflicts.delete(item.id);
+      }
+    });
+  }
   async apply(event: SyncEvent) {
     await this.transaction(
       "rw",
@@ -70,6 +92,11 @@ export class LocalStore extends Dexie {
         const head = Number((await this.meta.get(headKey))?.value ?? 0);
         if (event.cursor > head) await this.meta.put({ key: headKey, value: event.cursor });
         const current = await this.items.get(event.item.id);
+        const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
+        const rejected = (await this.meta.get(quarantineKey))?.value as
+          | { version: number }
+          | undefined;
+        if (rejected && event.version <= rejected.version) return;
         const known = await this.revisions.get(event.item.revisionId);
         if (known?.version && known.version !== event.version)
           throw new Error("過去の暗号文の再送を検出しました");
@@ -113,6 +140,7 @@ export class LocalStore extends Dexie {
           item: event.item,
           version: event.version,
         });
+        await this.meta.delete(quarantineKey);
       },
     );
   }

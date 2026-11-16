@@ -456,19 +456,48 @@ export const report = (e: unknown) => {
           : "処理に失敗しました",
   });
 };
-async function validateIncomingItem(item: EncryptedItem) {
+async function validateIncomingItem(item: EncryptedItem, isolate = false) {
   const epoch = generation;
-  const value = await decryptItem(itemKey(keys, item), item);
+  const value = await decryptItem(itemKey(keys, item), item).catch((error) => {
+    // JSON parsing happens only after both encrypted envelopes have authenticated.
+    if (isolate && error instanceof SyntaxError) return undefined;
+    throw error;
+  });
   if (epoch !== generation || useVault.getState().phase !== "open")
     throw new Error("保管庫はロックされています");
   if (useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId)?.kind === "passwords")
     return;
-  const page = crdt.loadPage(value, item.revisionId, item.deleted);
+  const current = pageDocuments.get(item.id);
+  const row = !current && (await db.items.get(item.id));
+  const candidate = current
+    ? crdt.loadPage(crdt.snapshotPage(current), current.base)
+    : row
+      ? crdt.loadPage(
+          await decryptItem(itemKey(keys, row.item), row.item),
+          row.item.revisionId,
+          row.item.deleted,
+        )
+      : undefined;
+  let page: PageDocument | undefined;
   try {
+    if (epoch !== generation || useVault.getState().phase !== "open")
+      throw new Error("保管庫はロックされています");
+    if (itemSchema.parse(value).id !== item.id) throw new Error("CRDT のページIDが一致しません");
+    page = crdt.loadPage(value, item.revisionId, item.deleted);
     if (page.id !== item.id || crdt.pageDeleted(page) !== item.deleted)
       throw new Error("CRDT の識別情報が一致しません");
+    if (candidate) crdt.mergePage(candidate, page);
+  } catch (error) {
+    if (!isolate || epoch !== generation || useVault.getState().phase !== "open") throw error;
+    report(
+      new Error(
+        "不正なページ更新を隔離しました。正常な内容は保持しています。ページ履歴から復元するか、所有者に確認してください",
+      ),
+    );
+    return false;
   } finally {
-    page.doc.destroy();
+    page?.doc.destroy();
+    candidate?.doc.destroy();
   }
 }
 async function refresh() {
@@ -972,8 +1001,9 @@ async function runSync() {
       realtimeEvents = [];
       for (const event of events) {
         if (event.item.vaultId !== currentVaultId) throw new Error("不正な保管庫の同期要求です");
-        await validateIncomingItem(event.item);
-        await db.apply(event);
+        if ((await validateIncomingItem(event.item, true)) === false)
+          await db.quarantine(event.item, event.version, event.cursor);
+        else await db.apply(event);
       }
       for (const vaultId of new Set([currentVaultId, ...pendingVaultIds])) {
         const shared = workspaces.some((w) => w.id === vaultId && w.access && !w.revoked);
@@ -1047,7 +1077,7 @@ async function runSync() {
               socket && vaultId === currentVaultId ? socket.push(mutation) : api.push(mutation),
           },
           vaultId,
-          validateIncomingItem,
+          (item) => validateIncomingItem(item, true),
         );
         if (vaultId === currentVaultId) {
           await mergeConflicts();

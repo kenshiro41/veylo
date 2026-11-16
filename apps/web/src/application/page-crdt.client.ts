@@ -3,7 +3,7 @@ import { BlockNoteEditor, type Block } from "@blocknote/core";
 import { blocksToYXmlFragment, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
 import { itemSchema, type Item } from "@veylo/core";
 import { decode, encode } from "@veylo/crypto";
-import { idSchema } from "@veylo/shared";
+import { encryptedItemSchema, idSchema } from "@veylo/shared";
 
 export interface PageDocument {
   doc: Y.Doc;
@@ -11,6 +11,7 @@ export interface PageDocument {
   base: string;
 }
 let converter: BlockNoteEditor | undefined;
+const maxContentLength = encryptedItemSchema.shape.content.shape.data.maxLength!;
 const editor = () => (converter ??= BlockNoteEditor.create());
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const identify = (blocks: unknown[], path: string): unknown[] =>
@@ -47,14 +48,18 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
   try {
     if (state !== undefined) {
       if (
+        !state ||
         state.v !== 1 ||
         !idSchema.safeParse(state.base).success ||
         typeof state.state !== "string" ||
-        state.state.length > 1_000_000 ||
+        state.state.length > maxContentLength ||
         !/^[A-Za-z0-9_-]+$/.test(state.state)
       )
         throw new Error("CRDT の形式が不正です");
       Y.applyUpdate(doc, decode(state.state), "remote");
+      // Wire values are full snapshots; unresolved operations could poison a later merge.
+      if (doc.store.pendingStructs || doc.store.pendingDs)
+        throw new Error("CRDT の依存する履歴が欠落しています");
     } else {
       // All devices migrating the same legacy revision must share the same seed operations.
       const clientId = doc.clientID;
@@ -113,7 +118,12 @@ export function mergePage(local: PageDocument, remote: PageDocument) {
   const candidate = loadPage(snapshotPage(local), local.base);
   try {
     Y.applyUpdate(candidate.doc, update, "remote");
-    readPage(candidate);
+    // AES-GCM adds a 16-byte tag before the full JSON snapshot is base64 encoded.
+    if (
+      new TextEncoder().encode(JSON.stringify(snapshotPage(candidate))).length + 16 >
+      maxContentLength * 3 / 4
+    )
+      throw new Error("CRDT のページが大きすぎます。複数のページに分けてください");
   } finally {
     candidate.doc.destroy();
   }

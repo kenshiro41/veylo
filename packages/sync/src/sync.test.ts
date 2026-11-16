@@ -12,7 +12,7 @@ import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
 
 const vaultId = crypto.randomUUID();
-const encrypted = (id = crypto.randomUUID()) =>
+const encrypted = (id: string = crypto.randomUUID()) =>
   encryptedItem({ id, vaultId, updatedAt: Date.now() });
 function server() {
   const events: SyncEvent[] = [];
@@ -54,6 +54,75 @@ afterEach(async () => {
 });
 
 describe("sync trust boundaries and recovery", () => {
+  it("quarantines a rejected page, keeps its good history, and continues with later events", async () => {
+    const db = store();
+    const transport = server();
+    const good = encrypted();
+    await db.apply(await transport.push({ id: good.revisionId, item: good, baseVersion: 0 }));
+    const bad = encrypted(good.id);
+    await transport.push({ id: bad.revisionId, item: bad, baseVersion: 1 });
+    const other = encrypted();
+    await transport.push({ id: other.revisionId, item: other, baseVersion: 0 });
+    const validate = async (item: EncryptedItem) => item.revisionId !== bad.revisionId;
+    await synchronize(db, transport, undefined, validate);
+    expect((await db.items.get(good.id))?.item).toEqual(good);
+    expect((await db.items.get(other.id))?.item).toEqual(other);
+    expect(await db.revisions.get(good.revisionId)).toBeDefined();
+    expect(await db.revisions.get(bad.revisionId)).toBeUndefined();
+    expect((await db.meta.get(`quarantine:${vaultId}:${good.id}`))?.value).toMatchObject({
+      item: bad,
+      version: 2,
+    });
+    expect((await db.meta.get("cursor"))?.value).toBe(3);
+    // The preserved good snapshot can replace the rejected server head on the next save.
+    const repaired = encrypted(good.id);
+    await db.save(repaired);
+    await synchronize(db, transport, undefined, validate);
+    expect(await db.queue.count()).toBe(0);
+    expect(transport.items.get(good.id)?.item).toEqual(repaired);
+    expect(await db.meta.get(`quarantine:${vaultId}:${good.id}`)).toBeUndefined();
+  });
+
+  it("keeps a pending edit when a rejected conflict is quarantined and permits retry", async () => {
+    const db = store();
+    const transport = server();
+    const local = encrypted();
+    const bad = encrypted(local.id);
+    await transport.push({ id: bad.revisionId, item: bad, baseVersion: 0 });
+    await db.save(local);
+    const validate = async (item: EncryptedItem) => item.revisionId !== bad.revisionId;
+    await synchronize(db, transport, undefined, validate);
+    expect((await db.items.get(local.id))?.item).toEqual(local);
+    expect((await db.queue.get(local.revisionId))?.baseVersion).toBe(1);
+    expect(await db.conflicts.count()).toBe(0);
+    await synchronize(db, transport, undefined, validate);
+    expect(await db.queue.count()).toBe(0);
+    expect(transport.items.get(local.id)?.item).toEqual(local);
+  });
+
+  it("does not advance the cursor or overwrite data when quarantine persistence fails", async () => {
+    const db = store();
+    const transport = server();
+    const item = encrypted();
+    await db.save(item);
+    const bad = encrypted();
+    await transport.push({ id: bad.revisionId, item: bad, baseVersion: 0 });
+    const fail = (key: string) => {
+      if (key.startsWith("quarantine:")) throw new Error("disk full");
+    };
+    db.meta.hook("creating", fail);
+    try {
+      await expect(synchronize(db, transport, undefined, async () => false)).rejects.toThrow(
+        "disk full",
+      );
+    } finally {
+      db.meta.hook("creating").unsubscribe(fail);
+    }
+    expect((await db.items.get(item.id))?.item).toEqual(item);
+    expect(await db.items.get(bad.id)).toBeUndefined();
+    expect(await db.meta.get("cursor")).toBeUndefined();
+  });
+
   it("acknowledges a queued update already received through the realtime channel", async () => {
     const db = store();
     const item = encrypted();

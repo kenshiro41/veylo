@@ -5,7 +5,7 @@ export async function synchronize(
   db: LocalStore,
   transport = api,
   vaultId?: string,
-  validate?: (item: EncryptedItem) => Promise<void>,
+  validate?: (item: EncryptedItem) => Promise<void | boolean>,
 ) {
   // A browser-wide lock also serializes sync across open tabs.
   const run = async () => {
@@ -49,6 +49,7 @@ export async function synchronize(
             .filter((r) => r.version === undefined && (r.localOrder ?? 0) > localOrder)
             .modify({ baseVersion: event.version });
           await db.revisions.update(event.item.revisionId, { version: event.version });
+          await db.meta.delete(`quarantine:${event.item.vaultId}:${event.item.id}`);
         });
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 409) throw error;
@@ -62,7 +63,10 @@ export async function synchronize(
         const known = await db.revisions.get(remote.revisionId);
         if (known?.version && known.version !== conflict.version)
           throw new Error("過去の暗号文の再送を検出しました");
-        await validate?.(remote);
+        if ((await validate?.(remote)) === false) {
+          await db.quarantine(remote, conflict.version);
+          continue;
+        }
         if (local)
           await db.conflicts.put({
             id: mutation.item.id,
@@ -93,8 +97,9 @@ export async function synchronize(
             : event.item.vaultId !== vaultId)
         )
           throw new Error("不正な同期イベント");
-        await validate?.(event.item);
-        await db.apply(event);
+        if ((await validate?.(event.item)) === false)
+          await db.quarantine(event.item, event.version, event.cursor);
+        else await db.apply(event);
         cursor = event.cursor;
       }
       cursor = page.cursor;

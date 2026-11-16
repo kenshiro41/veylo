@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import * as Y from "yjs";
 import { createItem } from "@veylo/core";
-import { decryptItem, encryptItem } from "@veylo/crypto";
+import { decode, encode, decryptItem, encryptItem } from "@veylo/crypto";
 import {
   editPage,
   loadPage,
@@ -126,6 +126,58 @@ it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state"
   expect(() => load({ ...before, id: crypto.randomUUID() }, a.base)).toThrow("ID");
   expect(() => load({ ...before, title: "forged" }, a.base)).toThrow("一致");
   expect(() => load({ ...before, crdt: { ...before.crdt, v: 2 } }, a.base)).toThrow("形式");
+});
+
+it.each(["operations", "deletions"])(
+  "rejects hidden pending CRDT %s in a full snapshot",
+  (kind) => {
+    const [page] = forks();
+    const before = snapshotPage(page);
+    const hidden = new Y.Doc();
+    try {
+      hidden.getText("hidden").insert(0, "seed");
+      const vector = Y.encodeStateVector(hidden);
+      if (kind === "operations") hidden.getText("hidden").insert(4, "later");
+      else hidden.getText("hidden").delete(0, 4);
+      const state = encode(
+        Y.mergeUpdates([decode(before.crdt.state), Y.encodeStateAsUpdate(hidden, vector)]),
+      );
+      expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow();
+      expect(snapshotPage(page)).toEqual(before);
+    } finally {
+      hidden.destroy();
+    }
+  },
+);
+
+it.each([null, "AA", "AAAA", "A".repeat(1_000_001)])(
+  "rejects malformed, truncated and oversized CRDT states without changing the open page",
+  (state) => {
+    const [page] = forks();
+    const before = snapshotPage(page);
+    expect(() =>
+      load({ ...before, crdt: state === null ? null : { ...before.crdt, state } }, page.base),
+    ).toThrow();
+    expect(snapshotPage(page)).toEqual(before);
+  },
+);
+
+it("rejects a merge exceeding the snapshot limit before changing the live document", () => {
+  const [a, b] = forks();
+  a.doc.getMap("extra").set("a", "a".repeat(400_000));
+  b.doc.getMap("extra").set("b", "b".repeat(400_000));
+  const before = snapshotPage(a);
+  expect(() => mergePage(a, b)).toThrow();
+  expect(snapshotPage(a)).toEqual(before);
+});
+
+it("rejects a merged body that cannot fit in the encrypted page limit", () => {
+  const [a, b] = forks();
+  text(a).insert(0, "あ".repeat(65_000));
+  text(b).insert(4, "い".repeat(65_000));
+  const before = snapshotPage(a);
+  expect(() => mergePage(a, b)).toThrow("大きすぎ");
+  expect(snapshotPage(a)).toEqual(before);
 });
 
 it("converges three offline editors across all snapshot orders, duplicates and reopenings", () => {
