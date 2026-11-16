@@ -410,6 +410,21 @@ export const report = (e: unknown) => {
           : "処理に失敗しました",
   });
 };
+async function validateIncomingItem(item: EncryptedItem) {
+  const epoch = generation;
+  const value = await decryptItem(itemKey(keys, item), item);
+  if (epoch !== generation || useVault.getState().phase !== "open")
+    throw new Error("保管庫はロックされています");
+  if (useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId)?.kind === "passwords")
+    return;
+  const page = crdt.loadPage(value, item.revisionId, item.deleted);
+  try {
+    if (page.id !== item.id || crdt.pageDeleted(page) !== item.deleted)
+      throw new Error("CRDT の識別情報が一致しません");
+  } finally {
+    page.doc.destroy();
+  }
+}
 async function refresh() {
   const epoch = generation;
   const currentKeys = keys;
@@ -906,6 +921,7 @@ async function runSync() {
       realtimeEvents = [];
       for (const event of events) {
         if (event.item.vaultId !== currentVaultId) throw new Error("不正な保管庫の同期要求です");
+        await validateIncomingItem(event.item);
         await db.apply(event);
       }
       for (const vaultId of new Set([currentVaultId, ...pendingVaultIds])) {
@@ -931,6 +947,7 @@ async function runSync() {
               socket && vaultId === currentVaultId ? socket.push(mutation) : api.push(mutation),
           },
           vaultId,
+          validateIncomingItem,
         );
         if (vaultId === currentVaultId) {
           await mergeConflicts();

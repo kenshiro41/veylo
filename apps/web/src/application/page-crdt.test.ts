@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import * as Y from "yjs";
 import { createItem } from "@veylo/core";
+import { decryptItem, encryptItem } from "@veylo/crypto";
 import {
   editPage,
   loadPage,
@@ -58,12 +59,18 @@ it("converges concurrent character edits and independent page fields in either d
   expect(text(a).toString()).toBe("AbaseB");
 });
 
-it("retains CRDT history across encrypted snapshot reloads and later offline edits", () => {
+it("retains CRDT history across encrypted snapshot reloads and later offline edits", async () => {
   const [a, b] = forks();
+  const vaultId = crypto.randomUUID();
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt", "decrypt",
+  ]);
   text(a).delete(0, 1);
-  const reopened = load(JSON.parse(JSON.stringify(snapshotPage(a))), crypto.randomUUID());
+  const encrypted = await encryptItem(key, vaultId, 1, a.id, snapshotPage(a));
+  const reopened = load(await decryptItem(key, encrypted), encrypted.revisionId);
   text(b).insert(4, " offline");
-  mergePage(reopened, b);
+  const offline = await encryptItem(key, vaultId, 1, b.id, snapshotPage(b));
+  mergePage(reopened, load(await decryptItem(key, offline), offline.revisionId));
   mergePage(b, reopened);
   expect(text(reopened).toString()).toBe("ase offline");
   expect(readPage(reopened)).toEqual(readPage(b));

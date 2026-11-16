@@ -27,6 +27,7 @@ import {
   rotate,
   save,
   updatePage,
+  watchPage,
   retryLocalSaves,
   syncNow,
   syncInBackground,
@@ -55,7 +56,7 @@ import {
 } from "../packages/crypto/src/index";
 import { ApiError } from "../packages/api-client/src/index";
 import { synchronize } from "../packages/sync/src/index";
-import type { Envelope, Mutation, Workspace } from "../packages/shared/src/index";
+import type { EncryptedItem, Envelope, Mutation, Workspace } from "../packages/shared/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/page-crdt.client";
 
@@ -1384,6 +1385,136 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
     crdt: { v: 1 },
   });
   expect(JSON.stringify(await db.items.toArray())).not.toContain("local title");
+});
+
+it.each(["ciphertext", "document", "vault", "revision", "key-generation", "payload-id", "tombstone", "crdt"])(
+  "rejects an unauthentic %s update before replacing saved CRDT data or advancing the cursor",
+  async (change) => {
+    const item = createItem();
+    await save(item);
+    await db.queue.clear();
+    const before = await db.items.toArray();
+    const revisions = await db.revisions.toArray();
+    const vault = initial.bundle.vaults[0];
+    const value = await decryptItem(initial.keys.get(vault.id)!, before[0].item) as {
+      id: string;
+      crdt: { state: string };
+    };
+    if (change === "payload-id") value.id = crypto.randomUUID();
+    if (change === "crdt") value.crdt.state = "AAAA";
+    const remote = await encryptItem(
+      initial.keys.get(vault.id)!, vault.id, 1, item.id, value, change === "tombstone",
+    );
+    if (change === "ciphertext") remote.content.data = "AAAA";
+    if (change === "document") remote.id = crypto.randomUUID();
+    if (change === "vault") remote.vaultId = crypto.randomUUID();
+    if (change === "revision") remote.revisionId = crypto.randomUUID();
+    if (change === "key-generation") remote.keyVersion = 2;
+    const event = syncEvent(remote);
+    mockApi((path) => path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [event], cursor: event.cursor, more: false });
+    useVault.setState({ cloud: true, approved: true });
+
+    await expect(syncNow()).rejects.toThrow();
+    expect(await db.items.toArray()).toEqual(before);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+    expect(await db.conflicts.count()).toBe(0);
+    expect(await db.meta.get("cursor")).toBeUndefined();
+    expect(useVault.getState().items).toEqual([item]);
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+    expect(useVault.getState().items).toEqual([item]);
+  },
+);
+
+it("rejects an unauthentic conflict without storing it or losing the pending edit", async () => {
+  const item = createItem();
+  await save(item);
+  const before = await db.items.toArray();
+  const queued = await db.queue.toArray();
+  const remote = structuredClone(before[0].item);
+  remote.revisionId = crypto.randomUUID();
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return Response.json({ item: remote, version: 1 }, { status: 409 });
+  }));
+  useVault.setState({ cloud: true, approved: true });
+
+  await expect(syncNow()).rejects.toMatchObject({ name: "OperationError" });
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await db.items.toArray()).toEqual(before);
+  expect(await db.queue.toArray()).toEqual(queued);
+  expect(await db.revisions.count()).toBe(1);
+});
+
+it("accepts authenticated shared CRDT updates and preserves them after a forged update", async () => {
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  const sharedKeys = new Map(initial.keys);
+  await unlockWorkspaces(sharedKeys, initial.bundle, [shared]);
+  const key = sharedKeys.get(shared.id)!;
+  await db.meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const item = createItem();
+  await save(item);
+  await db.queue.clear();
+  const stored = (await db.items.get(item.id))!.item;
+  const page = loadPage(await decryptItem(key, stored), stored.revisionId);
+  let remote: EncryptedItem;
+  try {
+    editPage(page, { ...item, title: "Shared edit" });
+    remote = await encryptItem(key, shared.id, 1, item.id, snapshotPage(page));
+  } finally {
+    page.doc.destroy();
+  }
+  let event = syncEvent(remote);
+  mockApi((path) => path === "/api/keys"
+    ? { bundle: initial.bundle, version: 1 }
+    : { events: [event], cursor: event.cursor, more: false });
+  useVault.setState({ cloud: true, approved: true });
+  await syncNow();
+  expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
+  const before = await db.items.toArray();
+  const revisions = await db.revisions.toArray();
+  event = syncEvent({ ...remote, revisionId: crypto.randomUUID() }, 2);
+
+  await expect(syncNow()).rejects.toThrow();
+  expect(await db.items.toArray()).toEqual(before);
+  expect(await db.revisions.toArray()).toEqual(revisions);
+  expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(1);
+  expect(await db.meta.get("cursor")).toBeUndefined();
+  expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
+});
+
+it("authenticates realtime CRDT events before saving them", async () => {
+  const item = createItem();
+  await save(item);
+  await db.queue.clear();
+  const before = await db.items.toArray();
+  const remote = structuredClone(before[0].item);
+  remote.revisionId = crypto.randomUUID();
+  let receive!: (event: { data: string }) => void;
+  vi.stubGlobal("WebSocket", class {
+    set onmessage(handler: typeof receive) { receive = handler; }
+    close() {}
+  });
+  mockApi((path) => path === "/api/keys"
+    ? { bundle: initial.bundle, version: 1 }
+    : { events: [], cursor: 0, more: false });
+  useVault.setState({ cloud: true, approved: true });
+  const stop = watchPage(item.id);
+  try {
+    await expect.poll(() => typeof receive).toBe("function");
+    receive({ data: JSON.stringify({ type: "event", event: syncEvent(remote) }) });
+    await expect(syncNow()).rejects.toMatchObject({ name: "OperationError" });
+    expect(await db.items.toArray()).toEqual(before);
+    expect(await db.revisions.count()).toBe(1);
+    expect(await db.meta.get("cursor")).toBeUndefined();
+    expect(useVault.getState().items).toEqual([item]);
+  } finally {
+    stop();
+  }
 });
 
 it("exports a complete encrypted backup and never overwrites newer edits when restoring", async () => {

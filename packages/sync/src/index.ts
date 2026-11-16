@@ -1,7 +1,12 @@
 import type { LocalStore } from "@veylo/storage";
 import { api, ApiError } from "@veylo/api-client";
-import { conflictSchema, encryptedItemSchema } from "@veylo/shared";
-export async function synchronize(db: LocalStore, transport = api, vaultId?: string) {
+import { conflictSchema, encryptedItemSchema, type EncryptedItem } from "@veylo/shared";
+export async function synchronize(
+  db: LocalStore,
+  transport = api,
+  vaultId?: string,
+  validate?: (item: EncryptedItem) => Promise<void>,
+) {
   // A browser-wide lock also serializes sync across open tabs.
   const run = async () => {
     const bundle = await db.bundle();
@@ -51,6 +56,7 @@ export async function synchronize(db: LocalStore, transport = api, vaultId?: str
         const local = await db.items.get(mutation.item.id);
         if (local && conflict.version < local.version)
           throw new Error("同期バージョンの巻き戻しを検出しました");
+        await validate?.(remote);
         if (local)
           await db.conflicts.put({
             id: mutation.item.id,
@@ -81,6 +87,7 @@ export async function synchronize(db: LocalStore, transport = api, vaultId?: str
             : event.item.vaultId !== vaultId)
         )
           throw new Error("不正な同期イベント");
+        await validate?.(event.item);
         await db.apply(event);
         cursor = event.cursor;
       }
