@@ -10,13 +10,14 @@ const vault = vi.hoisted(() => ({
   lock: vi.fn(),
   sync: vi.fn(),
   report: vi.fn(),
+  subscribe: vi.fn(),
 }));
 vi.mock("../application/vault.client", () => ({
   initialize: vault.initialize,
   lockVault: vault.lock,
   syncInBackground: vault.sync,
   report: vault.report,
-  useVault: { getState: () => vault.state },
+  useVault: { getState: () => vault.state, subscribe: vault.subscribe },
 }));
 
 let root: Root;
@@ -37,6 +38,7 @@ beforeEach(() => {
   });
   vault.sync.mockReset();
   vault.report.mockReset();
+  vault.subscribe.mockReset().mockReturnValue(() => {});
   locked.mockReset();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -113,4 +115,40 @@ it("reports initialization and automatic lock failures", async () => {
     expect.objectContaining({ message: "Initialization failed" }),
   );
   expect(vault.report).toHaveBeenCalledWith(expect.objectContaining({ message: "Lock failed" }));
+});
+
+it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
+  "checks the idle deadline before accepting %s after suspension",
+  async (event) => {
+    mount();
+    vi.setSystemTime(Date.now() + 300001);
+    const target = event === "visibilitychange" ? document : window;
+    target.dispatchEvent(new Event(event));
+    await Promise.resolve();
+    expect(vault.lock).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["pagehide", "pageshow"])("locks on %s around a cached page restoration", async (type) => {
+  const listeners = vi.spyOn(window, "addEventListener");
+  mount();
+  // Calling our handler directly avoids closing Vitest's own channel on pagehide.
+  const listener = listeners.mock.calls.find(([name]) => name === type)?.[1] as EventListener;
+  expect(listener).toBeTypeOf("function");
+  listener(new PageTransitionEvent(type, { persisted: true }));
+  await Promise.resolve();
+  expect(vault.lock).toHaveBeenCalledOnce();
+  listeners.mockRestore();
+});
+
+it("starts a fresh idle deadline after an explicit unlock", async () => {
+  mount();
+  vi.setSystemTime(Date.now() + 300001);
+  const [subscriber] = vault.subscribe.mock.calls.at(-1)!;
+  subscriber({ phase: "open" }, { phase: "locked" });
+  window.dispatchEvent(new Event("focus"));
+  await Promise.resolve();
+  expect(vault.lock).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(300000);
+  expect(vault.lock).toHaveBeenCalledOnce();
 });

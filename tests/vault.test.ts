@@ -699,6 +699,153 @@ it("refuses writes and moves while locked without changing persisted content", a
   expect(await db.revisions.count()).toBe(1);
 });
 
+it.each(["unlock", "restore", "create", "rotate"] as const)(
+  "does not reopen when locking interrupts %s",
+  async (operation) => {
+    const item = createItem();
+    await save(item);
+    const text = operation === "restore" ? await backup(password) : "";
+    if (operation !== "rotate") await lockVault();
+    if (operation === "create") {
+      await db.delete();
+      await db.open();
+      useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+    }
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+    const importing = vi.spyOn(crypto.subtle, "importKey").mockImplementationOnce(async (...args) => {
+      const key = await importKey(...args);
+      await blocked;
+      return key;
+    });
+    const pending = operation === "unlock"
+      ? openVault(initial.recoveryKey, true)
+      : operation === "restore"
+        ? restore(text, initial.recoveryKey, true)
+        : operation === "create"
+          ? createVault(password)
+          : rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+    const outcome = pending.then(() => undefined, (error: unknown) => error);
+    try {
+      await expect.poll(() => importing.mock.calls.length).toBe(1);
+      await lockVault();
+    } finally {
+      release();
+      await outcome;
+      importing.mockRestore();
+    }
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(useVault.getState()).toMatchObject({
+      phase: operation === "create" ? "setup" : "locked", items: [], workspaces: [],
+    });
+    await expect(save(item)).rejects.toThrow("ロック");
+    await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+      expect(lock).not.toBeNull();
+    });
+    if (operation !== "create") {
+      await openVault(initial.recoveryKey, true);
+      expect(useVault.getState().items).toEqual([item]);
+    }
+  },
+);
+
+it.each(["history", "conflicts"] as const)(
+  "does not return decrypted %s after locking during decryption",
+  async (operation) => {
+    const item = createItem();
+    await save(item);
+    const encrypted = (await db.items.get(item.id))!.item;
+    await db.conflicts.put({ id: item.id, local: encrypted, remote: encrypted, version: 1 });
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    let stopped = false;
+    let decryptions = 0;
+    const decrypting = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+      const bytes = await decrypt(...args);
+      if (++decryptions === (operation === "history" ? 2 : 4)) {
+        stopped = true;
+        await blocked;
+      }
+      return bytes;
+    });
+    const result = (operation === "history" ? history(item.id) : conflicts())
+      .then(() => undefined, (error: unknown) => error);
+    try {
+      await expect.poll(() => stopped).toBe(true);
+      await lockVault();
+    } finally {
+      release();
+      await result;
+      decrypting.mockRestore();
+    }
+    expect(await result).toBeInstanceOf(Error);
+    await openVault(initial.recoveryKey, true);
+    expect((await history(item.id))[0].item).toEqual(item);
+  },
+);
+
+it("keeps a new unlock open when an interrupted unlock finishes later", async () => {
+  const item = createItem();
+  await save(item);
+  await lockVault();
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const read = db.items.toArray.bind(db.items);
+  const reading = vi.spyOn(db.items, "toArray").mockImplementationOnce(() =>
+    read().then(async (rows) => {
+      await blocked;
+      return rows;
+    }),
+  );
+  const result = openVault(initial.recoveryKey, true)
+    .then(() => undefined, (error: unknown) => error);
+  try {
+    await expect.poll(() => reading.mock.calls.length).toBe(1);
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+  } finally {
+    release();
+    await result;
+    reading.mockRestore();
+  }
+  expect(await result).toBeInstanceOf(Error);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
+  expect((await history(item.id))[0].item).toEqual(item);
+});
+
+it("revokes decrypted attachment URLs when locking", async () => {
+  const item = createItem();
+  const attachment = await uploadAttachment(new File(["private bytes"], "file"), item);
+  const url = await attachmentUrl(attachment);
+  expect(await (await fetch(url)).text()).toBe("private bytes");
+  await lockVault();
+  await expect(fetch(url)).rejects.toBeInstanceOf(TypeError);
+  await expect(attachmentUrl(attachment)).rejects.toThrow();
+  await openVault(initial.recoveryKey, true);
+  const reopened = await attachmentUrl(attachment);
+  expect(await (await fetch(reopened)).text()).toBe("private bytes");
+});
+
+it("locks other tabs without rebroadcasting their lock notifications", async () => {
+  const peer = new BroadcastChannel("veylo-vault");
+  const message = vi.fn();
+  peer.onmessage = message;
+  try {
+    peer.postMessage("lock");
+    await expect.poll(() => useVault.getState().phase).toBe("locked");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(message).not.toHaveBeenCalled();
+    await openVault(initial.recoveryKey, true);
+    await lockVault();
+    await expect.poll(() => message.mock.calls.length).toBe(1);
+    expect(message.mock.calls[0][0].data).toBe("lock");
+  } finally {
+    peer.close();
+  }
+});
+
 it("combines rapid partial edits and editor flushes without reverting other fields", async () => {
   const item = createItem();
   await save(item);

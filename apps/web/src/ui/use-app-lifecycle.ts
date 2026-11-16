@@ -16,27 +16,47 @@ export function useAppLifecycle(onLocked: () => void) {
   }, []);
   useEffect(() => {
     let last = Date.now();
-    const activity = () => {
-      last = Date.now();
+    const expired = () => {
+      if (useVault.getState().phase !== "open" || Date.now() - last < 300000) return false;
+      run(lockVault);
+      return true;
     };
-    const timer = setInterval(() => {
-      if (useVault.getState().phase === "open" && Date.now() - last >= 300000) run(lockVault);
-    }, 5000);
+    const activity = () => {
+      if (!expired()) last = Date.now();
+    };
+    const unsubscribe = useVault.subscribe((state, previous) => {
+      if (state.phase === "open" && previous.phase !== "open") last = Date.now();
+    });
+    const timer = setInterval(expired, 5000);
     const sync = setInterval(syncInBackground, 30000);
     const leaving = (event: BeforeUnloadEvent) => {
       if (!useVault.getState().unsaved) return;
       event.preventDefault();
     };
+    const hide = () => run(lockVault);
+    const show = (event: PageTransitionEvent) => {
+      if (event.persisted) run(lockVault);
+      else expired();
+    };
     window.addEventListener("pointerdown", activity);
     window.addEventListener("keydown", activity);
+    window.addEventListener("focus", expired);
+    document.addEventListener("visibilitychange", expired);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
     window.addEventListener("online", syncInBackground);
     window.addEventListener("veylo:locked", onLocked);
     window.addEventListener("beforeunload", leaving);
     return () => {
       clearInterval(timer);
       clearInterval(sync);
+      unsubscribe();
       window.removeEventListener("pointerdown", activity);
       window.removeEventListener("keydown", activity);
+      window.removeEventListener("focus", expired);
+      document.removeEventListener("visibilitychange", expired);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
       window.removeEventListener("online", syncInBackground);
       window.removeEventListener("veylo:locked", onLocked);
       window.removeEventListener("beforeunload", leaving);

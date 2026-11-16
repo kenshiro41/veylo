@@ -56,6 +56,20 @@ import { persistNotionImport } from "./notion-import-storage.client";
 export const db = new LocalStore();
 let keys: Unlocked = new Map();
 let generation = 0;
+// Invalidate pending unlocks as soon as locking starts, while accepted edits finish saving.
+let lockGeneration = 0;
+const attachmentUrls = new Set<string>();
+const lockChannel =
+  typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel("veylo-vault")
+    : undefined;
+if (lockChannel)
+  lockChannel.onmessage = (event) => {
+    if (event.data === "lock") void lockVault(false, false).catch(report);
+  };
+function assertNotLocked(epoch: number) {
+  if (epoch !== lockGeneration) throw new Error("保管庫はロックされています");
+}
 // Queue recovery never replaces the original operation promise returned to its caller.
 let writes = Promise.resolve();
 let syncAgain = false;
@@ -118,15 +132,22 @@ function clearPages() {
   realtimeEvents = [];
   for (const page of pageDocuments.values()) page.doc.destroy();
   pageDocuments.clear();
+  for (const url of attachmentUrls) URL.revokeObjectURL(url);
+  attachmentUrls.clear();
   dirtyPages.clear();
   set({ unsaved: 0, saveFailed: false });
 }
 let releaseEditorLock: (() => void) | undefined;
-async function acquireEditor() {
+async function acquireEditor(epoch = lockGeneration) {
+  assertNotLocked(epoch);
   if (releaseEditorLock || !navigator.locks) return;
   await new Promise<void>((resolve, reject) => {
     void navigator.locks
       .request("veylo-editor", { ifAvailable: true }, async (lock) => {
+        if (epoch !== lockGeneration) {
+          reject(new Error("保管庫はロックされています"));
+          return;
+        }
         if (!lock) {
           reject(new Error("別のタブで保管庫が開いています。先にそのタブをロックしてください"));
           return;
@@ -581,17 +602,20 @@ async function initializeVault() {
   }
 }
 export async function createVault(password: string) {
-  await acquireEditor();
+  const epoch = lockGeneration;
+  await acquireEditor(epoch);
   let createdKeys: Unlocked | undefined;
   let page: PageDocument | undefined;
   try {
     const existing = await db.bundle();
+    assertNotLocked(epoch);
     if (existing) {
       set({ bundle: existing, phase: "locked" });
       throw new Error("保管庫は既に作成されています。マスターパスワードで解除してください");
     }
     const result = await setup(password);
     createdKeys = result.keys;
+    assertNotLocked(epoch);
     crdt = await import("./page-crdt.client");
     const workspaces = await workspaceState(result.bundle, result.keys, await cachedWorkspaces());
     const welcome = createItem();
@@ -634,10 +658,12 @@ export async function createVault(password: string) {
       crdt.snapshotPage(page),
     );
     // Commit keys and initial content together before exposing an editable vault.
+    assertNotLocked(epoch);
     await db.transaction("rw", [db.meta, db.items, db.queue, db.revisions], async () => {
       await db.meta.put({ key: "bundle", value: result.bundle });
       await db.save(encrypted);
     });
+    assertNotLocked(epoch);
     keys = result.keys;
     generation++;
     pageDocuments.set(welcome.id, page);
@@ -654,24 +680,28 @@ export async function createVault(password: string) {
   } catch (error) {
     createdKeys?.clear();
     page?.doc.destroy();
-    releaseEditor();
+    if (epoch === lockGeneration) releaseEditor();
     throw error;
   }
 }
 export async function openVault(password: string, recovery = false) {
+  const epoch = lockGeneration;
   const bundle = await db.bundle();
   if (!bundle) return;
   const opened = await unlock(bundle, password, recovery);
-  crdt = await import("./page-crdt.client");
-  await acquireEditor();
-  keys = opened;
-  generation++;
-  set({ bundle, phase: "open", error: "" });
   try {
+    crdt = await import("./page-crdt.client");
+    await acquireEditor(epoch);
+    assertNotLocked(epoch);
+    keys = opened;
+    generation++;
+    set({ bundle, phase: "open", error: "" });
     await loadWorkspaces();
+    assertNotLocked(epoch);
     try {
       await refresh();
     } catch (error) {
+      assertNotLocked(epoch);
       const personalId = personalVault()!.id;
       if (useVault.getState().workspaceId === personalId) throw error;
       generation++;
@@ -684,7 +714,10 @@ export async function openVault(password: string, recovery = false) {
           "共有ワークスペースを開けなかったため、個人ワークスペースに戻りました。共有メモは削除していません。所有者に確認してください",
       });
     }
+    assertNotLocked(epoch);
   } catch (e) {
+    opened.clear();
+    if (epoch !== lockGeneration) throw e;
     keys.clear();
     clearPages();
     generation++;
@@ -693,7 +726,9 @@ export async function openVault(password: string, recovery = false) {
     throw e;
   }
 }
-export async function lockVault(keepEditor = false) {
+export async function lockVault(keepEditor = false, broadcast = true) {
+  lockGeneration++;
+  if (broadcast) lockChannel?.postMessage("lock");
   window.dispatchEvent(new Event("veylo:flush"));
   // A failed save must never prevent clearing decrypted state and releasing the editor lock.
   let pendingWrites: Promise<void>;
@@ -707,7 +742,7 @@ export async function lockVault(keepEditor = false) {
   clearPages();
   if (!keepEditor) releaseEditor();
   set({
-    phase: "locked",
+    phase: useVault.getState().bundle ? "locked" : "setup",
     items: [],
     selected: null,
     workspaces: [],
@@ -1161,7 +1196,7 @@ export async function checkApproval() {
 export async function verifyMaster(password: string) {
   const b = useVault.getState().bundle;
   if (!b) throw new Error("保管庫がありません");
-  await unlock(b, password);
+  (await unlock(b, password)).clear();
 }
 async function requireKeyChangeCloud() {
   const registered =
@@ -1200,19 +1235,24 @@ export async function backup(password: string) {
   return writeBackup(db, bundle!, keys, loadAttachment);
 }
 export async function restore(text: string, password: string, recovery = false) {
+  const epoch = lockGeneration;
   const existing = await db.bundle();
   const { backup: data, keys: restoredKeys } = await readBackup(text, password, recovery, existing);
-  crdt = await import("./page-crdt.client");
-  // Import only missing items: restoring an old backup must never overwrite newer edits.
-  await acquireEditor();
   try {
+    crdt = await import("./page-crdt.client");
+    // Import only missing items: restoring an old backup must never overwrite newer edits.
+    await acquireEditor(epoch);
     await restoreMissing(db, data);
+    assertNotLocked(epoch);
     keys = restoredKeys;
     generation++;
     set({ bundle: existing ?? data.bundle, phase: "open" });
     await loadWorkspaces();
     await refresh();
+    assertNotLocked(epoch);
   } catch (error) {
+    restoredKeys.clear();
+    if (epoch !== lockGeneration) throw error;
     keys.clear();
     clearPages();
     generation++;
@@ -1230,8 +1270,9 @@ export async function restore(text: string, password: string, recovery = false) 
   }
 }
 export async function history(itemId: string) {
+  const epoch = generation;
   const rows = await db.revisions.where("itemId").equals(itemId).toArray();
-  return Promise.all(
+  const result = await Promise.all(
     rows
       // Legacy rows without ordering metadata retain their timestamp fallback.
       .sort((a, b) =>
@@ -1246,9 +1287,13 @@ export async function history(itemId: string) {
         item: itemSchema.parse(await decryptItem(itemKey(keys, r.item), r.item)),
       })),
   );
+  if (epoch !== generation || useVault.getState().phase !== "open")
+    throw new Error("保管庫はロックされています");
+  return result;
 }
 export async function conflicts() {
-  return Promise.all(
+  const epoch = generation;
+  const result = await Promise.all(
     (await db.conflicts.filter((c) => c.local.vaultId === notesVault()?.id).toArray()).map(
       async (c) => ({
         ...c,
@@ -1257,6 +1302,9 @@ export async function conflicts() {
       }),
     ),
   );
+  if (epoch !== generation || useVault.getState().phase !== "open")
+    throw new Error("保管庫はロックされています");
+  return result;
 }
 export async function resolve(id: string, choice: "local" | "remote" | "both") {
   window.dispatchEvent(new Event("veylo:flush"));
@@ -1384,7 +1432,9 @@ export async function attachmentUrl(value: string) {
         : webp
           ? "image/webp"
           : "application/octet-stream";
-  return URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+  attachmentUrls.add(url);
+  return url;
 }
 async function loadAttachment(id: string) {
   let asset = (await db.attachments.get(id))?.asset;
@@ -1397,15 +1447,21 @@ async function loadAttachment(id: string) {
 }
 
 export async function rotate(vaultId: string, password: string, recoveryKey: string) {
+  let epoch = lockGeneration;
   const bundle = useVault.getState().bundle!;
   const cloud = await requireKeyChangeCloud();
   window.dispatchEvent(new Event("veylo:flush"));
   await writes;
   assertSaved();
+  assertNotLocked(epoch);
+  epoch++;
   await lockVault(true);
+  assertNotLocked(epoch);
   set({ phase: "loading" });
+  let opened: Unlocked | undefined;
   try {
     const next = await rotateVault(bundle, vaultId, password, recoveryKey);
+    assertNotLocked(epoch);
     let version: number | undefined;
     if (cloud) {
       await reauthenticate();
@@ -1417,10 +1473,12 @@ export async function rotate(vaultId: string, password: string, recoveryKey: str
       version = result.version;
     }
     await saveKeyBundle(next, version);
-    const opened = await unlock(next, password);
+    opened = await unlock(next, password);
+    assertNotLocked(epoch);
     const vault = next.vaults.find((v) => v.id === vaultId)!;
     for (const row of await db.items.toArray())
       if (row.item.vaultId === vaultId) {
+        assertNotLocked(epoch);
         const value = await decryptItem(itemKey(opened, row.item), row.item);
         itemSchema.parse(value);
         await db.save(
@@ -1434,13 +1492,17 @@ export async function rotate(vaultId: string, password: string, recoveryKey: str
           ),
         );
       }
+    assertNotLocked(epoch);
     keys = opened;
     generation++;
     set({ bundle: next, phase: "open" });
     await loadWorkspaces();
     await refresh();
     await syncNow();
+    assertNotLocked(epoch);
   } catch (error) {
+    opened?.clear();
+    if (epoch !== lockGeneration) throw error;
     keys.clear();
     clearPages();
     generation++;
