@@ -59,7 +59,15 @@ import {
 } from "../packages/crypto/src/index";
 import { ApiError } from "../packages/api-client/src/index";
 import { synchronize } from "../packages/sync/src/index";
-import type { EncryptedItem, Envelope, Mutation, Workspace } from "../packages/shared/src/index";
+import {
+  eventSchema,
+  pullSchema,
+  type EncryptedItem,
+  type Envelope,
+  type Mutation,
+  type SyncEvent,
+  type Workspace,
+} from "../packages/shared/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/page-crdt.client";
 
@@ -86,17 +94,31 @@ afterEach(async () => {
 });
 
 function mockApi(handler: (path: string, body: any, method: string) => unknown | Promise<unknown>) {
-  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) =>
-    Response.json(
+  const events: SyncEvent[] = [];
+  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const path = String(input);
+    const data =
       input === "/api/workspaces" && (init?.method ?? "GET") === "GET"
         ? ((await db.meta.get("workspaces"))?.value ?? [])
         : await handler(
-            String(input),
+            path,
             init?.body ? JSON.parse(String(init.body)) : undefined,
             init?.method ?? "GET",
-          ),
-    ),
-  );
+          );
+    if (path.startsWith("/api/sync?") && events.length && !pullSchema.parse(data).events.length) {
+      const query = new URL(path, location.origin).searchParams;
+      const cursor = Number(query.get("cursor"));
+      const vaultId = query.get("workspace") ?? initial.bundle.vaults[0].id;
+      const page = events.filter((e) => e.cursor > cursor && e.item.vaultId === vaultId);
+      return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+    }
+    if (path === "/api/sync" && init?.method === "POST") {
+      const event = { ...eventSchema.parse(data), cursor: events.length + 1 };
+      events.push(event);
+      return Response.json(event);
+    }
+    return Response.json(data);
+  });
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
@@ -185,8 +207,8 @@ it.each(["personal", "shared"])(
       paths.indexOf("/api/sync"),
     );
     expect((await db.attachments.toArray())[0].uploaded).toBe(1);
-    expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(0);
-    expect((await db.meta.get("cursor"))?.value).toBe(0);
+    expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(source === "shared" ? 1 : 0);
+    expect((await db.meta.get("cursor"))?.value).toBe(source === "personal" ? 1 : 0);
   },
 );
 
@@ -716,7 +738,7 @@ it("does not retain shared keys when locking during a background key import", as
     await blocked;
     return key;
   });
-  const syncing = syncNow();
+  const syncing = expect(syncNow()).rejects.toThrow("鍵の更新");
   try {
     await expect.poll(() => importing.mock.calls.length).toBe(1);
     await lockVault();
@@ -1103,12 +1125,18 @@ it.each(["coalesced", "in-flight", "legacy in-flight"])("keeps coalesced history
   };
   if (!inFlight) await edit();
   let pushes = 0;
+  const events: SyncEvent[] = [];
   const transport = {
     async push(mutation: Mutation) {
       if (++pushes === 1 && inFlight) await edit();
-      return syncEvent(mutation.item, mutation.baseVersion + 1);
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+      events.push(event);
+      return event;
     },
-    async pull(cursor: number) { return { events: [], cursor, more: false }; },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
   };
   const expected = ["third save", "second save", item.title];
   await synchronize(db, transport);
@@ -1892,6 +1920,7 @@ it.each([false, true])(
     await db.attachments.put({ id: original.id, asset: original, uploaded: 0 });
     const next = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
     let fail = !alreadyUploaded;
+    const events: SyncEvent[] = [];
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
       if (path === "/api/workspaces") return Response.json([]);
@@ -1906,9 +1935,13 @@ it.each([false, true])(
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body));
         expect(body.item.keyVersion).toBe(2);
-        return Response.json({ item: body.item, mutationId: body.id, version: 1, cursor: 1 });
+        const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+        events.push(event);
+        return Response.json(event);
       }
-      return Response.json({ events: [], cursor: 0, more: false });
+      const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
+      const page = events.filter((e) => e.cursor > cursor);
+      return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ cloud: true, approved: true });

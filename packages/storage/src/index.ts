@@ -64,12 +64,24 @@ export class LocalStore extends Dexie {
   async apply(event: SyncEvent) {
     await this.transaction(
       "rw",
-      [this.items, this.queue, this.conflicts, this.revisions],
+      [this.items, this.queue, this.conflicts, this.revisions, this.meta],
       async () => {
+        const headKey = `sync-head:${event.item.vaultId}`;
+        const head = Number((await this.meta.get(headKey))?.value ?? 0);
+        if (event.cursor > head) await this.meta.put({ key: headKey, value: event.cursor });
         const current = await this.items.get(event.item.id);
         const known = await this.revisions.get(event.item.revisionId);
         if (known?.version && known.version !== event.version)
           throw new Error("過去の暗号文の再送を検出しました");
+        const conflict = await this.conflicts.get(event.item.id);
+        if (conflict && event.version <= conflict.version) {
+          if (
+            event.version === conflict.version &&
+            conflict.remote.revisionId !== event.item.revisionId
+          )
+            throw new Error("同期データの差し替えを検出しました");
+          return;
+        }
         if (current && event.version <= current.version) {
           if (
             event.version === current.version &&

@@ -9,6 +9,7 @@ import {
 } from "@veylo/crypto";
 import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
+import type { SyncEvent } from "@veylo/shared";
 import { readPage } from "./page-crdt.client";
 import {
   connect,
@@ -72,6 +73,7 @@ it.each([false, true])(
     await unlockWorkspaces(previousKeys, initial.bundle, [workspace]);
     const before = (await db.items.get(item.id))!.item;
     expect(await decryptItem(itemKey(previousKeys, before), before)).toMatchObject(item);
+    const events: SyncEvent[] = [];
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
       if (path.endsWith("/verify")) return Response.json({ ok: true });
@@ -90,9 +92,13 @@ it.each([false, true])(
       }
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body));
-        return Response.json({ item: body.item, mutationId: body.id, version: 1, cursor: 1 });
+        const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+        events.push(event);
+        return Response.json(event);
       }
-      return Response.json({ events: [], cursor: 0, more: false });
+      const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
+      const page = events.filter((e) => e.cursor > cursor);
+      return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ cloud: true, approved: true });
@@ -193,14 +199,19 @@ it.each(["retry", "logout"])("allows %s after synchronization times out without 
   useVault.setState({ cloud: true, approved: true });
   const deadline = new AbortController();
   vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const events: SyncEvent[] = [];
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
     if (path === "/api/workspaces") return Response.json([]);
     if (path === "/api/sync" && init?.method === "POST") {
       const mutation = JSON.parse(String(init.body));
-      return Response.json({ mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 });
+      const event = { mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 };
+      events.push(event);
+      return Response.json(event);
     }
-    return Response.json({ events: [], cursor: 0, more: false });
+    const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
+    const page = events.filter((e) => e.cursor > cursor);
+    return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
   }).mockImplementationOnce((_path, init) => new Promise<Response>((_resolve, reject) => {
     init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
   }));

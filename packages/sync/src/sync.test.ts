@@ -54,6 +54,105 @@ afterEach(async () => {
 });
 
 describe("sync trust boundaries and recovery", () => {
+  it("acknowledges a queued update already received through the realtime channel", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.save(item);
+    const transport = server();
+    const event = await transport.push({ id: item.revisionId, item, baseVersion: 0 });
+    await db.apply(event);
+    await synchronize(db, transport);
+    expect(await db.queue.count()).toBe(0);
+    expect((await db.items.get(item.id))?.item).toEqual(item);
+    expect((await db.meta.get("cursor"))?.value).toBe(event.cursor);
+    expect(transport.events).toHaveLength(1);
+  });
+
+  it("retains the outbox if persisting an acknowledgement fails", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.save(item);
+    const transport = server();
+    const fail = () => { throw new DOMException("disk full", "QuotaExceededError"); };
+    db.revisions.hook("updating", fail);
+    try {
+      await expect(synchronize(db, transport)).rejects.toThrow("disk full");
+    } finally {
+      db.revisions.hook("updating").unsubscribe(fail);
+    }
+    expect((await db.items.get(item.id))?.version).toBe(0);
+    expect((await db.revisions.get(item.revisionId))?.version).toBeUndefined();
+    expect(await db.queue.count()).toBe(1);
+    expect((await db.meta.get(`sync-head:${item.vaultId}`))?.value).toBeUndefined();
+    await synchronize(db, transport);
+    expect(await db.queue.count()).toBe(0);
+    expect(transport.events).toHaveLength(1);
+  });
+
+  it("rejects replaying an old ciphertext as a newer conflict without losing the local edit", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.apply({ item, mutationId: item.revisionId, cursor: 1, version: 1 });
+    const local = { ...item, revisionId: crypto.randomUUID() };
+    await db.save(local);
+    await expect(synchronize(db, {
+      ...server(),
+      async push() {
+        throw new ApiError(409, { item, version: 2 });
+      },
+    })).rejects.toThrow("再送");
+    expect(await db.conflicts.count()).toBe(0);
+    expect((await db.items.get(item.id))?.item).toEqual(local);
+    expect((await db.queue.toArray())[0].item).toEqual(local);
+  });
+
+  it("detects history missing an acknowledged update across retries and reopening", async () => {
+    const db = store();
+    const item = encrypted();
+    await db.save(item);
+    const transport = server();
+    const stale = {
+      ...transport,
+      async pull(cursor: number) {
+        return { events: [], cursor, more: false };
+      },
+    };
+    await expect(synchronize(db, stale)).rejects.toThrow("欠落");
+    expect(await db.queue.count()).toBe(0);
+    expect((await db.items.get(item.id))?.item).toEqual(item);
+    expect((await db.revisions.get(item.revisionId))?.version).toBe(1);
+    expect((await db.meta.get("cursor"))?.value).toBeUndefined();
+    db.close();
+    await db.open();
+    await expect(synchronize(db, stale)).rejects.toThrow("欠落");
+    await synchronize(db, transport);
+    expect((await db.meta.get("cursor"))?.value).toBe(1);
+    expect(transport.events).toHaveLength(1);
+  });
+
+  it("detects history missing a realtime update and isolates workspace checkpoints", async () => {
+    const db = store();
+    await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
+    const workspaceId = crypto.randomUUID();
+    const item = encryptedItem({ vaultId: workspaceId });
+    const event = { item, mutationId: item.revisionId, cursor: 12, version: 1 };
+    await db.apply(event);
+    const transport = server();
+    await synchronize(db, transport);
+    expect((await db.meta.get("cursor"))?.value).toBe(0);
+    await expect(synchronize(db, transport, workspaceId)).rejects.toThrow("欠落");
+    expect((await db.meta.get(`cursor:${workspaceId}`))?.value).toBeUndefined();
+    await synchronize(db, {
+      ...transport,
+      async pull() {
+        return { events: [event], cursor: 12, more: false };
+      },
+    }, workspaceId);
+    expect((await db.meta.get(`cursor:${workspaceId}`))?.value).toBe(12);
+    expect((await db.meta.get("cursor"))?.value).toBe(0);
+    expect((await db.items.get(item.id))?.item).toEqual(item);
+  });
+
   it("rejects another workspace's pull event without changing either sync cursor", async () => {
     const db = store();
     const workspaceId = crypto.randomUUID();
@@ -108,7 +207,7 @@ describe("sync trust boundaries and recovery", () => {
     const item = encrypted();
     await db.save(item);
     const transport = server();
-    await synchronize(db, {
+    await expect(synchronize(db, {
       ...transport,
       async push(m) {
         const event = await transport.push(m);
@@ -118,7 +217,7 @@ describe("sync trust boundaries and recovery", () => {
       async pull(cursor) {
         return { events: [], cursor, more: false };
       },
-    });
+    })).rejects.toThrow("欠落");
     expect(await db.items.count()).toBe(0);
     expect(await db.queue.count()).toBe(0);
     expect((await db.revisions.get(item.revisionId))?.version).toBe(1);

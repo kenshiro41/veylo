@@ -86,6 +86,46 @@ it("retains local and remote edits when pull discovers a concurrent revision", a
   expect((await db.revisions.get(remote.revisionId))?.version).toBe(2);
 });
 
+it("keeps the newest conflict across duplicates and reversed delivery, and rejects substitution", async () => {
+  const item = encryptedItem();
+  await db.apply(syncEvent(item));
+  const local = { ...item, revisionId: crypto.randomUUID() };
+  const older = { ...item, revisionId: crypto.randomUUID() };
+  const newer = { ...item, revisionId: crypto.randomUUID() };
+  await db.save(local);
+  await db.apply(syncEvent(newer, 3));
+  await db.apply(syncEvent(older, 2));
+  expect((await db.conflicts.get(item.id))?.remote).toEqual(newer);
+  await db.apply(syncEvent(newer, 3));
+  expect(await db.conflicts.get(item.id)).toEqual({ id: item.id, local, remote: newer, version: 3 });
+  const forged = { ...item, revisionId: crypto.randomUUID() };
+  await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
+  expect((await db.conflicts.get(item.id))?.remote).toEqual(newer);
+  expect((await db.items.get(item.id))?.item).toEqual(local);
+  expect((await db.queue.toArray())[0].item).toEqual(local);
+  expect(await db.revisions.get(forged.revisionId)).toBeUndefined();
+});
+
+it("rolls back the received checkpoint and conflict when saving its revision fails", async () => {
+  const item = encryptedItem();
+  await db.apply(syncEvent(item));
+  const local = { ...item, revisionId: crypto.randomUUID() };
+  await db.save(local);
+  const remote = { ...item, revisionId: crypto.randomUUID() };
+  const fail = () => { throw new DOMException("disk full", "QuotaExceededError"); };
+  db.revisions.hook("creating", fail);
+  try {
+    await expect(db.apply(syncEvent(remote, 2))).rejects.toThrow("disk full");
+  } finally {
+    db.revisions.hook("creating").unsubscribe(fail);
+  }
+  expect((await db.meta.get(`sync-head:${item.vaultId}`))?.value).toBe(1);
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await db.revisions.get(remote.revisionId)).toBeUndefined();
+  expect((await db.items.get(item.id))?.item).toEqual(local);
+  expect((await db.queue.toArray())[0].item).toEqual(local);
+});
+
 it("does not conflict with its own pending revision or another item's pending edit", async () => {
   const item = encryptedItem();
   await db.save(item);

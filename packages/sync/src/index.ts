@@ -30,7 +30,10 @@ export async function synchronize(
             JSON.stringify(encryptedItemSchema.parse(queued.item))
         )
           throw new Error("同期応答が送信した変更と一致しません");
-        await db.transaction("rw", [db.items, db.queue, db.revisions], async () => {
+        await db.transaction("rw", [db.items, db.queue, db.revisions, db.meta], async () => {
+          const headKey = `sync-head:${event.item.vaultId}`;
+          const head = Number((await db.meta.get(headKey))?.value ?? 0);
+          if (event.cursor > head) await db.meta.put({ key: headKey, value: event.cursor });
           const latest = await db.items.get(mutation.item.id);
           if (latest) await db.items.put({ ...latest, version: event.version });
           await db.queue.delete(mutation.id);
@@ -56,6 +59,9 @@ export async function synchronize(
         const local = await db.items.get(mutation.item.id);
         if (local && conflict.version < local.version)
           throw new Error("同期バージョンの巻き戻しを検出しました");
+        const known = await db.revisions.get(remote.revisionId);
+        if (known?.version && known.version !== conflict.version)
+          throw new Error("過去の暗号文の再送を検出しました");
         await validate?.(remote);
         if (local)
           await db.conflicts.put({
@@ -93,6 +99,19 @@ export async function synchronize(
       }
       cursor = page.cursor;
       more = page.more;
+      if (!more) {
+        const heads = await db.meta.where("key").startsWith("sync-head:").toArray();
+        if (
+          heads.some(({ key, value }) => {
+            const id = key.slice("sync-head:".length);
+            const inScope = personalScope
+              ? !bundle || bundle.vaults.some((v) => v.id === id)
+              : id === vaultId;
+            return inScope && Number(value) > cursor;
+          })
+        )
+          throw new Error("確認済みの同期履歴の欠落を検出しました");
+      }
       await db.meta.put({ key: cursorKey, value: cursor });
     }
   };
