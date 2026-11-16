@@ -21,23 +21,34 @@ export const encode = (bytes: Uint8Array) =>
 export const decode = (value: string) =>
   Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const random = (length = 32) => crypto.getRandomValues(new Uint8Array(length));
-const aes = (bytes: Uint8Array) =>
-  crypto.subtle.importKey("raw", new Uint8Array(bytes), "AES-GCM", false, ["encrypt", "decrypt"]);
+async function aes(bytes: Uint8Array | string) {
+  const raw = typeof bytes === "string" ? decode(bytes) : new Uint8Array(bytes);
+  try {
+    return await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  } finally {
+    raw.fill(0);
+  }
+}
 export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Promise<Envelope> {
   const iv = random(12);
-  return {
-    v: 1,
-    iv: encode(iv),
-    data: encode(
-      new Uint8Array(
-        await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: 128 },
-          key,
-          new Uint8Array(bytes),
+  const plaintext = new Uint8Array(bytes);
+  try {
+    return {
+      v: 1,
+      iv: encode(iv),
+      data: encode(
+        new Uint8Array(
+          await crypto.subtle.encrypt(
+            { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: 128 },
+            key,
+            plaintext,
+          ),
         ),
       ),
-    ),
-  };
+    };
+  } finally {
+    plaintext.fill(0);
+  }
 }
 export async function open(key: CryptoKey, envelope: Envelope, aad: string) {
   if (envelope.v !== 1 || decode(envelope.iv).length !== 12) throw new Error("暗号形式が不正です");
@@ -86,6 +97,7 @@ export async function setup(password: string) {
   const id = crypto.randomUUID();
   const recoveryRaw = random();
   const recoveryKey = encode(recoveryRaw);
+  recoveryRaw.fill(0);
   const kdf: KeyBundle["kdf"] = {
     algorithm: "argon2id",
     salt: encode(random(16)),
@@ -94,8 +106,7 @@ export async function setup(password: string) {
     parallelism: 1,
   };
   const kek = await derive(password, kdf);
-  const rk = await aes(recoveryRaw);
-  recoveryRaw.fill(0);
+  const rk = await aes(recoveryKey);
   const vid = crypto.randomUUID();
   const raw = random();
   try {
@@ -119,7 +130,7 @@ export async function unlock(
   recovery = false,
 ): Promise<Unlocked> {
   keyBundleSchema.parse(bundle);
-  const key = recovery ? await aes(decode(password)) : await derive(password, bundle.kdf);
+  const key = recovery ? await aes(password) : await derive(password, bundle.kdf);
   const keys: Unlocked = new Map();
   for (const vault of bundle.vaults) {
     for (const wrapped of [...vault.previous, vault]) {
@@ -128,10 +139,13 @@ export async function unlock(
         recovery ? wrapped.recovery : wrapped.master,
         wrapAAD(bundle.id, vault.id, wrapped.keyVersion, recovery ? "recovery" : "master"),
       );
-      const vmk = await aes(raw);
-      keys.set(`${vault.id}:${wrapped.keyVersion}`, vmk);
-      if (wrapped.keyVersion === vault.keyVersion) keys.set(vault.id, vmk);
-      raw.fill(0);
+      try {
+        const vmk = await aes(raw);
+        keys.set(`${vault.id}:${wrapped.keyVersion}`, vmk);
+        if (wrapped.keyVersion === vault.keyVersion) keys.set(vault.id, vmk);
+      } finally {
+        raw.fill(0);
+      }
     }
   }
   return keys;
@@ -143,7 +157,7 @@ export async function changePassword(
   recovery = false,
 ): Promise<KeyBundle> {
   if (password.length < 12) throw new Error("マスターパスワードは12文字以上にしてください");
-  const oldKey = recovery ? await aes(decode(old)) : await derive(old, bundle.kdf);
+  const oldKey = recovery ? await aes(old) : await derive(old, bundle.kdf);
   const kdf = { ...bundle.kdf, salt: encode(random(16)) };
   const next = await derive(password, kdf);
   const vaults = [];
@@ -204,8 +218,8 @@ export async function encryptItem(
     deleted,
   };
   const raw = random();
-  const key = await aes(raw);
   try {
+    const key = await aes(raw);
     return encryptedItemSchema.parse({
       ...meta,
       wrappedKey: await seal(vmk, raw, itemAAD(meta, "item-key")),
@@ -241,7 +255,7 @@ export async function rotateVault(
   recoveryKey: string,
 ) {
   const kek = await derive(password, bundle.kdf);
-  const rk = await aes(decode(recoveryKey));
+  const rk = await aes(recoveryKey);
   const vault = bundle.vaults.find((v) => v.id === vaultId);
   if (!vault) throw new Error("Vault が見つかりません");
   const old = await open(
@@ -249,12 +263,12 @@ export async function rotateVault(
     vault.master,
     wrapAAD(bundle.id, vault.id, vault.keyVersion, "master"),
   );
+  old.fill(0);
   const recovered = await open(
     rk,
     vault.recovery,
     wrapAAD(bundle.id, vault.id, vault.keyVersion, "recovery"),
   );
-  old.fill(0);
   recovered.fill(0);
   const raw = random();
   const keyVersion = vault.keyVersion + 1;
@@ -385,7 +399,10 @@ export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, works
     workspace.access.wrappedKey,
     workspaceAAD(workspace.id, `member:${bundle.id}`),
   );
-  if (raw.length !== 32) throw new Error("ワークスペースの鍵が不正です");
+  if (raw.length !== 32) {
+    raw.fill(0);
+    throw new Error("ワークスペースの鍵が不正です");
+  }
   return raw;
 }
 export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, workspaces: Workspace[]) {
@@ -456,7 +473,7 @@ export async function encryptWorkspaceInvitation(
   invitationId: string,
   secret: string,
 ) {
-  return seal(await aes(decode(secret)), raw, workspaceAAD(id, `invite:${invitationId}`));
+  return seal(await aes(secret), raw, workspaceAAD(id, `invite:${invitationId}`));
 }
 export async function openWorkspaceInvitation(
   encrypted: Envelope,
@@ -465,10 +482,13 @@ export async function openWorkspaceInvitation(
   secret: string,
 ) {
   const raw = await open(
-    await aes(decode(secret)),
+    await aes(secret),
     encrypted,
     workspaceAAD(id, `invite:${invitationId}`),
   );
-  if (raw.length !== 32) throw new Error("招待コードが不正です");
+  if (raw.length !== 32) {
+    raw.fill(0);
+    throw new Error("招待コードが不正です");
+  }
   return raw;
 }

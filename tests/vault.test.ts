@@ -670,6 +670,41 @@ it("combines rapid partial edits and editor flushes without reverting other fiel
   await expect(updatePage(item.id, { title: "Locked" })).rejects.toThrow("ロック");
 });
 
+it("does not retain shared keys when locking during a background key import", async () => {
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  await db.meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const item = createItem();
+  await save(item);
+  mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  const importing = vi.spyOn(crypto.subtle, "importKey").mockImplementationOnce(async (...args) => {
+    const key = await importKey(...args);
+    await blocked;
+    return key;
+  });
+  const syncing = syncNow();
+  try {
+    await expect.poll(() => importing.mock.calls.length).toBe(1);
+    await lockVault();
+  } finally {
+    release();
+    await syncing;
+    importing.mockRestore();
+  }
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
+  await expect(history(item.id)).rejects.toThrow("鍵の更新");
+  await openVault(initial.recoveryKey, true);
+  expect((await history(item.id))[0].item).toEqual(item);
+});
+
 it("joins overlapping syncs and waits for changes requested during the first pass", async () => {
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => {

@@ -200,7 +200,9 @@ async function loadWorkspaces(remote = false) {
   }
   if (useVault.getState().phase !== "open") return;
   const epoch = generation;
-  const state = await workspaceState(bundle, keys, list, cached);
+  // Pending imports must not repopulate the live key map after locking.
+  const currentKeys = new Map(keys);
+  const state = await workspaceState(bundle, currentKeys, list, cached);
   if (epoch !== generation || useVault.getState().phase !== "open") return;
   if (remote)
     await db.meta.put({
@@ -208,6 +210,7 @@ async function loadWorkspaces(remote = false) {
       value: workspaceSchema.array().parse(state.workspaces),
     });
   if (epoch !== generation || useVault.getState().phase !== "open") return;
+  keys = currentKeys;
   set(state);
 }
 async function workspaceState(
