@@ -69,6 +69,7 @@ Turnstile はボット判定を追加する仕組みで、すべての自動化�
 bun --bun node_modules/@playwright/test/cli.js install chromium
 bun run typecheck
 bun run lint
+bun run lint:types
 bun run test:deploy
 bun run test:cloudflare
 bun run test
@@ -151,7 +152,7 @@ CI/CD は Cloudflare 側で実行します。初回デプロイ後、Cloudflare 
 
 Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を使います。自動生成トークンを選ぶ場合は **D1: Edit** を追加してください。ビルド用の認証情報はランタイムの Variables & Secrets へは設定しません。Bun のバージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・[ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 
-Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint → デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。ブラウザ / E2E テストは Chromium が必要なため、この CI には含めず、上記の確認コマンドで別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
+Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint（通常・型情報付き）→ デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。ブラウザ / E2E テストは Chromium が必要なため、この CI には含めず、上記の確認コマンドで別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
 
 ページごとの `PageRoom` は `PAGES` Durable Object binding と `page-rooms-v1` の SQLite クラス移行で作成します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
 
@@ -191,7 +192,7 @@ packages/db       Drizzle スキーマ、D1 Repositories、SQL マイグレー�
 packages/shared   暗号 / 同期 / API のバージョン付き Zod スキーマ
 ```
 
-[アーキテクチャ](docs/ARCHITECTURE.md) · [セキュリティ設計と限界](docs/SECURITY.md) · [公式ドキュメントと互換性](docs/COMPATIBILITY.md) · [検証結果](docs/VERIFICATION.md) · [実装計画](docs/PLAN.md)
+[コーディング規約](docs/CODING_STANDARDS.md) · [全体監査・改善結果](docs/REFACTORING_AUDIT.md) · [アーキテクチャ](docs/ARCHITECTURE.md) · [セキュリティ設計と限界](docs/SECURITY.md) · [公式ドキュメントと互換性](docs/COMPATIBILITY.md) · [検証結果](docs/VERIFICATION.md) · [実装計画](docs/PLAN.md)
 
 [0.1.15 敵対的レビュー・修正結果](docs/ADVERSARIAL_REVIEW.md)
 

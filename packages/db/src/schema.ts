@@ -1,5 +1,5 @@
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
-import type { Envelope, KeyBundle, EncryptedItem } from "@veylo/shared";
+import type { Workspace, Envelope, KeyBundle, EncryptedItem } from "@veylo/shared";
 
 export const users = sqliteTable("users", {
   id: text().primaryKey(),
@@ -163,7 +163,7 @@ export const workspaceMembers = sqliteTable(
     userId: text()
       .notNull()
       .references(() => users.id),
-    access: text({ mode: "json" }).$type<import("@veylo/shared").Workspace["access"]>().notNull(),
+    access: text({ mode: "json" }).$type<Workspace["access"]>().notNull(),
   },
   (t) => [uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId)],
 );

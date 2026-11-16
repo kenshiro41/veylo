@@ -25,7 +25,8 @@ export default function Sidebar({
   const state = useVault(
     useShallow((state) => ({ workspaces: state.workspaces, workspaceId: state.workspaceId })),
   );
-  const shared = Boolean(state.workspaces.find((w) => w.id === state.workspaceId)?.access);
+  const currentWorkspace = state.workspaces.find((w) => w.id === state.workspaceId);
+  const shared = Boolean(currentWorkspace?.access);
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState(false);
   const [tag, setTag] = useState("");
@@ -34,16 +35,10 @@ export default function Sidebar({
       <div className="sidebar-header">
         <div className="sidebar-brand">
           <Brand />
-          <span className="personal-label">
-            {state.workspaces.find((w) => w.id === state.workspaceId)?.access
-              ? "SHARED"
-              : "PERSONAL"}
-          </span>
+          <span className="personal-label">{shared ? "SHARED" : "PERSONAL"}</span>
         </div>
         <div className="profile">
-          <span className="avatar">
-            {state.workspaces.find((w) => w.id === state.workspaceId)?.name.slice(0, 1)}
-          </span>
+          <span className="avatar">{currentWorkspace?.name.slice(0, 1)}</span>
           <InternationalizationProvider locale="ja-JP" messages={{ "ja-JP": jaJP }}>
             <Selector
               label="ワークスペースを切り替え"
@@ -118,30 +113,7 @@ export default function Sidebar({
           新しいページ
         </button>
       </div>
-      {tags.length > 0 && (
-        <>
-          <div className="sidebar-section-title">
-            <span>タグ</span>
-            {tag && (
-              <button className="text-button" onClick={() => setTag("")}>
-                解除
-              </button>
-            )}
-          </div>
-          <div className="sidebar-tags">
-            {tags.map((t) => (
-              <button
-                key={t}
-                className={tag === t ? "selected" : ""}
-                onClick={() => setTag(tag === t ? "" : t)}
-              >
-                <span>#</span>
-                {t}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      <SidebarTags tags={tags} tag={tag} setTag={setTag} />
       <div className="sidebar-bottom">
         <button onClick={() => panel("settings")}>
           <Icon name="settings" />
@@ -160,6 +132,58 @@ export default function Sidebar({
   );
 }
 
+function SidebarTags({
+  tags,
+  tag,
+  setTag,
+}: {
+  tags: string[];
+  tag: string;
+  setTag: (tag: string) => void;
+}) {
+  if (!tags.length) return null;
+  return (
+    <>
+      <div className="sidebar-section-title">
+        <span>タグ</span>
+        {tag && (
+          <button className="text-button" onClick={() => setTag("")}>
+            解除
+          </button>
+        )}
+      </div>
+      <div className="sidebar-tags">
+        {tags.map((t) => (
+          <button
+            key={t}
+            className={tag === t ? "selected" : ""}
+            onClick={() => setTag(tag === t ? "" : t)}
+          >
+            <span>#</span>
+            {t}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function isAttachmentType(type: unknown) {
+  return type === "file" || type === "image" || type === "video" || type === "audio";
+}
+function attachmentText(node: Record<string, unknown>): string[] {
+  const text: string[] = [];
+  if (isAttachmentType(node.type) && node.props && typeof node.props === "object") {
+    const props = node.props as Record<string, unknown>;
+    if (typeof props.url === "string" && props.url) {
+      if ((node.type === "file" || props.showPreview === false) && typeof props.name === "string")
+        text.push(props.name);
+      if (typeof props.caption === "string") text.push(props.caption);
+    }
+  }
+  return text;
+}
+
 function searchableText(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map(searchableText).join("");
@@ -169,19 +193,7 @@ function searchableText(value: unknown): string {
   if (Array.isArray(node.rows)) return node.rows.map(searchableText).join("\n");
   if (Array.isArray(node.cells)) return node.cells.map(searchableText).join("\t");
   const text = [searchableText(node.content)];
-  if (
-    typeof node.type === "string" &&
-    ["file", "image", "video", "audio"].includes(node.type) &&
-    node.props &&
-    typeof node.props === "object"
-  ) {
-    const props = node.props as Record<string, unknown>;
-    if (typeof props.url === "string" && props.url) {
-      if ((node.type === "file" || props.showPreview === false) && typeof props.name === "string")
-        text.push(props.name);
-      if (typeof props.caption === "string") text.push(props.caption);
-    }
-  }
+  text.push(...attachmentText(node));
   if (Array.isArray(node.children)) text.push(...node.children.map(searchableText));
   return text.join("\n");
 }
@@ -234,19 +246,24 @@ function PageTree({
             .includes(search)),
     );
   }, [pages, pageById, collapsed, filtering, favorites, tag, query]);
-  useEffect(() => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      const seen = new Set<string>();
-      let parent = useVault.getState().items.find((page) => page.id === selectedId)?.parentId;
-      while (parent && !seen.has(parent)) {
-        seen.add(parent);
-        next.delete(parent);
-        parent = useVault.getState().items.find((page) => page.id === parent)?.parentId;
-      }
-      return next.size === current.size ? current : next;
-    });
-  }, [selectedId]);
+  useEffect(
+    () =>
+      useVault.subscribe((state, previous) => {
+        if (state.selected === previous.selected) return;
+        setCollapsed((current) => {
+          const next = new Set(current);
+          const seen = new Set<string>();
+          let parent = state.items.find((page) => page.id === state.selected)?.parentId;
+          while (parent && !seen.has(parent)) {
+            seen.add(parent);
+            next.delete(parent);
+            parent = state.items.find((page) => page.id === parent)?.parentId;
+          }
+          return next.size === current.size ? current : next;
+        });
+      }),
+    [],
+  );
   const depth = (item: Item) => {
     let d = 0;
     let parent = item.parentId;
@@ -262,95 +279,112 @@ function PageTree({
   };
   return (
     <nav className="page-tree" aria-label="ページ一覧">
-      {filtered.map((item) => (
-        <div
-          className="page-tree-entry"
-          key={item.id}
-          style={{ "--page-depth": depth(item) } as CSSProperties}
-        >
-          <button
-            className={`page-link ${selectedId === item.id ? "selected" : ""}`}
-            aria-current={selectedId === item.id ? "page" : undefined}
-            draggable
-            title={`${item.title || "無題"} — ドラッグ、またはAlt＋↑↓で並べ替え`}
-            data-dragging={dragged === item.id || undefined}
-            data-drop={drop?.id === item.id ? drop.placement : undefined}
-            onDragStart={(event) => {
-              window.dispatchEvent(new Event("veylo:flush"));
-              event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData("application/x-veylo-page", item.id);
-              setDragged(item.id);
-            }}
-            onDragOver={(event) => {
-              if (
-                !dragged ||
-                dragged === item.id ||
-                pageById.get(dragged)?.parentId !== item.parentId
-              )
-                return;
-              event.preventDefault();
-              event.dataTransfer.dropEffect = "move";
-              const rect = event.currentTarget.getBoundingClientRect();
-              setDrop({
-                id: item.id,
-                placement: event.clientY < rect.y + rect.height / 2 ? "before" : "after",
-              });
-            }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-                setDrop((current) => (current?.id === item.id ? null : current));
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              const id = event.dataTransfer.getData("application/x-veylo-page");
-              if (id === dragged && drop?.id === item.id)
-                run(() => movePage(id, item.id, drop.placement));
-              setDragged(null);
-              setDrop(null);
-            }}
-            onDragEnd={() => {
-              setDragged(null);
-              setDrop(null);
-            }}
-            onKeyDown={(event) => {
-              if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-              event.preventDefault();
-              const siblings = pages.filter((page) => page.parentId === item.parentId);
-              const direction = event.key === "ArrowUp" ? -1 : 1;
-              const target =
-                siblings[siblings.findIndex((page) => page.id === item.id) + direction];
-              if (target)
-                run(() => movePage(item.id, target.id, direction < 0 ? "before" : "after"));
-            }}
-            onClick={() => choose(item)}
+      {filtered.map((item) => {
+        const title = item.title || "無題";
+        return (
+          <div
+            className="page-tree-entry"
+            key={item.id}
+            style={{ "--page-depth": depth(item) } as CSSProperties}
           >
-            <span className="page-icon">{item.icon}</span>
-            <span>{item.title || "無題"}</span>
-            {item.favorite && <Icon name="star" size={12} />}
-          </button>
-          {!filtering && parents.has(item.id) && (
             <button
-              className={`page-toggle ${collapsed.has(item.id) ? "" : "expanded"}`}
-              aria-label={`${item.title || "無題"}の子ページを${collapsed.has(item.id) ? "展開" : "折りたたむ"}`}
-              aria-expanded={!collapsed.has(item.id)}
-              onClick={() =>
-                setCollapsed((current) => {
-                  const next = new Set(current);
-                  if (next.has(item.id)) next.delete(item.id);
-                  else next.add(item.id);
-                  return next;
-                })
-              }
+              className={`page-link ${selectedId === item.id ? "selected" : ""}`}
+              aria-current={selectedId === item.id ? "page" : undefined}
+              draggable
+              title={`${title} — ドラッグ、またはAlt＋↑↓で並べ替え`}
+              data-dragging={dragged === item.id || undefined}
+              data-drop={drop?.id === item.id ? drop.placement : undefined}
+              onDragStart={(event) => {
+                window.dispatchEvent(new Event("veylo:flush"));
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("application/x-veylo-page", item.id);
+                setDragged(item.id);
+              }}
+              onDragOver={(event) => {
+                if (
+                  !dragged ||
+                  dragged === item.id ||
+                  pageById.get(dragged)?.parentId !== item.parentId
+                )
+                  return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                const rect = event.currentTarget.getBoundingClientRect();
+                setDrop({
+                  id: item.id,
+                  placement: event.clientY < rect.y + rect.height / 2 ? "before" : "after",
+                });
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                  setDrop((current) => (current?.id === item.id ? null : current));
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                const id = event.dataTransfer.getData("application/x-veylo-page");
+                if (id === dragged && drop?.id === item.id)
+                  run(() => movePage(id, item.id, drop.placement));
+                setDragged(null);
+                setDrop(null);
+              }}
+              onDragEnd={() => {
+                setDragged(null);
+                setDrop(null);
+              }}
+              onKeyDown={(event) => {
+                if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+                event.preventDefault();
+                const siblings = pages.filter((page) => page.parentId === item.parentId);
+                const direction = event.key === "ArrowUp" ? -1 : 1;
+                const target =
+                  siblings[siblings.findIndex((page) => page.id === item.id) + direction];
+                if (target)
+                  run(() => movePage(item.id, target.id, direction < 0 ? "before" : "after"));
+              }}
+              onClick={() => choose(item)}
             >
-              <Icon name="chevron" size={12} />
+              <span className="page-icon">{item.icon}</span>
+              <span>{title}</span>
+              {item.favorite && <Icon name="star" size={12} />}
             </button>
-          )}
-        </div>
-      ))}
+            {!filtering && parents.has(item.id) && (
+              <PageToggle item={item} collapsed={collapsed} setCollapsed={setCollapsed} />
+            )}
+          </div>
+        );
+      })}
       {!filtered.length && (
         <p className="sidebar-empty">{query ? "見つかりませんでした" : "まだページがありません"}</p>
       )}
     </nav>
+  );
+}
+
+function PageToggle({
+  item,
+  collapsed,
+  setCollapsed,
+}: {
+  item: Item;
+  collapsed: Set<string>;
+  setCollapsed: (update: (current: Set<string>) => Set<string>) => void;
+}) {
+  return (
+    <button
+      className={`page-toggle ${collapsed.has(item.id) ? "" : "expanded"}`}
+      aria-label={`${item.title || "無題"}の子ページを${collapsed.has(item.id) ? "展開" : "折りたたむ"}`}
+      aria-expanded={!collapsed.has(item.id)}
+      onClick={() =>
+        setCollapsed((current) => {
+          const next = new Set(current);
+          if (next.has(item.id)) next.delete(item.id);
+          else next.add(item.id);
+          return next;
+        })
+      }
+    >
+      <Icon name="chevron" size={12} />
+    </button>
   );
 }
 

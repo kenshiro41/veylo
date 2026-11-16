@@ -41,21 +41,34 @@ export function readPage(page: PageDocument): Item {
   return item;
 }
 
+function assertSnapshotState(
+  state: unknown,
+): asserts state is { v: 1; base: string; state: string } {
+  if (
+    !state ||
+    typeof state !== "object" ||
+    !("v" in state) ||
+    !("base" in state) ||
+    !("state" in state)
+  )
+    throw new Error("CRDT の形式が不正です");
+  if (state.v !== 1 || !idSchema.safeParse(state.base).success || !validSnapshotBytes(state.state))
+    throw new Error("CRDT の形式が不正です");
+}
+function validSnapshotBytes(state: unknown): state is string {
+  return (
+    typeof state === "string" && state.length <= maxContentLength && /^[A-Za-z0-9_-]+$/.test(state)
+  );
+}
 export function loadPage(value: unknown, revisionId: string, deleted = false): PageDocument {
   const item = itemSchema.parse(value);
-  const state = (value as { crdt?: { v: number; base: string; state: string } }).crdt;
+  const state: unknown = (value as { crdt?: unknown }).crdt;
   const doc = new Y.Doc();
+  let base = revisionId;
   try {
     if (state !== undefined) {
-      if (
-        !state ||
-        state.v !== 1 ||
-        !idSchema.safeParse(state.base).success ||
-        typeof state.state !== "string" ||
-        state.state.length > maxContentLength ||
-        !/^[A-Za-z0-9_-]+$/.test(state.state)
-      )
-        throw new Error("CRDT の形式が不正です");
+      assertSnapshotState(state);
+      base = state.base;
       Y.applyUpdate(doc, decode(state.state), "remote");
       // Wire values are full snapshots; unresolved operations could poison a later merge.
       if (doc.store.pendingStructs || doc.store.pendingDs)
@@ -72,7 +85,7 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
       });
       doc.clientID = clientId;
     }
-    const page = { doc, id: item.id, base: state?.base ?? revisionId };
+    const page = { doc, id: item.id, base };
     if (!equal(readPage(page), item)) throw new Error("CRDT とページ本文が一致しません");
     return page;
   } catch (error) {
@@ -121,7 +134,7 @@ export function mergePage(local: PageDocument, remote: PageDocument) {
     // AES-GCM adds a 16-byte tag before the full JSON snapshot is base64 encoded.
     if (
       new TextEncoder().encode(JSON.stringify(snapshotPage(candidate))).length + 16 >
-      maxContentLength * 3 / 4
+      (maxContentLength * 3) / 4
     )
       throw new Error("CRDT のページが大きすぎます。複数のページに分けてください");
   } finally {

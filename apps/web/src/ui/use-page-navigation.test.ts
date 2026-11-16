@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
+import type * as RouterModule from "@tanstack/react-router";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createItem } from "@veylo/core";
@@ -13,7 +14,7 @@ const navigation = vi.hoisted(() => ({
   report: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
-  ...(await original<typeof import("@tanstack/react-router")>()),
+  ...(await original<typeof RouterModule>()),
   useRouter: () => navigation,
 }));
 vi.mock("../application/vault.client", async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { run } from "./use-async-action";
 import { Button } from "@astryxdesign/core/Button";
 import { prepareNotionImport, type NotionImport } from "../application/notion-import.client";
 import { importNotion, report } from "../application/vault.client";
@@ -31,21 +32,23 @@ export default function NotionImportForm({ close }: { close: () => void }) {
           type="file"
           accept=".zip,.md,.markdown,.csv"
           disabled={busy}
-          onChange={async (event) => {
+          onChange={(event) => {
             const file = event.target.files?.[0];
-            setPreview(undefined);
-            setError("");
-            if (!file) return;
-            setStatus("ファイルを読み込んでいます…");
-            try {
-              const data = await prepareNotionImport(file);
-              if (active.current) setPreview(data);
-            } catch (error) {
-              if (active.current)
-                setError(error instanceof Error ? error.message : "ファイルを読み込めません");
-            } finally {
-              if (active.current) setStatus("");
-            }
+            run(async () => {
+              setPreview(undefined);
+              setError("");
+              if (!file) return;
+              setStatus("ファイルを読み込んでいます…");
+              try {
+                const data = await prepareNotionImport(file);
+                if (active.current) setPreview(data);
+              } catch (error) {
+                if (active.current)
+                  setError(error instanceof Error ? error.message : "ファイルを読み込めません");
+              } finally {
+                if (active.current) setStatus("");
+              }
+            });
           }}
         />
       </label>
@@ -89,21 +92,23 @@ export default function NotionImportForm({ close }: { close: () => void }) {
           variant="primary"
           isDisabled={!preview || busy}
           isLoading={busy}
-          onClick={async () => {
-            if (!preview) return;
-            setError("");
-            setStatus("暗号化して保存しています…");
-            try {
-              await importNotion(preview);
-              if (active.current) close();
-            } catch (error) {
-              if (active.current)
-                setError(error instanceof Error ? error.message : "インポートに失敗しました");
-              else report(error);
-            } finally {
-              if (active.current) setStatus("");
-            }
-          }}
+          onClick={() =>
+            run(async () => {
+              if (!preview) return;
+              setError("");
+              setStatus("暗号化して保存しています…");
+              try {
+                await importNotion(preview);
+                if (active.current) close();
+              } catch (error) {
+                if (active.current)
+                  setError(error instanceof Error ? error.message : "インポートに失敗しました");
+                else report(error);
+              } finally {
+                if (active.current) setStatus("");
+              }
+            })
+          }
         />
       </div>
     </div>

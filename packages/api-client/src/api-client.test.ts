@@ -10,9 +10,9 @@ afterEach(() => {
 const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
 
 it("keeps the current verification handler when an older registration is removed", async () => {
-  const fetch = vi.fn(async () => Response.json(
-    { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 },
-  ));
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
   vi.stubGlobal("fetch", fetch);
   const previous = vi.fn(async () => {});
   const current = vi.fn(async () => {});
@@ -35,35 +35,48 @@ it("keeps the current verification handler when an older registration is removed
 });
 
 it.each([
-  ["headers", false], ["headers", true], ["body", false], ["body", true],
-] as const)("times out stalled %s with caller signal: %s", async (stage, withCaller) => {
-  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
-  const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
-    const signal = init?.signal;
-    if (stage === "headers")
-      return new Promise<Response>((_resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
-    return new Response(new ReadableStream({
-      start(stream) {
-        signal?.addEventListener("abort", () => stream.error(signal.reason), { once: true });
-      },
-    }));
-  });
-  vi.stubGlobal("fetch", fetch);
-  await expect(request("/sync", {}, "POST", withCaller ? new AbortController().signal : undefined))
-    .rejects.toBeInstanceOf(Error);
-  expect(fetch.mock.calls[0][1]?.signal).toMatchObject({
-    aborted: true,
-    reason: expect.objectContaining({ name: "TimeoutError" }),
-  });
-  expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
-  expect(fetch).toHaveBeenCalledTimes(1);
-}, 1000);
+  ["headers", false],
+  ["headers", true],
+  ["body", false],
+  ["body", true],
+] as const)(
+  "times out stalled %s with caller signal: %s",
+  async (stage, withCaller) => {
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
+    const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
+      const signal = init?.signal;
+      if (stage === "headers")
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      return new Response(
+        new ReadableStream({
+          start(stream) {
+            signal?.addEventListener("abort", () => stream.error(signal.reason), { once: true });
+          },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      request("/sync", {}, "POST", withCaller ? new AbortController().signal : undefined),
+    ).rejects.toBeInstanceOf(Error);
+    expect(fetch.mock.calls[0][1]?.signal).toMatchObject({
+      aborted: true,
+      reason: expect.objectContaining({ name: "TimeoutError" }) as unknown,
+    });
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  },
+  1000,
+);
 
 it("waits for human verification and retries only the rejected request once", async () => {
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }))
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+    )
     .mockResolvedValueOnce(Response.json({ ok: true }));
   vi.stubGlobal("fetch", fetch);
   const verify = vi.fn(async () => {});
@@ -72,11 +85,15 @@ it("waits for human verification and retries only the rejected request once", as
     expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });
     expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey");
     expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
-  } finally { unregister(); }
+  } finally {
+    unregister();
+  }
 });
 
 it("does not retry mutations after verification is rejected or the retry is denied", async () => {
-  const fetch = vi.fn(async () => Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }));
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
   vi.stubGlobal("fetch", fetch);
   const verify = vi.fn().mockRejectedValueOnce(new Error("cancelled")).mockResolvedValue(undefined);
   const unregister = setTurnstileHandler(verify);
@@ -86,7 +103,9 @@ it("does not retry mutations after verification is rejected or the retry is deni
     await expect(request("/sync", {})).rejects.toMatchObject({ status: 403 });
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(verify).toHaveBeenCalledTimes(2);
-  } finally { unregister(); }
+  } finally {
+    unregister();
+  }
 });
 
 it("performs an uncached GET with same-origin credentials and no JSON body", async () => {
@@ -99,7 +118,7 @@ it("performs an uncached GET with same-origin credentials and no JSON body", asy
     headers: {},
     body: undefined,
     cache: "no-store",
-    signal: expect.any(AbortSignal),
+    signal: expect.any(AbortSignal) as unknown,
   });
 });
 
@@ -137,11 +156,17 @@ it("cancels requests through the browser's AbortSignal", async () => {
 
 it("preserves caller cancellation while waiting for a response", async () => {
   const controller = new AbortController();
-  vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-    }),
-  ));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_path: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+            once: true,
+          });
+        }),
+    ),
+  );
   const pending = request("/me", undefined, "GET", controller.signal);
   const reason = new DOMException("cancelled", "AbortError");
   controller.abort(reason);
@@ -151,13 +176,18 @@ it("preserves caller cancellation while waiting for a response", async () => {
 it("gives the retry a fresh deadline after human verification", async () => {
   const first = new AbortController();
   const retry = new AbortController();
-  const timeout = vi.spyOn(AbortSignal, "timeout")
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
     .mockReturnValueOnce(first.signal)
     .mockReturnValueOnce(retry.signal);
-  const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
-    init?.signal?.throwIfAborted();
-    return Response.json({ ok: true });
-  }).mockResolvedValueOnce(Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }));
+  const fetch = vi
+    .fn(async (_path: string, init?: RequestInit) => {
+      init?.signal?.throwIfAborted();
+      return Response.json({ ok: true });
+    })
+    .mockResolvedValueOnce(
+      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+    );
   vi.stubGlobal("fetch", fetch);
   const unregister = setTurnstileHandler(async () => {
     first.abort(new DOMException("expired during verification", "TimeoutError"));
@@ -166,33 +196,52 @@ it("gives the retry a fresh deadline after human verification", async () => {
     await expect(request("/sync", {})).resolves.toEqual({ ok: true });
     expect(timeout).toHaveBeenCalledTimes(2);
     expect(fetch.mock.calls[1][1]?.signal).toBe(retry.signal);
-  } finally { unregister(); }
+  } finally {
+    unregister();
+  }
 });
 
 it("does not retry when the caller cancels during human verification", async () => {
   const controller = new AbortController();
-  const fetch = vi.fn(async () => Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }));
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
   vi.stubGlobal("fetch", fetch);
-  const unregister = setTurnstileHandler(async () => { controller.abort(); });
+  const unregister = setTurnstileHandler(async () => {
+    controller.abort();
+  });
   try {
-    await expect(request("/sync", {}, "POST", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(request("/sync", {}, "POST", controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
     expect(fetch).toHaveBeenCalledTimes(1);
-  } finally { unregister(); }
+  } finally {
+    unregister();
+  }
 });
 
 it("also times out the request retried after human verification", async () => {
   vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
-  const fetch = vi.fn((_path: string, init?: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-    }),
-  ).mockResolvedValueOnce(Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }));
+  const fetch = vi
+    .fn(
+      (_path: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+            once: true,
+          });
+        }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+    );
   vi.stubGlobal("fetch", fetch);
   const unregister = setTurnstileHandler(async () => {});
   try {
     await expect(request("/sync", {})).rejects.toMatchObject({ name: "TimeoutError" });
     expect(fetch).toHaveBeenCalledTimes(2);
-  } finally { unregister(); }
+  } finally {
+    unregister();
+  }
 }, 1000);
 
 it.each([400, 401, 403, 409, 429, 500])(

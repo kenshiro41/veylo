@@ -1,3 +1,5 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import { pageSocketMessageSchema, eventSchema } from "../packages/shared/src/index";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Miniflare } from "miniflare";
 import { tokenHash } from "../packages/auth/src/index";
@@ -146,18 +148,44 @@ test("workerd serves the API and generates WebAuthn challenges with Secure cooki
 });
 
 test("workerd denies unverified and forged requests even with a valid account session", async () => {
-  const challenges = () => db.prepare("SELECT count(*) AS count FROM auth_challenges").first("count");
+  const challenges = () =>
+    db.prepare("SELECT count(*) AS count FROM auth_challenges").first("count");
   const before = await challenges();
-  for (const path of ["/auth/login/options", "/auth/register/verify", "/sync", "/keys", `/pages/${pageId}/socket`]) {
+  for (const path of [
+    "/auth/login/options",
+    "/auth/register/verify",
+    "/sync",
+    "/keys",
+    `/pages/${pageId}/socket`,
+  ]) {
     const response = await request(path, { method: "POST", body: "{}" }, false);
     expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "TURNSTILE_REQUIRED", sitekey: "0x4runtime-test" });
+    expect(await response.json()).toEqual({
+      error: "TURNSTILE_REQUIRED",
+      sitekey: "0x4runtime-test",
+    });
   }
   expect(await challenges()).toBe(before);
   const forged = await humanCookie("attacker-key");
-  expect((await request("/keys", { headers: { Cookie: `__Host-veylo_session=owner-token; ${forged}` } }, false)).status).toBe(403);
+  expect(
+    (
+      await request(
+        "/keys",
+        { headers: { Cookie: `__Host-veylo_session=owner-token; ${forged}` } },
+        false,
+      )
+    ).status,
+  ).toBe(403);
   const expired = await humanCookie("runtime-test-secret", true, Date.now() - 1);
-  expect((await request("/keys", { headers: { Cookie: `__Host-veylo_session=owner-token; ${expired}` } }, false)).status).toBe(403);
+  expect(
+    (
+      await request(
+        "/keys",
+        { headers: { Cookie: `__Host-veylo_session=owner-token; ${expired}` } },
+        false,
+      )
+    ).status,
+  ).toBe(403);
   expect((await request("/keys")).status).toBe(200);
 });
 
@@ -197,11 +225,24 @@ async function connect(token: string) {
   socket.accept();
   return socket;
 }
+function eventMessage(message: string) {
+  const parsed = pageSocketMessageSchema.parse(JSON.parse(message));
+  if (parsed.type === "error") throw new Error("Expected a sync event");
+  return parsed.event;
+}
+function errorMessage(message: string) {
+  const parsed = pageSocketMessageSchema.parse(JSON.parse(message));
+  if (parsed.type !== "error") throw new Error("Expected a sync error");
+  return parsed;
+}
 function receive(socket: Awaited<ReturnType<typeof connect>>, type: string) {
   return new Promise<string>((resolve) => {
     const listener = (event: { data: unknown }) => {
       const data = String(event.data);
-      if ((data === "pong" ? "pong" : JSON.parse(data).type) !== type) return;
+      if (
+        (data === "pong" ? "pong" : pageSocketMessageSchema.parse(JSON.parse(data)).type) !== type
+      )
+        return;
       socket.removeEventListener("message", listener);
       resolve(data);
     };
@@ -218,9 +259,9 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     const ack = receive(owner, "ack");
     const event = receive(peer, "event");
     owner.send(JSON.stringify(mutation));
-    const saved = JSON.parse(await ack).event;
+    const saved = eventMessage(await ack);
     expect(saved).toMatchObject({ version: 1, item });
-    expect(JSON.parse(await event).event).toEqual(saved);
+    expect(eventMessage(await event)).toEqual(saved);
 
     await runtime.unsafeEvictDurableObject("veylo-runtime-test", "PageRoom", {
       name: `${legacy.bundle.id}:${pageId}`,
@@ -231,7 +272,7 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     expect(await pong).toBe("pong");
     const replay = receive(owner, "ack");
     owner.send(JSON.stringify(mutation));
-    expect(JSON.parse(await replay).event).toEqual(saved);
+    expect(eventMessage(await replay)).toEqual(saved);
     expect(await db.prepare("SELECT count(*) AS count FROM sync_events").first("count")).toBe(1);
 
     const updated = { ...item, revisionId: crypto.randomUUID() };
@@ -241,7 +282,7 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
       body: JSON.stringify({ id: updated.revisionId, baseVersion: 1, item: updated }),
     });
     expect(response.status).toBe(200);
-    expect(JSON.parse(await notification).event).toEqual(await response.json());
+    expect(eventMessage(await notification)).toEqual(eventSchema.parse(await response.json()));
 
     await db.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").bind(peerDevice).run();
     const closed = new Promise<number>((resolve) =>
@@ -250,7 +291,7 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     const next = { ...item, revisionId: crypto.randomUUID() };
     const finalAck = receive(owner, "ack");
     owner.send(JSON.stringify({ id: next.revisionId, baseVersion: 2, item: next }));
-    expect(JSON.parse(await finalAck).event.version).toBe(3);
+    expect(eventMessage(await finalAck).version).toBe(3);
     expect(await closed).toBe(1008);
   } finally {
     owner.close(1000);
@@ -285,7 +326,14 @@ test("a D1 trigger failure rolls back the write without ACK and the same mutatio
     const logged = runtimeLogs.slice(logStart).join("\n");
     expect(logged).toContain("API_REQUEST_FAILED");
     expect(logged).toContain("WS_SYNC_FAILED");
-    for (const value of ["Failed query", "params:", "injected durable write failure", legacy.bundle.id, pageId, item.content.data])
+    for (const value of [
+      "Failed query",
+      "params:",
+      "injected durable write failure",
+      legacy.bundle.id,
+      pageId,
+      item.content.data,
+    ])
       expect(logged).not.toContain(value);
     expect(await count()).toBe(events);
     expect(
@@ -300,7 +348,7 @@ test("a D1 trigger failure rolls back the write without ACK and the same mutatio
     await db.prepare("DROP TRIGGER review_write_failure").run();
     const ack = receive(socket, "ack");
     socket.send(JSON.stringify(mutation));
-    expect(JSON.parse(await ack).event).toMatchObject({ version: before!.version + 1, item });
+    expect(eventMessage(await ack)).toMatchObject({ version: before!.version + 1, item });
     expect(await count()).toBe(Number(events) + 1);
   } finally {
     await db.prepare("DROP TRIGGER IF EXISTS review_write_failure").run();
@@ -410,8 +458,8 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
     const ack = receive(member, "ack");
     const event = receive(owner, "event");
     member.send(JSON.stringify({ id: item.revisionId, baseVersion: 0, item }));
-    expect(JSON.parse(await ack).event.item).toEqual(item);
-    expect(JSON.parse(await event).event.item).toEqual(item);
+    expect(eventMessage(await ack).item).toEqual(item);
+    expect(eventMessage(await event).item).toEqual(item);
     const shared = (await (
       await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })
     ).json()) as { events: { item: unknown }[] };
@@ -440,7 +488,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
     const rejected = receive(member, "error");
     const wrong = { ...item, vaultId: memberVault, revisionId: crypto.randomUUID() };
     member.send(JSON.stringify({ id: wrong.revisionId, baseVersion: 1, item: wrong }));
-    expect(JSON.parse(await rejected).status).toBe(403);
+    expect(errorMessage(await rejected).status).toBe(403);
 
     const unused = { id: crypto.randomUUID(), token: "B".repeat(43), encryptedKey: envelope };
     expect(
@@ -501,7 +549,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
     const fresh = { ...item, keyVersion: 2, revisionId: crypto.randomUUID() };
     const nextAck = receive(owner, "ack");
     owner.send(JSON.stringify({ id: fresh.revisionId, baseVersion: 1, item: fresh }));
-    expect(JSON.parse(await nextAck).event).toMatchObject({ item: fresh, version: 2 });
+    expect(eventMessage(await nextAck)).toMatchObject({ item: fresh, version: 2 });
     expect(await closed).toBe(1008);
     const renewed = { ...unused, id: crypto.randomUUID(), keyVersion: 2 };
     expect(

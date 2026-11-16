@@ -36,7 +36,10 @@ beforeEach(() => {
   changed.mockReset();
   failed.mockReset();
   vi.stubGlobal("WebSocket", Socket);
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ ok: true })),
+  );
 });
 afterEach(() => {
   connection?.close();
@@ -154,7 +157,7 @@ it("rejects events from other pages and cancels reconnect when the page closes",
   socket.open();
   socket.message({ type: "event", event });
   expect(failed).toHaveBeenCalledWith(
-    expect.objectContaining({ message: expect.stringContaining("ページID") }),
+    expect.objectContaining({ message: expect.stringContaining("ページID") as unknown }),
   );
   connection.close();
   vi.advanceTimersByTime(60000);

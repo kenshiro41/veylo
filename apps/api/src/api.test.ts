@@ -1,3 +1,10 @@
+import { jsonBody } from "../../../tests/fixtures/http";
+import type {
+  D1Database,
+  R2Bucket,
+  DurableObjectNamespace,
+  ScheduledController,
+} from "@cloudflare/workers-types";
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { app, scheduled, type Env } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
@@ -70,6 +77,14 @@ const session = {
   createdAt: Date.now(),
 };
 let env: Env;
+let pages: {
+  idFromName: ReturnType<typeof vi.fn<(name: string) => string>>;
+  get: ReturnType<
+    typeof vi.fn<() => { fetch: ReturnType<typeof vi.fn<(request: Request) => Promise<Response>>> }>
+  >;
+};
+let rateLimit: ReturnType<typeof vi.fn<Env["RATE_LIMITER"]["limit"]>>;
+let authLimit: ReturnType<typeof vi.fn<Env["AUTH_LIMITER"]["limit"]>>;
 let files: { get: ReturnType<typeof vi.fn>; put: ReturnType<typeof vi.fn> };
 let appendHeader: MockInstance<Headers["append"]>;
 let setHeader: MockInstance<Headers["set"]>;
@@ -87,19 +102,26 @@ beforeEach(() => {
     get: vi.fn().mockResolvedValue(null),
     put: vi.fn().mockResolvedValue({ etag: "etag" }),
   };
+  pages = {
+    idFromName: vi.fn((name: string) => name),
+    get: vi.fn(() => ({
+      fetch: vi
+        .fn<(request: Request) => Promise<Response>>()
+        .mockResolvedValue(new Response(null, { status: 204 })),
+    })),
+  };
+  rateLimit = vi.fn().mockResolvedValue({ success: true });
+  authLimit = vi.fn().mockResolvedValue({ success: true });
   env = {
     DB: {} as D1Database,
     FILES: files as unknown as R2Bucket,
-    PAGES: {
-      idFromName: vi.fn((name) => name),
-      get: vi.fn(() => ({ fetch: vi.fn().mockResolvedValue(new Response(null, { status: 204 })) })),
-    } as unknown as DurableObjectNamespace,
+    PAGES: pages as unknown as DurableObjectNamespace,
     APP_ORIGIN: "http://localhost",
     RP_ID: "localhost",
     TURNSTILE_SITE_KEY: "0x4test-site-key",
     TURNSTILE_SECRET_KEY: "test-secret-key",
-    RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
-    AUTH_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+    RATE_LIMITER: { limit: rateLimit },
+    AUTH_LIMITER: { limit: authLimit },
   };
   accounts.session.mockResolvedValue({
     session: { ...session, reauthAt: Date.now() },
@@ -115,7 +137,9 @@ it("waits for scheduled auth cleanup and reports database failures", async () =>
   const cleanup = Promise.withResolvers<void>();
   accounts.removeExpiredAuthData.mockReturnValueOnce(cleanup.promise);
   let finished = false;
-  const task = scheduled({} as ScheduledController, env).then(() => { finished = true; });
+  const task = scheduled({} as ScheduledController, env).then(() => {
+    finished = true;
+  });
   await Promise.resolve();
   expect(finished).toBe(false);
   cleanup.resolve();
@@ -163,7 +187,8 @@ function serverRequest(path: string, init: RequestInit) {
   return request;
 }
 async function result(response: Response) {
-  return { status: response.status, body: await response.json() };
+  const body: unknown = await response.json();
+  return { status: response.status, body };
 }
 // Browser Response hides Set-Cookie; inspect the outgoing headers before that browser filter.
 const cookies = () =>
@@ -211,22 +236,43 @@ it("rejects expired, forged and differently signed human cookies even with a val
 
 it("validates Turnstile on the server and grants a signed Secure cookie without a login session", async () => {
   env.APP_ORIGIN = "https://vault.example.org";
-  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-    Response.json({ success: true, hostname: "vault.example.org", action: "api" }),
-  );
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({ success: true, hostname: "vault.example.org", action: "api" }),
+    );
   expect(
     await result(
-      await call("/turnstile/verify", { token: "valid-token" }, "POST", { "CF-Connecting-IP": "192.0.2.1" }, false),
+      await call(
+        "/turnstile/verify",
+        { token: "valid-token" },
+        "POST",
+        { "CF-Connecting-IP": "192.0.2.1" },
+        false,
+      ),
     ),
   ).toEqual({ status: 200, body: { ok: true } });
-  const payload = JSON.parse(String(fetch.mock.calls[0][1]?.body));
+  const payload = jsonBody(fetch.mock.calls[0][1]);
   expect(fetch.mock.calls[0][0]).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
-  expect(payload).toEqual({ secret: env.TURNSTILE_SECRET_KEY, response: "valid-token", remoteip: "192.0.2.1" });
-  for (const attribute of ["__Host-veylo_human=", "Max-Age=3600", "HttpOnly", "Secure", "SameSite=Strict", "Path=/"])
+  expect(payload).toEqual({
+    secret: env.TURNSTILE_SECRET_KEY,
+    response: "valid-token",
+    remoteip: "192.0.2.1",
+  });
+  for (const attribute of [
+    "__Host-veylo_human=",
+    "Max-Age=3600",
+    "HttpOnly",
+    "Secure",
+    "SameSite=Strict",
+    "Path=/",
+  ])
     expect(cookies()).toContain(attribute);
   expect(cookies()).not.toContain(env.TURNSTILE_SECRET_KEY);
   const human = cookies().split(";")[0];
-  expect((await call("/turnstile/status", undefined, "GET", { Cookie: human }, false)).status).toBe(200);
+  expect((await call("/turnstile/status", undefined, "GET", { Cookie: human }, false)).status).toBe(
+    200,
+  );
   expect((await call("/keys", undefined, "GET", { Cookie: human }, false)).status).toBe(401);
 });
 
@@ -236,21 +282,32 @@ it.each([
   { success: true, hostname: "localhost", action: "login" },
   { success: true },
   null,
-])("rejects invalid, replayed or incorrectly scoped Turnstile responses %j", async (verification) => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(verification));
-  expect(await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false))).toEqual({
-    status: 403,
-    body: { error: "TURNSTILE_INVALID" },
-  });
-  expect(cookies()).toBe("");
-});
+])(
+  "rejects invalid, replayed or incorrectly scoped Turnstile responses %j",
+  async (verification) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(verification));
+    expect(
+      await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false)),
+    ).toEqual({
+      status: 403,
+      body: { error: "TURNSTILE_INVALID" },
+    });
+    expect(cookies()).toBe("");
+  },
+);
 
 it("fails closed when Siteverify is unavailable or its response is malformed", async () => {
   const fetch = vi.spyOn(globalThis, "fetch");
-  for (const response of [new Error("network"), new Response("{}", { status: 503 }), new Response("not JSON")]) {
+  for (const response of [
+    new Error("network"),
+    new Response("{}", { status: 503 }),
+    new Response("not JSON"),
+  ]) {
     if (response instanceof Error) fetch.mockRejectedValueOnce(response);
     else fetch.mockResolvedValueOnce(response);
-    expect(await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false))).toEqual({
+    expect(
+      await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false)),
+    ).toEqual({
       status: 503,
       body: { error: "TURNSTILE_UNAVAILABLE" },
     });
@@ -263,7 +320,11 @@ it("rejects missing configuration and test keys outside local development", asyn
   for (const [origin, sitekey, secret] of [
     ["https://vault.example.org", "", "secret"],
     ["https://vault.example.org", "sitekey", ""],
-    ["https://vault.example.org", "1x00000000000000000000AA", "1x0000000000000000000000000000000AA"],
+    [
+      "https://vault.example.org",
+      "1x00000000000000000000AA",
+      "1x0000000000000000000000000000000AA",
+    ],
     ["http://vault.example.org", "1x00000000000000000000AA", "1x0000000000000000000000000000000AA"],
   ]) {
     env.APP_ORIGIN = origin;
@@ -279,15 +340,22 @@ it("rejects missing configuration and test keys outside local development", asyn
 it("accepts official dummy verification only on local development origins", async () => {
   env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
   env.TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA";
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ success: true, hostname: "example.com" }));
-  expect((await call("/turnstile/verify", { token: "XXXX.DUMMY.TOKEN.XXXX" }, "POST", {}, false)).status).toBe(200);
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ success: true, hostname: "example.com" }),
+  );
+  expect(
+    (await call("/turnstile/verify", { token: "XXXX.DUMMY.TOKEN.XXXX" }, "POST", {}, false)).status,
+  ).toBe(200);
 });
 
-it.each([undefined, "", "x".repeat(2049), 123])("rejects an invalid Turnstile token before validation", async (token) => {
-  const fetch = vi.spyOn(globalThis, "fetch");
-  expect((await call("/turnstile/verify", { token }, "POST", {}, false)).status).toBe(400);
-  expect(fetch).not.toHaveBeenCalled();
-});
+it.each([undefined, "", "x".repeat(2049), 123])(
+  "rejects an invalid Turnstile token before validation",
+  async (token) => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    expect((await call("/turnstile/verify", { token }, "POST", {}, false)).status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
 it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
   const workspace = {
@@ -322,10 +390,15 @@ it("validates workspace keys and ownership for creation, renaming and invitation
   };
   expect((await call(`/workspaces/${workspace.id}/invitations`, invitation)).status).toBe(201);
   expect(accounts.addInvitation).toHaveBeenCalledWith(
-    expect.objectContaining({ tokenHash: expect.any(String), workspaceId: workspace.id }),
+    expect.objectContaining({
+      tokenHash: expect.any(String) as unknown,
+      workspaceId: workspace.id,
+    }),
     1,
   );
-  expect(accounts.addInvitation.mock.calls[0][0].tokenHash).not.toBe(invitation.token);
+  expect((accounts.addInvitation.mock.calls[0][0] as { tokenHash: string }).tokenHash).not.toBe(
+    invitation.token,
+  );
   accounts.vault.mockResolvedValue({ ...sharedVault, userId: crypto.randomUUID() });
   expect(
     (await call(`/workspaces/${workspace.id}`, { metadata: workspace.metadata }, "PUT")).status,
@@ -371,11 +444,18 @@ it.each([undefined, { userId, kind: "passwords" }])(
   async (vault) => {
     const id = crypto.randomUUID();
     accounts.vault.mockResolvedValue(vault);
-    expect((await call(`/workspaces/${id}`, { metadata: bundle.vaults[0].master }, "PUT")).status)
-      .toBe(403);
-    expect((await call(`/workspaces/${id}/invitations`, {
-      id: crypto.randomUUID(), token: "A".repeat(43), encryptedKey: bundle.vaults[0].master,
-    })).status).toBe(403);
+    expect(
+      (await call(`/workspaces/${id}`, { metadata: bundle.vaults[0].master }, "PUT")).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(`/workspaces/${id}/invitations`, {
+          id: crypto.randomUUID(),
+          token: "A".repeat(43),
+          encryptedKey: bundle.vaults[0].master,
+        })
+      ).status,
+    ).toBe(403);
     expect(accounts.renameWorkspace).not.toHaveBeenCalled();
     expect(accounts.addInvitation).not.toHaveBeenCalled();
   },
@@ -385,11 +465,12 @@ it("returns a retryable error when a saved sync event cannot be broadcast", asyn
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   const mutation = { id: item.revisionId, baseVersion: 0, item };
   items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
-  vi.mocked(env.PAGES.get).mockReturnValue({
+  pages.get.mockReturnValue({
     fetch: vi.fn().mockResolvedValue(new Response(null, { status: 503 })),
-  } as unknown as DurableObjectStub);
+  });
   expect(await result(await call("/sync", mutation))).toEqual({
-    status: 503, body: { error: "REALTIME_UNAVAILABLE" },
+    status: 503,
+    body: { error: "REALTIME_UNAVAILABLE" },
   });
   expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
 });
@@ -400,20 +481,22 @@ it.each(["workspace", "notes", undefined])(
     const id = crypto.randomUUID();
     const workspaceId = crypto.randomUUID();
     accounts.vault.mockResolvedValue(kind ? { id: workspaceId, kind } : undefined);
-    const forward = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
-    vi.mocked(env.PAGES.get).mockReturnValue({ fetch: forward } as unknown as DurableObjectStub);
+    const forward = vi
+      .fn<(request: Request) => Promise<Response>>()
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    pages.get.mockReturnValue({ fetch: forward });
     const response = await call(`/pages/${id}/socket?workspace=${workspaceId}`, undefined, "GET", {
       Upgrade: "websocket",
     });
     expect(response.status).toBe(kind === "workspace" ? 204 : 404);
     if (kind === "workspace") {
-      expect(env.PAGES.idFromName).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${id}`);
+      expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${id}`);
       const request = forward.mock.calls[0][0] as Request;
       expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
       expect(request.headers.get("X-Veylo-User")).toBe(userId);
       expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
     } else {
-      expect(env.PAGES.get).not.toHaveBeenCalled();
+      expect(pages.get).not.toHaveBeenCalled();
     }
   },
 );
@@ -453,9 +536,11 @@ it("guards page sockets by exact origin, session, approval and page identity", a
     Upgrade: "websocket",
     "X-Veylo-User": "forged",
   });
-  expect(env.PAGES.idFromName).toHaveBeenLastCalledWith(`${userId}:${id}`);
-  const stub = vi.mocked(env.PAGES.get).mock.results.at(-1)!.value;
-  const forwarded = vi.mocked(stub.fetch).mock.calls[0][0] as Request;
+  expect(pages.idFromName).toHaveBeenLastCalledWith(`${userId}:${id}`);
+  const outcome = pages.get.mock.results.at(-1)!;
+  if (outcome.type !== "return") throw new Error("Expected a Durable Object stub");
+  const stub = outcome.value;
+  const forwarded = stub.fetch.mock.calls[0][0];
   expect(forwarded.headers.get("X-Veylo-User")).toBe(userId);
   expect(forwarded.headers.get("X-Veylo-Session")).toBe(session.id);
 });
@@ -516,10 +601,10 @@ it("fails closed without a rate limiter and rejects exhausted API and auth limit
 it("keys auth and API throttling by the connecting IP", async () => {
   webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
   await call("/auth/login/options", {}, "POST", { "CF-Connecting-IP": "192.0.2.1" });
-  expect(env.AUTH_LIMITER.limit).toHaveBeenCalledWith({ key: "192.0.2.1" });
-  expect(env.RATE_LIMITER.limit).toHaveBeenCalledWith({ key: "auth:192.0.2.1" });
+  expect(authLimit).toHaveBeenCalledWith({ key: "192.0.2.1" });
+  expect(rateLimit).toHaveBeenCalledWith({ key: "auth:192.0.2.1" });
   await call("/health");
-  expect(env.RATE_LIMITER.limit).toHaveBeenCalledWith({ key: "api:local" });
+  expect(rateLimit).toHaveBeenCalledWith({ key: "api:local" });
 });
 
 it("rejects missing, expired, and revoked sessions", async () => {
@@ -533,9 +618,7 @@ it("rejects missing, expired, and revoked sessions", async () => {
     body: { error: "SESSION_EXPIRED" },
   });
   accounts.session.mockResolvedValueOnce({ session, device: { status: "revoked" } });
-  expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(
-    401,
-  );
+  expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(401);
   expect(accounts.updateDeviceName).not.toHaveBeenCalled();
 });
 
@@ -584,7 +667,8 @@ it("allows pending devices to inspect identity and logout, but denies data acces
     ["/keys", { bundle, baseVersion: 1 }],
   ] as const)
     expect(await result(await call(path, body))).toEqual({
-      status: 403, body: { error: "DEVICE_APPROVAL_REQUIRED" },
+      status: 403,
+      body: { error: "DEVICE_APPROVAL_REQUIRED" },
     });
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   expect(accounts.updateKeys).not.toHaveBeenCalled();
@@ -593,7 +677,10 @@ it("allows pending devices to inspect identity and logout, but denies data acces
 });
 
 it("ends all account sessions after recent authentication while preserving approved devices", async () => {
-  expect(await result(await call("/sessions/revoke", {}))).toEqual({ status: 200, body: { ok: true } });
+  expect(await result(await call("/sessions/revoke", {}))).toEqual({
+    status: 200,
+    body: { ok: true },
+  });
   expect(accounts.removeSessions).toHaveBeenCalledExactlyOnceWith(userId);
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   for (const name of ["session", "human", "challenge"])
@@ -616,7 +703,8 @@ it.each(["", "veylo_session=expired-session"])(
   async (cookie) => {
     accounts.session.mockResolvedValue(undefined);
     expect(await result(await call("/logout", {}, "POST", { Cookie: cookie }, false))).toEqual({
-      status: 200, body: { ok: true },
+      status: 200,
+      body: { ok: true },
     });
     expect(accounts.session).not.toHaveBeenCalled();
     expect(accounts.removeSession).toHaveBeenCalledTimes(cookie ? 1 : 0);
@@ -628,7 +716,8 @@ it.each(["", "veylo_session=expired-session"])(
 it("reports an attempt to revoke the final approved device as a recoverable conflict", async () => {
   accounts.changeDevice.mockRejectedValue(new Error("LAST_APPROVED_DEVICE"));
   expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toEqual({
-    status: 409, body: { error: "LAST_APPROVED_DEVICE" },
+    status: 409,
+    body: { error: "LAST_APPROVED_DEVICE" },
   });
 });
 
@@ -790,9 +879,12 @@ it("logs only a fixed failure code when a database write error contains private 
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   items.push.mockRejectedValueOnce(
-    new Error(`Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${item.id},${JSON.stringify(item)}`, {
-      cause: new Error("private database diagnostic"),
-    }),
+    new Error(
+      `Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${item.id},${JSON.stringify(item)}`,
+      {
+        cause: new Error("private database diagnostic"),
+      },
+    ),
   );
   expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
     status: 500,
@@ -1125,12 +1217,10 @@ it.each([
         },
       },
     });
-    const response = await call(
-      "/auth/register/verify",
-      { response: {}, bundle },
-      "POST",
-      { Cookie: "veylo_challenge=x", "User-Agent": userAgent },
-    );
+    const response = await call("/auth/register/verify", { response: {}, bundle }, "POST", {
+      Cookie: "veylo_challenge=x",
+      "User-Agent": userAgent,
+    });
     expect(await result(response.clone())).toEqual({
       status: 200,
       body: { userId, deviceId, approved: true },
@@ -1146,8 +1236,8 @@ it.each([
           counter: 0,
           transports: transports ?? [],
         },
-        deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/),
-        sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
+        sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
       }),
     );
     expect(webauthn.verifyRegistrationResponse).toHaveBeenCalledWith(
@@ -1260,7 +1350,11 @@ it("replaces the previous session for known approved devices", async () => {
   );
   expect(accounts.removeSession).toHaveBeenCalledWith(expect.stringMatching(/^[0-9a-f]{64}$/));
   expect(accounts.startSession).toHaveBeenCalledWith(
-    expect.objectContaining({ userId, deviceId, id: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+    expect.objectContaining({
+      userId,
+      deviceId,
+      id: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
+    }),
   );
   expect(accounts.startSession).toHaveBeenCalledTimes(1);
 });
@@ -1273,8 +1367,12 @@ it("allows a revoked browser to log in as a new pending device without restoring
   expect(
     await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
   ).toEqual({ status: 200, body: { userId, deviceId: replacement, approved: false } });
-  expect(accounts.addDevice).toHaveBeenCalledWith(expect.objectContaining({ userId, status: "pending" }));
-  expect(accounts.startSession).toHaveBeenCalledWith(expect.objectContaining({ deviceId: replacement }));
+  expect(accounts.addDevice).toHaveBeenCalledWith(
+    expect.objectContaining({ userId, status: "pending" }),
+  );
+  expect(accounts.startSession).toHaveBeenCalledWith(
+    expect.objectContaining({ deviceId: replacement }),
+  );
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   expect(cookies()).toMatch(/veylo_device=[A-Za-z0-9_-]{43}/);
 });
@@ -1298,7 +1396,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
       userId,
       status: "pending",
       name: "Windows · Chrome 142.0.0.0",
-      tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
     }),
   );
   expect(accounts.removeSession).not.toHaveBeenCalled();

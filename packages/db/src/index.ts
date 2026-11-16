@@ -1,3 +1,4 @@
+import type { D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, gt, asc, sql } from "drizzle-orm";
 import type { ItemRepository } from "@veylo/core";
@@ -5,6 +6,20 @@ import type { Mutation, SyncEvent } from "@veylo/shared";
 import * as schema from "./schema";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
 
+function assertReplay(event: SyncEvent, mutation: Mutation) {
+  if (JSON.stringify(event.item) !== JSON.stringify(mutation.item))
+    throw new Error("MUTATION_REUSE");
+}
+function pageSize(sizes: { size: number }[]) {
+  let count = 0;
+  let bytes = 0;
+  for (const row of sizes.slice(0, 100)) {
+    if (count > 0 && bytes + row.size > 1_000_000) break;
+    bytes += row.size;
+    count++;
+  }
+  return count;
+}
 export const database = (binding: D1Database) => drizzle(binding, { schema, casing: "snake_case" });
 export class D1ItemRepository implements ItemRepository {
   private db;
@@ -32,8 +47,7 @@ export class D1ItemRepository implements ItemRepository {
     const replay = await this.event(userId, mutation.id);
     if (replay) {
       if (replay.item.vaultId !== mutation.item.vaultId) throw new Error("ITEM_NOT_FOUND");
-      if (JSON.stringify(replay.item) !== JSON.stringify(mutation.item))
-        throw new Error("MUTATION_REUSE");
+      assertReplay(replay, mutation);
       return { ok: true as const, event: replay };
     }
     const e = mutation.item;
@@ -79,8 +93,7 @@ export class D1ItemRepository implements ItemRepository {
     // SQLite triggers record history and the event in the same transaction as the CAS.
     const saved = await this.event(userId, mutation.id);
     if (saved) {
-      if (JSON.stringify(saved.item) !== JSON.stringify(mutation.item))
-        throw new Error("MUTATION_REUSE");
+      assertReplay(saved, mutation);
       return { ok: true as const, event: saved };
     }
     const vault = await this.db
@@ -133,13 +146,7 @@ export class D1ItemRepository implements ItemRepository {
       .orderBy(asc(schema.syncEvents.cursor))
       .limit(101);
     // Bound the bytes before loading JSON into the Worker's 128 MB isolate.
-    let count = 0;
-    let bytes = 0;
-    for (const row of sizes.slice(0, 100)) {
-      if (count > 0 && bytes + row.size > 1_000_000) break;
-      bytes += row.size;
-      count++;
-    }
+    const count = pageSize(sizes);
     const rows = count
       ? await this.db
           .select()

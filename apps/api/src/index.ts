@@ -1,3 +1,11 @@
+import type {
+  Request as WorkerRequest,
+  WebSocket as WorkerWebSocket,
+  D1Database,
+  R2Bucket,
+  DurableObjectNamespace,
+  ScheduledController,
+} from "@cloudflare/workers-types";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -18,7 +26,7 @@ import {
   workspaceAccessSchema,
   envelopeSchema,
 } from "@veylo/shared";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, getSignedCookie, setCookie, setSignedCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
@@ -26,6 +34,8 @@ import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import { deviceName } from "./device-name";
 import { pushPage } from "./page-room";
+// The internal Durable Object fetch uses the Worker's Request constructor.
+declare const Request: typeof WorkerRequest;
 export { PageRoom } from "./page-room";
 
 export interface Env {
@@ -77,13 +87,7 @@ function recent(c: Ctx) {
     throw new HTTPException(403, { message: "REAUTH_REQUIRED" });
 }
 const object = <T>() => z.custom<T>((v) => !!v && typeof v === "object" && !Array.isArray(v));
-app.use("*", secureHeaders());
-app.use("*", (c, next) =>
-  bodyLimit({ maxSize: c.req.path.startsWith("/api/files/") ? 7_100_000 : 1_100_000 })(c, next),
-);
-app.use("*", async (c, next) => {
-  c.header("Cache-Control", "no-store");
-  c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+function assertRequestOrigin(c: Ctx) {
   if (
     !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
     (c.req.header("Origin") !== c.env.APP_ORIGIN ||
@@ -91,6 +95,15 @@ app.use("*", async (c, next) => {
       c.req.header("Content-Type")?.split(";")[0] !== "application/json")
   )
     throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
+}
+app.use("*", secureHeaders());
+app.use("*", (c: Ctx, next: Next) =>
+  bodyLimit({ maxSize: c.req.path.startsWith("/api/files/") ? 7_100_000 : 1_100_000 })(c, next),
+);
+app.use("*", async (c: Ctx, next: Next) => {
+  c.header("Cache-Control", "no-store");
+  c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  assertRequestOrigin(c);
   if (!c.env.RATE_LIMITER) throw new HTTPException(503, { message: "RATE_LIMITER_REQUIRED" });
   const auth = c.req.path.startsWith("/api/auth/") || c.req.path === "/api/turnstile/verify";
   if (
@@ -170,16 +183,12 @@ app.post("/api/logout", async (c) => {
   for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
   return c.json({ ok: true });
 });
-app.use("/api/*", async (c, next) => {
+app.use("/api/*", async (c: Ctx, next: Next) => {
   if (c.req.path === "/api/me" && !getCookie(c, cookieName(c, "session")))
     throw new HTTPException(401, { message: "AUTH_REQUIRED" });
   if (!turnstileConfigured(c))
     throw new HTTPException(503, { message: "TURNSTILE_NOT_CONFIGURED" });
-  const clearance = await getSignedCookie(
-    c,
-    c.env.TURNSTILE_SECRET_KEY,
-    cookieName(c, "human"),
-  );
+  const clearance = await getSignedCookie(c, c.env.TURNSTILE_SECRET_KEY, cookieName(c, "human"));
   const expiresAt = typeof clearance === "string" ? Number(clearance) : 0;
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now())
     return c.json({ error: "TURNSTILE_REQUIRED", sitekey: c.env.TURNSTILE_SITE_KEY }, 403);
@@ -187,7 +196,7 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 app.get("/api/turnstile/status", (c) => c.json({ ok: true }));
-app.use("/api/*", async (c, next) => {
+app.use("/api/*", async (c: Ctx, next: Next) => {
   if (/^\/api\/auth\/(register|login)\/(options|verify)$/.test(c.req.path)) return next();
   const value = getCookie(c, cookieName(c, "session"));
   if (!value) throw new HTTPException(401, { message: "AUTH_REQUIRED" });
@@ -345,17 +354,21 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
     await db.reauthenticate(c.get("session").id);
     return c.json({ ok: true });
   }
+  return loginSession(c, credential.userId, ch.deviceId);
+}
+async function loginSession(c: Ctx, userId: string, deviceId: string) {
+  const db = accounts(c);
   const now = Date.now();
   const raw = randomToken();
   const deviceToken = getCookie(c, cookieName(c, "device"));
   let device = deviceToken
-    ? await db.deviceByToken(credential.userId, await tokenHash(deviceToken))
+    ? await db.deviceByToken(userId, await tokenHash(deviceToken))
     : undefined;
   if (!device || device.status === "revoked") {
     const newToken = randomToken();
     device = await db.addDevice({
-      id: ch.deviceId,
-      userId: credential.userId,
+      id: deviceId,
+      userId,
       name: deviceName(c.req.header("User-Agent")) ?? "OS不明 · ブラウザ不明",
       tokenHash: await tokenHash(newToken),
       status: "pending",
@@ -369,7 +382,7 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   if (previous) await db.removeSession(await tokenHash(previous));
   await db.startSession({
     id: await tokenHash(raw),
-    userId: credential.userId,
+    userId,
     deviceId: device.id,
     expiresAt: now + SESSION_LIFETIME,
     reauthAt: now,
@@ -377,7 +390,7 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   });
   cookie(c, "session", raw, SESSION_LIFETIME / 1000);
   return c.json({
-    userId: credential.userId,
+    userId,
     deviceId: device.id,
     approved: device.status === "approved",
   });
@@ -543,7 +556,11 @@ app.get("/api/sync", async (c) => {
   return c.json(
     await new D1ItemRepository(c.env.DB).pull(
       vault ? vault.userId : userId,
-      z.coerce.number().int().nonnegative().parse(c.req.query("cursor") ?? "0"),
+      z.coerce
+        .number()
+        .int()
+        .nonnegative()
+        .parse(c.req.query("cursor") ?? "0"),
       ...(workspaceId ? [workspaceId] : []),
     ),
   );
@@ -601,24 +618,22 @@ app.get("/api/pages/:id/socket", async (c) => {
     }),
   );
   // Binding responses have immutable headers; Hono's security middleware adds headers.
-  return new Response(response.body, {
-    status: response.status,
-    headers: response.headers,
-    webSocket: response.webSocket,
-  });
+  return new Response(
+    response.body as BodyInit | null,
+    {
+      status: response.status,
+      headers: response.headers,
+      webSocket: response.webSocket,
+    } as ResponseInit & { webSocket: WorkerWebSocket | null },
+  );
 });
-app.put("/api/files/:id", async (c) => {
-  const asset = attachmentSchema.parse(await c.req.json());
-  const id = idSchema.parse(c.req.param("id"));
-  const userId = c.get("session").userId;
+async function storeImmutableAttachment(
+  c: Ctx,
+  id: string,
+  objectKey: string,
+  asset: z.infer<typeof attachmentSchema>,
+) {
   const db = accounts(c);
-  const vault = await db.vault(userId, asset.vaultId);
-  if (asset.id !== id || !vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
-    throw new HTTPException(404);
-  if (asset.keyVersion !== vault.keyVersion)
-    throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
-  const ownerId = vault.userId ?? userId;
-  const objectKey = `${ownerId}/${id}${asset.keyVersion === 1 ? "" : `/${asset.keyVersion}`}`;
   const registered = await db.attachment(id);
   if (registered && registered.objectKey !== objectKey)
     throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
@@ -633,6 +648,20 @@ app.put("/api/files/:id", async (c) => {
     });
     if (!stored) throw new HTTPException(409);
   }
+}
+app.put("/api/files/:id", async (c) => {
+  const asset = attachmentSchema.parse(await c.req.json());
+  const id = idSchema.parse(c.req.param("id"));
+  const userId = c.get("session").userId;
+  const db = accounts(c);
+  const vault = await db.vault(userId, asset.vaultId);
+  if (asset.id !== id || !vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
+    throw new HTTPException(404);
+  if (asset.keyVersion !== vault.keyVersion)
+    throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
+  const ownerId = vault.userId ?? userId;
+  const objectKey = `${ownerId}/${id}${asset.keyVersion === 1 ? "" : `/${asset.keyVersion}`}`;
+  await storeImmutableAttachment(c, id, objectKey, asset);
   const stored = await db.addAttachment(
     {
       id,

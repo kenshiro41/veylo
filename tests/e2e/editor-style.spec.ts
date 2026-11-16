@@ -1,3 +1,4 @@
+import type * as VaultModule from "../../apps/web/src/application/vault.client";
 import { test, expect, type Page } from "@playwright/test";
 
 async function openSample(page: Page) {
@@ -10,7 +11,7 @@ async function openSample(page: Page) {
   await expect(page.locator(".bn-editor")).toBeVisible();
   await page.evaluate(async () => {
     const path = "/src/application/vault.client.ts";
-    const vault: typeof import("../../apps/web/src/application/vault.client") = await import(path);
+    const vault: typeof VaultModule = (await import(path)) as typeof VaultModule;
     const item = vault.useVault.getState().items[0];
     const canvas = document.createElement("canvas");
     canvas.width = 960;

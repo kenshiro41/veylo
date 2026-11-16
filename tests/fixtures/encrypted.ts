@@ -18,3 +18,9 @@ export function encryptedItem(overrides: Partial<EncryptedItem> = {}): Encrypted
 export function syncEvent(item = encryptedItem(), version = 1, cursor = version): SyncEvent {
   return { item, mutationId: item.revisionId, version, cursor };
 }
+
+export function syncPullResponse(path: string, events: SyncEvent[]) {
+  const cursor = Number(new URL(path, "http://localhost").searchParams.get("cursor"));
+  const page = events.filter((event) => event.cursor > cursor);
+  return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+}

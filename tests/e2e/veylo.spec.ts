@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -56,7 +57,8 @@ async function api(
           body === undefined ? {} : { "Content-Type": "application/json", "X-Veylo-Request": "1" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      return { status: r.status, body: await r.json() };
+      const data: unknown = await r.json();
+      return { status: r.status, body: data };
     },
     { path, body, method },
   );
@@ -524,7 +526,9 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
   );
   await clean.close();
 });
-test("セッション失効・ログアウト後も同じパスキーで再ログインし、最後の承認済み端末を保護する", async ({ page }) => {
+test("セッション失効・ログアウト後も同じパスキーで再ログインし、最後の承認済み端末を保護する", async ({
+  page,
+}) => {
   await createVault(page);
   await passkey(page);
   await register(page);
@@ -533,7 +537,8 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
   const devices = deviceSchema.array().parse((await api(page, "/devices")).body);
   expect(await api(page, `/devices/${devices[0].id}/revoke`, {})).toEqual({
-    status: 409, body: { error: "LAST_APPROVED_DEVICE" },
+    status: 409,
+    body: { error: "LAST_APPROVED_DEVICE" },
   });
   const settings = async () => {
     await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
@@ -547,8 +552,16 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   for (let attempt = 0; attempt < 2; attempt++) {
     await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
     await expect(page.getByText("1個の有効なセッション", { exact: true })).toBeVisible();
-    expect((await api(page, "/me")).body).toMatchObject({ approved: true, deviceId: devices[0].id });
-    await page.getByRole("button", { name: attempt === 0 ? "すべてのセッションを終了" : "セッションを終了", exact: true }).click();
+    expect((await api(page, "/me")).body).toMatchObject({
+      approved: true,
+      deviceId: devices[0].id,
+    });
+    await page
+      .getByRole("button", {
+        name: attempt === 0 ? "すべてのセッションを終了" : "セッションを終了",
+        exact: true,
+      })
+      .click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
     await settings();
@@ -755,8 +768,14 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   const anonymous = await browser.newContext();
   const anon = await anonymous.newPage();
   await anon.goto("/");
-  expect(await api(anon, "/keys")).toMatchObject({ status: 403, body: { error: "TURNSTILE_REQUIRED" } });
-  expect(await api(anon, "/sync?cursor=0")).toMatchObject({ status: 403, body: { error: "TURNSTILE_REQUIRED" } });
+  expect(await api(anon, "/keys")).toMatchObject({
+    status: 403,
+    body: { error: "TURNSTILE_REQUIRED" },
+  });
+  expect(await api(anon, "/sync?cursor=0")).toMatchObject({
+    status: 403,
+    body: { error: "TURNSTILE_REQUIRED" },
+  });
   const csrf = await page.request.post("/api/logout", {
     headers: {
       Origin: "https://evil.example",
@@ -792,7 +811,9 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
 test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ page }) => {
   await page.goto("/");
   expect((await api(page, "/keys")).status).toBe(403);
-  expect((await api(page, "/turnstile/verify", { token: "XXXX.DUMMY.TOKEN.XXXX" })).status).toBe(200);
+  expect((await api(page, "/turnstile/verify", { token: "XXXX.DUMMY.TOKEN.XXXX" })).status).toBe(
+    200,
+  );
   expect((await api(page, "/keys")).status).toBe(401);
   const bad = await page.request.post("/api/auth/register/options", {
     headers: {

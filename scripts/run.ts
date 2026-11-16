@@ -7,7 +7,8 @@ const [task, command, ...args] = process.argv.slice(2);
 const tasks: Record<string, { cmd: string[]; cwd?: string }> = {
   web: { cmd: ["vp", command ?? "dev", ...args], cwd: `${root}/apps/web` },
   test: { cmd: ["vp", "test", "run", "--config", "vite.config.ts", ...process.argv.slice(3)] },
-  lint: { cmd: ["vp", "lint", ...process.argv.slice(3)] },
+  format: { cmd: ["vp", "fmt", ...process.argv.slice(3)] },
+  lint: { cmd: ["vp", "lint", "--config", ".oxlintrc.json", ...process.argv.slice(3)] },
   e2e: { cmd: ["playwright", "test", ...process.argv.slice(3)] },
   cf: { cmd: ["wrangler", ...process.argv.slice(3)], cwd: `${root}/apps/web` },
   "db:generate": { cmd: ["drizzle-kit", "generate"] },

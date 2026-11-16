@@ -1,8 +1,13 @@
+import type { ExecutionContext } from "@cloudflare/workers-types";
 import { beforeEach, expect, it, vi } from "vitest";
 import server from "./server";
 import type { Env } from "../../api/src/index";
 
-const handlers = vi.hoisted(() => ({ html: vi.fn(), api: vi.fn(), scheduled: vi.fn() }));
+const handlers = vi.hoisted(() => ({
+  html: vi.fn<(request: Request, options: { context: { nonce: string } }) => Promise<Response>>(),
+  api: vi.fn(),
+  scheduled: vi.fn(),
+}));
 vi.mock("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
 vi.mock("@veylo/api", () => ({ default: { fetch: handlers.api }, scheduled: handlers.scheduled }));
 beforeEach(() => {
@@ -43,7 +48,9 @@ it("sets production security headers and a fresh nonce matching the rendering co
   expect(a.headers.get("Content-Security-Policy")).toContain(
     `script-src 'self' https://challenges.cloudflare.com/turnstile/v0/api.js 'nonce-${nonceA}' 'wasm-unsafe-eval';`,
   );
-  expect(a.headers.get("Content-Security-Policy")).toContain("frame-src https://challenges.cloudflare.com;");
+  expect(a.headers.get("Content-Security-Policy")).toContain(
+    "frame-src https://challenges.cloudflare.com;",
+  );
   expect(b.headers.get("Content-Security-Policy")).toContain(`'nonce-${nonceB}'`);
   expect(a.headers.get("Content-Security-Policy")).not.toContain("'unsafe-eval'");
   expect(a.headers.get("Content-Security-Policy")).toContain(

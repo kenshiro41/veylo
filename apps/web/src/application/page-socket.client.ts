@@ -1,5 +1,5 @@
 import { api, ApiError, request } from "@veylo/api-client";
-import { eventSchema, type Mutation, type SyncEvent } from "@veylo/shared";
+import { pageSocketMessageSchema, type Mutation, type SyncEvent } from "@veylo/shared";
 
 export class PageSocket {
   private socket?: WebSocket;
@@ -22,7 +22,29 @@ export class PageSocket {
     private failed: (error: unknown) => void,
     private workspaceId?: string,
   ) {
-    this.connect();
+    this.reconnect();
+  }
+
+  private reconnect() {
+    void this.connect().catch(this.failed);
+  }
+
+  private receive(data: unknown) {
+    if (typeof data !== "string") throw new Error("WebSocket の応答が不正です");
+    const message = pageSocketMessageSchema.parse(JSON.parse(data));
+    if (message.type === "error") {
+      if (message.mutationId)
+        this.finish(message.mutationId)?.reject(new ApiError(message.status, message.data));
+      return;
+    }
+    const event = message.event;
+    if (event.item.id !== this.pageId) throw new Error("WebSocket のページIDが一致しません");
+    if (message.type === "event") {
+      this.changed(event);
+      return;
+    }
+    if (message.mutationId !== event.mutationId) throw new Error("同期応答のIDが一致しません");
+    this.finish(message.mutationId)?.resolve(event);
   }
 
   private async connect() {
@@ -31,7 +53,7 @@ export class PageSocket {
       await request("/turnstile/status");
     } catch (error) {
       this.failed(error);
-      if (!this.stopped) this.retry = setTimeout(() => this.connect(), 30000);
+      if (!this.stopped) this.retry = setTimeout(() => this.reconnect(), 30000);
       return;
     }
     if (this.stopped) return;
@@ -57,24 +79,12 @@ export class PageSocket {
         socket.send("ping");
       }, 25000);
     };
-    socket.onmessage = ({ data }) => {
+    socket.onmessage = ({ data }: MessageEvent<unknown>) => {
       if (this.stopped) return;
       alive = true;
       if (data === "pong") return;
       try {
-        const message = JSON.parse(data);
-        if (message.type === "event" || message.type === "ack") {
-          const event = eventSchema.parse(message.event);
-          if (event.item.id !== this.pageId) throw new Error("WebSocket のページIDが一致しません");
-          if (message.type === "event") this.changed(event);
-          else {
-            if (message.mutationId !== event.mutationId)
-              throw new Error("同期応答のIDが一致しません");
-            this.finish(message.mutationId)?.resolve(event);
-          }
-        } else if (message.type === "error" && Number.isInteger(message.status)) {
-          this.finish(message.mutationId)?.reject(new ApiError(message.status, message.data));
-        } else throw new Error("WebSocket の応答が不正です");
+        this.receive(data);
       } catch (error) {
         this.failed(error);
         socket.close();
@@ -92,7 +102,7 @@ export class PageSocket {
         this.failed(new ApiError(401, {}));
       }
       if (!this.stopped) {
-        this.retry = setTimeout(() => this.connect(), this.delay);
+        this.retry = setTimeout(() => this.reconnect(), this.delay);
         this.delay = Math.min(this.delay * 2, 30000);
       }
     };

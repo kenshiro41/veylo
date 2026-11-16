@@ -1,3 +1,4 @@
+import type { Item } from "./index";
 import { expect, it } from "vitest";
 import {
   assertParent,
@@ -170,38 +171,41 @@ it("changes only the moved page when ordinary siblings leave room for its positi
   }
 });
 
-it("preserves the expected sequence and descendants for every move in small sibling sets", () => {
-  // Exhaustive finite-domain properties need no random seed or additional dependency.
-  for (const orders of [
-    [0, 1, 2, 3],
-    [0, 0, 0, 0],
-    [-Number.MAX_VALUE, 0, Number.EPSILON, Number.MAX_VALUE],
-  ]) {
-    const pages = orders.map((order, i) => ({
-      ...createItem(),
-      order,
-      id: `00000000-0000-4000-8000-00000000000${i}`,
-    }));
-    const child = createItem(pages[1].id);
-    const input = [...pages.toReversed(), child];
-    const snapshot = structuredClone(input);
-    for (const source of pages)
-      for (const target of pages)
-        for (const placement of ["before", "after"] as const) {
-          const changes = reorderPages(input, source.id, target.id, placement);
-          const expected = [...pages];
-          if (source !== target) {
-            expected.splice(expected.indexOf(source), 1);
-            expected.splice(expected.indexOf(target) + Number(placement === "after"), 0, source);
-          }
-          const result = orderedPages(
-            input.map((page) => changes.find((change) => change.id === page.id) ?? page),
-          );
-          expect(result.map((page) => page.id)).toEqual(
-            expected.flatMap((page) => (page === pages[1] ? [page.id, child.id] : [page.id])),
-          );
-          expect(changes.every((change) => Number.isFinite(change.order))).toBe(true);
-          expect(input).toEqual(snapshot);
-        }
+function expectedMove(pages: Item[], source: Item, target: Item, placement: "before" | "after") {
+  const expected = [...pages];
+  if (source !== target) {
+    expected.splice(expected.indexOf(source), 1);
+    expected.splice(expected.indexOf(target) + Number(placement === "after"), 0, source);
   }
+  return expected;
+}
+
+// Exhaustive finite-domain properties need no random seed or additional dependency.
+it.each([
+  [0, 1, 2, 3],
+  [0, 0, 0, 0],
+  [-Number.MAX_VALUE, 0, Number.EPSILON, Number.MAX_VALUE],
+])("preserves the sequence and descendants for every move: %j", (...orders) => {
+  const pages = orders.map((order, i) => ({
+    ...createItem(),
+    order,
+    id: `00000000-0000-4000-8000-00000000000${i}`,
+  }));
+  const child = createItem(pages[1].id);
+  const input = [...pages.toReversed(), child];
+  const snapshot = structuredClone(input);
+  for (const source of pages)
+    for (const target of pages)
+      for (const placement of ["before", "after"] as const) {
+        const changes = reorderPages(input, source.id, target.id, placement);
+        const expected = expectedMove(pages, source, target, placement);
+        const result = orderedPages(
+          input.map((page) => changes.find((change) => change.id === page.id) ?? page),
+        );
+        expect(result.map((page) => page.id)).toEqual(
+          expected.flatMap((page) => (page === pages[1] ? [page.id, child.id] : [page.id])),
+        );
+        expect(changes.every((change) => Number.isFinite(change.order))).toBe(true);
+        expect(input).toEqual(snapshot);
+      }
 });

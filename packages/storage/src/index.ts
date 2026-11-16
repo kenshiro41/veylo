@@ -15,6 +15,22 @@ export interface Meta {
   key: string;
   value: unknown;
 }
+function assertRevisionVersion(known: number | undefined, incoming: number) {
+  if (known && known !== incoming) throw new Error("過去の暗号文の再送を検出しました");
+}
+function latestVersion(...records: ({ version: number } | undefined)[]) {
+  return Math.max(...records.map((record) => record?.version ?? 0));
+}
+function superseded(event: SyncEvent, stored: LocalItem | undefined, pending: boolean) {
+  if (!stored || event.version > stored.version) return false;
+  if (
+    event.version === stored.version &&
+    !pending &&
+    stored.item.revisionId !== event.item.revisionId
+  )
+    throw new Error("同期データの差し替えを検出しました");
+  return true;
+}
 export class LocalStore extends Dexie {
   items!: EntityTable<LocalItem, "id">;
   queue!: EntityTable<Mutation, "id">;
@@ -69,13 +85,8 @@ export class LocalStore extends Dexie {
       if (current && current.item.vaultId !== item.vaultId)
         throw new Error("アイテムの保管庫が一致しません");
       const conflict = await this.conflicts.get(item.id);
-      if (cursor !== undefined) {
-        const headKey = `sync-head:${item.vaultId}`;
-        const head = Number((await this.meta.get(headKey))?.value ?? 0);
-        if (cursor > head) await this.meta.put({ key: headKey, value: cursor });
-      }
-      if (version <= Math.max(current?.version ?? 0, previous?.version ?? 0, conflict?.version ?? 0))
-        return;
+      if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
+      if (version <= latestVersion(current, previous, conflict)) return;
       // Keep only the latest rejected ciphertext per page, outside usable data and history.
       await this.meta.put({ key, value: { item, version } });
       if (current) {
@@ -85,43 +96,43 @@ export class LocalStore extends Dexie {
       }
     });
   }
+  private async rememberHead(vaultId: string, cursor: number) {
+    const key = `sync-head:${vaultId}`;
+    const head = Number((await this.meta.get(key))?.value ?? 0);
+    if (cursor > head) await this.meta.put({ key, value: cursor });
+  }
+  private async shouldApply(event: SyncEvent, current: LocalItem | undefined) {
+    const rejected = (await this.meta.get(`quarantine:${event.item.vaultId}:${event.item.id}`))
+      ?.value as { version: number } | undefined;
+    if (rejected && event.version <= rejected.version) return false;
+    const known = await this.revisions.get(event.item.revisionId);
+    assertRevisionVersion(known?.version, event.version);
+    const conflict = await this.conflicts.get(event.item.id);
+    const remote = conflict && {
+      id: conflict.id,
+      item: conflict.remote,
+      version: conflict.version,
+    };
+    if (superseded(event, remote, false)) return false;
+    if (!current || event.version > current.version) return { known };
+    if (event.version < current.version) return false;
+    const pending = await this.queue.where("item.id").equals(event.item.id).count();
+    superseded(event, current, pending > 0);
+    return false;
+  }
   async apply(event: SyncEvent) {
     await this.transaction(
       "rw",
       [this.items, this.queue, this.conflicts, this.revisions, this.meta],
       async () => {
-        const headKey = `sync-head:${event.item.vaultId}`;
-        const head = Number((await this.meta.get(headKey))?.value ?? 0);
-        if (event.cursor > head) await this.meta.put({ key: headKey, value: event.cursor });
+        await this.rememberHead(event.item.vaultId, event.cursor);
         const current = await this.items.get(event.item.id);
         if (current && current.item.vaultId !== event.item.vaultId)
           throw new Error("アイテムの保管庫が一致しません");
         const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
-        const rejected = (await this.meta.get(quarantineKey))?.value as
-          | { version: number }
-          | undefined;
-        if (rejected && event.version <= rejected.version) return;
-        const known = await this.revisions.get(event.item.revisionId);
-        if (known?.version && known.version !== event.version)
-          throw new Error("過去の暗号文の再送を検出しました");
-        const conflict = await this.conflicts.get(event.item.id);
-        if (conflict && event.version <= conflict.version) {
-          if (
-            event.version === conflict.version &&
-            conflict.remote.revisionId !== event.item.revisionId
-          )
-            throw new Error("同期データの差し替えを検出しました");
-          return;
-        }
-        if (current && event.version <= current.version) {
-          if (
-            event.version === current.version &&
-            !(await this.queue.where("item.id").equals(event.item.id).count()) &&
-            current.item.revisionId !== event.item.revisionId
-          )
-            throw new Error("同期データの差し替えを検出しました");
-          return;
-        }
+        const applicable = await this.shouldApply(event, current);
+        if (!applicable) return;
+        const { known } = applicable;
         const pending = await this.queue
           .where("item.id")
           .equals(event.item.id)

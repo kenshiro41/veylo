@@ -67,6 +67,16 @@ export const eventSchema = z
   })
   .refine((e) => e.mutationId === e.item.revisionId);
 export type SyncEvent = z.infer<typeof eventSchema>;
+export const pageSocketMessageSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("event"), event: eventSchema }),
+  z.object({ type: z.literal("ack"), mutationId: idSchema, event: eventSchema }),
+  z.object({
+    type: z.literal("error"),
+    mutationId: idSchema.optional(),
+    status: z.number().int(),
+    data: z.unknown(),
+  }),
+]);
 export const pullSchema = z.object({
   events: z.array(eventSchema),
   cursor: z.number().int().nonnegative(),

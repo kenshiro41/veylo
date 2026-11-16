@@ -10,16 +10,8 @@ type Config = {
   r2_buckets: { binding: string; bucket_name: string }[];
 };
 
-export async function deploy(root: string) {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (!accountId || !token)
-    throw new Error(
-      ".env または Cloudflare Workers Builds に CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN を設定してください。",
-    );
-  if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
-
-  async function api<T>(path: string, body?: Record<string, unknown>): Promise<T | null> {
+function cloudflareApi(accountId: string, token: string) {
+  return async function api<T>(path: string, body?: Record<string, unknown>): Promise<T | null> {
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/${path}`,
       {
@@ -40,12 +32,11 @@ export async function deploy(root: string) {
         `Cloudflare ${path}: ${data.errors?.map((error) => error.message).join(", ") || response.status}`,
       );
     return data.result;
-  }
+  };
+}
+type CloudflareApi = ReturnType<typeof cloudflareApi>;
 
-  const config = Bun.JSONC.parse(
-    await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text(),
-  ) as Config;
-  const appOrigin = config.vars.APP_ORIGIN;
+function productionOrigin(appOrigin: string) {
   const origin = new URL(appOrigin);
   if (
     origin.protocol !== "https:" ||
@@ -56,43 +47,72 @@ export async function deploy(root: string) {
     throw new Error(
       "APP_ORIGIN には公開先の正確な HTTPS オリジンを指定してください（末尾の / は不要）。",
     );
-  config.vars = { ...config.vars, APP_ORIGIN: appOrigin, RP_ID: origin.hostname };
+  return origin;
+}
 
+async function turnstileWidget(api: CloudflareApi, hostname: string) {
   type Widget = { name: string; sitekey: string; secret: string; domains: string[] };
   const widgets = await api<Widget[]>("challenges/widgets");
   const existing = widgets?.find(
-    (widget) => widget.name === "Veylo" && widget.domains.includes(origin.hostname),
+    (widget) => widget.name === "Veylo" && widget.domains.includes(hostname),
   );
   const widget = existing
     ? await api<Widget>(`challenges/widgets/${encodeURIComponent(existing.sitekey)}`)
     : await api<Widget>("challenges/widgets", {
         name: "Veylo",
-        domains: [origin.hostname],
+        domains: [hostname],
         mode: "managed",
         clearance_level: "no_clearance",
       });
-  if (!widget?.sitekey || !widget.secret || !widget.domains.includes(origin.hostname))
+  if (!widget?.sitekey || !widget.secret || !widget.domains.includes(hostname))
     throw new Error("本番用 Turnstile のキーと許可ドメインを確認してください。");
+  return widget;
+}
+
+async function findDatabase(api: CloudflareApi, name: string) {
+  for (let page = 1; ; page++) {
+    const databases = await api<{ uuid: string; name: string }[]>(
+      `d1/database?name=${encodeURIComponent(name)}&per_page=100&page=${page}`,
+    );
+    if (!databases) throw new Error(`D1 ${name} の検索に失敗しました。`);
+    const db = databases.find((database) => database.name === name);
+    if (db || databases.length < 100) return db;
+  }
+}
+async function provisionDatabase(api: CloudflareApi, binding: Config["d1_databases"][number]) {
+  const id = binding.database_id?.startsWith("00000000-") ? undefined : binding.database_id;
+  let db = id ? await api<{ uuid: string }>(`d1/database/${encodeURIComponent(id)}`) : undefined;
+  if (!db && id)
+    throw new Error(`設定済みの D1 ${id} が見つかりません。既存 DB の設定を確認してください。`);
+  if (!id) db = await findDatabase(api, binding.database_name);
+  if (!db) db = await api<{ uuid: string }>("d1/database", { name: binding.database_name });
+  if (!db?.uuid) throw new Error(`D1 ${binding.database_name} の ID を取得できませんでした。`);
+  return db.uuid;
+}
+
+export async function deploy(root: string) {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!accountId || !token)
+    throw new Error(
+      ".env または Cloudflare Workers Builds に CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN を設定してください。",
+    );
+  if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
+
+  const api = cloudflareApi(accountId, token);
+
+  const config = Bun.JSONC.parse(
+    await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text(),
+  ) as Config;
+  const origin = productionOrigin(config.vars.APP_ORIGIN);
+  const appOrigin = origin.origin;
+  config.vars = { ...config.vars, APP_ORIGIN: appOrigin, RP_ID: origin.hostname };
+
+  const widget = await turnstileWidget(api, origin.hostname);
   config.vars.TURNSTILE_SITE_KEY = widget.sitekey;
 
   for (const binding of config.d1_databases) {
-    const id = binding.database_id?.startsWith("00000000-") ? undefined : binding.database_id;
-    let db = id ? await api<{ uuid: string }>(`d1/database/${encodeURIComponent(id)}`) : undefined;
-    if (!db && id)
-      throw new Error(`設定済みの D1 ${id} が見つかりません。既存 DB の設定を確認してください。`);
-    if (!id) {
-      for (let page = 1; ; page++) {
-        const databases = await api<{ uuid: string; name: string }[]>(
-          `d1/database?name=${encodeURIComponent(binding.database_name)}&per_page=100&page=${page}`,
-        );
-        if (!databases) throw new Error(`D1 ${binding.database_name} の検索に失敗しました。`);
-        db = databases.find((database) => database.name === binding.database_name);
-        if (db || databases.length < 100) break;
-      }
-    }
-    if (!db) db = await api<{ uuid: string }>("d1/database", { name: binding.database_name });
-    if (!db?.uuid) throw new Error(`D1 ${binding.database_name} の ID を取得できませんでした。`);
-    binding.database_id = db.uuid;
+    binding.database_id = await provisionDatabase(api, binding);
   }
   for (const binding of config.r2_buckets) {
     if (!(await api(`r2/buckets/${encodeURIComponent(binding.bucket_name)}`)))

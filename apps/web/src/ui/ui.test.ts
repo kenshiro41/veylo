@@ -111,15 +111,22 @@ it("downloads authenticated cloud pages immediately after unlocking an empty loc
   const vault = initial.bundle.vaults[0];
   const encrypted = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, item.id, item);
   const event = { item: encrypted, mutationId: encrypted.revisionId, cursor: 1, version: 1 };
-  vi.stubGlobal("WebSocket", class { close() {} });
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
-    if (path === "/api/me")
-      return Response.json({ userId: initial.bundle.id, approved: true });
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (path === "/api/turnstile/status") return Response.json({ ok: true });
-    return Response.json({ events: [event], cursor: 1, more: false });
-  }));
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      close() {}
+    },
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/me") return Response.json({ userId: initial.bundle.id, approved: true });
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/turnstile/status") return Response.json({ ok: true });
+      return Response.json({ events: [event], cursor: 1, more: false });
+    }),
+  );
   mount();
   await expect.poll(() => useVault.getState().syncStatus).toBe("保管庫を解除して同期してください");
   expect(await db.items.count()).toBe(0);
@@ -385,7 +392,9 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
   await expect.poll(() => useVault.getState().unsaved).toBe(0);
   await lockVault();
   await openVault(initial.recoveryKey, true);
-  expect(JSON.stringify(useVault.getState().items.find((item) => item.id === a.id)?.blocks)).toContain("body awaiting local storage");
+  expect(
+    JSON.stringify(useVault.getState().items.find((item) => item.id === a.id)?.blocks),
+  ).toContain("body awaiting local storage");
 });
 
 it("keeps the unsaved-change warning when a failed editor is unmounted by locking", async () => {
@@ -396,8 +405,12 @@ it("keeps the unsaved-change warning when a failed editor is unmounted by lockin
   await userEvent.keyboard("text that cannot be saved");
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await expect.element(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
-  await expect.element(page.getByRole("alert").filter({ hasText: "保存できていない変更" })).toBeVisible();
+  await expect
+    .element(page.getByRole("heading", { name: "保管庫を解除", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("alert").filter({ hasText: "保存できていない変更" }))
+    .toBeVisible();
   expect(document.querySelector(".bn-editor")).toBeNull();
 });
 
@@ -483,9 +496,7 @@ it("shows the release version in both the sidebar and settings", async () => {
     .element(page.getByRole("complementary").getByText(version, { exact: true }))
     .toBeVisible();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await expect
-    .element(page.getByRole("dialog").getByText(version, { exact: true }))
-    .toBeVisible();
+  await expect.element(page.getByRole("dialog").getByText(version, { exact: true })).toBeVisible();
 });
 
 it("fetches device data only when device settings are opened", async () => {
@@ -503,7 +514,10 @@ it("fetches device data only when device settings are opened", async () => {
   expect(requests).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "端末管理", exact: true }).click();
   await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
-  expect(requests.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
+  expect(requests.mock.calls.map(([url]) => url as unknown)).toEqual([
+    "/api/devices",
+    "/api/sessions",
+  ]);
 });
 
 it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
@@ -582,32 +596,36 @@ it.each([
     description: "comma-separated additions exceed 20 tags",
     query: "追加1, 追加2",
     count: 19,
-    message:
-      "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+    message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
   },
   {
     description: "selecting an existing tag exceeds 20 tags",
     query: "personal",
     count: 20,
-    message:
-      "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+    message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
   },
-])("shows an actionable validation message when $description", async ({ query, count, message }) => {
-  const { a } = await workspace();
-  const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
-  await save({ ...a, tags });
-  const revisions = await db.revisions.count();
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
-  await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
-  await page
-    .getByRole("option", { name: query === "personal" ? query : `「${query}」を追加`, exact: true })
-    .click();
-  const alert = page.getByRole("alert").filter({ hasText: message });
-  await expect.element(alert).toBeVisible();
-  await expect.element(alert).toHaveTextContent(message);
-  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual(tags);
-  expect(await db.revisions.count()).toBe(revisions);
-});
+])(
+  "shows an actionable validation message when $description",
+  async ({ query, count, message }) => {
+    const { a } = await workspace();
+    const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
+    await save({ ...a, tags });
+    const revisions = await db.revisions.count();
+    await page.getByRole("button", { name: "タグ", exact: true }).click();
+    await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
+    await page
+      .getByRole("option", {
+        name: query === "personal" ? query : `「${query}」を追加`,
+        exact: true,
+      })
+      .click();
+    const alert = page.getByRole("alert").filter({ hasText: message });
+    await expect.element(alert).toBeVisible();
+    await expect.element(alert).toHaveTextContent(message);
+    expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual(tags);
+    expect(await db.revisions.count()).toBe(revisions);
+  },
+);
 
 it("accepts a corrected 40-character tag at the 20-tag limit and persists it", async () => {
   const { a } = await workspace();
@@ -628,10 +646,7 @@ it("accepts a corrected 40-character tag at the 20-tag limit and persists it", a
   await page.getByLabelText("ページタイトル").click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await openVault(initial.recoveryKey, true);
-  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([
-    ...tags,
-    name,
-  ]);
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([...tags, name]);
 });
 
 it("loads history, cancels deletion, and confirms deletion without losing child pages", async () => {

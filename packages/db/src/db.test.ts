@@ -112,10 +112,12 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   const shared = mutation(workspace.id);
   await items.push(owner.bundle.id, personal);
   await items.push(owner.bundle.id, shared);
-  await expect(items.push(owner.bundle.id, {
-    ...shared,
-    item: { ...shared.item, vaultId: other.id },
-  })).rejects.toThrow("ITEM_NOT_FOUND");
+  await expect(
+    items.push(owner.bundle.id, {
+      ...shared,
+      item: { ...shared.item, vaultId: other.id },
+    }),
+  ).rejects.toThrow("ITEM_NOT_FOUND");
   await items.push(owner.bundle.id, mutation(other.id));
   expect((await items.pull(owner.bundle.id, 0)).events.map((e) => e.item.id)).toEqual([
     personal.item.id,
@@ -247,17 +249,22 @@ it("renames personal and shared workspaces only for their owner", async () => {
   const member = await register();
   const vault = owner.bundle.vaults[0];
   const workspace: Workspace = {
-    id: crypto.randomUUID(), ownerId: owner.bundle.id, metadata: null,
+    id: crypto.randomUUID(),
+    ownerId: owner.bundle.id,
+    metadata: null,
     access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
   };
   await accounts.createWorkspace(owner.bundle.id, workspace);
   await accounts.renameWorkspace(owner.bundle.id, vault.id, vault.master);
   await accounts.renameWorkspace(owner.bundle.id, workspace.id, vault.master);
-  expect((await accounts.listWorkspaces(owner.bundle.id)).map((w) => w.metadata))
-    .toEqual([vault.master, vault.master]);
+  expect((await accounts.listWorkspaces(owner.bundle.id)).map((w) => w.metadata)).toEqual([
+    vault.master,
+    vault.master,
+  ]);
   await accounts.renameWorkspace(member.bundle.id, workspace.id, vault.recovery);
-  expect((await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id)?.metadata)
-    .toEqual(vault.master);
+  expect(
+    (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id)?.metadata,
+  ).toEqual(vault.master);
 });
 
 it("consumes a workspace invitation atomically when two accounts join concurrently", async () => {
@@ -304,8 +311,13 @@ it("registers account, credential, session and normalized vault keys atomically"
   const normalized = await database(d1).select().from(schema.vaultKeys);
   expect(normalized).toEqual(
     expect.arrayContaining(
-      input.bundle.vaults.map((v) =>
-        expect.objectContaining({ id: `${v.id}:1`, master: v.master, recovery: v.recovery }),
+      input.bundle.vaults.map(
+        (v) =>
+          expect.objectContaining({
+            id: `${v.id}:1`,
+            master: v.master,
+            recovery: v.recovery,
+          }) as unknown,
       ),
     ),
   );
@@ -389,7 +401,9 @@ it("removes only expired auth data and preserves devices, keys, and note history
   const input = await register();
   const vault = input.bundle.vaults[0];
   const workspace = {
-    id: crypto.randomUUID(), ownerId: input.bundle.id, metadata: null,
+    id: crypto.randomUUID(),
+    ownerId: input.bundle.id,
+    metadata: null,
     access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
   };
   await accounts.createWorkspace(input.bundle.id, workspace);
@@ -397,8 +411,16 @@ it("removes only expired auth data and preserves devices, keys, and note history
   await items.push(input.bundle.id, note);
   const db = database(d1);
   const protectedTables = [
-    schema.users, schema.devices, schema.passkeys, schema.vaults, schema.vaultKeys,
-    schema.items, schema.itemRevisions, schema.syncEvents, schema.workspaces, schema.workspaceMembers,
+    schema.users,
+    schema.devices,
+    schema.passkeys,
+    schema.vaults,
+    schema.vaultKeys,
+    schema.items,
+    schema.itemRevisions,
+    schema.syncEvents,
+    schema.workspaces,
+    schema.workspaceMembers,
   ];
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -406,28 +428,42 @@ it("removes only expired auth data and preserves devices, keys, and note history
     for (const expiresAt of [now - 1, now, now + 1]) {
       for (const purpose of ["register", "login", "reauth", "add-passkey"] as const)
         await accounts.addChallenge({
-          id: crypto.randomUUID(), challenge: "random", purpose,
-          deviceId: input.deviceId, expiresAt,
+          id: crypto.randomUUID(),
+          challenge: "random",
+          purpose,
+          deviceId: input.deviceId,
+          expiresAt,
         });
       await accounts.startSession({
-        id: crypto.randomUUID(), userId: input.bundle.id, deviceId: input.deviceId,
-        expiresAt, reauthAt: now, createdAt: now,
+        id: crypto.randomUUID(),
+        userId: input.bundle.id,
+        deviceId: input.deviceId,
+        expiresAt,
+        reauthAt: now,
+        createdAt: now,
       });
       await accounts.addInvitation({
-        id: crypto.randomUUID(), workspaceId: workspace.id, tokenHash: "hash",
-        encryptedKey: vault.master, expiresAt,
+        id: crypto.randomUUID(),
+        workspaceId: workspace.id,
+        tokenHash: "hash",
+        encryptedKey: vault.master,
+        expiresAt,
       });
     }
     const tables = [schema.challenges, schema.sessions, schema.workspaceInvitations];
-    const active = await Promise.all(tables.map(async (table) =>
-      (await db.select().from(table)).filter((row) => row.expiresAt > now),
-    ));
+    const active = await Promise.all(
+      tables.map(async (table) =>
+        (await db.select().from(table)).filter((row) => row.expiresAt > now),
+      ),
+    );
     const before = await Promise.all(protectedTables.map((table) => db.select().from(table)));
     await accounts.removeExpiredAuthData();
     expect(await Promise.all(tables.map((table) => db.select().from(table)))).toEqual(active);
     await accounts.removeExpiredAuthData();
     expect(await Promise.all(tables.map((table) => db.select().from(table)))).toEqual(active);
-    expect(await Promise.all(protectedTables.map((table) => db.select().from(table)))).toEqual(before);
+    expect(await Promise.all(protectedTables.map((table) => db.select().from(table)))).toEqual(
+      before,
+    );
     expect(await accounts.session(input.sessionHash)).toBeTruthy();
   } finally {
     clock.mockRestore();
@@ -451,8 +487,12 @@ it("ends every account session without losing device approval or affecting other
   const input = await register();
   const other = await register();
   await accounts.startSession({
-    id: crypto.randomUUID(), userId: input.bundle.id, deviceId: input.deviceId,
-    expiresAt: Date.now() + 60000, reauthAt: Date.now(), createdAt: Date.now(),
+    id: crypto.randomUUID(),
+    userId: input.bundle.id,
+    deviceId: input.deviceId,
+    expiresAt: Date.now() + 60000,
+    reauthAt: Date.now(),
+    createdAt: Date.now(),
   });
   expect(await accounts.listSessions(input.bundle.id)).toHaveLength(2);
   await accounts.removeSessions(input.bundle.id);
@@ -460,7 +500,9 @@ it("ends every account session without losing device approval or affecting other
   expect(await accounts.listSessions(input.bundle.id)).toEqual([]);
   expect(await accounts.session(input.sessionHash)).toBeUndefined();
   expect(await accounts.session(other.sessionHash)).toBeTruthy();
-  expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toMatchObject({ status: "approved" });
+  expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toMatchObject({
+    status: "approved",
+  });
 });
 
 it("reauthenticates only the selected session and removes it on logout", async () => {
@@ -526,13 +568,22 @@ it("approves pending devices once, isolates account tokens, and revokes all thei
 it("preserves the last approved device and its sessions, including concurrent revocations", async () => {
   const input = await register();
   await register(); // Another account's device cannot keep this account accessible.
-  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow("LAST_APPROVED_DEVICE");
+  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
+    "LAST_APPROVED_DEVICE",
+  );
   expect(await accounts.session(input.sessionHash)).toBeTruthy();
   const second = await accounts.addDevice({
-    id: crypto.randomUUID(), userId: input.bundle.id, tokenHash: crypto.randomUUID(),
-    name: "second browser", status: "pending", createdAt: Date.now(), lastSeenAt: Date.now(),
+    id: crypto.randomUUID(),
+    userId: input.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "second browser",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
   });
-  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow("LAST_APPROVED_DEVICE");
+  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
+    "LAST_APPROVED_DEVICE",
+  );
   await accounts.changeDevice(input.bundle.id, second!.id, "approve");
   const results = await Promise.allSettled([
     accounts.changeDevice(input.bundle.id, input.deviceId, "revoke"),
@@ -540,7 +591,9 @@ it("preserves the last approved device and its sessions, including concurrent re
   ]);
   expect(results.filter((r) => r.status === "fulfilled" && r.value)).toHaveLength(1);
   expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
-  expect((await accounts.listDevices(input.bundle.id)).filter((d) => d.status === "approved")).toHaveLength(1);
+  expect(
+    (await accounts.listDevices(input.bundle.id)).filter((d) => d.status === "approved"),
+  ).toHaveLength(1);
 });
 
 it("updates only the named account device and preserves its approval and tokens", async () => {
@@ -665,7 +718,7 @@ it("rejects competing payloads that reuse a mutation ID even when neither initia
   expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
   expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
   const rejected = results.find((result) => result.status === "rejected");
-  expect(rejected && rejected.reason.message).toContain("MUTATION_REUSE");
+  expect(rejected && (rejected.reason as Error).message).toContain("MUTATION_REUSE");
   expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(1);
 });
 
@@ -786,12 +839,13 @@ it("keeps declared columns, indexes and foreign keys consistent with the applied
       const { columns, foreignColumns, foreignTable } = foreignKey.reference();
       expect(foreignKeys.results).toEqual(
         expect.arrayContaining(
-          columns.map((column, i) =>
-            expect.objectContaining({
-              from: snakeCase(column.name),
-              to: snakeCase(foreignColumns[i].name),
-              table: getTableConfig(foreignTable).name,
-            }),
+          columns.map(
+            (column, i) =>
+              expect.objectContaining({
+                from: snakeCase(column.name),
+                to: snakeCase(foreignColumns[i].name),
+                table: getTableConfig(foreignTable).name,
+              }) as unknown,
           ),
         ),
       );

@@ -19,9 +19,8 @@ export const encode = (bytes: Uint8Array) =>
     .replace(/\//g, "_")
     .replace(/=+$/, "");
 export const decode = (value: string) => {
-  const bytes = Uint8Array.from(
-    atob(value.replace(/-/g, "+").replace(/_/g, "/")),
-    (c) => c.charCodeAt(0),
+  const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+    c.charCodeAt(0),
   );
   if (encode(bytes) !== value) {
     bytes.fill(0);
@@ -149,6 +148,28 @@ export async function setup(password: string) {
     raw.fill(0);
   }
 }
+async function unlockVaultKeys(
+  keys: Unlocked,
+  bundleId: string,
+  key: CryptoKey,
+  vault: KeyBundle["vaults"][number],
+  recovery: boolean,
+) {
+  for (const wrapped of [...vault.previous, vault]) {
+    const raw = await open(
+      key,
+      recovery ? wrapped.recovery : wrapped.master,
+      wrapAAD(bundleId, vault.id, wrapped.keyVersion, recovery ? "recovery" : "master"),
+    );
+    try {
+      const vmk = await aes(raw);
+      keys.set(`${vault.id}:${wrapped.keyVersion}`, vmk);
+      if (wrapped.keyVersion === vault.keyVersion) keys.set(vault.id, vmk);
+    } finally {
+      raw.fill(0);
+    }
+  }
+}
 export async function unlock(
   bundle: KeyBundle,
   password: string,
@@ -158,20 +179,7 @@ export async function unlock(
   const key = recovery ? await aes(password) : await derive(password, bundle.kdf);
   const keys: Unlocked = new Map();
   for (const vault of bundle.vaults) {
-    for (const wrapped of [...vault.previous, vault]) {
-      const raw = await open(
-        key,
-        recovery ? wrapped.recovery : wrapped.master,
-        wrapAAD(bundle.id, vault.id, wrapped.keyVersion, recovery ? "recovery" : "master"),
-      );
-      try {
-        const vmk = await aes(raw);
-        keys.set(`${vault.id}:${wrapped.keyVersion}`, vmk);
-        if (wrapped.keyVersion === vault.keyVersion) keys.set(vault.id, vmk);
-      } finally {
-        raw.fill(0);
-      }
-    }
+    await unlockVaultKeys(keys, bundle.id, key, vault, recovery);
   }
   return keys;
 }
@@ -357,16 +365,14 @@ export async function createBackup(
   attachments: Attachment[],
   workspaces?: Workspace[],
 ): Promise<Backup> {
-  const body = backupSchema
-    .omit({ manifest: true })
-    .parse({
-      format: "veylo-backup",
-      version: 1,
-      bundle,
-      items,
-      attachments,
-      ...(workspaces?.length ? { workspaces } : {}),
-    });
+  const body = backupSchema.omit({ manifest: true }).parse({
+    format: "veylo-backup",
+    version: 1,
+    bundle,
+    items,
+    attachments,
+    ...(workspaces?.length ? { workspaces } : {}),
+  });
   const vault = bundle.vaults.find((v) => v.kind === "notes")!;
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),
@@ -433,6 +439,13 @@ export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, works
   }
   return raw;
 }
+async function importWorkspaceKeys(keys: Unlocked, id: string, raw: Uint8Array) {
+  for (let offset = 0; offset < raw.length; offset += 32) {
+    const key = await aes(raw.subarray(offset, offset + 32));
+    keys.set(`${id}:${offset / 32 + 1}`, key);
+    if (offset + 32 === raw.length) keys.set(id, key);
+  }
+}
 export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, workspaces: Workspace[]) {
   for (const workspace of workspaces) {
     if (!workspace.access) continue;
@@ -440,11 +453,7 @@ export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, worksp
       throw new Error("ワークスペースの識別情報が不正です");
     const raw = await workspaceKeyBytes(keys, bundle, workspace);
     try {
-      for (let offset = 0; offset < raw.length; offset += 32) {
-        const key = await aes(raw.subarray(offset, offset + 32));
-        keys.set(`${workspace.id}:${offset / 32 + 1}`, key);
-        if (offset + 32 === raw.length) keys.set(workspace.id, key);
-      }
+      await importWorkspaceKeys(keys, workspace.id, raw);
     } finally {
       raw.fill(0);
     }
@@ -535,11 +544,7 @@ export async function openWorkspaceInvitation(
   invitationId: string,
   secret: string,
 ) {
-  const raw = await open(
-    await aes(secret),
-    encrypted,
-    workspaceAAD(id, `invite:${invitationId}`),
-  );
+  const raw = await open(await aes(secret), encrypted, workspaceAAD(id, `invite:${invitationId}`));
   if (raw.length < 32 || raw.length > 32 * 101 || raw.length % 32 !== 0) {
     raw.fill(0);
     throw new Error("招待コードが不正です");

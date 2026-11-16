@@ -1,3 +1,4 @@
+import { jsonBody } from "../../../../tests/fixtures/http";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -33,7 +34,7 @@ it("shares one verification between concurrent cloud requests and removes the wi
   let verified = false;
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/turnstile/verify") {
-      expect(JSON.parse(String(init?.body))).toEqual({ token: "token" });
+      expect(jsonBody(init)).toEqual({ token: "token" });
       verified = true;
       return Response.json({ ok: true });
     }
@@ -52,7 +53,9 @@ it("shares one verification between concurrent cloud requests and removes the wi
 });
 
 it("allows cancelling the verification without retrying the protected request", async () => {
-  const fetch = vi.fn(async () => Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }));
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
   vi.stubGlobal("fetch", fetch);
   const rejected = expect(request("/sync", {})).rejects.toThrow("中止");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
@@ -62,20 +65,26 @@ it("allows cancelling the verification without retrying the protected request", 
 });
 
 it("rejects a widget initialization failure without running the protected operation", async () => {
-  render.mockImplementationOnce(() => { throw new Error("widget unavailable"); });
-  const fetch = vi.fn(async () => Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }));
+  render.mockImplementationOnce(() => {
+    throw new Error("widget unavailable");
+  });
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
   vi.stubGlobal("fetch", fetch);
   await expect(request("/sync", {})).rejects.toThrow("安全確認に失敗");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it("rejects widget errors and unsuccessful server validation", async () => {
-  const fetch = vi.fn(async (path: string) => Response.json(
-    path === "/api/turnstile/verify"
-      ? { error: "TURNSTILE_INVALID" }
-      : { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" },
-    { status: 403 },
-  ));
+  const fetch = vi.fn(async (path: string) =>
+    Response.json(
+      path === "/api/turnstile/verify"
+        ? { error: "TURNSTILE_INVALID" }
+        : { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" },
+      { status: 403 },
+    ),
+  );
   vi.stubGlobal("fetch", fetch);
   const first = expect(request("/sync")).rejects.toThrow("失敗");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));

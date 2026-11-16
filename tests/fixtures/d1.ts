@@ -1,3 +1,4 @@
+import type { D1Database, D1Result } from "@cloudflare/workers-types";
 import { commands } from "vitest/browser";
 import type { Statement } from "./d1-command";
 

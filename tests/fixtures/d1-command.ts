@@ -1,3 +1,4 @@
+import type { D1Database } from "@cloudflare/workers-types";
 import { Miniflare } from "miniflare";
 import { readFile } from "node:fs/promises";
 
@@ -46,8 +47,8 @@ export async function d1Command(
         new URL(`../../packages/db/migrations/${name}`, import.meta.url),
         "utf8",
       );
-      for (const sql of migration.split("--> statement-breakpoint"))
-        if (sql.trim()) await database.prepare(sql).run();
+      for (const sql of migration.split("--> statement-breakpoint").filter((sql) => sql.trim()))
+        await database.prepare(sql).run();
     }
     return;
   }

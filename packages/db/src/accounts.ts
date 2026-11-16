@@ -1,3 +1,4 @@
+import type { D1Database } from "@cloudflare/workers-types";
 import { and, eq, gt, lte, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { KeyBundle, Workspace, Envelope } from "@veylo/shared";
@@ -16,6 +17,9 @@ import {
 } from "./schema";
 
 export type ChallengePurpose = "register" | "login" | "reauth";
+function canChangeDevice(status: string, action: "approve" | "revoke") {
+  return status !== "revoked" && (action !== "approve" || status === "pending");
+}
 export class D1AccountRepository {
   private db;
   constructor(binding: D1Database) {
@@ -199,12 +203,8 @@ export class D1AccountRepository {
       .from(devices)
       .where(and(eq(devices.id, id), eq(devices.userId, userId)))
       .get();
-    if (
-      !current ||
-      current.status === "revoked" ||
-      (action === "approve" && current.status !== "pending")
-    )
-      return false;
+    if (!current || !canChangeDevice(current.status, action)) return false;
+    const revokingApproved = action === "revoke" && current.status === "approved";
     const changed = await this.db
       .update(devices)
       .set({ status: action === "approve" ? "approved" : "revoked" })
@@ -214,7 +214,7 @@ export class D1AccountRepository {
           eq(devices.userId, userId),
           eq(devices.status, current.status),
           // Check in the UPDATE so concurrent revocations cannot remove every approved device.
-          action === "revoke" && current.status === "approved"
+          revokingApproved
             ? sql`exists (select 1 from devices as other where other.user_id = ${userId}
                 and other.id <> ${id} and other.status = 'approved')`
             : undefined,
@@ -223,8 +223,7 @@ export class D1AccountRepository {
       .returning()
       .get();
     if (!changed) {
-      if (action === "revoke" && current.status === "approved")
-        throw new Error("LAST_APPROVED_DEVICE");
+      if (revokingApproved) throw new Error("LAST_APPROVED_DEVICE");
       return false;
     }
     if (action === "revoke")
@@ -298,26 +297,22 @@ export class D1AccountRepository {
   }
   async createWorkspace(userId: string, workspace: Workspace) {
     await this.db.batch([
-      this.db
-        .insert(vaults)
-        .values({
-          id: workspace.id,
-          userId,
-          kind: "workspace",
-          keyVersion: 1,
-          updatedAt: Date.now(),
-        }),
+      this.db.insert(vaults).values({
+        id: workspace.id,
+        userId,
+        kind: "workspace",
+        keyVersion: 1,
+        updatedAt: Date.now(),
+      }),
       this.db
         .insert(workspaces)
         .values({ id: workspace.id, ownerId: userId, metadata: workspace.metadata }),
-      this.db
-        .insert(workspaceMembers)
-        .values({
-          id: crypto.randomUUID(),
-          workspaceId: workspace.id,
-          userId,
-          access: workspace.access!,
-        }),
+      this.db.insert(workspaceMembers).values({
+        id: crypto.randomUUID(),
+        workspaceId: workspace.id,
+        userId,
+        access: workspace.access!,
+      }),
     ]);
   }
   renameWorkspace(userId: string, id: string, metadata: Envelope) {

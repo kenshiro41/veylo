@@ -14,6 +14,18 @@ export class ApiError extends Error {
     super(`API: ${status}`);
   }
 }
+function turnstileChallenge(
+  data: unknown,
+): data is { error: "TURNSTILE_REQUIRED"; sitekey: string } {
+  return (
+    !!data &&
+    typeof data === "object" &&
+    "error" in data &&
+    data.error === "TURNSTILE_REQUIRED" &&
+    "sitekey" in data &&
+    typeof data.sitekey === "string"
+  );
+}
 export async function request<T = unknown>(
   path: string,
   body?: unknown,
@@ -34,19 +46,11 @@ export async function request<T = unknown>(
       ...init,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    return { response, data: await response.json() };
+    const data: unknown = await response.json();
+    return { response, data };
   };
   let { response, data } = await send();
-  if (
-    response.status === 403 &&
-    data &&
-    typeof data === "object" &&
-    "error" in data &&
-    data.error === "TURNSTILE_REQUIRED" &&
-    "sitekey" in data &&
-    typeof data.sitekey === "string" &&
-    turnstileHandler
-  ) {
+  if (response.status === 403 && turnstileChallenge(data) && turnstileHandler) {
     await turnstileHandler(data.sitekey);
     signal?.throwIfAborted();
     ({ response, data } = await send());

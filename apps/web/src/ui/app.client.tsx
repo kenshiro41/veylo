@@ -18,45 +18,65 @@ export function RoutedApp() {
   return <App />;
 }
 
+function VaultScreen({
+  dark,
+  toggleDark,
+  onCreated,
+  panel,
+}: {
+  dark: boolean;
+  toggleDark: () => void;
+  onCreated: (key: string) => void;
+  panel: (panel: Panel) => void;
+}) {
+  const phase = useVault((state) => state.phase);
+  const workspaceId = useVault((state) => state.workspaceId);
+  if (phase === "loading")
+    return (
+      <div className="loading">
+        <Brand />
+        <span>保管庫を準備しています…</span>
+      </div>
+    );
+  if (phase !== "open") return <Gate onCreated={onCreated} onRestore={() => panel("restore")} />;
+  return <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />;
+}
+
+function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () => void }) {
+  return (
+    <button className="gate-theme icon-button" aria-label="テーマ切り替え" onClick={toggleDark}>
+      <Icon name={dark ? "sun" : "moon"} />
+    </button>
+  );
+}
+
 export default function App() {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  const selectedId = useVault((state) => state.selected);
   const [panel, setPanel] = useState<Panel>(null);
   const [recovery, setRecovery] = useState("");
   const { dark, toggleDark } = useTheme();
-  useEffect(() => {
-    setPanel((current) => (current === "delete" || current === "history" ? null : current));
-  }, [selectedId]);
+  useEffect(
+    () =>
+      useVault.subscribe((state, previous) => {
+        if (state.selected !== previous.selected)
+          setPanel((current) => (current === "delete" || current === "history" ? null : current));
+      }),
+    [],
+  );
   const onLocked = useCallback(() => {
     setPanel(null);
     setRecovery("");
   }, []);
   useAppLifecycle(onLocked);
+  const showRecovery = Boolean(recovery) && phase === "open";
   return (
     <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
       <div className={`app ${dark ? "dark" : ""}`}>
         <TurnstileChallenge />
-        {phase === "loading" ? (
-          <div className="loading">
-            <Brand />
-            <span>保管庫を準備しています…</span>
-          </div>
-        ) : phase !== "open" ? (
-          <Gate onCreated={setRecovery} onRestore={() => setPanel("restore")} />
-        ) : (
-          <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={setPanel} />
-        )}
-        {phase !== "open" && (
-          <button
-            className="gate-theme icon-button"
-            aria-label="テーマ切り替え"
-            onClick={toggleDark}
-          >
-            <Icon name={dark ? "sun" : "moon"} />
-          </button>
-        )}
-        {recovery && phase === "open" && (
+        <VaultScreen dark={dark} toggleDark={toggleDark} onCreated={setRecovery} panel={setPanel} />
+        {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
+        {showRecovery && (
           <Modal title="復旧キーを保管してください" close={() => setRecovery("")}>
             <p>
               マスターパスワードを忘れたときに必要です。このキーを持つ人は保管庫を解除できます。安全な場所に書き留めてください。
@@ -78,7 +98,7 @@ export default function App() {
             open={setPanel}
           />
         )}
-        {!panel && !(recovery && phase === "open") && <ErrorNotice />}
+        {!panel && !showRecovery && <ErrorNotice />}
       </div>
     </Theme>
   );

@@ -1,3 +1,5 @@
+import { syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody, requestPath } from "./fixtures/http";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   add,
@@ -63,6 +65,8 @@ import { ApiError } from "../packages/api-client/src/index";
 import { synchronize } from "../packages/sync/src/index";
 import {
   eventSchema,
+  mutationSchema,
+  workspaceSchema,
   pullSchema,
   type EncryptedItem,
   type Envelope,
@@ -95,18 +99,20 @@ afterEach(async () => {
   }
 });
 
-function mockApi(handler: (path: string, body: any, method: string) => unknown | Promise<unknown>) {
+function mockApi(
+  handler: (path: string, body: Record<string, unknown> | undefined, method: string) => unknown,
+) {
   const events: SyncEvent[] = [];
-  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const path = String(input);
+  const responseData = async (input: string, init?: RequestInit) => {
+    const path = input;
+    const method = init?.method ?? "GET";
     const data =
-      input === "/api/workspaces" && (init?.method ?? "GET") === "GET"
+      input === "/api/workspaces" && method === "GET"
         ? ((await db.meta.get("workspaces"))?.value ?? [])
-        : await handler(
-            path,
-            init?.body ? JSON.parse(String(init.body)) : undefined,
-            init?.method ?? "GET",
-          );
+        : await handler(path, init?.body ? jsonBody(init) : undefined, method);
+    return data;
+  };
+  const pullResponse = (path: string, data: unknown) => {
     if (path.startsWith("/api/sync?") && events.length && !pullSchema.parse(data).events.length) {
       const query = new URL(path, location.origin).searchParams;
       const cursor = Number(query.get("cursor"));
@@ -114,6 +120,12 @@ function mockApi(handler: (path: string, body: any, method: string) => unknown |
       const page = events.filter((e) => e.cursor > cursor && e.item.vaultId === vaultId);
       return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
     }
+  };
+  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const path = requestPath(input);
+    const data = await responseData(path, init);
+    const pulled = pullResponse(path, data);
+    if (pulled) return pulled;
     if (path === "/api/sync" && init?.method === "POST") {
       const event = { ...eventSchema.parse(data), cursor: events.length + 1 };
       events.push(event);
@@ -182,7 +194,11 @@ it.each(["personal", "shared"])(
     await save(item);
     const attachment = await uploadAttachment(new File(["bytes"], "file.txt"), item);
     await switchWorkspace(destinationId);
-    expect(useVault.getState()).toMatchObject({ pending: 1, items: [], workspaceId: destinationId });
+    expect(useVault.getState()).toMatchObject({
+      pending: 1,
+      items: [],
+      workspaceId: destinationId,
+    });
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     const fetch = mockApi((path, body) => {
       if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
@@ -204,7 +220,7 @@ it.each(["personal", "shared"])(
     const paths = fetch.mock.calls.map(([path]) => path);
     expect(paths).toContain("/api/sync?cursor=0");
     expect(paths).toContain(`/api/sync?workspace=${shared.id}&cursor=0`);
-    expect(paths.some((path) => String(path).includes(idle.id))).toBe(false);
+    expect(paths.some((path) => requestPath(path).includes(idle.id))).toBe(false);
     expect(paths.indexOf(`/api/files/${attachment.slice(11)}`)).toBeLessThan(
       paths.indexOf("/api/sync"),
     );
@@ -256,8 +272,7 @@ it.each(["removed", "conflicted"])(
     await switchWorkspace(personal);
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces")
-        return Response.json(condition === "removed" ? [] : [shared]);
+      if (path === "/api/workspaces") return Response.json(condition === "removed" ? [] : [shared]);
       if (init?.method === "POST")
         return Response.json({ item: queued.item, version: 1 }, { status: 409 });
       return Response.json({ events: [], cursor: 0, more: false });
@@ -334,11 +349,16 @@ it("keeps the current workspace after a missing switch target and permits retry"
 it.each(["id", "owner"])("rejects a cached personal workspace with a forged %s", async (field) => {
   const personalId = useVault.getState().workspaceId!;
   await lockVault();
-  await db.meta.put({ key: "workspaces", value: [{
-    id: field === "id" ? crypto.randomUUID() : personalId,
-    ownerId: field === "owner" ? crypto.randomUUID() : initial.bundle.id,
-    metadata: null,
-  }] });
+  await db.meta.put({
+    key: "workspaces",
+    value: [
+      {
+        id: field === "id" ? crypto.randomUUID() : personalId,
+        ownerId: field === "owner" ? crypto.randomUUID() : initial.bundle.id,
+        metadata: null,
+      },
+    ],
+  });
   await expect(openVault(initial.recoveryKey, true)).rejects.toThrow("識別情報が不正");
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
 });
@@ -349,8 +369,8 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   const fetch = mockApi((path, body) => {
     if (path === "/api/keys") return { bundle: useVault.getState().bundle, version: 1 };
     if (path.startsWith("/api/sync")) return { events: [], cursor: 0, more: false };
-    if (path === "/api/workspaces") created = body;
-    if (path.endsWith("/invitations")) invitation = body;
+    if (path === "/api/workspaces") created = workspaceSchema.parse(body);
+    if (path.endsWith("/invitations")) invitation = body as typeof invitation;
     if (path === "/api/workspaces/invitations/preview")
       return { ...created, encryptedKey: invitation!.encryptedKey };
     return {};
@@ -370,9 +390,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   const [id, token, secret] = code.split(".");
   expect(invitation).toMatchObject({ id, token });
   expect(JSON.stringify(fetch.mock.calls)).not.toContain(secret);
-  const raw = await openWorkspaceInvitation(
-    invitation!.encryptedKey, sharedId, id, secret,
-  );
+  const raw = await openWorkspaceInvitation(invitation!.encryptedKey, sharedId, id, secret);
   expect(raw).toEqual(await workspaceKeyBytes(initial.keys, initial.bundle, created!));
   raw.fill(0);
   await lockVault();
@@ -436,7 +454,9 @@ it.each([false, true])(
       selected: item.id,
     });
     expect(useVault.getState().error).toContain("個人ワークスペースに戻りました");
-    expect(useVault.getState().workspaces.find((w) => w.id === broken.id)?.name).toBe("Broken team");
+    expect(useVault.getState().workspaces.find((w) => w.id === broken.id)?.name).toBe(
+      "Broken team",
+    );
     expect((await db.meta.get("workspaceId"))?.value).toBe(personal);
     expect((await db.items.get(badItem.id))?.item).toEqual(badItem);
     expect((await db.revisions.get(badItem.revisionId))?.item).toEqual(badItem);
@@ -712,21 +732,29 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
       useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
     }
     let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
-    const importing = vi.spyOn(crypto.subtle, "importKey").mockImplementationOnce(async (...args) => {
-      const key = await importKey(...args);
-      await blocked;
-      return key;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    const pending = operation === "unlock"
-      ? openVault(initial.recoveryKey, true)
-      : operation === "restore"
-        ? restore(text, initial.recoveryKey, true)
-        : operation === "create"
-          ? createVault(password)
-          : rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
-    const outcome = pending.then(() => undefined, (error: unknown) => error);
+    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+    const importing = vi
+      .spyOn(crypto.subtle, "importKey")
+      .mockImplementationOnce(async (...args) => {
+        const key = await importKey(...args);
+        await blocked;
+        return key;
+      });
+    const pending =
+      operation === "unlock"
+        ? openVault(initial.recoveryKey, true)
+        : operation === "restore"
+          ? restore(text, initial.recoveryKey, true)
+          : operation === "create"
+            ? createVault(password)
+            : rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+    const outcome = pending.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
     try {
       await expect.poll(() => importing.mock.calls.length).toBe(1);
       await lockVault();
@@ -737,7 +765,9 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
     }
     expect(await outcome).toBeInstanceOf(Error);
     expect(useVault.getState()).toMatchObject({
-      phase: operation === "create" ? "setup" : "locked", items: [], workspaces: [],
+      phase: operation === "create" ? "setup" : "locked",
+      items: [],
+      workspaces: [],
     });
     await expect(save(item)).rejects.toThrow("ロック");
     await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
@@ -758,7 +788,9 @@ it.each(["history", "conflicts"] as const)(
     const encrypted = (await db.items.get(item.id))!.item;
     await db.conflicts.put({ id: item.id, local: encrypted, remote: encrypted, version: 1 });
     let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
     let stopped = false;
     let decryptions = 0;
@@ -770,8 +802,10 @@ it.each(["history", "conflicts"] as const)(
       }
       return bytes;
     });
-    const result = (operation === "history" ? history(item.id) : conflicts())
-      .then(() => undefined, (error: unknown) => error);
+    const result = (operation === "history" ? history(item.id) : conflicts()).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
     try {
       await expect.poll(() => stopped).toBe(true);
       await lockVault();
@@ -791,7 +825,9 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   await save(item);
   await lockVault();
   let release!: () => void;
-  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const read = db.items.toArray.bind(db.items);
   const reading = vi.spyOn(db.items, "toArray").mockImplementationOnce(() =>
     read().then(async (rows) => {
@@ -799,8 +835,10 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
       return rows;
     }),
   );
-  const result = openVault(initial.recoveryKey, true)
-    .then(() => undefined, (error: unknown) => error);
+  const result = openVault(initial.recoveryKey, true).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
   try {
     await expect.poll(() => reading.mock.calls.length).toBe(1);
     await lockVault();
@@ -830,7 +868,7 @@ it("revokes decrypted attachment URLs when locking", async () => {
 
 it("locks other tabs without rebroadcasting their lock notifications", async () => {
   const peer = new BroadcastChannel("veylo-vault");
-  const message = vi.fn();
+  const message = vi.fn<(event: MessageEvent<unknown>) => void>();
   peer.onmessage = message;
   try {
     peer.postMessage("lock");
@@ -880,7 +918,9 @@ it("does not retain shared keys when locking during a background key import", as
   });
   useVault.setState({ cloud: true, approved: true });
   let release!: () => void;
-  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const importKey = crypto.subtle.importKey.bind(crypto.subtle);
   const importing = vi.spyOn(crypto.subtle, "importKey").mockImplementationOnce(async (...args) => {
     const key = await importKey(...args);
@@ -1114,15 +1154,28 @@ it("waits for writes appended while a lock is already waiting for storage", asyn
   await save(item);
   let releaseFirst!: () => void;
   let releaseSecond!: () => void;
-  const firstGate = new Promise<void>((done) => { releaseFirst = done; });
-  const secondGate = new Promise<void>((done) => { releaseSecond = done; });
+  const firstGate = new Promise<void>((done) => {
+    releaseFirst = done;
+  });
+  const secondGate = new Promise<void>((done) => {
+    releaseSecond = done;
+  });
   const persist = db.save.bind(db);
-  const saving = vi.spyOn(db, "save")
-    .mockImplementationOnce(async (value) => { await firstGate; await persist(value); })
-    .mockImplementationOnce(async (value) => { await secondGate; await persist(value); });
+  const saving = vi
+    .spyOn(db, "save")
+    .mockImplementationOnce(async (value) => {
+      await firstGate;
+      await persist(value);
+    })
+    .mockImplementationOnce(async (value) => {
+      await secondGate;
+      await persist(value);
+    });
   const first = updatePage(item.id, { title: "first edit" });
   let locked = false;
-  const locking = lockVault().then(() => { locked = true; });
+  const locking = lockVault().then(() => {
+    locked = true;
+  });
   const second = updatePage(item.id, { title: "edit while locking" });
   try {
     await expect.poll(() => saving.mock.calls.length).toBe(1);
@@ -1223,24 +1276,27 @@ it("keeps history newest first and returns no revisions for an unknown page", as
   expect(await history(crypto.randomUUID())).toEqual([]);
 });
 
-it.each([100, 200])("keeps offline history in save order when the clock changes to %s", async (time) => {
-  const item = createItem();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(200);
-  await save(item);
-  clock.mockReturnValue(time);
-  await save({ ...item, title: "second save" });
-  await lockVault();
-  db.close();
-  await db.open();
-  await openVault(initial.recoveryKey, true);
-  clock.mockReturnValue(50);
-  await save({ ...item, title: "third save" });
-  expect((await history(item.id)).map((entry) => [entry.date, entry.item.title])).toEqual([
-    [50, "third save"],
-    [time, "second save"],
-    [200, item.title],
-  ]);
-});
+it.each([100, 200])(
+  "keeps offline history in save order when the clock changes to %s",
+  async (time) => {
+    const item = createItem();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(200);
+    await save(item);
+    clock.mockReturnValue(time);
+    await save({ ...item, title: "second save" });
+    await lockVault();
+    db.close();
+    await db.open();
+    await openVault(initial.recoveryKey, true);
+    clock.mockReturnValue(50);
+    await save({ ...item, title: "third save" });
+    expect((await history(item.id)).map((entry) => [entry.date, entry.item.title])).toEqual([
+      [50, "third save"],
+      [time, "second save"],
+      [200, item.title],
+    ]);
+  },
+);
 
 it("orders remote history by acknowledged version despite a backwards clock", async () => {
   const item = createItem();
@@ -1253,52 +1309,62 @@ it("orders remote history by acknowledged version despite a backwards clock", as
   const second = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "remote edit" });
   await db.apply(syncEvent(second, 8));
   expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
-    "remote edit", item.title,
+    "remote edit",
+    item.title,
   ]);
 });
 
-it.each(["coalesced", "in-flight", "legacy in-flight"])("keeps coalesced history ordered across sync (%s)", async (mode) => {
-  const inFlight = mode !== "coalesced";
-  const item = createItem();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(300);
-  await save(item);
-  if (mode === "legacy in-flight") {
-    const encrypted = (await db.items.get(item.id))!.item;
-    await db.revisions.put({ id: encrypted.revisionId, itemId: item.id, item: encrypted });
-  }
-  const edit = async () => {
-    clock.mockReturnValue(200);
-    await save({ ...item, title: "second save" });
-    clock.mockReturnValue(100);
-    await save({ ...item, title: "third save" });
-  };
-  if (!inFlight) await edit();
-  let pushes = 0;
-  const events: SyncEvent[] = [];
-  const transport = {
-    async push(mutation: Mutation) {
-      if (++pushes === 1 && inFlight) await edit();
-      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
-      events.push(event);
-      return event;
-    },
-    async pull(cursor: number) {
-      const page = events.filter((e) => e.cursor > cursor);
-      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
-    },
-  };
-  const expected = ["third save", "second save", item.title];
-  await synchronize(db, transport);
-  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
-  await synchronize(db, transport);
-  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
-  expect(await db.queue.count()).toBe(0);
-  clock.mockReturnValue(50);
-  await save({ ...item, title: "fourth save" });
-  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(["fourth save", ...expected]);
-  await synchronize(db, transport);
-  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(["fourth save", ...expected]);
-});
+it.each(["coalesced", "in-flight", "legacy in-flight"])(
+  "keeps coalesced history ordered across sync (%s)",
+  async (mode) => {
+    const inFlight = mode !== "coalesced";
+    const item = createItem();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(300);
+    await save(item);
+    if (mode === "legacy in-flight") {
+      const encrypted = (await db.items.get(item.id))!.item;
+      await db.revisions.put({ id: encrypted.revisionId, itemId: item.id, item: encrypted });
+    }
+    const edit = async () => {
+      clock.mockReturnValue(200);
+      await save({ ...item, title: "second save" });
+      clock.mockReturnValue(100);
+      await save({ ...item, title: "third save" });
+    };
+    if (!inFlight) await edit();
+    let pushes = 0;
+    const events: SyncEvent[] = [];
+    const transport = {
+      async push(mutation: Mutation) {
+        if (++pushes === 1 && inFlight) await edit();
+        const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+        events.push(event);
+        return event;
+      },
+      async pull(cursor: number) {
+        const page = events.filter((e) => e.cursor > cursor);
+        return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+      },
+    };
+    const expected = ["third save", "second save", item.title];
+    await synchronize(db, transport);
+    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+    await synchronize(db, transport);
+    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+    expect(await db.queue.count()).toBe(0);
+    clock.mockReturnValue(50);
+    await save({ ...item, title: "fourth save" });
+    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+      "fourth save",
+      ...expected,
+    ]);
+    await synchronize(db, transport);
+    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+      "fourth save",
+      ...expected,
+    ]);
+  },
+);
 
 it("persists reordering and treats already ordered moves as a no-op", async () => {
   await add();
@@ -1446,7 +1512,7 @@ it("uploads a local key bundle only when the cloud has none", async () => {
     method === "POST" ? { version: 1 } : { bundle: null, version: 0 },
   );
   await connectKeys();
-  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({
+  expect(jsonBody(fetch.mock.calls[1][1])).toEqual({
     bundle: initial.bundle,
     baseVersion: 0,
   });
@@ -1501,7 +1567,12 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
     if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
     if (path.startsWith("/api/files/")) return { id: attachment.slice(11) };
     if (body)
-      return { item: body.item, mutationId: body.id, version: body.baseVersion + 1, cursor: 1 };
+      return {
+        item: body.item,
+        mutationId: body.id,
+        version: mutationSchema.parse(body).baseVersion + 1,
+        cursor: 1,
+      };
     return { events: [], cursor: 0, more: false };
   });
   await syncNow();
@@ -1563,7 +1634,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       if (path === "/api/sync") {
-        const mutation = JSON.parse(String(init?.body));
+        const mutation = mutationSchema.parse(jsonBody(init));
         if (mutation.baseVersion !== version)
           return Response.json({ item: remote, version }, { status: 409 });
         remote = mutation.item;
@@ -1572,9 +1643,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
         events.push(event);
         return Response.json(event);
       }
-      const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
-      const page = events.filter((event) => event.cursor > cursor);
-      return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+      return syncPullResponse(path, events);
     }),
   );
   await syncNow();
@@ -1598,22 +1667,22 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
     const before = await db.items.toArray();
     const revisions = await db.revisions.toArray();
     const vault = initial.bundle.vaults[0];
-    const value = await decryptItem(initial.keys.get(vault.id)!, before[0].item) as {
+    const value = (await decryptItem(initial.keys.get(vault.id)!, before[0].item)) as {
       id: string;
       crdt: { state: string };
     };
-    const remote = await encryptItem(
-      initial.keys.get(vault.id)!, vault.id, 1, item.id, value,
-    );
+    const remote = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, item.id, value);
     if (change === "ciphertext") remote.content.data = "AAAA";
     if (change === "document") remote.id = crypto.randomUUID();
     if (change === "vault") remote.vaultId = crypto.randomUUID();
     if (change === "revision") remote.revisionId = crypto.randomUUID();
     if (change === "key-generation") remote.keyVersion = 2;
     const event = syncEvent(remote);
-    mockApi((path) => path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [event], cursor: event.cursor, more: false });
+    mockApi((path) =>
+      path === "/api/keys"
+        ? { bundle: initial.bundle, version: 1 }
+        : { events: [event], cursor: event.cursor, more: false },
+    );
     useVault.setState({ cloud: true, approved: true });
 
     await expect(syncNow()).rejects.toThrow();
@@ -1629,8 +1698,13 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
 );
 
 it.each([
-  ["pull", "crdt"], ["conflict", "crdt"], ["realtime", "crdt"],
-  ["pull", "payload-id"], ["pull", "tombstone"], ["pull", "schema"], ["pull", "json"],
+  ["pull", "crdt"],
+  ["conflict", "crdt"],
+  ["realtime", "crdt"],
+  ["pull", "payload-id"],
+  ["pull", "tombstone"],
+  ["pull", "schema"],
+  ["pull", "json"],
 ])(
   "isolates an authenticated %s update with invalid %s, syncs later pages, and restores good history",
   async (channel, invalid) => {
@@ -1640,16 +1714,28 @@ it.each([
     const good = (await db.items.get(item.id))!.item;
     const vault = initial.bundle.vaults[0];
     const key = initial.keys.get(vault.id)!;
-    const value = (await decryptItem(key, good)) as { id: string; title: unknown; crdt: { state: string } };
+    const value = (await decryptItem(key, good)) as {
+      id: string;
+      title: unknown;
+      crdt: { state: string };
+    };
     if (invalid === "crdt") value.crdt.state = "AAAA";
     if (invalid === "payload-id") value.id = crypto.randomUUID();
     if (invalid === "schema") value.title = 123;
     const bad = await encryptItem(key, vault.id, 1, item.id, value, invalid === "tombstone");
     if (invalid === "json") {
-      const aad = (purpose: string) => JSON.stringify([
-        "veylo", 1, purpose, bad.vaultId, bad.id, bad.revisionId,
-        bad.keyVersion, bad.updatedAt, bad.deleted,
-      ]);
+      const aad = (purpose: string) =>
+        JSON.stringify([
+          "veylo",
+          1,
+          purpose,
+          bad.vaultId,
+          bad.id,
+          bad.revisionId,
+          bad.keyVersion,
+          bad.updatedAt,
+          bad.deleted,
+        ]);
       const raw = await open(key, bad.wrappedKey, aad("item-key"));
       try {
         const contentKey = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
@@ -1686,7 +1772,7 @@ it.each([
         if (path === "/api/workspaces") return Response.json([]);
         if (path === "/api/turnstile/status") return Response.json({ ok: true });
         if (path === "/api/sync") {
-          const mutation = JSON.parse(String(init?.body));
+          const mutation = mutationSchema.parse(jsonBody(init));
           if (mutation.baseVersion !== version)
             return Response.json({ item: remote, version }, { status: 409 });
           remote = mutation.item;
@@ -1695,9 +1781,7 @@ it.each([
           events.push(event);
           return Response.json(event);
         }
-        const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
-        const page = events.filter((event) => event.cursor > cursor);
-        return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+        return syncPullResponse(path, events);
       }),
     );
     useVault.setState({ cloud: true, approved: true });
@@ -1736,11 +1820,14 @@ it("rejects an unauthentic conflict without storing it or losing the pending edi
   const queued = await db.queue.toArray();
   const remote = structuredClone(before[0].item);
   remote.revisionId = crypto.randomUUID();
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ item: remote, version: 1 }, { status: 409 });
-  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return Response.json({ item: remote, version: 1 }, { status: 409 });
+    }),
+  );
   useVault.setState({ cloud: true, approved: true });
 
   await expect(syncNow()).rejects.toMatchObject({ name: "OperationError" });
@@ -1764,15 +1851,23 @@ it("rejects an authenticated shared page colliding with a personal page ID", asy
   const page = loadPage({ ...personal, title: "Shared collision" }, crypto.randomUUID());
   let remote: EncryptedItem;
   try {
-    remote = await encryptItem(sharedKeys.get(shared.id)!, shared.id, 1, personal.id, snapshotPage(page));
+    remote = await encryptItem(
+      sharedKeys.get(shared.id)!,
+      shared.id,
+      1,
+      personal.id,
+      snapshotPage(page),
+    );
   } finally {
     page.doc.destroy();
     sharedKeys.clear();
   }
   const event = syncEvent(remote, 2);
-  mockApi((path) => path === "/api/keys"
-    ? { bundle: initial.bundle, version: 1 }
-    : { events: [event], cursor: event.cursor, more: false });
+  mockApi((path) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [event], cursor: event.cursor, more: false },
+  );
   useVault.setState({ cloud: true, approved: true });
   await expect(syncNow()).rejects.toThrow("保管庫が一致しません");
   expect(await db.items.toArray()).toEqual(before);
@@ -1805,9 +1900,11 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
     page.doc.destroy();
   }
   let event = syncEvent(remote);
-  mockApi((path) => path === "/api/keys"
-    ? { bundle: initial.bundle, version: 1 }
-    : { events: [event], cursor: event.cursor, more: false });
+  mockApi((path) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [event], cursor: event.cursor, more: false },
+  );
   useVault.setState({ cloud: true, approved: true });
   await syncNow();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
@@ -1831,13 +1928,20 @@ it("authenticates realtime CRDT events before saving them", async () => {
   const remote = structuredClone(before[0].item);
   remote.revisionId = crypto.randomUUID();
   let receive!: (event: { data: string }) => void;
-  vi.stubGlobal("WebSocket", class {
-    set onmessage(handler: typeof receive) { receive = handler; }
-    close() {}
-  });
-  mockApi((path) => path === "/api/keys"
-    ? { bundle: initial.bundle, version: 1 }
-    : { events: [], cursor: 0, more: false });
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      set onmessage(handler: typeof receive) {
+        receive = handler;
+      }
+      close() {}
+    },
+  );
+  mockApi((path) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [], cursor: 0, more: false },
+  );
   useVault.setState({ cloud: true, approved: true });
   const stop = watchPage(item.id);
   try {
@@ -2216,15 +2320,13 @@ it.each([false, true])(
         return Response.json({ id: original.id });
       }
       if (init?.method === "POST") {
-        const body = JSON.parse(String(init.body));
+        const body = mutationSchema.parse(jsonBody(init));
         expect(body.item.keyVersion).toBe(2);
         const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
         events.push(event);
         return Response.json(event);
       }
-      const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
-      const page = events.filter((e) => e.cursor > cursor);
-      return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+      return syncPullResponse(path, events);
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ cloud: true, approved: true });
@@ -2269,7 +2371,7 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
     if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
     if (path === "/api/workspaces") return Response.json([]);
     if (init?.method === "POST") {
-      const body = JSON.parse(String(init.body));
+      const body = mutationSchema.parse(jsonBody(init));
       expect(body.item.keyVersion).toBe(2);
       if (body.baseVersion === 0)
         return Response.json({ item: original, version: 1 }, { status: 409 });

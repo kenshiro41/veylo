@@ -53,8 +53,8 @@ const groups: [string, string, [string, string][]][] = [
     "packages/storage/src/index.ts",
     "packages/storage/src/storage.test.ts",
     [
-      ["event.version <= current.version", "event.version < current.version"],
-      ["current.item.revisionId !== event.item.revisionId", "false"],
+      ["event.version > current.version", "event.version >= current.version"],
+      ["stored.item.revisionId !== event.item.revisionId", "false"],
       ["mutation.id !== event.mutationId", "true"],
       ['await this.queue.where("item.id").equals(item.id).delete()', "await this.queue.clear()"],
       ["version: previous?.version ?? 0", "version: 0"],
@@ -126,8 +126,8 @@ const groups: [string, string, [string, string][]][] = [
       ["eq(passkeys.counter, old)", "eq(passkeys.id, id)"],
       ["eq(users.bundleVersion, baseVersion)", "eq(users.id, userId)"],
       ["eq(devices.userId, userId)", "eq(devices.id, devices.id)"],
-      ['current.status === "revoked"', "false"],
-      ['action === "approve" && current.status !== "pending"', "false"],
+      ['status !== "revoked"', "true"],
+      ['status === "pending"', "true"],
       ["eq(devices.status, current.status)", "eq(devices.id, id)"],
       ['if (action === "revoke")', "if (false)"],
     ],
@@ -141,7 +141,7 @@ const groups: [string, string, [string, string][]][] = [
       ["eq(schema.items.userId, userId)", "sql`1 = 1`"],
       ["sizes.length > count", "sizes.length >= count"],
       ["cursor > (latest?.cursor ?? 0)", "false"],
-      ["JSON.stringify(replay.item) !== JSON.stringify(mutation.item)", "false"],
+      ["JSON.stringify(event.item) !== JSON.stringify(mutation.item)", "false"],
     ],
   ],
   [
@@ -150,9 +150,9 @@ const groups: [string, string, [string, string][]][] = [
     [
       ["await currentWrites.catch(() => {});", "await currentWrites;"],
       ["page && !crdt.pageDeleted(page)", "page"],
-      ["if (remote.version < localVersion)", "if (false)"],
+      ["if (version < localVersion)", "if (false)"],
       ["if (asset.id !== id)", "if (false)"],
-      ['if (choice !== "remote")', "if (false)"],
+      ['if (choice === "remote") return', "if (true) return"],
     ],
   ],
   [
@@ -183,7 +183,7 @@ const groups: [string, string, [string, string][]][] = [
       ['parts.includes("..")', "false"],
       ["depth > 3", "depth > 4"],
       ["row.length >= 100", "row.length > 100"],
-      ["if (closed || char === '\"')", "if (false)"],
+      ['if (value || state.mode === "closed")', "if (false)"],
       ["512 * 1024", "512 * 1024 + 1"],
     ],
   ],
@@ -202,6 +202,8 @@ const equivalentReason = (file: string, from: string) => {
     from === "if (!session.approved) return"
   )
     return "connect stores session.approved in state before calling syncNow, which independently refuses to sync an unapproved device.";
+  if (file === "packages/db/src/index.ts" && from === "eq(schema.items.userId, userId)")
+    return "For reachable repository states, an item's userId is its vault's owner. The CAS still matches vaultId and its authorized subquery requires that vault's owner to equal userId. No API transfers vault ownership; corrupt internal rows are outside this equivalence.";
 };
 type TestReport = {
   success: boolean;
@@ -239,7 +241,7 @@ async function run(test: string | undefined, name: string) {
   if (timedOut) return "timeout";
   let data: TestReport;
   try {
-    data = JSON.parse(await readFile(report, "utf8"));
+    data = JSON.parse(await readFile(report, "utf8")) as TestReport;
   } catch {
     return "error";
   }

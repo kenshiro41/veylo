@@ -7,10 +7,7 @@ export const itemSchema = z.object({
   icon: z.string().max(16),
   tags: z
     .array(z.string().max(40, "タグ名は40文字以内で入力してください。"))
-    .max(
-      20,
-      "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
-    ),
+    .max(20, "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。"),
   parentId: z.uuid().nullable(),
   favorite: z.boolean(),
   order: z.number().default(0),
@@ -81,6 +78,20 @@ export function orderedPages(items: Item[]) {
   append([...items].sort(compareOrder));
   return result;
 }
+function insertionOrder(previous: number | undefined, next: number | undefined) {
+  return previous === undefined
+    ? next! - 1
+    : next === undefined
+      ? previous + 1
+      : previous + (next - previous) / 2;
+}
+function isBetween(order: number, previous: number | undefined, next: number | undefined) {
+  return (
+    Number.isFinite(order) &&
+    (previous === undefined || order > previous) &&
+    (next === undefined || order < next)
+  );
+}
 export function reorderPages(
   items: Item[],
   id: string,
@@ -99,18 +110,8 @@ export function reorderPages(
   if (siblings.every((page, i) => page.id === original[i].id)) return [];
   const previous = siblings[index - 1]?.order;
   const next = siblings[index + 1]?.order;
-  const order =
-    previous === undefined
-      ? next! - 1
-      : next === undefined
-        ? previous + 1
-        : previous + (next - previous) / 2;
-  if (
-    Number.isFinite(order) &&
-    (previous === undefined || order > previous) &&
-    (next === undefined || order < next)
-  )
-    return [{ ...item, order }];
+  const order = insertionOrder(previous, next);
+  if (isBetween(order, previous, next)) return [{ ...item, order }];
   // 旧データの同順位や浮動小数点の桁不足がある場合だけ、兄弟ページの順位を振り直す。
   return siblings
     .map((page, order) => ({ ...page, order }))

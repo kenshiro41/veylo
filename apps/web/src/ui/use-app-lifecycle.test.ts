@@ -10,7 +10,10 @@ const vault = vi.hoisted(() => ({
   lock: vi.fn(),
   sync: vi.fn(),
   report: vi.fn(),
-  subscribe: vi.fn(),
+  subscribe:
+    vi.fn<
+      (listener: (state: { phase: string }, previous: { phase: string }) => void) => () => void
+    >(),
 }));
 vi.mock("../application/vault.client", () => ({
   initialize: vault.initialize,

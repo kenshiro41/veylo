@@ -1,3 +1,9 @@
+import type {
+  Response as WorkerResponse,
+  WebSocket,
+  WebSocketPair as WorkerWebSocketPair,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
   eventSchema,
@@ -9,6 +15,10 @@ import {
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { Env } from "./index";
+
+// These globals exist in workerd; importing their types leaves browser/Bun globals intact.
+declare const Response: typeof WorkerResponse;
+declare const WebSocketPair: typeof WorkerWebSocketPair;
 
 // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
 export async function pushPage(env: Env, userId: string, mutation: Mutation) {
@@ -29,6 +39,24 @@ interface Connection {
   humanExpiresAt: number;
 }
 
+function connectionFromRequest(request: Request): Connection {
+  return {
+    sessionId: request.headers.get("X-Veylo-Session") ?? "",
+    userId: request.headers.get("X-Veylo-User") ?? "",
+    pageId: new URL(request.url).pathname.split("/").at(-1) ?? "",
+    workspaceId: request.headers.get("X-Veylo-Workspace") ?? undefined,
+    humanExpiresAt: Number(request.headers.get("X-Veylo-Human-Expires")),
+  };
+}
+function syncErrorStatus(error: unknown) {
+  if (error instanceof HTTPException) return error.status;
+  if (error instanceof Error && error.message === "KEY_REFRESH_REQUIRED") return 422;
+  if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
+  if (error instanceof Error && ["MUTATION_REUSE", "SYNC_ROLLBACK"].includes(error.message))
+    return 409;
+  return 500;
+}
+
 export class PageRoom {
   constructor(
     private ctx: DurableObjectState,
@@ -44,14 +72,7 @@ export class PageRoom {
     return vault?.kind === "workspace" && !vault.deleted;
   }
 
-  async fetch(request: Request) {
-    const connection: Connection = {
-      sessionId: request.headers.get("X-Veylo-Session") ?? "",
-      userId: request.headers.get("X-Veylo-User") ?? "",
-      pageId: new URL(request.url).pathname.split("/").at(-1) ?? "",
-      workspaceId: request.headers.get("X-Veylo-Workspace") ?? undefined,
-      humanExpiresAt: Number(request.headers.get("X-Veylo-Human-Expires")),
-    };
+  private async validConnection(connection: Connection) {
     if (
       !idSchema.safeParse(connection.pageId).success ||
       !Number.isFinite(connection.humanExpiresAt) ||
@@ -64,7 +85,13 @@ export class PageRoom {
       ) ||
       !(await this.authorized(connection))
     )
-      return new Response(null, { status: 403 });
+      return false;
+    return true;
+  }
+
+  async fetch(request: Request) {
+    const connection = connectionFromRequest(request);
+    if (!(await this.validConnection(connection))) return new Response(null, { status: 403 });
 
     if (request.method === "POST") {
       const event = eventSchema.parse(await request.json());
@@ -117,42 +144,57 @@ export class PageRoom {
     }
   }
 
+  private async authorizeMutation(connection: Connection, mutation: Mutation) {
+    if (mutation.item.id !== connection.pageId) throw new HTTPException(403);
+    const vault = await new D1AccountRepository(this.env.DB).vault(
+      connection.userId,
+      mutation.item.vaultId,
+    );
+    if (
+      (connection.workspaceId && mutation.item.vaultId !== connection.workspaceId) ||
+      (!connection.workspaceId && vault?.kind === "workspace")
+    )
+      throw new HTTPException(403);
+  }
+
+  private async acceptMessage(
+    socket: WebSocket,
+    connection: Connection,
+    message: string | ArrayBuffer,
+  ) {
+    if (!(connection.humanExpiresAt > Date.now())) {
+      socket.close(4003, "TURNSTILE_REQUIRED");
+      return null;
+    }
+    if (!(await this.authorized(connection))) {
+      socket.close(1008, "SESSION_EXPIRED");
+      return null;
+    }
+    if (typeof message !== "string" || new TextEncoder().encode(message).length > 1_100_000) {
+      socket.close(1009, "MESSAGE_TOO_LARGE");
+      return null;
+    }
+    if (!(await this.env.RATE_LIMITER.limit({ key: `ws:${connection.sessionId}` })).success) {
+      socket.close(1008, "RATE_LIMITED");
+      return null;
+    }
+    return message;
+  }
+
   async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     let mutationId: string | undefined;
     try {
       const connection = socket.deserializeAttachment() as Connection;
-      if (!(connection.humanExpiresAt > Date.now())) {
-        socket.close(4003, "TURNSTILE_REQUIRED");
-        return;
-      }
-      if (!(await this.authorized(connection))) {
-        socket.close(1008, "SESSION_EXPIRED");
-        return;
-      }
-      if (typeof message !== "string" || new TextEncoder().encode(message).length > 1_100_000) {
-        socket.close(1009, "MESSAGE_TOO_LARGE");
-        return;
-      }
-      if (!(await this.env.RATE_LIMITER.limit({ key: `ws:${connection.sessionId}` })).success) {
-        socket.close(1008, "RATE_LIMITED");
-        return;
-      }
+      const accepted = await this.acceptMessage(socket, connection, message);
+      if (accepted === null) return;
+      message = accepted;
       if (message === "ping") {
         socket.send("pong");
         return;
       }
       const mutation = mutationSchema.parse(JSON.parse(message));
       mutationId = mutation.id;
-      if (mutation.item.id !== connection.pageId) throw new HTTPException(403);
-      const vault = await new D1AccountRepository(this.env.DB).vault(
-        connection.userId,
-        mutation.item.vaultId,
-      );
-      if (
-        (connection.workspaceId && mutation.item.vaultId !== connection.workspaceId) ||
-        (!connection.workspaceId && vault?.kind === "workspace")
-      )
-        throw new HTTPException(403);
+      await this.authorizeMutation(connection, mutation);
       const result = await pushPage(this.env, connection.userId, mutation);
       socket.send(
         JSON.stringify(
@@ -168,17 +210,7 @@ export class PageRoom {
       );
       if (result.ok) await this.broadcast(connection, result.event);
     } catch (error) {
-      const status =
-        error instanceof HTTPException
-          ? error.status
-          : error instanceof Error && error.message === "KEY_REFRESH_REQUIRED"
-            ? 422
-            : error instanceof z.ZodError || error instanceof SyntaxError
-              ? 400
-              : error instanceof Error &&
-                  ["MUTATION_REUSE", "SYNC_ROLLBACK"].includes(error.message)
-                ? 409
-                : 500;
+      const status = syncErrorStatus(error);
       if (status === 500) console.error("WS_SYNC_FAILED");
       socket.send(
         JSON.stringify({ type: "error", mutationId, status, data: { error: "SYNC_FAILED" } }),

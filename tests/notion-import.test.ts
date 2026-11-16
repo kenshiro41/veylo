@@ -102,9 +102,12 @@ describe("Notion import", () => {
     expect(await db.items.count()).toBe(0);
   });
 
-  it.each(['a"b,c', '"closed"x,c', '"a""'])("rejects malformed CSV quotes in %j", async (text) => {
-    await expect(prepareNotionImport(file(strToU8(text), "table.csv"))).rejects.toThrow("引用符");
-  });
+  it.each(['a"b,c', 'a"b",c', '"closed"x,c', '"a""'])(
+    "rejects malformed CSV quotes in %j",
+    async (text) => {
+      await expect(prepareNotionImport(file(strToU8(text), "table.csv"))).rejects.toThrow("引用符");
+    },
+  );
 
   it("preserves empty quoted cells, CR-only rows, escaped quotes, trailing commas and ragged rows", async () => {
     const data = await prepareNotionImport(

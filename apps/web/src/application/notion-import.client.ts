@@ -23,6 +23,14 @@ function archivePath(path: string) {
   return parts.join("/");
 }
 
+function ignoredEntry(name: string, originalName: string) {
+  return (
+    !name ||
+    originalName.endsWith("/") ||
+    name.split("/").some((part) => part === "__MACOSX" || part === ".DS_Store")
+  );
+}
+
 async function readFiles(file: File) {
   if (!file.size || file.size > MAX_TOTAL) throw new Error("インポートファイルは64MBまでです");
   const files = new Map<string, Uint8Array>();
@@ -37,12 +45,7 @@ async function readFiles(file: File) {
     const unzip = new Unzip((entry) => {
       if (++count > MAX_FILES) throw new Error("ZIP内のファイル数が多すぎます（上限5000件）");
       const name = archivePath(entry.name);
-      if (
-        !name ||
-        entry.name.endsWith("/") ||
-        name.split("/").some((p) => p === "__MACOSX" || p === ".DS_Store")
-      )
-        return;
+      if (ignoredEntry(name, entry.name)) return;
       const path = `${directory}${name}`;
       if (names.has(path) || files.has(path))
         throw new Error("ZIP内に重複したファイルパスがあります");
@@ -101,39 +104,47 @@ function csvRows(text: string) {
   const rows: string[][] = [];
   let row: string[] = [];
   let value = "";
-  let quoted = false;
-  let closed = false;
+  const state: { mode: "plain" | "quoted" | "closed" } = { mode: "plain" };
   let cells = 0;
   const cell = () => {
     if (++cells > 50000 || row.length >= 100) throw new Error("CSVのセル数が多すぎます");
     row.push(value);
     value = "";
-    closed = false;
+    state.mode = "plain";
   };
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (quoted) {
-      if (char === '"' && text[i + 1] === '"') {
-        value += '"';
-        i++;
-      } else if (char === '"') {
-        quoted = false;
-        closed = true;
-      } else value += char;
-    } else if (char === '"' && !value && !closed) quoted = true;
-    else if (char === ",") cell();
+  const quotedCharacter = (index: number) => {
+    if (text[index] !== '"') {
+      value += text[index];
+      return index;
+    }
+    if (text[index + 1] === '"') {
+      value += '"';
+      return index + 1;
+    }
+    state.mode = "closed";
+    return index;
+  };
+  const plainCharacter = (index: number) => {
+    const char = text[index];
+    if (char === '"') {
+      if (value || state.mode === "closed") throw new Error("CSVの引用符の形式が不正です");
+      state.mode = "quoted";
+    } else if (char === ",") cell();
     else if (char === "\n" || char === "\r") {
       cell();
       rows.push(row);
       row = [];
-      if (char === "\r" && text[i + 1] === "\n") i++;
+      if (char === "\r" && text[index + 1] === "\n") return index + 1;
     } else {
-      if (closed || char === '"') throw new Error("CSVの引用符の形式が不正です");
+      if (state.mode === "closed") throw new Error("CSVの引用符の形式が不正です");
       value += char;
     }
-  }
-  if (quoted) throw new Error("CSVの引用符が閉じられていません");
-  if (value || row.length || closed) {
+    return index;
+  };
+  for (let i = 0; i < text.length; i++)
+    i = state.mode === "quoted" ? quotedCharacter(i) : plainCharacter(i);
+  if (state.mode === "quoted") throw new Error("CSVの引用符が閉じられていません");
+  if (value || row.length || state.mode === "closed") {
     cell();
     rows.push(row);
   }
@@ -166,6 +177,186 @@ function relativePath(source: string, target: string) {
   return parts.join("/");
 }
 
+function importedParent(path: string, parents: Map<string, string>) {
+  let directory = path.slice(0, path.lastIndexOf("/"));
+  if (!path.includes("/")) directory = "";
+  while (directory) {
+    if (parents.has(directory)) {
+      return parents.get(directory)!;
+    }
+    directory = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
+  }
+  return null;
+}
+function parseMarkdownPage(item: Item, editor: BlockNoteEditor, text: string) {
+  const blocks = editor.tryParseMarkdownToBlocks(text);
+  const first = blocks[0];
+  if (first?.type === "heading" && first.props.level === 1) {
+    item.title =
+      first.content
+        .map((c) =>
+          c.type === "text"
+            ? c.text
+            : c.type === "link"
+              ? c.content.map((v) => v.text).join("")
+              : "",
+        )
+        .join("")
+        .slice(0, 300) || item.title;
+    blocks.shift();
+  }
+  item.blocks = blocks;
+}
+function parseImportedPage(
+  item: Item,
+  path: string,
+  bytes: Uint8Array,
+  parents: Map<string, string>,
+  editor: BlockNoteEditor,
+  decoder: TextDecoder,
+) {
+  item.parentId = importedParent(path, parents);
+  if (bytes.length > 512 * 1024)
+    throw new Error("Markdown・CSVは1ページ512KBまでです。分割して取り込んでください");
+  let text: string;
+  try {
+    text = decoder.decode(bytes).replace(/^\uFEFF/, "");
+  } catch {
+    throw new Error("UTF-8以外のファイルは読み込めません");
+  }
+  item.title = filenameTitle(path).slice(0, 300) || "無題のページ";
+  if (/\.csv$/i.test(path)) {
+    item.blocks = [
+      {
+        type: "table",
+        content: {
+          type: "tableContent",
+          headerRows: 1,
+          rows: csvRows(text).map((cells) => ({
+            cells: cells.map((text) => [{ type: "text", text, styles: {} }]),
+          })),
+        },
+      },
+    ];
+  } else {
+    parseMarkdownPage(item, editor, text);
+  }
+}
+
+type ResolveImportLink = (url: string, media: boolean) => string | undefined;
+interface ImportLinks {
+  files: Map<string, Uint8Array>;
+  pages: Map<string, Item>;
+  ids: Map<string, string>;
+  attachments: Map<string, { reference: string; bytes: Uint8Array }>;
+  warnings: Set<string>;
+}
+function importLinkResolver(path: string, pageId: string, context: ImportLinks): ResolveImportLink {
+  const { files, pages, ids, attachments, warnings } = context;
+  const externalLink = (url: string, media: boolean) => {
+    if (/^https?:/i.test(url)) {
+      const parsed = new URL(url);
+      const notion =
+        /(^|\.)notion\.(so|site|com)$/i.test(parsed.hostname) && sourceId(parsed.pathname);
+      if (notion && ids.has(notion))
+        return { handled: true as const, url: `#page=${ids.get(notion)}` };
+      if (media) warnings.add("外部の画像・動画は自動取得せず、リンクとして取り込みました。");
+      return { handled: true as const, url };
+    }
+    if (/^(mailto|tel):/i.test(url) && !media) return { handled: true as const, url };
+    if (/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(url)) {
+      warnings.add("安全でないリンクを除去しました。");
+      return { handled: true as const, url: undefined };
+    }
+    return { handled: false as const, url: undefined };
+  };
+  const resolve = (url: string, media: boolean): string | undefined => {
+    const external = externalLink(url, media);
+    if (external.handled) return external.url;
+    if (url.startsWith("#")) return `#page=${pageId}`;
+    const target = url.split(/[?#]/)[0];
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(target);
+    } catch {
+      decoded = target;
+    }
+    const candidates = [relativePath(path, decoded), relativePath(path, target)];
+    const found = candidates.find((p) => p !== undefined && files.has(p));
+    if (found === undefined) {
+      warnings.add(`参照先が見つかりません: ${url.slice(0, 180)}`);
+      return;
+    }
+    const page = pages.get(found);
+    if (page) return `#page=${page.id}`;
+    let asset = attachments.get(found);
+    if (!asset) {
+      asset = { reference: crypto.randomUUID(), bytes: files.get(found)! };
+      attachments.set(found, asset);
+    }
+    return media ? `veylo-file:${asset.reference}` : `#file=${asset.reference}`;
+  };
+  return resolve;
+}
+function mediaName(value: unknown, fallback: string) {
+  return typeof value === "string" && value ? value : fallback;
+}
+function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink) {
+  const props = node.props as Record<string, unknown>;
+  const original = typeof props?.url === "string" ? props.url : "";
+  const url = resolve(original, true);
+  if (!url?.startsWith("veylo-file:"))
+    return {
+      type: "paragraph",
+      content: url
+        ? [
+            {
+              type: "link",
+              href: url,
+              content: [{ type: "text", text: mediaName(props.name, "添付ファイル"), styles: {} }],
+            },
+          ]
+        : [
+            {
+              type: "text",
+              text: mediaName(props.name, "参照先が見つからない添付ファイル"),
+              styles: {},
+            },
+          ],
+    };
+  const name = original.split("/").at(-1)!;
+  return {
+    ...node,
+    type: /\.(svg|html?)$/i.test(name) ? "file" : node.type,
+    props: { ...props, url, name: props.name || name },
+  };
+}
+function importContentRewriter(resolve: ResolveImportLink) {
+  const rewrite = (value: unknown): unknown => {
+    if (Array.isArray(value))
+      return (value as unknown[]).flatMap((entry) => {
+        const next = rewrite(entry);
+        return typeof entry === "object" &&
+          entry !== null &&
+          "type" in entry &&
+          entry.type === "link" &&
+          Array.isArray(next)
+          ? (next as unknown[])
+          : [next];
+      });
+    if (typeof value !== "object" || value === null) return value;
+    const node = value as Record<string, unknown>;
+    if (node.type === "link" && typeof node.href === "string") {
+      const href = resolve(node.href, false);
+      return href ? { ...node, href } : node.content;
+    }
+    if (typeof node.type === "string" && ["image", "video", "audio", "file"].includes(node.type))
+      return rewriteMedia(node, resolve);
+    return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, rewrite(child)]));
+  };
+  return rewrite;
+}
+
 export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const files = await readFiles(file);
   const paths = [...files.keys()].filter((p) => /\.(md|markdown|csv)$/i.test(p));
@@ -188,147 +379,10 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
 
   for (const [path, item] of pages) {
-    let directory = path.slice(0, path.lastIndexOf("/"));
-    if (!path.includes("/")) directory = "";
-    while (directory) {
-      if (parents.has(directory)) {
-        item.parentId = parents.get(directory)!;
-        break;
-      }
-      directory = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
-    }
-    const bytes = files.get(path)!;
-    if (bytes.length > 512 * 1024)
-      throw new Error("Markdown・CSVは1ページ512KBまでです。分割して取り込んでください");
-    let text: string;
-    try {
-      text = decoder.decode(bytes).replace(/^\uFEFF/, "");
-    } catch {
-      throw new Error("UTF-8以外のファイルは読み込めません");
-    }
-    item.title = filenameTitle(path).slice(0, 300) || "無題のページ";
-    if (/\.csv$/i.test(path)) {
-      item.blocks = [
-        {
-          type: "table",
-          content: {
-            type: "tableContent",
-            headerRows: 1,
-            rows: csvRows(text).map((cells) => ({
-              cells: cells.map((text) => [{ type: "text", text, styles: {} }]),
-            })),
-          },
-        },
-      ];
-    } else {
-      const blocks = editor.tryParseMarkdownToBlocks(text);
-      const first = blocks[0];
-      if (first?.type === "heading" && first.props.level === 1) {
-        item.title =
-          first.content
-            .map((c) =>
-              c.type === "text"
-                ? c.text
-                : c.type === "link"
-                  ? c.content.map((v) => v.text).join("")
-                  : "",
-            )
-            .join("")
-            .slice(0, 300) || item.title;
-        blocks.shift();
-      }
-      item.blocks = blocks;
-    }
+    parseImportedPage(item, path, files.get(path)!, parents, editor, decoder);
 
-    const resolve = (url: string, media: boolean): string | undefined => {
-      if (/^https?:/i.test(url)) {
-        const parsed = new URL(url);
-        const notion =
-          /(^|\.)notion\.(so|site|com)$/i.test(parsed.hostname) && sourceId(parsed.pathname);
-        if (notion && ids.has(notion)) return `#page=${ids.get(notion)}`;
-        if (media) warnings.add("外部の画像・動画は自動取得せず、リンクとして取り込みました。");
-        return url;
-      }
-      if (/^(mailto|tel):/i.test(url) && !media) return url;
-      if (/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(url)) {
-        warnings.add("安全でないリンクを除去しました。");
-        return;
-      }
-      if (url.startsWith("#")) return `#page=${item.id}`;
-      const target = url.split(/[?#]/)[0];
-      let decoded: string;
-      try {
-        decoded = decodeURIComponent(target);
-      } catch {
-        decoded = target;
-      }
-      const candidates = [relativePath(path, decoded), relativePath(path, target)];
-      const found = candidates.find((p) => p !== undefined && files.has(p));
-      if (found === undefined) {
-        warnings.add(`参照先が見つかりません: ${url.slice(0, 180)}`);
-        return;
-      }
-      const page = pages.get(found);
-      if (page) return `#page=${page.id}`;
-      let asset = attachments.get(found);
-      if (!asset) {
-        asset = { reference: crypto.randomUUID(), bytes: files.get(found)! };
-        attachments.set(found, asset);
-      }
-      return media ? `veylo-file:${asset.reference}` : `#file=${asset.reference}`;
-    };
-    const rewrite = (value: unknown): unknown => {
-      if (Array.isArray(value))
-        return value.flatMap((entry) => {
-          const next = rewrite(entry);
-          return typeof entry === "object" &&
-            entry !== null &&
-            "type" in entry &&
-            entry.type === "link" &&
-            Array.isArray(next)
-            ? next
-            : [next];
-        });
-      if (typeof value !== "object" || value === null) return value;
-      const node = value as Record<string, unknown>;
-      if (node.type === "link" && typeof node.href === "string") {
-        const href = resolve(node.href, false);
-        return href ? { ...node, href } : node.content;
-      }
-      if (["image", "video", "audio", "file"].includes(String(node.type))) {
-        const props = node.props as Record<string, unknown>;
-        const original = typeof props?.url === "string" ? props.url : "";
-        const url = resolve(original, true);
-        if (!url?.startsWith("veylo-file:"))
-          return {
-            type: "paragraph",
-            content: url
-              ? [
-                  {
-                    type: "link",
-                    href: url,
-                    content: [
-                      { type: "text", text: String(props.name || "添付ファイル"), styles: {} },
-                    ],
-                  },
-                ]
-              : [
-                  {
-                    type: "text",
-                    text: String(props.name || "参照先が見つからない添付ファイル"),
-                    styles: {},
-                  },
-                ],
-          };
-        const name = original.split("/").at(-1)!;
-        return {
-          ...node,
-          type: /\.(svg|html?)$/i.test(name) ? "file" : node.type,
-          props: { ...props, url, name: props.name || name },
-        };
-      }
-      return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, rewrite(child)]));
-    };
+    const resolve = importLinkResolver(path, item.id, { files, pages, ids, attachments, warnings });
+    const rewrite = importContentRewriter(resolve);
     item.blocks = rewrite(item.blocks) as unknown[];
     itemSchema.parse(item);
     await new Promise<void>((resolve) => setTimeout(resolve, 0));

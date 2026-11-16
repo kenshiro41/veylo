@@ -42,11 +42,14 @@ import {
   type EncryptedItem,
   type SyncEvent,
   type Workspace,
+  type Attachment,
 } from "@veylo/shared";
 import { synchronize } from "@veylo/sync";
 import { api, request, ApiError } from "@veylo/api-client";
 import { writeBackup, readBackup, restoreMissing } from "./backup.client";
 import { PageSocket } from "./page-socket.client";
+import type * as PageCrdt from "./page-crdt.client";
+import type { LocalItem, Conflict } from "@veylo/storage";
 import type { PageDocument } from "./page-crdt.client";
 import { authenticate, reauthenticate } from "./passkeys.client";
 export { reauthenticate } from "./passkeys.client";
@@ -70,13 +73,19 @@ if (lockChannel)
 function assertNotLocked(epoch: number) {
   if (epoch !== lockGeneration) throw new Error("保管庫はロックされています");
 }
+function isOpenGeneration(epoch: number) {
+  return epoch === generation && useVault.getState().phase === "open";
+}
+function assertOpenGeneration(epoch: number) {
+  if (!isOpenGeneration(epoch)) throw new Error("保管庫はロックされています");
+}
 // Queue recovery never replaces the original operation promise returned to its caller.
 let writes = Promise.resolve();
 let syncAgain = false;
 let syncDone: Promise<void> | undefined;
 let initializing: Promise<void> | undefined;
 let changingWorkspace = false;
-let crdt: typeof import("./page-crdt.client");
+let crdt: typeof PageCrdt;
 const pageDocuments = new Map<string, PageDocument>();
 let socket: PageSocket | undefined;
 let realtimeEvents: SyncEvent[] = [];
@@ -209,40 +218,41 @@ const notesVault = () => {
 async function cachedWorkspaces() {
   return workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
 }
+async function fetchWorkspaces(cached: Workspace[]) {
+  const pending = (await db.meta.get("workspaceNamePending"))?.value as Workspace | undefined;
+  if (pending) {
+    await request(`/workspaces/${pending.id}`, { metadata: pending.metadata }, "PUT");
+    await db.meta.delete("workspaceNamePending");
+  }
+  const list = workspaceSchema.array().parse(await request("/workspaces"));
+  for (const workspace of list) {
+    const previous = cached.find((w) => w.id === workspace.id);
+    if ((workspace.keyVersion ?? 1) < (previous?.keyVersion ?? 1))
+      throw new Error("鍵バージョンの巻き戻しを検出しました");
+  }
+  const active = new Set(list.map((w) => w.id));
+  list.push(
+    ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
+  );
+  return list;
+}
 async function loadWorkspaces(remote = false) {
   const bundle = useVault.getState().bundle;
   if (!bundle) return;
   const cached = await cachedWorkspaces();
-  let list = cached;
-  if (remote) {
-    const pending = (await db.meta.get("workspaceNamePending"))?.value as Workspace | undefined;
-    if (pending) {
-      await request(`/workspaces/${pending.id}`, { metadata: pending.metadata }, "PUT");
-      await db.meta.delete("workspaceNamePending");
-    }
-    list = workspaceSchema.array().parse(await request("/workspaces"));
-    for (const workspace of list) {
-      const previous = cached.find((w) => w.id === workspace.id);
-      if ((workspace.keyVersion ?? 1) < (previous?.keyVersion ?? 1))
-        throw new Error("鍵バージョンの巻き戻しを検出しました");
-    }
-    const active = new Set(list.map((w) => w.id));
-    list.push(
-      ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
-    );
-  }
+  const list = remote ? await fetchWorkspaces(cached) : cached;
   if (useVault.getState().phase !== "open") return;
   const epoch = generation;
   // Pending imports must not repopulate the live key map after locking.
   const currentKeys = new Map(keys);
   const state = await workspaceState(bundle, currentKeys, list, cached);
-  if (epoch !== generation || useVault.getState().phase !== "open") return;
+  if (!isOpenGeneration(epoch)) return;
   if (remote)
     await db.meta.put({
       key: "workspaces",
       value: workspaceSchema.array().parse([...state.workspaces, ...list.filter((w) => w.revoked)]),
     });
-  if (epoch !== generation || useVault.getState().phase !== "open") return;
+  if (!isOpenGeneration(epoch)) return;
   if (useVault.getState().workspaceId !== state.workspaceId) {
     generation++;
     clearPages();
@@ -458,39 +468,25 @@ const conflictCount = () =>
   db.conflicts.filter((c) => c.local.vaultId === notesVault()?.id).count();
 export const report = (e: unknown) => {
   if (e instanceof ApiError && e.status === 401) clearCloudSession();
-  const code =
-    e instanceof ApiError && e.data && typeof e.data === "object" && "error" in e.data
-      ? e.data.error
-      : undefined;
-  set({
-    error:
-      e instanceof ApiError
-        ? code === "LAST_APPROVED_DEVICE"
-          ? "最後の承認済み端末は失効できません。先に別の端末を承認してください"
-          : e.status === 401
-            ? "同期にはパスキーでログインしてください"
-            : e.status === 403
-              ? "端末承認またはパスキーでの再認証が必要です"
-              : `サーバーとの処理に失敗しました (${e.status})`
-        : e instanceof Error
-          ? e.message
-          : "処理に失敗しました",
-  });
+  set({ error: errorMessage(e) });
 };
-async function validateIncomingItem(item: EncryptedItem, isolate = false) {
-  const epoch = generation;
-  const value = await decryptItem(itemKey(keys, item), item).catch((error) => {
-    // JSON parsing happens only after both encrypted envelopes have authenticated.
-    if (isolate && error instanceof SyntaxError) return undefined;
-    throw error;
-  });
-  if (epoch !== generation || useVault.getState().phase !== "open")
-    throw new Error("保管庫はロックされています");
-  if (useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId)?.kind === "passwords")
-    return;
-  const current = pageDocuments.get(item.id);
-  const row = !current && (await db.items.get(item.id));
-  const candidate = current
+function errorMessage(error: unknown) {
+  if (!(error instanceof ApiError))
+    return error instanceof Error ? error.message : "処理に失敗しました";
+  const code =
+    error.data && typeof error.data === "object" && "error" in error.data
+      ? error.data.error
+      : undefined;
+  if (code === "LAST_APPROVED_DEVICE")
+    return "最後の承認済み端末は失効できません。先に別の端末を承認してください";
+  if (error.status === 401) return "同期にはパスキーでログインしてください";
+  if (error.status === 403) return "端末承認またはパスキーでの再認証が必要です";
+  return `サーバーとの処理に失敗しました (${error.status})`;
+}
+async function incomingCandidate(id: string) {
+  const current = pageDocuments.get(id);
+  const row = !current && (await db.items.get(id));
+  return current
     ? crdt.loadPage(crdt.snapshotPage(current), current.base)
     : row
       ? crdt.loadPage(
@@ -499,17 +495,40 @@ async function validateIncomingItem(item: EncryptedItem, isolate = false) {
           row.item.deleted,
         )
       : undefined;
-  let page: PageDocument | undefined;
+}
+function assertPageIdentity(page: PageDocument, id: string, deleted: boolean, message: string) {
+  if (page.id !== id || crdt.pageDeleted(page) !== deleted) throw new Error(message);
+}
+function validateCandidatePage(
+  value: unknown,
+  item: EncryptedItem,
+  candidate: PageDocument | undefined,
+) {
+  if (itemSchema.parse(value).id !== item.id) throw new Error("CRDT のページIDが一致しません");
+  const page = crdt.loadPage(value, item.revisionId, item.deleted);
   try {
-    if (epoch !== generation || useVault.getState().phase !== "open")
-      throw new Error("保管庫はロックされています");
-    if (itemSchema.parse(value).id !== item.id) throw new Error("CRDT のページIDが一致しません");
-    page = crdt.loadPage(value, item.revisionId, item.deleted);
-    if (page.id !== item.id || crdt.pageDeleted(page) !== item.deleted)
-      throw new Error("CRDT の識別情報が一致しません");
+    assertPageIdentity(page, item.id, item.deleted, "CRDT の識別情報が一致しません");
     if (candidate) crdt.mergePage(candidate, page);
+  } finally {
+    page.doc.destroy();
+  }
+}
+async function validateIncomingItem(item: EncryptedItem, isolate = false) {
+  const epoch = generation;
+  const value = await decryptItem(itemKey(keys, item), item).catch((error) => {
+    // JSON parsing happens only after both encrypted envelopes have authenticated.
+    if (isolate && error instanceof SyntaxError) return undefined;
+    throw error;
+  });
+  assertOpenGeneration(epoch);
+  if (useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId)?.kind === "passwords")
+    return;
+  const candidate = await incomingCandidate(item.id);
+  try {
+    assertOpenGeneration(epoch);
+    validateCandidatePage(value, item, candidate);
   } catch (error) {
-    if (!isolate || epoch !== generation || useVault.getState().phase !== "open") throw error;
+    if (!isolate || !isOpenGeneration(epoch)) throw error;
     report(
       new Error(
         "不正なページ更新を隔離しました。正常な内容は保持しています。ページ履歴から復元するか、所有者に確認してください",
@@ -517,9 +536,40 @@ async function validateIncomingItem(item: EncryptedItem, isolate = false) {
     );
     return false;
   } finally {
-    page?.doc.destroy();
     candidate?.doc.destroy();
   }
+}
+function assertKnownVault(item: EncryptedItem, currentKeys: Unlocked) {
+  const vault = useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId);
+  const shared = useVault.getState().workspaces.some((w) => w.id === item.vaultId && w.access);
+  if (!vault && !shared && !currentKeys.has(item.vaultId))
+    throw new Error("不正な保管庫のアイテムを検出しました");
+}
+async function refreshPage(row: LocalItem, epoch: number, currentKeys: Unlocked) {
+  assertKnownVault(row.item, currentKeys);
+  if (row.item.vaultId !== notesVault()?.id) return;
+  const key = itemKey(currentKeys, row.item);
+  const value = await decryptItem(key, row.item);
+  const incoming = crdt.loadPage(value, row.item.revisionId, row.item.deleted);
+  try {
+    assertPageIdentity(incoming, row.id, row.item.deleted, "CRDT の識別情報が一致しません");
+  } catch (error) {
+    incoming.doc.destroy();
+    throw error;
+  }
+  if (epoch !== generation) {
+    incoming.doc.destroy();
+    return;
+  }
+  const current = pageDocuments.get(row.id);
+  if (current && crdt.mergePage(current, incoming)) incoming.doc.destroy();
+  else {
+    current?.doc.destroy();
+    pageDocuments.set(row.id, incoming);
+  }
+  const page = pageDocuments.get(row.id)!;
+  const item = crdt.readPage(page);
+  if (item.id !== row.id || item.kind !== "notes") throw new Error("アイテムの識別情報が不正です");
 }
 async function refresh() {
   const epoch = generation;
@@ -527,34 +577,7 @@ async function refresh() {
   const rows = await db.items.toArray();
   for (const row of rows) {
     if (epoch !== generation) return;
-    const vault = useVault.getState().bundle?.vaults.find((v) => v.id === row.item.vaultId);
-    const shared = useVault
-      .getState()
-      .workspaces.some((w) => w.id === row.item.vaultId && w.access);
-    if (!vault && !shared && !currentKeys.has(row.item.vaultId))
-      throw new Error("不正な保管庫のアイテムを検出しました");
-    if (row.item.vaultId !== notesVault()?.id) continue;
-    const key = itemKey(currentKeys, row.item);
-    const value = await decryptItem(key, row.item);
-    const incoming = crdt.loadPage(value, row.item.revisionId, row.item.deleted);
-    if (incoming.id !== row.id || crdt.pageDeleted(incoming) !== row.item.deleted) {
-      incoming.doc.destroy();
-      throw new Error("CRDT の識別情報が一致しません");
-    }
-    if (epoch !== generation) {
-      incoming.doc.destroy();
-      return;
-    }
-    const current = pageDocuments.get(row.id);
-    if (current && crdt.mergePage(current, incoming)) incoming.doc.destroy();
-    else {
-      current?.doc.destroy();
-      pageDocuments.set(row.id, incoming);
-    }
-    const page = pageDocuments.get(row.id)!;
-    const item = crdt.readPage(page);
-    if (item.id !== row.id || item.kind !== "notes")
-      throw new Error("アイテムの識別情報が不正です");
+    await refreshPage(row, epoch, currentKeys);
   }
   let currentWrites: Promise<void>;
   let pending: number;
@@ -585,6 +608,9 @@ export function initialize() {
     initializing = undefined;
   }));
 }
+function isOfflineOrUnauthenticated(error: unknown) {
+  return error instanceof TypeError || (error instanceof ApiError && error.status === 401);
+}
 async function initializeVault() {
   const bundle = await db.bundle();
   if (useVault.getState().phase !== "open") set({ bundle, phase: bundle ? "locked" : "setup" });
@@ -597,8 +623,7 @@ async function initializeVault() {
     }
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) clearCloudSession();
-    if (!(error instanceof TypeError) && !(error instanceof ApiError && error.status === 401))
-      report(error);
+    if (!isOfflineOrUnauthenticated(error)) report(error);
   }
 }
 export async function createVault(password: string) {
@@ -775,8 +800,7 @@ export function save(item: Item, deleted = false) {
   const write = writes
     .catch(() => {})
     .then(async () => {
-      if (epoch !== generation || useVault.getState().phase !== "open")
-        throw new Error("保管庫はロックされています");
+      assertOpenGeneration(epoch);
       let page = pageDocuments.get(item.id);
       if (!page) {
         page = crdt.loadPage(item, item.id);
@@ -870,8 +894,7 @@ export function movePage(id: string, targetId: string, placement: "before" | "af
           ),
         );
       }
-      if (epoch !== generation || useVault.getState().phase !== "open")
-        throw new Error("保管庫はロックされています");
+      assertOpenGeneration(epoch);
       await db.transaction("rw", [db.items, db.queue, db.revisions], async () => {
         for (const page of encrypted) await db.save(page);
       });
@@ -889,7 +912,7 @@ export function importNotion(data: NotionImport) {
   const vault = notesVault();
   const key = vault && keys.get(vault.id);
   const assertOpen = () => {
-    if (!key || !vault || epoch !== generation || useVault.getState().phase !== "open")
+    if (!key || !vault || !isOpenGeneration(epoch))
       throw new Error("保管庫はロックされています。解除してから取り込んでください");
   };
   const write = writes
@@ -903,7 +926,7 @@ export function importNotion(data: NotionImport) {
         assertOpen,
       });
       const pending = await pendingCount();
-      if (epoch === generation && useVault.getState().phase === "open") {
+      if (isOpenGeneration(epoch)) {
         for (const page of pages) pageDocuments.set(page.id, crdt.loadPage(page, page.id));
         set({
           items: [...useVault.getState().items, ...pages],
@@ -923,6 +946,61 @@ export async function remove(item: Item) {
   await save(item, true);
   set({ selected: useVault.getState().items.find((i) => i.kind === item.kind)?.id ?? null });
 }
+function mergeConflictPage(value: unknown, row: LocalItem, remote: PageDocument) {
+  const local =
+    pageDocuments.get(row.id) ?? crdt.loadPage(value, row.item.revisionId, row.item.deleted);
+  try {
+    if (!crdt.mergePage(local, remote)) return;
+    pageDocuments.set(row.id, local);
+    return local;
+  } finally {
+    if (pageDocuments.get(row.id) !== local) local.doc.destroy();
+  }
+}
+async function mergeConflict(
+  conflict: Conflict,
+  epoch: number,
+  currentKeys: Unlocked,
+  vault: NonNullable<ReturnType<typeof notesVault>>,
+  key: CryptoKey,
+) {
+  if (conflict.local.vaultId !== vault.id || epoch !== generation) return;
+  const row = await db.items.get(conflict.id);
+  if (!row) return;
+  const localValue = await decryptItem(itemKey(currentKeys, row.item), row.item);
+  const remoteValue = await decryptItem(itemKey(currentKeys, conflict.remote), conflict.remote);
+  // Unrelated legacy snapshots retain the existing explicit conflict recovery.
+  if (!(localValue as { crdt?: unknown }).crdt || !(remoteValue as { crdt?: unknown }).crdt) return;
+  const remote = crdt.loadPage(remoteValue, conflict.remote.revisionId, conflict.remote.deleted);
+  try {
+    assertPageIdentity(remote, row.id, conflict.remote.deleted, "CRDT の識別情報が不正です");
+    const local = mergeConflictPage(localValue, row, remote);
+    if (!local) return;
+    const encrypted = await encryptItem(
+      key,
+      vault.id,
+      vault.keyVersion,
+      row.id,
+      crdt.snapshotPage(local),
+      crdt.pageDeleted(local),
+    );
+    if (!isOpenGeneration(epoch)) return;
+    await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
+      await db.items.put({ id: row.id, item: conflict.remote, version: conflict.version });
+      await db.revisions.put({
+        id: conflict.remote.revisionId,
+        itemId: row.id,
+        item: conflict.remote,
+        version: conflict.version,
+      });
+      await db.save(encrypted);
+      await db.conflicts.delete(row.id);
+    });
+    syncAgain = true;
+  } finally {
+    remote.doc.destroy();
+  }
+}
 async function mergeConflicts() {
   if (useVault.getState().phase !== "open") return;
   const epoch = generation;
@@ -932,56 +1010,8 @@ async function mergeConflicts() {
   const merge = writes
     .catch(() => {})
     .then(async () => {
-      for (const conflict of await db.conflicts.toArray()) {
-        if (conflict.local.vaultId !== vault.id || epoch !== generation) continue;
-        const row = await db.items.get(conflict.id);
-        if (!row) continue;
-        const localValue = await decryptItem(itemKey(currentKeys, row.item), row.item);
-        const remoteValue = await decryptItem(
-          itemKey(currentKeys, conflict.remote),
-          conflict.remote,
-        );
-        // Unrelated legacy snapshots retain the existing explicit conflict recovery.
-        if (!(localValue as { crdt?: unknown }).crdt || !(remoteValue as { crdt?: unknown }).crdt)
-          continue;
-        const remote = crdt.loadPage(
-          remoteValue,
-          conflict.remote.revisionId,
-          conflict.remote.deleted,
-        );
-        try {
-          if (remote.id !== row.id || crdt.pageDeleted(remote) !== conflict.remote.deleted)
-            throw new Error("CRDT の識別情報が不正です");
-          const local =
-            pageDocuments.get(row.id) ??
-            crdt.loadPage(localValue, row.item.revisionId, row.item.deleted);
-          if (!crdt.mergePage(local, remote)) continue;
-          pageDocuments.set(row.id, local);
-          const encrypted = await encryptItem(
-            key,
-            vault.id,
-            vault.keyVersion,
-            row.id,
-            crdt.snapshotPage(local),
-            crdt.pageDeleted(local),
-          );
-          if (epoch !== generation || useVault.getState().phase !== "open") return;
-          await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
-            await db.items.put({ id: row.id, item: conflict.remote, version: conflict.version });
-            await db.revisions.put({
-              id: conflict.remote.revisionId,
-              itemId: row.id,
-              item: conflict.remote,
-              version: conflict.version,
-            });
-            await db.save(encrypted);
-            await db.conflicts.delete(row.id);
-          });
-          syncAgain = true;
-        } finally {
-          remote.doc.destroy();
-        }
-      }
+      for (const conflict of await db.conflicts.toArray())
+        await mergeConflict(conflict, epoch, currentKeys, vault, key);
     });
   writes = merge;
   await merge;
@@ -1016,117 +1046,133 @@ export function syncNow(): Promise<void> {
   );
   return syncDone;
 }
+function shouldSyncAgain() {
+  const state = useVault.getState();
+  return syncAgain && state.cloud && state.approved && navigator.onLine && !changingWorkspace;
+}
+async function syncIteration() {
+  syncAgain = false;
+  window.dispatchEvent(new Event("veylo:flush"));
+  await writes;
+  await connectKeys();
+  if (useVault.getState().phase !== "open") {
+    set({ syncStatus: "保管庫を解除して同期してください" });
+    return false;
+  }
+  await loadWorkspaces(true);
+  const currentVaultId = notesVault()!.id;
+  const workspaces = await cachedWorkspaces();
+  const pendingVaultIds = (await db.queue.toArray()).map((m) => m.item.vaultId);
+  const events = realtimeEvents;
+  realtimeEvents = [];
+  await applyRealtimeEvents(events, currentVaultId);
+  for (const vaultId of new Set([currentVaultId, ...pendingVaultIds]))
+    await syncVault(vaultId, currentVaultId, workspaces);
+  return true;
+}
+async function upgradeQueuedItems(vaultId: string, version: number) {
+  const upgrade = writes.then(async () => {
+    const epoch = generation;
+    for (const queued of await db.queue.toArray()) {
+      if (queued.item.vaultId !== vaultId || queued.item.keyVersion === version) continue;
+      if (queued.item.keyVersion > version) throw new Error("鍵バージョンの巻き戻しを検出しました");
+      await validateIncomingItem(queued.item);
+      const value = await decryptItem(itemKey(keys, queued.item), queued.item);
+      const item = await encryptItem(
+        keys.get(vaultId)!,
+        vaultId,
+        version,
+        queued.item.id,
+        value,
+        queued.item.deleted,
+      );
+      assertOpenGeneration(epoch);
+      await db.save(item);
+    }
+  });
+  writes = upgrade.catch(() => {});
+  await upgrade;
+}
+async function uploadPendingAttachment(
+  row: { id: string; asset: Attachment; uploaded: number },
+  vaultId: string,
+  version: number,
+) {
+  let asset = row.asset;
+  if (asset.keyVersion !== version) {
+    // A lost upload response may leave an immutable historical file on the server.
+    try {
+      const existing = attachmentSchema.parse(await request(`/files/${row.id}`));
+      if (JSON.stringify(existing) !== JSON.stringify(attachmentSchema.parse(asset)))
+        throw new Error("添付データの差し替えを検出しました");
+      await db.attachments.update(row.id, { uploaded: 1 });
+      return;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    }
+    const epoch = generation;
+    const bytes = await decryptAttachment(keys, asset);
+    try {
+      asset = await encryptAttachment(keys.get(vaultId)!, vaultId, version, bytes, row.id);
+    } finally {
+      bytes.fill(0);
+    }
+    assertOpenGeneration(epoch);
+    await db.attachments.put({ ...row, asset });
+  }
+  await request(`/files/${row.id}`, asset, "PUT");
+  await db.attachments.update(row.id, { uploaded: 1 });
+}
+async function syncVault(vaultId: string, currentVaultId: string, workspaces: Workspace[]) {
+  const shared = workspaces.some((w) => w.id === vaultId && w.access && !w.revoked);
+  if (vaultId !== personalVault()!.id && !shared) return;
+  const version = shared
+    ? (workspaces.find((w) => w.id === vaultId)!.keyVersion ?? 1)
+    : personalVault()!.keyVersion;
+  await upgradeQueuedItems(vaultId, version);
+
+  for (const row of await db.attachments
+    .where("uploaded")
+    .equals(0)
+    .filter((r) => r.asset.vaultId === vaultId)
+    .toArray()) {
+    await uploadPendingAttachment(row, vaultId, version);
+  }
+
+  await synchronize(
+    db,
+    {
+      ...api,
+      pull: shared
+        ? async (cursor) =>
+            pullSchema.parse(await request(`/sync?workspace=${vaultId}&cursor=${cursor}`))
+        : api.pull,
+      push: (mutation) =>
+        socket && vaultId === currentVaultId ? socket.push(mutation) : api.push(mutation),
+    },
+    vaultId,
+    (item) => validateIncomingItem(item, true),
+  );
+  if (vaultId === currentVaultId) {
+    await mergeConflicts();
+    await writes;
+    if (useVault.getState().phase === "open") await refresh();
+  }
+}
+async function applyRealtimeEvents(events: SyncEvent[], currentVaultId: string) {
+  for (const event of events) {
+    if (event.item.vaultId !== currentVaultId) throw new Error("不正な保管庫の同期要求です");
+    if ((await validateIncomingItem(event.item, true)) === false)
+      await db.quarantine(event.item, event.version, event.cursor);
+    else await db.apply(event);
+  }
+}
 async function runSync() {
   set({ syncStatus: "同期しています…" });
   try {
     do {
-      syncAgain = false;
-      window.dispatchEvent(new Event("veylo:flush"));
-      await writes;
-      await connectKeys();
-      if (useVault.getState().phase !== "open") {
-        set({ syncStatus: "保管庫を解除して同期してください" });
-        return;
-      }
-      await loadWorkspaces(true);
-      const currentVaultId = notesVault()!.id;
-      const workspaces = await cachedWorkspaces();
-      const pendingVaultIds = (await db.queue.toArray()).map((m) => m.item.vaultId);
-      const events = realtimeEvents;
-      realtimeEvents = [];
-      for (const event of events) {
-        if (event.item.vaultId !== currentVaultId) throw new Error("不正な保管庫の同期要求です");
-        if ((await validateIncomingItem(event.item, true)) === false)
-          await db.quarantine(event.item, event.version, event.cursor);
-        else await db.apply(event);
-      }
-      for (const vaultId of new Set([currentVaultId, ...pendingVaultIds])) {
-        const shared = workspaces.some((w) => w.id === vaultId && w.access && !w.revoked);
-        if (vaultId !== personalVault()!.id && !shared) continue;
-        const version = shared
-          ? (workspaces.find((w) => w.id === vaultId)!.keyVersion ?? 1)
-          : personalVault()!.keyVersion;
-        const upgrade = writes.then(async () => {
-          const epoch = generation;
-          for (const queued of await db.queue.toArray()) {
-            if (queued.item.vaultId !== vaultId || queued.item.keyVersion === version) continue;
-            if (queued.item.keyVersion > version)
-              throw new Error("鍵バージョンの巻き戻しを検出しました");
-            await validateIncomingItem(queued.item);
-            const value = await decryptItem(itemKey(keys, queued.item), queued.item);
-            const item = await encryptItem(
-              keys.get(vaultId)!,
-              vaultId,
-              version,
-              queued.item.id,
-              value,
-              queued.item.deleted,
-            );
-            if (epoch !== generation || useVault.getState().phase !== "open")
-              throw new Error("保管庫はロックされています");
-            await db.save(item);
-          }
-        });
-        writes = upgrade.catch(() => {});
-        await upgrade;
-        for (const row of await db.attachments
-          .where("uploaded")
-          .equals(0)
-          .filter((r) => r.asset.vaultId === vaultId)
-          .toArray()) {
-          let asset = row.asset;
-          if (asset.keyVersion !== version) {
-            // A lost upload response may leave an immutable historical file on the server.
-            try {
-              const existing = attachmentSchema.parse(await request(`/files/${row.id}`));
-              if (JSON.stringify(existing) !== JSON.stringify(attachmentSchema.parse(asset)))
-                throw new Error("添付データの差し替えを検出しました");
-              await db.attachments.update(row.id, { uploaded: 1 });
-              continue;
-            } catch (error) {
-              if (!(error instanceof ApiError) || error.status !== 404) throw error;
-            }
-            const epoch = generation;
-            const bytes = await decryptAttachment(keys, asset);
-            try {
-              asset = await encryptAttachment(keys.get(vaultId)!, vaultId, version, bytes, row.id);
-            } finally {
-              bytes.fill(0);
-            }
-            if (epoch !== generation || useVault.getState().phase !== "open")
-              throw new Error("保管庫はロックされています");
-            await db.attachments.put({ ...row, asset });
-          }
-          await request(`/files/${row.id}`, asset, "PUT");
-          await db.attachments.update(row.id, { uploaded: 1 });
-        }
-        await synchronize(
-          db,
-          {
-            ...api,
-            pull: shared
-              ? async (cursor) =>
-                  pullSchema.parse(await request(`/sync?workspace=${vaultId}&cursor=${cursor}`))
-              : api.pull,
-            push: (mutation) =>
-              socket && vaultId === currentVaultId ? socket.push(mutation) : api.push(mutation),
-          },
-          vaultId,
-          (item) => validateIncomingItem(item, true),
-        );
-        if (vaultId === currentVaultId) {
-          await mergeConflicts();
-          await writes;
-          if (useVault.getState().phase === "open") await refresh();
-        }
-      }
-    } while (
-      syncAgain &&
-      useVault.getState().cloud &&
-      useVault.getState().approved &&
-      navigator.onLine &&
-      !changingWorkspace
-    );
+      if (!(await syncIteration())) return;
+    } while (shouldSyncAgain());
     set({
       syncStatus: "同期済み",
       pending: await pendingCount(),
@@ -1159,21 +1205,27 @@ async function saveKeyBundle(bundle: KeyBundle, version?: number) {
     if (version !== undefined) await db.meta.put({ key: "keyVersion", value: version });
   });
 }
+async function validateRemoteBundle(
+  bundle: KeyBundle,
+  version: number,
+  local: KeyBundle | undefined,
+) {
+  if (local && bundle.id !== local.id)
+    throw new Error(
+      "クラウドには別の保管庫があります。新しいブラウザプロファイルでログインしてください",
+    );
+  const localVersion = Number((await db.meta.get("keyVersion"))?.value ?? 0);
+  if (version < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
+  const changed = local && JSON.stringify(keyBundleSchema.parse(local)) !== JSON.stringify(bundle);
+  if (changed && localVersion > 0 && version === localVersion)
+    throw new Error("鍵データの差し替えを検出しました");
+}
 export async function connectKeys() {
   const remote = await request<{ bundle: KeyBundle | null; version: number }>("/keys");
   const local = await db.bundle();
   if (remote.bundle) {
     remote.bundle = keyBundleSchema.parse(remote.bundle);
-    if (local && remote.bundle.id !== local.id)
-      throw new Error(
-        "クラウドには別の保管庫があります。新しいブラウザプロファイルでログインしてください",
-      );
-    const localVersion = Number((await db.meta.get("keyVersion"))?.value ?? 0);
-    if (remote.version < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
-    const changed =
-      local && JSON.stringify(keyBundleSchema.parse(local)) !== JSON.stringify(remote.bundle);
-    if (changed && localVersion > 0 && remote.version === localVersion)
-      throw new Error("鍵データの差し替えを検出しました");
+    await validateRemoteBundle(remote.bundle, remote.version, local);
     const memory = useVault.getState().bundle;
     const memoryChanged =
       memory && JSON.stringify(keyBundleSchema.parse(memory)) !== JSON.stringify(remote.bundle);
@@ -1275,11 +1327,12 @@ export async function history(itemId: string) {
   const result = await Promise.all(
     rows
       // Legacy rows without ordering metadata retain their timestamp fallback.
-      .sort((a, b) =>
-        (b.version ?? b.baseVersion ?? 0) - (a.version ?? a.baseVersion ?? 0) ||
-        Number(a.version !== undefined) - Number(b.version !== undefined) ||
-        (b.localOrder ?? 0) - (a.localOrder ?? 0) ||
-        b.item.updatedAt - a.item.updatedAt,
+      .sort(
+        (a, b) =>
+          (b.version ?? b.baseVersion ?? 0) - (a.version ?? a.baseVersion ?? 0) ||
+          Number(a.version !== undefined) - Number(b.version !== undefined) ||
+          (b.localOrder ?? 0) - (a.localOrder ?? 0) ||
+          b.item.updatedAt - a.item.updatedAt,
       )
       .map(async (r) => ({
         id: r.id,
@@ -1287,8 +1340,7 @@ export async function history(itemId: string) {
         item: itemSchema.parse(await decryptItem(itemKey(keys, r.item), r.item)),
       })),
   );
-  if (epoch !== generation || useVault.getState().phase !== "open")
-    throw new Error("保管庫はロックされています");
+  assertOpenGeneration(epoch);
   return result;
 }
 export async function conflicts() {
@@ -1302,9 +1354,99 @@ export async function conflicts() {
       }),
     ),
   );
-  if (epoch !== generation || useVault.getState().phase !== "open")
-    throw new Error("保管庫はロックされています");
+  assertOpenGeneration(epoch);
   return result;
+}
+async function encryptConflictChoice(
+  local: PageDocument,
+  choice: "local" | "remote" | "both",
+  vault: NonNullable<ReturnType<typeof notesVault>>,
+  key: CryptoKey,
+) {
+  if (choice === "remote") return;
+  let copy: PageDocument | undefined;
+  try {
+    if (choice === "both") {
+      const item = crdt.readPage(local);
+      const suffix = "（競合コピー）";
+      const value = {
+        ...item,
+        id: crypto.randomUUID(),
+        title: `${item.title.slice(0, 300 - suffix.length)}${suffix}`,
+        parentId: null,
+      };
+      copy = crdt.loadPage(value, value.id);
+    }
+    const page = copy ?? local;
+    return await encryptItem(
+      key,
+      vault.id,
+      vault.keyVersion,
+      page.id,
+      crdt.snapshotPage(page),
+      crdt.pageDeleted(page),
+    );
+  } finally {
+    copy?.doc.destroy();
+  }
+}
+async function commitConflict(
+  conflict: Conflict,
+  row: LocalItem,
+  encrypted: EncryptedItem | undefined,
+) {
+  const id = conflict.id;
+  // Authenticate and encrypt both choices before atomically replacing the outbox.
+  await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
+    const current = await db.conflicts.get(id);
+    if (
+      current?.version !== conflict.version ||
+      current.remote.revisionId !== conflict.remote.revisionId ||
+      (await db.items.get(id))?.item.revisionId !== row.item.revisionId ||
+      dirtyPages.has(id)
+    )
+      throw new Error("競合が更新されました。内容を確認して再試行してください");
+    await db.queue.where("item.id").equals(id).delete();
+    await db.items.put({ id, item: conflict.remote, version: conflict.version });
+    await db.revisions.put({
+      id: conflict.remote.revisionId,
+      itemId: id,
+      item: conflict.remote,
+      version: conflict.version,
+    });
+    if (encrypted) await db.save(encrypted);
+    await db.conflicts.delete(id);
+  });
+}
+async function resolveStoredConflict(
+  row: LocalItem,
+  conflict: Conflict,
+  choice: "local" | "remote" | "both",
+  vault: NonNullable<ReturnType<typeof notesVault>>,
+  key: CryptoKey,
+  epoch: number,
+) {
+  const id = conflict.id;
+  const localValue = await decryptItem(itemKey(keys, row.item), row.item);
+  const remoteValue = await decryptItem(itemKey(keys, conflict.remote), conflict.remote);
+  const local = crdt.loadPage(localValue, row.item.revisionId, row.item.deleted);
+  let remote: PageDocument | undefined;
+  try {
+    remote = crdt.loadPage(remoteValue, conflict.remote.revisionId, conflict.remote.deleted);
+    assertPageIdentity(local, id, row.item.deleted, "CRDT の識別情報が一致しません");
+    assertPageIdentity(remote, id, conflict.remote.deleted, "CRDT の識別情報が一致しません");
+    const encrypted = await encryptConflictChoice(local, choice, vault, key);
+    assertOpenGeneration(epoch);
+    await commitConflict(conflict, row, encrypted);
+    // Explicit selection discards the other branch, including its in-memory CRDT.
+    if (!dirtyPages.has(id)) {
+      pageDocuments.get(id)?.doc.destroy();
+      pageDocuments.delete(id);
+    }
+  } finally {
+    local.doc.destroy();
+    remote?.doc.destroy();
+  }
 }
 export async function resolve(id: string, choice: "local" | "remote" | "both") {
   window.dispatchEvent(new Event("veylo:flush"));
@@ -1314,83 +1456,13 @@ export async function resolve(id: string, choice: "local" | "remote" | "both") {
   const write = writes.then(async () => {
     const conflict = await db.conflicts.get(id);
     if (!conflict) return;
-    if (!vault || !key || epoch !== generation || useVault.getState().phase !== "open")
-      throw new Error("保管庫はロックされています");
+    if (!vault || !key || !isOpenGeneration(epoch)) throw new Error("保管庫はロックされています");
     assertSaved();
     if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id)
       throw new Error("競合の保管庫が一致しません");
     const row = await db.items.get(id);
     if (!row) throw new Error("ページが見つかりません");
-    const localValue = await decryptItem(itemKey(keys, row.item), row.item);
-    const remoteValue = await decryptItem(itemKey(keys, conflict.remote), conflict.remote);
-    const local = crdt.loadPage(localValue, row.item.revisionId, row.item.deleted);
-    let remote: PageDocument | undefined;
-    let copy: PageDocument | undefined;
-    try {
-      remote = crdt.loadPage(remoteValue, conflict.remote.revisionId, conflict.remote.deleted);
-      if (
-        local.id !== id ||
-        remote.id !== id ||
-        crdt.pageDeleted(local) !== row.item.deleted ||
-        crdt.pageDeleted(remote) !== conflict.remote.deleted
-      )
-        throw new Error("CRDT の識別情報が一致しません");
-      let encrypted: EncryptedItem | undefined;
-      if (choice !== "remote") {
-        if (choice === "both") {
-          const item = crdt.readPage(local);
-          const suffix = "（競合コピー）";
-          const value = {
-            ...item,
-            id: crypto.randomUUID(),
-            title: `${item.title.slice(0, 300 - suffix.length)}${suffix}`,
-            parentId: null,
-          };
-          copy = crdt.loadPage(value, value.id);
-        }
-        const page = copy ?? local;
-        encrypted = await encryptItem(
-          key,
-          vault.id,
-          vault.keyVersion,
-          page.id,
-          crdt.snapshotPage(page),
-          crdt.pageDeleted(page),
-        );
-      }
-      if (epoch !== generation || useVault.getState().phase !== "open")
-        throw new Error("保管庫はロックされています");
-      // Authenticate and encrypt both choices before atomically replacing the outbox.
-      await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
-        const current = await db.conflicts.get(id);
-        if (
-          current?.version !== conflict.version ||
-          current.remote.revisionId !== conflict.remote.revisionId ||
-          (await db.items.get(id))?.item.revisionId !== row.item.revisionId ||
-          dirtyPages.has(id)
-        )
-          throw new Error("競合が更新されました。内容を確認して再試行してください");
-        await db.queue.where("item.id").equals(id).delete();
-        await db.items.put({ id, item: conflict.remote, version: conflict.version });
-        await db.revisions.put({
-          id: conflict.remote.revisionId,
-          itemId: id,
-          item: conflict.remote,
-          version: conflict.version,
-        });
-        if (encrypted) await db.save(encrypted);
-        await db.conflicts.delete(id);
-      });
-      // Explicit selection discards the other branch, including its in-memory CRDT.
-      if (!dirtyPages.has(id)) {
-        pageDocuments.get(id)?.doc.destroy();
-        pageDocuments.delete(id);
-      }
-    } finally {
-      local.doc.destroy();
-      remote?.doc.destroy();
-      copy?.doc.destroy();
-    }
+    await resolveStoredConflict(row, conflict, choice, vault, key, epoch);
   });
   writes = write.catch(() => {});
   await write;
@@ -1409,21 +1481,14 @@ export async function uploadAttachment(file: File, _item: Item) {
   await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
   return `veylo-file:${asset.id}`;
 }
-export async function attachmentUrl(value: string) {
-  const epoch = generation;
-  if (!/^veylo-file:[0-9a-f-]{36}$/.test(value))
-    throw new Error("外部ファイルの自動読み込みは無効です");
-  const asset = await loadAttachment(value.slice("veylo-file:".length));
-  const bytes = await decryptAttachment(keys, asset);
-  if (epoch !== generation || useVault.getState().phase !== "open")
-    throw new Error("保管庫はロックされています");
-  const png = bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71;
-  const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+function attachmentMimeType(bytes: Uint8Array) {
+  const png = [137, 80, 78, 71].every((byte, index) => bytes[index] === byte);
+  const jpeg = [255, 216, 255].every((byte, index) => bytes[index] === byte);
   const gif = new TextDecoder().decode(bytes.subarray(0, 6)).match(/^GIF8[79]a$/);
   const webp =
     new TextDecoder().decode(bytes.subarray(0, 4)) === "RIFF" &&
     new TextDecoder().decode(bytes.subarray(8, 12)) === "WEBP";
-  const type = png
+  return png
     ? "image/png"
     : jpeg
       ? "image/jpeg"
@@ -1432,6 +1497,15 @@ export async function attachmentUrl(value: string) {
         : webp
           ? "image/webp"
           : "application/octet-stream";
+}
+export async function attachmentUrl(value: string) {
+  const epoch = generation;
+  if (!/^veylo-file:[0-9a-f-]{36}$/.test(value))
+    throw new Error("外部ファイルの自動読み込みは無効です");
+  const asset = await loadAttachment(value.slice("veylo-file:".length));
+  const bytes = await decryptAttachment(keys, asset);
+  assertOpenGeneration(epoch);
+  const type = attachmentMimeType(bytes);
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
   attachmentUrls.add(url);
   return url;

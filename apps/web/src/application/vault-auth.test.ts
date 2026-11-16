@@ -1,16 +1,27 @@
+import * as Y from "yjs";
+import { syncPullResponse } from "../../../../tests/fixtures/encrypted";
+import {
+  mutationSchema,
+  keyBundleSchema,
+  type KeyBundle,
+  workspaceAccessSchema,
+  envelopeSchema,
+} from "@veylo/shared";
+import { jsonBody } from "../../../../tests/fixtures/http";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   changePassword,
   setup,
   newWorkspace,
   decryptItem,
+  encryptItem,
   itemKey,
   unlockWorkspaces,
 } from "@veylo/crypto";
 import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import type { SyncEvent } from "@veylo/shared";
-import { readPage } from "./page-crdt.client";
+import { readPage, loadPage, snapshotPage } from "./page-crdt.client";
 import {
   connect,
   disconnect,
@@ -80,25 +91,23 @@ it.each([false, true])(
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([remote]);
       if (path.endsWith("/stop-sharing")) {
-        const body = JSON.parse(String(init?.body));
+        const body = jsonBody(init);
         remote = {
           ...workspace,
-          keyVersion: body.baseVersion + 1,
-          access: body.access,
-          metadata: body.metadata,
+          keyVersion: Number(body.baseVersion) + 1,
+          access: workspaceAccessSchema.parse(body.access),
+          metadata: envelopeSchema.parse(body.metadata),
         };
         if (lostResponse) throw new TypeError("response lost");
         return Response.json({ ok: true });
       }
       if (init?.method === "POST") {
-        const body = JSON.parse(String(init.body));
+        const body = mutationSchema.parse(jsonBody(init));
         const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
         events.push(event);
         return Response.json(event);
       }
-      const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
-      const page = events.filter((e) => e.cursor > cursor);
-      return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
+      return syncPullResponse(path, events);
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ cloud: true, approved: true });
@@ -156,7 +165,7 @@ it.each(["register", "login"] as const)(
 
 it("keeps a new pending device from reading keys or synchronizing", async () => {
   const fetch = vi
-    .fn()
+    .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ challenge: "challenge" }))
     .mockResolvedValueOnce(Response.json({ userId: initial.bundle.id, approved: false }));
   vi.stubGlobal("fetch", fetch);
@@ -168,19 +177,27 @@ it("keeps a new pending device from reading keys or synchronizing", async () => 
 it("returns to login after a revoked session is detected, preserves local keys, and reconnects", async () => {
   useVault.setState({ cloud: true, approved: true });
   await db.meta.put({ key: "userId", value: initial.bundle.id });
-  const fetch = vi.fn(async (path: string) => {
-    if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
-    if (path.endsWith("/verify")) return Response.json({ userId: initial.bundle.id, approved: true });
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ events: [], cursor: 0, more: false });
-  }).mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+  const fetch = vi
+    .fn(async (path: string) => {
+      if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
+      if (path.endsWith("/verify"))
+        return Response.json({ userId: initial.bundle.id, approved: true });
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return Response.json({ events: [], cursor: 0, more: false });
+    })
+    .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
   vi.stubGlobal("fetch", fetch);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });
   expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
   expect(await db.bundle()).toEqual(initial.bundle);
   await connect("login");
-  expect(useVault.getState()).toMatchObject({ cloud: true, approved: true, syncStatus: "同期済み", error: "" });
+  expect(useVault.getState()).toMatchObject({
+    cloud: true,
+    approved: true,
+    syncStatus: "同期済み",
+    error: "",
+  });
 });
 
 it("lets an unapproved browser log out and retry without losing its local account binding", async () => {
@@ -194,49 +211,61 @@ it("lets an unapproved browser log out and retry without losing its local accoun
   expect(await db.bundle()).toEqual(initial.bundle);
 });
 
-it.each(["retry", "logout"])("allows %s after synchronization times out without losing local data", async (action) => {
-  await save(createItem());
-  useVault.setState({ cloud: true, approved: true });
-  const deadline = new AbortController();
-  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
-  const events: SyncEvent[] = [];
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (path === "/api/sync" && init?.method === "POST") {
-      const mutation = JSON.parse(String(init.body));
-      const event = { mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 };
-      events.push(event);
-      return Response.json(event);
+it.each(["retry", "logout"])(
+  "allows %s after synchronization times out without losing local data",
+  async (action) => {
+    await save(createItem());
+    useVault.setState({ cloud: true, approved: true });
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    const events: SyncEvent[] = [];
+    const fetch = vi
+      .fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json([]);
+        if (path === "/api/sync" && init?.method === "POST") {
+          const mutation = mutationSchema.parse(jsonBody(init));
+          const event = { mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 };
+          events.push(event);
+          return Response.json(event);
+        }
+        return syncPullResponse(path, events);
+      })
+      .mockImplementationOnce(
+        (_path, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            });
+          }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const syncing = syncNow();
+    const failure = expect(syncing).rejects.toMatchObject({ name: "TimeoutError" });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const logout = action === "logout" ? disconnect() : undefined;
+    deadline.abort(new DOMException("request timed out", "TimeoutError"));
+    await failure;
+    if (action === "retry") {
+      expect(useVault.getState()).toMatchObject({
+        cloud: true,
+        approved: true,
+        syncStatus: "同期を再試行します",
+      });
+      expect(await db.queue.count()).toBe(1);
+      await syncNow();
+      expect(useVault.getState().syncStatus).toBe("同期済み");
+      expect(await db.queue.count()).toBe(0);
+    } else {
+      await logout;
+      expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
+      expect(useVault.getState().cloud).toBe(false);
+      expect(await db.queue.count()).toBe(1);
     }
-    const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
-    const page = events.filter((e) => e.cursor > cursor);
-    return Response.json({ events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false });
-  }).mockImplementationOnce((_path, init) => new Promise<Response>((_resolve, reject) => {
-    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-  }));
-  vi.stubGlobal("fetch", fetch);
-  const syncing = syncNow();
-  const failure = expect(syncing).rejects.toMatchObject({ name: "TimeoutError" });
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-  const logout = action === "logout" ? disconnect() : undefined;
-  deadline.abort(new DOMException("request timed out", "TimeoutError"));
-  await failure;
-  if (action === "retry") {
-    expect(useVault.getState()).toMatchObject({ cloud: true, approved: true, syncStatus: "同期を再試行します" });
-    expect(await db.queue.count()).toBe(1);
-    await syncNow();
-    expect(useVault.getState().syncStatus).toBe("同期済み");
-    expect(await db.queue.count()).toBe(0);
-  } else {
-    await logout;
-    expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
-    expect(useVault.getState().cloud).toBe(false);
-    expect(await db.queue.count()).toBe(1);
-  }
-  expect(await db.items.count()).toBe(1);
-  expect(await db.bundle()).toEqual(initial.bundle);
-});
+    expect(await db.items.count()).toBe(1);
+    expect(await db.bundle()).toEqual(initial.bundle);
+  },
+);
 
 it("reauthenticates before ending all cloud sessions and retains local keys", async () => {
   useVault.setState({ cloud: true, approved: true });
@@ -244,7 +273,9 @@ it("reauthenticates before ending all cloud sessions and retains local keys", as
   vi.stubGlobal("fetch", fetch);
   await disconnect(true);
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-    "/api/auth/reauth/options", "/api/auth/reauth/verify", "/api/sessions/revoke",
+    "/api/auth/reauth/options",
+    "/api/auth/reauth/verify",
+    "/api/sessions/revoke",
   ]);
   expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
   expect(await db.bundle()).toEqual(initial.bundle);
@@ -269,9 +300,13 @@ it("clears stale login state when checking approval reports an expired session",
 it("waits for stale initialization to finish before starting a new login", async () => {
   let expire!: (response: Response) => void;
   const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/me") return new Promise<Response>((resolve) => { expire = resolve; });
+    if (path === "/api/me")
+      return new Promise<Response>((resolve) => {
+        expire = resolve;
+      });
     if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
-    if (path.endsWith("/verify")) return Response.json({ userId: initial.bundle.id, approved: false });
+    if (path.endsWith("/verify"))
+      return Response.json({ userId: initial.bundle.id, approved: false });
     throw new Error(`Unexpected request: ${path}`);
   });
   vi.stubGlobal("fetch", fetch);
@@ -338,7 +373,8 @@ it.each(["password", "recovery", "rotation"] as const)(
     await db.meta.put({ key: "keyVersion", value: 7 });
     const fetch = vi.fn(async (path: string) => {
       if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
-      if (path.endsWith("/verify")) return Response.json({ userId: initial.bundle.id, approved: true });
+      if (path.endsWith("/verify"))
+        return Response.json({ userId: initial.bundle.id, approved: true });
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 7 });
       if (path === "/api/workspaces") return Response.json([]);
       return Response.json({ events: [], cursor: 0, more: false });
@@ -360,7 +396,11 @@ it.each(["password", "recovery", "rotation"] as const)(
     expect((await db.meta.get("keyVersion"))?.value).toBe(7);
     expect(useVault.getState()).toMatchObject({ phase: "open", bundle: initial.bundle });
     await connect("login");
-    expect(useVault.getState()).toMatchObject({ cloud: true, approved: true, syncStatus: "同期済み" });
+    expect(useVault.getState()).toMatchObject({
+      cloud: true,
+      approved: true,
+      syncStatus: "同期済み",
+    });
   },
 );
 
@@ -372,7 +412,9 @@ it.each(["offline", "unapproved", "version-only"] as const)(
     if (condition === "offline") vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    await expect(updatePassword(password, "replacement master password")).rejects.toThrow("オンライン");
+    await expect(updatePassword(password, "replacement master password")).rejects.toThrow(
+      "オンライン",
+    );
     expect(await db.bundle()).toEqual(initial.bundle);
     expect((await db.meta.get("keyVersion"))?.value).toBe(7);
     expect(fetch).not.toHaveBeenCalled();
@@ -381,7 +423,9 @@ it.each(["offline", "unapproved", "version-only"] as const)(
 
 it("requires a connection for a bound account even before its first key upload", async () => {
   await db.meta.put({ key: "userId", value: initial.bundle.id });
-  await expect(updatePassword(password, "replacement master password")).rejects.toThrow("オンライン");
+  await expect(updatePassword(password, "replacement master password")).rejects.toThrow(
+    "オンライン",
+  );
   expect(await db.bundle()).toEqual(initial.bundle);
   expect((await db.meta.get("keyVersion"))?.value).toBeUndefined();
 });
@@ -406,7 +450,7 @@ it("preserves the old master and local key version after a failed cloud key CAS"
   useVault.setState({ cloud: true, approved: true });
   await db.meta.put({ key: "keyVersion", value: 7 });
   const fetch = vi
-    .fn()
+    .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ challenge: "challenge" }))
     .mockResolvedValueOnce(Response.json({ ok: true }))
     .mockResolvedValueOnce(Response.json({ error: "KEY_CONFLICT" }, { status: 409 }));
@@ -417,14 +461,14 @@ it("preserves the old master and local key version after a failed cloud key CAS"
   expect(await db.bundle()).toEqual(initial.bundle);
   expect((await db.meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState()).toMatchObject({ phase: "open", bundle: initial.bundle });
-  expect(JSON.parse(String(fetch.mock.calls[2][1]?.body)).baseVersion).toBe(7);
+  expect(jsonBody(fetch.mock.calls[2][1]).baseVersion).toBe(7);
 });
 
 it("persists a successfully reauthenticated password change and its cloud version", async () => {
   useVault.setState({ cloud: true, approved: true });
   await db.meta.put({ key: "keyVersion", value: 7 });
   const fetch = vi
-    .fn()
+    .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ challenge: "challenge" }))
     .mockResolvedValueOnce(Response.json({ ok: true }))
     .mockResolvedValueOnce(Response.json({ version: 8 }));
@@ -443,7 +487,7 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
     useVault.setState({ cloud: true, approved: true });
     await db.meta.put({ key: "keyVersion", value: 7 });
     const replacement = "replacement master password";
-    let published =
+    let published: KeyBundle =
       operation === "sync"
         ? await changePassword(initial.bundle, password, replacement)
         : initial.bundle;
@@ -451,9 +495,9 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
       if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
       if (path.endsWith("/verify")) return Response.json({ ok: true });
       if (path === "/api/keys" && init?.method === "POST") {
-        const payload = JSON.parse(String(init.body));
+        const payload = jsonBody(init);
         expect(payload.baseVersion).toBe(7);
-        published = payload.bundle;
+        published = keyBundleSchema.parse(payload.bundle);
         return Response.json({ version: 8 });
       }
       if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
@@ -498,14 +542,14 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
 it("reauthenticates cloud rotation before publishing keys and synchronizing", async () => {
   useVault.setState({ cloud: true, approved: true });
   await db.meta.put({ key: "keyVersion", value: 7 });
-  let published = initial.bundle;
+  let published: KeyBundle = initial.bundle;
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
     if (path.endsWith("/verify")) return Response.json({ ok: true });
     if (path === "/api/keys" && init?.method === "POST") {
-      const payload = JSON.parse(String(init.body));
+      const payload = jsonBody(init);
       expect(payload.baseVersion).toBe(7);
-      published = payload.bundle;
+      published = keyBundleSchema.parse(payload.bundle);
       return Response.json({ version: 8 });
     }
     if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
@@ -531,14 +575,14 @@ it("clears reopened page state when synchronization fails after key rotation", a
     },
   );
   vi.stubGlobal("WebSocket", Socket);
-  let published = initial.bundle;
+  let published: KeyBundle = initial.bundle;
   let page: ReturnType<typeof pageDocument> | undefined;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/options")) return Response.json({ challenge: "challenge" });
       if (path === "/api/keys" && init?.method === "POST") {
-        published = JSON.parse(String(init.body)).bundle;
+        published = keyBundleSchema.parse(jsonBody(init).bundle);
         return Response.json({ version: 8 });
       }
       if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
@@ -557,9 +601,9 @@ it("clears reopened page state when synchronization fails after key rotation", a
     }),
   );
 
-  await expect(
-    rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey),
-  ).rejects.toThrow("sync unavailable");
+  await expect(rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey)).rejects.toThrow(
+    "sync unavailable",
+  );
   expect(() => pageDocument(item.id)).toThrow("ページが見つかりません");
   expect(page?.doc.isDestroyed).toBe(true);
   expect(close).toHaveBeenCalledOnce();
@@ -594,4 +638,38 @@ it("initializes an authenticated session and synchronizes only after approval", 
     approved: true,
     syncStatus: "保管庫を解除して同期してください",
   });
+});
+
+it("releases temporary CRDT documents when unrelated conflict histories cannot merge", async () => {
+  const item = createItem();
+  const vault = initial.bundle.vaults[0];
+  const key = initial.keys.get(vault.id)!;
+  const local = loadPage(item, item.id);
+  const remote = loadPage({ ...item, title: "Remote" }, crypto.randomUUID());
+  const localItem = await encryptItem(key, vault.id, 1, item.id, snapshotPage(local));
+  const remoteItem = await encryptItem(key, vault.id, 1, item.id, snapshotPage(remote));
+  local.doc.destroy();
+  remote.doc.destroy();
+  await db.save(localItem);
+  await db.conflicts.put({ id: item.id, local: localItem, remote: remoteItem, version: 1 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return syncPullResponse(path, []);
+    }),
+  );
+  const getMap = vi.spyOn(Y.Doc.prototype, "getMap");
+  useVault.setState({ cloud: true, approved: true });
+  await syncNow();
+  const live = pageDocument(item.id).doc;
+  const documents = new Set(getMap.mock.contexts);
+  expect(documents.size).toBeGreaterThan(1);
+  for (const document of documents) {
+    if (!(document instanceof Y.Doc)) throw new Error("Expected a Y.Doc receiver");
+    expect(document.isDestroyed).toBe(document !== live);
+  }
+  expect(await db.conflicts.count()).toBe(1);
+  expect(await db.queue.count()).toBe(1);
 });

@@ -1,3 +1,8 @@
+# コーディング規約
+
+- 実装・レビューは [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) に従う。変更前に既存の責務・呼出し元・型とセキュリティの契約を確認し、最小の正しい変更にする。
+- `bun run lint`、`bun run lint:types`、`bun run typecheck` と変更に関連するテストを実行する。複雑度10・深さ3の上限は抑制や除外で回避しない。
+
 # リリースのバージョン管理
 
 - アプリ全体のバージョンはルートの `package.json` だけで管理する。初期値は `0.1.0`。各モジュールの `apps/*/package.json` と `packages/*/package.json` には `version` を定義しない。

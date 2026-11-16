@@ -142,7 +142,9 @@ describe("sync trust boundaries and recovery", () => {
     const item = encrypted();
     await db.save(item);
     const transport = server();
-    const fail = () => { throw new DOMException("disk full", "QuotaExceededError"); };
+    const fail = () => {
+      throw new DOMException("disk full", "QuotaExceededError");
+    };
     db.revisions.hook("updating", fail);
     try {
       await expect(synchronize(db, transport)).rejects.toThrow("disk full");
@@ -164,12 +166,14 @@ describe("sync trust boundaries and recovery", () => {
     await db.apply({ item, mutationId: item.revisionId, cursor: 1, version: 1 });
     const local = { ...item, revisionId: crypto.randomUUID() };
     await db.save(local);
-    await expect(synchronize(db, {
-      ...server(),
-      async push() {
-        throw new ApiError(409, { item, version: 2 });
-      },
-    })).rejects.toThrow("再送");
+    await expect(
+      synchronize(db, {
+        ...server(),
+        async push() {
+          throw new ApiError(409, { item, version: 2 });
+        },
+      }),
+    ).rejects.toThrow("再送");
     expect(await db.conflicts.count()).toBe(0);
     expect((await db.items.get(item.id))?.item).toEqual(local);
     expect((await db.queue.toArray())[0].item).toEqual(local);
@@ -211,12 +215,16 @@ describe("sync trust boundaries and recovery", () => {
     expect((await db.meta.get("cursor"))?.value).toBe(0);
     await expect(synchronize(db, transport, workspaceId)).rejects.toThrow("欠落");
     expect((await db.meta.get(`cursor:${workspaceId}`))?.value).toBeUndefined();
-    await synchronize(db, {
-      ...transport,
-      async pull() {
-        return { events: [event], cursor: 12, more: false };
+    await synchronize(
+      db,
+      {
+        ...transport,
+        async pull() {
+          return { events: [event], cursor: 12, more: false };
+        },
       },
-    }, workspaceId);
+      workspaceId,
+    );
     expect((await db.meta.get(`cursor:${workspaceId}`))?.value).toBe(12);
     expect((await db.meta.get("cursor"))?.value).toBe(0);
     expect((await db.items.get(item.id))?.item).toEqual(item);
@@ -231,17 +239,23 @@ describe("sync trust boundaries and recovery", () => {
       { key: `cursor:${workspaceId}`, value: 2 },
     ]);
     const item = encrypted();
-    await expect(synchronize(db, {
-      ...server(),
-      async pull(cursor) {
-        expect(cursor).toBe(2);
-        return {
-          events: [{ item, mutationId: item.revisionId, cursor: 3, version: 1 }],
-          cursor: 3,
-          more: false,
-        };
-      },
-    }, workspaceId)).rejects.toThrow("不正な同期イベント");
+    await expect(
+      synchronize(
+        db,
+        {
+          ...server(),
+          async pull(cursor) {
+            expect(cursor).toBe(2);
+            return {
+              events: [{ item, mutationId: item.revisionId, cursor: 3, version: 1 }],
+              cursor: 3,
+              more: false,
+            };
+          },
+        },
+        workspaceId,
+      ),
+    ).rejects.toThrow("不正な同期イベント");
     expect((await db.meta.get(`cursor:${workspaceId}`))?.value).toBe(2);
     expect((await db.meta.get("cursor"))?.value).toBe(8);
     expect(await db.items.count()).toBe(0);
@@ -276,17 +290,19 @@ describe("sync trust boundaries and recovery", () => {
     const item = encrypted();
     await db.save(item);
     const transport = server();
-    await expect(synchronize(db, {
-      ...transport,
-      async push(m) {
-        const event = await transport.push(m);
-        await db.items.delete(item.id);
-        return event;
-      },
-      async pull(cursor) {
-        return { events: [], cursor, more: false };
-      },
-    })).rejects.toThrow("欠落");
+    await expect(
+      synchronize(db, {
+        ...transport,
+        async push(m) {
+          const event = await transport.push(m);
+          await db.items.delete(item.id);
+          return event;
+        },
+        async pull(cursor) {
+          return { events: [], cursor, more: false };
+        },
+      }),
+    ).rejects.toThrow("欠落");
     expect(await db.items.count()).toBe(0);
     expect(await db.queue.count()).toBe(0);
     expect((await db.revisions.get(item.revisionId))?.version).toBe(1);
@@ -366,7 +382,8 @@ describe("sync trust boundaries and recovery", () => {
     const local = { ...item, revisionId: crypto.randomUUID() };
     await db.save(local);
     const transport = server();
-    for (const data of [{}, { item, version: 3 }]) {
+    const remote = encrypted(item.id);
+    for (const data of [{}, { item, version: 3 }, { item: remote, version: 3 }]) {
       await expect(
         synchronize(db, {
           ...transport,
@@ -377,6 +394,7 @@ describe("sync trust boundaries and recovery", () => {
       ).rejects.toThrow();
       expect(await db.conflicts.count()).toBe(0);
       expect((await db.queue.toArray())[0].item).toEqual(local);
+      expect((await db.items.get(item.id))?.item).toEqual(local);
     }
   });
 

@@ -3,6 +3,7 @@ import { playwright } from "@vitest/browser-playwright";
 import { d1Command } from "./tests/fixtures/d1-command";
 
 export default defineConfig({
+  fmt: { printWidth: 100 },
   server: { preTransformRequests: false },
   optimizeDeps: {
     entries: ["apps/web/src/ui/*.tsx"],

@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
 import { notionZip } from "../fixtures/notion-export";
 
@@ -112,7 +113,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("PWA private note");
   await expect(page.locator(".bn-editor")).toBeVisible();
-  await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "15px");
+  await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
   await expect(page.locator(".bn-editor .bn-block-content").first()).toHaveCSS(
     "border-radius",
     "4px",

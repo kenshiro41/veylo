@@ -89,6 +89,15 @@ export async function readBackup(
   return { backup: data, keys: restoredKeys };
 }
 
+async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
+  if (!workspaces) return;
+  const cached = workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
+  await db.meta.put({
+    key: "workspaces",
+    value: [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))],
+  });
+}
+
 export async function restoreMissing(db: LocalStore, data: Backup) {
   await db.transaction(
     "rw",
@@ -97,15 +106,7 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
       const existing = await db.bundle();
       assertCompatible(existing, data.bundle);
       if (!existing) await db.meta.put({ key: "bundle", value: data.bundle });
-      if (data.workspaces) {
-        const cached = workspaceSchema
-          .array()
-          .parse((await db.meta.get("workspaces"))?.value ?? []);
-        await db.meta.put({
-          key: "workspaces",
-          value: [...cached, ...data.workspaces.filter((w) => !cached.some((c) => c.id === w.id))],
-        });
-      }
+      await restoreWorkspaces(db, data.workspaces);
       for (const item of data.items)
         if (!(await db.items.get(item.id))) {
           await db.items.put({ id: item.id, item, version: 0 });

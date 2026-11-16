@@ -11,7 +11,7 @@
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
-    "types": ["bun", "node", "vite/client", "@cloudflare/workers-types"]
+    "types": ["bun", "node", "vite/client"]
   },
   "include": [
     "apps/**/*.ts",
@@ -19,6 +19,7 @@
     "packages/**/*.ts",
     "tests/**/*.ts",
     "scripts/**/*.ts",
+    ".agents/**/*.ts",
     "*.ts"
   ],
   "exclude": ["node_modules", "**/dist"]

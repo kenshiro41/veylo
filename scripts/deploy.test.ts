@@ -1,3 +1,4 @@
+import { jsonBody, requestPath } from "../tests/fixtures/http";
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,8 +8,10 @@ import { deploy } from "./deploy";
 const source = await Bun.file(new URL("../apps/web/wrangler.prod.jsonc", import.meta.url)).text();
 const devSource = await Bun.file(new URL("../apps/web/wrangler.dev.jsonc", import.meta.url)).text();
 const baseConfig = Bun.JSONC.parse(source) as {
-  vars: { APP_ORIGIN: string; RP_ID: string };
+  vars: { APP_ORIGIN: string; RP_ID: string; TURNSTILE_SITE_KEY?: string };
   d1_databases: { database_id?: string }[];
+  r2_buckets: { bucket_name: string }[];
+  [key: string]: unknown;
 };
 const accountId = "a".repeat(32);
 const dbId = "12345678-1234-4234-8234-123456789abc";
@@ -76,7 +79,7 @@ beforeEach(async () => {
   fetchMock.mockImplementation(
     Object.assign(
       async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-        const url = new URL(String(input));
+        const url = new URL(requestPath(input));
         const path = url.pathname.split(`/accounts/${accountId}/`)[1] + url.search;
         expect(init?.headers).toMatchObject({ Authorization: "Bearer test-token" });
         const key = `${init?.method} ${path}`;
@@ -114,7 +117,7 @@ async function commands() {
     .trim()
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line));
+    .map((line) => JSON.parse(line) as { task: string; args: string[]; config: typeof baseConfig });
 }
 
 test("creates missing resources, then builds, migrates, and deploys without changing local config", async () => {
@@ -122,7 +125,9 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   responses.set(databaseSearch, { result: [] });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
   await deploy(root);
-  const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+  const generated = (await Bun.file(
+    `${root}/apps/web/wrangler.deploy.jsonc`,
+  ).json()) as typeof baseConfig;
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
     RP_ID: "veylo.ken41.com",
@@ -148,9 +153,14 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect(
     fetchMock.mock.calls
       .filter(([, init]) => init?.method === "POST")
-      .map(([, init]) => JSON.parse(String(init?.body))),
+      .map(([, init]) => jsonBody(init)),
   ).toEqual([
-    { name: "Veylo", domains: ["veylo.ken41.com"], mode: "managed", clearance_level: "no_clearance" },
+    {
+      name: "Veylo",
+      domains: ["veylo.ken41.com"],
+      mode: "managed",
+      clearance_level: "no_clearance",
+    },
     { name: "veylo-db" },
     { name: "veylo-files" },
   ]);
@@ -161,7 +171,7 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   ]);
   for (const command of await commands()) expect(command.config).toEqual(generated);
   const deployed = (await commands()).find(({ task }) => task === "cf");
-  expect(await Bun.file(deployed.args[2]).exists()).toBe(false);
+  expect(await Bun.file(deployed!.args[2]).exists()).toBe(false);
 });
 
 test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
@@ -174,7 +184,9 @@ test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
     await deploy(root);
     expect(fetchMock.mock.calls).toHaveLength(8);
     expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
-    const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+    const generated = (await Bun.file(
+      `${root}/apps/web/wrangler.deploy.jsonc`,
+    ).json()) as typeof baseConfig;
     expect(generated.d1_databases[0].database_id).toBe(dbId);
   },
 );
@@ -190,7 +202,9 @@ test("resolves an exact database name on a later search page", async () => {
     result: [{ name: "veylo-db", uuid: dbId }],
   });
   await deploy(root);
-  const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+  const generated = (await Bun.file(
+    `${root}/apps/web/wrangler.deploy.jsonc`,
+  ).json()) as typeof baseConfig;
   expect(generated.d1_databases[0].database_id).toBe(dbId);
   expect(fetchMock.mock.calls).toHaveLength(5);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
@@ -202,9 +216,11 @@ test("creates a database when the search only returns different names", async ()
   expect(
     fetchMock.mock.calls
       .filter(([, init]) => init?.method === "POST")
-      .map(([, init]) => JSON.parse(String(init?.body))),
+      .map(([, init]) => jsonBody(init)),
   ).toEqual([{ name: "veylo-db" }]);
-  const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+  const generated = (await Bun.file(
+    `${root}/apps/web/wrangler.deploy.jsonc`,
+  ).json()) as typeof baseConfig;
   expect(generated.d1_databases[0].database_id).toBe(dbId);
 });
 
@@ -217,14 +233,18 @@ test("repeated deploys reuse existing resources and respect a configured databas
   await deploy(root);
   expect(fetchMock.mock.calls).toHaveLength(8);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
-  const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+  const generated = (await Bun.file(
+    `${root}/apps/web/wrangler.deploy.jsonc`,
+  ).json()) as typeof baseConfig;
   expect(generated.vars).toEqual({ ...config.vars, TURNSTILE_SITE_KEY: widget.sitekey });
 });
 
 test("production settings are used even if the shell contains a development origin", async () => {
   process.env.APP_ORIGIN = "http://localhost:4317";
   await deploy(root);
-  const generated = await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json();
+  const generated = (await Bun.file(
+    `${root}/apps/web/wrangler.deploy.jsonc`,
+  ).json()) as typeof baseConfig;
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
     RP_ID: "veylo.ken41.com",
@@ -233,13 +253,14 @@ test("production settings are used even if the shell contains a development orig
   expect(fetchMock.mock.calls).toHaveLength(4);
 });
 
+// Bun types rejects matchers as void; Promise.resolve still awaits their runtime promise.
 test("Turnstile permission errors or missing secrets stop before build and deployment", async () => {
   responses.set("GET challenges/widgets", { status: 403 });
-  await expect(deploy(root)).rejects.toThrow("API request failed");
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("API request failed"));
   expect(await commands()).toEqual([]);
   responses.set("GET challenges/widgets", { result: [widget] });
   responses.set(`GET challenges/widgets/${widget.sitekey}`, { result: { ...widget, secret: "" } });
-  await expect(deploy(root)).rejects.toThrow("Turnstile");
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile"));
   expect(await commands()).toEqual([]);
 });
 
@@ -257,13 +278,13 @@ test.each([
   const config = structuredClone(baseConfig);
   config.vars.APP_ORIGIN = value;
   await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
-  await expect(deploy(root)).rejects.toThrow("APP_ORIGIN");
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("APP_ORIGIN"));
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test("missing credentials stop before any API calls or child commands", async () => {
   delete process.env.CLOUDFLARE_API_TOKEN;
-  await expect(deploy(root)).rejects.toThrow("CLOUDFLARE_API_TOKEN");
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("CLOUDFLARE_API_TOKEN"));
   expect(fetchMock).not.toHaveBeenCalled();
   expect(await commands()).toEqual([]);
 });
@@ -272,7 +293,9 @@ test.each([403, 404, 500])(
   "a database search returning %s stops without creating a replacement database",
   async (status) => {
     responses.set(databaseSearch, { status });
-    await expect(deploy(root)).rejects.toThrow(status === 404 ? "検索" : "API request failed");
+    await Promise.resolve(
+      expect(deploy(root)).rejects.toThrow(status === 404 ? "検索" : "API request failed"),
+    );
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     expect(await commands()).toEqual([]);
   },
@@ -280,7 +303,7 @@ test.each([403, 404, 500])(
 
 test("a database search result without a UUID stops without creating a replacement database", async () => {
   responses.set(databaseSearch, { result: [{ name: "veylo-db" }] });
-  await expect(deploy(root)).rejects.toThrow("ID を取得");
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("ID を取得"));
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
@@ -290,14 +313,14 @@ test("an unavailable configured database ID never falls back to a new empty data
   config.d1_databases[0].database_id = dbId;
   await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
   responses.set(`GET d1/database/${dbId}`, { status: 404 });
-  await expect(deploy(root)).rejects.toThrow("既存 DB");
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("既存 DB"));
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
 
 test.each(["build", "migrate"])("a failed %s stops before Worker deployment", async (task) => {
   await Bun.write(`${root}/fail-task`, task);
-  await expect(deploy(root)).rejects.toThrow("failed (1)");
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("failed (1)"));
   expect((await commands()).map(({ task }) => task)).toEqual(
     task === "build" ? ["build"] : ["build", "migrate"],
   );

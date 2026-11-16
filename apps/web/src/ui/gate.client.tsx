@@ -14,6 +14,102 @@ import { Brand, Field, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
 import { useAsyncAction } from "./use-async-action";
 
+function CloudLogin({
+  busy,
+  authenticating,
+  perform,
+  onRestore,
+}: {
+  busy: boolean;
+  authenticating: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+  onRestore: () => void;
+}) {
+  const cloud = useVault((state) => state.cloud);
+  const approved = useVault((state) => state.approved);
+  const deviceId = useVault((state) => state.deviceId);
+  return (
+    <>
+      <div className="gate-divider">
+        <span>別の端末で利用していますか？</span>
+      </div>
+      <Button
+        label={cloud && !approved ? "端末の承認を確認する" : "パスキーでログイン"}
+        icon={<Icon name="key" />}
+        width="100%"
+        isLoading={busy || authenticating}
+        onClick={() =>
+          void perform(async () => {
+            if (cloud && !approved) await checkApproval();
+            else await connect("login");
+          })
+        }
+      />
+      <button className="text-button restore-link" onClick={onRestore}>
+        暗号化バックアップから復元
+      </button>
+      {cloud && !approved && (
+        <>
+          <p className="notice">既存端末の「設定 → 端末管理」で、この端末を承認してください。</p>
+          <Field label="この端末の承認ID">
+            <input readOnly value={deviceId ?? ""} />
+          </Field>
+          <Button
+            label="セッションを終了"
+            isLoading={authenticating}
+            onClick={() => void perform(disconnect)}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function PasswordFields({
+  creating,
+  recovering,
+  password,
+  confirm,
+  setPassword,
+  setConfirm,
+}: {
+  creating: boolean;
+  recovering: boolean;
+  password: string;
+  confirm: string;
+  setPassword: (value: string) => void;
+  setConfirm: (value: string) => void;
+}) {
+  return (
+    <>
+      <Field label={recovering ? "復旧キー" : "マスターパスワード"}>
+        <input
+          required
+          type="password"
+          autoComplete={creating ? "new-password" : "current-password"}
+          minLength={creating ? 12 : undefined}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder={creating ? "12文字以上のパスワード" : undefined}
+        />
+      </Field>
+      {creating && (
+        <Field label="マスターパスワード（確認）">
+          <input
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={12}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            placeholder="もう一度入力してください"
+          />
+        </Field>
+      )}
+    </>
+  );
+}
+
 export default function Gate({
   onCreated,
   onRestore,
@@ -22,9 +118,6 @@ export default function Gate({
   onRestore: () => void;
 }) {
   const phase = useVault((state) => state.phase);
-  const cloud = useVault((state) => state.cloud);
-  const approved = useVault((state) => state.approved);
-  const deviceId = useVault((state) => state.deviceId);
   const creating = phase === "setup";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -101,31 +194,15 @@ export default function Gate({
                 ? "復旧キーを入力してください。"
                 : "マスターパスワードを入力してください。"}
           </p>
-          <form onSubmit={submit}>
-            <Field label={recovering ? "復旧キー" : "マスターパスワード"}>
-              <input
-                required
-                type="password"
-                autoComplete={creating ? "new-password" : "current-password"}
-                minLength={creating ? 12 : undefined}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={creating ? "12文字以上のパスワード" : undefined}
-              />
-            </Field>
-            {creating && (
-              <Field label="マスターパスワード（確認）">
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={12}
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  placeholder="もう一度入力してください"
-                />
-              </Field>
-            )}
+          <form onSubmit={(event) => void submit(event)}>
+            <PasswordFields
+              creating={creating}
+              recovering={recovering}
+              password={password}
+              confirm={confirm}
+              setPassword={setPassword}
+              setConfirm={setConfirm}
+            />
             <Button
               label={creating ? "保管庫をつくる" : "保管庫を解除"}
               variant="primary"
@@ -148,37 +225,12 @@ export default function Gate({
               {recovering ? "パスワードで解除する" : "復旧キーで解除する"}
             </button>
           )}
-          <div className="gate-divider">
-            <span>別の端末で利用していますか？</span>
-          </div>
-          <Button
-            label={cloud && !approved ? "端末の承認を確認する" : "パスキーでログイン"}
-            icon={<Icon name="key" />}
-            width="100%"
-            isLoading={busy || authenticating}
-            onClick={() =>
-              void perform(async () => {
-                if (cloud && !approved) await checkApproval();
-                else await connect("login");
-              })
-            }
+          <CloudLogin
+            busy={busy}
+            authenticating={authenticating}
+            perform={perform}
+            onRestore={onRestore}
           />
-          <button className="text-button restore-link" onClick={onRestore}>
-            暗号化バックアップから復元
-          </button>
-          {cloud && !approved && (
-            <>
-              <p className="notice">既存端末の「設定 → 端末管理」で、この端末を承認してください。</p>
-              <Field label="この端末の承認ID">
-                <input readOnly value={deviceId ?? ""} />
-              </Field>
-              <Button
-                label="セッションを終了"
-                isLoading={authenticating}
-                onClick={() => void perform(disconnect)}
-              />
-            </>
-          )}
         </div>
       </section>
     </div>

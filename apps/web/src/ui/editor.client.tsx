@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SideMenuController, useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { createExtension } from "@blocknote/core";
@@ -20,10 +20,7 @@ import "@blocknote/ariakit/style.css";
 import "./editor.css";
 
 export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
-  const latest = useRef(item);
-  latest.current = item;
-  const urls = useRef(new Set<string>());
-  const lifecycle = useRef(0);
+  const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
   const page = pageDocument(item.id);
   prepareBody(page);
   const cloud = useVault((state) => state.cloud);
@@ -52,9 +49,9 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
                 if (current.id === previous.id || !Array.isArray(current.content)) return;
                 editor.transact((tr) => {
                   if (
-                    "textColor" in previous.props &&
+                    typeof previous.props.textColor === "string" &&
                     "textColor" in current.props &&
-                    "backgroundColor" in previous.props &&
+                    typeof previous.props.backgroundColor === "string" &&
                     "backgroundColor" in current.props &&
                     (previous.props.textColor !== current.props.textColor ||
                       previous.props.backgroundColor !== current.props.backgroundColor)
@@ -76,13 +73,13 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
           },
         }),
       ],
-      uploadFile: (file) => uploadAttachment(file, latest.current),
+      uploadFile: (file) => uploadAttachment(file, item),
       resolveFileUrl: async (value) => {
-        const epoch = lifecycle.current;
+        const epoch = resources.generation;
         const url = await attachmentUrl(value);
-        if (epoch !== lifecycle.current) {
+        if (epoch !== resources.generation) {
           URL.revokeObjectURL(url);
-        } else urls.current.add(url);
+        } else resources.urls.add(url);
         return url;
       },
     }),
@@ -118,16 +115,16 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visibility);
     return () => {
-      lifecycle.current++;
+      resources.generation++;
       flush();
       unsubscribe();
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
-      for (const url of urls.current) URL.revokeObjectURL(url);
-      urls.current.clear();
+      for (const url of resources.urls) URL.revokeObjectURL(url);
+      resources.urls.clear();
     };
-  }, [editor]);
+  }, [editor, item.id, resources]);
   return (
     <BlockNoteView editor={editor} theme={dark ? "dark" : "light"} sideMenu={false}>
       <SideMenuController
