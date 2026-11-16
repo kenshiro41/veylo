@@ -18,8 +18,17 @@ export const encode = (bytes: Uint8Array) =>
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
-export const decode = (value: string) =>
-  Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+export const decode = (value: string) => {
+  const bytes = Uint8Array.from(
+    atob(value.replace(/-/g, "+").replace(/_/g, "/")),
+    (c) => c.charCodeAt(0),
+  );
+  if (encode(bytes) !== value) {
+    bytes.fill(0);
+    throw new Error("Base64url 形式が不正です");
+  }
+  return bytes;
+};
 const random = (length = 32) => crypto.getRandomValues(new Uint8Array(length));
 async function aes(bytes: Uint8Array | string) {
   const raw = typeof bytes === "string" ? decode(bytes) : new Uint8Array(bytes);
@@ -145,7 +154,7 @@ export async function unlock(
   password: string,
   recovery = false,
 ): Promise<Unlocked> {
-  keyBundleSchema.parse(bundle);
+  bundle = keyBundleSchema.parse(bundle);
   const key = recovery ? await aes(password) : await derive(password, bundle.kdf);
   const keys: Unlocked = new Map();
   for (const vault of bundle.vaults) {
@@ -172,6 +181,7 @@ export async function changePassword(
   password: string,
   recovery = false,
 ): Promise<KeyBundle> {
+  bundle = keyBundleSchema.parse(bundle);
   await validateNewPassword(password);
   const oldKey = recovery ? await aes(old) : await derive(old, bundle.kdf);
   const kdf = { ...bundle.kdf, salt: encode(random(16)) };
@@ -270,6 +280,7 @@ export async function rotateVault(
   password: string,
   recoveryKey: string,
 ) {
+  bundle = keyBundleSchema.parse(bundle);
   const kek = await derive(password, bundle.kdf);
   const rk = await aes(recoveryKey);
   const vault = bundle.vaults.find((v) => v.id === vaultId);

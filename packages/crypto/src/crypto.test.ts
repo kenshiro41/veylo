@@ -106,6 +106,75 @@ describe("vault encryption", () => {
     expect(encode(new Uint8Array([251, 255]))).toBe("-_8");
   });
 
+  it.each(["Zg==", "Zg\n", "+/8", "Zh", "Zm9", "A"])(
+    "rejects noncanonical base64url: %j",
+    (value) => expect(() => decode(value)).toThrow(),
+  );
+
+  it("rejects alternate encodings of authenticated envelopes", async () => {
+    const key = initial.keys.get(initial.bundle.vaults[0].id)!;
+    const envelope = await seal(key, new Uint8Array(), "canonical encoding");
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const alias = envelope.data.slice(0, -1) + alphabet[alphabet.indexOf(envelope.data.at(-1)!) + 1];
+    for (const changed of [
+      { ...envelope, iv: `${envelope.iv}\n` },
+      { ...envelope, data: `${envelope.data}==` },
+      { ...envelope, data: alias },
+    ])
+      await expect(open(key, changed, "canonical encoding")).rejects.toThrow();
+  });
+
+  it.each(["unlock", "changePassword", "rotateVault"] as const)(
+    "rejects an unsupported bundle version before cryptographic work in %s",
+    async (operation) => {
+      const bundle = { ...initial.bundle, v: 2 as 1 };
+      const spy = vi.spyOn(crypto.subtle, "importKey");
+      try {
+        const result = operation === "unlock"
+          ? unlock(bundle, initial.recoveryKey, true)
+          : operation === "changePassword"
+            ? changePassword(bundle, initial.recoveryKey, password, true)
+            : rotateVault(bundle, bundle.vaults[0].id, password, initial.recoveryKey);
+        await expect(result).rejects.toThrow();
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["unlock", "changePassword"] as const)(
+    "preserves fixed v1 ciphertext when %s reads a bundle without key history",
+    async (operation) => {
+      const bundle = structuredClone(legacyBackup.bundle) as typeof initial.bundle;
+      for (const vault of bundle.vaults) Reflect.deleteProperty(vault, "previous");
+      const before = structuredClone(bundle);
+      const legacyPassword = "legacy test master password";
+      const next = operation === "unlock"
+        ? bundle
+        : await changePassword(bundle, legacyPassword, password);
+      const keys = await unlock(next, operation === "changePassword" ? password : legacyPassword);
+      expect(bundle).toEqual(before);
+      const values = await Promise.all(legacyBackup.items.map((item) =>
+        decryptItem(itemKey(keys, item), item as Parameters<typeof decryptItem>[1]),
+      ));
+      expect(values).toContainEqual(expect.objectContaining({ title: "旧メモ" }));
+    },
+  );
+
+  it("rotates a v1 bundle without key history and preserves an offline device's old-key writes", async () => {
+    const bundle = structuredClone(initial.bundle);
+    const vault = bundle.vaults[0];
+    Reflect.deleteProperty(vault, "previous");
+    const before = structuredClone(bundle);
+    const next = await rotateVault(bundle, vault.id, password, initial.recoveryKey);
+    const offline = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, crypto.randomUUID(), "offline");
+    for (const keys of [await unlock(next, password), await unlock(next, initial.recoveryKey, true)])
+      expect(await decryptItem(itemKey(keys, offline), offline)).toBe("offline");
+    expect(next.vaults[0].keyVersion).toBe(2);
+    expect(bundle).toEqual(before);
+  });
+
   it.each([
     { algorithm: "argon2i" },
     { memory: 65535 },
