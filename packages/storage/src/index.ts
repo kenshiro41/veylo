@@ -66,6 +66,8 @@ export class LocalStore extends Dexie {
       const key = `quarantine:${item.vaultId}:${item.id}`;
       const previous = (await this.meta.get(key))?.value as { version: number } | undefined;
       const current = await this.items.get(item.id);
+      if (current && current.item.vaultId !== item.vaultId)
+        throw new Error("アイテムの保管庫が一致しません");
       const conflict = await this.conflicts.get(item.id);
       if (cursor !== undefined) {
         const headKey = `sync-head:${item.vaultId}`;
@@ -92,6 +94,8 @@ export class LocalStore extends Dexie {
         const head = Number((await this.meta.get(headKey))?.value ?? 0);
         if (event.cursor > head) await this.meta.put({ key: headKey, value: event.cursor });
         const current = await this.items.get(event.item.id);
+        if (current && current.item.vaultId !== event.item.vaultId)
+          throw new Error("アイテムの保管庫が一致しません");
         const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
         const rejected = (await this.meta.get(quarantineKey))?.value as
           | { version: number }

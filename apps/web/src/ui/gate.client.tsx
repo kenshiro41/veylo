@@ -7,6 +7,7 @@ import {
   connect,
   checkApproval,
   disconnect,
+  syncInBackground,
   report,
 } from "../application/vault.client";
 import { Brand, Field, SecurityIcon } from "./components.client";
@@ -40,6 +41,7 @@ export default function Gate({
       } else await openVault(password, recovering);
       setPassword("");
       setConfirm("");
+      syncInBackground();
     } catch (error) {
       report(error);
     } finally {

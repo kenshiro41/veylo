@@ -1750,6 +1750,41 @@ it("rejects an unauthentic conflict without storing it or losing the pending edi
   expect(await db.revisions.count()).toBe(1);
 });
 
+it("rejects an authenticated shared page colliding with a personal page ID", async () => {
+  const personal = { ...createItem(), title: "Personal page" };
+  await save(personal);
+  await db.queue.clear();
+  const before = await db.items.toArray();
+  const revisions = await db.revisions.toArray();
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  const sharedKeys = new Map(initial.keys);
+  await unlockWorkspaces(sharedKeys, initial.bundle, [shared]);
+  await db.meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const page = loadPage({ ...personal, title: "Shared collision" }, crypto.randomUUID());
+  let remote: EncryptedItem;
+  try {
+    remote = await encryptItem(sharedKeys.get(shared.id)!, shared.id, 1, personal.id, snapshotPage(page));
+  } finally {
+    page.doc.destroy();
+    sharedKeys.clear();
+  }
+  const event = syncEvent(remote, 2);
+  mockApi((path) => path === "/api/keys"
+    ? { bundle: initial.bundle, version: 1 }
+    : { events: [event], cursor: event.cursor, more: false });
+  useVault.setState({ cloud: true, approved: true });
+  await expect(syncNow()).rejects.toThrow("保管庫が一致しません");
+  expect(await db.items.toArray()).toEqual(before);
+  expect(await db.revisions.toArray()).toEqual(revisions);
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await db.meta.get(`cursor:${shared.id}`)).toBeUndefined();
+  expect(await db.meta.get(`sync-head:${shared.id}`)).toBeUndefined();
+  useVault.setState({ cloud: false, approved: false });
+  await switchWorkspace(initial.bundle.vaults[0].id);
+  expect(useVault.getState().items).toEqual([personal]);
+});
+
 it("accepts authenticated shared CRDT updates and preserves them after a forged update", async () => {
   const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
   const sharedKeys = new Map(initial.keys);

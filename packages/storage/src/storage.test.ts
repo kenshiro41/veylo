@@ -17,6 +17,33 @@ it("loads absent and persisted bundles", async () => {
   expect(await db.bundle()).toEqual(value);
 });
 
+it.each([
+  ["apply", false], ["apply", true], ["quarantine", false], ["quarantine", true],
+] as const)(
+  "rejects a cross-vault page ID collision during %s (pending: %s)",
+  async (operation, pending) => {
+    const item = encryptedItem();
+    await db.apply(syncEvent(item));
+    if (pending) await db.save({ ...item, revisionId: crypto.randomUUID() });
+    const before = {
+      items: await db.items.toArray(),
+      queue: await db.queue.toArray(),
+      revisions: await db.revisions.toArray(),
+      meta: await db.meta.toArray(),
+    };
+    const foreign = { ...item, vaultId: crypto.randomUUID(), revisionId: crypto.randomUUID() };
+    await expect(operation === "apply"
+      ? db.apply(syncEvent(foreign, 2))
+      : db.quarantine(foreign, 2, 2),
+    ).rejects.toThrow("保管庫");
+    expect(await db.items.toArray()).toEqual(before.items);
+    expect(await db.queue.toArray()).toEqual(before.queue);
+    expect(await db.revisions.toArray()).toEqual(before.revisions);
+    expect(await db.meta.toArray()).toEqual(before.meta);
+    expect(await db.conflicts.count()).toBe(0);
+  },
+);
+
 it("keeps only the latest rejected snapshot and ignores stale events for a quarantined new page", async () => {
   const item = encryptedItem();
   const later = { ...item, revisionId: crypto.randomUUID() };

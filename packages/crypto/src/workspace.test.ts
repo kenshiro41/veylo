@@ -79,7 +79,49 @@ it("rotates a shared key while retaining history and distributing all generation
   ).rejects.toThrow("鍵が不正");
 });
 
-it.each([31, 33])("rejects an authenticated workspace key with %i bytes", async (size) => {
+it("rotates the final supported workspace generation and rejects further rotation", async () => {
+  const workspace = await newWorkspace(owner.bundle, owner.keys, "Final generation");
+  const raw = new Uint8Array(32 * 100);
+  const current = await workspaceKeyBytes(owner.keys, owner.bundle, workspace);
+  raw.set(current, raw.length - current.length);
+  current.fill(0);
+  const keys = new Map(owner.keys);
+  try {
+    const previous = {
+      ...workspace,
+      keyVersion: 100,
+      access: await wrapWorkspaceKey(owner.bundle, owner.keys, workspace.id, raw),
+    };
+    await unlockWorkspaces(keys, owner.bundle, [previous]);
+    const next = await rotateWorkspace(owner.bundle, keys, previous);
+    expect(next.keyVersion).toBe(101);
+    await unlockWorkspaces(keys, owner.bundle, [next]);
+    expect(await decryptWorkspaceName(keys.get(next.id)!, next)).toBe("Final generation");
+    const invitationId = crypto.randomUUID();
+    const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+    const all = await workspaceKeyBytes(keys, owner.bundle, next);
+    try {
+      const encrypted = await encryptWorkspaceInvitation(all, next.id, invitationId, secret);
+      const incoming = await openWorkspaceInvitation(encrypted, next.id, invitationId, secret);
+      try {
+        expect(incoming).toHaveLength(32 * 101);
+        expect(incoming.subarray(0, raw.length)).toEqual(raw);
+      } finally {
+        incoming.fill(0);
+      }
+    } finally {
+      all.fill(0);
+    }
+    const before = structuredClone(next);
+    await expect(rotateWorkspace(owner.bundle, keys, next)).rejects.toThrow("更新上限");
+    expect(next).toEqual(before);
+  } finally {
+    raw.fill(0);
+    keys.clear();
+  }
+});
+
+it.each([0, 31, 33, 32 * 102])("rejects an authenticated workspace key with %i bytes", async (size) => {
   const id = crypto.randomUUID();
   const raw = new Uint8Array(size);
   raw.fill(7);

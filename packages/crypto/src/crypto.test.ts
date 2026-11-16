@@ -175,6 +175,35 @@ describe("vault encryption", () => {
     expect(bundle).toEqual(before);
   });
 
+  it("preserves the retired vault and its fixed ciphertext when rotating legacy notes", async () => {
+    const legacyPassword = "legacy test master password";
+    const bundle = structuredClone(legacyBackup.bundle) as Parameters<typeof rotateVault>[0];
+    const notes = bundle.vaults.find((v) => v.kind === "notes")!;
+    const retired = bundle.vaults.find((v) => v.kind === "passwords")!;
+    const aad = (purpose: string) =>
+      JSON.stringify(["veylo", 1, "vmk", bundle.id, notes.id, notes.keyVersion, purpose]);
+    const raw = await open(await derive(legacyPassword, bundle.kdf), notes.master, aad("master"));
+    // Give the fixed fixture a known recovery credential without replacing its ciphertext.
+    const recovery = new Uint8Array(32);
+    try {
+      const key = await crypto.subtle.importKey("raw", recovery, "AES-GCM", false, ["encrypt"]);
+      notes.recovery = await seal(key, raw, aad("recovery"));
+    } finally {
+      raw.fill(0);
+    }
+    const next = await rotateVault(bundle, notes.id, legacyPassword, encode(recovery));
+    expect(next.vaults.find((v) => v.id === retired.id)).toEqual(retired);
+    expect(next.vaults.find((v) => v.id === notes.id)?.keyVersion).toBe(notes.keyVersion + 1);
+    const keys = await unlock(next, legacyPassword);
+    try {
+      for (const item of legacyBackup.items)
+        await expect(decryptItem(itemKey(keys, item), item as Parameters<typeof decryptItem>[1]))
+          .resolves.toBeDefined();
+    } finally {
+      keys.clear();
+    }
+  });
+
   it.each([
     { algorithm: "argon2i" },
     { memory: 65535 },

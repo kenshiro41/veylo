@@ -7,7 +7,7 @@ import { version as appVersion } from "../../../../package.json";
 import App from "./app.client";
 import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
 import { createItem } from "@veylo/core";
-import { setup, encryptAttachment } from "@veylo/crypto";
+import { setup, encryptAttachment, encryptItem } from "@veylo/crypto";
 import "../styles.css";
 
 let root: Root;
@@ -103,6 +103,32 @@ it("shows password mismatch errors, permits recovery, and clears secrets when lo
     .toBeVisible();
   expect(document.body.textContent).not.toContain(key);
   expect(document.querySelector(".bn-editor")).toBeNull();
+});
+
+it("downloads authenticated cloud pages immediately after unlocking an empty local vault", async () => {
+  await db.meta.put({ key: "bundle", value: initial.bundle });
+  const item = { ...createItem(), title: "Remote page after unlock" };
+  const vault = initial.bundle.vaults[0];
+  const encrypted = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, item.id, item);
+  const event = { item: encrypted, mutationId: encrypted.revisionId, cursor: 1, version: 1 };
+  vi.stubGlobal("WebSocket", class { close() {} });
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path === "/api/me")
+      return Response.json({ userId: initial.bundle.id, approved: true });
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/turnstile/status") return Response.json({ ok: true });
+    return Response.json({ events: [event], cursor: 1, more: false });
+  }));
+  mount();
+  await expect.poll(() => useVault.getState().syncStatus).toBe("保管庫を解除して同期してください");
+  expect(await db.items.count()).toBe(0);
+  await page.getByRole("button", { name: "復旧キーで解除する", exact: true }).click();
+  await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect.poll(() => useVault.getState().items[0]?.title, { timeout: 5000 }).toBe(item.title);
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue(item.title);
+  expect((await db.items.get(item.id))?.item).toEqual(encrypted);
 });
 
 it("renders untrusted page fields and rich text without executing HTML or unsafe links", async () => {
