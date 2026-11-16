@@ -14,14 +14,14 @@
   --bn-font-family:
     Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", sans-serif;
   font-family: var(--bn-font-family);
-  font-size: 14px;
+  font-size: var(--text-sm);
 }
 
 .document .bn-editor {
   min-height: 240px;
   padding-inline: 0;
   font-family: var(--bn-font-family);
-  font-size: 15px;
+  font-size: var(--text-base);
   line-height: 1.8;
 }
 
@@ -71,21 +71,21 @@
   .bn-toggle-frame:has(
     > .bn-toggle-slot > [data-content-type="heading"]:is(:not([data-level]), [data-level="1"])
   ) {
-  --level: 28px;
+  --level: 1.75rem;
 }
 
 .document .bn-editor [data-content-type="heading"][data-level="2"],
 .document
   .bn-editor
   .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="2"]) {
-  --level: 22px;
+  --level: 1.375rem;
 }
 
 .document .bn-editor [data-content-type="heading"][data-level="3"],
 .document
   .bn-editor
   .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="3"]) {
-  --level: 18px;
+  --level: 1.125rem;
 }
 
 .document .bn-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -178,7 +178,7 @@
   min-width: 0;
   padding: 18px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.7;
   overscroll-behavior-x: contain;
 }
@@ -199,7 +199,7 @@
 .document .bn-editor [data-content-type="table"] :is(th, td) {
   padding: 9px 12px;
   border-color: var(--line);
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1.65;
 }
 
@@ -225,7 +225,7 @@
 .document .bn-editor .bn-file-caption {
   padding-top: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.6;
 }
 
@@ -235,7 +235,7 @@
   background: var(--bn-colors-menu-background);
   color: var(--bn-colors-menu-text);
   font-family: var(--bn-font-family);
-  font-size: 14px;
+  font-size: var(--text-sm);
 }
 
 .document .bn-ariakit .bn-toolbar {
@@ -253,7 +253,7 @@
   box-shadow: none;
   background: transparent;
   color: var(--bn-colors-menu-text);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .document .bn-ariakit .bn-toolbar .bn-ak-button:is(:hover, [data-selected]) {

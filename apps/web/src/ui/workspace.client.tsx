@@ -36,7 +36,7 @@ export default function Workspace({
   );
   const [mobile, setMobile] = useState(false);
   const sidebar = useResizable({
-    defaultSize: window.innerWidth >= 1600 ? 265 : window.innerWidth <= 1190 ? 230 : 246,
+    defaultSize: 272,
     minSize: 200,
     maxSize: percent(45, { min: pixel(200) }),
     autoSaveId: "veylo-sidebar",
@@ -50,7 +50,15 @@ export default function Workspace({
   return (
     <div className="workspace" style={{ "--sidebar-width": `${sidebar.size}px` } as CSSProperties}>
       <aside className={`sidebar ${mobile ? "shown" : ""}`}>
-        <Sidebar pages={pages} tags={tags} choose={choose} panel={panel} />
+        <Sidebar
+          pages={pages}
+          tags={tags}
+          choose={choose}
+          panel={(next) => {
+            setMobile(false);
+            panel(next);
+          }}
+        />
         <ResizeHandle
           position="overlay"
           resizable={sidebar}

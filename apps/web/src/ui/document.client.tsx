@@ -94,7 +94,7 @@ export default function Document({
               label="タグ"
               isLabelHidden
               containerClassName="tags-select"
-              size="sm"
+              size="md"
               options={tags}
               value={selected.tags}
               triggerDisplay="labels"
@@ -134,7 +134,7 @@ export default function Document({
               label="親ページ"
               isLabelHidden
               containerClassName="parent-select"
-              size="sm"
+              size="md"
               variant="ghost"
               options={[
                 { value: "", label: "親ページなし" },

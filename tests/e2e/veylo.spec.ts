@@ -1072,7 +1072,7 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await expect(handle).toBeHidden();
   await page.getByRole("button", { name: "メニュー", exact: true }).click();
   await expect(page.locator(".sidebar")).toBeVisible();
-  await expect.poll(width).toBe(260);
+  await expect.poll(width).toBe(320);
 });
 
 test("階層を開閉し、親子関係を保ってページ順を変更・保存する", async ({ page }) => {

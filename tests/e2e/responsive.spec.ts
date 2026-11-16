@@ -1,0 +1,104 @@
+import { test, expect, type Locator } from "@playwright/test";
+
+async function expectContentFits(locator: Locator) {
+  const metrics = await locator.evaluate((element) => ({
+    width: element.clientWidth,
+    content: element.scrollWidth,
+  }));
+  expect(metrics.content).toBeLessThanOrEqual(metrics.width + 1);
+}
+
+for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
+  test.describe(`レスポンシブUI ${width}px`, () => {
+    test.use({
+      viewport: { width, height: 844 },
+      isMobile: width <= 600,
+      hasTouch: width <= 960,
+      reducedMotion: "reduce",
+    });
+
+    test("文字・余白を保ち、本文・メニュー・設定が画面内で操作できる", async ({ page }) => {
+      await page.goto("/");
+      await expectContentFits(page.locator("html"));
+      await expect(page.getByLabel("マスターパスワード", { exact: true })).toHaveCSS(
+        "font-size",
+        "16px",
+      );
+      expect(
+        (await page.getByLabel("マスターパスワード", { exact: true }).boundingBox())!.height,
+      ).toBeGreaterThanOrEqual(44);
+      const password = "responsive interface test password";
+      await page.getByLabel("マスターパスワード", { exact: true }).fill(password);
+      await page.getByLabel("マスターパスワード（確認）").fill(password);
+      await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
+      await expectContentFits(page.locator(".modal > div:first-child"));
+      await page.getByRole("button", { name: "安全な場所に保管しました" }).click();
+      await expect(page.locator(".bn-editor")).toBeVisible();
+      await page
+        .getByLabel("ページタイトル")
+        .fill("画面幅が変わっても読みやすい長いページタイトル".repeat(3));
+      for (const selector of [
+        "html",
+        ".workspace",
+        ".main",
+        ".topbar",
+        ".document",
+        ".property-row",
+      ]) {
+        for (const element of await page.locator(selector).all()) await expectContentFits(element);
+      }
+      await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
+      for (const label of await page.locator(".property-label").all())
+        await expect(label).toHaveCSS("font-size", "14px");
+      if (width <= 960) {
+        await expect(page.locator(".sidebar")).toBeHidden();
+        await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      }
+      await expect(page.locator(".sidebar")).toBeVisible();
+      await expectContentFits(page.locator(".sidebar"));
+      await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
+      for (const section of ["保管庫", "ワークスペース", "鍵と復旧", "端末管理"]) {
+        await dialog.getByRole("button", { name: section, exact: true }).click();
+        await expectContentFits(dialog.locator(":scope > div:first-child"));
+      }
+      await dialog.getByRole("button", { name: "鍵と復旧", exact: true }).click();
+      await page.setViewportSize({ width, height: 420 });
+      const scroll = dialog.locator(":scope > div:first-child");
+      await expectContentFits(scroll);
+      await expect(dialog).toHaveCSS("overflow-y", "hidden");
+      await expect(scroll).toHaveCSS("scrollbar-gutter", "stable");
+      await expect
+        .poll(async () => {
+          const bounds = (await dialog.boundingBox())!;
+          return (
+            bounds.x >= 0 &&
+            bounds.y >= 0 &&
+            bounds.x + bounds.width <= width &&
+            bounds.y + bounds.height <= 420
+          );
+        })
+        .toBe(true);
+      await dialog.getByLabel("復旧キー", { exact: true }).fill("入力できる");
+      expect(await scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+      await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
+      await expect(page.locator(".app")).toHaveClass(/dark/);
+      await expectContentFits(page.locator(".main"));
+      if (width <= 960) {
+        // The drawer remains usable even when fixed sections cannot fit vertically.
+        await page.getByRole("button", { name: "メニュー", exact: true }).click();
+        await page.getByRole("button", { name: "保管庫をロック", exact: true }).click();
+        await expect(
+          page.getByRole("heading", { name: "保管庫を解除", exact: true }),
+        ).toBeVisible();
+      } else {
+        const headerY = (await page.locator(".topbar").boundingBox())!.y;
+        await page.locator(".document-footer").scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
+        expect((await page.locator(".topbar").boundingBox())!.y).toBeCloseTo(headerY, 0);
+        expect((await page.locator(".sidebar").boundingBox())!.y).toBeCloseTo(0, 0);
+      }
+    });
+  });
+}

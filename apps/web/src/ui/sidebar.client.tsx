@@ -49,7 +49,7 @@ export default function Sidebar({
               label="ワークスペースを切り替え"
               isLabelHidden
               containerClassName="workspace-select"
-              size="sm"
+              size="md"
               variant="ghost"
               options={state.workspaces.map((w) => ({ value: w.id, label: w.name }))}
               value={state.workspaceId ?? ""}
