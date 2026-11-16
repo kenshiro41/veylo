@@ -16,7 +16,9 @@ test("static CSP authorizes the exact inline scripts, including whitespace and U
   expect(scriptPolicy).toContain("'wasm-unsafe-eval'");
   expect(headers).toContain("frame-ancestors 'none'");
   expect(headers).toContain("connect-src 'self' wss://vault.example.org;");
-  expect(headers).toContain("script-src 'self' https://challenges.cloudflare.com");
+  expect(headers).toContain(
+    "script-src 'self' https://challenges.cloudflare.com/turnstile/v0/api.js ",
+  );
   expect(headers).toContain("frame-src https://challenges.cloudflare.com;");
 });
 

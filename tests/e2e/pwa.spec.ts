@@ -13,6 +13,61 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
     "'unsafe-inline'",
   );
   await expect(page.getByRole("button", { name: "保管庫をつくる", exact: true })).toBeVisible();
+  await page.route("https://challenges.cloudflare.com/**", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: "document.documentElement.dataset.externalScriptRan = 'yes';",
+    }),
+  );
+  const scripts = await page.evaluate(async () => {
+    const load = (src: string) =>
+      new Promise<boolean>((resolve) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = () => {
+          script.remove();
+          resolve(true);
+        };
+        script.onerror = () => {
+          script.remove();
+          resolve(false);
+        };
+        document.head.appendChild(script);
+      });
+    const inline = document.createElement("script");
+    inline.textContent = "document.documentElement.dataset.inlineScriptRan = 'yes';";
+    document.head.appendChild(inline);
+    inline.remove();
+    const button = document.createElement("button");
+    button.setAttribute("onclick", "document.documentElement.dataset.eventHandlerRan = 'yes';");
+    document.body.appendChild(button);
+    button.click();
+    button.remove();
+    const untrustedPath = await load("https://challenges.cloudflare.com/untrusted.js");
+    const blob = URL.createObjectURL(new Blob([inline.textContent], { type: "text/javascript" }));
+    const blobScript = await load(blob);
+    URL.revokeObjectURL(blob);
+    const injectedRan = ["externalScriptRan", "inlineScriptRan", "eventHandlerRan"].some(
+      (key) => document.documentElement.dataset[key] === "yes",
+    );
+    const loader = await load(
+      "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+    );
+    return {
+      untrustedPath,
+      blobScript,
+      injectedRan,
+      loader,
+      loaderRan: document.documentElement.dataset.externalScriptRan,
+    };
+  });
+  expect(scripts).toEqual({
+    untrustedPath: false,
+    blobScript: false,
+    injectedRan: false,
+    loader: true,
+    loaderRan: "yes",
+  });
   const health = await page.goto("/api/health");
   expect(health!.headers()["content-type"]).toContain("application/json");
   expect(await health!.json()).toEqual({ ok: true });

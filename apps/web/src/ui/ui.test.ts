@@ -105,6 +105,52 @@ it("shows password mismatch errors, permits recovery, and clears secrets when lo
   expect(document.querySelector(".bn-editor")).toBeNull();
 });
 
+it("renders untrusted page fields and rich text without executing HTML or unsafe links", async () => {
+  const attack = '<img src=x onerror="alert(1)"><svg onload="alert(2)"></svg>';
+  const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  await db.meta.put({ key: "bundle", value: initial.bundle });
+  await openVault(initial.recoveryKey, true);
+  const item = {
+    ...createItem(),
+    title: attack,
+    icon: "<svg/onload=1>",
+    tags: ['<img src=x onerror="alert(7)">'],
+    blocks: [
+      { type: "paragraph", content: attack },
+      ...[
+        "javascript:alert(3)",
+        "JaVaScRiPt:alert(4)",
+        "java\nscript:alert(5)",
+        "data:text/html,<script>alert(6)</script>",
+      ].map((href, index) => ({
+        type: "paragraph",
+        content: [{ type: "link", href, content: `unsafe link ${index}` }],
+      })),
+      {
+        type: "paragraph",
+        content: [{ type: "link", href: "https://example.com/", content: "safe link" }],
+      },
+    ],
+  };
+  await save(item);
+  mount();
+  await page.getByRole("navigation", { name: "ページ一覧" }).getByRole("button").click();
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue(attack);
+  await expect.poll(() => container.querySelector(".bn-editor")?.textContent).toContain(attack);
+  expect(container.querySelector("[onerror], [onload], script")).toBeNull();
+  for (let index = 0; index < 4; index++) {
+    const link = page.getByRole("link", { name: `unsafe link ${index}`, exact: true });
+    await expect.element(link).toHaveAttribute("href", "");
+    await link.click();
+  }
+  await expect
+    .element(page.getByRole("link", { name: "safe link", exact: true }))
+    .toHaveAttribute("href", "https://example.com/");
+  expect(alert).not.toHaveBeenCalled();
+  expect(open.mock.calls.every(([url]) => url === location.href)).toBe(true);
+});
+
 it("filters collapsed descendants, tags and favorites and persists edits through the UI", async () => {
   const { a, b } = await workspace();
   await page.getByRole("button", { name: "Alphaの子ページを折りたたむ", exact: true }).click();

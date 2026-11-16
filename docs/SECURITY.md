@@ -44,8 +44,10 @@ WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分�
 
 ## XSS / CSRF / 分離
 
-- React のエスケープと BlockNote の構造化データを使用し、機密データを `dangerouslySetInnerHTML` へ渡しません。
+- React のエスケープと BlockNote の構造化データを使用し、機密データを `dangerouslySetInnerHTML` へ渡しません。BlockNote 内部の HTML 解析・アイコン生成が `innerHTML` を使用するため、Trusted Types の強制は未導入です。任意の文字列を許可する既定ポリシーも追加しません。
 - 本番の静的シェルは生成時にインライン script の SHA-256 を `_headers` に記録し、self / hash / wasm-unsafe-eval を許可します。動的シェルはリクエスト単位の CSP nonce を使用。開発時の HMR に必要な eval 許可は localhost のみに限定。style の inline は Astryx / BlockNote に必要です。
+- 外部スクリプトの許可は `https://challenges.cloudflare.com/turnstile/v0/api.js` に限定し、同ホストの別パスを許可しません。Turnstile の iframe は同ホストを許可します。許可したローダー自体は保管庫と同じページで実行されるため、Cloudflare も信頼対象です。ローダーやそのリダイレクト先が侵害された場合、CSP や非 extractable な CryptoKey では解除中の鍵の利用・平文の窃取を防げません。
+- ビルドにはレビュー済みの `bun.lock` と `bun install --frozen-lockfile --ignore-scripts` を使います。固定バージョンと整合性ハッシュ、`bun audit` は既知の依存関係の確認に使い、依存パッケージ・ビルド環境・配信元の侵害に対する保証とは扱いません。これらの管理権限と配信内容のレビューも E2EE の信頼境界に含みます。
 - img / media / worker は self とローカル Blob 等に限定。外部ファイル URL の自動読込みを拒否。HTML / SVG 添付の実行を禁止。
 - 変更 API は正確な Origin、`X-Veylo-Request: 1`、JSON Content-Type を要求。CORS を開放しません。SameSite に加え、ヘッダー / Origin も検証します。
 - ページの WebSocket は正確な Origin と HttpOnly セッション Cookie・承認済み端末を接続時に検証します。部屋は所有者とページIDで分離し、送信・配信・25秒ごとの ping でも D1 のセッションと端末状態を再検証します。接続 attachment はセッションのハッシュだけを保持します。各フレームにサイズ制限とセッション単位の rate limit を適用し、別ページの mutation を拒否します。CRDT 状態も本文と同じ E2EE の内側で、サーバーへ平文・鍵・カーソル位置を送信しません。

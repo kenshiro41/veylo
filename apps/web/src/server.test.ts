@@ -41,7 +41,7 @@ it("sets production security headers and a fresh nonce matching the rendering co
   expect(nonceA).not.toBe(nonceB);
   expect(atob(nonceA)).toHaveLength(24);
   expect(a.headers.get("Content-Security-Policy")).toContain(
-    `script-src 'self' https://challenges.cloudflare.com 'nonce-${nonceA}' 'wasm-unsafe-eval';`,
+    `script-src 'self' https://challenges.cloudflare.com/turnstile/v0/api.js 'nonce-${nonceA}' 'wasm-unsafe-eval';`,
   );
   expect(a.headers.get("Content-Security-Policy")).toContain("frame-src https://challenges.cloudflare.com;");
   expect(b.headers.get("Content-Security-Policy")).toContain(`'nonce-${nonceB}'`);
