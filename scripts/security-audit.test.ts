@@ -1,11 +1,17 @@
-import type { D1Database, DurableObjectState } from "@cloudflare/workers-types";
+import type { D1Database, DurableObjectState, R2Bucket } from "@cloudflare/workers-types";
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { Miniflare } from "miniflare";
 import { app, type Env } from "../apps/api/src/index";
 import { PageRoom } from "../apps/api/src/page-room";
 import { D1AccountRepository } from "../packages/db/src/index";
 import { randomToken, tokenHash } from "../packages/auth/src/index";
-import { encode, decode, encryptItem, decryptItem } from "../packages/crypto/src/index";
+import {
+  encode,
+  decode,
+  encryptItem,
+  decryptItem,
+  encryptAttachment,
+} from "../packages/crypto/src/index";
 import { keyBundleSchema, pullSchema } from "../packages/shared/src/index";
 import legacy from "../tests/fixtures/legacy-backup.json";
 import { encryptedItem } from "../tests/fixtures/encrypted";
@@ -34,7 +40,10 @@ beforeAll(async () => {
               },
             },
           },
-          env: { DB: { type: "d1", id: "security-audit" } },
+          env: {
+            DB: { type: "d1", id: "security-audit" },
+            FILES: { type: "r2", name: "security-audit" },
+          },
         },
       },
     ],
@@ -50,6 +59,7 @@ beforeAll(async () => {
   }
   env = {
     DB: db,
+    FILES: (await runtime.getR2Bucket("FILES")) as unknown as R2Bucket,
     APP_ORIGIN: origin,
     RP_ID: new URL(origin).hostname,
     TURNSTILE_SITE_KEY: "0x4audit-site-key",
@@ -109,10 +119,10 @@ async function addDevice(userId: string, status: "approved" | "pending") {
   });
   return id;
 }
-async function request(path: string, token: string, body: unknown, cookies = "") {
+async function request(path: string, token: string, body: unknown, cookies = "", method = "POST") {
   const serialized = JSON.stringify(body);
   return new Request(`${origin}/api${path}`, {
-    method: "POST",
+    method,
     headers: {
       Origin: origin,
       "X-Veylo-Request": "1",
@@ -214,6 +224,75 @@ test("SA-01: a revoked in-flight writer commits before its real PageRoom rejects
   ).toBe(1);
 });
 
+async function pendingWrite(user: Awaited<ReturnType<typeof register>>, target: string) {
+  if (target === "keys")
+    return { path: "/keys", method: "POST", body: { bundle: user.bundle, baseVersion: 1 } };
+  const access = {
+    vaultId: user.bundle.vaults[0].id,
+    keyVersion: 1,
+    wrappedKey: user.bundle.vaults[0].master,
+  };
+  if (target === "workspace") {
+    const id = crypto.randomUUID();
+    return {
+      path: "/workspaces",
+      method: "POST",
+      body: { id, ownerId: user.bundle.id, access, metadata: access.wrappedKey },
+    };
+  }
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  const asset = await encryptAttachment(key, access.vaultId, 1, new Uint8Array([1]));
+  return { path: `/files/${asset.id}`, method: "PUT", body: asset };
+}
+
+test.each(
+  ["keys", "file", "workspace"].flatMap((target) =>
+    ["revoke", "logout-all", "expire"].map((loss) => ({ target, loss })),
+  ),
+)("SA-01: $target commits after $loss during body reading", async ({ target, loss }) => {
+  const user = await register();
+  await addDevice(user.bundle.id, "approved");
+  const write = await pendingWrite(user, target);
+  const held = await holdBody(await request(write.path, user.token, write.body, "", write.method));
+  try {
+    if (loss === "revoke")
+      expect(await accounts.changeDevice(user.bundle.id, user.deviceId, "revoke")).toBe(true);
+    else if (loss === "logout-all") await accounts.removeSessions(user.bundle.id);
+    else
+      await db
+        .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
+        .bind(Date.now() - 1, await tokenHash(user.token))
+        .run();
+    expect(await accounts.session(await tokenHash(user.token))).toBeUndefined();
+  } finally {
+    held.resume();
+  }
+  expect((await held.response).status).toBe(target === "workspace" ? 201 : 200);
+  if (target === "keys") expect((await accounts.account(user.bundle.id))?.bundleVersion).toBe(2);
+  else if (target === "file") {
+    const saved = await accounts.attachment(write.path.slice("/files/".length));
+    expect(saved).toBeDefined();
+    expect(await env.FILES.get(saved!.objectKey)).not.toBeNull();
+  } else
+    expect(
+      (await accounts.listWorkspaces(user.bundle.id)).filter(
+        (w) => w.id !== user.bundle.vaults[0].id,
+      ),
+    ).toHaveLength(1);
+  expect(
+    (
+      await app.request(
+        await request(write.path, user.token, write.body, "", write.method),
+        undefined,
+        env,
+      )
+    ).status,
+  ).toBe(401);
+});
+
 test("SA-02: an approved workspace member can persist an invalid GCM event before a valid repair", async () => {
   const owner = await register();
   const member = await register();
@@ -282,14 +361,22 @@ async function signedAssertion(
   pair: CryptoKeyPair,
   id: string,
   challenge: string,
-  userHandle: string,
+  userHandle: string | undefined,
+  details: { origin?: string; rpId?: string; flags?: number; counter?: number } = {},
 ) {
   const encoder = new TextEncoder();
   const client = encoder.encode(
-    JSON.stringify({ type: "webauthn.get", challenge, origin, crossOrigin: false }),
+    JSON.stringify({
+      type: "webauthn.get",
+      challenge,
+      origin: details.origin ?? origin,
+      crossOrigin: false,
+    }),
   );
-  const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(env.RP_ID)));
-  const auth = new Uint8Array([...rpHash, 5, 0, 0, 0, 1]);
+  const rpHash = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", encoder.encode(details.rpId ?? env.RP_ID)),
+  );
+  const auth = new Uint8Array([...rpHash, details.flags ?? 5, 0, 0, 0, details.counter ?? 1]);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", client));
   const raw = new Uint8Array(
     await crypto.subtle.sign(
@@ -313,7 +400,7 @@ async function signedAssertion(
   };
 }
 
-test("SA-03: real WebAuthn verification accepts a signed assertion with another account's userHandle", async () => {
+async function authenticator() {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
     "sign",
     "verify",
@@ -337,6 +424,11 @@ test("SA-03: real WebAuthn verification accepts a signed assertion with another 
     ...decode(jwk.y!),
   ]);
   const user = await register(encode(cose));
+  return { pair, user };
+}
+
+test("SA-03: real WebAuthn verification accepts a signed assertion with another account's userHandle", async () => {
+  const { pair, user } = await authenticator();
   const other = await register();
   const options = await app.request(await request("/auth/login/options", "", {}), undefined, env);
   const challengeCookie = options.headers.get("Set-Cookie")!.split(";")[0];
@@ -364,4 +456,52 @@ test("SA-03: real WebAuthn verification accepts a signed assertion with another 
     deviceId: user.deviceId,
     approved: true,
   });
+});
+
+test.each([
+  { kind: "valid", details: {} },
+  { kind: "origin", details: { origin: "https://other.example.org" } },
+  { kind: "rpId", details: { rpId: "other.example.org" } },
+  { kind: "challenge", details: {} },
+  { kind: "no-uv", details: { flags: 1 } },
+  { kind: "no-up", details: { flags: 4 } },
+  { kind: "signature", details: {} },
+  { kind: "no-handle", details: {} },
+  { kind: "counter-zero", details: { counter: 0 } },
+])("WebAuthn real-signature control: $kind", async ({ kind, details }) => {
+  const { pair, user } = await authenticator();
+  const options = await app.request(await request("/auth/login/options", "", {}), undefined, env);
+  const challengeCookie = options.headers.get("Set-Cookie")!.split(";")[0];
+  const optionsBody = (await options.json()) as { challenge: string };
+  const assertion = await signedAssertion(
+    pair,
+    user.credentialId,
+    kind === "challenge" ? randomToken() : optionsBody.challenge,
+    kind === "no-handle" ? undefined : encode(new TextEncoder().encode(user.bundle.id)),
+    details,
+  );
+  if (kind === "signature") {
+    const signature = decode(assertion.response.signature);
+    signature[signature.length - 1] ^= 1;
+    assertion.response.signature = encode(signature);
+  }
+  const response = await app.request(
+    await request(
+      "/auth/login/verify",
+      "",
+      assertion,
+      `${challengeCookie}; __Host-veylo_device=${user.deviceToken}`,
+    ),
+    undefined,
+    env,
+  );
+  const accepted = ["valid", "no-handle", "counter-zero"].includes(kind);
+  expect(response.status).toBe(accepted ? 200 : 400);
+  if (accepted)
+    expect(await response.json()).toMatchObject({ userId: user.bundle.id, approved: true });
+  else {
+    expect(await response.json()).toEqual({ error: kind === "signature" ? "" : "PASSKEY_INVALID" });
+    expect(response.headers.get("Set-Cookie") ?? "").not.toContain("__Host-veylo_session=");
+    expect((await accounts.passkey(user.credentialId))?.counter).toBe(0);
+  }
 });

@@ -22,6 +22,8 @@
 
 ## 判定概要
 
+以下は初回監査時点の判定。追加調査後の最新判定は末尾の「追加調査 / 2026-11-17」に記載する。
+
 確認済み: **High 1件、Medium 1件、Low 1件。Criticalは未確認**。
 別にリソース上限についてMedium相当の疑い1件を残す。重大度は影響と成立条件、検証状況は証拠の強さを表す。アカウントを持たない第三者によるVault復号、他アカウントへの認証バイパス、GCMの偽造成功は確認していない。
 
@@ -177,3 +179,116 @@
 - [RFC 9106 §4・§7.4](https://www.rfc-editor.org/rfc/rfc9106.html#section-4): Argon2idのパラメータ。Veyloの64MiB/t=3/p=1はRFCの64MiB/t=3/p=4と完全には同じではない。
 - [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final): GCM、AAD、IV一意性と鍵当たりの呼出し制約。
 - [Cloudflare Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/): レート制限は拠点単位・近似的であり、厳密なグローバル上限ではない。
+
+## 追加調査 / 2026-11-17 — FOLLOWUPの照合と再現
+
+[SECURITY_AUDIT_FOLLOWUP.md](SECURITY_AUDIT_FOLLOWUP.md) の11項目と添付キャッシュの追加疑義を、`f6d855cb0081710c7502a09ad5f561ce7a3b65f2` / v0.1.57で調査した。前回対象からプロダクションコードに差はない。今回も修正・形式変更・依存更新は行わず、監査記録と再現テストだけを追加した。修正リリースではないためバージョンは維持する。上の検証件数は初回監査の記録として残し、以下を追加調査時点の結果とする。
+
+**追加後の判定: ConfirmedはHigh 1件、Medium 2件、Low 1件。SA-04はMedium相当のSuspectedを維持。** SA-01の影響経路とSA-03の入力条件を拡張確認し、添付キャッシュの疑義を **SA-05 / Medium / Confirmed** とした。Critical、別アカウントへの認証バイパス、GCM偽造成功は今回も確認していない。テスト成功には欠陥の再現成功を含み、修正完了や安全性の合格を意味しない。
+
+### SA-01の追加再現 — 鍵更新・添付登録・共有作成
+
+**証拠:** [追加D1/R2テスト](../scripts/security-audit.test.ts#L227)。実HonoとRepository、隔離したworkerdのD1/R2を使用し、Requestの本文読取りだけを認証middleware通過後に停止する。停止中に別操作で端末を失効、全sessionを削除、または当該sessionの`expires_at`を過去に変更し、`accounts.session`が取得不能であることを確認して再開した。全session削除は実Repositoryを直接呼び、期限切れは実時間待機ではなくDB状態で制御した。
+
+**期待:** 確定前に呼出し元の権限を失った操作は拒否され、D1/R2に新しい副作用を残さない。
+
+| 対象 | 失効 / 全session終了 / 期限切れの実際の結果 |
+| --- | --- |
+| `POST /api/keys` | 3条件とも200。既存鍵束を入力した更新で`bundleVersion`が1→2になった |
+| `PUT /api/files/:id` | 3条件とも200。D1の添付登録とR2オブジェクトが残った |
+| `POST /api/workspaces` | 3条件とも201。個人Vaultとは別に共有Vaultが作成された |
+
+各条件で、失効後に新規開始した同じ要求は401。初回監査2件と合わせ、SA-01が同期・端末承認だけの問題ではないことを確認した。鍵更新はCAS、添付は所有者・membership・鍵世代のSQL条件を持つが、actor sessionの有効性を確定条件へ含めていない。共有作成のD1 batchも同様である。
+
+**未検証:** native workerdでの認可後/確定前のWS競合、実ネットワークの遅延本文、共有停止・招待・参加・改名それぞれの競合、実時間のsession/recent期限超過。既存のnative WSテストは失効後のメッセージ拒否を確認するが、進行中の競合の証拠にはしない。修正時は全変更APIとWSの確定条件を調べ、単なる直前の再SELECTで済ませない。
+
+### SA-02の追加再現 — HTTP pullのページ境界
+
+**証拠:** [Chromium/IndexedDBテスト](../tests/vault.test.ts#L1840)。正常→GCM不正→別ページの正常という同じ履歴を、単一pullと1イベントずつの複数pullで比較した。実AES-GCM・共有鍵・`syncNow`を使用し、HTTP応答だけを置換した。
+
+**期待:** 正常データと未送信編集を保ち、異常を表示した上で他ページと認証できる修復を取得できる。**実際:** どちらも不正イベントで停止し、後続ページは保存されない。単一pullでは取得cursorが未確定、分割pullでは先行する正常イベントのcursor=1だけが確定する。末尾へ正常な修復を追加しても同じ位置で失敗する。成功済みのページが境界前にあっても、SA-02は回復しない。
+
+今回の分割はページ境界のロジック確認であり、サーバーの実100件/1,000,000bytes境界を再現したものではない。WS受信、旧鍵/新鍵、初回共有端末、未送信編集を持つ端末との全組合せ、および復旧実装の検証は残る。
+
+**復旧仕様で必要な条件:** 受信したが認証していないイベントの記録を、信頼済みrevision/version/headと分離する。他ページを継続取得しても、失敗イベントのversionをoutboxのbaseVersionへコピーしない。同じページの認証済み後続スナップショットから復旧する場合は、ページ/Vault/鍵世代/CRDTの対応と既知履歴の後退を検証し、欠落表示を残す。現行`quarantine`はversion・baseVersion・headを進めるため、GCM例外を一律falseに変更するだけではこの条件を満たさない。これは修正の受入条件であり、実装済みの保証ではない。
+
+### SA-03の追加検証 — モックなしのWebAuthn異常系
+
+**証拠:** [実署名の対照9件](../scripts/security-audit.test.ts#L461)。各ケースに独立したP-256鍵、credential、challengeを用意し、アプリの`/auth/login/verify`と実SimpleWebAuthnを通した。HTTPのOriginは正常に保ち、署名対象の値だけを一条件ずつ変更した。
+
+| 入力条件 | 期待 | 実際 |
+| --- | --- | --- |
+| 正常な署名・Origin・rpIdHash・challenge・UP/UV・userHandle | 受理 | 200、credential所有者のapproved session |
+| 誤Origin / 誤rpIdHash / 誤challenge / UVなし / UPなし | それぞれ拒否 | 5条件とも400 `PASSKEY_INVALID`、session Cookieなし、counter更新なし |
+| 正常入力の署名だけを1bit変更 | 拒否 | 400、session Cookieなし、counter更新なし。検証結果falseのためエラー本文は空文字 |
+| userHandleを省略し、他は正常 | discoverable loginとして拒否 | **200、credential所有者のapproved session**。SA-03の追加成立条件 |
+| 保存counter=0、正常署名の応答counter=0 | 受理 | 200。counterを増やさない認証器のAPI側対照 |
+
+初回の別アカウントuserHandleの再現も成功した。[WebAuthn §7.2 step 6](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)では事前にユーザーを特定しない場合にuserHandleの存在とcredential所有者の対応確認を要求する。今回の正常対照は、他の入力不備によって異常系の拒否が隠れないためのもの。登録・再認証の同等な実署名異常系、iOS/Safari、Android/Chrome、Windows Hello、外部キー、synced Passkeyは未検証で、実機項目を完了扱いにはしない。
+
+### SA-05 / Medium / Confirmed — 未認証添付のキャッシュが再取得とバックアップを妨げる
+
+**対象:** [認証前のキャッシュ保存](../apps/web/src/application/vault.client.ts#L1513)、[その後の復号](../apps/web/src/application/vault.client.ts#L1501)、[全キャッシュ添付を検証するバックアップ](../apps/web/src/application/backup.client.ts#L28)。FOLLOWUP末尾のNeeds Reviewを、[再現2条件](../tests/vault.test.ts#L2290)によりConfirmedへ更新する。
+
+**根本原因:** `loadAttachment`はスキーマと要求IDだけを確認し、GCM認証や鍵/Vaultの対応検査より前に`uploaded: 1`で永続化する。失敗後はキャッシュが優先され、再取得・隔離・復旧操作がない。`writeBackup`は参照の有無を問わずキャッシュされた全添付を復号するため、未認証キャッシュ1件でも書出しが失敗する。
+
+**成立条件:** 解除中の端末に、要求IDが一致する形式上有効な不正添付を初回ダウンロードさせる。改変されたサーバー応答・保存データ破損、または不正添付を用意できる共有編集者が入口となり得る。今回はクライアント側のHTTP応答を置換して実証した。通常の添付APIは既存オブジェクトの不一致な上書きを拒否するため、第三者が任意の既存添付をAPIで差し替えられることを意味しない。
+
+**入力・期待・実際:**
+
+1. 正常な添付を実AES-GCMで生成し、contentだけを認証不能なbytesへ変更する。別条件では同一添付ID・未知のVault IDの暗号化添付を返す。未送信ページと別の正常なローカル添付も保存する。
+2. **期待:** 不正添付は使用可能なキャッシュへ入らず、正常応答に戻った後は安全に再取得できる。既存のページ・outbox・正常添付・バックアップの回復経路を保持する。
+3. **実際:** 2条件とも表示は拒否するが、不正添付がIndexedDBに残る。応答を正常化して再試行し、さらにロック/再解除しても失敗し、HTTP取得は初回の1回だけ。Blob URLは作られない。バックアップ書出しも失敗する。
+4. 未送信queueは不変で、別の正常添付は表示可能。不正な遠隔キャッシュの1行だけをテスト内で取り除くと正常応答を取得し、表示とバックアップが成功した。これは原因を切り分ける対照であり、利用者向けの復旧機能ではない。
+
+**影響と限界:** 添付閲覧に加え、当該ローカルストアのバックアップ作成を継続して妨げるためMedium。平文漏洩・GCM偽造・既存正常データの削除は確認していない。別Vault条件は鍵を持たないVaultの応答であり、別Vaultの平文を表示できたという結果ではない。ダウンロード中にロックした既存テストにも保存内容の検査を追加し、暗号文が残っても平文URLを返さないことを再確認した。
+
+**修正の受入条件:** 復号・対応検査・ロック世代確認が成功するまで使用可能なキャッシュへ入れない。既存の不正遠隔キャッシュには、正常データと未送信添付を失わない隔離・再取得の操作を設ける。未知の鍵世代を一律破損として削除せず、鍵更新後の再試行と区別する。バックアップが不正添付を黙って省略して成功したように見せない。SA-02と同様に、認証失敗と認証済みだが不正な内容を分けて扱う。
+
+### FOLLOWUPの全項目の到達点と残件
+
+表の「部分検証」は完了を意味しない。実機・本番・長期負荷・災害試験について、ローカルテストを代用しない。
+
+| 項目 / 優先 | 今回の状態・証拠 | 残る検証・判断 |
+| --- | --- | --- |
+| 失効競合 / P1 | **追加9条件でSA-01を再確認。** 鍵更新・添付登録・共有作成を上記の3種類の権限喪失と競合させた | native WSの認可後競合、残る共有管理API、実期限、修正後の副作用なしの検証 |
+| 不正暗号文の回復 / P1 | **部分検証。** 単一/複数pullで停止を再現し、信頼済み状態と受信位置の分離を受入条件として整理 | 実100件/bytes境界、WS、鍵世代、初回端末、outboxとの組合せと復旧実装 |
+| 保存・接続予算 / P1 | **SA-04はSuspectedのまま。** `pageSize`の100件/1,000,000bytes制限、履歴trigger、添付登録、`getWebSockets`によるfan-outを再読。毎時清掃はchallenge/session/招待の期限切れだけで、本文履歴・R2のGCではない | 想定利用者数・期間・保存/接続予算の決定。隔離D1/R2でbytes・CPU/メモリ・接続数・復帰時間・費用を測定。枯渇閾値は未計測 |
+| WebAuthn実機・異常系 / P1 | **APIの実署名異常系を部分完了。** 正常2条件、拒否6条件、userHandle省略の欠陥1条件 | 登録/再認証の異常系と各実機。APIでcounter0を受理してもsynced Passkeyの実機確認にはならない |
+| Cloudflare本番設定・バックアップ / P1 | **コードのみ確認。** 本番テンプレートはHTTPS Origin/RP ID、`workers_dev: false`、custom domain、observability/traces無効。`upload_source_maps: true`はアップロード設定であり公開URLの有無を証明しない | 本番に未接続。運用者による実route・secret・WAF・権限・ログ・公開asset/ソースマップ・D1/R2保持/復元のread-only確認と、隔離コピーでの復元演習 |
+| Yjs/BlockNote fuzzing / P2 | **既存の決定的テストを再実行。** 不正snapshot、未解決依存、形式・サイズ・mergeの拒否を確認。`identify`の子ブロック再帰とYjs/BlockNote処理に独立したCPU/メモリ実行上限は見当たらない | 隔離worker/browserに外側から期限・メモリ上限を設けた生成試験は未実施。深いchildren/型衝突/小入力増幅、失敗前後のqueue/cursorをseed付きで確認 |
+| nonce予算・独立暗号レビュー / P2 | **コード・仕様の照合。** 下記の鍵用途と条件付き計算を追加。衝突・暗号破りは未確認 | 全端末の実seal回数・鍵寿命、実機KDF時間・攻撃コスト、独立専門家のレビューは未実施 |
+| 悪意あるサーバーの鮮度・完全性 / P2 | **仕様・コードの限界を再確認。** GCMのAADはrevision等を結合するが、サーバー採番のversion/cursorや履歴全体の完全性を認証しない。`assertHistoryHead`は保存済みheadとの比較だけ | 未見イベント隠蔽・初回履歴・DB消去の追加モデル試験は未実施。外部checkpoint/端末間照合を必要とするか製品判断。新しい脆弱性件数には加算しない |
+| 強制終了・eviction・災害復旧 / P2 | **制御された失敗試験まで。** IndexedDB transaction・outbox保持・D1 trigger rollback・WS復帰と、下記E2Eの空プロファイル復元を確認 | OS/ブラウザ強制終了、quota/eviction、DO eviction/リージョン障害、D1/R2を揃えた実災害復旧は未実施。450msの未保存編集やDB全消去を保護する保証はない |
+| 配信JS・Turnstile供給経路 / P2 | **リポジトリ内の経路のみ確認。** CSPは特定loaderを許可。deployは本番設定からビルドし、secretを一時ファイルのmode0600で渡しfinallyで削除。固定依存の既知アドバイザリは下記の照会時点で検出なし | 実CI/CD権限・監査ログ・依存更新承認・侵害検知/停止手順と外部loaderの配信内容は未検証。許可された悪意あるJSから非extractable鍵で平文を守る保証はない |
+| Passkey/承認端末の全喪失 / P2 | **復号と認証復旧を分離。** バックアップは空プロファイルへ復元可能。`assertCompatible`は別鍵束への直接復元を拒否し、`connect`はbundle/accountの一致を要求。既存bundle IDの再登録は`ACCOUNT_EXISTS` | 復旧鍵でサーバー認証やpending承認を代替するフローはない。新アカウントへの直接バックアップ取込みを可能とは判断しない。移行の製品要件と実利用者手順の設計・検証が必要 |
+| 添付キャッシュ / 追加疑義 | **SA-05 / Medium / Confirmed。** 認証失敗・未知Vault・ロック中完了を実Chromium/IndexedDBで確認 | 安全なキャッシュ確定、既存不正キャッシュの隔離・再取得、バックアップの明示的な回復手順 |
+
+### nonce・保存量・災害復旧の評価条件
+
+`seal`は毎回12bytesのCSPRNG IVを使う。[NIST SP 800-38D §8.3](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf)の乱数IVに対する鍵当たりの呼出し上限は、同じ鍵の全端末・全用途を合算して`2^32`。用途別AADはnonceの衝突予算を分離しない。VMK/共有鍵にはItem Keyのラップ、添付鍵のラップ、ワークスペース名、所有者用共有鍵ラップ、バックアップmanifest等の該当する用途を合算する。KEK/復旧鍵はVMK世代のラップを数え、更新ごとの新しいItem Key/添付鍵による本文暗号化とは区別する。
+
+独立一様な96bit IVを仮定した衝突確率の上界`q(q-1)/2^97`をBunで計算し、`q=1,000,000`で約`6.31e-18`、`q=2^32`で約`1.16e-10`を得た。これは利用回数を仮定した計算であり、実際の利用量の測定・CSPRNGの検証・NIST適合性の認証ではない。端末横断のカウンターも上限強制も現行実装にはなく、運用上の寿命を確定できない。Argon2idの実装は64MiB/t=3/p=1を維持し、[RFC 9106 §4](https://www.rfc-editor.org/rfc/rfc9106.html#section-4)の64MiB/t=3/p=4との差を解消したとは扱わない。
+
+履歴triggerは現行itemに加えrevisionとsync_eventへ暗号化スナップショットを保存する。大きさSのスナップショットをN回更新すれば、これらの暗号文だけで概ね`(2N+1)S`となる（同程度のサイズを仮定し、索引・行メタデータ・ローカル複製を除く）。これはSQLからの容量見積りで、負荷測定や課金額の実測ではない。[Cloudflareのrate limit](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)を総保存量・同時接続数の予算へ読み替えない。
+
+[D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)はD1の復元機能であり、R2添付・ブラウザの未同期outbox・Passkey/端末承認をまとめて回復する手順の証明にはならない。保持期間や利用可否は実環境で確認し、D1登録と対応するR2オブジェクト、鍵束、バックアップを揃えた復元と復号を隔離環境で検証する必要がある。本番の復元・負荷試験は実施していない。
+
+### 追加調査の検証記録
+
+| コマンド | 今回の結果 |
+| --- | --- |
+| `bun install --frozen-lockfile --ignore-scripts` | 成功、lockfile変更なし。Bun 1.4.4 |
+| `bun run lint` / `bun run lint:types` / `bun run typecheck` | 成功、102ファイル。閾値・抑制・除外の変更なし |
+| `bun test --preload ./scripts/bun-compat.ts scripts/security-audit.test.ts` | **22件成功**。初回4件、SA-01の追加9条件、WebAuthnの対照9条件 |
+| `bun run test tests/vault.test.ts -t 'SA-0[25]\|downloaded attachment'` | **5件成功**。SA-02の2条件、SA-05の2条件、ロック中の添付完了1件 |
+| `bun run test:coverage` | **26ファイル・650件成功**。statements 89.11%、branches 85.86%、functions 85.41%、lines 90.24%。既存閾値を維持 |
+| `bun run test:cloudflare` | **19件成功**。実workerd/D1/R2/native WSの既存回帰。認可後のnative WS競合を追加実証したものではない |
+| `bun run test:deploy` | **25件成功**。ローカルfixtureのみで実デプロイではない |
+| `bun run db:migrate` / `bun run test:e2e` | 既存3マイグレーションをローカルだけへ適用。**37件成功・PWA専用2件skip**。空プロファイルへのバックアップ復元を含む |
+| `bun run test:pwa` | 権限付き再実行で本番モードのclient/Worker/公開シェルをビルドし、**2件成功**。ローカルpreviewのCSP・API境界・オフライン再読込を確認 |
+| `bun audit --json` | ネットワーク権限付きの再実行で終了0・`{}`。照会時の既知アドバイザリ検出なし |
+
+ローカル待受は初回`listen EPERM`、依存監査は初回`DNSResolveFailed`となり、権限付き再実行で解消した。初回ビルドはesbuildの`The service was stopped`で終了し、権限付きの`test:pwa`ではビルドを含め成功したが、停止原因は特定していない。追加テスト作成時には、個人Vaultも含む共有一覧の期待件数、署名検証falseのエラー本文、テスト関数の複雑度に不備があり、テストを修正して再実行した。これらは新しいアプリ欠陥に数えない。プロダクションコードは変更していないため変異テスト全件の再実行は省略した。Git HTTPS認証は利用できず、成果物のmain反映には接続済みGitHubのGit Data APIを使用する。
+
+**修正順序:** SA-01を最優先とし、SA-02の同期回復とSA-05の添付/バックアップ回復、SA-03のuserHandle対応確認を続ける。SA-04の予算決定・計測と本番設定/実機検証は並行して残す。今回の追記によりFOLLOWUP全項目が完全検証・修正済みになったとは扱わない。
