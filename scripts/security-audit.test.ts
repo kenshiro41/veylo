@@ -1,0 +1,367 @@
+import type { D1Database, DurableObjectState } from "@cloudflare/workers-types";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { Miniflare } from "miniflare";
+import { app, type Env } from "../apps/api/src/index";
+import { PageRoom } from "../apps/api/src/page-room";
+import { D1AccountRepository } from "../packages/db/src/index";
+import { randomToken, tokenHash } from "../packages/auth/src/index";
+import { encode, decode, encryptItem, decryptItem } from "../packages/crypto/src/index";
+import { keyBundleSchema, pullSchema } from "../packages/shared/src/index";
+import legacy from "../tests/fixtures/legacy-backup.json";
+import { encryptedItem } from "../tests/fixtures/encrypted";
+import { humanCookie } from "../tests/fixtures/human";
+
+// Audit characterizations intentionally assert vulnerable behavior, without changing production code.
+const origin = "https://audit.example.org";
+let runtime: Miniflare;
+let db: D1Database;
+let accounts: D1AccountRepository;
+let env: Env;
+
+beforeAll(async () => {
+  runtime = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "security-audit",
+          compatibilityDate: "2026-11-10",
+          manifest: {
+            mainModule: "worker.js",
+            modules: {
+              "worker.js": {
+                type: "esm",
+                contents: "export default { fetch() { return new Response(null); } }",
+              },
+            },
+          },
+          env: { DB: { type: "d1", id: "security-audit" } },
+        },
+      },
+    ],
+  });
+  db = (await runtime.getD1Database("DB")) as unknown as D1Database;
+  accounts = new D1AccountRepository(db);
+  for (const name of ["0000_young_marrow.sql", "0001_atomic_events.sql", "0002_workspaces.sql"]) {
+    const migration = await Bun.file(
+      new URL(`../packages/db/migrations/${name}`, import.meta.url),
+    ).text();
+    for (const sql of migration.split("--> statement-breakpoint").filter((sql) => sql.trim()))
+      await db.prepare(sql).run();
+  }
+  env = {
+    DB: db,
+    APP_ORIGIN: origin,
+    RP_ID: new URL(origin).hostname,
+    TURNSTILE_SITE_KEY: "0x4audit-site-key",
+    TURNSTILE_SECRET_KEY: "audit-only-secret",
+    RATE_LIMITER: { limit: async () => ({ success: true }) },
+    AUTH_LIMITER: { limit: async () => ({ success: true }) },
+  } as unknown as Env;
+  // Only the binding transport is local; notification authorization uses the real PageRoom.
+  env.PAGES = {
+    idFromName: (name: string) => name,
+    get: (name: string) => ({
+      fetch: (request: Request) =>
+        new PageRoom(
+          {
+            id: { equals: (other: string) => name === other },
+            getWebSockets: () => [],
+          } as unknown as DurableObjectState,
+          env,
+        ).fetch(request),
+    }),
+  } as unknown as Env["PAGES"];
+});
+afterAll(async () => {
+  await runtime?.dispose();
+});
+
+async function register(publicKey = "AAAA", credentialId = randomToken()) {
+  const bundle = keyBundleSchema.parse({
+    ...legacy.bundle,
+    id: crypto.randomUUID(),
+    vaults: [{ ...legacy.bundle.vaults[0], id: crypto.randomUUID() }],
+  });
+  const token = randomToken();
+  const deviceToken = randomToken();
+  const deviceId = crypto.randomUUID();
+  await accounts.register({
+    bundle,
+    deviceId,
+    deviceHash: await tokenHash(deviceToken),
+    name: "audit",
+    sessionHash: await tokenHash(token),
+    expiresAt: Date.now() + 600000,
+    credential: { id: credentialId, publicKey, counter: 0, transports: [] },
+  });
+  return { bundle, token, deviceToken, deviceId, credentialId };
+}
+async function addDevice(userId: string, status: "approved" | "pending") {
+  const id = crypto.randomUUID();
+  await accounts.addDevice({
+    id,
+    userId,
+    tokenHash: randomToken(),
+    name: "audit",
+    status,
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  });
+  return id;
+}
+async function request(path: string, token: string, body: unknown, cookies = "") {
+  const serialized = JSON.stringify(body);
+  return new Request(`${origin}/api${path}`, {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "X-Veylo-Request": "1",
+      "Content-Type": "application/json",
+      "Content-Length": String(new TextEncoder().encode(serialized).length),
+      Cookie: `__Host-veylo_session=${token}; ${await humanCookie(env.TURNSTILE_SECRET_KEY)}; ${cookies}`,
+    },
+    body: serialized,
+  });
+}
+async function holdBody(request: Request) {
+  const reading = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const text = request.text.bind(request);
+  request.text = async () => {
+    reading.resolve();
+    await resume.promise;
+    return text();
+  };
+  const response = Promise.resolve(app.fetch(request, env));
+  await Promise.race([
+    reading.promise,
+    response.then((result) => {
+      throw new Error(`Request ended before body gate: ${result.status}`);
+    }),
+  ]);
+  return { response, resume: () => resume.resolve() };
+}
+
+test("SA-01: a request authorized before revocation can approve a pending device afterwards", async () => {
+  const user = await register();
+  await addDevice(user.bundle.id, "approved");
+  const pending = await addDevice(user.bundle.id, "pending");
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const changeDevice = accounts.changeDevice.bind(accounts);
+  // Schedule the race at the persistence boundary; execute every real authorization query.
+  const gate = spyOn(D1AccountRepository.prototype, "changeDevice").mockImplementation(
+    async (userId, id, action) => {
+      if (id === pending && action === "approve") {
+        entered.resolve();
+        await resume.promise;
+      }
+      return changeDevice(userId, id, action);
+    },
+  );
+  const response = app.request(
+    await request(`/devices/${pending}/approve`, user.token, {}),
+    undefined,
+    env,
+  );
+  await entered.promise;
+  try {
+    expect(await accounts.changeDevice(user.bundle.id, user.deviceId, "revoke")).toBe(true);
+    expect(await accounts.session(await tokenHash(user.token))).toBeUndefined();
+  } finally {
+    resume.resolve();
+    await response;
+    gate.mockRestore();
+  }
+  expect((await response).status).toBe(200);
+  expect(
+    (await accounts.listDevices(user.bundle.id)).find((device) => device.id === pending)?.status,
+  ).toBe("approved");
+  expect(
+    (
+      await app.request(
+        await request(`/devices/${pending}/approve`, user.token, {}),
+        undefined,
+        env,
+      )
+    ).status,
+  ).toBe(401);
+});
+
+test("SA-01: a revoked in-flight writer commits before its real PageRoom rejects notification", async () => {
+  const user = await register();
+  await addDevice(user.bundle.id, "approved");
+  const item = encryptedItem({ vaultId: user.bundle.vaults[0].id });
+  const held = await holdBody(
+    await request("/sync", user.token, { id: item.revisionId, baseVersion: 0, item }),
+  );
+  try {
+    expect(await accounts.changeDevice(user.bundle.id, user.deviceId, "revoke")).toBe(true);
+  } finally {
+    held.resume();
+  }
+  expect((await held.response).status).toBe(503);
+  const saved = await db
+    .prepare("SELECT ciphertext FROM items WHERE id = ?")
+    .bind(item.id)
+    .first<string>("ciphertext");
+  expect(JSON.parse(saved!)).toEqual(item);
+  expect(
+    await db
+      .prepare("SELECT count(*) AS n FROM sync_events WHERE mutation_id = ?")
+      .bind(item.revisionId)
+      .first("n"),
+  ).toBe(1);
+});
+
+test("SA-02: an approved workspace member can persist an invalid GCM event before a valid repair", async () => {
+  const owner = await register();
+  const member = await register();
+  const workspaceId = crypto.randomUUID();
+  const access = {
+    vaultId: owner.bundle.vaults[0].id,
+    keyVersion: 1,
+    wrappedKey: owner.bundle.vaults[0].master,
+  };
+  await accounts.createWorkspace(owner.bundle.id, {
+    id: workspaceId,
+    ownerId: owner.bundle.id,
+    metadata: null,
+    access,
+  });
+  const invitationId = crypto.randomUUID();
+  await accounts.addInvitation({
+    id: invitationId,
+    workspaceId,
+    tokenHash: "audit-token-hash",
+    encryptedKey: access.wrappedKey,
+    expiresAt: Date.now() + 60000,
+  });
+  expect(
+    await accounts.joinWorkspace(member.bundle.id, invitationId, "audit-token-hash", {
+      ...access,
+      vaultId: member.bundle.vaults[0].id,
+    }),
+  ).toBe(true);
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  const valid = await encryptItem(key, workspaceId, 1, crypto.randomUUID(), {
+    audit: "valid repair",
+  });
+  const forged = { ...valid, revisionId: crypto.randomUUID() };
+  const push = (item: typeof valid, baseVersion: number) =>
+    request("/sync", member.token, { id: item.revisionId, baseVersion, item }).then((req) =>
+      app.request(req, undefined, env),
+    );
+  expect((await push(forged, 0)).status).toBe(200);
+  expect((await push(valid, 1)).status).toBe(200);
+  const headers = (await request("/unused", member.token, {})).headers;
+  const response = await app.request(
+    new Request(`${origin}/api/sync?workspace=${workspaceId}`, { headers }),
+    undefined,
+    env,
+  );
+  expect(response.status).toBe(200);
+  const history = pullSchema.parse(await response.json());
+  expect(history.events.map((event) => event.item)).toEqual([forged, valid]);
+  const failure = await decryptItem(key, history.events[0].item).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(DOMException);
+  expect(await decryptItem(key, history.events[1].item)).toEqual({ audit: "valid repair" });
+});
+
+function derInteger(bytes: Uint8Array) {
+  let offset = 0;
+  while (offset < bytes.length - 1 && bytes[offset] === 0) offset++;
+  const value = [...bytes.subarray(offset)];
+  if (value[0] & 128) value.unshift(0);
+  return [2, value.length, ...value];
+}
+async function signedAssertion(
+  pair: CryptoKeyPair,
+  id: string,
+  challenge: string,
+  userHandle: string,
+) {
+  const encoder = new TextEncoder();
+  const client = encoder.encode(
+    JSON.stringify({ type: "webauthn.get", challenge, origin, crossOrigin: false }),
+  );
+  const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(env.RP_ID)));
+  const auth = new Uint8Array([...rpHash, 5, 0, 0, 0, 1]);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", client));
+  const raw = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      pair.privateKey,
+      new Uint8Array([...auth, ...hash]),
+    ),
+  );
+  const signature = [...derInteger(raw.subarray(0, 32)), ...derInteger(raw.subarray(32))];
+  return {
+    id,
+    rawId: id,
+    type: "public-key",
+    clientExtensionResults: {},
+    response: {
+      clientDataJSON: encode(client),
+      authenticatorData: encode(auth),
+      signature: encode(new Uint8Array([48, signature.length, ...signature])),
+      userHandle,
+    },
+  };
+}
+
+test("SA-03: real WebAuthn verification accepts a signed assertion with another account's userHandle", async () => {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+    "verify",
+  ]);
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const cose = new Uint8Array([
+    165,
+    1,
+    2,
+    3,
+    38,
+    32,
+    1,
+    33,
+    88,
+    32,
+    ...decode(jwk.x!),
+    34,
+    88,
+    32,
+    ...decode(jwk.y!),
+  ]);
+  const user = await register(encode(cose));
+  const other = await register();
+  const options = await app.request(await request("/auth/login/options", "", {}), undefined, env);
+  const challengeCookie = options.headers.get("Set-Cookie")!.split(";")[0];
+  const optionsBody = (await options.json()) as { challenge: string };
+  const assertion = await signedAssertion(
+    pair,
+    user.credentialId,
+    optionsBody.challenge,
+    encode(new TextEncoder().encode(other.bundle.id)),
+  );
+  const response = await app.request(
+    await request(
+      "/auth/login/verify",
+      "",
+      assertion,
+      `${challengeCookie}; __Host-veylo_device=${user.deviceToken}`,
+    ),
+    undefined,
+    env,
+  );
+  expect(response.status).toBe(200);
+  // Identity still comes from the signed credential: this is not an account-takeover proof.
+  expect(await response.json()).toEqual({
+    userId: user.bundle.id,
+    deviceId: user.deviceId,
+    approved: true,
+  });
+});

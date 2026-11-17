@@ -1837,6 +1837,41 @@ it("rejects an unauthentic conflict without storing it or losing the pending edi
   expect(await db.revisions.count()).toBe(1);
 });
 
+it("SA-02: an invalid GCM event blocks later shared history even after a valid repair", async () => {
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "audit shared workspace");
+  await db.meta.put({ key: "workspaces", value: [workspace] });
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  await switchWorkspace(workspace.id);
+  const sharedKeys = new Map(initial.keys);
+  await unlockWorkspaces(sharedKeys, initial.bundle, [workspace]);
+  const key = sharedKeys.get(workspace.id)!;
+  const page = { ...createItem(), title: "good shared page" };
+  const first = await encryptItem(key, workspace.id, 1, page.id, page);
+  const forged = { ...first, revisionId: crypto.randomUUID() };
+  const laterPage = { ...createItem(), title: "unrelated later page" };
+  const later = await encryptItem(key, workspace.id, 1, laterPage.id, laterPage);
+  const events = [syncEvent(first, 1, 1), syncEvent(forged, 2, 2), syncEvent(later, 1, 3)];
+  mockApi((path) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
+    const page = events.filter((event) => event.cursor > cursor);
+    return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  await expect(syncNow()).rejects.toThrow();
+  expect((await db.items.get(first.id))?.item).toEqual(first);
+  expect(await db.items.get(later.id)).toBeUndefined();
+  expect(await db.meta.get(`quarantine:${workspace.id}:${first.id}`)).toBeUndefined();
+  expect(await db.meta.get(`cursor:${workspace.id}`)).toBeUndefined();
+  const repaired = await encryptItem(key, workspace.id, 1, page.id, { ...page, title: "repaired" });
+  events.push(syncEvent(repaired, 3, 4));
+  await expect(syncNow()).rejects.toThrow();
+  expect((await db.items.get(first.id))?.item).toEqual(first);
+  expect(await db.items.get(later.id)).toBeUndefined();
+  sharedKeys.clear();
+});
+
 it("rejects an authenticated shared page colliding with a personal page ID", async () => {
   const personal = { ...createItem(), title: "Personal page" };
   await save(personal);
