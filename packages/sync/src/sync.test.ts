@@ -54,6 +54,87 @@ afterEach(async () => {
 });
 
 describe("sync trust boundaries and recovery", () => {
+  it("never rebases pending edits or trusted heads from unauthenticated events and accepts a valid repair", async () => {
+    const db = store();
+    const transport = server();
+    const good = encrypted();
+    await db.apply(await transport.push({ id: good.revisionId, item: good, baseVersion: 0 }));
+    const local = encrypted(good.id);
+    await db.save(local);
+    const queued = await db.queue.toArray();
+    const bad = encrypted(good.id);
+    const event = await transport.push({ id: bad.revisionId, item: bad, baseVersion: 1 });
+    event.version = 999;
+    const validate = async (item: EncryptedItem) =>
+      item.revisionId === bad.revisionId ? ("unauthenticated" as const) : true;
+    await synchronize(db, transport, undefined, validate);
+    expect(await db.items.get(good.id)).toEqual({ id: good.id, item: local, version: 1 });
+    expect(await db.queue.toArray()).toEqual(queued);
+    expect((await db.meta.get(`sync-head:${vaultId}`))?.value).toBe(1);
+    expect((await db.meta.get("cursor"))?.value).toBe(2);
+    expect(await db.revisions.get(bad.revisionId)).toBeUndefined();
+    expect(await db.conflicts.count()).toBe(0);
+    const repaired = encrypted(good.id);
+    const repair = { item: repaired, mutationId: repaired.revisionId, version: 3, cursor: 3 };
+    transport.events.push(repair);
+    transport.items.set(good.id, repair);
+    await synchronize(db, transport, undefined, validate);
+    expect((await db.conflicts.get(good.id))?.remote).toEqual(repaired);
+    expect((await db.conflicts.get(good.id))?.version).toBe(3);
+    expect(await db.queue.toArray()).toEqual(queued);
+    expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toEqual({ item: bad });
+  });
+
+  it.each(["pull", "conflict"])(
+    "keeps the cursor, trusted state and outbox if an unauthenticated %s cannot be persisted",
+    async (channel) => {
+      const db = store();
+      const transport = server();
+      const bad = encrypted();
+      await transport.push({ id: bad.revisionId, item: bad, baseVersion: 0 });
+      if (channel === "conflict") await db.save(encrypted(bad.id));
+      const before = await db.items.toArray();
+      const queued = await db.queue.toArray();
+      const fail = (key: string) => {
+        if (key.startsWith("unverified:")) throw new Error("disk full");
+      };
+      db.meta.hook("creating", fail);
+      try {
+        await expect(
+          synchronize(db, transport, undefined, async () => "unauthenticated"),
+        ).rejects.toThrow("disk full");
+      } finally {
+        db.meta.hook("creating").unsubscribe(fail);
+      }
+      expect(await db.items.toArray()).toEqual(before);
+      expect(await db.queue.toArray()).toEqual(queued);
+      expect(await db.meta.toArray()).toEqual([]);
+      expect(await db.conflicts.count()).toBe(0);
+    },
+  );
+
+  it("isolates an unauthenticated conflict even when its claimed version rolls back trusted state", async () => {
+    const db = store();
+    const good = encrypted();
+    await db.apply({ item: good, mutationId: good.revisionId, version: 7, cursor: 7 });
+    await db.save(encrypted(good.id));
+    const queued = await db.queue.toArray();
+    const bad = encrypted(good.id);
+    const transport = {
+      async push() {
+        throw new ApiError(409, { item: bad, version: 1 });
+      },
+      async pull(cursor: number) {
+        return { events: [], cursor, more: false };
+      },
+    };
+    await db.meta.put({ key: "cursor", value: 7 });
+    await synchronize(db, transport, undefined, async () => "unauthenticated");
+    expect(await db.queue.toArray()).toEqual(queued);
+    expect((await db.items.get(good.id))?.version).toBe(7);
+    expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toEqual({ item: bad });
+  });
+
   it("quarantines a rejected page, keeps its good history, and continues with later events", async () => {
     const db = store();
     const transport = server();

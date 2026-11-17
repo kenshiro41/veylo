@@ -1659,7 +1659,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
 });
 
 it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
-  "rejects an unauthentic %s update before replacing saved CRDT data or advancing the cursor",
+  "preserves saved CRDT data after an unauthentic %s update",
   async (change) => {
     const item = createItem();
     await save(item);
@@ -1685,11 +1685,22 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
     );
     useVault.setState({ cloud: true, approved: true });
 
-    await expect(syncNow()).rejects.toThrow();
+    if (change === "vault" || change === "key-generation") {
+      await expect(syncNow()).rejects.toThrow();
+      expect(await db.meta.get("cursor")).toBeUndefined();
+      expect(await db.meta.where("key").startsWith("unverified:").count()).toBe(0);
+    } else {
+      await syncNow();
+      expect((await db.meta.get("cursor"))?.value).toBe(event.cursor);
+      expect((await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`))?.value).toMatchObject(
+        {
+          item: remote,
+        },
+      );
+    }
     expect(await db.items.toArray()).toEqual(before);
     expect(await db.revisions.toArray()).toEqual(revisions);
     expect(await db.conflicts.count()).toBe(0);
-    expect(await db.meta.get("cursor")).toBeUndefined();
     expect(useVault.getState().items).toEqual([item]);
     await lockVault();
     await openVault(initial.recoveryKey, true);
@@ -1813,7 +1824,7 @@ it.each([
   },
 );
 
-it("rejects an unauthentic conflict without storing it or losing the pending edit", async () => {
+it("isolates an unauthentic conflict without trusting its version or losing the pending edit", async () => {
   const item = createItem();
   await save(item);
   const before = await db.items.toArray();
@@ -1825,20 +1836,27 @@ it("rejects an unauthentic conflict without storing it or losing the pending edi
     vi.fn(async (path: string) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
-      return Response.json({ item: remote, version: 1 }, { status: 409 });
+      if (path === "/api/sync")
+        return Response.json({ item: remote, version: 999 }, { status: 409 });
+      return syncPullResponse(path, [syncEvent(remote, 999)]);
     }),
   );
   useVault.setState({ cloud: true, approved: true });
 
-  await expect(syncNow()).rejects.toMatchObject({ name: "OperationError" });
+  await syncNow();
   expect(await db.conflicts.count()).toBe(0);
   expect(await db.items.toArray()).toEqual(before);
   expect(await db.queue.toArray()).toEqual(queued);
   expect(await db.revisions.count()).toBe(1);
+  expect(await db.meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
+  expect((await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`))?.value).toMatchObject({
+    item: remote,
+  });
+  expect(useVault.getState().syncStatus).toContain("未認証");
 });
 
 it.each([false, true])(
-  "SA-02: invalid GCM blocks repair across a pull boundary: %s",
+  "SA-02: isolates invalid GCM and accepts authenticated repair across a pull boundary: %s",
   async (boundary) => {
     const workspace = await newWorkspace(initial.bundle, initial.keys, "audit shared workspace");
     await db.meta.put({ key: "workspaces", value: [workspace] });
@@ -1853,7 +1871,7 @@ it.each([false, true])(
     const forged = { ...first, revisionId: crypto.randomUUID() };
     const laterPage = { ...createItem(), title: "unrelated later page" };
     const later = await encryptItem(key, workspace.id, 1, laterPage.id, laterPage);
-    const events = [syncEvent(first, 1, 1), syncEvent(forged, 2, 2), syncEvent(later, 1, 3)];
+    const events = [syncEvent(first, 1, 1), syncEvent(forged, 999, 2), syncEvent(later, 1, 3)];
     mockApi((path) => {
       if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
       const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
@@ -1866,22 +1884,144 @@ it.each([false, true])(
       };
     });
     useVault.setState({ cloud: true, approved: true });
-    await expect(syncNow()).rejects.toThrow();
+    await syncNow();
     expect((await db.items.get(first.id))?.item).toEqual(first);
-    expect(await db.items.get(later.id)).toBeUndefined();
+    expect((await db.items.get(first.id))?.version).toBe(1);
+    expect((await db.items.get(later.id))?.item).toEqual(later);
     expect(await db.meta.get(`quarantine:${workspace.id}:${first.id}`)).toBeUndefined();
-    expect((await db.meta.get(`cursor:${workspace.id}`))?.value).toBe(boundary ? 1 : undefined);
+    expect((await db.meta.get(`unverified:${workspace.id}:${first.id}`))?.value).toMatchObject({
+      item: forged,
+    });
+    expect((await db.meta.get(`cursor:${workspace.id}`))?.value).toBe(3);
+    expect(await db.revisions.get(forged.revisionId)).toBeUndefined();
+    expect(useVault.getState().error).toContain("隔離");
+    expect(useVault.getState().syncStatus).toContain("未認証");
     const repaired = await encryptItem(key, workspace.id, 1, page.id, {
       ...page,
       title: "repaired",
     });
     events.push(syncEvent(repaired, 3, 4));
-    await expect(syncNow()).rejects.toThrow();
-    expect((await db.items.get(first.id))?.item).toEqual(first);
-    expect(await db.items.get(later.id)).toBeUndefined();
+    await syncNow();
+    expect((await db.items.get(first.id))?.item).toEqual(repaired);
+    expect((await db.items.get(first.id))?.version).toBe(3);
+    expect((await db.items.get(later.id))?.item).toEqual(later);
+    expect((await db.meta.get(`cursor:${workspace.id}`))?.value).toBe(4);
+    expect((await history(page.id)).some((r) => r.id === first.revisionId)).toBe(true);
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+    await syncNow();
+    expect(useVault.getState().syncStatus).toContain("未認証");
     sharedKeys.clear();
   },
 );
+
+it("SA-02: preserves pending shared edits and merges a valid repair after key rotation", async () => {
+  const sharedKeys = new Map(initial.keys);
+  const workspace = await newWorkspace(initial.bundle, sharedKeys, "Team");
+  await unlockWorkspaces(sharedKeys, initial.bundle, [workspace]);
+  const rotated = await rotateWorkspace(initial.bundle, sharedKeys, workspace);
+  await unlockWorkspaces(sharedKeys, initial.bundle, [rotated]);
+  await db.meta.put({ key: "workspaces", value: [rotated] });
+  const page = { ...createItem(), title: "original" };
+  const remotePage = loadPage(page, crypto.randomUUID());
+  const first = await encryptItem(
+    sharedKeys.get(`${workspace.id}:1`)!,
+    workspace.id,
+    1,
+    page.id,
+    snapshotPage(remotePage),
+  );
+  await db.apply(syncEvent(first, 1, 1));
+  await switchWorkspace(workspace.id);
+  await save({ ...page, title: "pending local edit" });
+  const before = await db.items.get(page.id);
+  const queued = await db.queue.toArray();
+  const forged = { ...first, revisionId: crypto.randomUUID() };
+  const other = createItem();
+  const key = sharedKeys.get(workspace.id)!;
+  const later = await encryptItem(key, workspace.id, 2, other.id, other);
+  const events = [syncEvent(first, 1, 1), syncEvent(forged, 2, 2), syncEvent(later, 1, 3)];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([rotated]);
+      if (init?.method === "POST") {
+        const mutation = mutationSchema.parse(jsonBody(init));
+        const head = events.filter((event) => event.item.id === page.id).at(-1)!;
+        if (mutation.baseVersion !== head.version)
+          return Response.json({ item: head.item, version: head.version }, { status: 409 });
+        const event = syncEvent(mutation.item, head.version + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      }
+      return syncPullResponse(path, events);
+    }),
+  );
+  useVault.setState({ cloud: true, approved: true });
+  try {
+    await syncNow();
+    expect(await db.items.get(page.id)).toEqual(before);
+    expect(await db.queue.toArray()).toEqual(queued);
+    expect((await db.items.get(other.id))?.item).toEqual(later);
+    editPage(remotePage, { ...page, favorite: true });
+    const repaired = await encryptItem(key, workspace.id, 2, page.id, snapshotPage(remotePage));
+    events.push(syncEvent(repaired, 3, 4));
+    await syncNow();
+    expect(await db.queue.count()).toBe(0);
+    expect(await db.conflicts.count()).toBe(0);
+    expect(useVault.getState().items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: page.id, title: "pending local edit", favorite: true }),
+        other,
+      ]),
+    );
+    expect(await decryptItem(key, events.at(-1)!.item)).toMatchObject({
+      title: "pending local edit",
+      favorite: true,
+    });
+    expect(useVault.getState().syncStatus).toContain("未認証");
+  } finally {
+    remotePage.doc.destroy();
+    sharedKeys.clear();
+  }
+});
+
+it("SA-02: does not isolate an update or advance receipt when locking during GCM authentication", async () => {
+  const vault = initial.bundle.vaults[0];
+  const item = createItem();
+  const first = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, item.id, item);
+  const forged = { ...first, revisionId: crypto.randomUUID() };
+  const events = [syncEvent(forged)];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return syncPullResponse(path, events);
+    }),
+  );
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await gate.promise;
+    return decrypt(...args);
+  });
+  useVault.setState({ cloud: true, approved: true });
+  const syncing = expect(syncNow()).rejects.toThrow("ロック");
+  try {
+    await entered.promise;
+    await lockVault();
+  } finally {
+    gate.resolve();
+    await syncing;
+  }
+  expect(await db.items.count()).toBe(0);
+  expect(await db.meta.get("cursor")).toBeUndefined();
+  expect(await db.meta.where("key").startsWith("unverified:").count()).toBe(0);
+});
 
 it("rejects an authenticated shared page colliding with a personal page ID", async () => {
   const personal = { ...createItem(), title: "Personal page" };
@@ -1958,10 +2098,10 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
   const revisions = await db.revisions.toArray();
   event = syncEvent({ ...remote, revisionId: crypto.randomUUID() }, 2);
 
-  await expect(syncNow()).rejects.toThrow();
+  await syncNow();
   expect(await db.items.toArray()).toEqual(before);
   expect(await db.revisions.toArray()).toEqual(revisions);
-  expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(1);
+  expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(2);
   expect(await db.meta.get("cursor")).toBeUndefined();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
 });
@@ -1993,10 +2133,14 @@ it("authenticates realtime CRDT events before saving them", async () => {
   try {
     await expect.poll(() => typeof receive).toBe("function");
     receive({ data: JSON.stringify({ type: "event", event: syncEvent(remote) }) });
-    await expect(syncNow()).rejects.toMatchObject({ name: "OperationError" });
+    await syncNow();
     expect(await db.items.toArray()).toEqual(before);
     expect(await db.revisions.count()).toBe(1);
-    expect(await db.meta.get("cursor")).toBeUndefined();
+    expect((await db.meta.get("cursor"))?.value).toBe(0);
+    expect(await db.meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
+    expect((await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`))?.value).toMatchObject({
+      item: remote,
+    });
     expect(useVault.getState().items).toEqual([item]);
   } finally {
     stop();

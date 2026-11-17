@@ -44,7 +44,7 @@ import {
   type Workspace,
   type Attachment,
 } from "@veylo/shared";
-import { synchronize } from "@veylo/sync";
+import { applySyncEvent, synchronize } from "@veylo/sync";
 import { api, request, ApiError } from "@veylo/api-client";
 import { writeBackup, readBackup, restoreMissing } from "./backup.client";
 import { PageSocket } from "./page-socket.client";
@@ -515,12 +515,27 @@ function validateCandidatePage(
 }
 async function validateIncomingItem(item: EncryptedItem, isolate = false) {
   const epoch = generation;
+  let unauthenticated = false;
   const value = await decryptItem(itemKey(keys, item), item).catch((error) => {
+    assertOpenGeneration(epoch);
+    if (!isolate) throw error;
+    if (error instanceof DOMException && error.name === "OperationError") {
+      unauthenticated = true;
+      return;
+    }
     // JSON parsing happens only after both encrypted envelopes have authenticated.
-    if (isolate && error instanceof SyntaxError) return undefined;
+    if (error instanceof SyntaxError) return undefined;
     throw error;
   });
   assertOpenGeneration(epoch);
+  if (unauthenticated) {
+    report(
+      new Error(
+        "認証できない更新を隔離しました。正常な内容と未送信の編集は保持しています。所有者に確認してください",
+      ),
+    );
+    return "unauthenticated" as const;
+  }
   if (useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId)?.kind === "passwords")
     return;
   const candidate = await incomingCandidate(item.id);
@@ -1162,9 +1177,7 @@ async function syncVault(vaultId: string, currentVaultId: string, workspaces: Wo
 async function applyRealtimeEvents(events: SyncEvent[], currentVaultId: string) {
   for (const event of events) {
     if (event.item.vaultId !== currentVaultId) throw new Error("不正な保管庫の同期要求です");
-    if ((await validateIncomingItem(event.item, true)) === false)
-      await db.quarantine(event.item, event.version, event.cursor);
-    else await db.apply(event);
+    await applySyncEvent(db, event, (item) => validateIncomingItem(item, true));
   }
 }
 async function runSync() {
@@ -1174,7 +1187,9 @@ async function runSync() {
       if (!(await syncIteration())) return;
     } while (shouldSyncAgain());
     set({
-      syncStatus: "同期済み",
+      syncStatus: (await db.meta.where("key").startsWith("unverified:").count())
+        ? "未認証の更新があります。所有者に確認してください"
+        : "同期済み",
       pending: await pendingCount(),
       conflicts: await conflictCount(),
     });

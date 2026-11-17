@@ -9,7 +9,7 @@ import {
   type SyncEvent,
 } from "@veylo/shared";
 
-type ValidateItem = (item: EncryptedItem) => Promise<void | boolean>;
+type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
 
 function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
   if (
@@ -50,8 +50,6 @@ async function validateConflict(
   conflict: { item: EncryptedItem; version: number },
 ) {
   const remote = conflict.item;
-  if (remote.id !== mutation.item.id || remote.vaultId !== mutation.item.vaultId)
-    throw new Error("同期応答が送信した変更と一致しません");
   const local = await db.items.get(mutation.item.id);
   if (local && conflict.version < local.version)
     throw new Error("同期バージョンの巻き戻しを検出しました");
@@ -70,8 +68,18 @@ async function recordConflict(
   if (!(error instanceof ApiError) || error.status !== 409) throw error;
   const conflict = conflictSchema.parse(error.data);
   const remote = conflict.item;
+  if (remote.id !== mutation.item.id || remote.vaultId !== mutation.item.vaultId)
+    throw new Error("同期応答が送信した変更と一致しません");
+  const validation = await validate?.(remote);
+  if (validation === "unauthenticated") {
+    await db.meta.put({
+      key: `unverified:${remote.vaultId}:${remote.id}`,
+      value: { item: remote },
+    });
+    return;
+  }
   const local = await validateConflict(db, mutation, conflict);
-  if ((await validate?.(remote)) === false) {
+  if (validation === false) {
     await db.quarantine(remote, conflict.version);
     return;
   }
@@ -188,12 +196,23 @@ async function applyEvents(
     if (event.cursor <= cursor) throw new Error("同期イベントの順序が不正です");
     if (event.cursor > page.cursor || !inScope(bundle, sharedVaultId, event.item.vaultId))
       throw new Error("不正な同期イベント");
-    if ((await validate?.(event.item)) === false)
-      await db.quarantine(event.item, event.version, event.cursor);
-    else await db.apply(event);
+    await applySyncEvent(db, event, validate);
     cursor = event.cursor;
   }
   return page.cursor;
+}
+
+export async function applySyncEvent(db: LocalStore, event: SyncEvent, validate?: ValidateItem) {
+  const validation = await validate?.(event.item);
+  if (validation === "unauthenticated") {
+    // The pull cursor records receipt; unverified metadata never advances trusted state.
+    const item = event.item;
+    await db.meta.put({ key: `unverified:${item.vaultId}:${item.id}`, value: { item } });
+  } else if (validation === false) {
+    await db.quarantine(event.item, event.version, event.cursor);
+  } else {
+    await db.apply(event);
+  }
 }
 
 export async function synchronize(
