@@ -1,10 +1,10 @@
-import { defineConfig } from "vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { pwa, prerenderHeaders } from "./pwa";
+import { defineConfig } from "vite-plus";
+import { prerenderHeaders, pwa } from "./pwa";
 const configPath =
   process.env.VEYLO_DEPLOY_CONFIG ??
   fileURLToPath(new URL("./wrangler.dev.jsonc", import.meta.url));
@@ -34,7 +34,9 @@ export default defineConfig({
         },
       },
     }),
-    react(),
+    react({
+      compiler: true,
+    }),
     pwa(),
   ],
   build: { chunkSizeWarningLimit: 1500 },

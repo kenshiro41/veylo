@@ -49,6 +49,7 @@
     "no-implied-eval": "error",
     "no-new-func": "error",
     "no-proto": "error",
+    "no-void": "error",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "react/set-state-in-effect": "error",
@@ -66,12 +67,26 @@
     "react/no-object-type-as-default-prop": "error",
     "react/no-children-prop": "error",
     "react/no-multi-comp": "off",
+    "react/react-in-jsx-scope": "off",
+    "react/jsx-no-useless-fragment": "error",
+    "react/self-closing-comp": "error",
+    "react/button-has-type": "error",
+    "react-perf/jsx-no-new-function-as-prop": "error",
+    "react-perf/jsx-no-new-object-as-prop": "error",
+    "oxc/no-accumulating-spread": "error",
     "jsx-a11y/alt-text": "error",
     "jsx-a11y/click-events-have-key-events": "error",
     "jsx-a11y/no-static-element-interactions": "error",
     "jsx-a11y/anchor-is-valid": "error",
     "typescript/no-floating-promises": "error",
-    "typescript/no-misused-promises": "error",
+    "typescript/no-misused-promises": [
+      "error",
+      {
+        "checksVoidReturn": {
+          "attributes": false
+        }
+      }
+    ],
     "typescript/await-thenable": "error",
     "typescript/no-unsafe-assignment": "error",
     "typescript/no-unsafe-member-access": "error",
@@ -81,7 +96,38 @@
     "typescript/consistent-type-imports": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-return": "off",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "unicorn/no-useless-undefined": "warn",
     "import/no-cycle": "error",
-    "import/no-duplicates": "error"
+    "import/no-duplicates": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "react",
+            "importNames": ["useMemo", "useCallback", "memo"],
+            "message": "React Compilerによる自動メモ化を使用してください。"
+          }
+        ]
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "React",
+        "property": "useMemo"
+      },
+      {
+        "object": "React",
+        "property": "useCallback"
+      },
+      {
+        "object": "React",
+        "property": "memo"
+      }
+    ]
   }
 }
