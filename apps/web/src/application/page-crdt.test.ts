@@ -63,7 +63,8 @@ it("retains CRDT history across encrypted snapshot reloads and later offline edi
   const [a, b] = forks();
   const vaultId = crypto.randomUUID();
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
-    "encrypt", "decrypt",
+    "encrypt",
+    "decrypt",
   ]);
   text(a).delete(0, 1);
   const encrypted = await encryptItem(key, vaultId, 1, a.id, snapshotPage(a));

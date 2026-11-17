@@ -101,16 +101,16 @@ Hooksは無条件に同じ順序で呼び、依存配列に実際の参照を含
 
 `.oxlintrc.json` が設定の唯一の情報源。Vite+の既定設定探索に依存せず、`scripts/run.ts` が明示的に選択する。OxlintとtsgolintはVite+とlockfileの版で固定する。
 
-| コマンド | 用途 |
-| --- | --- |
-| `bun run lint` | 全体の通常Lint（complexity 10 classic / max-depth 3、いずれもerror） |
-| `bun run lint:types` | 通常ルールに加え、tsgolintでPromise・unsafe操作などを検査 |
-| `bun run lint:fix` | 安全な自動修正。差分を読み、型チェックと関連テストを再実行 |
-| `bun run format <path...>` | 変更ファイルをOxfmtで整形（検査のみは末尾に `--check`） |
-| `bun run typecheck` | Bunのstrict型チェック |
-| `bun run ci` | 型チェック、通常/型情報Lint、運用・Cloudflareテスト |
-| `bun run test:coverage` | 全Unit / Integration / UIと既存カバレッジ基準 |
-| `bun run test:e2e` / `bun run test:pwa` | ブラウザ操作 / 本番ビルドとオフライン動作 |
+| コマンド                                | 用途                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------- |
+| `bun run lint`                          | 全体の通常Lint（complexity 10 classic / max-depth 3、いずれもerror） |
+| `bun run lint:types`                    | 通常ルールに加え、tsgolintでPromise・unsafe操作などを検査            |
+| `bun run lint:fix`                      | 安全な自動修正。差分を読み、型チェックと関連テストを再実行           |
+| `bun run format <path...>`              | 変更ファイルをOxfmtで整形（検査のみは末尾に `--check`）              |
+| `bun run typecheck`                     | Bunのstrict型チェック                                                |
+| `bun run ci`                            | 型チェック、通常/型情報Lint、運用・Cloudflareテスト                  |
+| `bun run test:coverage`                 | 全Unit / Integration / UIと既存カバレッジ基準                        |
+| `bun run test:e2e` / `bun run test:pwa` | ブラウザ操作 / 本番ビルドとオフライン動作                            |
 
 TypeScript、React Hooks、Promise、importと既定correctnessルールを有効にする。`no-eval` / `no-implied-eval` / `no-new-func` / `no-proto` をerrorにする。Lintは認可・暗号・競合の正しさを証明しないため、[SECURITY.md](SECURITY.md)の不変条件とテストを併用する。
 

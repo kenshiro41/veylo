@@ -24,7 +24,8 @@ const candidates = args[1]
   : [resolve("docs/CODE_AUDIT.md"), resolve("CODE_AUDIT.md")];
 const available = candidates.filter((p) => existsSync(p));
 if (available.length === 0) fail(`Audit file not found. Checked: ${candidates.join(", ")}`);
-if (available.length > 1) fail(`Ambiguous audit file; pass the path explicitly: ${available.join(", ")}`);
+if (available.length > 1)
+  fail(`Ambiguous audit file; pass the path explicitly: ${available.join(", ")}`);
 const file = available[0]!;
 
 const lines = readFileSync(file, "utf8").split(/\r?\n/);

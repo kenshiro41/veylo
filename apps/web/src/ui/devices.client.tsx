@@ -72,7 +72,11 @@ export default function DeviceSettings({ close }: { close: () => void }) {
           <Field label="この端末の承認ID">
             <input readOnly value={currentDeviceId ?? ""} />
           </Field>
-          <Button label="承認状態を確認" isLoading={busy} onClick={() => void perform(checkApproval)} />
+          <Button
+            label="承認状態を確認"
+            isLoading={busy}
+            onClick={() => void perform(checkApproval)}
+          />
           <Button
             label="セッションを終了"
             isLoading={busy}
@@ -102,7 +106,9 @@ export default function DeviceSettings({ close }: { close: () => void }) {
           </h3>
           {data.devices.some((device) => device.status === "pending") && (
             <>
-              <p>新しい端末に表示された承認IDを入力してください。一致する端末だけを承認できます。</p>
+              <p>
+                新しい端末に表示された承認IDを入力してください。一致する端末だけを承認できます。
+              </p>
               <Field label="新しい端末の承認ID">
                 <input
                   value={approvalId}

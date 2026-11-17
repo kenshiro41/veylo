@@ -18,7 +18,10 @@ it("loads absent and persisted bundles", async () => {
 });
 
 it.each([
-  ["apply", false], ["apply", true], ["quarantine", false], ["quarantine", true],
+  ["apply", false],
+  ["apply", true],
+  ["quarantine", false],
+  ["quarantine", true],
 ] as const)(
   "rejects a cross-vault page ID collision during %s (pending: %s)",
   async (operation, pending) => {
@@ -32,9 +35,8 @@ it.each([
       meta: await db.meta.toArray(),
     };
     const foreign = { ...item, vaultId: crypto.randomUUID(), revisionId: crypto.randomUUID() };
-    await expect(operation === "apply"
-      ? db.apply(syncEvent(foreign, 2))
-      : db.quarantine(foreign, 2, 2),
+    await expect(
+      operation === "apply" ? db.apply(syncEvent(foreign, 2)) : db.quarantine(foreign, 2, 2),
     ).rejects.toThrow("保管庫");
     expect(await db.items.toArray()).toEqual(before.items);
     expect(await db.queue.toArray()).toEqual(before.queue);
@@ -80,10 +82,14 @@ it("rolls back quarantine and version changes if rebasing the pending edit fails
   await db.save(item);
   const before = await db.items.get(item.id);
   const queued = await db.queue.toArray();
-  const fail = () => { throw new Error("disk full"); };
+  const fail = () => {
+    throw new Error("disk full");
+  };
   db.queue.hook("updating", fail);
   try {
-    await expect(db.quarantine({ ...item, revisionId: crypto.randomUUID() }, 2, 2)).rejects.toThrow("disk full");
+    await expect(db.quarantine({ ...item, revisionId: crypto.randomUUID() }, 2, 2)).rejects.toThrow(
+      "disk full",
+    );
   } finally {
     db.queue.hook("updating").unsubscribe(fail);
   }
@@ -172,7 +178,12 @@ it("keeps the newest conflict across duplicates and reversed delivery, and rejec
   await db.apply(syncEvent(older, 2));
   expect((await db.conflicts.get(item.id))?.remote).toEqual(newer);
   await db.apply(syncEvent(newer, 3));
-  expect(await db.conflicts.get(item.id)).toEqual({ id: item.id, local, remote: newer, version: 3 });
+  expect(await db.conflicts.get(item.id)).toEqual({
+    id: item.id,
+    local,
+    remote: newer,
+    version: 3,
+  });
   const forged = { ...item, revisionId: crypto.randomUUID() };
   await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
   expect((await db.conflicts.get(item.id))?.remote).toEqual(newer);
@@ -187,7 +198,9 @@ it("rolls back the received checkpoint and conflict when saving its revision fai
   const local = { ...item, revisionId: crypto.randomUUID() };
   await db.save(local);
   const remote = { ...item, revisionId: crypto.randomUUID() };
-  const fail = () => { throw new DOMException("disk full", "QuotaExceededError"); };
+  const fail = () => {
+    throw new DOMException("disk full", "QuotaExceededError");
+  };
   db.revisions.hook("creating", fail);
   try {
     await expect(db.apply(syncEvent(remote, 2))).rejects.toThrow("disk full");

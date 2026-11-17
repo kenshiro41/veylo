@@ -145,9 +145,7 @@ export default function Document({
               value={selected.parentId ?? ""}
               hasSearch
               searchPlaceholder="親ページを検索"
-              onChange={(value) =>
-                run(() => updatePage(selected.id, { parentId: value || null }))
-              }
+              onChange={(value) => run(() => updatePage(selected.id, { parentId: value || null }))}
             />
           </InternationalizationProvider>
         </div>

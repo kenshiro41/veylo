@@ -121,41 +121,57 @@ it("rotates the final supported workspace generation and rejects further rotatio
   }
 });
 
-it.each([0, 31, 33, 32 * 102])("rejects an authenticated workspace key with %i bytes", async (size) => {
-  const id = crypto.randomUUID();
-  const raw = new Uint8Array(size);
-  raw.fill(7);
-  const access = await wrapWorkspaceKey(owner.bundle, owner.keys, id, raw);
-  const invitationId = crypto.randomUUID();
-  const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
-  const encrypted = await encryptWorkspaceInvitation(raw, id, invitationId, secret);
-  const buffers: Uint8Array[] = [];
-  const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-  const spy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
-    const result = await decrypt(...args);
-    buffers.push(new Uint8Array(result));
-    return result;
-  });
-  try {
-    await expect(workspaceKeyBytes(owner.keys, owner.bundle, {
-      id, ownerId: owner.bundle.id, metadata: null, access,
-    })).rejects.toThrow("ワークスペースの鍵が不正");
-    await expect(openWorkspaceInvitation(encrypted, id, invitationId, secret))
-      .rejects.toThrow("招待コードが不正");
-  } finally {
-    spy.mockRestore();
-  }
-  expect(buffers).toHaveLength(2);
-  expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
-});
+it.each([0, 31, 33, 32 * 102])(
+  "rejects an authenticated workspace key with %i bytes",
+  async (size) => {
+    const id = crypto.randomUUID();
+    const raw = new Uint8Array(size);
+    raw.fill(7);
+    const access = await wrapWorkspaceKey(owner.bundle, owner.keys, id, raw);
+    const invitationId = crypto.randomUUID();
+    const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+    const encrypted = await encryptWorkspaceInvitation(raw, id, invitationId, secret);
+    const buffers: Uint8Array[] = [];
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+      const result = await decrypt(...args);
+      buffers.push(new Uint8Array(result));
+      return result;
+    });
+    try {
+      await expect(
+        workspaceKeyBytes(owner.keys, owner.bundle, {
+          id,
+          ownerId: owner.bundle.id,
+          metadata: null,
+          access,
+        }),
+      ).rejects.toThrow("ワークスペースの鍵が不正");
+      await expect(openWorkspaceInvitation(encrypted, id, invitationId, secret)).rejects.toThrow(
+        "招待コードが不正",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(buffers).toHaveLength(2);
+    expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
+  },
+);
 
 it("rejects a shared workspace that would overwrite a personal vault key", async () => {
   const vault = owner.bundle.vaults[0];
   const original = owner.keys.get(vault.id);
   const access = await wrapWorkspaceKey(owner.bundle, owner.keys, vault.id, new Uint8Array(32));
-  await expect(unlockWorkspaces(owner.keys, owner.bundle, [{
-    id: vault.id, ownerId: owner.bundle.id, metadata: null, access,
-  }])).rejects.toThrow("識別情報が不正");
+  await expect(
+    unlockWorkspaces(owner.keys, owner.bundle, [
+      {
+        id: vault.id,
+        ownerId: owner.bundle.id,
+        metadata: null,
+        access,
+      },
+    ]),
+  ).rejects.toThrow("識別情報が不正");
   expect(owner.keys.get(vault.id)).toBe(original);
 });
 

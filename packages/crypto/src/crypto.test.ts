@@ -35,7 +35,8 @@ describe("vault encryption", () => {
       const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
       const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
       let imports = 0;
-      const failAt = operation === "setup" || operation === "unlock" ? 2 : operation === "item" ? 1 : 0;
+      const failAt =
+        operation === "setup" || operation === "unlock" ? 2 : operation === "item" ? 1 : 0;
       const failure = new Error("key import failed");
       vi.spyOn(crypto, "getRandomValues").mockImplementation((array) => {
         const result = getRandomValues(array);
@@ -70,7 +71,13 @@ describe("vault encryption", () => {
           const key = keys.get(created.bundle.vaults[0].id)!;
           expect(key.extractable).toBe(false);
           await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
-          const item = await encryptItem(key, created.bundle.vaults[0].id, 1, crypto.randomUUID(), "secret");
+          const item = await encryptItem(
+            key,
+            created.bundle.vaults[0].id,
+            1,
+            crypto.randomUUID(),
+            "secret",
+          );
           const serialized = JSON.stringify({ bundle: created.bundle, item });
           expect(generated.every((raw) => !serialized.includes(raw))).toBe(true);
         } else if (operation === "setup") {
@@ -115,7 +122,8 @@ describe("vault encryption", () => {
     const key = initial.keys.get(initial.bundle.vaults[0].id)!;
     const envelope = await seal(key, new Uint8Array(), "canonical encoding");
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    const alias = envelope.data.slice(0, -1) + alphabet[alphabet.indexOf(envelope.data.at(-1)!) + 1];
+    const alias =
+      envelope.data.slice(0, -1) + alphabet[alphabet.indexOf(envelope.data.at(-1)!) + 1];
     for (const changed of [
       { ...envelope, iv: `${envelope.iv}\n` },
       { ...envelope, data: `${envelope.data}==` },
@@ -130,11 +138,12 @@ describe("vault encryption", () => {
       const bundle = { ...initial.bundle, v: 2 as 1 };
       const spy = vi.spyOn(crypto.subtle, "importKey");
       try {
-        const result = operation === "unlock"
-          ? unlock(bundle, initial.recoveryKey, true)
-          : operation === "changePassword"
-            ? changePassword(bundle, initial.recoveryKey, password, true)
-            : rotateVault(bundle, bundle.vaults[0].id, password, initial.recoveryKey);
+        const result =
+          operation === "unlock"
+            ? unlock(bundle, initial.recoveryKey, true)
+            : operation === "changePassword"
+              ? changePassword(bundle, initial.recoveryKey, password, true)
+              : rotateVault(bundle, bundle.vaults[0].id, password, initial.recoveryKey);
         await expect(result).rejects.toThrow();
         expect(spy).not.toHaveBeenCalled();
       } finally {
@@ -150,14 +159,15 @@ describe("vault encryption", () => {
       for (const vault of bundle.vaults) Reflect.deleteProperty(vault, "previous");
       const before = structuredClone(bundle);
       const legacyPassword = "legacy test master password";
-      const next = operation === "unlock"
-        ? bundle
-        : await changePassword(bundle, legacyPassword, password);
+      const next =
+        operation === "unlock" ? bundle : await changePassword(bundle, legacyPassword, password);
       const keys = await unlock(next, operation === "changePassword" ? password : legacyPassword);
       expect(bundle).toEqual(before);
-      const values = await Promise.all(legacyBackup.items.map((item) =>
-        decryptItem(itemKey(keys, item), item as Parameters<typeof decryptItem>[1]),
-      ));
+      const values = await Promise.all(
+        legacyBackup.items.map((item) =>
+          decryptItem(itemKey(keys, item), item as Parameters<typeof decryptItem>[1]),
+        ),
+      );
       expect(values).toContainEqual(expect.objectContaining({ title: "旧メモ" }));
     },
   );
@@ -168,8 +178,17 @@ describe("vault encryption", () => {
     Reflect.deleteProperty(vault, "previous");
     const before = structuredClone(bundle);
     const next = await rotateVault(bundle, vault.id, password, initial.recoveryKey);
-    const offline = await encryptItem(initial.keys.get(vault.id)!, vault.id, 1, crypto.randomUUID(), "offline");
-    for (const keys of [await unlock(next, password), await unlock(next, initial.recoveryKey, true)])
+    const offline = await encryptItem(
+      initial.keys.get(vault.id)!,
+      vault.id,
+      1,
+      crypto.randomUUID(),
+      "offline",
+    );
+    for (const keys of [
+      await unlock(next, password),
+      await unlock(next, initial.recoveryKey, true),
+    ])
       expect(await decryptItem(itemKey(keys, offline), offline)).toBe("offline");
     expect(next.vaults[0].keyVersion).toBe(2);
     expect(bundle).toEqual(before);
@@ -197,8 +216,9 @@ describe("vault encryption", () => {
     const keys = await unlock(next, legacyPassword);
     try {
       for (const item of legacyBackup.items)
-        await expect(decryptItem(itemKey(keys, item), item as Parameters<typeof decryptItem>[1]))
-          .resolves.toBeDefined();
+        await expect(
+          decryptItem(itemKey(keys, item), item as Parameters<typeof decryptItem>[1]),
+        ).resolves.toBeDefined();
     } finally {
       keys.clear();
     }
@@ -241,10 +261,12 @@ describe("vault encryption", () => {
     "rejects guessable new master passwords during setup, change, and recovery: %s",
     async (weak) => {
       await expect(setup(weak)).rejects.toThrow("推測されやすい");
-      await expect(changePassword(initial.bundle, password, weak)).rejects.toThrow("推測されやすい");
-      await expect(
-        changePassword(initial.bundle, initial.recoveryKey, weak, true),
-      ).rejects.toThrow("推測されやすい");
+      await expect(changePassword(initial.bundle, password, weak)).rejects.toThrow(
+        "推測されやすい",
+      );
+      await expect(changePassword(initial.bundle, initial.recoveryKey, weak, true)).rejects.toThrow(
+        "推測されやすい",
+      );
       await expect(unlock(initial.bundle, password)).resolves.toBeInstanceOf(Map);
     },
   );
@@ -269,7 +291,10 @@ describe("vault encryption", () => {
     const legacy = {
       ...initial.bundle,
       vaults: [
-        { ...vault, master: await seal(await derive("aaaaaaaaaaaa", initial.bundle.kdf), raw, aad) },
+        {
+          ...vault,
+          master: await seal(await derive("aaaaaaaaaaaa", initial.bundle.kdf), raw, aad),
+        },
       ],
     };
     raw.fill(0);

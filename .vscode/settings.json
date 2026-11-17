@@ -1,0 +1,6 @@
+{
+  "oxc.enable.oxlint": true,
+  "oxc.useExecPath": true,
+  "oxc.lint.run": "onType",
+  "oxc.configPath": ".oxlintrc.json"
+}

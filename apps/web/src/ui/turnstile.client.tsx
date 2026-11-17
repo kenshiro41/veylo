@@ -49,7 +49,8 @@ function TurnstileWidget({ challenge }: { challenge: Challenge }) {
   useEffect(() => {
     let widget: string | undefined;
     let removed = false;
-    const fail = () => challenge.reject(new Error("安全確認に失敗しました。もう一度お試しください"));
+    const fail = () =>
+      challenge.reject(new Error("安全確認に失敗しました。もう一度お試しください"));
     const render = () => {
       if (removed || !window.turnstile || !container.current) return;
       try {

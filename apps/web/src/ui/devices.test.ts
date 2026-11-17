@@ -46,16 +46,23 @@ it("requests no device data before login and device approval", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.each(["gate", "settings"])("shows the pending browser's full approval ID in %s", async (screen) => {
-  const id = crypto.randomUUID();
-  useVault.setState({ cloud: true, approved: false, deviceId: id });
-  flushSync(() => root.render(screen === "gate"
-    ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn() })
-    : createElement(DeviceSettings, { close: vi.fn() })));
-  await expect.element(page.getByLabelText("この端末の承認ID")).toHaveValue(id);
-  expect(page.getByLabelText("この端末の承認ID").element()).toHaveAttribute("readonly");
-  expect(fetch).not.toHaveBeenCalled();
-});
+it.each(["gate", "settings"])(
+  "shows the pending browser's full approval ID in %s",
+  async (screen) => {
+    const id = crypto.randomUUID();
+    useVault.setState({ cloud: true, approved: false, deviceId: id });
+    flushSync(() =>
+      root.render(
+        screen === "gate"
+          ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn() })
+          : createElement(DeviceSettings, { close: vi.fn() }),
+      ),
+    );
+    await expect.element(page.getByLabelText("この端末の承認ID")).toHaveValue(id);
+    expect(page.getByLabelText("この端末の承認ID").element()).toHaveAttribute("readonly");
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
 it("approves only the pending browser whose full ID was entered, even when names and prefixes match", async () => {
   const first = { ...device("pending"), id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001" };
@@ -88,8 +95,13 @@ it("approves only the pending browser whose full ID was entered, even when names
   await expect.element(input).toHaveValue("");
   await expect.element(approveFirst).toBeDisabled();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    "/api/devices", "/api/sessions", "/api/auth/reauth/options", "/api/auth/reauth/verify",
-    `/api/devices/${second.id}/approve`, "/api/devices", "/api/sessions",
+    "/api/devices",
+    "/api/sessions",
+    "/api/auth/reauth/options",
+    "/api/auth/reauth/verify",
+    `/api/devices/${second.id}/approve`,
+    "/api/devices",
+    "/api/sessions",
   ]);
 });
 
@@ -116,7 +128,9 @@ it("lets a pending device leave its session and return to the login choices", as
   fetch.mockResolvedValue(Response.json({ ok: true }));
   mount();
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
-  await expect.element(page.getByRole("button", { name: "パスキーでログイン", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
+    .toBeVisible();
   expect(useVault.getState()).toMatchObject({ cloud: false, approved: false });
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/logout"]);
 });
@@ -132,11 +146,22 @@ it("ends the current browser's revoked session without refetching protected data
   mount();
   await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
   await page.getByRole("button", { name: "失効", exact: true }).nth(0).click();
-  await expect.element(page.getByRole("button", { name: "パスキーでログイン", exact: true })).toBeVisible();
-  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, error: "", deviceId: undefined });
+  await expect
+    .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
+    .toBeVisible();
+  expect(useVault.getState()).toMatchObject({
+    cloud: false,
+    approved: false,
+    error: "",
+    deviceId: undefined,
+  });
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    "/api/devices", "/api/sessions", "/api/auth/reauth/options", "/api/auth/reauth/verify",
-    `/api/devices/${current.id}/revoke`, "/api/logout",
+    "/api/devices",
+    "/api/sessions",
+    "/api/auth/reauth/options",
+    "/api/auth/reauth/verify",
+    `/api/devices/${current.id}/revoke`,
+    "/api/logout",
   ]);
 });
 

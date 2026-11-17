@@ -109,10 +109,10 @@ bun install --lockfile-only --ignore-scripts
 
 Wrangler の設定を開発用と本番用に分けています。
 
-| 環境 | 設定ファイル | Worker / D1 / R2 | 公開先 |
-| --- | --- | --- | --- |
-| dev | [apps/web/wrangler.dev.jsonc](apps/web/wrangler.dev.jsonc) | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317` |
-| prod | [apps/web/wrangler.prod.jsonc](apps/web/wrangler.prod.jsonc) | `veylo` / `veylo-db` / `veylo-files` | `https://veylo.ken41.com` |
+| 環境 | 設定ファイル                                                 | Worker / D1 / R2                                 | 公開先                    |
+| ---- | ------------------------------------------------------------ | ------------------------------------------------ | ------------------------- |
+| dev  | [apps/web/wrangler.dev.jsonc](apps/web/wrangler.dev.jsonc)   | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317`   |
+| prod | [apps/web/wrangler.prod.jsonc](apps/web/wrangler.prod.jsonc) | `veylo` / `veylo-db` / `veylo-files`             | `https://veylo.ken41.com` |
 
 `bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定を使い、ローカルの D1 / R2 / Durable Objects で動作します。`bun run deploy` と Cloudflare Workers Builds での本番公開は prod 設定を使います。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
 
@@ -140,15 +140,15 @@ CI/CD は Cloudflare 側で実行します。初回デプロイ後、Cloudflare 
 
 ビルド設定は Cloudflare 側に以下を保存します（Wrangler の `build.command` では Workers Builds の設定はできません）。
 
-| 設定 | 値 |
-| --- | --- |
-| Production branch | `main` |
-| Root directory | リポジトリのルート `/`（`apps/web` ではない） |
-| Build command | `bun install --frozen-lockfile && bun run ci` |
-| Deploy command | `bun run deploy` |
-| Preview builds / 非本番ブランチのビルド | 無効 |
-| API token | 初回デプロイと同じ権限のユーザー API トークン |
-| Build variable: `CLOUDFLARE_ACCOUNT_ID` | `.env` と同じアカウント ID |
+| 設定                                    | 値                                            |
+| --------------------------------------- | --------------------------------------------- |
+| Production branch                       | `main`                                        |
+| Root directory                          | リポジトリのルート `/`（`apps/web` ではない） |
+| Build command                           | `bun install --frozen-lockfile && bun run ci` |
+| Deploy command                          | `bun run deploy`                              |
+| Preview builds / 非本番ブランチのビルド | 無効                                          |
+| API token                               | 初回デプロイと同じ権限のユーザー API トークン |
+| Build variable: `CLOUDFLARE_ACCOUNT_ID` | `.env` と同じアカウント ID                    |
 
 Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を使います。自動生成トークンを選ぶ場合は **D1: Edit** を追加してください。ビルド用の認証情報はランタイムの Variables & Secrets へは設定しません。Bun のバージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・[ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 
