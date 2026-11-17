@@ -454,50 +454,65 @@ async function authenticator() {
   return { pair, user };
 }
 
-test("SA-03: real WebAuthn verification accepts a signed assertion with another account's userHandle", async () => {
+test.each(["login", "reauth"])(
+  "SA-03: %s rejects a signed assertion with another account's userHandle",
+  async (purpose) => {
+    const { pair, user } = await authenticator();
+    const other = await register();
+    const sessions = await accounts.listSessions(user.bundle.id);
+    const session = await accounts.session(await tokenHash(user.token));
+    const options = await app.request(
+      await request(`/auth/${purpose}/options`, user.token, {}),
+      undefined,
+      env,
+    );
+    const challengeCookie = options.headers.get("Set-Cookie")!.split(";")[0];
+    const optionsBody = (await options.json()) as { challenge: string };
+    const assertion = await signedAssertion(
+      pair,
+      user.credentialId,
+      optionsBody.challenge,
+      encode(new TextEncoder().encode(other.bundle.id)),
+    );
+    const response = await app.request(
+      await request(
+        `/auth/${purpose}/verify`,
+        user.token,
+        assertion,
+        `${challengeCookie}; __Host-veylo_device=${user.deviceToken}`,
+      ),
+      undefined,
+      env,
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "PASSKEY_INVALID" });
+    expect(response.headers.get("Set-Cookie") ?? "").not.toContain("__Host-veylo_session=");
+    expect((await accounts.passkey(user.credentialId))?.counter).toBe(0);
+    expect(await accounts.listSessions(user.bundle.id)).toEqual(sessions);
+    expect(await accounts.session(await tokenHash(user.token))).toEqual(session);
+  },
+);
+
+test.each(
+  [
+    { kind: "valid", details: {} },
+    { kind: "origin", details: { origin: "https://other.example.org" } },
+    { kind: "rpId", details: { rpId: "other.example.org" } },
+    { kind: "challenge", details: {} },
+    { kind: "no-uv", details: { flags: 1 } },
+    { kind: "no-up", details: { flags: 4 } },
+    { kind: "signature", details: {} },
+    { kind: "no-handle", details: {} },
+    { kind: "counter-zero", details: { counter: 0 } },
+  ].flatMap((control) => ["login", "reauth"].map((purpose) => ({ ...control, purpose }))),
+)("WebAuthn real-signature control: $purpose / $kind", async ({ kind, details, purpose }) => {
   const { pair, user } = await authenticator();
-  const other = await register();
-  const options = await app.request(await request("/auth/login/options", "", {}), undefined, env);
-  const challengeCookie = options.headers.get("Set-Cookie")!.split(";")[0];
-  const optionsBody = (await options.json()) as { challenge: string };
-  const assertion = await signedAssertion(
-    pair,
-    user.credentialId,
-    optionsBody.challenge,
-    encode(new TextEncoder().encode(other.bundle.id)),
-  );
-  const response = await app.request(
-    await request(
-      "/auth/login/verify",
-      "",
-      assertion,
-      `${challengeCookie}; __Host-veylo_device=${user.deviceToken}`,
-    ),
+  const session = await accounts.session(await tokenHash(user.token));
+  const options = await app.request(
+    await request(`/auth/${purpose}/options`, user.token, {}),
     undefined,
     env,
   );
-  expect(response.status).toBe(200);
-  // Identity still comes from the signed credential: this is not an account-takeover proof.
-  expect(await response.json()).toEqual({
-    userId: user.bundle.id,
-    deviceId: user.deviceId,
-    approved: true,
-  });
-});
-
-test.each([
-  { kind: "valid", details: {} },
-  { kind: "origin", details: { origin: "https://other.example.org" } },
-  { kind: "rpId", details: { rpId: "other.example.org" } },
-  { kind: "challenge", details: {} },
-  { kind: "no-uv", details: { flags: 1 } },
-  { kind: "no-up", details: { flags: 4 } },
-  { kind: "signature", details: {} },
-  { kind: "no-handle", details: {} },
-  { kind: "counter-zero", details: { counter: 0 } },
-])("WebAuthn real-signature control: $kind", async ({ kind, details }) => {
-  const { pair, user } = await authenticator();
-  const options = await app.request(await request("/auth/login/options", "", {}), undefined, env);
   const challengeCookie = options.headers.get("Set-Cookie")!.split(";")[0];
   const optionsBody = (await options.json()) as { challenge: string };
   const assertion = await signedAssertion(
@@ -514,22 +529,25 @@ test.each([
   }
   const response = await app.request(
     await request(
-      "/auth/login/verify",
-      "",
+      `/auth/${purpose}/verify`,
+      user.token,
       assertion,
       `${challengeCookie}; __Host-veylo_device=${user.deviceToken}`,
     ),
     undefined,
     env,
   );
-  const accepted = ["valid", "no-handle", "counter-zero"].includes(kind);
+  const accepted = ["valid", "counter-zero"].includes(kind);
   expect(response.status).toBe(accepted ? 200 : 400);
   if (accepted)
-    expect(await response.json()).toMatchObject({ userId: user.bundle.id, approved: true });
+    expect(await response.json()).toMatchObject(
+      purpose === "login" ? { userId: user.bundle.id, approved: true } : { ok: true },
+    );
   else {
     expect(await response.json()).toEqual({ error: kind === "signature" ? "" : "PASSKEY_INVALID" });
     expect(response.headers.get("Set-Cookie") ?? "").not.toContain("__Host-veylo_session=");
     expect((await accounts.passkey(user.credentialId))?.counter).toBe(0);
+    expect(await accounts.session(await tokenHash(user.token))).toEqual(session);
   }
 });
 

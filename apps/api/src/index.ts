@@ -334,6 +334,9 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
     throw new HTTPException(400);
   let result;
   try {
+    // Both ceremonies use discoverable credentials with the UTF-8 account ID as userID.
+    if (response.response.userHandle !== base64(new TextEncoder().encode(credential.userId)))
+      throw new Error("User handle does not match credential owner");
     result = await verifyAuthenticationResponse({
       response,
       expectedChallenge: ch.challenge,

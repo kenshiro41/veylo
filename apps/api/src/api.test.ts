@@ -1301,25 +1301,55 @@ function authentication() {
 const authHeaders = {
   Cookie: "veylo_challenge=x; veylo_session=old-session; veylo_device=known-device",
 };
+const authResponse = { id: "credential-id", response: { userHandle: btoa(userId) } };
+
+it.each(["login", "reauth"])(
+  "rejects invalid discoverable user handles during %s without side effects",
+  async (purpose) => {
+    authentication();
+    for (const response of [
+      undefined,
+      null,
+      {},
+      { userHandle: null },
+      { userHandle: 123 },
+      { userHandle: "" },
+      { userHandle: userId },
+      { userHandle: btoa(crypto.randomUUID()) },
+      { userHandle: `${btoa(userId)}=` },
+      { userHandle: ` ${btoa(userId)}` },
+    ]) {
+      expect(
+        await result(
+          await call(`/auth/${purpose}/verify`, { ...authResponse, response }, "POST", authHeaders),
+        ),
+      ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+    }
+    expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
+    expect(accounts.advanceCounter).not.toHaveBeenCalled();
+    expect(accounts.reauthenticate).not.toHaveBeenCalled();
+    expect(accounts.startSession).not.toHaveBeenCalled();
+    expect(accounts.removeSession).not.toHaveBeenCalled();
+    expect(accounts.addDevice).not.toHaveBeenCalled();
+    expect(cookies()).not.toContain("veylo_session=");
+    expect(cookies()).not.toContain("veylo_device=");
+  },
+);
 
 it("rejects absent credentials, invalid signatures and failed counter compare-and-swap", async () => {
   authentication();
   accounts.passkey.mockResolvedValueOnce(undefined);
-  expect(
-    (await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)).status,
-  ).toBe(400);
+  expect((await call("/auth/login/verify", authResponse, "POST", authHeaders)).status).toBe(400);
   webauthn.verifyAuthenticationResponse.mockRejectedValueOnce(new Error("signature"));
-  expect(
-    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
-  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  expect(await result(await call("/auth/login/verify", authResponse, "POST", authHeaders))).toEqual(
+    { status: 400, body: { error: "PASSKEY_INVALID" } },
+  );
   webauthn.verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false });
-  expect(
-    (await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)).status,
-  ).toBe(400);
+  expect((await call("/auth/login/verify", authResponse, "POST", authHeaders)).status).toBe(400);
   accounts.advanceCounter.mockResolvedValueOnce(undefined);
-  expect(
-    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(await result(await call("/auth/login/verify", authResponse, "POST", authHeaders))).toEqual(
+    { status: 409, body: { error: "AUTH_RETRY" } },
+  );
   expect(accounts.startSession).not.toHaveBeenCalled();
 });
 
@@ -1329,15 +1359,11 @@ it("refuses reauthentication with another account or session and updates only th
     userId: crypto.randomUUID(),
     sessionId: session.id,
   });
-  expect(
-    (await call("/auth/reauth/verify", { id: "credential-id" }, "POST", authHeaders)).status,
-  ).toBe(400);
+  expect((await call("/auth/reauth/verify", authResponse, "POST", authHeaders)).status).toBe(400);
   accounts.consumeChallenge.mockResolvedValueOnce({ userId, sessionId: "other-session" });
+  expect((await call("/auth/reauth/verify", authResponse, "POST", authHeaders)).status).toBe(400);
   expect(
-    (await call("/auth/reauth/verify", { id: "credential-id" }, "POST", authHeaders)).status,
-  ).toBe(400);
-  expect(
-    await result(await call("/auth/reauth/verify", { id: "credential-id" }, "POST", authHeaders)),
+    await result(await call("/auth/reauth/verify", authResponse, "POST", authHeaders)),
   ).toEqual({ status: 200, body: { ok: true } });
   expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
   expect(accounts.startSession).not.toHaveBeenCalled();
@@ -1346,9 +1372,9 @@ it("refuses reauthentication with another account or session and updates only th
 it("replaces the previous session for known approved devices", async () => {
   authentication();
   accounts.deviceByToken.mockResolvedValue({ id: deviceId, status: "approved" });
-  expect(
-    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
-  ).toEqual({ status: 200, body: { userId, deviceId, approved: true } });
+  expect(await result(await call("/auth/login/verify", authResponse, "POST", authHeaders))).toEqual(
+    { status: 200, body: { userId, deviceId, approved: true } },
+  );
   expect(accounts.advanceCounter).toHaveBeenCalledWith("credential-id", 1, 2);
   expect(webauthn.verifyAuthenticationResponse).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -1377,9 +1403,9 @@ it("allows a revoked browser to log in as a new pending device without restoring
   const replacement = crypto.randomUUID();
   accounts.deviceByToken.mockResolvedValue({ id: deviceId, status: "revoked" });
   accounts.addDevice.mockResolvedValue({ id: replacement, status: "pending" });
-  expect(
-    await result(await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)),
-  ).toEqual({ status: 200, body: { userId, deviceId: replacement, approved: false } });
+  expect(await result(await call("/auth/login/verify", authResponse, "POST", authHeaders))).toEqual(
+    { status: 200, body: { userId, deviceId: replacement, approved: false } },
+  );
   expect(accounts.addDevice).toHaveBeenCalledWith(
     expect.objectContaining({ userId, status: "pending" }),
   );
@@ -1395,7 +1421,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
   accounts.addDevice
     .mockResolvedValueOnce({ id: deviceId, status: "pending" })
     .mockResolvedValueOnce(undefined);
-  const response = await call("/auth/login/verify", { id: "credential-id" }, "POST", {
+  const response = await call("/auth/login/verify", authResponse, "POST", {
     Cookie: "veylo_challenge=x",
     "User-Agent": chromeUserAgent,
   });
@@ -1413,9 +1439,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
     }),
   );
   expect(accounts.removeSession).not.toHaveBeenCalled();
-  expect(
-    (await call("/auth/login/verify", { id: "credential-id" }, "POST", authHeaders)).status,
-  ).toBe(500);
+  expect((await call("/auth/login/verify", authResponse, "POST", authHeaders)).status).toBe(500);
   expect(accounts.addDevice).toHaveBeenLastCalledWith(
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }),
   );
