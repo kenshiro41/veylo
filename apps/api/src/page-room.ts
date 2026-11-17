@@ -21,14 +21,14 @@ declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
 
 // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
-export async function pushPage(env: Env, userId: string, mutation: Mutation) {
+export async function pushPage(env: Env, userId: string, mutation: Mutation, sessionId: string) {
   const accounts = new D1AccountRepository(env.DB);
   const vault = await accounts.vault(userId, mutation.item.vaultId);
   if (!vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
     throw new HTTPException(404);
   if (mutation.item.keyVersion !== vault.keyVersion)
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
-  return new D1ItemRepository(env.DB).push(vault.userId ?? userId, mutation, userId);
+  return new D1ItemRepository(env.DB, sessionId).push(vault.userId ?? userId, mutation, userId);
 }
 
 interface Connection {
@@ -49,6 +49,7 @@ function connectionFromRequest(request: Request): Connection {
   };
 }
 function syncErrorStatus(error: unknown) {
+  if (error instanceof Error && error.message === "SESSION_EXPIRED") return 401;
   if (error instanceof HTTPException) return error.status;
   if (error instanceof Error && error.message === "KEY_REFRESH_REQUIRED") return 422;
   if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
@@ -195,7 +196,7 @@ export class PageRoom {
       const mutation = mutationSchema.parse(JSON.parse(message));
       mutationId = mutation.id;
       await this.authorizeMutation(connection, mutation);
-      const result = await pushPage(this.env, connection.userId, mutation);
+      const result = await pushPage(this.env, connection.userId, mutation, connection.sessionId);
       socket.send(
         JSON.stringify(
           result.ok

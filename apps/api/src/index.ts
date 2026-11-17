@@ -55,7 +55,12 @@ type AppEnv = {
   Variables: { session: Session; approved: boolean; turnstileExpiresAt: number };
 };
 type Ctx = Context<AppEnv>;
-const accounts = (c: Ctx) => new D1AccountRepository(c.env.DB);
+const accounts = (c: Ctx, requireRecent = false) =>
+  new D1AccountRepository(
+    c.env.DB,
+    c.get("session")?.id,
+    requireRecent ? REAUTH_LIFETIME : undefined,
+  );
 export const app = new Hono<AppEnv>();
 const bytes = (s: string) =>
   Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -125,6 +130,8 @@ app.use("*", async (c: Ctx, next: Next) => {
 });
 app.onError((error, c) => {
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
+  if (error.message === "SESSION_EXPIRED") return c.json({ error: error.message }, 401);
+  if (error.message === "REAUTH_REQUIRED") return c.json({ error: error.message }, 403);
   if (error.message === "ITEM_NOT_FOUND") return c.json({ error: "NOT_FOUND" }, 404);
   if (error.message === "KEY_REFRESH_REQUIRED") return c.json({ error: error.message }, 422);
   if (["SYNC_ROLLBACK", "MUTATION_REUSE", "LAST_APPROVED_DEVICE"].includes(error.message))
@@ -203,10 +210,10 @@ app.use("/api/*", async (c: Ctx, next: Next) => {
   const row = await accounts(c).session(await tokenHash(value));
   if (!row || row.device.status === "revoked")
     throw new HTTPException(401, { message: "SESSION_EXPIRED" });
+  c.set("session", row.session);
   const name = deviceName(c.req.header("User-Agent"));
   if (name && name !== row.device.name)
     await accounts(c).updateDeviceName(row.session.userId, row.device.id, name);
-  c.set("session", row.session);
   c.set("approved", row.device.status === "approved");
   if (row.device.status !== "approved" && !["/api/me", "/api/logout"].includes(c.req.path))
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
@@ -413,7 +420,7 @@ app.post("/api/keys", async (c) => {
   const { bundle, baseVersion } = z
     .object({ bundle: keyBundleSchema, baseVersion: z.number().int().positive() })
     .parse(await c.req.json());
-  const db = accounts(c);
+  const db = accounts(c, true);
   const userId = c.get("session").userId;
   const current = await db.account(userId);
   if (!current || current.bundleVersion !== baseVersion)
@@ -442,7 +449,7 @@ app.post("/api/devices/:id/:action", async (c) => {
   recent(c);
   const id = idSchema.parse(c.req.param("id"));
   const action = z.enum(["approve", "revoke"]).parse(c.req.param("action"));
-  if (!(await accounts(c).changeDevice(c.get("session").userId, id, action)))
+  if (!(await accounts(c, true).changeDevice(c.get("session").userId, id, action)))
     throw new HTTPException(404);
   return c.json({ ok: true });
 });
@@ -451,7 +458,7 @@ app.get("/api/sessions", async (c) =>
 );
 app.post("/api/sessions/revoke", async (c) => {
   recent(c);
-  await accounts(c).removeSessions(c.get("session").userId);
+  await accounts(c, true).removeSessions(c.get("session").userId);
   for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
   return c.json({ ok: true });
 });
@@ -500,7 +507,11 @@ app.post("/api/workspaces/:id/stop-sharing", async (c) => {
     throw new HTTPException(403);
   await validAccess(c, access);
   if (
-    !(await accounts(c).stopSharing(userId, { id, ownerId: userId, access, metadata }, baseVersion))
+    !(await accounts(c, true).stopSharing(
+      userId,
+      { id, ownerId: userId, access, metadata },
+      baseVersion,
+    ))
   )
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
   return c.json({ ok: true });
@@ -527,6 +538,7 @@ app.post("/api/workspaces/:id/invitations", async (c) => {
       expiresAt,
     },
     keyVersion,
+    c.get("session").userId,
   );
   if (result.meta.changes !== 1) throw new HTTPException(409, { message: "KEY_CONFLICT" });
   return c.json({ expiresAt }, 201);
@@ -568,7 +580,7 @@ app.get("/api/sync", async (c) => {
 app.post("/api/sync", async (c) => {
   const mutation = mutationSchema.parse(await c.req.json());
   const userId = c.get("session").userId;
-  const result = await pushPage(c.env, userId, mutation);
+  const result = await pushPage(c.env, userId, mutation, c.get("session").id);
   if (result.ok) {
     const vault = await accounts(c).vault(userId, mutation.item.vaultId);
     const roomUser = vault?.kind === "workspace" ? mutation.item.vaultId : userId;
@@ -634,9 +646,11 @@ async function storeImmutableAttachment(
   asset: z.infer<typeof attachmentSchema>,
 ) {
   const db = accounts(c);
+  await db.assertAuthorized(c.get("session").userId);
   const registered = await db.attachment(id);
-  if (registered && registered.objectKey !== objectKey)
+  if (registered && registered.vaultId !== asset.vaultId)
     throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
+  objectKey = registered?.objectKey ?? `${objectKey}/${crypto.randomUUID()}`;
   const serialized = JSON.stringify(asset);
   const existing = await c.env.FILES.get(objectKey);
   if (existing && (await existing.text()) !== serialized)
@@ -647,6 +661,42 @@ async function storeImmutableAttachment(
       onlyIf: { etagDoesNotMatch: "*" },
     });
     if (!stored) throw new HTTPException(409);
+  }
+  return { objectKey, created: !existing };
+}
+async function uploadAttachment(
+  c: Ctx,
+  asset: z.infer<typeof attachmentSchema>,
+  ownerId: string,
+  objectKey: string,
+) {
+  const { id } = asset;
+  const userId = c.get("session").userId;
+  const db = accounts(c);
+  const upload = await storeImmutableAttachment(c, id, objectKey, asset);
+  try {
+    const stored = await db.addAttachment(
+      {
+        id,
+        userId: ownerId,
+        vaultId: asset.vaultId,
+        objectKey: upload.objectKey,
+        createdAt: Date.now(),
+      },
+      asset.keyVersion,
+      userId,
+    );
+    if (stored.meta.changes === 0) {
+      await db.assertAuthorized(userId);
+      if (!(await db.attachment(id)))
+        throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
+      // Another request may have registered the same immutable attachment first.
+      await storeImmutableAttachment(c, id, objectKey, asset);
+    }
+  } finally {
+    const registered = await db.attachment(id);
+    if (upload.created && registered?.objectKey !== upload.objectKey)
+      await c.env.FILES.delete(upload.objectKey);
   }
 }
 app.put("/api/files/:id", async (c) => {
@@ -661,20 +711,7 @@ app.put("/api/files/:id", async (c) => {
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
   const ownerId = vault.userId ?? userId;
   const objectKey = `${ownerId}/${id}${asset.keyVersion === 1 ? "" : `/${asset.keyVersion}`}`;
-  await storeImmutableAttachment(c, id, objectKey, asset);
-  const stored = await db.addAttachment(
-    {
-      id,
-      userId: ownerId,
-      vaultId: asset.vaultId,
-      objectKey,
-      createdAt: Date.now(),
-    },
-    asset.keyVersion,
-    userId,
-  );
-  if (stored.meta.changes === 0 && !(await db.attachment(id)))
-    throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
+  await uploadAttachment(c, asset, ownerId, objectKey);
   return c.json({ id });
 });
 app.get("/api/files/:id", async (c) => {

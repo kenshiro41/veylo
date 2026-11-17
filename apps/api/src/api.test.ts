@@ -16,6 +16,7 @@ import { humanCookie } from "../../../tests/fixtures/human";
 const { accounts, items, webauthn } = vi.hoisted(() => ({
   accounts: {
     account: vi.fn(),
+    assertAuthorized: vi.fn(),
     session: vi.fn(),
     passkey: vi.fn(),
     addChallenge: vi.fn(),
@@ -85,7 +86,11 @@ let pages: {
 };
 let rateLimit: ReturnType<typeof vi.fn<Env["RATE_LIMITER"]["limit"]>>;
 let authLimit: ReturnType<typeof vi.fn<Env["AUTH_LIMITER"]["limit"]>>;
-let files: { get: ReturnType<typeof vi.fn>; put: ReturnType<typeof vi.fn> };
+let files: {
+  get: ReturnType<typeof vi.fn>;
+  put: ReturnType<typeof vi.fn>;
+  delete: ReturnType<typeof vi.fn>;
+};
 let appendHeader: MockInstance<Headers["append"]>;
 let setHeader: MockInstance<Headers["set"]>;
 afterEach(() => vi.restoreAllMocks());
@@ -101,6 +106,7 @@ beforeEach(() => {
   files = {
     get: vi.fn().mockResolvedValue(null),
     put: vi.fn().mockResolvedValue({ etag: "etag" }),
+    delete: vi.fn(),
   };
   pages = {
     idFromName: vi.fn((name: string) => name),
@@ -395,6 +401,7 @@ it("validates workspace keys and ownership for creation, renaming and invitation
       workspaceId: workspace.id,
     }),
     1,
+    userId,
   );
   expect((accounts.addInvitation.mock.calls[0][0] as { tokenHash: string }).tokenHash).not.toBe(
     invitation.token,
@@ -990,10 +997,14 @@ it("uploads immutable attachments under the account namespace and accepts exact 
     status: 200,
     body: { id: asset.id },
   });
-  expect(files.put).toHaveBeenCalledWith(`${userId}/${asset.id}`, JSON.stringify(asset), {
-    httpMetadata: { contentType: "application/octet-stream" },
-    onlyIf: { etagDoesNotMatch: "*" },
-  });
+  expect(files.put).toHaveBeenCalledWith(
+    expect.stringMatching(new RegExp(`^${userId}/${asset.id}/[0-9a-f-]{36}$`)),
+    JSON.stringify(asset),
+    {
+      httpMetadata: { contentType: "application/octet-stream" },
+      onlyIf: { etagDoesNotMatch: "*" },
+    },
+  );
   files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
   expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(200);
   expect(files.put).toHaveBeenCalledTimes(1);
@@ -1002,7 +1013,9 @@ it("uploads immutable attachments under the account namespace and accepts exact 
       id: asset.id,
       userId,
       vaultId: asset.vaultId,
-      objectKey: `${userId}/${asset.id}`,
+      objectKey: expect.stringMatching(
+        new RegExp(`^${userId}/${asset.id}/[0-9a-f-]{36}$`),
+      ) as unknown,
     }),
     1,
     userId,
@@ -1088,7 +1101,7 @@ it("rejects old-generation file writes and fences metadata registration against 
   accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
   expect((await call(`/files/${asset.id}`, { ...asset, keyVersion: 2 }, "PUT")).status).toBe(422);
   expect(files.put).toHaveBeenCalledWith(
-    `${userId}/${asset.id}/2`,
+    expect.stringMatching(new RegExp(`^${userId}/${asset.id}/2/[0-9a-f-]{36}$`)),
     expect.any(String),
     expect.any(Object),
   );
@@ -1406,4 +1419,42 @@ it("creates pending devices when no cookie is present and fails if persistence c
   expect(accounts.addDevice).toHaveBeenLastCalledWith(
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }),
   );
+});
+
+it.each(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
+  "reports %s when authorization expires before attachment storage",
+  async (error) => {
+    const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+    const asset = {
+      id: item.id,
+      vaultId: item.vaultId,
+      keyVersion: 1,
+      wrappedKey: item.wrappedKey,
+      content: item.content,
+    };
+    accounts.assertAuthorized.mockRejectedValueOnce(new Error(error));
+    expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+      status: error === "SESSION_EXPIRED" ? 401 : 403,
+      body: { error },
+    });
+    expect(files.put).not.toHaveBeenCalled();
+  },
+);
+
+it("accepts an identical concurrently registered attachment and preserves its R2 object", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  const objectKey = `${userId}/${item.id}`;
+  accounts.attachment.mockResolvedValue({ vaultId: item.vaultId, objectKey });
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  files.get.mockResolvedValue({ text: async () => JSON.stringify(asset) });
+  expect((await call(`/files/${item.id}`, asset, "PUT")).status).toBe(200);
+  expect(files.put).not.toHaveBeenCalled();
+  expect(files.delete).not.toHaveBeenCalled();
 });

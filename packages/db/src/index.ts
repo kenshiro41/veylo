@@ -3,6 +3,8 @@ import { drizzle } from "drizzle-orm/d1";
 import { and, eq, gt, asc, sql } from "drizzle-orm";
 import type { ItemRepository } from "@veylo/core";
 import type { Mutation, SyncEvent } from "@veylo/shared";
+import { sessionCondition } from "./authorization";
+import { D1AccountRepository } from "./accounts";
 import * as schema from "./schema";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
 
@@ -23,7 +25,10 @@ function pageSize(sizes: { size: number }[]) {
 export const database = (binding: D1Database) => drizzle(binding, { schema, casing: "snake_case" });
 export class D1ItemRepository implements ItemRepository {
   private db;
-  constructor(binding: D1Database) {
+  constructor(
+    binding: D1Database,
+    private sessionId?: string,
+  ) {
     this.db = database(binding);
   }
   private async event(userId: string, mutationId: string): Promise<SyncEvent | undefined> {
@@ -46,6 +51,7 @@ export class D1ItemRepository implements ItemRepository {
   async push(userId: string, mutation: Mutation, actorId = userId) {
     const replay = await this.event(userId, mutation.id);
     if (replay) {
+      await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
       if (replay.item.vaultId !== mutation.item.vaultId) throw new Error("ITEM_NOT_FOUND");
       assertReplay(replay, mutation);
       return { ok: true as const, event: replay };
@@ -66,7 +72,8 @@ export class D1ItemRepository implements ItemRepository {
     const authorized = sql`exists (select 1 from vaults v where v.id = ${e.vaultId}
       and v.user_id = ${userId} and v.deleted = 0 and v.key_version = ${e.keyVersion}
       and (v.user_id = ${actorId} or exists (select 1 from workspace_members m
-        where m.workspace_id = v.id and m.user_id = ${actorId})))`;
+        where m.workspace_id = v.id and m.user_id = ${actorId})))
+      and ${sessionCondition(this.sessionId, actorId)}`;
     if (mutation.baseVersion === 0) {
       await this.db
         .insert(schema.items)
@@ -96,6 +103,7 @@ export class D1ItemRepository implements ItemRepository {
       assertReplay(saved, mutation);
       return { ok: true as const, event: saved };
     }
+    await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
     const vault = await this.db
       .select()
       .from(schema.vaults)

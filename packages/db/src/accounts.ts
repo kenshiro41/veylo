@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { and, eq, gt, lte, or, sql } from "drizzle-orm";
+import { and, eq, gt, lte, or, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import { sessionCondition } from "./authorization";
 import type { KeyBundle, Workspace, Envelope } from "@veylo/shared";
 import {
   users,
@@ -22,8 +23,21 @@ function canChangeDevice(status: string, action: "approve" | "revoke") {
 }
 export class D1AccountRepository {
   private db;
-  constructor(binding: D1Database) {
+  constructor(
+    binding: D1Database,
+    private sessionId?: string,
+    private recentFor?: number,
+  ) {
     this.db = drizzle(binding, { casing: "snake_case" });
+  }
+  private authorized(userId: string | SQL) {
+    return sessionCondition(this.sessionId, userId, this.recentFor);
+  }
+  async assertAuthorized(userId: string) {
+    const row = await this.db.get<{ active: number; recent: number }>(sql`select
+      ${sessionCondition(this.sessionId, userId)} as active, ${this.authorized(userId)} as recent`);
+    if (!row.active) throw new Error("SESSION_EXPIRED");
+    if (!row.recent) throw new Error("REAUTH_REQUIRED");
   }
   account(userId: string) {
     return this.db.select().from(users).where(eq(users.id, userId)).get();
@@ -52,8 +66,16 @@ export class D1AccountRepository {
         ),
       );
   }
-  addChallenge(input: typeof challenges.$inferInsert) {
-    return this.db.insert(challenges).values(input).run();
+  async addChallenge(input: typeof challenges.$inferInsert) {
+    const result = await this.db
+      .insert(challenges)
+      .select(sql`select
+      ${input.id}, ${input.challenge}, ${input.purpose}, ${input.userId ?? null},
+      ${input.sessionId ?? null}, ${input.deviceId}, ${input.expiresAt}
+      where ${this.authorized(input.userId ?? "")}`)
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(input.userId ?? "");
+    return result;
   }
   consumeChallenge(hash: string, purpose: ChallengePurpose) {
     return this.db
@@ -129,16 +151,31 @@ export class D1AccountRepository {
     return this.db
       .update(passkeys)
       .set({ counter: next })
-      .where(and(eq(passkeys.id, id), eq(passkeys.counter, old)))
+      .where(
+        and(
+          eq(passkeys.id, id),
+          eq(passkeys.counter, old),
+          this.authorized(sql`${passkeys.userId}`),
+        ),
+      )
       .returning()
       .get();
   }
-  reauthenticate(hash: string) {
-    return this.db
+  async reauthenticate(hash: string) {
+    const result = await this.db
       .update(sessions)
       .set({ reauthAt: Date.now() })
-      .where(eq(sessions.id, hash))
+      .where(
+        and(
+          eq(sessions.id, hash),
+          sql`exists (select 1 from devices d
+        where d.id = sessions.device_id and d.user_id = sessions.user_id and d.status = 'approved')`,
+          sql`${sessions.expiresAt} > cast(unixepoch('subsec') * 1000 as integer)`,
+        ),
+      )
       .run();
+    if (result.meta.changes === 0) throw new Error("SESSION_EXPIRED");
+    return result;
   }
   deviceByToken(userId: string, hash: string) {
     return this.db
@@ -154,14 +191,31 @@ export class D1AccountRepository {
     return this.db
       .update(devices)
       .set({ name })
-      .where(and(eq(devices.userId, userId), eq(devices.id, deviceId)))
+      .where(
+        and(
+          eq(devices.userId, userId),
+          eq(devices.id, deviceId),
+          // Pending devices may refresh their display name, but a lost session cannot.
+          this.sessionId === undefined
+            ? undefined
+            : sql`exists (select 1 from sessions s
+          where s.id = ${this.sessionId} and s.user_id = ${userId} and s.device_id = ${deviceId}
+          and s.expires_at > cast(unixepoch('subsec') * 1000 as integer)
+          and ${devices.status} <> 'revoked')`,
+        ),
+      )
       .run();
   }
   removeSession(hash: string) {
     return this.db.delete(sessions).where(eq(sessions.id, hash)).run();
   }
-  removeSessions(userId: string) {
-    return this.db.delete(sessions).where(eq(sessions.userId, userId)).run();
+  async removeSessions(userId: string) {
+    const result = await this.db
+      .delete(sessions)
+      .where(and(eq(sessions.userId, userId), this.authorized(userId)))
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
+    return result;
   }
   removeExpiredAuthData() {
     const now = Date.now();
@@ -177,13 +231,17 @@ export class D1AccountRepository {
       this.db.insert(sessions).values(input),
     ]);
   }
-  updateKeys(userId: string, bundle: KeyBundle, baseVersion: number) {
-    return this.db
+  async updateKeys(userId: string, bundle: KeyBundle, baseVersion: number) {
+    const result = await this.db
       .update(users)
       .set({ bundle, bundleVersion: baseVersion + 1 })
-      .where(and(eq(users.id, userId), eq(users.bundleVersion, baseVersion)))
+      .where(
+        and(eq(users.id, userId), eq(users.bundleVersion, baseVersion), this.authorized(userId)),
+      )
       .returning()
       .get();
+    if (!result) await this.assertAuthorized(userId);
+    return result;
   }
   listDevices(userId: string) {
     return this.db
@@ -213,6 +271,7 @@ export class D1AccountRepository {
           eq(devices.id, id),
           eq(devices.userId, userId),
           eq(devices.status, current.status),
+          this.authorized(userId),
           // Check in the UPDATE so concurrent revocations cannot remove every approved device.
           revokingApproved
             ? sql`exists (select 1 from devices as other where other.user_id = ${userId}
@@ -223,6 +282,7 @@ export class D1AccountRepository {
       .returning()
       .get();
     if (!changed) {
+      await this.assertAuthorized(userId);
       if (revokingApproved) throw new Error("LAST_APPROVED_DEVICE");
       return false;
     }
@@ -266,7 +326,7 @@ export class D1AccountRepository {
       ${input.objectKey}, ${input.createdAt} from vaults v where v.id = ${input.vaultId}
       and v.user_id = ${input.userId} and v.deleted = 0 and v.key_version = ${keyVersion}
       and (v.user_id = ${actorId} or exists (select 1 from workspace_members m
-        where m.workspace_id = v.id and m.user_id = ${actorId}))`)
+        where m.workspace_id = v.id and m.user_id = ${actorId})) and ${this.authorized(actorId)}`)
       .onConflictDoNothing()
       .run();
   }
@@ -296,35 +356,30 @@ export class D1AccountRepository {
     return [{ id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null }, ...shared];
   }
   async createWorkspace(userId: string, workspace: Workspace) {
-    await this.db.batch([
-      this.db.insert(vaults).values({
-        id: workspace.id,
-        userId,
-        kind: "workspace",
-        keyVersion: 1,
-        updatedAt: Date.now(),
-      }),
-      this.db
-        .insert(workspaces)
-        .values({ id: workspace.id, ownerId: userId, metadata: workspace.metadata }),
-      this.db.insert(workspaceMembers).values({
-        id: crypto.randomUUID(),
-        workspaceId: workspace.id,
-        userId,
-        access: workspace.access!,
-      }),
+    // changes() chains each insert to the previous insert in this atomic D1 batch.
+    const result = await this.db.batch([
+      this.db.insert(vaults).select(sql`select ${workspace.id}, ${userId}, 'workspace', 1, 1,
+        ${Date.now()}, 0 where ${this.authorized(userId)}`),
+      this.db.insert(workspaces).select(sql`select ${workspace.id}, ${userId},
+        ${JSON.stringify(workspace.metadata)} where changes() = 1`),
+      this.db.insert(workspaceMembers).select(sql`select ${crypto.randomUUID()}, ${workspace.id},
+        ${userId}, ${JSON.stringify(workspace.access)} where changes() = 1`),
     ]);
+    if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
   }
-  renameWorkspace(userId: string, id: string, metadata: Envelope) {
-    return this.db
+  async renameWorkspace(userId: string, id: string, metadata: Envelope) {
+    const result = await this.db
       .insert(workspaces)
-      .values({ id, ownerId: userId, metadata })
+      .select(sql`select ${id}, ${userId}, ${JSON.stringify(metadata)}
+        where ${this.authorized(userId)}`)
       .onConflictDoUpdate({
         target: workspaces.id,
         set: { metadata },
         where: eq(workspaces.ownerId, userId),
       })
       .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
+    return result;
   }
   async stopSharing(userId: string, workspace: Workspace, baseVersion: number) {
     const memberId = crypto.randomUUID();
@@ -340,11 +395,9 @@ export class D1AccountRepository {
       on v.id = m.workspace_id where m.workspace_id = ${workspace.id}
       and m.id = ${memberId} and m.user_id = ${userId} and m.access = ${access}
       and v.user_id = ${userId} and v.key_version = ${baseVersion + 1}) and ${metadataMatches}`;
+    const changedOwner = sql`exists (select 1 from workspace_members where workspace_id = ${workspace.id}
+      and id = ${memberId} and user_id = ${userId} and access = ${access})`;
     const result = await this.db.batch([
-      this.db
-        .update(workspaces)
-        .set({ metadata: workspace.metadata })
-        .where(and(eq(workspaces.id, workspace.id), ownsCurrent)),
       this.db
         .update(workspaceMembers)
         .set({ id: memberId, access: workspace.access! })
@@ -353,9 +406,13 @@ export class D1AccountRepository {
             eq(workspaceMembers.workspaceId, workspace.id),
             eq(workspaceMembers.userId, userId),
             ownsCurrent,
-            metadataMatches,
+            this.authorized(userId),
           ),
         ),
+      this.db
+        .update(workspaces)
+        .set({ metadata: workspace.metadata })
+        .where(and(eq(workspaces.id, workspace.id), changedOwner)),
       this.db
         .update(vaults)
         .set({ keyVersion: baseVersion + 1, updatedAt: Date.now() })
@@ -380,15 +437,23 @@ export class D1AccountRepository {
         .delete(workspaceInvitations)
         .where(and(eq(workspaceInvitations.workspaceId, workspace.id), ownsNext)),
     ]);
+    if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;
   }
-  addInvitation(input: typeof workspaceInvitations.$inferInsert, keyVersion = 1) {
-    return this.db
+  async addInvitation(
+    input: typeof workspaceInvitations.$inferInsert,
+    keyVersion = 1,
+    actorId?: string,
+  ) {
+    const result = await this.db
       .insert(workspaceInvitations)
       .select(sql`select ${input.id}, ${input.workspaceId},
       ${input.tokenHash}, ${JSON.stringify(input.encryptedKey)}, ${input.expiresAt}
-      from vaults where id = ${input.workspaceId} and deleted = 0 and key_version = ${keyVersion}`)
+      from vaults where id = ${input.workspaceId} and deleted = 0 and key_version = ${keyVersion}
+      and ${this.authorized(actorId ?? "")} ${actorId === undefined ? sql`` : sql`and user_id = ${actorId}`}`)
       .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(actorId ?? "");
+    return result;
   }
   invitation(id: string, hash: string) {
     return this.db
@@ -425,12 +490,14 @@ export class D1AccountRepository {
         .insert(workspaceMembers)
         .select(sql`select ${memberId}, workspace_id, ${userId}, ${JSON.stringify(access)} from workspace_invitations
         where id = ${id} and token_hash = ${hash} and expires_at > ${Date.now()}
+        and ${this.authorized(userId)}
         `)
         .onConflictDoNothing(),
       this.db.delete(workspaceInvitations).where(sql`id = ${id} and exists (
         select 1 from workspace_members where id = ${memberId}
       )`),
     ]);
+    if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;
   }
   approvedWorkspaceSessions(workspaceId: string) {
