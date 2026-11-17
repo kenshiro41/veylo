@@ -46,19 +46,18 @@ export default function Workspace({
     useVault.setState({ selected: item.id });
     setMobile(false);
   }, []);
+  const openPanel = useCallback(
+    (next: Panel) => {
+      setMobile(false);
+      panel(next);
+    },
+    [panel],
+  );
   const followLink = usePageLinks(choose);
   return (
     <div className="workspace" style={{ "--sidebar-width": `${sidebar.size}px` } as CSSProperties}>
       <aside className={`sidebar ${mobile ? "shown" : ""}`}>
-        <Sidebar
-          pages={pages}
-          tags={tags}
-          choose={choose}
-          panel={(next) => {
-            setMobile(false);
-            panel(next);
-          }}
-        />
+        <Sidebar pages={pages} tags={tags} choose={choose} panel={openPanel} />
         <ResizeHandle
           position="overlay"
           resizable={sidebar}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
@@ -11,7 +11,7 @@ import { Icon } from "./icon";
 import { run } from "./use-async-action";
 import type { Panel } from "./panel";
 
-export default function Sidebar({
+function Sidebar({
   pages,
   tags,
   choose,
@@ -131,6 +131,7 @@ export default function Sidebar({
     </>
   );
 }
+export default memo(Sidebar);
 
 function SidebarTags({
   tags,
@@ -310,10 +311,12 @@ function PageTree({
                 event.preventDefault();
                 event.dataTransfer.dropEffect = "move";
                 const rect = event.currentTarget.getBoundingClientRect();
-                setDrop({
-                  id: item.id,
-                  placement: event.clientY < rect.y + rect.height / 2 ? "before" : "after",
-                });
+                const placement = event.clientY < rect.y + rect.height / 2 ? "before" : "after";
+                setDrop((current) =>
+                  current?.id === item.id && current.placement === placement
+                    ? current
+                    : { id: item.id, placement },
+                );
               }}
               onDragLeave={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null))

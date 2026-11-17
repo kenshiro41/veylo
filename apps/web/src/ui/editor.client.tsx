@@ -22,7 +22,7 @@ import "./editor.css";
 export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
   const page = pageDocument(item.id);
-  prepareBody(page);
+  useEffect(() => prepareBody(page), [page]);
   const cloud = useVault((state) => state.cloud);
   const approved = useVault((state) => state.approved);
   useEffect(() => watchPage(item.id), [item.id, cloud, approved]);

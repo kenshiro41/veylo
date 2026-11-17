@@ -151,6 +151,41 @@ it("breaks equal ordering ties by ID regardless of input order", () => {
   expect(orderedPages([b, a])).toEqual([a, b]);
 });
 
+it("validates and orders ten thousand ancestors without changing their content", () => {
+  const pages = Array.from({ length: 10000 }, () => createItem());
+  pages.forEach((page, i) => {
+    page.parentId = pages[i + 1]?.id ?? null;
+  });
+  const before = structuredClone(pages);
+  expect(() => assertParent(pages[0], pages)).not.toThrow();
+  expect(orderedPages(pages)).toEqual(pages.toReversed());
+  expect(pages).toEqual(before);
+  expect(() => assertParent({ ...pages[pages.length - 1], parentId: pages[0].id }, pages)).toThrow(
+    "循環",
+  );
+});
+
+it("keeps rooted descendants ahead of orphan and cycle fallback groups", () => {
+  const root = { ...createItem(), order: 10 };
+  const child = { ...createItem(root.id), order: -1 };
+  const orphan = { ...createItem(crypto.randomUUID()), order: 0 };
+  const a = { ...createItem(), order: 1 };
+  const b = { ...createItem(a.id), order: 2 };
+  a.parentId = b.id;
+  expect(orderedPages([b, child, orphan, root, a])).toEqual([root, child, orphan, a, b]);
+});
+
+it("uses the first matching parent and still rejects a missing ancestor", () => {
+  const root = createItem();
+  const child = createItem(root.id);
+  const duplicate = { ...root, parentId: child.id };
+  expect(() => assertParent(child, [root, duplicate, child])).not.toThrow();
+  expect(() => assertParent(child, [duplicate, root, child])).toThrow("循環");
+  expect(() => assertParent(child, [{ ...root, parentId: crypto.randomUUID() }, child])).toThrow(
+    "親ページが見つかりません",
+  );
+});
+
 it("treats missing pages and moves onto themselves as no-ops", () => {
   const a = createItem();
   expect(reorderPages([a], a.id, a.id, "before")).toEqual([]);

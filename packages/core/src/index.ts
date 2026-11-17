@@ -75,7 +75,8 @@ export function orderedPages(items: Item[]) {
     }
   };
   append(children.get(null) ?? []);
-  append([...items].sort(compareOrder));
+  if (seen.size < items.length)
+    append(items.filter((item) => !seen.has(item.id)).sort(compareOrder));
   return result;
 }
 function insertionOrder(previous: number | undefined, next: number | undefined) {
@@ -118,12 +119,15 @@ export function reorderPages(
     .filter((page, i) => page.order !== siblings[i].order);
 }
 export function assertParent(item: Item, items: Item[]) {
+  if (!item.parentId) return;
+  const pages = new Map<string, Item>();
+  for (const page of items) if (!pages.has(page.id)) pages.set(page.id, page);
   const seen = new Set([item.id]);
-  let parent = item.parentId;
+  let parent: string | null = item.parentId;
   while (parent) {
     if (seen.has(parent)) throw new Error("ページを循環させることはできません");
     seen.add(parent);
-    const next = items.find((i) => i.id === parent);
+    const next = pages.get(parent);
     if (!next || next.kind !== item.kind) throw new Error("親ページが見つかりません");
     parent = next.parentId;
   }
