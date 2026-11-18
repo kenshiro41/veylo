@@ -255,7 +255,6 @@ function SidebarHeader({
           onChange={handleChange2}
           placeholder="検索する…"
         />
-        <kbd>⌕</kbd>
       </label>
     </div>
   );

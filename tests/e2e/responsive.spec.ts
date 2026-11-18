@@ -1,5 +1,6 @@
 import { type Page, type Locator, test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
+import { createVault } from "./veylo.fixture";
 async function expectContentFits(locator: Locator) {
   const metrics = await locator.evaluate((element) => ({
     width: element.clientWidth,
@@ -79,6 +80,52 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       }
     });
   });
+}
+
+for (const hasTouch of [false, true]) {
+  test.describe(hasTouch ? "ドロップダウン（タッチ）" : "ドロップダウン（マウス）", () => {
+    test.use({
+      hasTouch,
+      viewport: { width: hasTouch ? 390 : 1440, height: 900 },
+      reducedMotion: "reduce",
+    });
+    test("検索欄と選択肢の寸法が入力前後で揃う", async ({ page }) => {
+      await createVault(page);
+      await checkDropdownSize(page, "タグ", "検索・新規追加（カンマ区切り可）", "はじめに");
+      await checkDropdownSize(page, /^親ページ /, "親ページを検索", "なし");
+      if (hasTouch) await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      await checkDropdownSize(page, /^ワークスペースを切り替え/, "ワークスペースを検索", "マイ");
+      await expect(page.locator(".sidebar-search")).not.toContainText("⌕");
+    });
+  });
+}
+
+async function checkDropdownSize(
+  page: Page,
+  trigger: string | RegExp,
+  placeholder: string,
+  query: string,
+) {
+  await page.getByRole("button", { name: trigger, exact: true }).press("Enter");
+  const input = page.getByPlaceholder(placeholder, { exact: true });
+  const searchRow = input.locator("..");
+  const option = page.getByRole("option").first();
+  await expect(searchRow).not.toHaveCSS("box-shadow", "none");
+  for (const text of ["", query]) {
+    await input.fill(text);
+    await expect(input).toHaveCSS(
+      "font-size",
+      await option.evaluate((el) => getComputedStyle(el).fontSize),
+    );
+    await expect(input).toHaveCSS("outline-style", "none");
+    const searchBounds = requireValue(await searchRow.boundingBox());
+    const optionBounds = requireValue(await option.boundingBox());
+    expect(searchBounds.x).toBeCloseTo(optionBounds.x, 0);
+    expect(searchBounds.width).toBeCloseTo(optionBounds.width, 0);
+    expect(searchBounds.height).toBeCloseTo(optionBounds.height, 0);
+  }
+  await input.press("Escape");
+  await expect(input).toBeHidden();
 }
 
 async function checkSettingsInShortViewport(page: Page, width: number) {

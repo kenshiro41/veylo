@@ -63,6 +63,14 @@ input::placeholder,
 textarea::placeholder {
   color: var(--faint, #94a3b8);
 }
+:is(.astryx-selector-search, .astryx-multi-selector-search) input:focus-visible {
+  outline: none;
+}
+.astryx-selector-option-row,
+.astryx-multi-selector-option,
+:is(.astryx-selector-search, .astryx-multi-selector-search) > div {
+  min-height: var(--selector-row-height);
+}
 .app {
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
@@ -74,6 +82,7 @@ textarea::placeholder {
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
+  --selector-row-height: 36px;
   --page-gutter: clamp(2rem, 4vw, 4rem);
   --paper: #fff;
   --canvas: #f8faff;
@@ -198,9 +207,6 @@ textarea::placeholder {
   color: var(--ink);
   width: 100%;
   font-weight: 400;
-}
-.app .astryx-field input {
-  font-size: var(--text-base);
 }
 .field textarea {
   resize: vertical;
@@ -548,10 +554,6 @@ textarea::placeholder {
   background: transparent;
   font-size: var(--text-base);
   color: var(--ink);
-}
-.sidebar-search kbd {
-  font-size: var(--text-sm);
-  color: var(--faint);
 }
 .vault-nav {
   margin: 14px 0 14px;
@@ -1390,10 +1392,19 @@ textarea::placeholder {
   }
 }
 @media (pointer: coarse) {
+  .app {
+    --selector-row-height: 44px;
+  }
   .app .astryx-button,
   .app .astryx-selector,
   .app .astryx-multi-selector {
     min-height: 44px;
+  }
+  :is(.astryx-selector-search, .astryx-multi-selector-search) > div {
+    padding-block: 0;
+  }
+  :is(.astryx-selector-search, .astryx-multi-selector-search) input {
+    align-self: stretch;
   }
   .icon-button,
   .sidebar-section-title .icon-button,
