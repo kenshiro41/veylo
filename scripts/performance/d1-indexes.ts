@@ -1,13 +1,29 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { tokenHash } from "../../packages/auth/src/index";
+import { D1AccountRepository } from "../../packages/db/src/index";
 import { requireValue } from "../../packages/shared/src/index";
 import { buildWorker, createRuntime, type Metric, origin, seed } from "./runtime";
 
-const membersByUser = "workspace_members_by_user";
-const candidateIndexes = [
-  `CREATE INDEX ${membersByUser} ON workspace_members (user_id)`,
+const sessionIndex = [
   "DROP INDEX sessions_user",
   "CREATE INDEX sessions_user_expires ON sessions (user_id, expires_at)",
 ];
+const memberIndex = "CREATE INDEX workspace_members_by_user ON workspace_members (user_id)";
+const indexVariants = {
+  existing: [],
+  noMemberIndex: sessionIndex,
+  byUser: [memberIndex, ...sessionIndex],
+  byUserWorkspace: [
+    "CREATE INDEX workspace_members_by_user_workspace ON workspace_members (user_id, workspace_id)",
+    ...sessionIndex,
+  ],
+  byUserAndExpiry: [
+    memberIndex,
+    ...sessionIndex,
+    "CREATE INDEX sessions_expires ON sessions (expires_at)",
+  ],
+};
+const workspace = "10000000-0000-4000-8000-000000000001";
 const cleanup = "DELETE FROM sessions WHERE expires_at <= ?";
 
 async function seedAccounts(db: D1Database, memberships: number) {
@@ -37,10 +53,12 @@ async function seedAccounts(db: D1Database, memberships: number) {
       FROM scope CROSS JOIN (SELECT user_id, device_id FROM sessions LIMIT 1) original`)
       .bind(memberships, now, now),
   ]);
+  const token = requireValue(tokens[0]);
   return {
     owner,
     now,
-    headers: { Cookie: `veylo_session=${requireValue(tokens[0])}; veylo_human=${clearance}` },
+    sessionId: await tokenHash(token),
+    headers: { Cookie: `veylo_session=${token}; veylo_human=${clearance}` },
   };
 }
 
@@ -66,14 +84,30 @@ async function rowsRead(
   return samples;
 }
 
+async function approvedSessions(db: D1Database, sessionId: string) {
+  const { sql, params } = new D1AccountRepository(db).approvedWorkspaceSessions(workspace).toSQL();
+  const plan = await db
+    .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+    .bind(...params)
+    .all<{ detail: string }>();
+  const { results, meta } = await db
+    .prepare(sql)
+    .bind(...params)
+    .all<{ id: string }>();
+  if (results.length !== 1 || results[0]?.id !== sessionId)
+    throw new Error("Unexpected approved workspace sessions");
+  return { plan: plan.results.map((row) => row.detail), rowsRead: meta.rows_read };
+}
+
 async function writeCosts(db: D1Database, owner: string, now: number) {
-  const workspace = "10000000-0000-4000-8000-000000000001";
   const before = await db.prepare("SELECT 1").run();
   const insert = await db
     .prepare("INSERT INTO workspace_members VALUES ('new', ?, 'other', '{}')")
     .bind(workspace)
     .run();
   const remove = await db.prepare("DELETE FROM workspace_members WHERE id = 'new'").run();
+  if (insert.meta.changes !== 1 || remove.meta.changes !== 1)
+    throw new Error("PERF expected one inserted and one deleted member");
   const session = await db
     .prepare(`INSERT INTO sessions
     SELECT 'new', user_id, device_id, expires_at, reauth_at, created_at FROM sessions WHERE user_id = ? AND expires_at > ? LIMIT 1`)
@@ -94,23 +128,22 @@ async function writeCosts(db: D1Database, owner: string, now: number) {
   };
 }
 
-async function measure(worker: string, indexes: "existing" | "byUser" | "byUserAndExpiry") {
+async function measure(worker: string, indexes: string, statements: string[]) {
   const metrics: Metric[] = [];
   const runtime = await createRuntime(worker, true, metrics, 0);
   try {
     const db = await runtime.getD1Database("DB");
-    const { owner, now, headers } = await seedAccounts(db, 10_000);
+    const { owner, now, sessionId, headers } = await seedAccounts(db, 10_000);
     await db.batch([
-      db.prepare(`DROP INDEX IF EXISTS ${membersByUser}`),
+      db.prepare("DROP INDEX IF EXISTS workspace_members_by_user"),
       db.prepare("DROP INDEX IF EXISTS sessions_user_expires"),
       db.prepare("CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id)"),
     ]);
-    if (indexes !== "existing") await db.batch(candidateIndexes.map((sql) => db.prepare(sql)));
-    if (indexes === "byUserAndExpiry")
-      await db.prepare("CREATE INDEX sessions_expires ON sessions (expires_at)").run();
+    if (statements.length) await db.batch(statements.map((sql) => db.prepare(sql)));
     return {
       indexes,
       reads: await rowsRead(runtime, headers, metrics),
+      approvedWorkspaceSessions: await approvedSessions(db, sessionId),
       writes: await writeCosts(db, owner, now),
     };
   } finally {
@@ -120,6 +153,6 @@ async function measure(worker: string, indexes: "existing" | "byUser" | "byUserA
 
 const worker = await buildWorker();
 const results = [];
-for (const indexes of ["existing", "byUser", "byUserAndExpiry"] as const)
-  results.push(await measure(worker, indexes));
+for (const [indexes, statements] of Object.entries(indexVariants))
+  results.push(await measure(worker, indexes, statements));
 console.log(JSON.stringify(results, null, 2));
