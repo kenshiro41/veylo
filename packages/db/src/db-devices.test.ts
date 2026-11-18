@@ -159,7 +159,7 @@ it("rejects competing payloads that reuse a mutation ID even when neither initia
   expect(reason instanceof Error && reason.message).toContain("MUTATION_REUSE");
   expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(1);
 });
-it("uses owner and vault indexes for every personal sync query without scanning all items", async () => {
+it("uses the owner cursor index for page candidates and the primary key for ciphertext", async () => {
   const owner = await register();
   const other = await register();
   const personal = mutation(owner.bundle.vaults[0].id);
@@ -174,27 +174,31 @@ it("uses owner and vault indexes for every personal sync query without scanning 
       if (result.type !== "return") throw new Error("Query preparation failed");
       return result.value;
     });
-    expect(statements).toHaveLength(3);
-    for (const { sql, params } of statements) {
-      const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
-        .bind(...params)
-        .all<{ detail: string }>();
-      const details = plan.results.map((row) => row.detail).join("\n");
-      expect(details).not.toMatch(/\bSCAN i\b/);
-      expect(details).toContain("INDEX vaults_user_kind (user_id=?)");
-      expect(details).toContain("INDEX items_vault (vault_id=?)");
-    }
+    expect(statements).toHaveLength(2);
+    const plans = await Promise.all(
+      statements.map(async ({ sql, params }) => {
+        const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .bind(...params)
+          .all<{ detail: string }>();
+        return plan.results.map((row) => row.detail).join("\n");
+      }),
+    );
+    expect(plans[0]).toContain("INDEX events_user_cursor (user_id=? AND cursor>?)");
+    expect(plans[0]).toContain("INDEX vaults_user_kind (user_id=?)");
+    expect(plans[0]).toContain("INDEX items_vault (vault_id=?)");
+    expect(plans[1]).toContain("INTEGER PRIMARY KEY (rowid=?)");
+    expect(plans.join("\n")).not.toMatch(/\bSCAN i\b|USE TEMP B-TREE/);
   } finally {
     queries.mockRestore();
   }
 });
-it("paginates 101 ordered events without omissions and rejects a cursor beyond account history", async () => {
+it("paginates ordered events without omissions and rejects a cursor beyond account history", async () => {
   const input = await register();
   const vaultId = input.bundle.vaults[0].id;
   const id = crypto.randomUUID();
   expect(await items.pull(input.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
   await expect(items.pull(input.bundle.id, 1)).rejects.toThrow("SYNC_ROLLBACK");
-  for (let version = 0; version < 101; version++) {
+  for (let version = 0; version < 102; version++) {
     await items.push(input.bundle.id, mutation(vaultId, id, version));
     if (version === 99) {
       const exactPage = await items.pull(input.bundle.id, 0);
@@ -207,8 +211,13 @@ it("paginates 101 ordered events without omissions and rejects a cursor beyond a
   expect(first.more).toBe(true);
   expect(first.events.map((e) => e.version)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
   expect(first.cursor).toBe(requireValue(first.events.at(-1)).cursor);
+  const resumed = await items.pull(input.bundle.id, requireValue(first.events[0]).cursor);
+  expect(resumed.events.map((e) => e.version)).toEqual(
+    Array.from({ length: 100 }, (_, i) => i + 2),
+  );
+  expect(resumed.more).toBe(true);
   const last = await items.pull(input.bundle.id, first.cursor);
-  expect(last.events.map((e) => e.version)).toEqual([101]);
+  expect(last.events.map((e) => e.version)).toEqual([101, 102]);
   expect(last.more).toBe(false);
   expect(await items.pull(input.bundle.id, last.cursor)).toEqual({
     events: [],

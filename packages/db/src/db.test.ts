@@ -83,6 +83,31 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
     await accounts.joinWorkspace(outsider.bundle.id, expiredId, invite.tokenHash, access),
   ).toBe(false);
 });
+it("checks cursor gaps and rollback within the requested workspace", async () => {
+  const { bundle } = await register();
+  const vault = bundle.vaults[0];
+  const workspaceId = crypto.randomUUID();
+  await accounts.createWorkspace(bundle.id, {
+    id: workspaceId,
+    ownerId: bundle.id,
+    metadata: null,
+    access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
+  });
+  const shared = mutation(workspaceId);
+  await items.push(bundle.id, shared);
+  await items.push(bundle.id, mutation(vault.id));
+  const { cursor } = await items.pull(bundle.id, 0);
+  await expect(items.pull(bundle.id, cursor, workspaceId)).rejects.toThrow("SYNC_ROLLBACK");
+  const update = mutation(workspaceId, shared.item.id, 1);
+  await items.push(bundle.id, update);
+  const page = await items.pull(bundle.id, cursor, workspaceId);
+  expect(page.events.map((event) => event.mutationId)).toEqual([update.id]);
+  expect(await items.pull(bundle.id, page.cursor, workspaceId)).toEqual({
+    events: [],
+    cursor: page.cursor,
+    more: false,
+  });
+});
 it("atomically stops sharing, rejects stale rotations and invitations, and fences old writes", async () => {
   const owner = await register();
   const member = await register();

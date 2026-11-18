@@ -175,7 +175,7 @@ const groups: [string, string, [string, string][]][] = [
       ["eq(schema.items.version, mutation.baseVersion)", "sql`1 = 1`"],
       ["eq(schema.items.userId, userId)", "sql`1 = 1`"],
       ["sizes.length > count", "sizes.length >= count"],
-      ["cursor > (latest?.cursor ?? 0)", "false"],
+      ["cursor > 0 && candidates.length === 0", "false"],
       ["JSON.stringify(event.item) !== JSON.stringify(mutation.item)", "false"],
     ],
   ],

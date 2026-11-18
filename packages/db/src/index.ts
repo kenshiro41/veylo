@@ -1,7 +1,7 @@
 import { type Mutation, type SyncEvent } from "@veylo/shared";
 import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
-import { and, eq, gt, asc, sql } from "drizzle-orm";
+import { and, eq, gte, asc, inArray, sql } from "drizzle-orm";
 import { type ItemRepository } from "@veylo/core";
 import { sessionCondition } from "./authorization";
 import { D1AccountRepository } from "./accounts";
@@ -11,10 +11,11 @@ function assertReplay(event: SyncEvent, mutation: Mutation) {
   if (JSON.stringify(event.item) !== JSON.stringify(mutation.item))
     throw new Error("MUTATION_REUSE");
 }
+const pageEventLimit = 100;
 function pageSize(sizes: { size: number }[]) {
   let count = 0;
   let bytes = 0;
-  for (const row of sizes.slice(0, 100)) {
+  for (const row of sizes.slice(0, pageEventLimit)) {
     if (count > 0 && bytes + row.size > 1_000_000) break;
     bytes += row.size;
     count++;
@@ -142,26 +143,31 @@ export class D1ItemRepository implements ItemRepository {
       where ${vaultId ? sql`v.id = ${vaultId}` : sql`v.user_id = ${userId} and v.kind != 'workspace'`}
     )`,
     );
-    const latest = await this.db
-      .select({ cursor: sql<number>`coalesce(max(${schema.syncEvents.cursor}), 0)` })
+    const candidates = await this.db
+      .select({
+        cursor: schema.syncEvents.cursor,
+        size: sql<number>`case when ${schema.syncEvents.cursor} = ${cursor} then 0
+          else length(cast(${schema.syncEvents.ciphertext} as blob)) end`,
+      })
       .from(schema.syncEvents)
-      .where(scope)
-      .get();
-    if (cursor > (latest?.cursor ?? 0)) throw new Error("SYNC_ROLLBACK");
-    const sizes = await this.db
-      .select({ size: sql<number>`length(cast(${schema.syncEvents.ciphertext} as blob))` })
-      .from(schema.syncEvents)
-      .where(and(scope, gt(schema.syncEvents.cursor, cursor)))
+      .where(and(scope, gte(schema.syncEvents.cursor, cursor)))
       .orderBy(asc(schema.syncEvents.cursor))
-      .limit(101); // Bound the bytes before loading JSON into the Worker's 128 MB isolate.
+      .limit(pageEventLimit + 2); // Allow the previous cursor and one event beyond the page.
+    if (cursor > 0 && candidates.length === 0) throw new Error("SYNC_ROLLBACK");
+    const sizes = candidates[0]?.cursor === cursor ? candidates.slice(1) : candidates;
     const count = pageSize(sizes);
+    // Fetch only the immutable event rows whose scope and byte budget were checked above.
     const rows = count
       ? await this.db
           .select()
           .from(schema.syncEvents)
-          .where(and(scope, gt(schema.syncEvents.cursor, cursor)))
+          .where(
+            inArray(
+              schema.syncEvents.cursor,
+              sizes.slice(0, count).map((row) => row.cursor),
+            ),
+          )
           .orderBy(asc(schema.syncEvents.cursor))
-          .limit(count)
       : [];
     const events = rows.map((r) => ({
       cursor: r.cursor,
