@@ -1,0 +1,345 @@
+import { type Browser, type Page, chromium, expect } from "@playwright/test";
+import { z } from "zod";
+import { pullSchema, requireValue } from "../../packages/shared/src/index";
+import {
+  authorizeBrowser,
+  clientMetrics,
+  edit,
+  menu,
+  openBrowser,
+  openMemo,
+  synced,
+  unlock,
+} from "./browser";
+import { summary, type HttpSample, type Result } from "./report";
+import { buildWorker, createRuntime, type Metric, origin, seed } from "./runtime";
+
+const options = z.object({
+  items: z.union([z.literal(10), z.literal(1000), z.literal(10000)]).default(1000),
+  history: z.union([z.literal(1), z.literal(100), z.literal(1000)]).default(1),
+  devices: z.union([z.literal(1), z.literal(3), z.literal(10)]).default(3),
+  latency: z.number().int().nonnegative().default(0),
+  idleMs: z.number().int().positive().default(31_000),
+  samples: z.number().int().positive().default(3),
+  mode: z.enum(["timing", "profile"]).default("timing"),
+});
+
+function numberFromEnv(value: string | undefined) {
+  return value === undefined ? undefined : Number(value);
+}
+
+const config = options.parse({
+  items: numberFromEnv(process.env.PERF_ITEMS),
+  history: numberFromEnv(process.env.PERF_HISTORY),
+  devices: numberFromEnv(process.env.PERF_DEVICES),
+  latency: numberFromEnv(process.env.PERF_LATENCY_MS),
+  idleMs: numberFromEnv(process.env.PERF_IDLE_MS),
+  samples: numberFromEnv(process.env.PERF_SAMPLES),
+  mode: process.env.PERF_MODE,
+});
+
+function observeHttp(page: Page, http: Promise<HttpSample>[]) {
+  page.on("requestfinished", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin || !url.pathname.startsWith("/api/")) return;
+    http.push(
+      (async () => {
+        const response = requireValue(await request.response());
+        const { responseEnd } = request.timing();
+        const sample: HttpSample = { status: response.status(), ms: responseEnd };
+        if (request.method() === "GET" && url.pathname === "/api/sync" && response.ok())
+          sample.events = pullSchema.parse(await response.json()).events.length;
+        return sample;
+      })(),
+    );
+  });
+  page.on("requestfailed", (request) => {
+    if (request.url().startsWith(`${origin}/api/`))
+      http.push(Promise.resolve({ status: 0, ms: request.timing().responseEnd }));
+  });
+}
+
+function createMeasure(metrics: Metric[], http: Promise<HttpSample>[]) {
+  return async (operation: string, pages: Page[], action: () => Promise<unknown>) => {
+    metrics.length = 0;
+    http.length = 0;
+    const start = Date.now();
+    const clock = performance.now();
+    try {
+      await action();
+    } catch (error) {
+      console.error(`PERF operation failed: ${operation}`);
+      throw error;
+    }
+    const ms = performance.now() - clock;
+    const end = Date.now();
+    // Tail delivery is asynchronous and excluded from operation latency.
+    await Bun.sleep(120);
+    const client = (await Promise.all(pages.map((page) => clientMetrics(page, start, end)))).flat();
+    const requests = await Promise.all(http);
+    return { operation, ms, client, http: requests, worker: metrics.slice() };
+  };
+}
+
+type Setup = Awaited<ReturnType<typeof seed>>;
+type Runtime = Awaited<ReturnType<typeof createRuntime>>;
+type Measure = ReturnType<typeof createMeasure>;
+const initial = (page: Page) =>
+  page.getByRole("heading", { name: "保管庫を作成", exact: true }).waitFor();
+
+async function loadDevice(page: Page, fixture: Setup, index: number) {
+  await authorizeBrowser(
+    page,
+    fixture.bundle,
+    requireValue(fixture.tokens[index]),
+    fixture.clearance,
+  );
+}
+
+async function afterSync(page: Page, action: () => Promise<unknown>) {
+  const pulled = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === "/api/sync", {
+    timeout: 120_000,
+  });
+  await Promise.all([pulled, action()]);
+  await synced(page);
+}
+
+function assertPulled(result: Result, expected: number) {
+  const events = result.http.reduce((count, request) => count + (request.events ?? 0), 0);
+  if (events !== expected)
+    throw new Error(`PERF unexpected sync event count for ${result.operation}: ${events}`);
+}
+
+async function loadAndEdit(page: Page, fixture: Setup, measure: Measure) {
+  const results: Result[] = [];
+  results.push(
+    await measure("firstStartup", [page], async () => {
+      await page.goto(origin);
+      await initial(page);
+    }),
+  );
+  await loadDevice(page, fixture, 0);
+  // Delay automatic sync while still letting the browser import the editor modules.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+  });
+  results.push(await measure("unlock", [page], () => unlock(page)));
+  results.push(
+    await measure("initialSync", [page], async () => {
+      await page.evaluate(() => {
+        Reflect.deleteProperty(navigator, "onLine");
+        window.dispatchEvent(new Event("online"));
+      });
+      await synced(page);
+      await expect(menu(page).getByText("Performance note", { exact: true })).toBeVisible();
+    }),
+  );
+  assertPulled(requireValue(results.at(-1)), config.items + config.history - 1);
+  await fixture.insert(100, "delta");
+  const delta = await measure("deltaSync100", [page], () =>
+    afterSync(page, () => page.locator(".sync-button").click()),
+  );
+  assertPulled(delta, 100);
+  results.push(delta);
+  results.push(
+    await measure("memoList", [page], async () => {
+      const search = page.getByLabel("ページを検索");
+      await search.fill("Performance note 2");
+      await expect(menu(page).getByText("Performance note", { exact: true })).toHaveCount(0);
+      await search.fill("");
+      await expect(menu(page).getByText("Performance note", { exact: true })).toBeVisible();
+    }),
+  );
+  await menu(page).getByText("Performance note 2", { exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("Performance note 2");
+  const opened = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === "/api/sync");
+  results.push(await measure("openMemo", [page], () => openMemo(page)));
+  await opened;
+  await synced(page);
+  const title = page.getByLabel("ページタイトル");
+  const save = await measure("saveMemo", [page], () =>
+    afterSync(page, () => title.fill("Performance note saved")),
+  );
+  const savedBytes = await fixture.updateBytes();
+  if (savedBytes === 0) throw new Error("PERF autosave did not persist a Yjs snapshot");
+  results.push({ ...save, yjsBytes: savedBytes });
+  const typing = await measure("continuousTyping", [page], () =>
+    afterSync(page, () => edit(page, "synthetic typing ".repeat(4), 8)),
+  );
+  results.push({ ...typing, yjsBytes: await fixture.updateBytes() });
+  return results;
+}
+
+async function connectPeers(runtime: Runtime, fixture: Setup) {
+  const peers: NonNullable<Awaited<ReturnType<Runtime["dispatchFetch"]>>["webSocket"]>[] = [];
+  for (const token of fixture.tokens.slice(1)) {
+    const response = await runtime.dispatchFetch(
+      `${origin}/api/pages/${fixture.hotPageId}/socket`,
+      {
+        headers: {
+          Upgrade: "websocket",
+          Origin: origin,
+          Cookie: `veylo_session=${token}; veylo_human=${fixture.clearance}`,
+        },
+      },
+    );
+    if (response.status !== 101)
+      throw new Error(`PERF peer connection failed (${response.status})`);
+    const socket = requireValue(response.webSocket);
+    socket.accept();
+    peers.push(socket);
+  }
+  return peers;
+}
+
+async function reconnectSocket(page: Page, trigger: () => Promise<unknown>) {
+  const connected = page.waitForEvent("websocket", {
+    predicate: (socket) => new URL(socket.url()).pathname.endsWith("/socket"),
+  });
+  const pulled = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === "/api/sync");
+  await Promise.all([connected, pulled, trigger()]);
+  await synced(page);
+}
+
+async function realtime(page: Page, fixture: Setup, runtime: Runtime, measure: Measure) {
+  const results: Result[] = [];
+  const peers = await connectPeers(runtime, fixture);
+  try {
+    results.push(await measure("idle", [page], () => Bun.sleep(config.idleMs)));
+    results.push(
+      await measure("fanoutSave", [page], async () => {
+        const delivered = peers.map(
+          (peer) =>
+            new Promise<void>((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error("PERF delivery timeout")), 20_000);
+              peer.addEventListener(
+                "message",
+                () => {
+                  clearTimeout(timeout);
+                  resolve();
+                },
+                { once: true },
+              );
+            }),
+        );
+        await Promise.all([...delivered, afterSync(page, () => edit(page, "fanout memo"))]);
+      }),
+    );
+    const reconnect = async () => {
+      await runtime.unsafeEvictDurableObject("performance", "PageRoom", {
+        name: `${fixture.bundle.id}:${fixture.hotPageId}`,
+        webSockets: "close",
+      });
+    };
+    results.push(
+      await measure("websocketReconnect", [page], () => reconnectSocket(page, reconnect)),
+    );
+    results.push(
+      await measure("offlineRecovery", [page], async () => {
+        await page.context().setOffline(true);
+        await edit(page, "offline memo");
+        await expect(page.locator(".sync-button")).toHaveText("オフライン");
+        await afterSync(page, () => page.context().setOffline(false));
+        await expect(page.locator(".bn-editor")).toContainText("offline memo");
+      }),
+    );
+  } finally {
+    for (const peer of peers) peer.close(1000);
+  }
+  return results;
+}
+
+async function collaboration(page: Page, peer: Page, fixture: Setup, measure: Measure) {
+  await peer.goto(origin);
+  await initial(peer);
+  await loadDevice(peer, fixture, 1);
+  await unlock(peer);
+  await synced(peer);
+  await menu(peer).getByText("Performance note saved", { exact: true }).click();
+  await peer.locator(".bn-editor").waitFor();
+  const left = "collaboration-left";
+  const right = "collaboration-right";
+  return measure("concurrentEdit", [page, peer], async () => {
+    await Promise.all([
+      afterSync(page, () => edit(page, left)),
+      afterSync(peer, () => edit(peer, right)),
+    ]);
+    for (const browser of [page, peer]) {
+      const editor = browser.locator(".bn-editor");
+      await expect(editor).toContainText(left);
+      await expect(editor).toContainText(right);
+    }
+  });
+}
+
+async function run(browser: Browser, worker: string) {
+  const workerMetrics: Metric[] = [];
+  const http: Promise<HttpSample>[] = [];
+  const details = config.mode === "profile";
+  const runtime = await createRuntime(worker, details, workerMetrics);
+  const pages: Page[] = [];
+  try {
+    const db = await runtime.getD1Database("DB", "performance");
+    const fixture = await seed(db, config.devices);
+    await fixture.insert(config.items, "initial");
+    await fixture.insert(config.history - 1, "history");
+    const page = await openBrowser(browser, details, config.latency);
+    pages.push(page);
+    observeHttp(page, http);
+    const measure = createMeasure(workerMetrics, http);
+    const results = await loadAndEdit(page, fixture, measure);
+    results.push(...(await realtime(page, fixture, runtime, measure)));
+    if (config.devices > 1) {
+      const peer = await openBrowser(browser, details, config.latency);
+      pages.push(peer);
+      observeHttp(peer, http);
+      results.push(await collaboration(page, peer, fixture, measure));
+    }
+    return results;
+  } finally {
+    await Promise.all(pages.map((page) => page.context().close()));
+    await runtime.dispose();
+  }
+}
+
+const main = async () => {
+  const worker = await buildWorker();
+  const browser = await chromium.launch({
+    args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"],
+  });
+  try {
+    const runs: Result[][] = [];
+    for (let index = 0; index < config.samples; index++) {
+      console.error(`PERF-01 ${config.mode} ${index + 1}/${config.samples}`);
+      runs.push(await run(browser, worker));
+    }
+    console.log(
+      JSON.stringify(
+        {
+          config,
+          environment: {
+            revision: Bun.spawnSync(["git", "rev-parse", "HEAD"], { stderr: "ignore" })
+              .stdout.toString()
+              .trim(),
+            platform: process.platform,
+            arch: process.arch,
+            bun: Bun.version,
+            chromium: browser.version(),
+          },
+          summary: summary(runs, config.mode === "profile"),
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    await browser.close();
+  }
+};
+
+await main().catch(() => {
+  console.error(
+    "PERF-01 failed. Check the last completed operation and the local test prerequisites.",
+  );
+  process.exitCode = 1;
+});

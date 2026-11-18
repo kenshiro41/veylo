@@ -35,5 +35,8 @@ export default defineConfig({
     react({ compiler: true }),
     pwa(),
   ],
+  ...(process.env.VEYLO_PERFORMANCE === "1"
+    ? { resolve: { alias: [{ find: /^react-dom\/client$/u, replacement: "react-dom/profiling" }] } }
+    : {}),
   build: { chunkSizeWarningLimit: 1500 },
 });

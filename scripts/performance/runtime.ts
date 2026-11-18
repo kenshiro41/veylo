@@ -1,0 +1,247 @@
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { Miniflare } from "miniflare";
+import { readdir } from "node:fs/promises";
+import { createItem } from "../../packages/core/src/index";
+import { setup, encryptItem, itemKey, decryptItem, decode } from "../../packages/crypto/src/index";
+import { tokenHash } from "../../packages/auth/src/index";
+import { encryptedItemSchema, requireValue } from "../../packages/shared/src/index";
+import { z } from "zod";
+import { workerRuntimeConfigSchema } from "../deploy-config";
+import { humanCookie } from "../../tests/fixtures/human";
+
+export const origin = "http://localhost:4318";
+const secret = "local-performance-test-only";
+export const password = "Synthetic benchmark vault password";
+const metricSchema = z.union([
+  z.object({
+    performance: z.enum([
+      "rateLimit",
+      "doFetch",
+      "r2Read",
+      "r2Write",
+      "r2Delete",
+      "wsConnection",
+      "wsReceived",
+      "wsSent",
+      "wsDelivery",
+      "wsClosed",
+    ]),
+  }),
+  z.object({
+    performance: z.literal("d1"),
+    query: z.string(),
+    ms: z.number().nullable(),
+    sqlMs: z.number(),
+    rowsRead: z.number(),
+    rowsWritten: z.number(),
+  }),
+  z.object({ performance: z.literal("d1Batch"), ms: z.number(), statements: z.number() }),
+  z.object({
+    performance: z.literal("plan"),
+    query: z.string(),
+    steps: z.array(z.object({ method: z.string(), index: z.string().optional() })),
+  }),
+  z.object({
+    performance: z.literal("invocation"),
+    durableObject: z.boolean(),
+    failed: z.boolean(),
+    cpuMs: z.number(),
+    wallMs: z.number(),
+  }),
+]);
+export type Metric = z.infer<typeof metricSchema>;
+
+export async function buildWorker() {
+  const build = await Bun.build({
+    entrypoints: [new URL("./worker.ts", import.meta.url).pathname],
+    target: "browser",
+    format: "esm",
+  });
+  if (!build.success) throw new Error("Performance Worker bundle failed");
+  return requireValue(build.outputs[0]).text();
+}
+
+export async function createRuntime(worker: string, details: boolean, metrics: Metric[]) {
+  const config = workerRuntimeConfigSchema.parse(
+    Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
+  );
+  const main = {
+    config: {
+      name: "performance",
+      compatibilityDate: config.compatibility_date,
+      compatibilityFlags: config.compatibility_flags,
+      manifest: {
+        mainModule: "worker.js",
+        modules: { "worker.js": { type: "esm" as const, contents: worker } },
+      },
+      exports: { PageRoom: { type: "durable-object" as const, storage: "sqlite" as const } },
+      assets: {
+        directory: "apps/web/dist/client",
+        hasUserWorker: true,
+        notFoundHandling: "single-page-application" as const,
+        runWorkerFirst: ["/api/*"],
+      },
+      ...(details ? { tailConsumers: [{ worker: "performance-tail" }] } : {}),
+      env: {
+        APP_ORIGIN: { type: "json" as const, value: origin },
+        RP_ID: { type: "json" as const, value: "localhost" },
+        TURNSTILE_SITE_KEY: { type: "json" as const, value: "unused-local-site-key" },
+        TURNSTILE_SECRET_KEY: { type: "json" as const, value: secret },
+        PERF_DETAILS: { type: "json" as const, value: details },
+        DB: { type: "d1" as const, id: "performance" },
+        FILES: { type: "r2" as const, name: "performance" },
+        PAGES: { type: "durable-object" as const, worker: "performance", exportName: "PageRoom" },
+        ...Object.fromEntries(
+          config.ratelimits.map((binding) => [
+            binding.name,
+            {
+              type: "rate-limit" as const,
+              namespace: binding.namespace_id,
+              simple: binding.simple,
+            },
+          ]),
+        ),
+      },
+    },
+  };
+  const tail = `import { tail } from "./worker.js"; export default { tail };`;
+  return new Miniflare({
+    host: "127.0.0.1",
+    port: 4318,
+    handleStructuredLogs(log) {
+      if (!log.message.startsWith('{"performance":')) return;
+      const parsed = metricSchema.safeParse(JSON.parse(log.message));
+      if (parsed.success) metrics.push(parsed.data);
+    },
+    workers: [
+      main,
+      {
+        config: {
+          name: "performance-tail",
+          compatibilityDate: config.compatibility_date,
+          manifest: {
+            mainModule: "tail.js",
+            modules: {
+              "tail.js": { type: "esm", contents: tail },
+              "worker.js": { type: "esm", contents: worker },
+            },
+          },
+        },
+      },
+    ],
+  });
+}
+
+async function migrate(db: D1Database) {
+  const directory = "packages/db/migrations";
+  for (const name of (await readdir(directory))
+    .filter((entry) => entry.endsWith(".sql"))
+    .toSorted()) {
+    const sql = await Bun.file(`${directory}/${name}`).text();
+    for (const statement of sql.split("--> statement-breakpoint"))
+      if (statement.trim()) await db.prepare(statement).run();
+  }
+}
+
+async function seedSessions(db: D1Database, userId: string, devices: number, now: number) {
+  const tokens: string[] = [];
+  for (let index = 0; index < devices; index++) {
+    const deviceId = crypto.randomUUID();
+    const token = crypto.randomUUID();
+    await db.batch([
+      db
+        .prepare("INSERT INTO devices VALUES (?, ?, ?, 'performance', 'approved', ?, ?)")
+        .bind(deviceId, userId, deviceId, now, now),
+      db
+        .prepare("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(await tokenHash(token), userId, deviceId, now + 3_600_000, now, now),
+    ]);
+    tokens.push(token);
+  }
+  const clearance = (await humanCookie(secret, false)).slice("veylo_human=".length);
+  return { tokens, clearance };
+}
+
+function fixturePage(
+  mode: "initial" | "history" | "delta",
+  pages: ReturnType<typeof createItem>[],
+  index: number,
+) {
+  if (mode === "initial") return pages[index] ?? createItem();
+  return requireValue(pages[mode === "delta" ? 1 : 0]);
+}
+
+export async function seed(db: D1Database, devices: number) {
+  await migrate(db);
+  const { bundle, keys } = await setup(password);
+  const vault = requireValue(bundle.vaults[0]);
+  const key = itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion });
+  keys.clear();
+  const now = Date.now();
+  await db.batch([
+    db
+      .prepare("INSERT INTO users (id, bundle, created_at) VALUES (?, ?, ?)")
+      .bind(bundle.id, JSON.stringify(bundle), now),
+    db
+      .prepare(
+        "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
+      )
+      .bind(vault.id, bundle.id, now),
+  ]);
+  const authentication = await seedSessions(db, bundle.id, devices, now);
+  const pages = [createItem(), createItem()];
+  async function insert(count: number, mode: "initial" | "history" | "delta") {
+    const newPages = mode === "initial";
+    const statements: D1PreparedStatement[] = [];
+    for (let index = 0; index < count; index++) {
+      const page = fixturePage(mode, pages, index);
+      const position = newPages ? index : mode === "history" ? 0 : 1;
+      const item = await encryptItem(key, vault.id, 1, page.id, {
+        ...page,
+        order: position,
+        title: position === 0 ? "Performance note" : `Performance note ${position + 1}`,
+      });
+      statements.push(
+        newPages
+          ? db
+              .prepare(
+                "INSERT INTO items (id, user_id, vault_id, revision_id, crypto_version, key_version, version, updated_at, deleted, ciphertext) VALUES (?, ?, ?, ?, 1, 1, 1, ?, 0, ?)",
+              )
+              .bind(
+                item.id,
+                bundle.id,
+                vault.id,
+                item.revisionId,
+                item.updatedAt,
+                JSON.stringify(item),
+              )
+          : db
+              .prepare(
+                "UPDATE items SET revision_id = ?, updated_at = ?, version = version + 1, ciphertext = ? WHERE id = ?",
+              )
+              .bind(item.revisionId, item.updatedAt, JSON.stringify(item), item.id),
+      );
+      if (statements.length === 100) await db.batch(statements.splice(0));
+    }
+    if (statements.length) await db.batch(statements);
+  }
+  async function updateBytes() {
+    const ciphertext = await db
+      .prepare("SELECT ciphertext FROM items WHERE id = ?")
+      .bind(requireValue(pages[0]).id)
+      .first<string>("ciphertext");
+    const value = await decryptItem(
+      key,
+      encryptedItemSchema.parse(JSON.parse(requireValue(ciphertext))),
+    );
+    const { crdt } = z.object({ crdt: z.object({ state: z.string() }).optional() }).parse(value);
+    return crdt ? decode(crdt.state).byteLength : 0;
+  }
+  return {
+    bundle,
+    ...authentication,
+    insert,
+    updateBytes,
+    hotPageId: requireValue(pages[0]).id,
+  };
+}

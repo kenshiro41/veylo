@@ -1,0 +1,171 @@
+import type { Browser, Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import type { KeyBundle } from "../../packages/shared/src/index";
+import { origin, password } from "./runtime";
+
+export type Sample = { metric: string; ms: number; at: number; bytes?: number };
+declare global {
+  interface Window {
+    veyloPerformance?: () => Sample[];
+  }
+}
+
+function installProbe() {
+  let samples: Sample[] = [];
+  const record = (metric: string, start: number, end: number, bytes?: number) =>
+    samples.push({ metric, ms: end - start, at: performance.timeOrigin + end, bytes });
+  window.veyloPerformance = () => {
+    const current = samples;
+    samples = [];
+    return current;
+  };
+  new PerformanceObserver((entries) => {
+    for (const entry of entries.getEntries()) {
+      record("longTask", entry.startTime, entry.startTime + entry.duration);
+    }
+  }).observe({ type: "longtask", buffered: true });
+  new PerformanceObserver((entries) => {
+    for (const entry of entries.getEntries()) {
+      if (!(entry instanceof PerformanceResourceTiming)) continue;
+      const url = new URL(entry.name);
+      if (url.origin === location.origin && url.pathname.endsWith(".js"))
+        record("javascript", entry.startTime, entry.responseEnd, entry.encodedBodySize);
+    }
+  }).observe({ type: "resource", buffered: true });
+
+  const timestamp = console.timeStamp;
+  console.timeStamp = (...args: unknown[]) => {
+    const [name, start, end] = args;
+    if (name === "Commit" && typeof start === "number" && typeof end === "number")
+      record("reactCommit", start, end);
+    Reflect.apply(timestamp, console, args);
+  };
+
+  const transaction: unknown = Reflect.get(IDBDatabase.prototype, "transaction");
+  if (typeof transaction !== "function") throw new Error("Missing IndexedDB transaction");
+  IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args) {
+    const start = performance.now();
+    const tx: unknown = Reflect.apply(transaction, this, args);
+    if (!(tx instanceof IDBTransaction)) throw new Error("Invalid IndexedDB transaction");
+    tx.addEventListener("complete", () => record("indexedDb", start, performance.now()), {
+      once: true,
+    });
+    tx.addEventListener("abort", () => record("indexedDbAbort", start, performance.now()), {
+      once: true,
+    });
+    return tx;
+  };
+
+  for (const method of ["encrypt", "decrypt"] as const) {
+    const original = SubtleCrypto.prototype[method];
+    SubtleCrypto.prototype[method] = async function (this: SubtleCrypto, ...args) {
+      const start = performance.now();
+      try {
+        return await original.apply(this, args);
+      } finally {
+        record(method, start, performance.now());
+      }
+    };
+  }
+}
+
+export async function openBrowser(browsers: Browser, details: boolean, latency: number) {
+  const context = await browsers.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
+  if (details) await page.addInitScript(installProbe);
+  if (latency) {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency,
+      downloadThroughput: 10_000_000,
+      uploadThroughput: 10_000_000,
+    });
+  }
+  return page;
+}
+
+export async function authorizeBrowser(
+  page: Page,
+  bundle: KeyBundle,
+  token: string,
+  clearance: string,
+) {
+  await page.evaluate(
+    (value) =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("veylo-v1");
+        request.addEventListener(
+          "error",
+          () => reject(new Error("PERF could not open IndexedDB")),
+          { once: true },
+        );
+        request.addEventListener(
+          "success",
+          () => {
+            const db = request.result;
+            const transaction = db.transaction("meta", "readwrite");
+            transaction.objectStore("meta").put({ key: "bundle", value });
+            transaction.addEventListener(
+              "complete",
+              () => {
+                db.close();
+                resolve();
+              },
+              { once: true },
+            );
+            transaction.addEventListener(
+              "abort",
+              () => {
+                db.close();
+                reject(new Error("PERF could not seed IndexedDB"));
+              },
+              { once: true },
+            );
+          },
+          { once: true },
+        );
+      }),
+    bundle,
+  );
+  await page.context().addCookies([
+    { name: "veylo_session", value: token, url: origin, httpOnly: true },
+    { name: "veylo_human", value: clearance, url: origin, httpOnly: true },
+  ]);
+  const checked = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/keys",
+  );
+  await page.reload();
+  if (!(await checked).ok()) throw new Error("PERF could not load vault keys");
+}
+
+export const synced = (page: Page) =>
+  expect(page.locator(".sync-button")).toHaveText("同期済み", { timeout: 120_000 });
+
+export async function unlock(page: Page) {
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await page.getByRole("navigation", { name: "ページ一覧" }).waitFor();
+}
+
+export function menu(page: Page) {
+  return page.getByRole("navigation", { name: "ページ一覧" });
+}
+
+export async function openMemo(page: Page) {
+  await menu(page).getByText("Performance note", { exact: true }).click();
+  await page.locator(".bn-editor").waitFor();
+}
+
+export async function edit(page: Page, text: string, delay = 0) {
+  await page.locator(".bn-editor").press("Control+End");
+  await page.locator(".bn-editor").press("Enter");
+  await page.keyboard.type(text, { delay });
+}
+
+export async function clientMetrics(page: Page, start: number, end: number) {
+  if (page.isClosed()) return [];
+  return (await page.evaluate(() => window.veyloPerformance?.() ?? [])).filter(
+    (sample) => sample.at >= start && sample.at <= end,
+  );
+}

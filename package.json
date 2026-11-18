@@ -15,6 +15,7 @@
     "typecheck": "bun check",
     "test": "bun scripts/run.ts test",
     "test:coverage": "bun scripts/run.ts test --coverage",
+    "perf": "VEYLO_PERFORMANCE=1 bun run build >&2 && bun --preload ./scripts/bun-compat.ts scripts/performance/run.ts",
     "test:mutation": "bun scripts/mutation-test.ts",
     "lint": "bun scripts/run.ts lint",
     "lint:types": "bun run lint --type-aware",

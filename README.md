@@ -88,6 +88,8 @@ bun audit
 
 `test:coverage` は未読込の実装も含めて計測し、`coverage/index.html` と JSON を生成します。`test:mutation` は重要な条件の変異を一つずつ検証し、`mutation-results/summary.json` に検出・生存・等価判定の理由を残します。網羅的なStrykerスコアとは区別しています。[計測範囲・結果・未達成箇所](docs/VERIFICATION.md)
 
+合成データを使った同期・編集・復帰のベースラインは `bun run perf` で取得できます。[PERF-01 計測手順](docs/PERFORMANCE_BASELINE.md)
+
 Vite+ と Cloudflare の Bun 互換処理は [scripts/bun-compat.ts](scripts/bun-compat.ts) に限定しています。Bun 内蔵 undici shim が Miniflare の dispatcher を無視する既知問題を、Miniflare の依存から読み込んだ実 undici で置換します。undici を直接依存として追加せず、Miniflare と同じ実装を使います。アプリの本番コードには含めません。[互換性の調査](docs/COMPATIBILITY.md)
 
 ## バージョンと修正リリース
