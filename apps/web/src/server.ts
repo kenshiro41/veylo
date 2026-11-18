@@ -1,8 +1,14 @@
 import { type Env, app as api, scheduled } from "@veylo/api";
+import type { MessageBatch } from "@cloudflare/workers-types";
 import handler from "@tanstack/react-start/server-entry";
 export { PageRoom } from "@veylo/api";
 export default {
   scheduled,
+  queue(batch: MessageBatch) {
+    if (batch.queue !== "veylo-sync-notifications") throw new Error("UNEXPECTED_QUEUE");
+    // Old batches carry only delivery hints. Reconnect and reconciliation recover them from D1.
+    batch.ackAll();
+  },
   async fetch(request: Request, env: Env, ctx: Parameters<typeof api.fetch>[2]) {
     const path = new URL(request.url).pathname; // Start/Hono use DOM Fetch types; workerd provides the same objects with Worker extensions.
     if (path === "/api" || path.startsWith("/api/")) return api.fetch(request, env, ctx);

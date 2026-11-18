@@ -160,6 +160,8 @@ Cloudflare 側の設定を保存し、この変更を main に反映すると、
 
 HTTP 保存は、D1 が成功した時点で ACK を返します。通知は保管庫の Durable Object に直接届けます。通知の欠落は WebSocket の再接続や 60 秒ごとの照合から D1 の履歴を取得して回復します。
 
+旧構成から更新する場合、Cloudflare に登録済みの通知 consumer が残っていても公開できるよう、Worker は旧通知バッチを受領済みにします。v0.1.69 の公開後、`Queues: Edit` 権限で `bun run cf queues consumer worker remove veylo-sync-notifications veylo --config wrangler.prod.jsonc` を一度実行すると、Cloudflare 側の consumer 登録を解除できます。 [Consumer の解除](https://developers.cloudflare.com/queues/reference/how-queues-works/#remove-a-consumer)
+
 既存ページは最初の編集で CRDT 状態を追加します。同じ旧リビジョンから移行した端末同士は統合できます。共通の CRDT 履歴を持たない旧形式との競合では、従来の手動選択を残します。文字列・タグなど同じメタデータ欄の同時変更は Yjs の規則で一つに収束し、本文の文字編集は統合します。古いクライアントは CRDT 状態を保持しないため、同期端末をまとめて更新してください。CRDT の履歴も既存のページ暗号文サイズ上限に含みます。
 
 `nodejs_compat` は Workers の互換 API フラグで、開発に Node.js ランタイムを導入するものではありません。D1 マイグレーションにはスキーマと同期 / 鍵更新の原子的なトリガーがあります。Drizzle の自動生成に加えて `0001_atomic_events.sql` を必ず適用してください。
