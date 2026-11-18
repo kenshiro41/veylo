@@ -441,8 +441,13 @@ textarea::placeholder {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: var(--space-5) var(--sidebar-padding) 0;
+  padding-top: var(--space-5);
   overflow: hidden;
+}
+.sidebar-header,
+.sidebar > .sidebar-section-title,
+.sidebar-bottom {
+  margin-inline: var(--sidebar-padding);
 }
 .sidebar-header {
   flex-shrink: 0;
@@ -452,7 +457,7 @@ textarea::placeholder {
   flex-direction: column;
   flex: 1;
   min-height: 64px;
-  padding-right: var(--space-2);
+  padding-inline: var(--sidebar-padding);
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
@@ -462,6 +467,8 @@ textarea::placeholder {
 }
 .sidebar-resize {
   --resize-handle-hit-area: 10px;
+  position: fixed;
+  inset-inline: var(--sidebar-width) auto;
 }
 .sidebar-resize:hover,
 .sidebar-resize:focus-visible {
@@ -705,7 +712,7 @@ textarea::placeholder {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  padding: var(--space-1) var(--space-2) var(--space-3);
+  padding: var(--space-1) calc(var(--sidebar-padding) + var(--space-2)) var(--space-3);
   overflow-wrap: anywhere;
   max-height: 20dvh;
   overflow-y: auto;
@@ -879,7 +886,6 @@ textarea::placeholder {
   background: var(--hover);
 }
 .page-title {
-  font-family: Georgia, "Yu Mincho", "Hiragino Mincho ProN", serif;
   width: 100%;
   padding: 0 0 6px;
   font-size: clamp(1.75rem, 2.5vw, 2.375rem);
@@ -889,7 +895,6 @@ textarea::placeholder {
   outline: 0 !important;
   background: transparent;
   color: var(--ink);
-  letter-spacing: 1px;
   border-radius: 0;
 }
 .document-meta {
@@ -1323,6 +1328,7 @@ textarea::placeholder {
   }
   .document {
     padding-top: var(--space-5);
+    padding-inline: var(--space-3);
   }
   .property-row {
     grid-template-columns: minmax(0, 1fr);

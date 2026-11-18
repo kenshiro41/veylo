@@ -76,14 +76,15 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
     <div className="workspace" style={style}>
       <aside className={`sidebar ${mobile ? "shown" : ""}`}>
         <Sidebar pages={pages} tags={tags} choose={choose} panel={openPanel} />
-        <ResizeHandle
-          position="overlay"
-          resizable={sidebar}
-          className="sidebar-resize"
-          label="サイドバーの幅を変更"
-          isAlwaysVisible={false}
-        />
       </aside>
+      <ResizeHandle
+        position="overlay"
+        pillPlacement="end"
+        resizable={sidebar}
+        className="sidebar-resize"
+        label="サイドバーの幅を変更"
+        isAlwaysVisible={false}
+      />
       {mobile && (
         <button
           type="button"

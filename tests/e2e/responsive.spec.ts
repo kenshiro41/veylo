@@ -32,10 +32,15 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
       await expectContentFits(page.locator(".modal > div:first-child"));
       await page.getByRole("button", { name: "安全な場所に保管しました" }).click();
-      await expect(page.locator(".bn-editor")).toBeVisible();
-      await page
-        .getByLabel("ページタイトル")
-        .fill("画面幅が変わっても読みやすい長いページタイトル".repeat(3));
+      const editor = page.locator(".bn-editor");
+      await expect(editor).toBeVisible();
+      const title = page.getByLabel("ページタイトル");
+      await title.fill("画面幅が変わっても読みやすい長いページタイトル".repeat(3));
+      await expect(title).toHaveCSS(
+        "font-family",
+        await editor.evaluate((element) => getComputedStyle(element).fontFamily),
+      );
+      if (width <= 600) await expect(page.locator(".document")).toHaveCSS("padding-inline", "12px");
       for (const selector of [
         "html",
         ".workspace",
@@ -46,7 +51,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       ]) {
         for (const element of await page.locator(selector).all()) await expectContentFits(element);
       }
-      await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
+      await expect(editor).toHaveCSS("font-size", "16px");
       for (const label of await page.locator(".property-label").all())
         await expect(label).toHaveCSS("font-size", "14px");
       if (width <= 960) {

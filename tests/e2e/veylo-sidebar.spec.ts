@@ -75,6 +75,7 @@ test("検索ボックスまでのサイドバー上部・タグ・下部操作�
     await page.setViewportSize({ width, height: width === 1440 ? 1200 : 844 });
     if (width === 390) await page.getByRole("button", { name: "メニュー", exact: true }).click();
     const bounds = await page.evaluate(measureSidebar, ".sidebar-scroll");
+    expect(bounds.scrollOffsets).toEqual([0, 0]);
     expect(bounds.before.overflow).toBe(false);
     expect(bounds.after.overflow).toBe(true);
     expect(bounds.after.gutter).toBeGreaterThan(0);
@@ -91,15 +92,16 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await page.setViewportSize({ width: 1440, height: 900 });
   await createVault(page);
   const handle = page.getByRole("separator", { name: "サイドバーの幅を変更" });
-  const width = () =>
-    page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().width);
-  const before = await width();
+  const sidebar = page.locator(".sidebar");
+  const width = () => sidebar.evaluate((element) => element.getBoundingClientRect().width);
+  const before = requireValue(await sidebar.boundingBox());
   const rect = requireValue(await handle.boundingBox());
+  expect(rect.x).toBeCloseTo(before.x + before.width, 0);
   await page.mouse.move(rect.x + rect.width / 2, rect.y + 100);
   await page.mouse.down();
   await page.mouse.move(rect.x + rect.width / 2 + 120, rect.y + 100, { steps: 12 });
   await page.mouse.up();
-  await expect.poll(width).toBeCloseTo(before + 120, 0);
+  await expect.poll(width).toBeCloseTo(before.width + 120, 0);
   await handle.focus();
   await handle.press("Home");
   await expect.poll(width).toBe(200);
@@ -116,7 +118,7 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toBeHidden();
   await page.getByRole("button", { name: "メニュー", exact: true }).click();
-  await expect(page.locator(".sidebar")).toBeVisible();
+  await expect(sidebar).toBeVisible();
   await expect.poll(width).toBe(320);
 });
 
@@ -135,6 +137,12 @@ function measureSidebar(selector: string) {
     );
 
   const container = findElement();
+  const sidebar = findElement(".sidebar");
+  const sidebarEdge =
+    sidebar.getBoundingClientRect().right - parseFloat(getComputedStyle(sidebar).borderRightWidth);
+  const scrollOffsets = [container, findElement(".sidebar-tags")].map(
+    (element) => sidebarEdge - element.getBoundingClientRect().right,
+  );
   const child = container.firstElementChild;
   if (!child) throw new Error("Missing sidebar content");
   const measure = () => {
@@ -163,5 +171,5 @@ function measureSidebar(selector: string) {
   const fixedAfter = fixedBounds();
   filler.remove();
   const restored = measure();
-  return { before, after, restored, fixedBefore, fixedAfter, initialY, scrolledY };
+  return { before, after, restored, fixedBefore, fixedAfter, initialY, scrolledY, scrollOffsets };
 }
