@@ -1,3 +1,6 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { resolve } from "node:path"; // Targeted semantic mutations, not an exhaustive Stryker score. No production changes survive a run.
 import { z } from "zod";
 const testReportSchema = z.object({
   success: z.boolean(),
@@ -5,9 +8,6 @@ const testReportSchema = z.object({
   numTotalTests: z.number(),
   numRuntimeErrorTestSuites: z.number().optional(),
 });
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path"; // Targeted semantic mutations, not an exhaustive Stryker score. No production changes survive a run.
 const groups: [string, string, [string, string][]][] = [
   [
     "packages/core/src/index.ts",
@@ -341,7 +341,7 @@ for (const [file, test, changes] of groups)
       const equivalence = outcome === "survived" ? equivalentReason(file, from) : undefined;
       const status = equivalence ? "equivalent" : outcome;
       results.push({ file, from, to, status, equivalence });
-      process.stdout.write(`${results.length}: ${status} ${file}: ${from} -> ${to}\n`);
+      console.log(`${results.length}: ${status} ${file}: ${from} -> ${to}\n`);
     } finally {
       restore();
     }
@@ -355,7 +355,7 @@ const counts = Object.fromEntries(
     results.filter((r) => r.status === status).length,
   ]),
 );
-process.stdout.write(
+console.log(
   JSON.stringify(
     {
       ...counts,

@@ -6,7 +6,7 @@
  */ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 function fail(message: string): never {
-  process.stderr.write(`Error: ${message}\n`);
+  console.error(`Error: ${message}\n`);
   process.exit(1);
 }
 const args = process.argv.slice(2);
@@ -46,9 +46,9 @@ const candidateTableRow = lines.find((candidateLine) => {
   const m = /^\|\s*(\d+)\s*\|/.exec(candidateLine);
   return m && Number(m[1]) === issueNo;
 });
-process.stdout.write(`# Selected issue ${issueNo}\n`);
-process.stdout.write(`Source: ${file}\n`);
-process.stdout.write(`Title: ${title}\n`);
-if (candidateTableRow) process.stdout.write(`Summary: ${candidateTableRow}\n`);
-process.stdout.write("\n---\n\n");
-process.stdout.write(lines.slice(line, end).join("\n").trim() + "\n");
+console.log(`# Selected issue ${issueNo}\n`);
+console.log(`Source: ${file}\n`);
+console.log(`Title: ${title}\n`);
+if (candidateTableRow) console.log(`Summary: ${candidateTableRow}\n`);
+console.log("\n---\n\n");
+console.log(lines.slice(line, end).join("\n").trim() + "\n");

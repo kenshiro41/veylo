@@ -42,7 +42,7 @@
     ],
     "eqeqeq": ["error", "always"],
     "no-debugger": "error",
-    "no-console": "warn",
+    "no-console": "off",
     "no-param-reassign": "error",
     "no-else-return": "warn",
     "no-eval": "error",

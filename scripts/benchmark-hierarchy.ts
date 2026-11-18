@@ -1,6 +1,6 @@
 const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
-import { type Item, assertParent, orderedPages } from "../packages/core/src/index";
 import { strict as assert } from "node:assert";
+import { type Item, assertParent, orderedPages } from "../packages/core/src/index";
 function pages(count: number, nested: boolean): Item[] {
   return Array.from({ length: count }, (_, i) => ({
     id: id(i),
@@ -40,7 +40,7 @@ for (const count of [1000, 10000]) {
     assert.equal(ordered.length, count);
     assert.equal(ordered[0], flat[0]);
   });
-  process.stdout.write(
+  console.log(
     JSON.stringify({ count, parentMs, directParentMs, nestedOrderMs, flatOrderMs }) + "\n",
   );
 }

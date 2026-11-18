@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { deploymentConfigSchema } from "./deploy-config";
 const widgetSchema = z.object({
@@ -7,10 +11,6 @@ const widgetSchema = z.object({
   domains: z.array(z.string()),
 });
 const databaseSchema = z.object({ uuid: z.string().optional(), name: z.string().optional() });
-import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 type Config = {
   name: string;
   vars: { APP_ORIGIN: string; RP_ID: string; TURNSTILE_SITE_KEY?: string };
@@ -148,13 +148,13 @@ export async function deploy(root: string) {
   } finally {
     await rm(secretDir, { recursive: true, force: true });
   }
-  process.stdout.write(`Deployed: ${appOrigin}\n`);
+  console.log(`Deployed: ${appOrigin}\n`);
 }
 if (import.meta.main) {
   try {
     await deploy(resolve(import.meta.dir, ".."));
   } catch (error) {
-    process.stderr.write(String(error instanceof Error ? error.message : error) + "\n");
+    console.error(String(error instanceof Error ? error.message : error) + "\n");
     process.exitCode = 1;
   }
 }
