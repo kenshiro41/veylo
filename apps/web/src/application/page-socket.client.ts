@@ -33,12 +33,16 @@ export class PageSocket {
   private reconnect() {
     this.connect().catch(this.failed);
   }
-  private receive(data: unknown) {
-    if (typeof data !== "string") throw new Error("WebSocket の応答が不正です");
+  private receive(data: string) {
     const message = pageSocketMessageSchema.parse(JSON.parse(data));
     if (message.type === "error") {
       if (message.mutationId)
         this.finish(message.mutationId)?.reject(new ApiError(message.status, message.data));
+      return;
+    }
+    if (message.type === "sync") {
+      if (message.pageId !== this.pageId) throw new Error("WebSocket のページIDが一致しません");
+      this.changed();
       return;
     }
     const event = message.event;
@@ -61,6 +65,7 @@ export class PageSocket {
     }
     if (this.isStopped()) return;
     const url = new URL(`/api/pages/${this.pageId}/socket`, location.origin);
+    url.searchParams.set("notify", "cursor");
     if (this.workspaceId) url.searchParams.set("workspace", this.workspaceId);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = (this.socket = new WebSocket(url));
@@ -87,6 +92,7 @@ export class PageSocket {
       alive = true;
       if (data === "pong") return;
       try {
+        if (typeof data !== "string") throw new Error("WebSocket の応答が不正です");
         this.receive(data);
       } catch (error) {
         this.failed(error);

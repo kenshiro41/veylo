@@ -20,6 +20,8 @@ import {
   session,
   env,
   files,
+  pages,
+  queueSend,
   call,
   serverRequest,
   result,
@@ -48,6 +50,15 @@ it("accepts current keys and precise conflicts but rejects retired and unknown w
   accounts.vault.mockResolvedValueOnce({ ...bundle.vaults[0], keyVersion: 2, userId });
   expect((await call("/sync", mutation)).status).toBe(422);
   expect(items.push).toHaveBeenCalledTimes(2);
+  expect(queueSend).toHaveBeenCalledExactlyOnceWith({
+    userId,
+    sessionId: session.id,
+    pageId: item.id,
+    workspaceId: undefined,
+    humanExpiresAt: expect.any(Number) as unknown,
+    cursor: event.cursor,
+  });
+  expect(pages.get).not.toHaveBeenCalled();
 });
 it("rejects an offline write encrypted with a retired key before persisting it", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });

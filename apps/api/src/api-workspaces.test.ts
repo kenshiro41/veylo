@@ -21,6 +21,7 @@ import {
   session,
   env,
   pages,
+  queueSend,
   call,
   result,
 } from "./api.fixture";
@@ -103,6 +104,9 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   items.push.mockResolvedValue({ ok: true, event: syncEvent(change) });
   expect((await call("/sync", mutation)).status).toBe(200);
   expect(items.push).toHaveBeenCalledWith(ownerId, mutation, userId);
+  expect(queueSend).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ pageId: change.id, workspaceId, userId }) as unknown,
+  );
   items.pull.mockResolvedValue({ events: [], cursor: 0, more: false });
   expect((await call(`/sync?workspace=${workspaceId}&cursor=0`)).status).toBe(200);
   expect(items.pull).toHaveBeenCalledWith(ownerId, 0, workspaceId);
@@ -131,13 +135,11 @@ it.each([undefined, { userId, kind: "passwords" }])(
     expect(accounts.addInvitation).not.toHaveBeenCalled();
   },
 );
-it("returns a retryable error when a saved sync event cannot be broadcast", async () => {
+it("returns a retryable error when a saved sync event cannot be queued", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   const mutation = { id: item.revisionId, baseVersion: 0, item };
   items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
-  pages.get.mockReturnValue({
-    fetch: vi.fn().mockResolvedValue(new Response(null, { status: 503 })),
-  });
+  queueSend.mockRejectedValueOnce(new Error("queue unavailable"));
   expect(await result(await call("/sync", mutation))).toEqual({
     status: 503,
     body: { error: "REALTIME_UNAVAILABLE" },
@@ -154,12 +156,12 @@ it.each(["workspace", "notes", undefined])(
       .fn<(request: WorkerRequest) => Promise<Response>>()
       .mockResolvedValue(new Response(null, { status: 204 }));
     pages.get.mockReturnValue({ fetch: forward });
-    const response = await call(`/pages/${id}/socket?workspace=${workspaceId}`, undefined, "GET", {
-      Upgrade: "websocket",
-    });
+    const path = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
+    const response = await call(path, undefined, "GET", { Upgrade: "websocket" });
     expect(response.status).toBe(kind === "workspace" ? 204 : 404);
     if (kind === "workspace") {
       expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${id}`);
+      expect(requireValue(forward.mock.calls[0])[0].headers.get("X-Veylo-Notify")).toBe("cursor");
       const request = forward.mock.calls[0][0];
       expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
       expect(request.headers.get("X-Veylo-User")).toBe(userId);

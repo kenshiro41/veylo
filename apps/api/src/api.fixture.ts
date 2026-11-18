@@ -19,6 +19,7 @@ export const session = {
   createdAt: Date.now(),
 };
 export let env: Env;
+export let queueSend: ReturnType<typeof vi.fn<Env["SYNC_NOTIFICATIONS"]["send"]>>;
 export let pages: {
   idFromName: ReturnType<typeof vi.fn<(name: string) => string>>;
   get: ReturnType<
@@ -61,8 +62,10 @@ const beforeEachFixture2 = () => {
   };
   rateLimit = vi.fn().mockResolvedValue({ success: true });
   authLimit = vi.fn().mockResolvedValue({ success: true });
+  queueSend = vi.fn(async () => {});
   env = {
     DB: unusedDatabase,
+    SYNC_NOTIFICATIONS: { send: queueSend },
     FILES: files,
     PAGES: pages,
     APP_ORIGIN: "http://localhost",

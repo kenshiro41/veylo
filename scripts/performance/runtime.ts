@@ -6,7 +6,7 @@ import { setup, encryptItem, itemKey, decryptItem, decode } from "../../packages
 import { tokenHash } from "../../packages/auth/src/index";
 import { encryptedItemSchema, requireValue } from "../../packages/shared/src/index";
 import { z } from "zod";
-import { workerRuntimeConfigSchema } from "../deploy-config";
+import { localQueues, workerRuntimeConfigSchema } from "../deploy-config";
 import { humanCookie } from "../../tests/fixtures/human";
 
 export const origin = "http://localhost:4318";
@@ -71,11 +71,13 @@ export async function createRuntime(
   const config = workerRuntimeConfigSchema.parse(
     Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
   );
+  const queues = localQueues(config.queues);
   const main = {
     config: {
       name: "performance",
       compatibilityDate: config.compatibility_date,
       compatibilityFlags: config.compatibility_flags,
+      triggers: queues.triggers,
       manifest: {
         mainModule: "worker.js",
         modules: { "worker.js": { type: "esm" as const, contents: worker } },
@@ -89,6 +91,7 @@ export async function createRuntime(
       },
       ...(details ? { tailConsumers: [{ worker: "performance-tail" }] } : {}),
       env: {
+        ...queues.bindings,
         APP_ORIGIN: { type: "json" as const, value: origin },
         RP_ID: { type: "json" as const, value: "localhost" },
         TURNSTILE_SITE_KEY: { type: "json" as const, value: "unused-local-site-key" },

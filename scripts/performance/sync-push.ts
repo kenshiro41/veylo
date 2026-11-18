@@ -1,6 +1,8 @@
 import {
   conflictSchema,
   eventSchema,
+  pageSocketMessageSchema,
+  pullSchema,
   requireValue,
   type Mutation,
 } from "../../packages/shared/src/index";
@@ -43,12 +45,71 @@ async function post(
   };
 }
 
+async function measurePageBurst(
+  runtime: Runtime,
+  { headers, peerCookie }: { headers: Record<string, string>; peerCookie: string },
+  vaultId: string,
+  metrics: Metric[],
+) {
+  const pageId = crypto.randomUUID();
+  const response = await runtime.dispatchFetch(
+    `${origin}/api/pages/${pageId}/socket?notify=cursor`,
+    {
+      headers: { Origin: origin, Upgrade: "websocket", Cookie: peerCookie },
+    },
+  );
+  const socket = requireValue(response.webSocket);
+  socket.accept();
+  const cursors: number[] = [];
+  const results: Result[] = [];
+  const burstHeaders = { ...headers, "CF-Connecting-IP": "192.0.2.1" };
+  socket.addEventListener("message", ({ data }) => {
+    if (typeof data !== "string") throw new Error("PERF expected a WebSocket text frame");
+    const message = pageSocketMessageSchema.parse(JSON.parse(data));
+    if ("event" in message) cursors.push(message.event.cursor);
+    if ("cursor" in message) cursors.push(message.cursor);
+  });
+  try {
+    await Bun.sleep(120);
+    const offset = metrics.length;
+    for (let baseVersion = 0; baseVersion < 100; baseVersion++) {
+      const mutation = { ...newMutation(vaultId, pageId), baseVersion };
+      const request = await post(runtime, burstHeaders, mutation, 200);
+      results.push({
+        operation: "samePage100",
+        ms: request.ms,
+        http: [request],
+        client: [],
+        worker: [],
+      });
+    }
+    // Let the last partial batch and its instrumentation finish before measuring pull.
+    await Bun.sleep(1600);
+    requireValue(results.at(-1)).worker = metrics.slice(offset);
+  } finally {
+    socket.close(1000);
+  }
+  const latest = Math.max(...cursors);
+  if (!Number.isFinite(latest)) throw new Error("PERF no WebSocket notification");
+  const pulled = await runtime.dispatchFetch(`${origin}/api/sync?cursor=${latest - 100}`, {
+    headers: { Cookie: peerCookie },
+  });
+  const { events, cursor } = pullSchema.parse(await pulled.json());
+  if (
+    cursor !== latest ||
+    events.length !== 100 ||
+    events.some((event, index) => event.item.id !== pageId || event.version !== index + 1)
+  )
+    throw new Error("PERF peer could not recover all versions in order after disconnect");
+  return results;
+}
+
 async function measure(worker: string, profile: boolean) {
   const metrics: Metric[] = [];
   const runtime = await createRuntime(worker, profile, metrics, 0);
   try {
     const db = await runtime.getD1Database("DB");
-    const { bundle, tokens, clearance } = await seed(db, 1);
+    const { bundle, tokens, clearance } = await seed(db, 2);
     const vaultId = requireValue(bundle.vaults[0]).id;
     const headers = {
       Cookie: `veylo_session=${requireValue(tokens[0])}; veylo_human=${clearance}`,
@@ -79,10 +140,14 @@ async function measure(worker: string, profile: boolean) {
         results.push({ operation, ms: request.ms, http: [request], client: [], worker: [] });
       }
       if (!profile) continue;
-      await Bun.sleep(120);
+      await Bun.sleep(1600);
       requireValue(results.at(-1)).worker = metrics.slice(offset);
     }
-    return summary([results], profile);
+    const peerCookie = `veylo_session=${requireValue(tokens[1])}; veylo_human=${clearance}`;
+    return summary(
+      [results, await measurePageBurst(runtime, { headers, peerCookie }, vaultId, metrics)],
+      profile,
+    );
   } finally {
     await runtime.dispose();
   }

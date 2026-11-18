@@ -116,9 +116,9 @@ Wrangler の設定を開発用と本番用に分けています。
 | dev  | [apps/web/wrangler.dev.jsonc](apps/web/wrangler.dev.jsonc)   | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317`   |
 | prod | [apps/web/wrangler.prod.jsonc](apps/web/wrangler.prod.jsonc) | `veylo` / `veylo-db` / `veylo-files`             | `https://veylo.ken41.com` |
 
-`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定を使い、ローカルの D1 / R2 / Durable Objects で動作します。`bun run deploy` と Cloudflare Workers Builds での本番公開は prod 設定を使います。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
+`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定を使い、ローカルの D1 / R2 / Durable Objects / Queues で動作します。`bun run deploy` と Cloudflare Workers Builds での本番公開は prod 設定を使います。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
 
-初回だけ、Cloudflare で R2 を有効化し、同じアカウントに `ken41.com` のアクティブな Zone を用意します。`.env.example` を `.env` にコピーして `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` を入力してください。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートに **D1: Edit / Workers R2 Storage: Edit / Account Settings: Read / Turnstile の編集権限** を追加します。`ken41.com` の Zone にも **Zone: Read / Workers Routes: Edit** を許可してください。ローカル開発には認証情報は不要です。
+初回だけ、Cloudflare で R2 を有効化し、同じアカウントに `ken41.com` のアクティブな Zone を用意します。`.env.example` を `.env` にコピーして `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` を入力してください。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートに **D1: Edit / Workers R2 Storage: Edit / Queues: Edit / Account Settings: Read / Turnstile の編集権限** を追加します。`ken41.com` の Zone にも **Zone: Read / Workers Routes: Edit** を許可してください。ローカル開発には認証情報は不要です。
 
 依存関係を `bun install --frozen-lockfile` で導入した後、初回も更新時も次の一つのコマンドで公開できます。
 
@@ -152,11 +152,13 @@ CI/CD は Cloudflare 側で実行します。初回デプロイ後、Cloudflare 
 | API token                               | 初回デプロイと同じ権限のユーザー API トークン |
 | Build variable: `CLOUDFLARE_ACCOUNT_ID` | `.env` と同じアカウント ID                    |
 
-Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を使います。自動生成トークンを選ぶ場合は **D1: Edit** を追加してください。ビルド用の認証情報はランタイムの Variables & Secrets へは設定しません。Bun のバージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・[ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
+Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を使います。自動生成トークンを選ぶ場合は **D1: Edit** と **Queues: Edit** を追加してください。ビルド用の認証情報はランタイムの Variables & Secrets へは設定しません。Bun のバージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・[ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 
 Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint（通常・型情報付き）→ デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。ブラウザ / E2E テストは Chromium が必要なため、この CI には含めず、上記の確認コマンドで別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
 
 ページごとの `PageRoom` は `PAGES` Durable Object binding と `page-rooms-v1` の SQLite クラス移行で作成します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
+
+HTTP 保存の通知キュー `veylo-sync-notifications` は Wrangler がプロビジョニングします。通知の集約待ちは1秒に設定し、受信端末は D1 の変更履歴を pull します。WebSocket からの保存は即時に配信します。 [Queues の設定](https://developers.cloudflare.com/queues/configuration/configure-queues/)
 
 既存ページは最初の編集で CRDT 状態を追加します。同じ旧リビジョンから移行した端末同士は統合できます。共通の CRDT 履歴を持たない旧形式との競合では、従来の手動選択を残します。文字列・タグなど同じメタデータ欄の同時変更は Yjs の規則で一つに収束し、本文の文字編集は統合します。古いクライアントは CRDT 状態を保持しないため、同期端末をまとめて更新してください。CRDT の履歴も既存のページ暗号文サイズ上限に含みます。
 

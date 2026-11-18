@@ -1,4 +1,4 @@
-import { workerRuntimeConfigSchema } from "./deploy-config";
+import { localQueues, workerRuntimeConfigSchema } from "./deploy-config";
 import { type D1Database } from "@cloudflare/workers-types";
 import { requireValue } from "../tests/fixtures/required";
 import { pageSocketMessageSchema } from "../packages/shared/src/index";
@@ -25,6 +25,7 @@ const beforeAllFixture1 = async () => {
     format: "esm",
   });
   if (!build.success) throw new AggregateError(build.logs, "Worker bundle failed");
+  const queues = localQueues(config.queues);
   runtime = new Miniflare({
     handleStructuredLogs: (log) => runtimeLogs.push(log.message),
     workers: [
@@ -33,6 +34,7 @@ const beforeAllFixture1 = async () => {
           name: "veylo-runtime-test",
           compatibilityDate: config.compatibility_date,
           compatibilityFlags: config.compatibility_flags,
+          triggers: queues.triggers,
           limits: { subrequests: 50 },
           manifest: {
             mainModule: "worker.js",
@@ -40,6 +42,7 @@ const beforeAllFixture1 = async () => {
           },
           exports: { PageRoom: { type: "durable-object", storage: "sqlite" } },
           env: {
+            ...queues.bindings,
             APP_ORIGIN: { type: "json", value: origin },
             RP_ID: { type: "json", value: new URL(origin).hostname },
             TURNSTILE_SITE_KEY: { type: "json", value: "0x4runtime-test" },
@@ -86,7 +89,7 @@ export async function request(
   });
 }
 export async function connect(token: string) {
-  const response = await request(`/pages/${pageId}/socket`, {
+  const response = await request(`/pages/${pageId}/socket?notify=cursor`, {
     headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${token}` },
   });
   expect(response.status).toBe(101);
@@ -97,7 +100,7 @@ export async function connect(token: string) {
 }
 export function eventMessage(message: string) {
   const parsed = pageSocketMessageSchema.parse(JSON.parse(message));
-  if (parsed.type === "error") throw new Error("Expected a sync event");
+  if (parsed.type !== "ack" && parsed.type !== "event") throw new Error("Expected a sync event");
   return parsed.event;
 }
 export function errorMessage(message: string) {

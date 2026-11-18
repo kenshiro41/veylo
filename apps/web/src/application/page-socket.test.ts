@@ -49,6 +49,18 @@ const start = async (id: string) => {
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(1));
   return requireValue(Socket.instances.at(-1));
 };
+it("uses HTTP cursor notifications to request a pull for the connected page", async () => {
+  const pageId = crypto.randomUUID();
+  const socket = await start(pageId);
+  expect(socket.url.searchParams.get("notify")).toBe("cursor");
+  socket.open();
+  changed.mockClear();
+  socket.message({ type: "sync", pageId, cursor: 100 });
+  expect(changed).toHaveBeenCalledExactlyOnceWith();
+  socket.message({ type: "sync", pageId: crypto.randomUUID(), cursor: 101 });
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenCalledTimes(1);
+});
 it("transports encrypted mutations, validates acknowledgements and delivers page events", async () => {
   const event = syncEvent();
   const socket = await start(event.item.id);

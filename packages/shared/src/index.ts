@@ -67,6 +67,7 @@ export const eventSchema = z
 export type SyncEvent = z.infer<typeof eventSchema>;
 export const pageSocketMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event"), event: eventSchema }),
+  z.object({ type: z.literal("sync"), pageId: idSchema, cursor: z.number().int().positive() }),
   z.object({ type: z.literal("ack"), mutationId: idSchema, event: eventSchema }),
   z.object({
     type: z.literal("error"),

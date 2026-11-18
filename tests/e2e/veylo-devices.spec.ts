@@ -193,7 +193,7 @@ async function approveSecondDevice(
   await expect(newPage.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
   await expect(newPage.getByLabel("ページタイトル")).not.toBeVisible();
   const pageSockets: string[] = [];
-  newPage.on("websocket", (socket) => pageSockets.push(socket.url()));
+  newPage.on("websocket", (socket) => pageSockets.push(new URL(socket.url()).pathname));
   await newPage.getByLabel("マスターパスワード", { exact: true }).fill(master);
   await newPage.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(newPage.getByLabel("ページタイトル")).toHaveValue("Cross-device secret");

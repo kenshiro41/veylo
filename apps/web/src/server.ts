@@ -1,7 +1,8 @@
-import { type Env, app as api, scheduled } from "@veylo/api";
+import { type Env, app as api, queue, scheduled } from "@veylo/api";
 import handler from "@tanstack/react-start/server-entry";
 export { PageRoom } from "@veylo/api";
 export default {
+  queue,
   scheduled,
   async fetch(request: Request, env: Env, ctx: Parameters<typeof api.fetch>[2]) {
     const path = new URL(request.url).pathname; // Start/Hono use DOM Fetch types; workerd provides the same objects with Worker extensions.

@@ -26,7 +26,9 @@ import { authRoutes } from "./auth-routes";
 import { workspacesRoutes } from "./workspaces-routes";
 import { accountRoutes } from "./account-routes";
 import { syncRoutes } from "./sync-routes";
+import { queue } from "./sync-notifications";
 export { PageRoom } from "./page-room";
+export { queue };
 export const app = new Hono<AppEnv>();
 app.use("*", secureHeaders());
 app.use("*", (c: Ctx, next: Next) =>
@@ -163,4 +165,4 @@ app.route("/", authRoutes);
 app.route("/", workspacesRoutes);
 app.route("/", accountRoutes);
 app.route("/", syncRoutes);
-export default app;
+export default { fetch: app.fetch, queue };

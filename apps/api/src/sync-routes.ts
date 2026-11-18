@@ -7,6 +7,7 @@ import { attachmentSchema, idSchema, mutationSchema } from "@veylo/shared";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { pushPage } from "./page-room"; // The internal Durable Object fetch uses the Worker's Request constructor.
+import { logFailure } from "./log-failure";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
   const workspaceId = c.req.query("workspace");
@@ -34,27 +35,21 @@ syncRoutes.post("/api/sync", async (c) => {
     { userId, sessionId },
     await accounts(c).vault(userId, mutation.item.vaultId),
   );
-  if (result.ok) {
-    const workspaceId = vault.kind === "workspace" ? vault.id : undefined;
-    const response = await c.env.PAGES.get(
-      c.env.PAGES.idFromName(`${workspaceId ?? userId}:${mutation.item.id}`),
-    ).fetch(
-      new Request(`https://page.internal/${mutation.item.id}`, {
-        method: "POST",
-        headers: {
-          "X-Veylo-Session": sessionId,
-          "X-Veylo-User": userId,
-          "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
-          ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),
-        },
-        body: JSON.stringify(result.event),
-      }),
-    );
-    if (!response.ok) throw new HTTPException(503, { message: "REALTIME_UNAVAILABLE" });
+  if (!result.ok) return c.json({ item: result.item, version: result.version }, 409);
+  try {
+    await c.env.SYNC_NOTIFICATIONS.send({
+      userId,
+      sessionId,
+      pageId: mutation.item.id,
+      workspaceId: vault.kind === "workspace" ? vault.id : undefined,
+      humanExpiresAt: c.get("turnstileExpiresAt"),
+      cursor: result.event.cursor,
+    });
+  } catch {
+    logFailure("SYNC_NOTIFICATION_FAILED");
+    throw new HTTPException(503, { message: "REALTIME_UNAVAILABLE" });
   }
-  return result.ok
-    ? c.json(result.event)
-    : c.json({ item: result.item, version: result.version }, 409);
+  return c.json(result.event);
 });
 syncRoutes.get("/api/pages/:id/socket", async (c) => {
   if (c.req.header("Origin") !== c.env.APP_ORIGIN)
@@ -78,6 +73,7 @@ syncRoutes.get("/api/pages/:id/socket", async (c) => {
         "X-Veylo-User": session.userId,
         "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
         ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),
+        ...(c.req.query("notify") === "cursor" ? { "X-Veylo-Notify": "cursor" } : {}),
       },
     }),
   ); // Binding responses have immutable headers; Hono's security middleware adds headers.

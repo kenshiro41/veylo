@@ -2,11 +2,11 @@ import {
   requireValue,
   type Mutation,
   type SyncEvent,
-  eventSchema,
   idSchema,
   mutationSchema,
 } from "@veylo/shared";
 import { logFailure } from "./log-failure";
+import { pageNotificationSchema } from "./sync-notifications";
 import { type Env } from "./index";
 import {
   type Response as WorkerResponse,
@@ -48,6 +48,7 @@ const connectionSchema = z.object({
   pageId: z.string(),
   workspaceId: z.string().optional(),
   humanExpiresAt: z.number(),
+  cursorNotifications: z.boolean().optional(),
 });
 type RoomRequest = {
   url: string;
@@ -55,13 +56,7 @@ type RoomRequest = {
   headers: Pick<Headers, "get">;
   json(): Promise<unknown>;
 };
-interface Connection {
-  sessionId: string;
-  userId: string;
-  pageId: string;
-  workspaceId?: string;
-  humanExpiresAt: number;
-}
+type Connection = z.infer<typeof connectionSchema>;
 function recipientConnection(socket: RoomSocket) {
   try {
     return connectionSchema.parse(socket.deserializeAttachment());
@@ -83,6 +78,7 @@ function connectionFromRequest(request: RoomRequest): Connection {
     pageId: new URL(request.url).pathname.split("/").at(-1) ?? "",
     workspaceId: request.headers.get("X-Veylo-Workspace") ?? undefined,
     humanExpiresAt: Number(request.headers.get("X-Veylo-Human-Expires")),
+    cursorNotifications: request.headers.get("X-Veylo-Notify") === "cursor",
   };
 }
 function syncErrorStatus(error: unknown) {
@@ -116,9 +112,9 @@ export class PageRoom {
     );
   }
   async fetch(request: RoomRequest) {
+    if (request.method === "POST") return this.notify(request);
     const connection = connectionFromRequest(request);
     if (!this.validConnection(connection)) return new Response(null, { status: 403 });
-    if (request.method === "POST") return this.notify(request, connection);
     if (!(await this.authorized(connection))) return new Response(null, { status: 403 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response(null, { status: 426 });
@@ -127,16 +123,18 @@ export class PageRoom {
     pair[1].serializeAttachment(connection);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
-  private async notify(request: RoomRequest, source: Connection) {
-    const event = eventSchema.parse(await request.json());
-    if (
-      event.item.id !== source.pageId ||
-      (source.workspaceId && event.item.vaultId !== source.workspaceId)
-    )
-      return new Response(null, { status: 400 });
+  private async notify(request: RoomRequest) {
+    const parsed = pageNotificationSchema.safeParse(await request.json());
+    if (!parsed.success) return new Response(null, { status: 400 });
+    const source = parsed.data;
+    if (!this.validConnection(source)) return new Response(null, { status: 403 });
     const recipients = await this.authorizeBroadcast(source);
     if (!recipients) return new Response(null, { status: 403 });
-    this.broadcast(source, event, recipients);
+    this.broadcast(
+      source,
+      { type: "sync", pageId: source.pageId, cursor: source.cursor },
+      recipients,
+    );
     return new Response(null, { status: 204 });
   }
   private async authorizeBroadcast(source: Connection, sender?: RoomSocket) {
@@ -144,7 +142,7 @@ export class PageRoom {
       .getWebSockets()
       .filter((socket) => socket !== sender)
       .map((socket) => ({ socket, connection: recipientConnection(socket) }));
-    if (!sockets.length) return sender || (await this.authorized(source)) ? [] : null;
+    if (!sockets.length) return [];
     const ids = new Set(
       sockets.flatMap(({ connection }) => (connection ? [connection.sessionId] : [])),
     );
@@ -166,11 +164,11 @@ export class PageRoom {
   }
   private broadcast(
     source: Connection,
-    event: SyncEvent,
+    message: { type: "event"; event: SyncEvent } | { type: "sync"; pageId: string; cursor: number },
     recipients: NonNullable<Awaited<ReturnType<PageRoom["authorizeBroadcast"]>>>,
   ) {
     if (!recipients.length) return;
-    const message = JSON.stringify({ type: "event", event });
+    const payload = JSON.stringify(message);
     for (const { socket, connection, approved } of recipients) {
       try {
         if (!connection) throw new Error("INVALID_CONNECTION");
@@ -186,12 +184,25 @@ export class PageRoom {
           socket.close(1008, "SESSION_EXPIRED");
           continue;
         }
-        socket.send(message);
+        this.sendBroadcast(socket, connection, message.type, payload);
       } catch {
         logFailure("WS_BROADCAST_FAILED");
         socket.close(1011, "CONNECTION_FAILED");
       }
     }
+  }
+  private sendBroadcast(
+    socket: RoomSocket,
+    connection: Connection,
+    type: "event" | "sync",
+    payload: string,
+  ) {
+    if (type === "sync" && !connection.cursorNotifications) {
+      // Older clients pull on reconnect and cannot parse a cursor notification.
+      socket.close(1012, "SYNC_REQUIRED");
+      return;
+    }
+    socket.send(payload);
   }
   private async acceptMessage(
     socket: RoomSocket,
@@ -245,7 +256,7 @@ export class PageRoom {
       );
       if (result.ok) {
         const recipients = await this.authorizeBroadcast(connection, socket);
-        this.broadcast(connection, result.event, recipients ?? []);
+        this.broadcast(connection, { type: "event", event: result.event }, recipients ?? []);
       }
     } catch (error) {
       const status = syncErrorStatus(error);

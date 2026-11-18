@@ -14,7 +14,7 @@ import {
   receive,
 } from "./worker-runtime.fixture";
 import { requireValue } from "../tests/fixtures/required";
-import { eventSchema } from "../packages/shared/src/index";
+import { eventSchema, pageSocketMessageSchema, pullSchema } from "../packages/shared/src/index";
 import { expect, test } from "bun:test";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
@@ -126,13 +126,20 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     expect(eventMessage(await replay)).toEqual(saved);
     expect(await db.prepare("SELECT count(*) AS count FROM sync_events").first("count")).toBe(1);
     const updated = { ...item, revisionId: crypto.randomUUID() };
-    const notification = receive(peer, "event");
+    const notification = receive(peer, "sync");
     const response = await request("/sync", {
       method: "POST",
       body: JSON.stringify({ id: updated.revisionId, baseVersion: 1, item: updated }),
     });
     expect(response.status).toBe(200);
-    expect(eventMessage(await notification)).toEqual(eventSchema.parse(await response.json()));
+    const eventSaved = eventSchema.parse(await response.json());
+    expect(pageSocketMessageSchema.parse(JSON.parse(await notification))).toEqual({
+      type: "sync",
+      pageId,
+      cursor: eventSaved.cursor,
+    });
+    const page = pullSchema.parse(await (await request(`/sync?cursor=${saved.cursor}`)).json());
+    expect(page.events).toEqual([eventSaved]);
     await db.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").bind(peerDevice).run();
     const next = { ...item, revisionId: crypto.randomUUID() };
     const pending = JSON.stringify({ id: next.revisionId, baseVersion: 2, item: next });

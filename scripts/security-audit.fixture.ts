@@ -1,9 +1,9 @@
-import { type Request as WorkerRequest, type D1Database } from "@cloudflare/workers-types";
+import { type D1Database } from "@cloudflare/workers-types";
 import { requireValue } from "../tests/fixtures/required";
 import { afterAll, beforeAll, expect } from "bun:test";
 import { Miniflare } from "miniflare";
 import { app, type Env } from "../apps/api/src/index";
-import { PageRoom } from "../apps/api/src/page-room";
+import { unavailable } from "../tests/fixtures/cloudflare";
 import { D1AccountRepository } from "../packages/db/src/index";
 import { randomToken, tokenHash } from "../packages/auth/src/index";
 import { encode, decode, encryptAttachment } from "../packages/crypto/src/index";
@@ -46,6 +46,7 @@ const beforeAllFixture1 = async () => {
   bucket = await requireValue(runtime).getR2Bucket("FILES");
   env = {
     DB: db,
+    SYNC_NOTIFICATIONS: { send: async () => {} },
     FILES: bucket,
     APP_ORIGIN: origin,
     RP_ID: new URL(origin).hostname,
@@ -53,34 +54,7 @@ const beforeAllFixture1 = async () => {
     TURNSTILE_SECRET_KEY: "audit-only-secret",
     RATE_LIMITER: { limit: async () => ({ success: true }) },
     AUTH_LIMITER: { limit: async () => ({ success: true }) },
-    PAGES: {
-      idFromName() {
-        throw new Error("Uninitialized");
-      },
-      get() {
-        throw new Error("Uninitialized");
-      },
-    },
-  }; // Only the binding transport is local; notification authorization uses the real PageRoom.
-  env.PAGES = {
-    idFromName: (name: string) => name,
-    get: (name: string) => ({
-      fetch: async (candidateRequest: WorkerRequest) => {
-        const room = new PageRoom(
-          {
-            acceptWebSocket() {},
-            id: { equals: (other: string) => name === other },
-            getWebSockets: () => [],
-          },
-          env,
-        );
-        const response = await room.fetch(candidateRequest);
-        const body = response.body ? await response.arrayBuffer() : null;
-        const headers = new Headers();
-        response.headers.forEach((value, key) => headers.append(key, value));
-        return new Response(body, { status: response.status, headers });
-      },
-    }),
+    PAGES: { idFromName: unavailable, get: unavailable },
   };
 };
 const afterAllFixture2 = async () => {
