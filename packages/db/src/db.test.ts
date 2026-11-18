@@ -83,6 +83,32 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
     await accounts.joinWorkspace(outsider.bundle.id, expiredId, invite.tokenHash, access),
   ).toBe(false);
 });
+it("checks session ownership and live access when authorizing a page room", async () => {
+  const owner = await register();
+  const outsider = await register();
+  const vault = owner.bundle.vaults[0];
+  const workspace = {
+    id: crypto.randomUUID(),
+    ownerId: owner.bundle.id,
+    metadata: null,
+    access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
+  };
+  await accounts.createWorkspace(owner.bundle.id, workspace);
+  expect(await accounts.approvedRoomSession(owner.sessionHash, owner.bundle.id)).toBe(true);
+  expect(await accounts.approvedRoomSession(owner.sessionHash, owner.bundle.id, workspace.id)).toBe(
+    true,
+  );
+  expect(
+    await accounts.approvedRoomSession(outsider.sessionHash, outsider.bundle.id, workspace.id),
+  ).toBe(false);
+  expect(
+    await accounts.approvedRoomSession(owner.sessionHash, outsider.bundle.id, workspace.id),
+  ).toBe(false);
+  await accounts.removeSession(owner.sessionHash);
+  expect(await accounts.approvedRoomSession(owner.sessionHash, owner.bundle.id, workspace.id)).toBe(
+    false,
+  );
+});
 it("checks cursor gaps and rollback within the requested workspace", async () => {
   const { bundle } = await register();
   const vault = bundle.vaults[0];

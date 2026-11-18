@@ -1,5 +1,5 @@
 import { type Workspace, type Envelope, requireValue } from "@veylo/shared";
-import { type SQL, and, eq, gt, or, sql } from "drizzle-orm";
+import { type SQL, and, eq, exists, gt, or, sql } from "drizzle-orm";
 import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
 import { sessionCondition } from "./authorization";
@@ -34,22 +34,36 @@ export class D1VaultRepository {
   account(userId: string) {
     return this.db.select().from(users).where(eq(users.id, userId)).get();
   }
-  vault(userId: string, id: string) {
-    return this.db
-      .select()
-      .from(vaults)
-      .where(
-        and(
-          eq(vaults.id, id),
-          or(
-            eq(vaults.userId, userId),
-            sql`exists (
+  private vaultScope(userId: string, id: string) {
+    return and(
+      eq(vaults.id, id),
+      or(
+        eq(vaults.userId, userId),
+        sql`exists (
         select 1 from workspace_members where workspace_id = ${id} and user_id = ${userId}
       )`,
-          ),
-        ),
-      )
-      .get();
+      ),
+    );
+  }
+  vault(userId: string, id: string) {
+    return this.db.select().from(vaults).where(this.vaultScope(userId, id)).get();
+  }
+  async approvedRoomSession(sessionId: string, userId: string, workspaceId?: string) {
+    const workspace = workspaceId
+      ? this.db
+          .select({ id: vaults.id })
+          .from(vaults)
+          .where(
+            and(
+              this.vaultScope(userId, workspaceId),
+              eq(vaults.kind, "workspace"),
+              eq(vaults.deleted, false),
+            ),
+          )
+      : undefined;
+    const permitted = and(sessionCondition(sessionId, userId), workspace && exists(workspace));
+    const row = await this.db.get<{ approved: number }>(sql`select ${permitted} as approved`);
+    return row.approved === 1;
   }
   addAttachment(input: typeof attachments.$inferInsert, keyVersion = 1, actorId = input.userId) {
     return this.db

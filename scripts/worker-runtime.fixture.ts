@@ -63,13 +63,7 @@ const beforeAllFixture1 = async () => {
     ],
   });
   db = await requireValue(runtime).getD1Database("DB");
-  for (const name of ["0000_young_marrow.sql", "0001_atomic_events.sql", "0002_workspaces.sql"]) {
-    const sql = await Bun.file(
-      new URL(`../packages/db/migrations/${name}`, import.meta.url),
-    ).text();
-    for (const statement of sql.split("--> statement-breakpoint"))
-      if (statement.trim()) await db.prepare(statement).run();
-  }
+  await applyMigrations(db);
   await seedOwnerAndPeer();
 };
 const afterAllFixture2 = async () => {
@@ -165,3 +159,4 @@ async function seedOwnerAndPeer() {
     ]);
   }
 }
+import { applyMigrations } from "../tests/fixtures/d1-migrations";

@@ -225,3 +225,18 @@ it("consumes every page and resumes from the last committed cursor after a pull 
   expect((await db.meta.get("cursor"))?.value).toBe(2);
   expect((await db.items.get(b.id))?.item).toEqual(b);
 });
+it("validates successive revisions of an item against the earlier applied state", async () => {
+  const db = store();
+  const first = encrypted();
+  const second = encrypted(first.id);
+  const transport = server();
+  await transport.push({ id: first.revisionId, baseVersion: 0, item: first });
+  await transport.push({ id: second.revisionId, baseVersion: 1, item: second });
+  const seen: (string | undefined)[] = [];
+  await synchronize(db, transport, undefined, async (item) => {
+    seen.push((await db.items.get(item.id))?.item.revisionId);
+  });
+  expect(seen).toEqual([undefined, first.revisionId]);
+  expect((await db.items.get(first.id))?.item).toEqual(second);
+  expect((await db.meta.get("cursor"))?.value).toBe(2);
+});

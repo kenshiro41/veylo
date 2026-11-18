@@ -47,6 +47,10 @@ function observeHttp(page: Page, http: Promise<HttpSample>[]) {
         const response = requireValue(await request.response());
         const { responseEnd } = request.timing();
         const sample: HttpSample = { status: response.status(), ms: responseEnd };
+        if (config.mode === "profile") {
+          const sizes = await request.sizes();
+          sample.bytes = sizes.requestBodySize + sizes.responseBodySize;
+        }
         if (request.method() === "GET" && url.pathname === "/api/sync" && response.ok())
           sample.events = pullSchema.parse(await response.json()).events.length;
         return sample;

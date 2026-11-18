@@ -184,8 +184,8 @@ it("uses the owner cursor index for page candidates and the primary key for ciph
       }),
     );
     expect(plans[0]).toContain("INDEX events_user_cursor (user_id=? AND cursor>?)");
-    expect(plans[0]).toContain("INDEX vaults_user_kind (user_id=?)");
-    expect(plans[0]).toContain("INDEX items_vault (vault_id=?)");
+    expect(plans[0]).toContain("INDEX sqlite_autoindex_items_1 (id=?)");
+    expect(plans[0]).toContain("INDEX sqlite_autoindex_vaults_1 (id=?)");
     expect(plans[1]).toContain("INTEGER PRIMARY KEY (rowid=?)");
     expect(plans.join("\n")).not.toMatch(/\bSCAN i\b|USE TEMP B-TREE/);
   } finally {

@@ -1,7 +1,7 @@
 import { type D1Database } from "@cloudflare/workers-types";
 import { type BrowserCommandContext } from "vitest/node";
 import { Miniflare } from "miniflare";
-import { readFile } from "node:fs/promises";
+import { applyMigrations } from "./d1-migrations";
 export interface Statement {
   sql: string;
   params: unknown[];
@@ -30,16 +30,7 @@ async function initializeDatabase() {
   });
   try {
     const database = await runtime.getD1Database("DB");
-    for (const name of ["0000_young_marrow.sql", "0001_atomic_events.sql", "0002_workspaces.sql"]) {
-      const migration = await readFile(
-        new URL(`../../packages/db/migrations/${name}`, import.meta.url),
-        "utf8",
-      );
-      for (const statement of migration
-        .split("--> statement-breakpoint")
-        .filter((sql) => sql.trim()))
-        await database.prepare(statement).run();
-    }
+    await applyMigrations(database);
     return { runtime, database };
   } catch (error) {
     await runtime.dispose();

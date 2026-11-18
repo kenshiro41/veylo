@@ -1,7 +1,7 @@
 import type { Metric } from "./runtime";
 import type { Sample } from "./browser";
 
-export type HttpSample = { ms: number; status: number; events?: number };
+export type HttpSample = { ms: number; status: number; events?: number; bytes?: number };
 export type Result = {
   operation: string;
   ms: number;
@@ -49,6 +49,9 @@ function summarizeWorker(metrics: Metric[], plans: Plan[]) {
     d1Statements: sql.length,
     d1RowsRead: sql.reduce((sum, metric) => sum + metric.rowsRead, 0),
     d1RowsWritten: sql.reduce((sum, metric) => sum + metric.rowsWritten, 0),
+    wsPayloadBytes: measurements(
+      metrics.flatMap((metric) => ("bytes" in metric ? (metric.bytes ?? []) : [])),
+    ),
     d1ByQuery: Object.fromEntries(
       queries.map((query) => {
         const rows = sql.filter((metric) => metric.query === query);
@@ -102,6 +105,7 @@ function summarizeOperation(samples: Result[], plans: Plan[], details: boolean) 
             }),
           ),
           javascriptBytes: measurements(client.flatMap((sample) => sample.bytes ?? [])),
+          httpPayloadBytes: measurements(http.flatMap((sample) => sample.bytes ?? [])),
           runtime: summarizeWorker(
             samples.flatMap((sample) => sample.worker),
             plans,

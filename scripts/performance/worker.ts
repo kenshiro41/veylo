@@ -42,7 +42,7 @@ class Statement implements D1PreparedStatement {
       rowsWritten: meta.rows_written,
     });
   }
-  private async plan() {
+  async plan() {
     if (plans.has(this.sql)) return;
     plans.add(this.sql);
     const plan = await this.db
@@ -112,6 +112,7 @@ function observeD1(db: D1Database): D1Database {
       const ms = performance.now() - start;
       row("d1Batch", { ms, statements: results.length });
       results.forEach((result, index) => queries[index].record(result.meta, null));
+      await Promise.all(queries.map((query) => query.plan()));
       return results;
     },
   };
@@ -166,15 +167,24 @@ function observe(env: BenchmarkEnv): Env {
   };
 }
 
-function observeSocket(socket: RoomSocket, broadcast: boolean): RoomSocket {
-  return {
-    send(message) {
-      row(broadcast ? "wsDelivery" : "wsSent");
+const observedSockets = new WeakMap<RoomSocket, RoomSocket>();
+const encoder = new TextEncoder();
+
+function observeSocket(socket: RoomSocket): RoomSocket {
+  const observed = observedSockets.get(socket);
+  if (observed) return observed;
+  const wrapper = {
+    send(message: string) {
+      row(message.startsWith('{"type":"event"') ? "wsDelivery" : "wsSent", {
+        bytes: encoder.encode(message).byteLength,
+      });
       socket.send(message);
     },
     close: socket.close.bind(socket),
     deserializeAttachment: socket.deserializeAttachment.bind(socket),
   };
+  observedSockets.set(socket, wrapper);
+  return wrapper;
 }
 
 export class PageRoom extends ApiPageRoom {
@@ -187,8 +197,7 @@ export class PageRoom extends ApiPageRoom {
               row("wsConnection");
               context.acceptWebSocket(socket);
             },
-            getWebSockets: () =>
-              context.getWebSockets().map((socket) => observeSocket(socket, true)),
+            getWebSockets: () => context.getWebSockets().map(observeSocket),
           }
         : context,
       observe(env),
@@ -198,8 +207,10 @@ export class PageRoom extends ApiPageRoom {
   private details: boolean;
   override webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
     if (!this.details) return super.webSocketMessage(socket, message);
-    row("wsReceived");
-    return super.webSocketMessage(observeSocket(socket, false), message);
+    row("wsReceived", {
+      bytes: typeof message === "string" ? encoder.encode(message).byteLength : message.byteLength,
+    });
+    return super.webSocketMessage(observeSocket(socket), message);
   }
   override webSocketClose(socket: RoomSocket, code: number, reason: string) {
     if (this.details) row("wsClosed");

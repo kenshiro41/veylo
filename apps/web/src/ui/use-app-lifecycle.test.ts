@@ -9,8 +9,9 @@ import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAppLifecycle } from "./use-app-lifecycle";
+import legacy from "../../../../tests/fixtures/legacy-backup.json";
 const vault = vi.hoisted(() => ({
-  state: { phase: "open", unsaved: 0 },
+  state: { phase: "open", unsaved: 0, hasBundle: false },
   initialize: vi.fn(),
   lock: vi.fn(),
   sync: vi.fn(),
@@ -25,7 +26,10 @@ vi.mock("../application/vault.client", () => ({
   lockVault: vault.lock,
   syncInBackground: vault.sync,
   report: vault.report,
-  useVault: { getState: () => vault.state, subscribe: vault.subscribe },
+  useVault: {
+    getState: () => ({ ...vault.state, bundle: vault.state.hasBundle ? legacy.bundle : undefined }),
+    subscribe: vault.subscribe,
+  },
 }));
 let root: Root;
 let container: HTMLDivElement;
@@ -39,6 +43,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-12T00:00:00Z"));
   vault.state.phase = "open";
   vault.state.unsaved = 0;
+  vault.state.hasBundle = false;
   vault.initialize.mockReset().mockImplementation(async () => {});
   vault.lock.mockReset().mockImplementation(async () => {
     vault.state.phase = "locked";
@@ -64,6 +69,16 @@ it("keeps one periodic sync after Strict Mode remounting and handles reconnectio
   expect(vault.sync).toHaveBeenCalledTimes(1);
   window.dispatchEvent(new Event("online"));
   expect(vault.sync).toHaveBeenCalledTimes(2);
+});
+it("skips polling a locked vault that already has keys and resumes polling after unlock", async () => {
+  mount();
+  vault.state.phase = "locked";
+  vault.state.hasBundle = true;
+  await vi.advanceTimersByTimeAsync(90000);
+  expect(vault.sync).not.toHaveBeenCalled();
+  vault.state.phase = "open";
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(vault.sync).toHaveBeenCalledOnce();
 });
 it.each(["pointerdown", "keydown"])(
   "resets the idle deadline on %s and locks only an open vault",

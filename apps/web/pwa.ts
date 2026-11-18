@@ -18,6 +18,8 @@ export function prerenderHeaders(html: string, origin: string) {
   Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
 `;
 }
 export function pwa(): Plugin {

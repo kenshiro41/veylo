@@ -31,31 +31,19 @@ export class D1ItemRepository implements ItemRepository {
   ) {
     this.db = database(binding);
   }
-  private async event(userId: string, mutationId: string): Promise<SyncEvent | undefined> {
-    const row = await this.db
+  private event(userId: string, mutationId: string, authorized: ReturnType<typeof sql>) {
+    return this.db
       .select()
       .from(schema.syncEvents)
       .where(
-        and(eq(schema.syncEvents.userId, userId), eq(schema.syncEvents.mutationId, mutationId)),
-      )
-      .get();
-    return (
-      row && {
-        cursor: row.cursor,
-        mutationId: row.mutationId,
-        version: row.version,
-        item: row.ciphertext,
-      }
-    );
+        and(
+          eq(schema.syncEvents.userId, userId),
+          eq(schema.syncEvents.mutationId, mutationId),
+          sql`(changes() = 1 or ${authorized})`,
+        ),
+      );
   }
   async push(userId: string, mutation: Mutation, actorId = userId) {
-    const replay = await this.event(userId, mutation.id);
-    if (replay) {
-      await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
-      if (replay.item.vaultId !== mutation.item.vaultId) throw new Error("ITEM_NOT_FOUND");
-      assertReplay(replay, mutation);
-      return { ok: true as const, event: replay };
-    }
     const e = mutation.item;
     const row = {
       id: e.id,
@@ -74,41 +62,61 @@ export class D1ItemRepository implements ItemRepository {
       and (v.user_id = ${actorId} or exists (select 1 from workspace_members m
         where m.workspace_id = v.id and m.user_id = ${actorId})))
       and ${sessionCondition(this.sessionId, actorId)}`;
-    if (mutation.baseVersion === 0) {
-      await this.db
-        .insert(schema.items)
-        .select(sql`select ${e.id}, ${userId}, ${e.vaultId},
+    const fresh = sql`not exists (select 1 from sync_events
+      where mutation_id = ${mutation.id} and user_id = ${userId})`;
+    const write =
+      mutation.baseVersion === 0
+        ? this.db
+            .insert(schema.items)
+            .select(sql`select ${e.id}, ${userId}, ${e.vaultId},
         ${e.revisionId}, ${e.cryptoVersion}, ${e.keyVersion}, ${row.version}, ${e.updatedAt},
-        ${Number(e.deleted)}, ${JSON.stringify(e)} where ${authorized}`)
-        .onConflictDoNothing()
-        .run();
-    } else {
-      await this.db
-        .update(schema.items)
-        .set(row)
-        .where(
-          and(
-            eq(schema.items.id, e.id),
-            eq(schema.items.userId, userId),
-            eq(schema.items.vaultId, e.vaultId),
-            eq(schema.items.version, mutation.baseVersion),
-            authorized,
-          ),
-        )
-        .run();
-    } // SQLite triggers record history and the event in the same transaction as the CAS.
-    const saved = await this.event(userId, mutation.id);
+        ${Number(e.deleted)}, ${JSON.stringify(e)} where ${fresh} and ${authorized}`)
+            .onConflictDoNothing()
+        : this.db
+            .update(schema.items)
+            .set(row)
+            .where(
+              and(
+                eq(schema.items.id, e.id),
+                eq(schema.items.userId, userId),
+                eq(schema.items.vaultId, e.vaultId),
+                eq(schema.items.version, mutation.baseVersion),
+                fresh,
+                authorized,
+              ),
+            );
+    // The trigger records history during the CAS. Replays check current authorization in the batch.
+    const [, events] = await this.db.batch([write, this.event(userId, mutation.id, authorized)]);
+    const saved = events.at(0);
     if (saved) {
-      assertReplay(saved, mutation);
-      return { ok: true as const, event: saved };
+      const event: SyncEvent = {
+        cursor: saved.cursor,
+        mutationId: saved.mutationId,
+        version: saved.version,
+        item: saved.ciphertext,
+      };
+      if (event.item.vaultId !== e.vaultId) throw new Error("ITEM_NOT_FOUND");
+      assertReplay(event, mutation);
+      return { ok: true as const, event };
     }
     return this.readConflict(userId, actorId, e);
   }
   private async readConflict(userId: string, actorId: string, e: Mutation["item"]) {
     await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
-    const vault = await this.db
-      .select()
+    const row = await this.db
+      .select({
+        keyVersion: schema.vaults.keyVersion,
+        current: { item: schema.items.ciphertext, version: schema.items.version },
+      })
       .from(schema.vaults)
+      .leftJoin(
+        schema.items,
+        and(
+          eq(schema.items.id, e.id),
+          eq(schema.items.userId, userId),
+          eq(schema.items.vaultId, schema.vaults.id),
+        ),
+      )
       .where(
         and(
           eq(schema.vaults.id, e.vaultId),
@@ -119,29 +127,20 @@ export class D1ItemRepository implements ItemRepository {
         ),
       )
       .get();
-    if (!vault) throw new Error("ITEM_NOT_FOUND");
-    if (vault.keyVersion !== e.keyVersion) throw new Error("KEY_REFRESH_REQUIRED");
-    const current = await this.db
-      .select()
-      .from(schema.items)
-      .where(
-        and(
-          eq(schema.items.id, e.id),
-          eq(schema.items.userId, userId),
-          eq(schema.items.vaultId, e.vaultId),
-        ),
-      )
-      .get();
-    if (!current) throw new Error("ITEM_NOT_FOUND");
-    return { ok: false as const, item: current.ciphertext, version: current.version };
+    if (!row) throw new Error("ITEM_NOT_FOUND");
+    if (row.keyVersion !== e.keyVersion) throw new Error("KEY_REFRESH_REQUIRED");
+    if (!row.current) throw new Error("ITEM_NOT_FOUND");
+    return { ok: false as const, ...row.current };
   }
   async pull(userId: string, cursor: number, vaultId?: string) {
     const scope = and(
       eq(schema.syncEvents.userId, userId),
-      sql`${schema.syncEvents.itemId} in (
-      select i.id from items i inner join vaults v on v.id = i.vault_id
-      where ${vaultId ? sql`v.id = ${vaultId}` : sql`v.user_id = ${userId} and v.kind != 'workspace'`}
-    )`,
+      // For sparse shared scopes the indexed item list bounds the cost of filtering other events.
+      vaultId
+        ? sql`${schema.syncEvents.itemId} in (select i.id from items i
+          inner join vaults v on v.id = i.vault_id where v.id = ${vaultId})`
+        : sql`exists (select 1 from items i inner join vaults v on v.id = i.vault_id
+          where i.id = ${schema.syncEvents.itemId} and v.user_id = ${userId} and v.kind != 'workspace')`,
     );
     const candidates = await this.db
       .select({

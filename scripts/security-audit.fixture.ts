@@ -42,15 +42,7 @@ const beforeAllFixture1 = async () => {
   });
   db = await requireValue(runtime).getD1Database("DB");
   accounts = new D1AccountRepository(db);
-  for (const name of ["0000_young_marrow.sql", "0001_atomic_events.sql", "0002_workspaces.sql"]) {
-    const migration = await Bun.file(
-      new URL(`../packages/db/migrations/${name}`, import.meta.url),
-    ).text();
-    for (const candidateSql of migration
-      .split("--> statement-breakpoint")
-      .filter((candidateSql2) => candidateSql2.trim()))
-      await db.prepare(candidateSql).run();
-  }
+  await applyMigrations(db);
   bucket = await requireValue(runtime).getR2Bucket("FILES");
   env = {
     DB: db,
@@ -347,3 +339,4 @@ export function registerFixtureHooks() {
   beforeAll(beforeAllFixture1);
   afterAll(afterAllFixture2);
 }
+import { applyMigrations } from "../tests/fixtures/d1-migrations";

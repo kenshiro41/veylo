@@ -1,6 +1,6 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { Miniflare } from "miniflare";
-import { readdir } from "node:fs/promises";
+import { applyMigrations } from "../../tests/fixtures/d1-migrations";
 import { createItem } from "../../packages/core/src/index";
 import { setup, encryptItem, itemKey, decryptItem, decode } from "../../packages/crypto/src/index";
 import { tokenHash } from "../../packages/auth/src/index";
@@ -26,6 +26,7 @@ const metricSchema = z.union([
       "wsDelivery",
       "wsClosed",
     ]),
+    bytes: z.number().optional(),
   }),
   z.object({
     performance: z.literal("d1"),
@@ -61,7 +62,12 @@ export async function buildWorker() {
   return requireValue(build.outputs[0]).text();
 }
 
-export async function createRuntime(worker: string, details: boolean, metrics: Metric[]) {
+export async function createRuntime(
+  worker: string,
+  details: boolean,
+  metrics: Metric[],
+  port = 4318,
+) {
   const config = workerRuntimeConfigSchema.parse(
     Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
   );
@@ -107,7 +113,7 @@ export async function createRuntime(worker: string, details: boolean, metrics: M
   const tail = `import { tail } from "./worker.js"; export default { tail };`;
   return new Miniflare({
     host: "127.0.0.1",
-    port: 4318,
+    port,
     handleStructuredLogs(log) {
       if (!log.message.startsWith('{"performance":')) return;
       const parsed = metricSchema.safeParse(JSON.parse(log.message));
@@ -130,17 +136,6 @@ export async function createRuntime(worker: string, details: boolean, metrics: M
       },
     ],
   });
-}
-
-async function migrate(db: D1Database) {
-  const directory = "packages/db/migrations";
-  for (const name of (await readdir(directory))
-    .filter((entry) => entry.endsWith(".sql"))
-    .toSorted()) {
-    const sql = await Bun.file(`${directory}/${name}`).text();
-    for (const statement of sql.split("--> statement-breakpoint"))
-      if (statement.trim()) await db.prepare(statement).run();
-  }
 }
 
 async function seedSessions(db: D1Database, userId: string, devices: number, now: number) {
@@ -172,7 +167,7 @@ function fixturePage(
 }
 
 export async function seed(db: D1Database, devices: number) {
-  await migrate(db);
+  await applyMigrations(db);
   const { bundle, keys } = await setup(password);
   const vault = requireValue(bundle.vaults[0]);
   const key = itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion });

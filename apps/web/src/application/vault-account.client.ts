@@ -44,27 +44,29 @@ export class VaultAccount {
     version: number,
     local: KeyBundle | undefined,
   ) => {
-    if (local && bundle.id !== local.id)
+    const storedVersion = (await db.meta.get("keyVersion"))?.value;
+    const localVersion = Number(storedVersion ?? 0);
+    if (version < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
+    if (!local) return true;
+    if (bundle.id !== local.id)
       throw new Error(
         "クラウドには別の保管庫があります。新しいブラウザプロファイルでログインしてください",
       );
-    const localVersion = Number((await db.meta.get("keyVersion"))?.value ?? 0);
-    if (version < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
-    const changed =
-      local && JSON.stringify(keyBundleSchema.parse(local)) !== JSON.stringify(bundle);
+    const changed = JSON.stringify(local) !== JSON.stringify(bundle);
     if (changed && localVersion > 0 && version === localVersion)
       throw new Error("鍵データの差し替えを検出しました");
+    return changed || storedVersion !== version;
   };
   connectKeys = async () => {
     const remote = keyResponseSchema.parse(await request("/keys"));
     const local = await db.bundle();
     if (remote.bundle) {
-      await this.validateRemoteBundle(remote.bundle, remote.version, local);
+      const updateLocal = await this.validateRemoteBundle(remote.bundle, remote.version, local);
       const memory = useVault.getState().bundle;
       const memoryChanged =
         memory && JSON.stringify(keyBundleSchema.parse(memory)) !== JSON.stringify(remote.bundle);
       if (memoryChanged && useVault.getState().phase === "open") await this.actions().lockVault();
-      await this.saveKeyBundle(remote.bundle, remote.version);
+      if (updateLocal) await this.saveKeyBundle(remote.bundle, remote.version);
       if (!local || memoryChanged || !memory) set({ bundle: remote.bundle, phase: "locked" });
     } else if (local) {
       const result = keyVersionSchema.parse(

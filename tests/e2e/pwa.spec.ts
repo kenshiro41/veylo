@@ -84,6 +84,11 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
 test("PWA shell reloads offline without caching API responses", async ({ page, context }) => {
   test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
   await page.goto("/");
+  const asset = requireValue(
+    await page.locator('link[href^="/assets/"]').first().getAttribute("href"),
+  );
+  const assetResponse = await context.request.get(asset);
+  expect(assetResponse.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
   await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
   await page.getByLabel("マスターパスワード（確認）").fill("offline production password");
   await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();

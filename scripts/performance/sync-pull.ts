@@ -31,12 +31,59 @@ async function seedEvents(db: D1Database, count: number, workspaces: number) {
   }
   if (statements.length) await db.batch(statements);
   return {
+    userId: bundle.id,
     headers: { Cookie: `veylo_session=${requireValue(tokens[0])}; veylo_human=${clearance}` },
     scopes: [
       { name: "personal", workspace: undefined, cursors: requireValue(cursors.get(personal)) },
       { name: "shared", workspace: shared[0], cursors: requireValue(cursors.get(shared[0])) },
     ],
   };
+}
+
+async function measureWorkspaceIndex(worker: string) {
+  const runtime = await createRuntime(worker, false, [], 0);
+  try {
+    const db = await runtime.getD1Database("DB");
+    const fixture = await seedEvents(db, 10_000, 20);
+    const scope = requireValue(fixture.scopes.find((entry) => entry.name === "shared"));
+    const before = await db.prepare("SELECT 1").run();
+    await db.prepare("ALTER TABLE sync_events ADD COLUMN vault_id TEXT").run();
+    const backfill = await db
+      .prepare(`UPDATE sync_events SET vault_id = (
+      SELECT vault_id FROM items WHERE items.id = sync_events.item_id
+    )`)
+      .run();
+    const index = await db
+      .prepare(`CREATE INDEX events_user_vault_cursor
+      ON sync_events (user_id, vault_id, cursor)`)
+      .run();
+    const candidates = `SELECT cursor, length(cast(ciphertext AS blob)) AS size FROM sync_events
+      WHERE user_id = ? AND vault_id = ? AND cursor >= ? ORDER BY cursor LIMIT 102`;
+    const args = [fixture.userId, requireValue(scope.workspace), 0];
+    const plan = await db
+      .prepare(`EXPLAIN QUERY PLAN ${candidates}`)
+      .bind(...args)
+      .all<{ detail: string }>();
+    const result = await db
+      .prepare(candidates)
+      .bind(...args)
+      .all<{ cursor: number }>();
+    if (result.results.map((row) => row.cursor).join() !== scope.cursors.slice(0, 102).join())
+      throw new Error("Workspace index changed the cursor sequence");
+    return {
+      count: 10_000,
+      workspaces: 20,
+      prototype: "workspace index",
+      plan: plan.results.map((row) => row.detail),
+      candidateRowsRead: result.meta.rows_read,
+      backfillRowsRead: backfill.meta.rows_read,
+      backfillRowsWritten: backfill.meta.rows_written,
+      indexRowsWritten: index.meta.rows_written,
+      databaseBytes: { before: before.meta.size_after, after: index.meta.size_after },
+    };
+  } finally {
+    await runtime.dispose();
+  }
 }
 
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
@@ -56,7 +103,8 @@ async function sample(
     headers: fixture.headers,
   });
   if (!response.ok) throw new Error(`Sync pull failed (${response.status})`);
-  const page = pullSchema.parse(await response.json());
+  const body = await response.text();
+  const page = pullSchema.parse(JSON.parse(body));
   const elapsed = performance.now() - before;
   const expected = scope.cursors.slice(start, start + 100);
   if (page.events.map((event) => event.cursor).join() !== expected.join())
@@ -66,12 +114,12 @@ async function sample(
     page.more !== start + 100 < scope.cursors.length
   )
     throw new Error("Sync returned unexpected pagination");
-  return elapsed;
+  return { elapsed, bytes: new TextEncoder().encode(body).byteLength };
 }
 
 async function measure(worker: string, count: number, workspaces: number, profile: boolean) {
   const metrics: Metric[] = [];
-  const runtime = await createRuntime(worker, profile, metrics);
+  const runtime = await createRuntime(worker, profile, metrics, 0);
   try {
     const fixture = await seedEvents(await runtime.getD1Database("DB"), count, workspaces);
     const scenarios = fixture.scopes.flatMap((scope) => [
@@ -83,21 +131,28 @@ async function measure(worker: string, count: number, workspaces: number, profil
     const samples = profile ? 1 : 40;
     for (const { scope, name, start } of scenarios) {
       if (!profile) await sample(runtime, fixture, scope, start);
-      const times = [];
+      const trials = [];
       const offset = metrics.length;
       for (let index = 0; index < samples; index++)
-        times.push(await sample(runtime, fixture, scope, start));
+        trials.push(await sample(runtime, fixture, scope, start));
       if (profile) await Bun.sleep(120);
       const queries = metrics.slice(offset).filter((metric) => metric.performance === "d1");
+      const times = trials.map((trial) => trial.elapsed).toSorted((a, b) => a - b);
       results.push({
         scope: scope.name,
         name,
+        responseBytes: trials[0].bytes,
         ...(profile
           ? {
               queries: queries.length,
               rowsRead: queries.reduce((sum, query) => sum + query.rowsRead, 0),
+              rowsWritten: queries.reduce((sum, query) => sum + query.rowsWritten, 0),
+              sqlMs: queries.reduce((sum, query) => sum + query.sqlMs, 0),
             }
-          : { p95Ms: times.toSorted((a, b) => a - b).at(Math.ceil(times.length * 0.95) - 1) }),
+          : {
+              p50Ms: times.at(Math.ceil(times.length * 0.5) - 1),
+              p95Ms: times.at(Math.ceil(times.length * 0.95) - 1),
+            }),
       });
     }
     return {
@@ -121,4 +176,4 @@ for (const [count, workspaces] of [
   results.push(await measure(worker, count, workspaces, false));
   results.push(await measure(worker, count, workspaces, true));
 }
-console.log(JSON.stringify(results, null, 2));
+console.log(JSON.stringify([...results, await measureWorkspaceIndex(worker)], null, 2));

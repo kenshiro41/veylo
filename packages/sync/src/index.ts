@@ -8,7 +8,9 @@ import {
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { api, ApiError } from "@veylo/api-client";
+// Validation may inspect the current snapshot of this item before it is replaced.
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
+type ValidatedEvent = { event: SyncEvent; validation: Awaited<ReturnType<ValidateItem>> };
 function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
   if (
     event.mutationId !== queued.id ||
@@ -195,17 +197,46 @@ async function applyEvents(
   },
 ) {
   let currentCursor = cursor;
+  const pending = new Map<string, ValidatedEvent>();
   for (const event of page.events) {
-    if (event.cursor <= currentCursor) throw new Error("同期イベントの順序が不正です");
-    if (event.cursor > page.cursor || !inScope(bundle, sharedVaultId, event.item.vaultId))
-      throw new Error("不正な同期イベント");
-    await applySyncEvent(db, event, validate);
+    // A later version must be validated against the state left by the earlier one.
+    if (pending.has(event.item.id)) await applyValidatedEvents(db, pending);
+    try {
+      if (event.cursor <= currentCursor) throw new Error("同期イベントの順序が不正です");
+      if (event.cursor > page.cursor || !inScope(bundle, sharedVaultId, event.item.vaultId))
+        throw new Error("不正な同期イベント");
+      const validation = await validate?.(event.item);
+      pending.set(event.item.id, { event, validation });
+    } catch (error) {
+      // Keep the verified prefix without advancing the page checkpoint.
+      await applyValidatedEvents(db, pending);
+      throw error;
+    }
     currentCursor = event.cursor;
   }
+  await applyValidatedEvents(db, pending);
   return page.cursor;
 }
+async function applyValidatedEvents(db: LocalStore, pending: Map<string, ValidatedEvent>) {
+  if (!pending.size) return;
+  await db.transaction(
+    "rw",
+    [db.items, db.queue, db.conflicts, db.revisions, db.meta],
+    async () => {
+      for (const { event, validation } of pending.values())
+        await storeValidatedEvent(db, event, validation);
+    },
+  );
+  pending.clear();
+}
 export async function applySyncEvent(db: LocalStore, event: SyncEvent, validate?: ValidateItem) {
-  const validation = await validate?.(event.item);
+  await storeValidatedEvent(db, event, await validate?.(event.item));
+}
+async function storeValidatedEvent(
+  db: LocalStore,
+  event: SyncEvent,
+  validation: ValidatedEvent["validation"],
+) {
   if (validation === "unauthenticated") {
     // The pull cursor records receipt; unverified metadata never advances trusted state.
     const item = event.item;

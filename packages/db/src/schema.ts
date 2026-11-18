@@ -46,7 +46,7 @@ export const sessions = sqliteTable(
     reauthAt: integer().notNull(),
     createdAt: integer().notNull(),
   },
-  (t) => [index("sessions_user").on(t.userId)],
+  (t) => [index("sessions_user_expires").on(t.userId, t.expiresAt)],
 );
 export const vaults = sqliteTable(
   "vaults",
@@ -165,7 +165,10 @@ export const workspaceMembers = sqliteTable(
       .references(() => users.id),
     access: text({ mode: "json" }).$type<Workspace["access"]>().notNull(),
   },
-  (t) => [uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId)],
+  (t) => [
+    uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId),
+    index("workspace_members_by_user").on(t.userId),
+  ],
 );
 export const workspaceInvitations = sqliteTable("workspace_invitations", {
   id: text().primaryKey(),

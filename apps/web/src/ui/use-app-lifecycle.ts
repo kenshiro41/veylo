@@ -27,7 +27,11 @@ export function useAppLifecycle(onLocked: () => void) {
       if (state.phase === "open" && previous.phase !== "open") last = Date.now();
     });
     const timer = setInterval(expired, 5000);
-    const sync = setInterval(syncInBackground, 30000);
+    const sync = setInterval(() => {
+      const state = useVault.getState();
+      if (state.phase === "locked" && state.bundle) return;
+      if (navigator.onLine) syncInBackground();
+    }, 30000);
     const leaving = (event: BeforeUnloadEvent) => {
       if (!useVault.getState().unsaved) return;
       event.preventDefault();
