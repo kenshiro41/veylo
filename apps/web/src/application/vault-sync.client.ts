@@ -118,7 +118,8 @@ export class VaultSync {
     if (useVault.getState().cloud) set({ syncStatus: "同期を再試行します" }); // Network failures keep the outbox and use the retry indicator; other failures need a notice.
     if (!(error instanceof TypeError)) this.actions().report(error);
   };
-  syncInBackground = () => {
+  syncInBackground = ({ ifIdle = false } = {}) => {
+    if (ifIdle && this.runtime.syncDone) return;
     this.syncNow().catch(this.reportSyncFailure);
   };
   syncNow = (): Promise<void> => {

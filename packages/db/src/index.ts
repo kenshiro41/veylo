@@ -1,7 +1,7 @@
 import { type Mutation, type SyncEvent } from "@veylo/shared";
 import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
-import { and, eq, gte, asc, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, asc, sql } from "drizzle-orm";
 import { type ItemRepository } from "@veylo/core";
 import { sessionCondition } from "./authorization";
 import { D1AccountRepository } from "./accounts";
@@ -12,16 +12,7 @@ function assertReplay(event: SyncEvent, mutation: Mutation) {
     throw new Error("MUTATION_REUSE");
 }
 const pageEventLimit = 100;
-function pageSize(sizes: { size: number }[]) {
-  let count = 0;
-  let bytes = 0;
-  for (const row of sizes.slice(0, pageEventLimit)) {
-    if (count > 0 && bytes + row.size > 1_000_000) break;
-    bytes += row.size;
-    count++;
-  }
-  return count;
-}
+const pageByteLimit = 1_000_000;
 export const database = (binding: D1Database) => drizzle(binding, { schema, casing: "snake_case" });
 export class D1ItemRepository implements ItemRepository {
   private db;
@@ -142,39 +133,56 @@ export class D1ItemRepository implements ItemRepository {
         : sql`exists (select 1 from items i inner join vaults v on v.id = i.vault_id
           where i.id = ${schema.syncEvents.itemId} and v.user_id = ${userId} and v.kind != 'workspace')`,
     );
-    const candidates = await this.db
+    const candidates = this.db
       .select({
         cursor: schema.syncEvents.cursor,
         size: sql<number>`case when ${schema.syncEvents.cursor} = ${cursor} then 0
-          else length(cast(${schema.syncEvents.ciphertext} as blob)) end`,
+          else length(cast(${schema.syncEvents.ciphertext} as blob)) end`.as("size"),
       })
       .from(schema.syncEvents)
       .where(and(scope, gte(schema.syncEvents.cursor, cursor)))
       .orderBy(asc(schema.syncEvents.cursor))
-      .limit(pageEventLimit + 2); // Allow the previous cursor and one event beyond the page.
-    if (cursor > 0 && candidates.length === 0) throw new Error("SYNC_ROLLBACK");
-    const sizes = candidates[0]?.cursor === cursor ? candidates.slice(1) : candidates;
-    const count = pageSize(sizes);
-    // Fetch only the immutable event rows whose scope and byte budget were checked above.
-    const rows = count
-      ? await this.db
-          .select()
-          .from(schema.syncEvents)
-          .where(
-            inArray(
-              schema.syncEvents.cursor,
-              sizes.slice(0, count).map((row) => row.cursor),
-            ),
-          )
-          .orderBy(asc(schema.syncEvents.cursor))
-      : [];
-    const events = rows.map((r) => ({
-      cursor: r.cursor,
-      mutationId: r.mutationId,
-      version: r.version,
-      item: r.ciphertext,
-    }));
-    return { events, cursor: events.at(-1)?.cursor ?? cursor, more: sizes.length > count };
+      .limit(pageEventLimit + 2) // Allow the previous cursor and one event beyond the page.
+      .as("candidates");
+    const ordered = sql`(order by ${candidates.cursor} rows unbounded preceding)`;
+    const page = this.db
+      .select({
+        cursor: candidates.cursor,
+        position: sql<number>`count(nullif(${candidates.cursor}, ${cursor})) over ${ordered}`.as(
+          "position",
+        ),
+        bytes: sql<number>`sum(${candidates.size}) over ${ordered}`.as("page_bytes"),
+      })
+      .from(candidates)
+      .as("page");
+    // Keep the cursors of excluded candidates for rollback and pagination checks.
+    // Only eligible events join to ciphertext, allowing one oversized event to make progress.
+    const rows = await this.db
+      .select({
+        cursor: page.cursor,
+        event: {
+          cursor: schema.syncEvents.cursor,
+          mutationId: schema.syncEvents.mutationId,
+          version: schema.syncEvents.version,
+          item: schema.syncEvents.ciphertext,
+        },
+      })
+      .from(page)
+      .leftJoin(
+        schema.syncEvents,
+        eq(
+          schema.syncEvents.cursor,
+          sql`case when
+          ${page.position} between 1 and ${pageEventLimit} and
+          (${page.position} = 1 or ${page.bytes} <= ${pageByteLimit})
+          then ${page.cursor} end`,
+        ),
+      )
+      .orderBy(asc(page.cursor));
+    if (cursor > 0 && rows.length === 0) throw new Error("SYNC_ROLLBACK");
+    const events = rows.flatMap(({ event }) => (event ? [event] : []));
+    const last = events.at(-1)?.cursor ?? cursor;
+    return { events, cursor: last, more: (rows.at(-1)?.cursor ?? last) > last };
   }
 }
 export { schema, eq, and, sql };

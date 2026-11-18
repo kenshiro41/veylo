@@ -27,11 +27,25 @@ export function useAppLifecycle(onLocked: () => void) {
       if (state.phase === "open" && previous.phase !== "open") last = Date.now();
     });
     const timer = setInterval(expired, 5000);
-    const sync = setInterval(() => {
+    const sync = (ifIdle: boolean) => {
       const state = useVault.getState();
       if (state.phase === "locked" && state.bundle) return;
-      if (navigator.onLine) syncInBackground();
-    }, 30000);
+      if (navigator.onLine) syncInBackground({ ifIdle });
+    };
+    const poll = () => {
+      if (!document.hidden && !expired()) sync(true);
+    };
+    let polling = setInterval(poll, 30000);
+    const resume = () => {
+      if (expired()) return;
+      sync(false);
+      clearInterval(polling);
+      polling = setInterval(poll, 30000);
+    };
+    const visibility = () => {
+      if (document.hidden) expired();
+      else resume();
+    };
     const leaving = (event: BeforeUnloadEvent) => {
       if (!useVault.getState().unsaved) return;
       event.preventDefault();
@@ -44,23 +58,23 @@ export function useAppLifecycle(onLocked: () => void) {
     window.addEventListener("pointerdown", activity);
     window.addEventListener("keydown", activity);
     window.addEventListener("focus", expired);
-    document.addEventListener("visibilitychange", expired);
+    document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", show);
-    window.addEventListener("online", syncInBackground);
+    window.addEventListener("online", resume);
     window.addEventListener("veylo:locked", onLocked);
     window.addEventListener("beforeunload", leaving);
     return () => {
       clearInterval(timer);
-      clearInterval(sync);
+      clearInterval(polling);
       unsubscribe();
       window.removeEventListener("pointerdown", activity);
       window.removeEventListener("keydown", activity);
       window.removeEventListener("focus", expired);
-      document.removeEventListener("visibilitychange", expired);
+      document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
-      window.removeEventListener("online", syncInBackground);
+      window.removeEventListener("online", resume);
       window.removeEventListener("veylo:locked", onLocked);
       window.removeEventListener("beforeunload", leaving);
     };

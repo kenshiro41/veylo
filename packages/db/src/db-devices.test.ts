@@ -159,7 +159,7 @@ it("rejects competing payloads that reuse a mutation ID even when neither initia
   expect(reason instanceof Error && reason.message).toContain("MUTATION_REUSE");
   expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(1);
 });
-it("uses the owner cursor index for page candidates and the primary key for ciphertext", async () => {
+it("uses one indexed query for page candidates and their ciphertext", async () => {
   const owner = await register();
   const other = await register();
   const personal = mutation(owner.bundle.vaults[0].id);
@@ -170,24 +170,19 @@ it("uses the owner cursor index for page candidates and the primary key for ciph
   try {
     const page = await items.pull(owner.bundle.id, 0);
     expect(page.events.map((event) => event.item.id)).toEqual([personal.item.id]);
-    const statements = queries.mock.results.map((result) => {
-      if (result.type !== "return") throw new Error("Query preparation failed");
-      return result.value;
-    });
-    expect(statements).toHaveLength(2);
-    const plans = await Promise.all(
-      statements.map(async ({ sql, params }) => {
-        const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
-          .bind(...params)
-          .all<{ detail: string }>();
-        return plan.results.map((row) => row.detail).join("\n");
-      }),
-    );
-    expect(plans[0]).toContain("INDEX events_user_cursor (user_id=? AND cursor>?)");
-    expect(plans[0]).toContain("INDEX sqlite_autoindex_items_1 (id=?)");
-    expect(plans[0]).toContain("INDEX sqlite_autoindex_vaults_1 (id=?)");
-    expect(plans[1]).toContain("INTEGER PRIMARY KEY (rowid=?)");
-    expect(plans.join("\n")).not.toMatch(/\bSCAN i\b|USE TEMP B-TREE/);
+    expect(queries).toHaveBeenCalledTimes(1);
+    const statement = requireValue(queries.mock.results[0]);
+    if (statement.type !== "return") throw new Error("Query preparation failed");
+    const { sql, params } = statement.value;
+    const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .bind(...params)
+      .all<{ detail: string }>();
+    const details = plan.results.map((row) => row.detail).join("\n");
+    expect(details).toContain("INDEX events_user_cursor (user_id=? AND cursor>?)");
+    expect(details).toContain("INDEX sqlite_autoindex_items_1 (id=?)");
+    expect(details).toContain("INDEX sqlite_autoindex_vaults_1 (id=?)");
+    expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
+    expect(details).not.toMatch(/\bSCAN (i|sync_events)\b/);
   } finally {
     queries.mockRestore();
   }

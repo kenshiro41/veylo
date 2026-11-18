@@ -16,10 +16,36 @@ import {
   initialize,
   report,
   save,
+  syncInBackground,
   syncNow,
   useVault,
 } from "./vault.client";
 registerFixtureHooks();
+it.each([true, false])(
+  "only queues another pull for an explicit trigger (ifIdle=%s)",
+  async (ifIdle) => {
+    useVault.setState({ cloud: true, approved: true });
+    const pending = Promise.withResolvers<Response>();
+    const pull = vi.fn(() =>
+      Promise.resolve(Response.json({ events: [], cursor: 0, more: false })),
+    );
+    pull.mockReturnValueOnce(pending.promise);
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return pull();
+    });
+    const syncing = syncNow();
+    try {
+      await vi.waitFor(() => expect(pull).toHaveBeenCalledOnce());
+      syncInBackground({ ifIdle });
+    } finally {
+      pending.resolve(Response.json({ events: [], cursor: 0, more: false }));
+      await syncing;
+    }
+    expect(pull).toHaveBeenCalledTimes(ifIdle ? 1 : 2);
+  },
+);
 it.each(["retry", "logout"])(
   "allows %s after synchronization times out without losing local data",
   async (action) => {

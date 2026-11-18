@@ -67,8 +67,29 @@ it("keeps one periodic sync after Strict Mode remounting and handles reconnectio
   mount();
   await vi.advanceTimersByTimeAsync(30000);
   expect(vault.sync).toHaveBeenCalledTimes(1);
+  expect(vault.sync).toHaveBeenLastCalledWith({ ifIdle: true });
   window.dispatchEvent(new Event("online"));
   expect(vault.sync).toHaveBeenCalledTimes(2);
+  expect(vault.sync).toHaveBeenLastCalledWith({ ifIdle: false });
+});
+it("pauses the fallback in hidden tabs and restarts its interval on return", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  try {
+    mount();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(85000);
+    expect(vault.sync).not.toHaveBeenCalled();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(vault.sync).toHaveBeenCalledExactlyOnceWith({ ifIdle: false });
+    await vi.advanceTimersByTimeAsync(25000);
+    expect(vault.sync).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(vault.sync).toHaveBeenCalledTimes(2);
+    expect(vault.sync).toHaveBeenLastCalledWith({ ifIdle: true });
+  } finally {
+    hidden.mockRestore();
+  }
 });
 it("skips polling a locked vault that already has keys and resumes polling after unlock", async () => {
   mount();
