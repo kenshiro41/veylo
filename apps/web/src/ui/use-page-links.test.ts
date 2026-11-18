@@ -1,20 +1,18 @@
+import { type Root, createRoot } from "react-dom/client";
+import { requireValue } from "../../../../tests/fixtures/required";
 import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createItem, type Item } from "@veylo/core";
 import { usePageLinks } from "./use-page-links";
-
 const vault = vi.hoisted(() => ({
-  state: { items: [] as Item[], selected: null as string | null },
+  state: { items: [] as Item[], selected: null },
   set: vi.fn(),
   attachment: vi.fn(),
   report: vi.fn(),
   push: vi.fn(),
 }));
-vi.mock("@tanstack/react-router", () => ({
-  useRouter: () => ({ history: { push: vault.push } }),
-}));
+vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push: vault.push } }) }));
 vi.mock("../application/vault.client", () => ({
   useVault: { getState: () => vault.state, setState: vault.set },
   attachmentUrl: vault.attachment,
@@ -53,10 +51,9 @@ afterEach(() => {
 });
 const mount = (href: string) => flushSync(() => root.render(createElement(Links, { href })));
 const click = () =>
-  container
-    .querySelector("a")!
-    .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-
+  requireValue(container.querySelector("a")).dispatchEvent(
+    new MouseEvent("click", { bubbles: true, cancelable: true }),
+  );
 it("selects an internal page and reports a missing destination", () => {
   const item = vault.state.items[0];
   mount(`#page=${item.id}`);
@@ -66,10 +63,11 @@ it("selects an internal page and reports a missing destination", () => {
   mount(`#page=${crypto.randomUUID()}`);
   click();
   expect(vault.report).toHaveBeenCalledWith(
-    expect.objectContaining({ message: "ページが見つからないか、アクセス権限がありません" }),
+    expect.objectContaining({
+      message: "ページが見つからないか、アクセス権限がありません",
+    }) as unknown,
   );
 });
-
 it("opens workspace page links through the router", () => {
   const path = `/${crypto.randomUUID()}/pages/${crypto.randomUUID()}`;
   mount(path);
@@ -77,7 +75,6 @@ it("opens workspace page links through the router", () => {
   expect(vault.push).toHaveBeenCalledExactlyOnceWith(path);
   expect(choose).not.toHaveBeenCalled();
 });
-
 it("releases delayed attachment URLs without downloading after the workspace has closed", async () => {
   let release!: (url: string) => void;
   vault.attachment.mockReturnValue(
@@ -95,7 +92,6 @@ it("releases delayed attachment URLs without downloading after the workspace has
   await expect.poll(() => revoked.mock.calls).toContainEqual([url]);
   expect(download).not.toHaveBeenCalled();
 });
-
 it("revokes completed downloads and clears their timer when the workspace unmounts", async () => {
   const url = URL.createObjectURL(new Blob(["file"]));
   vault.attachment.mockResolvedValue(url);

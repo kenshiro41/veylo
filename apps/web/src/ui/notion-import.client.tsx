@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { run } from "./use-async-action";
 import { Button } from "@astryxdesign/core/Button";
 import { prepareNotionImport, type NotionImport } from "../application/notion-import.client";
 import { importNotion, report } from "../application/vault.client";
-
-export default function NotionImportForm({ close }: { close: () => void }) {
+function useNotionImportFormModel({ close }: { close: () => void }) {
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
@@ -16,6 +15,54 @@ export default function NotionImportForm({ close }: { close: () => void }) {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const busy = Boolean(status);
+  const selectFile: NonNullable<ComponentProps<"input">["onChange"]> = (event) => {
+    const file = event.target.files?.[0];
+    run(async () => {
+      setPreview(undefined);
+      setError("");
+      if (!file) return;
+      setStatus("ファイルを読み込んでいます…");
+      await prepareNotionImport(file)
+        .then((data) => active.current && setPreview(data))
+        .catch((failure: unknown) => {
+          if (active.current)
+            setError(failure instanceof Error ? failure.message : "ファイルを読み込めません");
+        })
+        .finally(() => {
+          if (active.current) setStatus("");
+        });
+    });
+  };
+  const confirmImport = () =>
+    run(async () => {
+      if (!preview) return;
+      setError("");
+      setStatus("暗号化して保存しています…");
+      await Promise.resolve()
+        .then(() => importNotion(preview))
+        .then(() => active.current && close())
+        .catch((failure: unknown) => {
+          if (active.current)
+            setError(failure instanceof Error ? failure.message : "インポートに失敗しました");
+          else report(failure);
+        })
+        .finally(() => {
+          if (active.current) setStatus("");
+        });
+    });
+  return {
+    busy,
+    selectFile,
+    preview,
+    error,
+    status,
+    confirmImport,
+  };
+}
+export default function NotionImportForm({ close }: { close: () => void }) {
+  const { busy, selectFile, preview, error, status, confirmImport } = useNotionImportFormModel({
+    close,
+  });
   return (
     <div className="notion-import">
       <ol>
@@ -28,29 +75,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       </p>
       <label className="field">
         <span>Notionエクスポートファイル</span>
-        <input
-          type="file"
-          accept=".zip,.md,.markdown,.csv"
-          disabled={busy}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            run(async () => {
-              setPreview(undefined);
-              setError("");
-              if (!file) return;
-              setStatus("ファイルを読み込んでいます…");
-              try {
-                const data = await prepareNotionImport(file);
-                if (active.current) setPreview(data);
-              } catch (error) {
-                if (active.current)
-                  setError(error instanceof Error ? error.message : "ファイルを読み込めません");
-              } finally {
-                if (active.current) setStatus("");
-              }
-            });
-          }}
-        />
+        <input type="file" accept=".zip,.md,.markdown,.csv" disabled={busy} onChange={selectFile} />
       </label>
       <p className="muted">
         合計64MB、各添付5MB、Markdown・CSVは各512KBまで。解析と暗号化は端末内で行います。
@@ -84,7 +109,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
           {error}
         </p>
       )}
-      {status && <p role="status">{status}</p>}
+      {status && <output>{status}</output>}
       <div className="modal-actions">
         <Button label="キャンセル" isDisabled={busy} onClick={close} />
         <Button
@@ -92,23 +117,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
           variant="primary"
           isDisabled={!preview || busy}
           isLoading={busy}
-          onClick={() =>
-            run(async () => {
-              if (!preview) return;
-              setError("");
-              setStatus("暗号化して保存しています…");
-              try {
-                await importNotion(preview);
-                if (active.current) close();
-              } catch (error) {
-                if (active.current)
-                  setError(error instanceof Error ? error.message : "インポートに失敗しました");
-                else report(error);
-              } finally {
-                if (active.current) setStatus("");
-              }
-            })
-          }
+          onClick={confirmImport}
         />
       </div>
     </div>

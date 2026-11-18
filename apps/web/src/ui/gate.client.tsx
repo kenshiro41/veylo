@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from "react";
+import { type ComponentProps, type SubmitEvent, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import {
   useVault,
@@ -8,13 +8,11 @@ import {
   checkApproval,
   disconnect,
   syncInBackground,
-  report,
 } from "../application/vault.client";
 import { Brand, Field, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
 import { useAsyncAction } from "./use-async-action";
-
-function CloudLogin({
+function useCloudLoginModel({
   busy,
   authenticating,
   perform,
@@ -28,6 +26,40 @@ function CloudLogin({
   const cloud = useVault((state) => state.cloud);
   const approved = useVault((state) => state.approved);
   const deviceId = useVault((state) => state.deviceId);
+  const authenticate = () =>
+    perform(async () => {
+      if (cloud && !approved) await checkApproval();
+      else await connect("login");
+    });
+  const endSession = () => perform(disconnect);
+  return {
+    cloud,
+    approved,
+    busy,
+    authenticating,
+    authenticate,
+    onRestore,
+    deviceId,
+    endSession,
+  };
+}
+function CloudLogin({
+  busy,
+  authenticating,
+  perform,
+  onRestore,
+}: {
+  busy: boolean;
+  authenticating: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+  onRestore: () => void;
+}) {
+  const { cloud, approved, authenticate, deviceId, endSession } = useCloudLoginModel({
+    busy,
+    authenticating,
+    perform,
+    onRestore,
+  });
   return (
     <>
       <div className="gate-divider">
@@ -38,14 +70,9 @@ function CloudLogin({
         icon={<Icon name="key" />}
         width="100%"
         isLoading={busy || authenticating}
-        onClick={() =>
-          void perform(async () => {
-            if (cloud && !approved) await checkApproval();
-            else await connect("login");
-          })
-        }
+        onClick={authenticate}
       />
-      <button className="text-button restore-link" onClick={onRestore}>
+      <button type="button" className="text-button restore-link" onClick={onRestore}>
         暗号化バックアップから復元
       </button>
       {cloud && !approved && (
@@ -54,17 +81,40 @@ function CloudLogin({
           <Field label="この端末の承認ID">
             <input readOnly value={deviceId ?? ""} />
           </Field>
-          <Button
-            label="セッションを終了"
-            isLoading={authenticating}
-            onClick={() => void perform(disconnect)}
-          />
+          <Button label="セッションを終了" isLoading={authenticating} onClick={endSession} />
         </>
       )}
     </>
   );
 }
-
+function usePasswordFieldsModel({
+  creating,
+  recovering,
+  password,
+  confirm,
+  setPassword,
+  setConfirm,
+}: {
+  creating: boolean;
+  recovering: boolean;
+  password: string;
+  confirm: string;
+  setPassword: (value: string) => void;
+  setConfirm: (value: string) => void;
+}) {
+  const changePassword: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setPassword(e.target.value);
+  const changeConfirmation: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setConfirm(e.target.value);
+  return {
+    recovering,
+    creating,
+    password,
+    changePassword,
+    confirm,
+    changeConfirmation,
+  };
+}
 function PasswordFields({
   creating,
   recovering,
@@ -80,6 +130,14 @@ function PasswordFields({
   setPassword: (value: string) => void;
   setConfirm: (value: string) => void;
 }) {
+  const { changePassword, changeConfirmation } = usePasswordFieldsModel({
+    creating,
+    recovering,
+    password,
+    confirm,
+    setPassword,
+    setConfirm,
+  });
   return (
     <>
       <Field label={recovering ? "復旧キー" : "マスターパスワード"}>
@@ -89,7 +147,7 @@ function PasswordFields({
           autoComplete={creating ? "new-password" : "current-password"}
           minLength={creating ? 12 : undefined}
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={changePassword}
           placeholder={creating ? "12文字以上のパスワード" : undefined}
         />
       </Field>
@@ -101,7 +159,7 @@ function PasswordFields({
             required
             minLength={12}
             value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
+            onChange={changeConfirmation}
             placeholder="もう一度入力してください"
           />
         </Field>
@@ -109,8 +167,7 @@ function PasswordFields({
     </>
   );
 }
-
-export default function Gate({
+function useGateModel({
   onCreated,
   onRestore,
 }: {
@@ -122,12 +179,11 @@ export default function Gate({
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [recovering, setRecovering] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, perform: open } = useAsyncAction();
   const { busy: authenticating, perform } = useAsyncAction();
-  async function submit(e: SubmitEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setBusy(true);
-    try {
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return open(async () => {
       if (creating) {
         if (password !== confirm) throw new Error("パスワードが一致しません");
         onCreated(await createVault(password));
@@ -135,52 +191,50 @@ export default function Gate({
       setPassword("");
       setConfirm("");
       syncInBackground();
-    } catch (error) {
-      report(error);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
+  };
+  const toggleRecovery = () => {
+    setRecovering(!recovering);
+    setPassword("");
+  };
+  return {
+    creating,
+    recovering,
+    handleSubmit,
+    password,
+    confirm,
+    setPassword,
+    setConfirm,
+    busy,
+    authenticating,
+    toggleRecovery,
+    perform,
+    onRestore,
+  };
+}
+export default function Gate({
+  onCreated,
+  onRestore,
+}: {
+  onCreated: (key: string) => void;
+  onRestore: () => void;
+}) {
+  const {
+    creating,
+    recovering,
+    handleSubmit,
+    password,
+    confirm,
+    setPassword,
+    setConfirm,
+    busy,
+    authenticating,
+    toggleRecovery,
+    perform,
+  } = useGateModel({ onCreated, onRestore });
   return (
     <div className="gate">
-      <section className="gate-story">
-        <Brand />
-        <div className="gate-message">
-          <span className="eyebrow">A PRIVATE SPACE FOR YOUR MIND</span>
-          <h1>
-            あなたの大切を、
-            <br />
-            <em>あなただけに。</em>
-          </h1>
-          <p>
-            ふと浮かんだアイデアも、大切な記録も。
-            <br />
-            安心して置いておける、静かなワークスペース。
-          </p>
-          <div className="vault-art" aria-hidden="true">
-            <div className="art-orbit orbit-one" />
-            <div className="art-orbit orbit-two" />
-            <div className="art-paper">
-              <span>My little corner</span>
-              <div />
-              <div />
-              <div />
-              <small>思いついたことから、ひとつずつ。</small>
-            </div>
-            <div className="art-lock">
-              <Icon name="lock" size={38} />
-            </div>
-            <span className="art-leaf">✳</span>
-          </div>
-          <div className="gate-promises">
-            <SecurityIcon name="shield" label="エンドツーエンド暗号化" />
-            <span>
-              <Icon name="note" /> オフラインでも、いつも通り
-            </span>
-          </div>
-        </div>
-        <small className="gate-footer">Less noise. More peace of mind.</small>
-      </section>
+      <GateStory />
       <section className="gate-form">
         <div className="gate-form-inner">
           <span className="small-icon">
@@ -194,7 +248,7 @@ export default function Gate({
                 ? "復旧キーを入力してください。"
                 : "マスターパスワードを入力してください。"}
           </p>
-          <form onSubmit={(event) => void submit(event)}>
+          <form onSubmit={handleSubmit}>
             <PasswordFields
               creating={creating}
               recovering={recovering}
@@ -215,13 +269,7 @@ export default function Gate({
             <Icon name="lock" size={14} /> パスワードと復号済みデータは、この端末から出ません。
           </p>
           {!creating && (
-            <button
-              className="text-button"
-              onClick={() => {
-                setRecovering(!recovering);
-                setPassword("");
-              }}
-            >
+            <button type="button" className="text-button" onClick={toggleRecovery}>
               {recovering ? "パスワードで解除する" : "復旧キーで解除する"}
             </button>
           )}
@@ -234,5 +282,47 @@ export default function Gate({
         </div>
       </section>
     </div>
+  );
+}
+function GateStory() {
+  return (
+    <section className="gate-story">
+      <Brand />
+      <div className="gate-message">
+        <span className="eyebrow">A PRIVATE SPACE FOR YOUR MIND</span>
+        <h1>
+          あなたの大切を、
+          <br />
+          <em>あなただけに。</em>
+        </h1>
+        <p>
+          ふと浮かんだアイデアも、大切な記録も。
+          <br />
+          安心して置いておける、静かなワークスペース。
+        </p>
+        <div className="vault-art" aria-hidden="true">
+          <div className="art-orbit orbit-one" />
+          <div className="art-orbit orbit-two" />
+          <div className="art-paper">
+            <span>My little corner</span>
+            <div />
+            <div />
+            <div />
+            <small>思いついたことから、ひとつずつ。</small>
+          </div>
+          <div className="art-lock">
+            <Icon name="lock" size={38} />
+          </div>
+          <span className="art-leaf">✳</span>
+        </div>
+        <div className="gate-promises">
+          <SecurityIcon name="shield" label="エンドツーエンド暗号化" />
+          <span>
+            <Icon name="note" /> オフラインでも、いつも通り
+          </span>
+        </div>
+      </div>
+      <small className="gate-footer">Less noise. More peace of mind.</small>
+    </section>
   );
 }

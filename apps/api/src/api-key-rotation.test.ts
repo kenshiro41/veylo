@@ -1,0 +1,224 @@
+import { vi, expect, it } from "vitest";
+vi.mock("@veylo/db", async () => {
+  const { accounts, items } = await import("./api-mocks");
+  return {
+    D1AccountRepository: function () {
+      return accounts;
+    },
+    D1ItemRepository: function () {
+      return items;
+    },
+  };
+});
+vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import {
+  registerFixtureHooks,
+  accounts,
+  webauthn,
+  bundle,
+  userId,
+  deviceId,
+  chromeUserAgent,
+  env,
+  files,
+  call,
+  result,
+  cookies,
+} from "./api.fixture";
+import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+registerFixtureHooks();
+it("rejects an invitation created with a retired workspace key", async () => {
+  const id = crypto.randomUUID();
+  accounts.vault.mockResolvedValueOnce({ id, userId, kind: "workspace", keyVersion: 2 });
+  accounts.addInvitation.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect(
+    (
+      await call(`/workspaces/${id}/invitations`, {
+        id: crypto.randomUUID(),
+        token: "A".repeat(43),
+        encryptedKey: bundle.vaults[0].master,
+      })
+    ).status,
+  ).toBe(409);
+});
+it("rejects old-generation file writes and fences metadata registration against rotation", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], keyVersion: 2, userId });
+  expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(422);
+  expect(files.put).not.toHaveBeenCalled();
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect((await call(`/files/${asset.id}`, { ...asset, keyVersion: 2 }, "PUT")).status).toBe(422);
+  expect(files.put).toHaveBeenCalledWith(
+    expect.stringMatching(new RegExp(`^${userId}/${asset.id}/2/[0-9a-f-]{36}$`)) as unknown,
+    expect.any(String) as unknown,
+    expect.any(Object) as unknown,
+  );
+  accounts.attachment.mockResolvedValueOnce({ objectKey: `${userId}/${asset.id}` });
+  expect((await call(`/files/${asset.id}`, { ...asset, keyVersion: 2 }, "PUT")).status).toBe(409);
+});
+it("validates attachment ownership, path identity and stored JSON before returning bytes", async () => {
+  const item = encryptedItem();
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  expect((await call(`/files/${crypto.randomUUID()}`, asset, "PUT")).status).toBe(404);
+  for (const vault of [
+    undefined,
+    { deleted: true, kind: "notes" },
+    { deleted: false, kind: "passwords" },
+  ]) {
+    accounts.vault.mockResolvedValueOnce(vault);
+    expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(404);
+  }
+  expect(files.put).not.toHaveBeenCalled();
+  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  accounts.attachment.mockResolvedValue({
+    vaultId: asset.vaultId,
+    objectKey: `${userId}/${asset.id}`,
+  });
+  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({ status: 200, body: asset });
+  expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
+  accounts.vault.mockImplementationOnce(async () => {});
+  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  files.get.mockResolvedValueOnce(null);
+  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
+  files.get.mockResolvedValueOnce({ text: async () => "{" });
+  expect((await call(`/files/${asset.id}`)).status).toBe(400);
+  expect((await call("/files/invalid")).status).toBe(400);
+});
+it("issues single-use registration challenges with secure production cookie attributes", async () => {
+  env.APP_ORIGIN = "https://vault.example.org";
+  env.RP_ID = "vault.example.org";
+  accounts.account.mockImplementationOnce(async () => {});
+  webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "challenge-value" });
+  const response = await call("/auth/register/options", { bundleId: userId });
+  expect(response.status).toBe(200);
+  expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
+  expect(
+    cookies()
+      .split(";")
+      .map((attribute) => attribute.trim()),
+  ).toEqual(
+    expect.arrayContaining([
+      "Max-Age=300",
+      "Path=/",
+      "HttpOnly",
+      "Secure",
+      "SameSite=Strict",
+    ]) as unknown,
+  );
+  expect(accounts.addChallenge).toHaveBeenCalledWith(
+    expect.objectContaining({
+      purpose: "register",
+      userId,
+      sessionId: null,
+      challenge: "challenge-value",
+    }) as unknown,
+  );
+  expect(webauthn.generateRegistrationOptions).toHaveBeenCalledWith(
+    expect.objectContaining({
+      rpID: env.RP_ID,
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    }) as unknown,
+  );
+  expect((await call("/auth/register/options", { bundleId: userId })).status).toBe(409);
+});
+it("rejects missing, consumed, cross-account and invalid registration challenges", async () => {
+  expect(await result(await call("/auth/register/verify", {}))).toEqual({
+    status: 400,
+    body: { error: "CHALLENGE_MISSING" },
+  });
+  const headers = { Cookie: "veylo_challenge=challenge-token" };
+  expect(await result(await call("/auth/register/verify", {}, "POST", headers))).toEqual({
+    status: 400,
+    body: { error: "CHALLENGE_EXPIRED" },
+  });
+  accounts.consumeChallenge.mockResolvedValue({
+    userId: crypto.randomUUID(),
+    challenge: "challenge",
+    deviceId,
+  });
+  const body = { response: {}, bundle, name: "browser" };
+  expect((await call("/auth/register/verify", body, "POST", headers)).status).toBe(400);
+  accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
+  for (const response of [null, [], "", false])
+    expect(
+      (await call("/auth/register/verify", { ...body, response }, "POST", headers)).status,
+    ).toBe(400);
+  webauthn.verifyRegistrationResponse.mockRejectedValueOnce(new Error("signature"));
+  expect(await result(await call("/auth/register/verify", body, "POST", headers))).toEqual({
+    status: 400,
+    body: { error: "PASSKEY_INVALID" },
+  });
+  for (const verified of [{ verified: false }, { verified: true }]) {
+    webauthn.verifyRegistrationResponse.mockResolvedValueOnce(verified);
+    expect((await call("/auth/register/verify", body, "POST", headers)).status).toBe(400);
+  }
+  expect(accounts.register).not.toHaveBeenCalled();
+});
+it.each([
+  { transports: undefined, userAgent: "" },
+  { transports: ["internal"], userAgent: chromeUserAgent },
+])(
+  "registers verified credentials and stores hashed tokens with %j",
+  async ({ transports, userAgent }) => {
+    accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
+    webauthn.verifyRegistrationResponse.mockResolvedValue({
+      verified: true,
+      registrationInfo: {
+        credential: {
+          id: "credential-id",
+          publicKey: new Uint8Array([251, 255]),
+          counter: 0,
+          transports,
+        },
+      },
+    });
+    const response = await call("/auth/register/verify", { response: {}, bundle }, "POST", {
+      Cookie: "veylo_challenge=x",
+      "User-Agent": userAgent,
+    });
+    expect(await result(response.clone())).toEqual({
+      status: 200,
+      body: { userId, deviceId, approved: true },
+    });
+    expect(accounts.register).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bundle,
+        deviceId,
+        name: userAgent ? "Windows · Chrome 142.0.0.0" : "OS不明 · ブラウザ不明",
+        credential: {
+          id: "credential-id",
+          publicKey: "-_8",
+          counter: 0,
+          transports: transports ?? [],
+        },
+        deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
+        sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
+      }) as unknown,
+    );
+    expect(webauthn.verifyRegistrationResponse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedChallenge: "challenge",
+        expectedOrigin: env.APP_ORIGIN,
+        expectedRPID: env.RP_ID,
+        requireUserVerification: true,
+      }) as unknown,
+    );
+    expect(cookies()).toContain("veylo_session=");
+    expect(cookies()).toContain("veylo_device=");
+  },
+);

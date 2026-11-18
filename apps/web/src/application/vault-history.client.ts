@@ -1,0 +1,192 @@
+import { type VaultRuntime, db } from "./vault-state.client";
+import { type VaultActions } from "./vault-actions.client";
+import { type PageDocument } from "./page-crdt.client";
+import { type LocalItem, type Conflict } from "@veylo/storage";
+import { type EncryptedItem, requireValue } from "@veylo/shared";
+import { encryptItem, decryptItem, itemKey } from "@veylo/crypto";
+import { itemSchema } from "@veylo/core";
+export class VaultHistory {
+  constructor(
+    private runtime: VaultRuntime,
+    private actions: () => VaultActions,
+  ) {}
+  history = async (itemId: string) => {
+    const epoch = this.runtime.generation;
+    const rows = await db.revisions.where("itemId").equals(itemId).toArray();
+    const result = await Promise.all(
+      rows // Legacy rows without ordering metadata retain their timestamp fallback.
+        .toSorted(
+          (a, b) =>
+            (b.version ?? b.baseVersion ?? 0) - (a.version ?? a.baseVersion ?? 0) ||
+            Number(a.version !== undefined) - Number(b.version !== undefined) ||
+            (b.localOrder ?? 0) - (a.localOrder ?? 0) ||
+            b.item.updatedAt - a.item.updatedAt,
+        )
+        .map(async (r) => ({
+          id: r.id,
+          date: r.item.updatedAt,
+          item: itemSchema.parse(await decryptItem(itemKey(this.runtime.keys, r.item), r.item)),
+        })),
+    );
+    this.actions().assertOpenGeneration(epoch);
+    return result;
+  };
+  conflicts = async () => {
+    const epoch = this.runtime.generation;
+    const result = await Promise.all(
+      (
+        await db.conflicts
+          .filter((c) => c.local.vaultId === this.actions().notesVault()?.id)
+          .toArray()
+      ).map(async (c) => ({
+        ...c,
+        localItem: itemSchema.parse(
+          await decryptItem(itemKey(this.runtime.keys, c.local), c.local),
+        ),
+        remoteItem: itemSchema.parse(
+          await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote),
+        ),
+      })),
+    );
+    this.actions().assertOpenGeneration(epoch);
+    return result;
+  };
+  encryptConflictChoice = async (
+    local: PageDocument,
+    choice: "local" | "remote" | "both",
+    vault: { id: string; keyVersion: number; kind: "notes" | "passwords" },
+    key: CryptoKey,
+  ) => {
+    if (choice === "remote") return;
+    let copy: PageDocument | undefined;
+    try {
+      if (choice === "both") {
+        const item = requireValue(this.runtime.crdt).readPage(local);
+        const suffix = "（競合コピー）";
+        const value = {
+          ...item,
+          id: crypto.randomUUID(),
+          title: `${item.title.slice(0, 300 - suffix.length)}${suffix}`,
+          parentId: null,
+        };
+        copy = requireValue(this.runtime.crdt).loadPage(value, value.id);
+      }
+      const page = copy ?? local;
+      return await encryptItem(
+        key,
+        vault.id,
+        vault.keyVersion,
+        page.id,
+        requireValue(this.runtime.crdt).snapshotPage(page),
+        requireValue(this.runtime.crdt).pageDeleted(page),
+      );
+    } finally {
+      copy?.doc.destroy();
+    }
+  };
+  commitConflict = async (
+    conflict: Conflict,
+    row: LocalItem,
+    encrypted: EncryptedItem | undefined,
+  ) => {
+    const id = conflict.id; // Authenticate and encrypt both choices before atomically replacing the outbox.
+    await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
+      const current = await db.conflicts.get(id);
+      if (
+        current?.version !== conflict.version ||
+        current.remote.revisionId !== conflict.remote.revisionId ||
+        (await db.items.get(id))?.item.revisionId !== row.item.revisionId ||
+        this.runtime.dirtyPages.has(id)
+      )
+        throw new Error("競合が更新されました。内容を確認して再試行してください");
+      await db.queue.where("item.id").equals(id).delete();
+      await db.items.put({ id, item: conflict.remote, version: conflict.version });
+      await db.revisions.put({
+        id: conflict.remote.revisionId,
+        itemId: id,
+        item: conflict.remote,
+        version: conflict.version,
+      });
+      if (encrypted) await db.save(encrypted);
+      await db.conflicts.delete(id);
+    });
+  };
+  resolveStoredConflict = async (
+    row: LocalItem,
+    conflict: Conflict,
+    choice: "local" | "remote" | "both",
+    {
+      vault,
+      key,
+      epoch,
+    }: {
+      vault: { id: string; keyVersion: number; kind: "notes" | "passwords" };
+      key: CryptoKey;
+      epoch: number;
+    },
+  ) => {
+    const id = conflict.id;
+    const localValue = await decryptItem(itemKey(this.runtime.keys, row.item), row.item);
+    const remoteValue = await decryptItem(
+      itemKey(this.runtime.keys, conflict.remote),
+      conflict.remote,
+    );
+    const local = requireValue(this.runtime.crdt).loadPage(
+      localValue,
+      row.item.revisionId,
+      row.item.deleted,
+    );
+    let remote: PageDocument | undefined;
+    try {
+      remote = requireValue(this.runtime.crdt).loadPage(
+        remoteValue,
+        conflict.remote.revisionId,
+        conflict.remote.deleted,
+      );
+      this.actions().assertPageIdentity(
+        local,
+        id,
+        row.item.deleted,
+        "CRDT の識別情報が一致しません",
+      );
+      this.actions().assertPageIdentity(
+        remote,
+        id,
+        conflict.remote.deleted,
+        "CRDT の識別情報が一致しません",
+      );
+      const encrypted = await this.encryptConflictChoice(local, choice, vault, key);
+      this.actions().assertOpenGeneration(epoch);
+      await this.commitConflict(conflict, row, encrypted); // Explicit selection discards the other branch, including its in-memory CRDT.
+      if (!this.runtime.dirtyPages.has(id)) {
+        this.runtime.pageDocuments.get(id)?.doc.destroy();
+        this.runtime.pageDocuments.delete(id);
+      }
+    } finally {
+      local.doc.destroy();
+      remote?.doc.destroy();
+    }
+  };
+  resolve = async (id: string, choice: "local" | "remote" | "both") => {
+    window.dispatchEvent(new Event("veylo:flush"));
+    const epoch = this.runtime.generation;
+    const vault = this.actions().notesVault();
+    const key = vault && this.runtime.keys.get(vault.id);
+    const write = this.runtime.writes.then(async () => {
+      const conflict = await db.conflicts.get(id);
+      if (!conflict) return;
+      if (!vault || !key || !this.actions().isOpenGeneration(epoch))
+        throw new Error("保管庫はロックされています");
+      this.actions().assertSaved();
+      if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id)
+        throw new Error("競合の保管庫が一致しません");
+      const row = await db.items.get(id);
+      if (!row) throw new Error("ページが見つかりません");
+      return await this.resolveStoredConflict(row, conflict, choice, { vault, key, epoch });
+    });
+    this.runtime.writes = write.catch(() => {});
+    await write;
+    await this.actions().refresh();
+    await this.actions().syncNow();
+  };
+}

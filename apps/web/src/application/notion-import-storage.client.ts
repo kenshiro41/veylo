@@ -1,9 +1,8 @@
-import type { LocalStore } from "@veylo/storage";
+import { type NotionImport } from "./notion-import.client";
+import { type Attachment, type EncryptedItem } from "@veylo/shared";
+import { type Item, assertParent, itemSchema } from "@veylo/core";
+import { type LocalStore } from "@veylo/storage";
 import { encryptAttachment, encryptItem } from "@veylo/crypto";
-import { assertParent, itemSchema, type Item } from "@veylo/core";
-import type { Attachment, EncryptedItem } from "@veylo/shared";
-import type { NotionImport } from "./notion-import.client";
-
 export async function persistNotionImport(
   db: LocalStore,
   data: NotionImport,
@@ -45,13 +44,7 @@ export async function persistNotionImport(
   };
   const pages = data.pages.map((page) => itemSchema.parse(rewrite(page)));
   const items = getItems();
-  const nextOrder = new Map<string | null, number>();
-  for (const page of items)
-    nextOrder.set(page.parentId, Math.max(nextOrder.get(page.parentId) ?? -1, page.order));
-  for (const page of pages) {
-    page.order = (nextOrder.get(page.parentId) ?? -1) + 1;
-    nextOrder.set(page.parentId, page.order);
-  }
+  appendToHierarchy(items, pages);
   const allPages = [...items, ...pages];
   const encrypted: EncryptedItem[] = [];
   for (const page of pages) {
@@ -66,8 +59,7 @@ export async function persistNotionImport(
       document.doc.destroy();
     }
   }
-  assertOpen();
-  // 暗号化・検証を終えてから一括保存し、失敗時の半端な取り込みを防ぐ。
+  assertOpen(); // 暗号化・検証を終えてから一括保存し、失敗時の半端な取り込みを防ぐ。
   await db.transaction("rw", [db.items, db.queue, db.revisions, db.attachments], async () => {
     assertOpen();
     await db.items.bulkAdd(encrypted.map((item) => ({ id: item.id, item, version: 0 })));
@@ -80,4 +72,13 @@ export async function persistNotionImport(
     await db.attachments.bulkAdd(attachments);
   });
   return pages;
+}
+function appendToHierarchy(items: Item[], pages: Item[]) {
+  const nextOrder = new Map<string | null, number>();
+  for (const page of items)
+    nextOrder.set(page.parentId, Math.max(nextOrder.get(page.parentId) ?? -1, page.order));
+  for (const page of pages) {
+    page.order = (nextOrder.get(page.parentId) ?? -1) + 1;
+    nextOrder.set(page.parentId, page.order);
+  }
 }

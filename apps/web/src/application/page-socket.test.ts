@@ -1,33 +1,30 @@
+import { requireValue } from "../../../../tests/fixtures/required";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PageSocket } from "./page-socket.client";
 import { syncEvent } from "../../../../tests/fixtures/encrypted";
-
-class Socket {
+class Socket extends EventTarget {
   static OPEN = 1;
   static instances: Socket[] = [];
   readyState = 0;
-  onopen?: () => void;
-  onmessage?: (event: { data: string }) => void;
-  onclose?: (event: { code: number; reason: string }) => void;
-  onerror?: () => void;
   send = vi.fn();
   constructor(readonly url: URL) {
+    super();
     Socket.instances.push(this);
   }
   open() {
     this.readyState = 1;
-    this.onopen?.();
+    this.dispatchEvent(new Event("open"));
   }
   message(data: unknown) {
-    this.onmessage?.({ data: JSON.stringify(data) });
+    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }));
   }
   close(code = 1000, reason = "") {
     if (this.readyState === 3) return;
     this.readyState = 3;
-    this.onclose?.({ code, reason });
+    this.dispatchEvent(new CloseEvent("close", { code, reason }));
   }
 }
-let connection: PageSocket;
+let connection: PageSocket | undefined;
 const changed = vi.fn();
 const failed = vi.fn();
 beforeEach(() => {
@@ -50,28 +47,30 @@ const start = async (id: string) => {
   connection = new PageSocket(id, changed, failed);
   await vi.advanceTimersByTimeAsync(0);
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(1));
-  return Socket.instances.at(-1)!;
+  return requireValue(Socket.instances.at(-1));
 };
-
 it("transports encrypted mutations, validates acknowledgements and delivers page events", async () => {
   const event = syncEvent();
   const socket = await start(event.item.id);
   expect(socket.url.pathname).toBe(`/api/pages/${event.item.id}/socket`);
   socket.open();
   const mutation = { id: event.mutationId, item: event.item, baseVersion: event.version - 1 };
-  const sent = connection.push(mutation);
+  const sent = requireValue(connection).push(mutation);
   expect(socket.send).toHaveBeenCalledWith(JSON.stringify(mutation));
   socket.message({ type: "ack", mutationId: mutation.id, event });
   await expect(sent).resolves.toEqual(event);
   socket.message({ type: "event", event });
   expect(changed).toHaveBeenLastCalledWith(event);
 });
-
 it("preserves conflict errors for automatic CRDT reconciliation", async () => {
   const event = syncEvent();
   const socket = await start(event.item.id);
   socket.open();
-  const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
+  const sent = requireValue(connection).push({
+    id: event.mutationId,
+    item: event.item,
+    baseVersion: 0,
+  });
   const expected = expect(sent).rejects.toMatchObject({
     status: 409,
     data: { item: event.item, version: 1 },
@@ -84,12 +83,15 @@ it("preserves conflict errors for automatic CRDT reconciliation", async () => {
   });
   await expected;
 });
-
 it("retains unacknowledged changes after disconnect and reconnects without user action", async () => {
   const event = syncEvent();
   const socket = await start(event.item.id);
   socket.open();
-  const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
+  const sent = requireValue(connection).push({
+    id: event.mutationId,
+    item: event.item,
+    baseVersion: 0,
+  });
   const rejected = expect(sent).rejects.toThrow("切断");
   socket.close();
   await rejected;
@@ -99,13 +101,12 @@ it("retains unacknowledged changes after disconnect and reconnects without user 
   Socket.instances[1].open();
   expect(changed).toHaveBeenCalledTimes(2);
 });
-
 it("retries rate-limited changes after the limit period without reporting an authentication failure", async () => {
   const event = syncEvent();
   const socket = await start(event.item.id);
   socket.open();
   const mutation = { id: event.mutationId, item: event.item, baseVersion: 0 };
-  const sent = connection.push(mutation);
+  const sent = requireValue(connection).push(mutation);
   const rejected = expect(sent).rejects.toThrow("切断");
   socket.close(1008, "RATE_LIMITED");
   await rejected;
@@ -118,28 +119,30 @@ it("retries rate-limited changes after the limit period without reporting an aut
   const reconnected = Socket.instances[1];
   reconnected.open();
   expect(changed).toHaveBeenCalledTimes(2);
-  const retried = connection.push(mutation);
+  const retried = requireValue(connection).push(mutation);
   expect(reconnected.send).toHaveBeenCalledWith(JSON.stringify(mutation));
   reconnected.message({ type: "ack", mutationId: mutation.id, event });
   await expect(retried).resolves.toEqual(event);
   expect(failed).not.toHaveBeenCalled();
 });
-
 it("cancels a rate-limit retry when the page closes", async () => {
   const socket = await start(syncEvent().item.id);
   socket.open();
   socket.close(1008, "RATE_LIMITED");
-  connection.close();
+  requireValue(connection).close();
   await vi.advanceTimersByTimeAsync(60000);
   expect(Socket.instances).toHaveLength(1);
   expect(failed).not.toHaveBeenCalled();
 });
-
 it("times out lost acknowledgements and stops reconnecting after an authorization failure", async () => {
   const event = syncEvent();
   const socket = await start(event.item.id);
   socket.open();
-  const sent = connection.push({ id: event.mutationId, item: event.item, baseVersion: 0 });
+  const sent = requireValue(connection).push({
+    id: event.mutationId,
+    item: event.item,
+    baseVersion: 0,
+  });
   const rejected = expect(sent).rejects.toThrow("タイムアウト");
   vi.advanceTimersByTime(10000);
   await rejected;
@@ -148,18 +151,17 @@ it("times out lost acknowledgements and stops reconnecting after an authorizatio
   Socket.instances[1].close(1008, "SESSION_EXPIRED");
   vi.advanceTimersByTime(60000);
   expect(Socket.instances).toHaveLength(2);
-  expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }));
+  expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }) as unknown);
 });
-
 it("rejects events from other pages and cancels reconnect when the page closes", async () => {
   const event = syncEvent();
   const socket = await start(crypto.randomUUID());
   socket.open();
   socket.message({ type: "event", event });
   expect(failed).toHaveBeenCalledWith(
-    expect.objectContaining({ message: expect.stringContaining("ページID") as unknown }),
+    expect.objectContaining({ message: expect.stringContaining("ページID") as unknown }) as unknown,
   );
-  connection.close();
+  requireValue(connection).close();
   vi.advanceTimersByTime(60000);
   expect(Socket.instances).toHaveLength(1);
 });

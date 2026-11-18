@@ -1,0 +1,194 @@
+import { vi, expect, it } from "vitest";
+vi.mock("@veylo/db", async () => {
+  const { accounts, items } = await import("./api-mocks");
+  return {
+    D1AccountRepository: function () {
+      return accounts;
+    },
+    D1ItemRepository: function () {
+      return items;
+    },
+  };
+});
+vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import {
+  registerFixtureHooks,
+  accounts,
+  webauthn,
+  bundle,
+  userId,
+  deviceId,
+  chromeUserAgent,
+  session,
+  env,
+  rateLimit,
+  authLimit,
+  call,
+  serverRequest,
+  result,
+  cookies,
+} from "./api.fixture";
+import { app } from "./index";
+import { tokenHash } from "../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+registerFixtureHooks();
+it.each<Record<string, string>>([
+  { Origin: "https://evil.example" },
+  { Origin: "" },
+  { "X-Veylo-Request": "" },
+  { "Content-Type": "text/plain" },
+  { "Content-Type": "" },
+])(
+  "rejects mutation requests with invalid CSRF headers %j before touching storage",
+  async (headers) => {
+    for (const path of ["/sync", "/logout"])
+      expect(await result(await call(path, {}, "POST", headers))).toEqual({
+        status: 403,
+        body: { error: "ORIGIN_REJECTED" },
+      });
+    expect(accounts.session).not.toHaveBeenCalled();
+    expect(accounts.removeSession).not.toHaveBeenCalled();
+  },
+);
+it("accepts JSON charset parameters but limits oversized bodies", async () => {
+  const response = await call("/logout", {}, "POST", {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+  expect(response.status).toBe(200);
+  const huge = await app.request(
+    serverRequest("/sync", { method: "POST", headers: { "Content-Length": "1100001" }, body: "x" }),
+    undefined,
+    env,
+  );
+  expect(huge.status).toBe(413);
+  expect(accounts.vault).not.toHaveBeenCalled();
+});
+it("fails closed without a rate limiter and rejects exhausted API and auth limits", async () => {
+  env.RATE_LIMITER = undefined;
+  expect(await result(await call("/health"))).toEqual({
+    status: 503,
+    body: { error: "RATE_LIMITER_REQUIRED" },
+  });
+  env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
+  expect((await call("/health")).status).toBe(429);
+  env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: true }) };
+  env.AUTH_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
+  expect((await call("/auth/login/options", {})).status).toBe(429);
+  env.AUTH_LIMITER = undefined;
+  expect((await call("/auth/login/options", {})).status).toBe(429);
+  expect(webauthn.generateAuthenticationOptions).not.toHaveBeenCalled();
+});
+it("keys auth and API throttling by the connecting IP", async () => {
+  webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
+  await call("/auth/login/options", {}, "POST", { "CF-Connecting-IP": "192.0.2.1" });
+  expect(authLimit).toHaveBeenCalledWith({ key: "192.0.2.1" });
+  expect(rateLimit).toHaveBeenCalledWith({ key: "auth:192.0.2.1" });
+  await call("/health");
+  expect(rateLimit).toHaveBeenCalledWith({ key: "api:local" });
+});
+it("rejects missing, expired, and revoked sessions", async () => {
+  expect(await result(await call("/me", undefined, "GET", { Cookie: "" }))).toEqual({
+    status: 401,
+    body: { error: "AUTH_REQUIRED" },
+  });
+  accounts.session.mockImplementationOnce(async () => {});
+  expect(await result(await call("/me"))).toEqual({
+    status: 401,
+    body: { error: "SESSION_EXPIRED" },
+  });
+  accounts.session.mockResolvedValueOnce({ session, device: { status: "revoked" } });
+  expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(401);
+  expect(accounts.updateDeviceName).not.toHaveBeenCalled();
+});
+it.each(["approved", "pending"])(
+  "refreshes the current %s device name from its own browser without changing its approval",
+  async (status) => {
+    const device = { id: deviceId, status, name: "このブラウザ" };
+    accounts.session.mockResolvedValue({ session, device });
+    const response = await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });
+    expect(await result(response)).toEqual({
+      status: 200,
+      body: { userId, deviceId, approved: status === "approved" },
+    });
+    expect(accounts.updateDeviceName).toHaveBeenCalledExactlyOnceWith(
+      userId,
+      deviceId,
+      "Windows · Chrome 142.0.0.0",
+    );
+    accounts.updateDeviceName.mockClear();
+    device.name = "Windows · Chrome 142.0.0.0";
+    await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });
+    await call("/me", undefined, "GET", { "User-Agent": "unknown" });
+    await call("/me");
+    expect(accounts.updateDeviceName).not.toHaveBeenCalled();
+  },
+);
+it("allows pending devices to inspect identity and logout, but denies data access", async () => {
+  accounts.session.mockResolvedValue({ session, device: { status: "pending" } });
+  expect(await result(await call("/me"))).toEqual({
+    status: 200,
+    body: { userId, deviceId, approved: false },
+  });
+  for (const path of ["/keys", "/devices", "/sessions", "/sync", `/files/${crypto.randomUUID()}`])
+    expect(await result(await call(path))).toEqual({
+      status: 403,
+      body: { error: "DEVICE_APPROVAL_REQUIRED" },
+    });
+  const logout = await call("/logout", {});
+  expect(logout.status).toBe(200);
+  expect(cookies()).toContain("veylo_session=;");
+  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
+  for (const [path, body] of [
+    [`/devices/${deviceId}/approve`, {}],
+    ["/auth/reauth/options", {}],
+    ["/keys", { bundle, baseVersion: 1 }],
+  ] as const)
+    expect(await result(await call(path, body))).toEqual({
+      status: 403,
+      body: { error: "DEVICE_APPROVAL_REQUIRED" },
+    });
+  expect(accounts.changeDevice).not.toHaveBeenCalled();
+  expect(accounts.updateKeys).not.toHaveBeenCalled();
+  expect((await call("/sessions/revoke", {})).status).toBe(403);
+  expect(accounts.removeSessions).not.toHaveBeenCalled();
+});
+it("ends all account sessions after recent authentication while preserving approved devices", async () => {
+  expect(await result(await call("/sessions/revoke", {}))).toEqual({
+    status: 200,
+    body: { ok: true },
+  });
+  expect(accounts.removeSessions).toHaveBeenCalledExactlyOnceWith(userId);
+  expect(accounts.changeDevice).not.toHaveBeenCalled();
+  for (const name of ["session", "human", "challenge"])
+    expect(cookies()).toContain(`veylo_${name}=;`);
+});
+it("logs out over HTTPS and expires the Secure host session cookie", async () => {
+  env.APP_ORIGIN = "https://vault.example.org";
+  const response = await call("/logout", {}, "POST", {
+    Cookie: "__Host-veylo_session=session-token",
+  });
+  expect(await result(response)).toEqual({ status: 200, body: { ok: true } });
+  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
+  for (const attribute of ["__Host-veylo_session=;", "Max-Age=0", "Path=/", "Secure"])
+    expect(cookies()).toContain(attribute);
+});
+it.each(["", "veylo_session=expired-session"])(
+  "logs out without human verification even when the session is missing or expired (%s)",
+  async (cookie) => {
+    accounts.session.mockImplementation(async () => {});
+    expect(await result(await call("/logout", {}, "POST", { Cookie: cookie }, false))).toEqual({
+      status: 200,
+      body: { ok: true },
+    });
+    expect(accounts.session).not.toHaveBeenCalled();
+    expect(accounts.removeSession).toHaveBeenCalledTimes(cookie ? 1 : 0);
+    for (const name of ["session", "human", "challenge"])
+      expect(cookies()).toContain(`veylo_${name}=;`);
+  },
+);
+it("reports an attempt to revoke the final approved device as a recoverable conflict", async () => {
+  accounts.changeDevice.mockRejectedValue(new Error("LAST_APPROVED_DEVICE"));
+  expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toEqual({
+    status: 409,
+    body: { error: "LAST_APPROVED_DEVICE" },
+  });
+});

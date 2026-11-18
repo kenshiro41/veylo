@@ -1,0 +1,155 @@
+import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+import { unusedDatabase } from "../../../tests/fixtures/cloudflare";
+import { type MockInstance, afterEach, beforeEach, vi } from "vitest";
+import { app, type Env } from "./index";
+import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import { accounts, items, webauthn } from "./api-mocks";
+export const bundle = legacy.bundle;
+export const userId = bundle.id;
+export const deviceId = crypto.randomUUID();
+export const chromeUserAgent =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+export const session = {
+  id: "session-hash",
+  userId,
+  deviceId,
+  reauthAt: Date.now(),
+  expiresAt: Date.now() + 600000,
+  createdAt: Date.now(),
+};
+export let env: Env;
+export let pages: {
+  idFromName: ReturnType<typeof vi.fn<(name: string) => string>>;
+  get: ReturnType<
+    typeof vi.fn<
+      () => { fetch: ReturnType<typeof vi.fn<(request: WorkerRequest) => Promise<Response>>> }
+    >
+  >;
+};
+export let rateLimit: ReturnType<typeof vi.fn<NonNullable<Env["RATE_LIMITER"]>["limit"]>>;
+export let authLimit: ReturnType<typeof vi.fn<NonNullable<Env["AUTH_LIMITER"]>["limit"]>>;
+export let files: {
+  get: ReturnType<typeof vi.fn<Env["FILES"]["get"]>>;
+  put: ReturnType<typeof vi.fn<Env["FILES"]["put"]>>;
+  delete: ReturnType<typeof vi.fn<Env["FILES"]["delete"]>>;
+};
+let appendHeader: MockInstance<Headers["append"]>;
+let setHeader: MockInstance<Headers["set"]>;
+const afterEachFixture1 = () => vi.restoreAllMocks();
+const beforeEachFixture2 = () => {
+  appendHeader = vi.spyOn(Headers.prototype, "append");
+  setHeader = vi.spyOn(Headers.prototype, "set");
+  for (const mock of [
+    ...Object.values(accounts),
+    ...Object.values(items),
+    ...Object.values(webauthn),
+  ])
+    mock.mockReset();
+  files = {
+    get: vi.fn().mockResolvedValue(null),
+    put: vi.fn().mockResolvedValue({ etag: "etag" }),
+    delete: vi.fn(),
+  };
+  pages = {
+    idFromName: vi.fn((name: string) => name),
+    get: vi.fn(() => ({
+      fetch: vi
+        .fn<(request: WorkerRequest) => Promise<Response>>()
+        .mockResolvedValue(new Response(null, { status: 204 })),
+    })),
+  };
+  rateLimit = vi.fn().mockResolvedValue({ success: true });
+  authLimit = vi.fn().mockResolvedValue({ success: true });
+  env = {
+    DB: unusedDatabase,
+    FILES: files,
+    PAGES: pages,
+    APP_ORIGIN: "http://localhost",
+    RP_ID: "localhost",
+    TURNSTILE_SITE_KEY: "0x4test-site-key",
+    TURNSTILE_SECRET_KEY: "test-secret-key",
+    RATE_LIMITER: { limit: rateLimit },
+    AUTH_LIMITER: { limit: authLimit },
+  };
+  accounts.session.mockResolvedValue({
+    session: { ...session, reauthAt: Date.now() },
+    device: { id: deviceId, status: "approved" },
+  });
+  accounts.account.mockResolvedValue({ id: userId, bundle, bundleVersion: 1 });
+  accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
+  accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId });
+};
+export async function call(
+  path: string,
+  body?: unknown,
+  method = body === undefined ? "GET" : "POST",
+  ...[headers = {}, verified = true]: [headers?: Record<string, string>, verified?: boolean]
+) {
+  const cookie = new Headers(headers).get("Cookie") ?? "veylo_session=session-token";
+  const human = verified
+    ? await humanCookie(env.TURNSTILE_SECRET_KEY, env.APP_ORIGIN.startsWith("https:"))
+    : "";
+  return app.request(
+    serverRequest(path, {
+      method,
+      headers: {
+        Origin: env.APP_ORIGIN,
+        "X-Veylo-Request": "1",
+        "Content-Type": "application/json",
+        ...headers,
+        Cookie: [cookie, human].filter(Boolean).join("; "),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    undefined,
+    env,
+  );
+}
+export function serverRequest(path: string, init: RequestInit) {
+  const request = new Request(`http://localhost/api${path}`, init); // Browser Request strips server-only Origin/Cookie headers; Hono receives them on the Worker.
+  const headers = new Headers(init.headers);
+  if (typeof init.body === "string" && !headers.has("Content-Length"))
+    headers.set("Content-Length", String(new TextEncoder().encode(init.body).length));
+  Object.defineProperty(request, "headers", { value: headers });
+  return request;
+}
+export async function result(response: Response) {
+  const body: unknown = await response.json();
+  return { status: response.status, body };
+} // Browser Response hides Set-Cookie; inspect the outgoing headers before that browser filter.
+export const cookies = () =>
+  [...appendHeader.mock.calls, ...setHeader.mock.calls]
+    .filter(([name]) => name.toLowerCase() === "set-cookie")
+    .map(([, value]) => value)
+    .join("; ");
+export function authentication() {
+  accounts.consumeChallenge.mockResolvedValue({
+    userId,
+    sessionId: session.id,
+    deviceId,
+    challenge: "challenge",
+  });
+  accounts.passkey.mockResolvedValue({
+    id: "credential-id",
+    userId,
+    publicKey: "-_8",
+    counter: 1,
+    transports: ["internal"],
+  });
+  accounts.advanceCounter.mockResolvedValue({ counter: 2 });
+  webauthn.verifyAuthenticationResponse.mockResolvedValue({
+    verified: true,
+    authenticationInfo: { newCounter: 2 },
+  });
+}
+export const authHeaders = {
+  Cookie: "veylo_challenge=x; veylo_session=old-session; veylo_device=known-device",
+};
+export const authResponse = { id: "credential-id", response: { userHandle: btoa(userId) } };
+export function registerFixtureHooks() {
+  afterEach(afterEachFixture1);
+  beforeEach(beforeEachFixture2);
+}
+export { accounts, items, webauthn };

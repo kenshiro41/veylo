@@ -1,8 +1,5 @@
-import { afterEach, expect, it } from "vitest";
-import * as Y from "yjs";
-import { createItem } from "@veylo/core";
-import { decode, encode, decryptItem, encryptItem } from "@veylo/crypto";
 import {
+  type PageDocument,
   editPage,
   loadPage,
   mergePage,
@@ -10,9 +7,12 @@ import {
   prepareBody,
   readPage,
   snapshotPage,
-  type PageDocument,
 } from "./page-crdt.client";
-
+import { requireValue } from "../../../../tests/fixtures/required";
+import { afterEach, expect, it } from "vitest";
+import * as Y from "yjs";
+import { createItem } from "@veylo/core";
+import { decode, encode, decryptItem, encryptItem } from "@veylo/crypto";
 const documents: PageDocument[] = [];
 const load = (...args: Parameters<typeof loadPage>) => {
   const page = loadPage(...args);
@@ -32,7 +32,7 @@ function text(page: PageDocument) {
       }
     }
   };
-  return find(page.doc.getXmlFragment("body"))!;
+  return requireValue(find(page.doc.getXmlFragment("body")));
 }
 function forks() {
   const item = {
@@ -43,7 +43,6 @@ function forks() {
   prepareBody(original);
   return [load(snapshotPage(original), original.base), load(snapshotPage(original), original.base)];
 }
-
 it("converges concurrent character edits and independent page fields in either delivery order", () => {
   const [a, b] = forks();
   text(a).insert(0, "A");
@@ -58,7 +57,6 @@ it("converges concurrent character edits and independent page fields in either d
   mergePage(a, b);
   expect(text(a).toString()).toBe("AbaseB");
 });
-
 it("retains CRDT history across encrypted snapshot reloads and later offline edits", async () => {
   const [a, b] = forks();
   const vaultId = crypto.randomUUID();
@@ -76,7 +74,6 @@ it("retains CRDT history across encrypted snapshot reloads and later offline edi
   expect(text(reopened).toString()).toBe("ase offline");
   expect(readPage(reopened)).toEqual(readPage(b));
 });
-
 it("migrates the same legacy revision on two devices without duplicating its initial blocks", () => {
   const item = { ...createItem(), blocks: [{ type: "paragraph", content: "legacy" }] };
   const revision = crypto.randomUUID();
@@ -92,7 +89,6 @@ it("migrates the same legacy revision on two devices without duplicating its ini
   expect(readPage(a).blocks).toHaveLength(1);
   expect(readPage(a)).toEqual(readPage(b));
 });
-
 it("preserves page deletion when another device edits its text offline", () => {
   const [a, b] = forks();
   editPage(a, readPage(a), undefined, true);
@@ -103,7 +99,6 @@ it("preserves page deletion when another device edits its text offline", () => {
   expect(pageDeleted(b)).toBe(true);
   expect(text(a).toString()).toBe("base offline");
 });
-
 it("converges conflicting metadata and supports explicit programmatic body replacement", () => {
   const [a, b] = forks();
   editPage(a, {
@@ -117,7 +112,6 @@ it("converges conflicting metadata and supports explicit programmatic body repla
   expect(readPage(a)).toEqual(readPage(b));
   expect(text(a).toString()).toBe("replacement");
 });
-
 it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state", () => {
   const [a] = forks();
   const before = snapshotPage(a);
@@ -128,7 +122,6 @@ it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state"
   expect(() => load({ ...before, title: "forged" }, a.base)).toThrow("一致");
   expect(() => load({ ...before, crdt: { ...before.crdt, v: 2 } }, a.base)).toThrow("形式");
 });
-
 it.each(["operations", "deletions"])(
   "rejects hidden pending CRDT %s in a full snapshot",
   (kind) => {
@@ -150,7 +143,6 @@ it.each(["operations", "deletions"])(
     }
   },
 );
-
 it.each([null, "AA", "AAAA", "A".repeat(1_000_001)])(
   "rejects malformed, truncated and oversized CRDT states without changing the open page",
   (state) => {
@@ -162,7 +154,6 @@ it.each([null, "AA", "AAAA", "A".repeat(1_000_001)])(
     expect(snapshotPage(page)).toEqual(before);
   },
 );
-
 it("rejects a merge exceeding the snapshot limit before changing the live document", () => {
   const [a, b] = forks();
   a.doc.getMap("extra").set("a", "a".repeat(400_000));
@@ -171,7 +162,6 @@ it("rejects a merge exceeding the snapshot limit before changing the live docume
   expect(() => mergePage(a, b)).toThrow();
   expect(snapshotPage(a)).toEqual(before);
 });
-
 it("rejects a merged body that cannot fit in the encrypted page limit", () => {
   const [a, b] = forks();
   text(a).insert(0, "あ".repeat(65_000));
@@ -180,7 +170,6 @@ it("rejects a merged body that cannot fit in the encrypted page limit", () => {
   expect(() => mergePage(a, b)).toThrow("大きすぎ");
   expect(snapshotPage(a)).toEqual(before);
 });
-
 it("converges three offline editors across all snapshot orders, duplicates and reopenings", () => {
   const [a, b] = forks();
   const c = load(snapshotPage(a), a.base);

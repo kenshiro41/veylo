@@ -1,0 +1,167 @@
+import { registerFixtureHooks, master, createVault } from "./veylo.fixture";
+import { test, expect } from "@playwright/test";
+import { requireValue } from "../fixtures/required";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import legacyBackup from "../fixtures/legacy-backup.json";
+import { verifyBackup } from "../../packages/crypto/src/index";
+registerFixtureHooks();
+test("旧保管庫はメモだけを表示し、旧暗号文をバックアップに保持する", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
+  await page
+    .getByLabel("バックアップファイル")
+    .setInputFiles(fileURLToPath(new URL("../fixtures/legacy-backup.json", import.meta.url)));
+  await page
+    .getByRole("dialog")
+    .getByLabel("マスターパスワード", { exact: true })
+    .fill("legacy test master password");
+  await page.getByRole("button", { name: "検証して復元", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("旧メモ");
+  await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
+    "旧ログイン",
+  );
+  await expect(page.getByRole("navigation", { name: "保管庫" })).not.toContainText("パスワード");
+  await expect(page.getByLabel("サービス名")).toHaveCount(0);
+  await page.getByLabel("ページタイトル").fill("更新した旧メモ");
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByLabel("マスターパスワードで確認").fill("legacy test master password");
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "バックアップを書き出す", exact: true }).click();
+  const path = await (await downloading).path();
+  const exported = await verifyBackup(
+    JSON.parse(await readFile(path, "utf8")),
+    "legacy test master password",
+  );
+  expect(exported.backup.items).toHaveLength(2);
+  const retiredVault = requireValue(legacyBackup.bundle.vaults.find((v) => v.kind !== "notes"));
+  expect(exported.backup.items.find((i) => i.vaultId === retiredVault.id)).toEqual(
+    legacyBackup.items.find((i) => i.vaultId === retiredVault.id),
+  );
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.getByLabel("マスターパスワード", { exact: true }).fill("legacy test master password");
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("更新した旧メモ");
+});
+test("検索ボックスまでのサイドバー上部・タグ・下部操作を固定し、一覧だけをスクロールする", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await createVault(page);
+  const initialHeight = await page
+    .locator(".page-tree")
+    .evaluate((element) => element.clientHeight);
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  const expandedHeight = await page
+    .locator(".page-tree")
+    .evaluate((element) => element.clientHeight);
+  expect(expandedHeight).toBeGreaterThanOrEqual(initialHeight + 290);
+  for (const height of [720, 900]) {
+    await page.setViewportSize({ width: 1440, height });
+    const sidebar = await page.locator(".sidebar").evaluate((element) => ({
+      height: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    }));
+    expect(sidebar.scrollHeight).toBe(sidebar.height);
+    if (height === 900)
+      expect(
+        await page.locator(".page-tree").evaluate((element) => element.clientHeight),
+      ).toBeGreaterThanOrEqual(300);
+  }
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await page.addStyleTag({ content: ".sidebar-scroll::-webkit-scrollbar{width:16px}" });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1200 : 844 });
+    if (width === 390) await page.getByRole("button", { name: "メニュー", exact: true }).click();
+    const bounds = await page.evaluate(measureSidebar, ".sidebar-scroll");
+    expect(bounds.before.overflow).toBe(false);
+    expect(bounds.after.overflow).toBe(true);
+    expect(bounds.after.gutter).toBeGreaterThan(0);
+    expect(bounds.after.width).toBe(bounds.before.width);
+    expect(bounds.after.x).toBe(bounds.before.x);
+    expect(bounds.after.clientWidth).toBe(bounds.before.clientWidth);
+    expect(bounds.restored.width).toBe(bounds.before.width);
+    expect(bounds.restored.x).toBe(bounds.before.x);
+    expect(bounds.fixedAfter).toEqual(bounds.fixedBefore);
+    expect(bounds.scrolledY).toBe(bounds.initialY - 200);
+  }
+});
+test("サイドバーの幅をドラッグ・キーで変更し、再読み込み後も保持する", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await createVault(page);
+  const handle = page.getByRole("separator", { name: "サイドバーの幅を変更" });
+  const width = () =>
+    page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().width);
+  const before = await width();
+  const rect = requireValue(await handle.boundingBox());
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width / 2 + 120, rect.y + 100, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(width).toBeCloseTo(before + 120, 0);
+  await handle.focus();
+  await handle.press("Home");
+  await expect.poll(width).toBe(200);
+  await handle.press("End");
+  await expect.poll(width).toBeCloseTo(1440 * 0.45, 0);
+  const saved = await width();
+  await page.reload();
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect.poll(width).toBeCloseTo(saved, 0);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect.poll(width).toBeLessThanOrEqual(360);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(handle).toBeHidden();
+  await page.getByRole("button", { name: "メニュー", exact: true }).click();
+  await expect(page.locator(".sidebar")).toBeVisible();
+  await expect.poll(width).toBe(320);
+});
+
+function measureSidebar(selector: string) {
+  const findElement = (query = selector) => {
+    const element = document.querySelector<HTMLElement>(query);
+    if (!element) throw new Error(`Missing ${query}`);
+    return element;
+  };
+  const fixedBounds = () =>
+    [".sidebar-header", ".sidebar-search", ".sidebar-tags", ".sidebar-bottom"].map(
+      (candidateSelector) => {
+        const rect = findElement(candidateSelector).getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      },
+    );
+
+  const container = findElement();
+  const child = container.firstElementChild;
+  if (!child) throw new Error("Missing sidebar content");
+  const measure = () => {
+    const rect = child.getBoundingClientRect();
+    return {
+      width: rect.width,
+      x: rect.x,
+      clientWidth: container.clientWidth,
+      overflow: container.scrollHeight > container.clientHeight,
+      gutter:
+        container.offsetWidth -
+        container.clientWidth -
+        parseFloat(getComputedStyle(container).borderRightWidth) -
+        parseFloat(getComputedStyle(container).borderLeftWidth),
+    };
+  };
+  const before = measure();
+  const fixedBefore = fixedBounds();
+  const initialY = child.getBoundingClientRect().y;
+  const filler = document.createElement("div");
+  filler.style.cssText = "height:3000px;flex-shrink:0";
+  findElement(".sidebar-scroll .page-tree").appendChild(filler);
+  const after = measure();
+  container.scrollTop = 200;
+  const scrolledY = child.getBoundingClientRect().y;
+  const fixedAfter = fixedBounds();
+  filler.remove();
+  const restored = measure();
+  return { before, after, restored, fixedBefore, fixedAfter, initialY, scrolledY };
+}

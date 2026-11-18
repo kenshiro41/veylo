@@ -1,0 +1,128 @@
+import { expect, test } from "@playwright/test";
+import { createVault, master, registerFixtureHooks } from "./veylo.fixture";
+
+registerFixtureHooks();
+
+for (const touch of [false, true]) {
+  test.describe(touch ? "セキュリティアイコン（タッチ）" : "セキュリティアイコン（マウス）", () => {
+    test.use({ hasTouch: touch, viewport: touch ? { width: 390, height: 844 } : undefined });
+    test("説明を表示し、操作を終えたら閉じる", async ({ page }) => {
+      await page.goto("/");
+      if (!touch) {
+        const icon = page.getByRole("button", { name: "エンドツーエンド暗号化", exact: true });
+        await icon.hover();
+        await expect(page.getByRole("tooltip")).toHaveText("エンドツーエンド暗号化");
+      }
+      await createVault(page);
+      for (const [region, label] of [
+        [".breadcrumbs", "プライベート"],
+        [".document-meta", "プライベート"],
+        [".document-meta", "エンドツーエンド暗号化"],
+        ...(!touch ? ([[".sidebar-section-title", "プライベート"]] as const) : []),
+      ] as const) {
+        const icon = page.locator(region).getByRole("button", { name: label, exact: true });
+        const tooltip = page.getByRole("tooltip", { name: label, exact: true });
+        await expect(icon).toBeVisible();
+        await expect(icon).toHaveText("");
+        await expect(tooltip).toBeHidden();
+        if (touch) await icon.tap();
+        else await icon.hover();
+        await expect(tooltip).toHaveText(label);
+        await expect(tooltip).toBeVisible();
+        if (touch) await page.locator(".document-rule").tap();
+        else await page.mouse.move(0, 0);
+        await expect(tooltip).toBeHidden();
+        if (!touch) {
+          await icon.focus();
+          await page.keyboard.press("Shift+Tab");
+          await page.keyboard.press("Tab");
+          await expect(tooltip).toHaveText(label);
+          await page.keyboard.press("Escape");
+          await expect(tooltip).toBeHidden();
+          await icon.blur();
+        }
+      }
+    });
+  });
+}
+for (const blockColor of [true, false]) {
+  test(`${blockColor ? "ブロック" : "文字選択"}の文字色・背景色を反映し、改行後と再読込後も保持する`, async ({
+    page,
+  }) => {
+    await createVault(page);
+    await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+    const title = page.getByLabel("ページタイトル");
+    await expect(title).toHaveValue("無題のページ");
+    await title.fill("色の保持");
+    const editor = page.locator(".bn-editor");
+    const paragraphs = editor.locator(".bn-inline-content");
+    await paragraphs.first().click();
+    await page.keyboard.type("first line");
+    if (!blockColor) await page.keyboard.press("ControlOrMeta+a");
+    for (const [attribute, color] of [
+      ["data-text-color", "red"],
+      ["data-background-color", "yellow"],
+    ]) {
+      if (blockColor) {
+        await paragraphs.first().hover();
+        await page.getByRole("button", { name: "ブロックメニュー", exact: true }).click();
+        await page.getByRole("menuitem", { name: "色を変更", exact: true }).hover();
+      } else {
+        await page.getByRole("button", { name: "色", exact: true }).click();
+      }
+      await page
+        .getByRole("menuitem")
+        .filter({ has: page.locator(`[${attribute}="${color}"]`) })
+        .click();
+    }
+    const text = (index: number) =>
+      blockColor
+        ? paragraphs.nth(index)
+        : paragraphs.nth(index).locator('[data-style-type="textColor"]').first();
+    const background = (index: number) =>
+      blockColor
+        ? paragraphs.nth(index).locator("..")
+        : paragraphs.nth(index).locator('[data-style-type="backgroundColor"]').first();
+    await expect(text(0)).toHaveCSS("color", "rgb(224, 62, 62)");
+    await expect(background(0)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+    await paragraphs.first().click();
+    await page.keyboard.press("End");
+    await expect
+      .poll(() => page.evaluate(() => getSelection()?.anchorOffset))
+      .toBe("first line".length); // Let the editor observe the browser's native caret movement before Enter.
+    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("second line");
+    await expect(paragraphs.first()).toHaveText("first line");
+    await expect(paragraphs.nth(1)).toHaveText("second line");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("after blank line");
+    await expect(paragraphs.nth(3)).toHaveText("after blank line");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type("soft break");
+    await expect(paragraphs).toHaveCount(4);
+    for (const index of [0, 1, 3]) {
+      await expect(text(index)).toHaveCSS("color", "rgb(224, 62, 62)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+    }
+    await page.getByRole("button", { name: "ロック", exact: true }).click();
+    await page.reload();
+    await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+    await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "ページ一覧" })
+      .getByRole("button", { name: /色の保持/ })
+      .click();
+    await expect(paragraphs.nth(3)).toContainText("soft break");
+    for (const index of [0, 1, 3]) {
+      await expect(text(index)).toHaveCSS("color", "rgb(224, 62, 62)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+    }
+    await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
+    for (const index of [0, 1, 3]) {
+      await expect(text(index)).toHaveCSS("color", "rgb(236, 64, 64)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(181, 139, 0)");
+    }
+  });
+}

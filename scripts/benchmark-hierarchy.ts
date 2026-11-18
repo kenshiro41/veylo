@@ -1,8 +1,7 @@
+const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+import { type Item, assertParent, orderedPages } from "../packages/core/src/index";
 import { strict as assert } from "node:assert";
-import { assertParent, orderedPages, type Item } from "../packages/core/src/index";
-
 function pages(count: number, nested: boolean): Item[] {
-  const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
   return Array.from({ length: count }, (_, i) => ({
     id: id(i),
     kind: "notes",
@@ -15,7 +14,6 @@ function pages(count: number, nested: boolean): Item[] {
     blocks: [],
   }));
 }
-
 function measure(action: () => void) {
   for (let i = 0; i < 3; i++) action();
   const samples = Array.from({ length: 9 }, () => {
@@ -23,9 +21,8 @@ function measure(action: () => void) {
     action();
     return performance.now() - start;
   });
-  return Number(samples.sort((a, b) => a - b)[4].toFixed(3));
+  return Number(samples.toSorted((a, b) => a - b)[4].toFixed(3));
 }
-
 for (const count of [1000, 10000]) {
   const nested = pages(count, true);
   const flat = pages(count, false);
@@ -43,5 +40,7 @@ for (const count of [1000, 10000]) {
     assert.equal(ordered.length, count);
     assert.equal(ordered[0], flat[0]);
   });
-  console.log(JSON.stringify({ count, parentMs, directParentMs, nestedOrderMs, flatOrderMs }));
+  process.stdout.write(
+    JSON.stringify({ count, parentMs, directParentMs, nestedOrderMs, flatOrderMs }) + "\n",
+  );
 }

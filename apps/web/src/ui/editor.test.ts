@@ -1,12 +1,15 @@
+const render = (dark: boolean) =>
+  flushSync(() =>
+    root.render(createElement(StrictMode, null, createElement(Editor, { item, dark }))),
+  );
+import { type PageDocument } from "../application/page-crdt.client";
+import { type Root, createRoot } from "react-dom/client";
 import { createElement, StrictMode, Suspense } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { createItem } from "@veylo/core";
-import type { PageDocument } from "../application/page-crdt.client";
 import Editor from "./editor.client";
-
 const lifecycle = vi.hoisted(() => ({
   page: vi.fn<() => PageDocument>(),
   watch: vi.fn<() => () => void>(),
@@ -30,7 +33,6 @@ vi.mock("@blocknote/react", () => ({
   },
 }));
 vi.mock("@blocknote/ariakit", () => ({ BlockNoteView: () => null }));
-
 let root: Root;
 let container: HTMLDivElement;
 let page: PageDocument;
@@ -50,7 +52,6 @@ afterEach(() => {
   container.remove();
   page.doc.destroy();
 });
-
 it("leaves the shared document unchanged when rendering suspends before commit", () => {
   lifecycle.suspend = true;
   flushSync(() =>
@@ -66,14 +67,9 @@ it("leaves the shared document unchanged when rendering suspends before commit",
   expect(page.doc.getMap("page").has("richText")).toBe(false);
   expect(lifecycle.watch).not.toHaveBeenCalled();
 });
-
 it("prepares the document once across Strict Mode effects and theme renders", () => {
   const updated = vi.fn();
   page.doc.on("update", updated);
-  const render = (dark: boolean) =>
-    flushSync(() =>
-      root.render(createElement(StrictMode, null, createElement(Editor, { item, dark }))),
-    );
   render(false);
   expect(page.doc.getMap("page").get("richText")).toBe(true);
   expect(updated).toHaveBeenCalledOnce();

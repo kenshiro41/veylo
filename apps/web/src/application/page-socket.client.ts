@@ -1,6 +1,10 @@
+import {
+  type Mutation,
+  requireValue,
+  pageSocketMessageSchema,
+  type SyncEvent,
+} from "@veylo/shared";
 import { api, ApiError, request } from "@veylo/api-client";
-import { pageSocketMessageSchema, type Mutation, type SyncEvent } from "@veylo/shared";
-
 export class PageSocket {
   private socket?: WebSocket;
   private stopped = false;
@@ -15,7 +19,6 @@ export class PageSocket {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
-
   constructor(
     readonly pageId: string,
     private changed: (event?: SyncEvent) => void,
@@ -24,11 +27,12 @@ export class PageSocket {
   ) {
     this.reconnect();
   }
-
-  private reconnect() {
-    void this.connect().catch(this.failed);
+  private isStopped() {
+    return this.stopped;
   }
-
+  private reconnect() {
+    this.connect().catch(this.failed);
+  }
   private receive(data: unknown) {
     if (typeof data !== "string") throw new Error("WebSocket の応答が不正です");
     const message = pageSocketMessageSchema.parse(JSON.parse(data));
@@ -46,24 +50,23 @@ export class PageSocket {
     if (message.mutationId !== event.mutationId) throw new Error("同期応答のIDが一致しません");
     this.finish(message.mutationId)?.resolve(event);
   }
-
   private async connect() {
-    if (this.stopped) return;
+    if (this.isStopped()) return;
     try {
       await request("/turnstile/status");
     } catch (error) {
       this.failed(error);
-      if (!this.stopped) this.retry = setTimeout(() => this.reconnect(), 30000);
+      if (!this.isStopped()) this.retry = setTimeout(() => this.reconnect(), 30000);
       return;
     }
-    if (this.stopped) return;
+    if (this.isStopped()) return;
     const url = new URL(`/api/pages/${this.pageId}/socket`, location.origin);
     if (this.workspaceId) url.searchParams.set("workspace", this.workspaceId);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = (this.socket = new WebSocket(url));
     let alive = true;
-    socket.onopen = () => {
-      if (this.stopped) {
+    socket.addEventListener("open", () => {
+      if (this.isStopped()) {
         socket.close();
         return;
       }
@@ -78,9 +81,9 @@ export class PageSocket {
         alive = false;
         socket.send("ping");
       }, 25000);
-    };
-    socket.onmessage = ({ data }: MessageEvent<unknown>) => {
-      if (this.stopped) return;
+    });
+    socket.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      if (this.isStopped()) return;
       alive = true;
       if (data === "pong") return;
       try {
@@ -89,8 +92,8 @@ export class PageSocket {
         this.failed(error);
         socket.close();
       }
-    };
-    socket.onclose = ({ code, reason }) => {
+    });
+    socket.addEventListener("close", ({ code, reason }) => {
       clearInterval(this.heartbeat);
       for (const id of this.pending.keys())
         this.finish(id)?.reject(new TypeError("WebSocket が切断されました"));
@@ -101,14 +104,13 @@ export class PageSocket {
         this.stopped = true;
         this.failed(new ApiError(401, {}));
       }
-      if (!this.stopped) {
+      if (!this.isStopped()) {
         this.retry = setTimeout(() => this.reconnect(), this.delay);
         this.delay = Math.min(this.delay * 2, 30000);
       }
-    };
-    socket.onerror = () => socket.close();
+    });
+    socket.addEventListener("error", () => socket.close());
   }
-
   private finish(id: string) {
     const entry = this.pending.get(id);
     if (entry) {
@@ -117,9 +119,9 @@ export class PageSocket {
     }
     return entry;
   }
-
   push = (mutation: Mutation) => {
-    if (mutation.item.id !== this.pageId || this.socket?.readyState !== WebSocket.OPEN)
+    const socket = this.socket;
+    if (mutation.item.id !== this.pageId || socket?.readyState !== WebSocket.OPEN)
       return api.push(mutation);
     return new Promise<SyncEvent>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -128,13 +130,12 @@ export class PageSocket {
       }, 10000);
       this.pending.set(mutation.id, { resolve, reject, timer });
       try {
-        this.socket!.send(JSON.stringify(mutation));
+        requireValue(socket).send(JSON.stringify(mutation));
       } catch (error) {
         this.finish(mutation.id)?.reject(error);
       }
     });
   };
-
   close() {
     this.stopped = true;
     clearTimeout(this.retry);

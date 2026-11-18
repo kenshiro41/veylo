@@ -1,0 +1,320 @@
+import {
+  report,
+  attachmentUrl,
+  backup,
+  conflicts,
+  switchWorkspace,
+  createVault,
+  db,
+  history,
+  lockVault,
+  openVault,
+  restore,
+  rotate,
+  save,
+  updatePage,
+  syncNow,
+  uploadAttachment,
+  useVault,
+} from "../apps/web/src/application/vault.client";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { requireValue } from "./fixtures/required";
+import { expect, it, vi } from "vitest";
+import { createItem } from "../packages/core/src/index";
+import { newWorkspace } from "../packages/crypto/src/index";
+registerFixtureHooks();
+it.each(["unlock", "restore", "create", "rotate"] as const)(
+  "does not reopen when locking interrupts %s",
+  async (operation) => {
+    const item = createItem();
+    await save(item);
+    const text = operation === "restore" ? await backup(password) : "";
+    if (operation !== "rotate") await lockVault();
+    if (operation === "create") {
+      await db.delete();
+      await db.open();
+      useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+    }
+    let release!: () => void;
+    const candidateBlocked = new Promise<void>((candidateResolve) => {
+      release = candidateResolve;
+    });
+    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+    const importing = vi
+      .spyOn(crypto.subtle, "importKey")
+      .mockImplementationOnce(async (...args) => {
+        const key = await importKey(...args);
+        await candidateBlocked;
+        return key;
+      });
+    const pending =
+      operation === "unlock"
+        ? openVault(initial.recoveryKey, true)
+        : operation === "restore"
+          ? restore(text, initial.recoveryKey, true)
+          : operation === "create"
+            ? createVault(password)
+            : rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+    const outcome = pending.then(
+      () => {
+        return;
+      },
+      (error: unknown) => error,
+    );
+    try {
+      await expect.poll(() => importing.mock.calls.length).toBe(1);
+      await lockVault();
+    } finally {
+      release();
+      await outcome;
+      importing.mockRestore();
+    }
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(useVault.getState()).toMatchObject({
+      phase: operation === "create" ? "setup" : "locked",
+      items: [],
+      workspaces: [],
+    });
+    await expect(save(item)).rejects.toThrow("ロック");
+    await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+      expect(lock).not.toBeNull();
+    });
+    if (operation !== "create") {
+      await openVault(initial.recoveryKey, true);
+      expect(useVault.getState().items).toEqual([item]);
+    }
+  },
+);
+it.each(["history", "conflicts"] as const)(
+  "does not return decrypted %s after locking during decryption",
+  async (operation) => {
+    const item = createItem();
+    await save(item);
+    const encrypted = requireValue(await db.items.get(item.id)).item;
+    await db.conflicts.put({ id: item.id, local: encrypted, remote: encrypted, version: 1 });
+    let release!: () => void;
+    const candidateBlocked2 = new Promise<void>((candidateResolve2) => {
+      release = candidateResolve2;
+    });
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    let stopped = false;
+    let decryptions = 0;
+    const decrypting = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+      const bytes = await decrypt(...args);
+      if (++decryptions === (operation === "history" ? 2 : 4)) {
+        stopped = true;
+        await candidateBlocked2;
+      }
+      return bytes;
+    });
+    const result = (operation === "history" ? history(item.id) : conflicts()).then(
+      () => {
+        return;
+      },
+      (error: unknown) => error,
+    );
+    try {
+      await expect.poll(() => stopped).toBe(true);
+      await lockVault();
+    } finally {
+      release();
+      await result;
+      decrypting.mockRestore();
+    }
+    expect(await result).toBeInstanceOf(Error);
+    await openVault(initial.recoveryKey, true);
+    expect((await history(item.id))[0].item).toEqual(item);
+  },
+);
+it("keeps a new unlock open when an interrupted unlock finishes later", async () => {
+  const item = createItem();
+  await save(item);
+  await lockVault();
+  let release!: () => void;
+  const candidateBlocked3 = new Promise<void>((candidateResolve3) => {
+    release = candidateResolve3;
+  });
+  const read = db.items.toArray.bind(db.items);
+  const reading = vi.spyOn(db.items, "toArray").mockImplementationOnce(() =>
+    read().then(async (rows) => {
+      await candidateBlocked3;
+      return rows;
+    }),
+  );
+  const result = openVault(initial.recoveryKey, true).then(
+    () => {
+      return;
+    },
+    (error: unknown) => error,
+  );
+  try {
+    await expect.poll(() => reading.mock.calls.length).toBe(1);
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+  } finally {
+    release();
+    await result;
+    reading.mockRestore();
+  }
+  expect(await result).toBeInstanceOf(Error);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
+  expect((await history(item.id))[0].item).toEqual(item);
+});
+it("revokes decrypted attachment URLs when locking", async () => {
+  const item = createItem();
+  const attachment = await uploadAttachment(new File(["private bytes"], "file"), item);
+  const url = await attachmentUrl(attachment);
+  expect(await (await fetch(url)).text()).toBe("private bytes");
+  await lockVault();
+  await expect(fetch(url)).rejects.toBeInstanceOf(TypeError);
+  await expect(attachmentUrl(attachment)).rejects.toThrow();
+  await openVault(initial.recoveryKey, true);
+  const reopened = await attachmentUrl(attachment);
+  expect(await (await fetch(reopened)).text()).toBe("private bytes");
+});
+it("locks other tabs without rebroadcasting their lock notifications", async () => {
+  const peer = new BroadcastChannel("veylo-vault");
+  const message = vi.fn<(event: MessageEvent<unknown>) => void>();
+  peer.addEventListener("message", message);
+  try {
+    const tellPeer = peer.postMessage.bind(peer);
+    tellPeer("lock");
+    await expect.poll(() => useVault.getState().phase).toBe("locked");
+    await new Promise((candidateResolve4) => setTimeout(candidateResolve4, 0));
+    expect(message).not.toHaveBeenCalled();
+    await openVault(initial.recoveryKey, true);
+    await lockVault();
+    await expect.poll(() => message.mock.calls.length).toBe(1);
+    expect(message.mock.calls[0][0].data).toBe("lock");
+  } finally {
+    peer.close();
+  }
+});
+it("combines rapid partial edits and editor flushes without reverting other fields", async () => {
+  const item = createItem();
+  await save(item);
+  const title = updatePage(item.id, { title: "Latest title" });
+  const favorite = updatePage(item.id, (current) => ({ favorite: !current.favorite }));
+  const body = updatePage(item.id, { blocks: [{ type: "paragraph", content: "Latest body" }] });
+  await Promise.all([title, favorite, body]);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items[0]).toMatchObject({
+    title: "Latest title",
+    favorite: true,
+    blocks: [{ content: "Latest body" }],
+  });
+  await expect(updatePage(crypto.randomUUID(), { title: "Missing" })).rejects.toThrow(
+    "見つかりません",
+  );
+  await lockVault();
+  await expect(updatePage(item.id, { title: "Locked" })).rejects.toThrow("ロック");
+});
+it("does not retain shared keys when locking during a background key import", async () => {
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  await db.meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const item = createItem();
+  await save(item);
+  mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  let release!: () => void;
+  const candidateBlocked4 = new Promise<void>((candidateResolve5) => {
+    release = candidateResolve5;
+  });
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  const importing = vi.spyOn(crypto.subtle, "importKey").mockImplementationOnce(async (...args) => {
+    const key = await importKey(...args);
+    await candidateBlocked4;
+    return key;
+  });
+  const syncing = expect(syncNow()).rejects.toThrow("鍵の更新");
+  try {
+    await expect.poll(() => importing.mock.calls.length).toBe(1);
+    await lockVault();
+  } finally {
+    release();
+    await syncing;
+    importing.mockRestore();
+  }
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
+  await expect(history(item.id)).rejects.toThrow("鍵の更新");
+  await openVault(initial.recoveryKey, true);
+  expect((await history(item.id))[0].item).toEqual(item);
+});
+it("joins overlapping syncs and waits for changes requested during the first pass", async () => {
+  let release!: () => void;
+  const candidateBlocked5 = new Promise<void>((candidateResolve6) => {
+    release = candidateResolve6;
+  });
+  let pulls = 0;
+  const fetch = mockApi(async (path) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    pulls++;
+    await candidateBlocked5;
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  const first = syncNow();
+  await expect.poll(() => pulls).toBe(1);
+  let finished = false;
+  const second = syncNow().then(() => {
+    return (finished = true);
+  });
+  await new Promise((candidateResolve7) => setTimeout(candidateResolve7, 0));
+  expect(finished).toBe(false);
+  release();
+  await Promise.all([first, second]);
+  expect(pulls).toBe(2);
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/keys")).toHaveLength(2);
+  expect(useVault.getState().syncStatus).toBe("同期済み");
+});
+it("propagates a shared sync failure to every caller and allows the next retry", async () => {
+  let reject!: (error: Error) => void;
+  const response = new Promise<Response>((_resolve, fail) => {
+    reject = fail;
+  });
+  const fetch = vi.fn().mockReturnValue(response);
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ cloud: true, approved: true });
+  const first = syncNow();
+  await expect.poll(() => fetch.mock.calls.length).toBe(1);
+  const second = syncNow();
+  const results = Promise.allSettled([first, second]);
+  reject(new TypeError("offline"));
+  expect((await results).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect(useVault.getState().syncStatus).toBe("同期を再試行します");
+  mockApi((path) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [], cursor: 0, more: false },
+  );
+  await syncNow();
+  expect(useVault.getState().syncStatus).toBe("同期済み");
+});
+it("waits for synchronization requested while the previous result is being published", async () => {
+  let pulls = 0;
+  mockApi((path) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    pulls++;
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ cloud: true, approved: true });
+  let requested = false;
+  const unsubscribe = useVault.subscribe((state) => {
+    if (!requested && state.syncStatus === "同期済み") {
+      requested = true;
+      syncNow().catch(report);
+    }
+  });
+  try {
+    await syncNow();
+    expect(pulls).toBe(2);
+  } finally {
+    unsubscribe();
+  }
+});

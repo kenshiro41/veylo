@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-
 const root = resolve(import.meta.dir, "..");
 const path = `${root}/node_modules/.bin:${process.env.PATH}`;
-const [task, command, ...args] = process.argv.slice(2);
-const tasks: Record<string, { cmd: string[]; cwd?: string }> = {
+const task = process.argv.at(2);
+if (!task) throw new Error("Unknown task: undefined");
+const command = process.argv.at(3);
+const args = process.argv.slice(4);
+const tasks: Partial<Record<string, { cmd: string[]; cwd?: string }>> = {
   web: { cmd: ["vp", command ?? "dev", ...args], cwd: `${root}/apps/web` },
   test: { cmd: ["vp", "test", "run", "--config", "vite.config.ts", ...process.argv.slice(3)] },
   format: { cmd: ["vp", "fmt", ...process.argv.slice(3)] },

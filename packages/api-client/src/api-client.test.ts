@@ -1,14 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError, request, setTurnstileHandler } from "./index";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-
 const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
-
 it("keeps the current verification handler when an older registration is removed", async () => {
   const fetch = vi.fn(async () =>
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
@@ -33,7 +30,6 @@ it("keeps the current verification handler when an older registration is removed
     removeCurrent();
   }
 });
-
 it.each([
   ["headers", false],
   ["headers", true],
@@ -70,7 +66,6 @@ it.each([
   },
   1000,
 );
-
 it("waits for human verification and retries only the rejected request once", async () => {
   const fetch = vi
     .fn()
@@ -89,13 +84,15 @@ it("waits for human verification and retries only the rejected request once", as
     unregister();
   }
 });
-
 it("does not retry mutations after verification is rejected or the retry is denied", async () => {
   const fetch = vi.fn(async () =>
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
   );
   vi.stubGlobal("fetch", fetch);
-  const verify = vi.fn().mockRejectedValueOnce(new Error("cancelled")).mockResolvedValue(undefined);
+  const verify = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("cancelled"))
+    .mockImplementation(async () => {});
   const unregister = setTurnstileHandler(verify);
   try {
     await expect(request("/sync", {})).rejects.toThrow("cancelled");
@@ -107,7 +104,6 @@ it("does not retry mutations after verification is rejected or the retry is deni
     unregister();
   }
 });
-
 it("performs an uncached GET with same-origin credentials and no JSON body", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ value: "ok" }));
   vi.stubGlobal("fetch", fetch);
@@ -121,7 +117,6 @@ it("performs an uncached GET with same-origin credentials and no JSON body", asy
     signal: expect.any(AbortSignal) as unknown,
   });
 });
-
 it.each([null, {}, [], "", false, 0])(
   "serializes %j as a POST body with CSRF headers",
   async (body) => {
@@ -134,18 +129,19 @@ it.each([null, {}, [], "", false, 0])(
         method: "POST",
         body: JSON.stringify(body),
         headers: { "Content-Type": "application/json", "X-Veylo-Request": "1" },
-      }),
+      }) as unknown,
     );
   },
 );
-
 it("honors an explicit method", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ id: "file" }));
   vi.stubGlobal("fetch", fetch);
   await request("/files/file", { data: "encrypted" }, "PUT");
-  expect(fetch).toHaveBeenCalledWith("/api/files/file", expect.objectContaining({ method: "PUT" }));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/files/file",
+    expect.objectContaining({ method: "PUT" }) as unknown,
+  );
 });
-
 it("cancels requests through the browser's AbortSignal", async () => {
   const controller = new AbortController();
   controller.abort();
@@ -153,7 +149,6 @@ it("cancels requests through the browser's AbortSignal", async () => {
     name: "AbortError",
   });
 });
-
 it("preserves caller cancellation while waiting for a response", async () => {
   const controller = new AbortController();
   vi.stubGlobal(
@@ -172,7 +167,6 @@ it("preserves caller cancellation while waiting for a response", async () => {
   controller.abort(reason);
   await expect(pending).rejects.toBe(reason);
 });
-
 it("gives the retry a fresh deadline after human verification", async () => {
   const first = new AbortController();
   const retry = new AbortController();
@@ -200,7 +194,6 @@ it("gives the retry a fresh deadline after human verification", async () => {
     unregister();
   }
 });
-
 it("does not retry when the caller cancels during human verification", async () => {
   const controller = new AbortController();
   const fetch = vi.fn(async () =>
@@ -219,7 +212,6 @@ it("does not retry when the caller cancels during human verification", async () 
     unregister();
   }
 });
-
 it("also times out the request retried after human verification", async () => {
   vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
   const fetch = vi
@@ -243,7 +235,6 @@ it("also times out the request retried after human verification", async () => {
     unregister();
   }
 }, 1000);
-
 it.each([400, 401, 403, 409, 429, 500])(
   "preserves status %i and server details in ApiError",
   async (status) => {
@@ -254,7 +245,6 @@ it.each([400, 401, 403, 409, 429, 500])(
     expect(error).toMatchObject({ status, data, message: `API: ${status}` });
   },
 );
-
 it("propagates network failures and malformed JSON without pretending success", async () => {
   const failure = new TypeError("offline");
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(failure));
@@ -262,7 +252,6 @@ it("propagates network failures and malformed JSON without pretending success", 
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not JSON")));
   await expect(request("/me")).rejects.toBeInstanceOf(SyntaxError);
 });
-
 it("validates push and pull responses and retains complete sync events", async () => {
   const item = encryptedItem();
   const event = syncEvent(item);
@@ -278,7 +267,7 @@ it("validates push and pull responses and retains complete sync events", async (
   expect(await api.pull(0)).toEqual({ events: [event], cursor: 1, more: false });
   expect(fetch.mock.calls[0]).toEqual([
     "/api/sync",
-    expect.objectContaining({ body: JSON.stringify(mutation) }),
+    expect.objectContaining({ body: JSON.stringify(mutation) }) as unknown,
   ]);
   expect(fetch.mock.calls[1][0]).toBe("/api/sync?cursor=0");
   await expect(api.push(mutation)).rejects.toThrow();

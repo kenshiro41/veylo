@@ -7,12 +7,11 @@ import {
   useVault,
 } from "../application/vault.client";
 import { run } from "./use-async-action";
-
 export function useAppLifecycle(onLocked: () => void) {
   useEffect(() => {
     run(initialize);
     if (import.meta.env.PROD && "serviceWorker" in navigator)
-      void navigator.serviceWorker.register("/sw.js").catch(report);
+      navigator.serviceWorker.register("/sw.js").catch(report);
   }, []);
   useEffect(() => {
     let last = Date.now();
@@ -63,7 +62,6 @@ export function useAppLifecycle(onLocked: () => void) {
     };
   }, [onLocked]);
 }
-
 export function useTheme() {
   const [dark, setDark] = useState(() => localStorage.getItem("veylo-theme") === "dark");
   useEffect(() => {

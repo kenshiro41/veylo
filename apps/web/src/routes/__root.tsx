@@ -9,10 +9,7 @@ export const Route = createRootRoute({
         content: "width=device-width, initial-scale=1, interactive-widget=resizes-content",
       },
       { title: "Veylo — 暗号化メモ" },
-      {
-        name: "description",
-        content: "プライベートなメモのための、暗号化ワークスペース。",
-      },
+      { name: "description", content: "プライベートなメモのための、暗号化ワークスペース。" },
       { name: "theme-color", content: "#2563eb" },
     ],
     links: [

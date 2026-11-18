@@ -1,14 +1,14 @@
+import { requireValue } from "../fixtures/required";
 import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
 import { notionZip } from "../fixtures/notion-export";
-
 test("production assets preserve CSP and API navigation reaches the Worker", async ({
   page,
   request,
 }) => {
   test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
   const response = await page.goto("/");
-  const csp = response!.headers()["content-security-policy"];
+  const csp = requireValue(response).headers()["content-security-policy"];
   expect(csp).toContain("'sha256-");
   expect(csp.split("; ").find((part) => part.startsWith("script-src"))).not.toContain(
     "'unsafe-inline'",
@@ -21,20 +21,22 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
     }),
   );
   const scripts = await page.evaluate(async () => {
+    const head = document.head;
     const load = (src: string) =>
       new Promise<boolean>((resolve) => {
         const script = document.createElement("script");
         script.src = src;
-        script.onload = () => {
+        script.addEventListener("load", () => {
           script.remove();
           resolve(true);
-        };
-        script.onerror = () => {
+        });
+        script.addEventListener("error", () => {
           script.remove();
           resolve(false);
-        };
-        document.head.appendChild(script);
+        });
+        head.appendChild(script);
       });
+
     const inline = document.createElement("script");
     inline.textContent = "document.documentElement.dataset.inlineScriptRan = 'yes';";
     document.head.appendChild(inline);
@@ -70,8 +72,8 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
     loaderRan: "yes",
   });
   const health = await page.goto("/api/health");
-  expect(health!.headers()["content-type"]).toContain("application/json");
-  expect(await health!.json()).toEqual({ ok: true });
+  expect(requireValue(health).headers()["content-type"]).toContain("application/json");
+  expect(await requireValue(health).json()).toEqual({ ok: true });
   const missing = await request.get("/api/missing");
   expect(missing.status()).toBe(403);
   expect(missing.headers()["content-type"]).toContain("application/json");
@@ -79,7 +81,6 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
   expect(root.status()).toBeGreaterThanOrEqual(400);
   expect(root.headers()["content-type"]).not.toContain("text/html");
 });
-
 test("PWA shell reloads offline without caching API responses", async ({ page, context }) => {
   test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
   await page.goto("/");

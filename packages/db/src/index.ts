@@ -1,13 +1,12 @@
-import type { D1Database } from "@cloudflare/workers-types";
+import { type Mutation, type SyncEvent } from "@veylo/shared";
+import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, gt, asc, sql } from "drizzle-orm";
-import type { ItemRepository } from "@veylo/core";
-import type { Mutation, SyncEvent } from "@veylo/shared";
+import { type ItemRepository } from "@veylo/core";
 import { sessionCondition } from "./authorization";
 import { D1AccountRepository } from "./accounts";
 import * as schema from "./schema";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
-
 function assertReplay(event: SyncEvent, mutation: Mutation) {
   if (JSON.stringify(event.item) !== JSON.stringify(mutation.item))
     throw new Error("MUTATION_REUSE");
@@ -96,13 +95,15 @@ export class D1ItemRepository implements ItemRepository {
           ),
         )
         .run();
-    }
-    // SQLite triggers record history and the event in the same transaction as the CAS.
+    } // SQLite triggers record history and the event in the same transaction as the CAS.
     const saved = await this.event(userId, mutation.id);
     if (saved) {
       assertReplay(saved, mutation);
       return { ok: true as const, event: saved };
     }
+    return this.readConflict(userId, actorId, e);
+  }
+  private async readConflict(userId: string, actorId: string, e: Mutation["item"]) {
     await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
     const vault = await this.db
       .select()
@@ -152,8 +153,7 @@ export class D1ItemRepository implements ItemRepository {
       .from(schema.syncEvents)
       .where(and(scope, gt(schema.syncEvents.cursor, cursor)))
       .orderBy(asc(schema.syncEvents.cursor))
-      .limit(101);
-    // Bound the bytes before loading JSON into the Worker's 128 MB isolate.
+      .limit(101); // Bound the bytes before loading JSON into the Worker's 128 MB isolate.
     const count = pageSize(sizes);
     const rows = count
       ? await this.db

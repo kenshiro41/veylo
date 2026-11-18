@@ -1,0 +1,57 @@
+import { registerFixtureHooks, initial, workspace } from "./ui.fixture";
+import { page } from "vitest/browser";
+import { expect, it } from "vitest";
+import { db, openVault, save, useVault } from "../application/vault.client";
+registerFixtureHooks();
+it("accepts a corrected 40-character tag at the 20-tag limit and persists it", async () => {
+  const { a } = await workspace();
+  const tags = Array.from({ length: 19 }, (_, i) => `タグ${i}`);
+  await save({ ...a, tags });
+  const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
+  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await search.fill("あ".repeat(41));
+  await page.getByRole("option", { name: `「${"あ".repeat(41)}」を追加`, exact: true }).click();
+  await expect
+    .element(page.getByRole("alert").filter({ hasText: "タグ名は40文字以内で入力してください。" }))
+    .toHaveTextContent("タグ名は40文字以内で入力してください。");
+  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  const name = "あ".repeat(40);
+  await search.fill(`${name}, タグ0`);
+  await page.getByRole("option", { name: `「${name}, タグ0」を追加`, exact: true }).click();
+  await page.getByLabelText("ページタイトル").click();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([...tags, name]);
+});
+it("loads history, cancels deletion, and confirms deletion without losing child pages", async () => {
+  const { a, b } = await workspace();
+  await page.getByLabelText("ページタイトル").fill("Updated Alpha");
+  await page.getByRole("button", { name: "変更履歴", exact: true }).click();
+  await expect.element(page.getByRole("dialog")).toMatchTextContent(/Alpha/);
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await page.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Updated Alpha");
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await page.getByRole("button", { name: "削除する", exact: true }).click();
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
+  expect(useVault.getState().items).toEqual([{ ...b, parentId: null }]);
+  expect((await db.items.get(a.id))?.item.deleted).toBe(true);
+});
+it("recovers an import preview after invalid input and encrypts the confirmed import", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
+  await expect
+    .element(page.getByRole("button", { name: "インポート", exact: true }))
+    .toBeDisabled();
+  const input = page.getByLabelText("Notionエクスポートファイル");
+  await input.upload(new File(["bad zip"], "invalid.zip"));
+  await expect.element(page.getByRole("dialog").getByRole("alert")).toMatchTextContent(/ZIP/);
+  await input.upload(new File(["# Imported\n\nnew content"], "page.md"));
+  await expect.element(page.getByRole("dialog")).toMatchTextContent(/1ページ・0\s*件の添付/);
+  await page.getByRole("button", { name: "インポート", exact: true }).click();
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Imported");
+  expect(useVault.getState().items).toHaveLength(3);
+  expect(JSON.stringify(await db.items.toArray())).not.toContain("new content");
+});

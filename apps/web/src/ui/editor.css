@@ -1,3 +1,4 @@
+@import "@blocknote/ariakit/style.css";
 .document .bn-container[data-color-scheme] {
   --bn-colors-editor-background: var(--paper);
   --bn-colors-editor-text: var(--ink);

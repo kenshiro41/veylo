@@ -1,0 +1,132 @@
+import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
+import { deviceSchema } from "../../packages/shared/src/index";
+import { test, expect } from "@playwright/test";
+registerFixtureHooks();
+test("メモ編集・階層・検索・暗号化保存・オフライン解除・履歴", async ({ page, context }) => {
+  await createVault(page);
+  await expect(page.locator(".bn-editor")).toBeVisible();
+  await page.getByLabel("ページタイトル").fill("秘密のプロジェクト");
+  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("仕事, 個人");
+  await page.getByRole("option", { name: "「仕事, 個人」を追加", exact: true }).click();
+  await page.getByLabel("ページタイトル").click();
+  await page.locator(".bn-editor").press("ControlOrMeta+End");
+  await page.locator(".bn-editor").press("Enter");
+  await page.keyboard.type("offline private memo");
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(page.getByText("offline private memo", { exact: true })).toHaveCount(0);
+  await context.setOffline(true);
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("秘密のプロジェクト");
+  await expect(page.locator(".bn-editor")).toContainText("offline private memo");
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+  await page.getByLabel("ページタイトル").fill("子ページ");
+  await page.getByRole("button", { name: /^親ページ / }).click();
+  await page.getByPlaceholder("親ページを検索", { exact: true }).fill("プロジェクト");
+  await page.getByRole("option", { name: "秘密のプロジェクト", exact: true }).click();
+  await page.getByLabel("ページを検索").fill("子ページ");
+  await expect(page.getByRole("navigation", { name: "ページ一覧" })).toContainText("子ページ");
+  await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
+    "秘密のプロジェクト",
+  );
+  await page.getByLabel("ページを検索").fill("");
+  await page.getByRole("button", { name: "変更履歴", exact: true }).click();
+  await expect(page.locator(".history-list")).toContainText("子ページ");
+  const persisted = await page.evaluate(
+    async () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open("veylo-v1");
+        open.addEventListener("error", () => reject(open.error));
+        open.onsuccess = () => {
+          const tx = open.result.transaction(["items", "queue", "meta"]);
+          const result: unknown[] = [];
+          for (const name of ["items", "queue", "meta"]) {
+            const r = tx.objectStore(name).getAll();
+            r.onsuccess = () => result.push(r.result);
+          }
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve(JSON.stringify(result));
+          };
+        };
+      }),
+  );
+  expect(persisted).not.toContain("秘密のプロジェクト");
+  expect(persisted).not.toContain("offline private memo");
+  expect(persisted).not.toContain(master);
+  await context.setOffline(false);
+});
+test("メモ専用保管庫の暗号化バックアップと復元", async ({ page, browser }) => {
+  await createVault(page);
+  await expect(page.getByRole("navigation", { name: "保管庫" })).not.toContainText("パスワード");
+  await page.getByLabel("ページタイトル").fill("Private note");
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByLabel("マスターパスワードで確認").fill(master);
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "バックアップを書き出す", exact: true }).click();
+  const download = await downloading;
+  const path = await download.path();
+  expect(path).toBeTruthy();
+  const clean = await browser.newContext();
+  const restored = await clean.newPage();
+  await restored.goto("/");
+  await restored.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
+  await restored.getByLabel("バックアップファイル").setInputFiles(path);
+  await restored.getByRole("dialog").getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await restored.getByRole("button", { name: "検証して復元", exact: true }).click();
+  await expect(restored.getByLabel("ページタイトル")).toHaveValue("Private note");
+  await expect(restored.getByRole("dialog")).not.toBeVisible();
+  await expect(restored.getByRole("navigation", { name: "保管庫" })).not.toContainText(
+    "パスワード",
+  );
+  await clean.close();
+});
+test("セッション失効・ログアウト後も同じパスキーで再ログインし、最後の承認済み端末を保護する", async ({
+  page,
+}) => {
+  await createVault(page);
+  await passkey(page);
+  await register(page);
+  await page.getByLabel("ページタイトル").fill("再ログイン後も残るメモ");
+  await page.locator(".sync-button").click();
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  const devices = deviceSchema.array().parse((await api(page, "/devices")).body);
+  expect(await api(page, `/devices/${devices[0].id}/revoke`, {})).toEqual({
+    status: 409,
+    body: { error: "LAST_APPROVED_DEVICE" },
+  });
+  const settings = async () => {
+    await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+    await page.getByRole("button", { name: "端末管理", exact: true }).click();
+  }; // End the server session while the open app still believes it is connected.
+  expect((await api(page, "/logout", {})).status).toBe(200);
+  await page.locator(".sync-button").click();
+  await expect(page.getByRole("alert")).toContainText("パスキーでログイン");
+  await settings();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+    await expect(page.getByText("1個の有効なセッション", { exact: true })).toBeVisible();
+    expect((await api(page, "/me")).body).toMatchObject({
+      approved: true,
+      deviceId: devices[0].id,
+    });
+    await page
+      .getByRole("button", {
+        name: attempt === 0 ? "すべてのセッションを終了" : "セッションを終了",
+        exact: true,
+      })
+      .click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
+    await settings();
+  }
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
+});

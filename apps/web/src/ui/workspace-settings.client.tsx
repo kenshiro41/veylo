@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { type SubmitEvent, type ComponentProps, useState } from "react";
+import { type Workspace } from "@veylo/shared";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "@astryxdesign/core/Button";
 import {
@@ -9,18 +10,16 @@ import {
   joinWorkspace,
   stopSharing,
 } from "../application/vault.client";
-import type { Workspace } from "@veylo/shared";
 import { Field } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
-
-export default function WorkspaceSettings({ devices }: { devices: () => void }) {
+function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
-    useShallow((state) => ({
-      workspaces: state.workspaces,
-      workspaceId: state.workspaceId,
-      bundle: state.bundle,
-      cloud: state.cloud,
-      approved: state.approved,
+    useShallow((candidateState) => ({
+      workspaces: candidateState.workspaces,
+      workspaceId: candidateState.workspaceId,
+      bundle: candidateState.bundle,
+      cloud: candidateState.cloud,
+      approved: candidateState.approved,
     })),
   );
   const current = state.workspaces.find((w) => w.id === state.workspaceId);
@@ -30,6 +29,57 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
   const { busy, message, perform } = useAsyncAction();
   const owner = current?.ownerId === state.bundle?.id;
   const connected = state.cloud && state.approved;
+  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return perform(async () => {
+      await createWorkspace(newName);
+      setNewName("");
+    }, "ワークスペースを作成しました");
+  };
+  const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setNewName(e.target.value);
+  const handleSubmit2 = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return perform(async () => {
+      await joinWorkspace(code);
+      setCode("");
+    }, "ワークスペースに参加しました");
+  };
+  const handleChange2: NonNullable<ComponentProps<"textarea">["onChange"]> = (e) =>
+    setCode(e.target.value);
+  return {
+    currentKey,
+    current,
+    owner,
+    busy,
+    perform,
+    connected,
+    devices,
+    handleSubmit: handleSubmit,
+    newName,
+    handleChange: handleChange,
+    handleSubmit2: handleSubmit2,
+    code,
+    handleChange2: handleChange2,
+    message,
+  };
+}
+export default function WorkspaceSettings({ devices }: { devices: () => void }) {
+  const {
+    currentKey,
+    current,
+    owner,
+    busy,
+    perform,
+    connected,
+    handleSubmit,
+    newName,
+    handleChange,
+    handleSubmit2,
+    code,
+    handleChange2,
+    message,
+  } = useWorkspaceSettingsModel({ devices });
   return (
     <>
       <WorkspaceName
@@ -47,23 +97,9 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
       )}
       <h3 className="settings-heading">ワークスペースを作成</h3>
       <p>ワークスペースごとにメモを分けられます。作成後に他の人を招待できます。</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void perform(async () => {
-            await createWorkspace(newName);
-            setNewName("");
-          }, "ワークスペースを作成しました");
-        }}
-      >
+      <form onSubmit={handleSubmit}>
         <Field label="新しいワークスペース名">
-          <input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            required
-            maxLength={100}
-            disabled={busy}
-          />
+          <input value={newName} onChange={handleChange} required maxLength={100} disabled={busy} />
         </Field>
         <Button
           label="ワークスペースを作成"
@@ -82,23 +118,9 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
         />
       )}
       <h3 className="settings-heading">ワークスペースに参加</h3>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void perform(async () => {
-            await joinWorkspace(code);
-            setCode("");
-          }, "ワークスペースに参加しました");
-        }}
-      >
+      <form onSubmit={handleSubmit2}>
         <Field label="受け取った招待コード">
-          <textarea
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            required
-            rows={3}
-            disabled={busy}
-          />
+          <textarea value={code} onChange={handleChange2} required rows={3} disabled={busy} />
         </Field>
         <Button
           label="ワークスペースに参加"
@@ -107,16 +129,11 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
           isDisabled={!connected}
         />
       </form>
-      {message && (
-        <p role="status" className="success">
-          {message}
-        </p>
-      )}
+      {message && <output className="success">{message}</output>}
     </>
   );
 }
-
-function WorkspaceName({
+function useWorkspaceNameModel({
   current,
   owner,
   busy,
@@ -128,6 +145,31 @@ function WorkspaceName({
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
   const [name, setName] = useState(current?.name ?? "");
+  const handleSubmit3 = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return perform(() => renameWorkspace(name), "名前を変更しました");
+  };
+  const handleChange3: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setName(e.target.value);
+  return { current, owner, handleSubmit3: handleSubmit3, name, handleChange3: handleChange3, busy };
+}
+function WorkspaceName({
+  current,
+  owner,
+  busy,
+  perform,
+}: {
+  current: (Workspace & { name: string }) | undefined;
+  owner: boolean;
+  busy: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const { handleSubmit3, name, handleChange3 } = useWorkspaceNameModel({
+    current,
+    owner,
+    busy,
+    perform,
+  });
   return (
     <>
       <h3 className="settings-heading">現在のワークスペース</h3>
@@ -138,16 +180,11 @@ function WorkspaceName({
             : "共有ワークスペース · メンバー"
           : "個人ワークスペース · 自分専用"}
       </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void perform(() => renameWorkspace(name), "名前を変更しました");
-        }}
-      >
+      <form onSubmit={handleSubmit3}>
         <Field label="ワークスペース名">
           <input
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={handleChange3}
             required
             maxLength={100}
             disabled={!owner || busy}
@@ -162,7 +199,7 @@ function WorkspaceName({
     </>
   );
 }
-function WorkspaceSharing({
+function useWorkspaceSharingModel({
   connected,
   busy,
   perform,
@@ -172,6 +209,40 @@ function WorkspaceSharing({
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
   const [invitation, setInvitation] = useState("");
+  const handleClick = () =>
+    perform(async () => {
+      setInvitation(await inviteToWorkspace());
+    }, "招待コードを発行しました");
+  const handleClick2 = () =>
+    perform(() => navigator.clipboard.writeText(invitation), "招待コードをコピーしました");
+  const handleClick3 = () =>
+    perform(async () => {
+      await stopSharing();
+      setInvitation("");
+    }, "共有を停止して鍵を更新しました");
+  return {
+    busy,
+    connected,
+    handleClick: handleClick,
+    invitation,
+    handleClick2: handleClick2,
+    handleClick3: handleClick3,
+  };
+}
+function WorkspaceSharing({
+  connected,
+  busy,
+  perform,
+}: {
+  connected: boolean;
+  busy: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const { handleClick, invitation, handleClick2, handleClick3 } = useWorkspaceSharingModel({
+    connected,
+    busy,
+    perform,
+  });
   return (
     <>
       <h3 className="settings-heading">メンバーを招待</h3>
@@ -182,26 +253,14 @@ function WorkspaceSharing({
         label="招待コードを発行"
         isLoading={busy}
         isDisabled={!connected}
-        onClick={() =>
-          void perform(async () => {
-            setInvitation(await inviteToWorkspace());
-          }, "招待コードを発行しました")
-        }
+        onClick={handleClick}
       />
       {invitation && (
         <>
           <Field label="招待コード">
             <textarea value={invitation} readOnly rows={3} />
           </Field>
-          <Button
-            label="招待コードをコピー"
-            onClick={() =>
-              void perform(
-                () => navigator.clipboard.writeText(invitation),
-                "招待コードをコピーしました",
-              )
-            }
-          />
+          <Button label="招待コードをコピー" onClick={handleClick2} />
           <p className="muted">参加してほしい相手に、このコードを安全な方法で伝えてください。</p>
         </>
       )}
@@ -214,12 +273,7 @@ function WorkspaceSharing({
         label="全員への共有を停止して鍵を更新"
         isLoading={busy}
         isDisabled={!connected}
-        onClick={() =>
-          void perform(async () => {
-            await stopSharing();
-            setInvitation("");
-          }, "共有を停止して鍵を更新しました")
-        }
+        onClick={handleClick3}
       />
     </>
   );

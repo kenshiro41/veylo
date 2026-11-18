@@ -1,9 +1,14 @@
+const leave = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+import { type Root, createRoot } from "react-dom/client";
+import { requireValue } from "../../../../tests/fixtures/required";
 import { createElement, StrictMode } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAppLifecycle } from "./use-app-lifecycle";
-
 const vault = vi.hoisted(() => ({
   state: { phase: "open", unsaved: 0 },
   initialize: vi.fn(),
@@ -22,7 +27,6 @@ vi.mock("../application/vault.client", () => ({
   report: vault.report,
   useVault: { getState: () => vault.state, subscribe: vault.subscribe },
 }));
-
 let root: Root;
 let container: HTMLDivElement;
 const locked = vi.fn();
@@ -35,7 +39,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-12T00:00:00Z"));
   vault.state.phase = "open";
   vault.state.unsaved = 0;
-  vault.initialize.mockReset().mockResolvedValue(undefined);
+  vault.initialize.mockReset().mockImplementation(async () => {});
   vault.lock.mockReset().mockImplementation(async () => {
     vault.state.phase = "locked";
   });
@@ -54,7 +58,6 @@ afterEach(() => {
 });
 const mount = () =>
   flushSync(() => root.render(createElement(StrictMode, null, createElement(Lifecycle))));
-
 it("keeps one periodic sync after Strict Mode remounting and handles reconnection", async () => {
   mount();
   await vi.advanceTimersByTimeAsync(30000);
@@ -62,7 +65,6 @@ it("keeps one periodic sync after Strict Mode remounting and handles reconnectio
   window.dispatchEvent(new Event("online"));
   expect(vault.sync).toHaveBeenCalledTimes(2);
 });
-
 it.each(["pointerdown", "keydown"])(
   "resets the idle deadline on %s and locks only an open vault",
   async (activity) => {
@@ -78,7 +80,6 @@ it.each(["pointerdown", "keydown"])(
     expect(vault.lock).toHaveBeenCalledTimes(1);
   },
 );
-
 it("removes timers and external event subscriptions when unmounted", async () => {
   mount();
   window.dispatchEvent(new Event("veylo:locked"));
@@ -91,14 +92,8 @@ it("removes timers and external event subscriptions when unmounted", async () =>
   expect(vault.lock).not.toHaveBeenCalled();
   expect(locked).toHaveBeenCalledTimes(1);
 });
-
 it("warns before leaving only while changes have not reached local storage", () => {
   mount();
-  const leave = () => {
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-  };
   expect(leave()).toBe(false);
   vault.state.unsaved = 1;
   expect(leave()).toBe(true);
@@ -108,18 +103,18 @@ it("warns before leaving only while changes have not reached local storage", () 
   vault.state.unsaved = 1;
   expect(leave()).toBe(false);
 });
-
 it("reports initialization and automatic lock failures", async () => {
   vault.initialize.mockRejectedValue(new Error("Initialization failed"));
   vault.lock.mockRejectedValue(new Error("Lock failed"));
   mount();
   await vi.advanceTimersByTimeAsync(300000);
   expect(vault.report).toHaveBeenCalledWith(
-    expect.objectContaining({ message: "Initialization failed" }),
+    expect.objectContaining({ message: "Initialization failed" }) as unknown,
   );
-  expect(vault.report).toHaveBeenCalledWith(expect.objectContaining({ message: "Lock failed" }));
+  expect(vault.report).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "Lock failed" }) as unknown,
+  );
 });
-
 it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
   "checks the idle deadline before accepting %s after suspension",
   async (event) => {
@@ -131,23 +126,21 @@ it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
     expect(vault.lock).toHaveBeenCalledOnce();
   },
 );
-
 it.each(["pagehide", "pageshow"])("locks on %s around a cached page restoration", async (type) => {
   const listeners = vi.spyOn(window, "addEventListener");
-  mount();
-  // Calling our handler directly avoids closing Vitest's own channel on pagehide.
-  const listener = listeners.mock.calls.find(([name]) => name === type)?.[1] as EventListener;
+  mount(); // Calling our handler directly avoids closing Vitest's own channel on pagehide.
+  const listener = listeners.mock.calls.find(([name]) => name === type)?.[1];
   expect(listener).toBeTypeOf("function");
+  if (typeof listener !== "function") throw new Error("Expected an event listener");
   listener(new PageTransitionEvent(type, { persisted: true }));
   await Promise.resolve();
   expect(vault.lock).toHaveBeenCalledOnce();
   listeners.mockRestore();
 });
-
 it("starts a fresh idle deadline after an explicit unlock", async () => {
   mount();
   vi.setSystemTime(Date.now() + 300001);
-  const [subscriber] = vault.subscribe.mock.calls.at(-1)!;
+  const [subscriber] = requireValue(vault.subscribe.mock.calls.at(-1));
   subscriber({ phase: "open" }, { phase: "locked" });
   window.dispatchEvent(new Event("focus"));
   await Promise.resolve();

@@ -1,0 +1,257 @@
+import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import { requireValue } from "../../../tests/fixtures/required";
+import { expect, it, vi } from "vitest";
+import { database, schema } from "./index";
+import { d1 } from "../../../tests/fixtures/d1";
+registerFixtureHooks();
+it("preserves the last approved device and its sessions, including concurrent revocations", async () => {
+  const input = await register();
+  await register(); // Another account's device cannot keep this account accessible.
+  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
+    "LAST_APPROVED_DEVICE",
+  );
+  expect(await accounts.session(input.sessionHash)).toBeTruthy();
+  const second = requireValue(
+    await accounts.addDevice({
+      id: crypto.randomUUID(),
+      userId: input.bundle.id,
+      tokenHash: crypto.randomUUID(),
+      name: "second browser",
+      status: "pending",
+      createdAt: Date.now(),
+      lastSeenAt: Date.now(),
+    }),
+  );
+  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
+    "LAST_APPROVED_DEVICE",
+  );
+  await accounts.changeDevice(input.bundle.id, second.id, "approve");
+  const results = await Promise.allSettled([
+    accounts.changeDevice(input.bundle.id, input.deviceId, "revoke"),
+    accounts.changeDevice(input.bundle.id, second.id, "revoke"),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled" && r.value)).toHaveLength(1);
+  expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+  expect(
+    (await accounts.listDevices(input.bundle.id)).filter((d) => d.status === "approved"),
+  ).toHaveLength(1);
+});
+it("updates only the named account device and preserves its approval and tokens", async () => {
+  const input = await register();
+  const other = await register();
+  await accounts.updateDeviceName(other.bundle.id, input.deviceId, "wrong account");
+  expect((await accounts.listDevices(input.bundle.id))[0].name).toBe(input.name);
+  const before = await accounts.deviceByToken(input.bundle.id, input.deviceHash);
+  await accounts.updateDeviceName(input.bundle.id, input.deviceId, "Windows · Chrome 142.0.0.0");
+  expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toEqual({
+    ...before,
+    name: "Windows · Chrome 142.0.0.0",
+  });
+  expect((await accounts.listDevices(other.bundle.id))[0].name).toBe(other.name);
+});
+it("updates a key bundle with CAS and atomically projects current and historical key rows", async () => {
+  const input = await register();
+  const next = {
+    ...input.bundle,
+    vaults: input.bundle.vaults.map((v) => ({
+      ...v,
+      keyVersion: 2,
+      previous: [{ keyVersion: 1, master: v.master, recovery: v.recovery }],
+    })),
+  };
+  expect(await accounts.updateKeys(input.bundle.id, next, 1)).toMatchObject({
+    bundleVersion: 2,
+    bundle: next,
+  });
+  expect(await accounts.updateKeys(input.bundle.id, input.bundle, 1)).toBeUndefined();
+  expect((await accounts.account(input.bundle.id))?.bundle).toEqual(next);
+  expect((await accounts.vault(input.bundle.id, next.vaults[0].id))?.keyVersion).toBe(2);
+  const rows = await database(d1).select().from(schema.vaultKeys);
+  for (const vault of next.vaults)
+    for (const version of [1, 2])
+      expect(rows.find((row) => row.id === `${vault.id}:${version}`)).toMatchObject({
+        vaultId: vault.id,
+        keyVersion: version,
+        master: vault.master,
+        recovery: vault.recovery,
+      });
+});
+it("creates exactly one sync event and revision per mutation and rejects mutation ID reuse", async () => {
+  const input = await register();
+  const m = mutation(input.bundle.vaults[0].id);
+  const saved = await items.push(input.bundle.id, m);
+  expect(saved).toMatchObject({ ok: true, event: { mutationId: m.id, item: m.item, version: 1 } });
+  expect(await items.push(input.bundle.id, m)).toEqual(saved);
+  await expect(
+    items.push(input.bundle.id, { ...m, item: { ...m.item, deleted: true } }),
+  ).rejects.toThrow("MUTATION_REUSE");
+  const page = await items.pull(input.bundle.id, 0);
+  expect(page.events).toHaveLength(1);
+  expect(page.more).toBe(false);
+  expect(await database(d1).select().from(schema.itemRevisions)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: m.id, version: 1, ciphertext: m.item }) as unknown,
+    ]) as unknown,
+  );
+});
+it("preserves remote content on stale CAS and never discloses or overwrites another account's item", async () => {
+  const input = await register();
+  const other = await register();
+  const vaultId = input.bundle.vaults[0].id;
+  const m = mutation(vaultId);
+  await items.push(input.bundle.id, m);
+  const next = mutation(vaultId, m.item.id, 1);
+  next.item.deleted = true;
+  expect(await items.push(input.bundle.id, next)).toMatchObject({
+    ok: true,
+    event: { version: 2, item: next.item },
+  });
+  const stale = mutation(vaultId, m.item.id, 1);
+  expect(await items.push(input.bundle.id, stale)).toEqual({
+    ok: false,
+    item: next.item,
+    version: 2,
+  });
+  await expect(
+    items.push(other.bundle.id, mutation(other.bundle.vaults[0].id, m.item.id)),
+  ).rejects.toThrow("ITEM_NOT_FOUND");
+  await expect(items.push(other.bundle.id, mutation(vaultId, m.item.id, 2))).rejects.toThrow(
+    "ITEM_NOT_FOUND",
+  );
+  await expect(
+    items.push(input.bundle.id, mutation(vaultId, crypto.randomUUID(), 1)),
+  ).rejects.toThrow("ITEM_NOT_FOUND");
+  expect((await items.pull(input.bundle.id, 0)).events.map((e) => e.version)).toEqual([1, 2]);
+  expect(await items.pull(other.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
+});
+it("allows exactly one competing CAS update and returns the winner to the loser", async () => {
+  const input = await register();
+  const m = mutation(input.bundle.vaults[0].id);
+  await items.push(input.bundle.id, m);
+  const candidates = [
+    mutation(m.item.vaultId, m.item.id, 1),
+    mutation(m.item.vaultId, m.item.id, 1),
+  ];
+  const results = await Promise.all(
+    candidates.map((candidate) => items.push(input.bundle.id, candidate)),
+  );
+  const winner = requireValue(results.find((r) => r.ok));
+  const loser = requireValue(results.find((r) => !r.ok));
+  expect(winner.ok).toBe(true);
+  expect(loser).toEqual({ ok: false, item: winner.event.item, version: 2 });
+  expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(2);
+});
+it("rejects competing payloads that reuse a mutation ID even when neither initial lookup sees it", async () => {
+  const input = await register();
+  const original = mutation(input.bundle.vaults[0].id);
+  const altered = {
+    ...original,
+    item: { ...original.item, content: { ...original.item.content, data: "BBBB" } },
+  };
+  const results = await Promise.allSettled([
+    items.push(input.bundle.id, original),
+    items.push(input.bundle.id, altered),
+  ]);
+  expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+  const rejected = results.find((result) => result.status === "rejected");
+  const reason: unknown = rejected?.reason;
+  expect(reason instanceof Error && reason.message).toContain("MUTATION_REUSE");
+  expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(1);
+});
+it("uses owner and vault indexes for every personal sync query without scanning all items", async () => {
+  const owner = await register();
+  const other = await register();
+  const personal = mutation(owner.bundle.vaults[0].id);
+  await items.push(owner.bundle.id, personal);
+  await items.push(other.bundle.id, mutation(other.bundle.vaults[0].id));
+  const prepare = d1.prepare.bind(d1);
+  const queries = vi.spyOn(d1, "prepare");
+  try {
+    const page = await items.pull(owner.bundle.id, 0);
+    expect(page.events.map((event) => event.item.id)).toEqual([personal.item.id]);
+    const statements = queries.mock.results.map((result) => {
+      if (result.type !== "return") throw new Error("Query preparation failed");
+      return result.value;
+    });
+    expect(statements).toHaveLength(3);
+    for (const { sql, params } of statements) {
+      const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...params)
+        .all<{ detail: string }>();
+      const details = plan.results.map((row) => row.detail).join("\n");
+      expect(details).not.toMatch(/\bSCAN i\b/);
+      expect(details).toContain("INDEX vaults_user_kind (user_id=?)");
+      expect(details).toContain("INDEX items_vault (vault_id=?)");
+    }
+  } finally {
+    queries.mockRestore();
+  }
+});
+it("paginates 101 ordered events without omissions and rejects a cursor beyond account history", async () => {
+  const input = await register();
+  const vaultId = input.bundle.vaults[0].id;
+  const id = crypto.randomUUID();
+  expect(await items.pull(input.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
+  await expect(items.pull(input.bundle.id, 1)).rejects.toThrow("SYNC_ROLLBACK");
+  for (let version = 0; version < 101; version++) {
+    await items.push(input.bundle.id, mutation(vaultId, id, version));
+    if (version === 99) {
+      const exactPage = await items.pull(input.bundle.id, 0);
+      expect(exactPage.events).toHaveLength(100);
+      expect(exactPage.more).toBe(false);
+    }
+  }
+  const first = await items.pull(input.bundle.id, 0);
+  expect(first.events).toHaveLength(100);
+  expect(first.more).toBe(true);
+  expect(first.events.map((e) => e.version)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
+  expect(first.cursor).toBe(requireValue(first.events.at(-1)).cursor);
+  const last = await items.pull(input.bundle.id, first.cursor);
+  expect(last.events.map((e) => e.version)).toEqual([101]);
+  expect(last.more).toBe(false);
+  expect(await items.pull(input.bundle.id, last.cursor)).toEqual({
+    events: [],
+    cursor: last.cursor,
+    more: false,
+  });
+  await expect(items.pull(input.bundle.id, last.cursor + 1)).rejects.toThrow("SYNC_ROLLBACK");
+});
+it("paginates large ciphertext by bytes without losing events or stalling", async () => {
+  const input = await register();
+  const expected = [];
+  for (const size of [400_000, 400_000, 400_000, 1_000_000, 400_000]) {
+    const next = mutation(input.bundle.vaults[0].id);
+    next.item.content.data = "A".repeat(size);
+    expected.push(next.id);
+    await items.push(input.bundle.id, next);
+  }
+  const seen = [];
+  let cursor = 0;
+  for (const count of [2, 1, 1, 1]) {
+    const page = await items.pull(input.bundle.id, cursor);
+    expect(page.events).toHaveLength(count);
+    expect(page.cursor).toBeGreaterThan(cursor);
+    seen.push(...page.events.map((event) => event.mutationId));
+    cursor = page.cursor;
+    expect(page.more).toBe(seen.length < expected.length);
+  }
+  expect(seen).toEqual(expected);
+  expect(await items.pull(input.bundle.id, cursor)).toEqual({ events: [], cursor, more: false });
+});
+it("inserts attachment metadata idempotently under foreign-key constraints", async () => {
+  const input = await register();
+  const attachment = {
+    id: crypto.randomUUID(),
+    userId: input.bundle.id,
+    vaultId: input.bundle.vaults[0].id,
+    objectKey: "account/file",
+    createdAt: Date.now(),
+  };
+  await accounts.addAttachment(attachment);
+  await accounts.addAttachment(attachment);
+  expect(await accounts.attachment(attachment.id)).toEqual(attachment);
+  expect(await accounts.attachment(crypto.randomUUID())).toBeUndefined();
+  const stored = await database(d1).select().from(schema.attachments);
+  expect(stored.filter((row) => row.id === attachment.id)).toEqual([attachment]);
+});

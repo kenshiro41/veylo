@@ -1,19 +1,20 @@
+import { type Root, createRoot } from "react-dom/client";
 import { jsonBody } from "../../../../tests/fixtures/http";
 import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { request } from "@veylo/api-client";
 import TurnstileChallenge from "./turnstile.client";
-
 let root: Root;
 let container: HTMLDivElement;
-let callbacks: Record<string, unknown>;
-const render = vi.fn((_container: HTMLElement, options: Record<string, unknown>) => {
-  callbacks = options;
-  return "widget";
-});
+let callbacks: Parameters<NonNullable<Window["turnstile"]>["render"]>[1];
+const render = vi.fn(
+  (_container: HTMLElement, options: Parameters<NonNullable<Window["turnstile"]>["render"]>[1]) => {
+    callbacks = options;
+    return "widget";
+  },
+);
 const remove = vi.fn();
 beforeEach(() => {
   render.mockClear();
@@ -29,7 +30,6 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
 });
-
 it("shares one verification between concurrent cloud requests and removes the widget", async () => {
   let verified = false;
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
@@ -46,12 +46,11 @@ it("shares one verification between concurrent cloud requests and removes the wi
   const pending = Promise.all([request("/keys"), request("/sync")]);
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   expect(callbacks).toMatchObject({ sitekey: "sitekey", action: "api", language: "ja" });
-  (callbacks.callback as (token: string) => void)("token");
+  callbacks.callback("token");
   await expect(pending).resolves.toEqual([{ ok: true }, { ok: true }]);
   await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("widget"));
   expect(fetch).toHaveBeenCalledTimes(5);
 });
-
 it("allows cancelling the verification without retrying the protected request", async () => {
   const fetch = vi.fn(async () =>
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
@@ -63,7 +62,6 @@ it("allows cancelling the verification without retrying the protected request", 
   await rejected;
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-
 it("rejects a widget initialization failure without running the protected operation", async () => {
   render.mockImplementationOnce(() => {
     throw new Error("widget unavailable");
@@ -75,7 +73,6 @@ it("rejects a widget initialization failure without running the protected operat
   await expect(request("/sync", {})).rejects.toThrow("安全確認に失敗");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-
 it("rejects widget errors and unsuccessful server validation", async () => {
   const fetch = vi.fn(async (path: string) =>
     Response.json(
@@ -88,11 +85,11 @@ it("rejects widget errors and unsuccessful server validation", async () => {
   vi.stubGlobal("fetch", fetch);
   const first = expect(request("/sync")).rejects.toThrow("失敗");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
-  (callbacks["error-callback"] as () => void)();
+  callbacks["error-callback"]();
   await first;
   const second = expect(request("/sync")).rejects.toThrow("安全確認に失敗");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(2));
-  (callbacks.callback as (token: string) => void)("invalid");
+  callbacks.callback("invalid");
   await second;
   expect(fetch).toHaveBeenCalledTimes(3);
 });

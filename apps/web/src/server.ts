@@ -1,21 +1,13 @@
-import type {
-  Request as WorkerRequest,
-  Response as WorkerResponse,
-  ExecutionContext,
-  ExportedHandler,
-} from "@cloudflare/workers-types";
+import { type Env, app as api, scheduled } from "@veylo/api";
 import handler from "@tanstack/react-start/server-entry";
-import api, { scheduled, type Env } from "@veylo/api";
 export { PageRoom } from "@veylo/api";
 export default {
   scheduled,
-  async fetch(request: Request | WorkerRequest, env: Env, ctx: ExecutionContext) {
-    const path = new URL(request.url).pathname;
-    // Start/Hono use DOM Fetch types; workerd provides the same objects with Worker extensions.
-    if (path === "/api" || path.startsWith("/api/"))
-      return api.fetch(request as Request, env, ctx) as unknown as Promise<WorkerResponse>;
+  async fetch(request: Request, env: Env, ctx: Parameters<typeof api.fetch>[2]) {
+    const path = new URL(request.url).pathname; // Start/Hono use DOM Fetch types; workerd provides the same objects with Worker extensions.
+    if (path === "/api" || path.startsWith("/api/")) return api.fetch(request, env, ctx);
     const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))));
-    const response = await handler.fetch(request as Request, { context: { nonce } });
+    const response = await handler.fetch(request, { context: { nonce } });
     const headers = new Headers(response.headers);
     const development =
       new URL(env.APP_ORIGIN).hostname === "localhost" ||
@@ -36,6 +28,6 @@ export default {
       status: response.status,
       statusText: response.statusText,
       headers,
-    }) as unknown as WorkerResponse;
+    });
   },
-} satisfies ExportedHandler<Env>;
+};

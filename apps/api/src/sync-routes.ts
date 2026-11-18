@@ -1,0 +1,171 @@
+import { currentSession, type AppEnv, type Ctx, accounts } from "./context";
+import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+declare const Request: typeof WorkerRequest;
+import { Hono } from "hono";
+import { D1ItemRepository } from "@veylo/db";
+import { attachmentSchema, idSchema, mutationSchema } from "@veylo/shared";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { pushPage } from "./page-room"; // The internal Durable Object fetch uses the Worker's Request constructor.
+export const syncRoutes = new Hono<AppEnv>();
+syncRoutes.get("/api/sync", async (c) => {
+  const workspaceId = c.req.query("workspace");
+  const userId = currentSession(c).userId;
+  const vault = workspaceId && (await accounts(c).vault(userId, idSchema.parse(workspaceId)));
+  if (workspaceId && (!vault || vault.kind !== "workspace")) throw new HTTPException(404);
+  return c.json(
+    await new D1ItemRepository(c.env.DB).pull(
+      vault ? vault.userId : userId,
+      z.coerce
+        .number()
+        .int()
+        .nonnegative()
+        .parse(c.req.query("cursor") ?? "0"),
+      ...(workspaceId ? [workspaceId] : []),
+    ),
+  );
+});
+syncRoutes.post("/api/sync", async (c) => {
+  const mutation = mutationSchema.parse(await c.req.json());
+  const userId = currentSession(c).userId;
+  const result = await pushPage(c.env, userId, mutation, currentSession(c).id);
+  if (result.ok) {
+    const vault = await accounts(c).vault(userId, mutation.item.vaultId);
+    const roomUser = vault?.kind === "workspace" ? mutation.item.vaultId : userId;
+    const response = await c.env.PAGES.get(
+      c.env.PAGES.idFromName(`${roomUser}:${mutation.item.id}`),
+    ).fetch(
+      new Request(`https://page.internal/${mutation.item.id}`, {
+        method: "POST",
+        headers: {
+          "X-Veylo-Session": currentSession(c).id,
+          "X-Veylo-User": userId,
+          "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
+          ...(vault?.kind === "workspace" ? { "X-Veylo-Workspace": vault.id } : {}),
+        },
+        body: JSON.stringify(result.event),
+      }),
+    );
+    if (!response.ok) throw new HTTPException(503, { message: "REALTIME_UNAVAILABLE" });
+  }
+  return result.ok
+    ? c.json(result.event)
+    : c.json({ item: result.item, version: result.version }, 409);
+});
+syncRoutes.get("/api/pages/:id/socket", async (c) => {
+  if (c.req.header("Origin") !== c.env.APP_ORIGIN)
+    throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
+    return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
+  const id = idSchema.parse(c.req.param("id"));
+  const session = currentSession(c);
+  const workspaceId = c.req.query("workspace");
+  if (workspaceId) {
+    const vault = await accounts(c).vault(session.userId, idSchema.parse(workspaceId));
+    if (!vault || vault.kind !== "workspace") throw new HTTPException(404);
+  }
+  const response = await c.env.PAGES.get(
+    c.env.PAGES.idFromName(`${workspaceId ?? session.userId}:${id}`),
+  ).fetch(
+    new Request(`https://page.internal/${id}`, {
+      headers: {
+        Upgrade: "websocket",
+        "X-Veylo-Session": session.id,
+        "X-Veylo-User": session.userId,
+        "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
+        ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),
+      },
+    }),
+  ); // Binding responses have immutable headers; Hono's security middleware adds headers.
+  const init = {
+    status: response.status,
+    headers: response.headers,
+    webSocket: response.webSocket,
+  };
+  return new Response(response.body, init);
+});
+async function storeImmutableAttachment(
+  c: Ctx,
+  id: string,
+  objectKey: string,
+  asset: z.infer<typeof attachmentSchema>,
+) {
+  let currentObjectKey = objectKey;
+  const db = accounts(c);
+  await db.assertAuthorized(currentSession(c).userId);
+  const registered = await db.attachment(id);
+  if (registered && registered.vaultId !== asset.vaultId)
+    throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
+  currentObjectKey = registered?.objectKey ?? `${currentObjectKey}/${crypto.randomUUID()}`;
+  const serialized = JSON.stringify(asset);
+  const existing = await c.env.FILES.get(currentObjectKey);
+  if (existing && (await existing.text()) !== serialized)
+    throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
+  if (!existing) {
+    const stored = await c.env.FILES.put(currentObjectKey, serialized, {
+      httpMetadata: { contentType: "application/octet-stream" },
+      onlyIf: { etagDoesNotMatch: "*" },
+    });
+    if (!stored) throw new HTTPException(409);
+  }
+  return { objectKey: currentObjectKey, created: !existing };
+}
+async function uploadAttachment(
+  c: Ctx,
+  asset: z.infer<typeof attachmentSchema>,
+  ownerId: string,
+  objectKey: string,
+) {
+  const { id } = asset;
+  const userId = currentSession(c).userId;
+  const db = accounts(c);
+  const upload = await storeImmutableAttachment(c, id, objectKey, asset);
+  try {
+    const stored = await db.addAttachment(
+      {
+        id,
+        userId: ownerId,
+        vaultId: asset.vaultId,
+        objectKey: upload.objectKey,
+        createdAt: Date.now(),
+      },
+      asset.keyVersion,
+      userId,
+    );
+    if (stored.meta.changes === 0) {
+      await db.assertAuthorized(userId);
+      if (!(await db.attachment(id)))
+        throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" }); // Another request may have registered the same immutable attachment first.
+      await storeImmutableAttachment(c, id, objectKey, asset);
+    }
+  } finally {
+    const registered = await db.attachment(id);
+    if (upload.created && registered?.objectKey !== upload.objectKey)
+      await c.env.FILES.delete(upload.objectKey);
+  }
+}
+syncRoutes.put("/api/files/:id", async (c) => {
+  const asset = attachmentSchema.parse(await c.req.json());
+  const id = idSchema.parse(c.req.param("id"));
+  const userId = currentSession(c).userId;
+  const db = accounts(c);
+  const vault = await db.vault(userId, asset.vaultId);
+  if (asset.id !== id || !vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
+    throw new HTTPException(404);
+  if (asset.keyVersion !== vault.keyVersion)
+    throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
+  const ownerId = vault.userId;
+  const objectKey = `${ownerId}/${id}${asset.keyVersion === 1 ? "" : `/${asset.keyVersion}`}`;
+  await uploadAttachment(c, asset, ownerId, objectKey);
+  return c.json({ id });
+});
+syncRoutes.get("/api/files/:id", async (c) => {
+  const id = idSchema.parse(c.req.param("id"));
+  const db = accounts(c);
+  const userId = currentSession(c).userId;
+  const attachment = await db.attachment(id);
+  if (!attachment || !(await db.vault(userId, attachment.vaultId))) throw new HTTPException(404);
+  const file = await c.env.FILES.get(attachment.objectKey);
+  if (!file) throw new HTTPException(404);
+  return c.json(attachmentSchema.parse(JSON.parse(await file.text())));
+});

@@ -1,3 +1,4 @@
+import { type Panel } from "./panel";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import {
@@ -11,10 +12,8 @@ import {
 } from "../application/vault.client";
 import { Modal } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
-import type { Panel } from "./panel";
 import SettingsPanel from "./settings.client";
 import RestoreDialog from "./restore.client";
-
 const NotionImportForm = lazy(() => import("./notion-import.client"));
 export default function Panels({
   panel,
@@ -45,48 +44,49 @@ export default function Panels({
     />
   );
 }
-
-function DeleteDialog({ close }: { close: () => void }) {
+function useDeleteDialogModel({ close }: { close: () => void }) {
   const item = useVault((state) => state.items.find((i) => i.id === state.selected));
   const { busy, perform } = useAsyncAction();
+  const handleClick = () =>
+    perform(
+      async () => {
+        if (item) await remove(item);
+      },
+      "",
+      close,
+    );
+  return { close, busy, handleClick: handleClick };
+}
+function DeleteDialog({ close }: { close: () => void }) {
+  const { busy, handleClick } = useDeleteDialogModel({ close });
   return (
     <Modal title="このページを削除しますか？" close={close}>
       <p>削除は端末間で同期されます。暗号化された変更履歴は保持されます。</p>
       <div className="modal-actions">
         <Button label="キャンセル" onClick={close} />
-        <Button
-          label="削除する"
-          variant="destructive"
-          isLoading={busy}
-          onClick={() =>
-            void perform(
-              async () => {
-                if (item) await remove(item);
-              },
-              "",
-              close,
-            )
-          }
-        />
+        <Button label="削除する" variant="destructive" isLoading={busy} onClick={handleClick} />
       </div>
     </Modal>
   );
 }
-
-function PageHistory({ close }: { close: () => void }) {
+function usePageHistoryModel({ close }: { close: () => void }) {
   const selected = useVault((state) => state.selected);
+  return { selected, close };
+}
+function PageHistory({ close }: { close: () => void }) {
+  const { selected } = usePageHistoryModel({ close });
   return <HistoryDialog key={selected} itemId={selected} close={close} />;
 }
-
-function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => void }) {
+function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close: () => void }) {
   const { perform } = useAsyncAction();
   const [revisions, setRevisions] = useState<Awaited<ReturnType<typeof history>>>([]);
   useEffect(() => {
     if (!itemId) return;
     let active = true;
-    void history(itemId)
+    history(itemId)
       .then((rows) => {
         if (active) setRevisions(rows);
+        return;
       })
       .catch((error) => {
         if (active) report(error);
@@ -95,21 +95,25 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
       active = false;
     };
   }, [itemId]);
+  const rows = revisions.map((r) => {
+    const handleClick2 = () => perform(() => save(r.item), "", close);
+    return { r, handleClick2 };
+  });
+  return { close, revisions, perform, rows };
+}
+function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => void }) {
+  const { revisions, rows } = useHistoryDialogModel({ itemId, close });
   return (
     <Modal title="変更履歴" close={close}>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>
       <div className="history-list">
-        {revisions.map((r) => (
+        {rows.map(({ r, handleClick2 }) => (
           <div key={r.id}>
             <div>
               <strong>{r.item.title}</strong>
               <small>{new Date(r.date).toLocaleString("ja-JP")}</small>
             </div>
-            <Button
-              label="復元"
-              size="sm"
-              onClick={() => void perform(() => save(r.item), "", close)}
-            />
+            <Button label="復元" size="sm" onClick={handleClick2} />
           </div>
         ))}
         {!revisions.length && <p>履歴を読み込んでいます…</p>}
@@ -117,15 +121,20 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
     </Modal>
   );
 }
-
-function ConflictsDialog({ close }: { close: () => void }) {
+const conflictChoices = [
+  { choice: "local", label: "この端末を残す" },
+  { choice: "remote", label: "別の端末を残す" },
+  { choice: "both", label: "両方を残す" },
+] as const;
+function useConflictChoices() {
   const { perform } = useAsyncAction();
   const [conflictList, setConflicts] = useState<Awaited<ReturnType<typeof conflicts>>>([]);
   useEffect(() => {
     let active = true;
-    void conflicts()
+    conflicts()
       .then((rows) => {
         if (active) setConflicts(rows);
+        return;
       })
       .catch((error) => {
         if (active) report(error);
@@ -134,10 +143,26 @@ function ConflictsDialog({ close }: { close: () => void }) {
       active = false;
     };
   }, []);
+  const rows = conflictList.map((conflict) => ({
+    conflict,
+    choices: conflictChoices.map(({ choice, label }) => ({
+      choice,
+      label,
+      select: () =>
+        perform(async () => {
+          await resolve(conflict.id, choice);
+          setConflicts(await conflicts());
+        }),
+    })),
+  }));
+  return rows;
+}
+function ConflictsDialog({ close }: { close: () => void }) {
+  const rows = useConflictChoices();
   return (
     <Modal title="編集内容を確認" close={close}>
       <p>複数の端末で同じページが編集されました。残す内容を選択してください。</p>
-      {conflictList.map((c) => (
+      {rows.map(({ conflict: c, choices }) => (
         <div className="conflict-card" key={c.id}>
           <h3>{c.localItem.title}</h3>
           <div className="conflict-preview">
@@ -153,18 +178,8 @@ function ConflictsDialog({ close }: { close: () => void }) {
             </div>
           </div>
           <div className="modal-actions">
-            {(["local", "remote", "both"] as const).map((choice, i) => (
-              <Button
-                key={choice}
-                label={["この端末を残す", "別の端末を残す", "両方を残す"][i]}
-                size="sm"
-                onClick={() =>
-                  void perform(async () => {
-                    await resolve(c.id, choice);
-                    setConflicts(await conflicts());
-                  })
-                }
-              />
+            {choices.map(({ choice, label, select }) => (
+              <Button key={choice} label={label} size="sm" onClick={select} />
             ))}
           </div>
         </div>

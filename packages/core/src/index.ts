@@ -1,3 +1,4 @@
+import { requireValue } from "@veylo/shared";
 import { z } from "zod";
 export type { ItemRepository } from "./repository";
 export const itemSchema = z.object({
@@ -61,27 +62,32 @@ export function orderedPages(items: Item[]) {
     siblings.push(item);
     children.set(item.parentId, siblings);
   }
-  for (const siblings of children.values()) siblings.sort(compareOrder);
+  for (const [parent, siblings] of children) {
+    if (siblings.length > 1) children.set(parent, siblings.toSorted(compareOrder));
+  }
   const result: Item[] = [];
   const seen = new Set<string>();
   const append = (roots: Item[]) => {
     const pending = roots.toReversed();
     while (pending.length) {
-      const item = pending.pop()!;
+      const item = requireValue(pending.pop());
       if (seen.has(item.id)) continue;
       seen.add(item.id);
       result.push(item);
-      pending.push(...(children.get(item.id)?.toReversed() ?? []));
+      const descendants = children.get(item.id);
+      if (!descendants) continue;
+      for (let index = descendants.length - 1; index >= 0; index--)
+        pending.push(descendants[index]);
     }
   };
   append(children.get(null) ?? []);
   if (seen.size < items.length)
-    append(items.filter((item) => !seen.has(item.id)).sort(compareOrder));
+    append(items.filter((item) => !seen.has(item.id)).toSorted(compareOrder));
   return result;
 }
 function insertionOrder(previous: number | undefined, next: number | undefined) {
   return previous === undefined
-    ? next! - 1
+    ? requireValue(next) - 1
     : next === undefined
       ? previous + 1
       : previous + (next - previous) / 2;
@@ -103,7 +109,7 @@ export function reorderPages(
   const target = items.find((page) => page.id === targetId);
   if (!item || !target || id === targetId) return [];
   if (item.parentId !== target.parentId) throw new Error("同じ階層のページに移動してください");
-  const original = items.filter((page) => page.parentId === item.parentId).sort(compareOrder);
+  const original = items.filter((page) => page.parentId === item.parentId).toSorted(compareOrder);
   const siblings = original.filter((page) => page.id !== id);
   const index =
     siblings.findIndex((page) => page.id === targetId) + (placement === "after" ? 1 : 0);
@@ -112,10 +118,9 @@ export function reorderPages(
   const previous = siblings[index - 1]?.order;
   const next = siblings[index + 1]?.order;
   const order = insertionOrder(previous, next);
-  if (isBetween(order, previous, next)) return [{ ...item, order }];
-  // 旧データの同順位や浮動小数点の桁不足がある場合だけ、兄弟ページの順位を振り直す。
+  if (isBetween(order, previous, next)) return [{ ...item, order }]; // 旧データの同順位や浮動小数点の桁不足がある場合だけ、兄弟ページの順位を振り直す。
   return siblings
-    .map((page, order) => ({ ...page, order }))
+    .map((candidatePage, candidateOrder) => ({ ...candidatePage, order: candidateOrder }))
     .filter((page, i) => page.order !== siblings[i].order);
 }
 export function assertParent(item: Item, items: Item[]) {
@@ -128,7 +133,7 @@ export function assertParent(item: Item, items: Item[]) {
     if (seen.has(parent)) throw new Error("ページを循環させることはできません");
     seen.add(parent);
     const next = pages.get(parent);
-    if (!next || next.kind !== item.kind) throw new Error("親ページが見つかりません");
+    if (!next) throw new Error("親ページが見つかりません");
     parent = next.parentId;
   }
 }

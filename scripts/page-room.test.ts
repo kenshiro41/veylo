@@ -1,26 +1,24 @@
-import type { WebSocket } from "@cloudflare/workers-types";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import { type D1ItemRepository } from "../packages/db/src/index";
+import { workerEnv, unavailable } from "../tests/fixtures/cloudflare";
+import { requireValue } from "../tests/fixtures/required";
 import { pageSocketMessageSchema } from "../packages/shared/src/index";
 import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { encryptedItem, syncEvent } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
-import type { Env } from "../apps/api/src/index";
-
+import { type Env } from "../apps/api/src/index";
 const userId = legacy.bundle.id;
 const pageId = crypto.randomUUID();
 const session = mock(async (id: string) =>
-  id === "approved"
-    ? {
-        session: { userId },
-        device: { status: "approved" },
-      }
-    : undefined,
+  id === "approved" ? { session: { userId }, device: { status: "approved" } } : undefined,
 );
-const vault = mock(async () => ({ ...legacy.bundle.vaults[0], deleted: false }));
+const vault = mock(async () => ({ ...legacy.bundle.vaults[0], userId, deleted: false }));
 const account = mock(async () => ({ bundle: legacy.bundle }));
 const approvedSessions = mock(async (_userId: string) => [{ id: "approved" }]);
 const push = mock(
-  async (_userId: string, mutation: { item: ReturnType<typeof encryptedItem> }) => ({
+  async (
+    _userId: string,
+    mutation: { item: ReturnType<typeof encryptedItem> },
+  ): ReturnType<D1ItemRepository["push"]> => ({
     ok: true as const,
     event: syncEvent(mutation.item),
   }),
@@ -37,7 +35,6 @@ await mock.module("../packages/db/src/index.ts", () => ({
   },
 }));
 const { PageRoom } = await import("../apps/api/src/page-room");
-
 function parseMessage(message: string) {
   return pageSocketMessageSchema.parse(JSON.parse(message));
 }
@@ -67,16 +64,16 @@ beforeEach(() => {
   sender = socket();
   peer = socket();
   revoked = socket("revoked");
-  env = {
-    DB: {},
-    PAGES: { idFromName: (name: string) => name },
+  env = workerEnv({
+    PAGES: { get: unavailable, idFromName: (name: string) => name },
     RATE_LIMITER: { limit: mock(async () => ({ success: true })) },
-  } as unknown as Env;
+  });
   room = new PageRoom(
     {
       id: { equals: (name: string) => name === `${userId}:${pageId}` },
       getWebSockets: () => [sender, peer, revoked],
-    } as unknown as DurableObjectState,
+      acceptWebSocket: unavailable,
+    },
     env,
   );
 });
@@ -84,10 +81,9 @@ const mutation = () => {
   const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
   return { id: item.revisionId, baseVersion: 0, item };
 };
-
 test("WebSocket writes persist before ack and broadcast, and exclude revoked recipients", async () => {
   const change = mutation();
-  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
+  await room.webSocketMessage(sender, JSON.stringify(change));
   expect(push).toHaveBeenCalledWith(userId, change, userId);
   expect(sender.send.mock.calls.map(([data]) => parseMessage(data).type)).toEqual(["ack", "event"]);
   const message = parseMessage(peer.send.mock.calls[0][0]);
@@ -95,7 +91,6 @@ test("WebSocket writes persist before ack and broadcast, and exclude revoked rec
   expect(revoked.send).not.toHaveBeenCalled();
   expect(revoked.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
 });
-
 test("HTTP notifications use the same page room and session checks", async () => {
   const event = syncEvent(mutation().item);
   const notify = (id: string, sessionId: string) =>
@@ -116,77 +111,77 @@ test("HTTP notifications use the same page room and session checks", async () =>
   expect((await notify(pageId, "expired")).status).toBe(403);
   expect(peer.send).toHaveBeenCalledTimes(1);
 });
-
 test("expired human verification cannot write or receive WebSocket events", async () => {
   const expired = socket("approved", Date.now() - 1);
-  await room.webSocketMessage(expired as unknown as WebSocket, JSON.stringify(mutation()));
+  await room.webSocketMessage(expired, JSON.stringify(mutation()));
   expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
   expect(push).not.toHaveBeenCalled();
   room = new PageRoom(
-    { getWebSockets: () => [expired, peer] } as unknown as DurableObjectState,
+    {
+      id: { equals: () => true },
+      getWebSockets: () => [expired, peer],
+      acceptWebSocket: unavailable,
+    },
     env,
   );
   expired.close.mockClear();
-  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
+  await room.webSocketMessage(sender, JSON.stringify(mutation()));
   expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
   expect(expired.send).not.toHaveBeenCalled();
   expect(peer.send).toHaveBeenCalledTimes(1);
 });
-
 test("broadcasts to more than 50 connections with one authorization query", async () => {
   const peers = Array.from({ length: 60 }, () => socket());
   room = new PageRoom(
     {
       id: { equals: () => true },
       getWebSockets: () => [...peers, revoked],
-    } as unknown as DurableObjectState,
+      acceptWebSocket: unavailable,
+    },
     env,
   );
-  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
+  await room.webSocketMessage(sender, JSON.stringify(mutation()));
   expect(approvedSessions).toHaveBeenCalledTimes(1);
   expect(approvedSessions).toHaveBeenCalledWith(userId);
   expect(session).toHaveBeenCalledTimes(1);
-  for (const peer of peers) expect(peer.send).toHaveBeenCalledTimes(1);
+  for (const candidatePeer of peers) expect(candidatePeer.send).toHaveBeenCalledTimes(1);
   expect(revoked.send).not.toHaveBeenCalled();
 });
-
 test("rejects cross-page writes, expired sessions, malformed frames and oversized messages", async () => {
   const change = mutation();
   await room.webSocketMessage(
-    sender as unknown as WebSocket,
+    sender,
     JSON.stringify({ ...change, item: { ...change.item, id: crypto.randomUUID() } }),
   );
   expect(parseError(sender.send.mock.calls[0][0]).status).toBe(403);
   expect(push).not.toHaveBeenCalled();
-  await room.webSocketMessage(revoked as unknown as WebSocket, JSON.stringify(change));
+  await room.webSocketMessage(revoked, JSON.stringify(change));
   expect(revoked.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
-  await room.webSocketMessage(sender as unknown as WebSocket, "{");
-  expect(parseError(sender.send.mock.calls.at(-1)![0]).status).toBe(400);
-  await room.webSocketMessage(sender as unknown as WebSocket, "あ".repeat(400000));
+  await room.webSocketMessage(sender, "{");
+  expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(400);
+  await room.webSocketMessage(sender, "あ".repeat(400000));
   expect(sender.close).toHaveBeenCalledWith(1009, "MESSAGE_TOO_LARGE");
 });
-
 test("revalidates idle sessions on ping and rate limits WebSocket frames", async () => {
-  await room.webSocketMessage(sender as unknown as WebSocket, "ping");
+  await room.webSocketMessage(sender, "ping");
   expect(sender.send).toHaveBeenCalledWith("pong");
   expect(session).toHaveBeenCalledWith("approved");
-  env.RATE_LIMITER.limit = mock(async () => ({ success: false }));
-  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
+  requireValue(env.RATE_LIMITER).limit = mock(async () => ({ success: false }));
+  await room.webSocketMessage(sender, JSON.stringify(mutation()));
   expect(sender.close).toHaveBeenCalledWith(1008, "RATE_LIMITED");
   expect(push).not.toHaveBeenCalled();
 });
-
 test("rejects unknown vault keys and retains precise CAS conflicts for client merging", async () => {
   const change = mutation();
   await room.webSocketMessage(
-    sender as unknown as WebSocket,
+    sender,
     JSON.stringify({ ...change, item: { ...change.item, keyVersion: 999 } }),
   );
   expect(parseError(sender.send.mock.calls[0][0]).status).toBe(422);
   expect(push).not.toHaveBeenCalled();
-  push.mockResolvedValueOnce({ ok: false, item: change.item, version: 2 } as never);
-  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
-  expect(parseMessage(sender.send.mock.calls.at(-1)![0])).toMatchObject({
+  push.mockResolvedValueOnce({ ok: false, item: change.item, version: 2 });
+  await room.webSocketMessage(sender, JSON.stringify(change));
+  expect(parseMessage(requireValue(sender.send.mock.calls.at(-1))[0])).toMatchObject({
     type: "error",
     mutationId: change.id,
     status: 409,
@@ -194,20 +189,18 @@ test("rejects unknown vault keys and retains precise CAS conflicts for client me
   });
   expect(peer.send).not.toHaveBeenCalled();
 });
-
 test("rejects retired WebSocket write keys, including rotations racing with persistence", async () => {
   const change = mutation();
-  const rotated = { ...legacy.bundle.vaults[0], deleted: false, keyVersion: 2 };
+  const rotated = { ...legacy.bundle.vaults[0], userId, deleted: false, keyVersion: 2 };
   vault.mockResolvedValueOnce(rotated).mockResolvedValueOnce(rotated);
-  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
-  expect(parseError(sender.send.mock.calls.at(-1)![0]).status).toBe(422);
+  await room.webSocketMessage(sender, JSON.stringify(change));
+  expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(422);
   expect(push).not.toHaveBeenCalled();
   push.mockRejectedValueOnce(new Error("KEY_REFRESH_REQUIRED"));
-  await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
-  expect(parseError(sender.send.mock.calls.at(-1)![0]).status).toBe(422);
+  await room.webSocketMessage(sender, JSON.stringify(change));
+  expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(422);
   expect(peer.send).not.toHaveBeenCalled();
 });
-
 test("logs only fixed failure codes for WebSocket writes, broadcasts and connection errors", async () => {
   const change = mutation();
   const failure = new Error(
@@ -217,20 +210,18 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
   const logged = spyOn(console, "error").mockImplementation(() => {});
   try {
     push.mockRejectedValueOnce(failure);
-    await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(change));
+    await room.webSocketMessage(sender, JSON.stringify(change));
     expect(parseMessage(sender.send.mock.calls[0][0])).toMatchObject({
       status: 500,
       data: { error: "SYNC_FAILED" },
     });
     expect(sender.send.mock.calls[0][0]).not.toContain(failure.message);
-
     peer.send.mockImplementationOnce(() => {
       throw failure;
     });
-    await room.webSocketMessage(sender as unknown as WebSocket, JSON.stringify(mutation()));
+    await room.webSocketMessage(sender, JSON.stringify(mutation()));
     expect(peer.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
-
-    room.webSocketError(sender as unknown as WebSocket, failure);
+    room.webSocketError(sender, failure);
     expect(sender.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
     expect(logged.mock.calls).toEqual([
       ["WS_SYNC_FAILED"],

@@ -1,3 +1,4 @@
+import { requireValue } from "../../../tests/fixtures/required";
 import { beforeAll, expect, it, vi } from "vitest";
 import {
   setup,
@@ -19,27 +20,25 @@ import {
   encryptAttachment,
   decryptAttachment,
 } from "./index";
-
 let owner: Awaited<ReturnType<typeof setup>>;
 let member: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => {
   owner = await setup("owner workspace master password");
   member = await setup("member workspace master password");
 });
-
 it("rotates a shared key while retaining history and distributing all generations only on reinvitation", async () => {
   const original = await newWorkspace(owner.bundle, owner.keys, "Shared history");
   await unlockWorkspaces(owner.keys, owner.bundle, [original]);
   const oldKeys = new Map(owner.keys);
   const oldItem = await encryptItem(
-    oldKeys.get(original.id)!,
+    requireValue(oldKeys.get(original.id)),
     original.id,
     1,
     crypto.randomUUID(),
     { title: "before" },
   );
   const asset = await encryptAttachment(
-    oldKeys.get(original.id)!,
+    requireValue(oldKeys.get(original.id)),
     original.id,
     1,
     new Uint8Array([1, 2, 3]),
@@ -47,13 +46,15 @@ it("rotates a shared key while retaining history and distributing all generation
   const next = await rotateWorkspace(owner.bundle, owner.keys, original);
   await unlockWorkspaces(owner.keys, owner.bundle, [next]);
   expect(next.keyVersion).toBe(2);
-  expect(await decryptWorkspaceName(owner.keys.get(next.id)!, next)).toBe("Shared history");
+  expect(await decryptWorkspaceName(requireValue(owner.keys.get(next.id)), next)).toBe(
+    "Shared history",
+  );
   expect(await decryptItem(itemKey(owner.keys, oldItem), oldItem)).toEqual({ title: "before" });
   expect(await decryptAttachment(owner.keys, asset)).toEqual(new Uint8Array([1, 2, 3]));
-  const current = await encryptItem(owner.keys.get(next.id)!, next.id, 2, oldItem.id, {
+  const current = await encryptItem(requireValue(owner.keys.get(next.id)), next.id, 2, oldItem.id, {
     title: "after",
   });
-  await expect(decryptItem(oldKeys.get(next.id)!, current)).rejects.toThrow();
+  await expect(decryptItem(requireValue(oldKeys.get(next.id)), current)).rejects.toThrow();
   const raw = await workspaceKeyBytes(owner.keys, owner.bundle, next);
   const id = crypto.randomUUID();
   const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
@@ -78,7 +79,6 @@ it("rotates a shared key while retaining history and distributing all generation
     unlockWorkspaces(owner.keys, owner.bundle, [{ ...next, keyVersion: 1 }]),
   ).rejects.toThrow("鍵が不正");
 });
-
 it("rotates the final supported workspace generation and rejects further rotation", async () => {
   const workspace = await newWorkspace(owner.bundle, owner.keys, "Final generation");
   const raw = new Uint8Array(32 * 100);
@@ -96,7 +96,9 @@ it("rotates the final supported workspace generation and rejects further rotatio
     const next = await rotateWorkspace(owner.bundle, keys, previous);
     expect(next.keyVersion).toBe(101);
     await unlockWorkspaces(keys, owner.bundle, [next]);
-    expect(await decryptWorkspaceName(keys.get(next.id)!, next)).toBe("Final generation");
+    expect(await decryptWorkspaceName(requireValue(keys.get(next.id)), next)).toBe(
+      "Final generation",
+    );
     const invitationId = crypto.randomUUID();
     const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
     const all = await workspaceKeyBytes(keys, owner.bundle, next);
@@ -120,7 +122,6 @@ it("rotates the final supported workspace generation and rejects further rotatio
     keys.clear();
   }
 });
-
 it.each([0, 31, 33, 32 * 102])(
   "rejects an authenticated workspace key with %i bytes",
   async (size) => {
@@ -157,30 +158,27 @@ it.each([0, 31, 33, 32 * 102])(
     expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
   },
 );
-
 it("rejects a shared workspace that would overwrite a personal vault key", async () => {
   const vault = owner.bundle.vaults[0];
   const original = owner.keys.get(vault.id);
   const access = await wrapWorkspaceKey(owner.bundle, owner.keys, vault.id, new Uint8Array(32));
   await expect(
     unlockWorkspaces(owner.keys, owner.bundle, [
-      {
-        id: vault.id,
-        ownerId: owner.bundle.id,
-        metadata: null,
-        access,
-      },
+      { id: vault.id, ownerId: owner.bundle.id, metadata: null, access },
     ]),
   ).rejects.toThrow("識別情報が不正");
   expect(owner.keys.get(vault.id)).toBe(original);
 });
-
 it("authenticates legacy personal names with retained keys and still rejects tampering", async () => {
   const vault = owner.bundle.vaults[0];
   const personal = {
     id: vault.id,
     ownerId: owner.bundle.id,
-    metadata: await encryptWorkspaceName(owner.keys.get(vault.id)!, vault.id, "Personal name"),
+    metadata: await encryptWorkspaceName(
+      requireValue(owner.keys.get(vault.id)),
+      vault.id,
+      "Personal name",
+    ),
   };
   const rotated = await rotateVault(
     owner.bundle,
@@ -189,8 +187,8 @@ it("authenticates legacy personal names with retained keys and still rejects tam
     owner.recoveryKey,
   );
   const keys = await unlock(rotated, owner.recoveryKey, true);
-  const current = keys.get(vault.id)!;
-  const previous = [keys.get(`${vault.id}:1`)!];
+  const current = requireValue(keys.get(vault.id));
+  const previous = [requireValue(keys.get(`${vault.id}:1`))];
   await expect(decryptWorkspaceName(current, personal)).rejects.toThrow();
   expect(await decryptWorkspaceName(current, personal, previous)).toBe("Personal name");
   await expect(
@@ -204,7 +202,6 @@ it("authenticates legacy personal names with retained keys and still rejects tam
     ),
   ).rejects.toThrow();
 });
-
 it("shares only the invited workspace key and binds its ciphertext to the recipient", async () => {
   const workspace = await newWorkspace(owner.bundle, owner.keys, "Shared team");
   await unlockWorkspaces(owner.keys, owner.bundle, [workspace]);
@@ -221,9 +218,11 @@ it("shares only the invited workspace key and binds its ciphertext to the recipi
   };
   incoming.fill(0);
   await unlockWorkspaces(member.keys, member.bundle, [joined]);
-  expect(await decryptWorkspaceName(member.keys.get(workspace.id)!, joined)).toBe("Shared team");
+  expect(await decryptWorkspaceName(requireValue(member.keys.get(workspace.id)), joined)).toBe(
+    "Shared team",
+  );
   const item = await encryptItem(
-    owner.keys.get(workspace.id)!,
+    requireValue(owner.keys.get(workspace.id)),
     workspace.id,
     1,
     crypto.randomUUID(),

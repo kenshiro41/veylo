@@ -1,3 +1,4 @@
+import { deploymentConfigSchema } from "../../scripts/deploy-config";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
@@ -23,20 +24,15 @@ export default defineConfig({
               new URL("./dist/client/_headers", import.meta.url),
               prerenderHeaders(
                 html,
-                (
-                  Bun.JSONC.parse(readFileSync(configPath, "utf8")) as {
-                    vars: { APP_ORIGIN: string };
-                  }
-                ).vars.APP_ORIGIN,
+                deploymentConfigSchema.parse(Bun.JSONC.parse(readFileSync(configPath, "utf8"))).vars
+                  .APP_ORIGIN,
               ),
             );
           },
         },
       },
     }),
-    react({
-      compiler: true,
-    }),
+    react({ compiler: true }),
     pwa(),
   ],
   build: { chunkSizeWarningLimit: 1500 },

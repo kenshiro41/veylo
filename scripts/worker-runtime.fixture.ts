@@ -1,0 +1,167 @@
+import { workerRuntimeConfigSchema } from "./deploy-config";
+import { type D1Database } from "@cloudflare/workers-types";
+import { requireValue } from "../tests/fixtures/required";
+import { pageSocketMessageSchema } from "../packages/shared/src/index";
+import { afterAll, beforeAll, expect } from "bun:test";
+import { Miniflare } from "miniflare";
+import { tokenHash } from "../packages/auth/src/index";
+import legacy from "../tests/fixtures/legacy-backup.json";
+import { humanCookie } from "../tests/fixtures/human";
+export const origin = "https://vault.example.org";
+export const pageId = crypto.randomUUID();
+export let runtime: Miniflare | undefined;
+export let db: D1Database;
+export let peerDevice: string;
+export const runtimeLogs: string[] = [];
+const beforeAllFixture1 = async () => {
+  const config = workerRuntimeConfigSchema.parse(
+    Bun.JSONC.parse(
+      await Bun.file(new URL("../apps/web/wrangler.prod.jsonc", import.meta.url)).text(),
+    ),
+  );
+  const build = await Bun.build({
+    entrypoints: [new URL("../apps/api/src/index.ts", import.meta.url).pathname],
+    target: "browser",
+    format: "esm",
+  });
+  if (!build.success) throw new AggregateError(build.logs, "Worker bundle failed");
+  runtime = new Miniflare({
+    handleStructuredLogs: (log) => runtimeLogs.push(log.message),
+    workers: [
+      {
+        config: {
+          name: "veylo-runtime-test",
+          compatibilityDate: config.compatibility_date,
+          compatibilityFlags: config.compatibility_flags,
+          limits: { subrequests: 50 },
+          manifest: {
+            mainModule: "worker.js",
+            modules: { "worker.js": { type: "esm", contents: await build.outputs[0].text() } },
+          },
+          exports: { PageRoom: { type: "durable-object", storage: "sqlite" } },
+          env: {
+            APP_ORIGIN: { type: "json", value: origin },
+            RP_ID: { type: "json", value: new URL(origin).hostname },
+            TURNSTILE_SITE_KEY: { type: "json", value: "0x4runtime-test" },
+            TURNSTILE_SECRET_KEY: { type: "json", value: "runtime-test-secret" },
+            DB: { type: "d1", id: "runtime-test" },
+            FILES: { type: "r2", name: "runtime-test" },
+            PAGES: { type: "durable-object", worker: "veylo-runtime-test", exportName: "PageRoom" },
+            ...Object.fromEntries(
+              config.ratelimits.map((binding) => [
+                binding.name,
+                {
+                  type: "rate-limit" as const,
+                  namespace: binding.namespace_id,
+                  simple: binding.simple,
+                },
+              ]),
+            ),
+          },
+        },
+      },
+    ],
+  });
+  db = await requireValue(runtime).getD1Database("DB");
+  for (const name of ["0000_young_marrow.sql", "0001_atomic_events.sql", "0002_workspaces.sql"]) {
+    const sql = await Bun.file(
+      new URL(`../packages/db/migrations/${name}`, import.meta.url),
+    ).text();
+    for (const statement of sql.split("--> statement-breakpoint"))
+      if (statement.trim()) await db.prepare(statement).run();
+  }
+  await seedOwnerAndPeer();
+};
+const afterAllFixture2 = async () => {
+  await runtime?.dispose();
+};
+export async function request(
+  path: string,
+  init: { method?: string; body?: string; headers?: Record<string, string> } = {},
+  verified = true,
+) {
+  return requireValue(runtime).dispatchFetch(`${origin}/api${path}`, {
+    ...init,
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      "X-Veylo-Request": "1",
+      ...init.headers,
+      Cookie: `${init.headers?.Cookie ?? "__Host-veylo_session=owner-token"}; ${verified ? await humanCookie("runtime-test-secret") : ""}`,
+    },
+  });
+}
+export async function connect(token: string) {
+  const response = await request(`/pages/${pageId}/socket`, {
+    headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${token}` },
+  });
+  expect(response.status).toBe(101);
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  const socket = requireValue(response.webSocket);
+  socket.accept();
+  return socket;
+}
+export function eventMessage(message: string) {
+  const parsed = pageSocketMessageSchema.parse(JSON.parse(message));
+  if (parsed.type === "error") throw new Error("Expected a sync event");
+  return parsed.event;
+}
+export function errorMessage(message: string) {
+  const parsed = pageSocketMessageSchema.parse(JSON.parse(message));
+  if (parsed.type !== "error") throw new Error("Expected a sync error");
+  return parsed;
+}
+export function receive(socket: Awaited<ReturnType<typeof connect>>, type: string) {
+  return new Promise<string>((resolve) => {
+    const listener = (event: { data: unknown }) => {
+      const data = String(event.data);
+      if (
+        (data === "pong" ? "pong" : pageSocketMessageSchema.parse(JSON.parse(data)).type) !== type
+      )
+        return;
+      socket.removeEventListener("message", listener);
+      resolve(data);
+    };
+    socket.addEventListener("message", listener);
+  });
+}
+export function registerFixtureHooks() {
+  beforeAll(beforeAllFixture1, 30000);
+  afterAll(afterAllFixture2);
+}
+
+async function seedOwnerAndPeer() {
+  await db.batch([
+    db
+      .prepare("INSERT INTO users (id, bundle, created_at) VALUES (?, ?, ?)")
+      .bind(legacy.bundle.id, JSON.stringify(legacy.bundle), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
+      )
+      .bind(legacy.bundle.vaults[0].id, legacy.bundle.id, Date.now()),
+  ]);
+  for (const token of ["owner-token", "peer-token"]) {
+    const deviceId = crypto.randomUUID();
+    peerDevice = deviceId;
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at) VALUES (?, ?, ?, 'runtime-test', 'approved', ?, ?)",
+        )
+        .bind(deviceId, legacy.bundle.id, deviceId, Date.now(), Date.now()),
+      db
+        .prepare(
+          "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(
+          await tokenHash(token),
+          legacy.bundle.id,
+          deviceId,
+          Date.now() + 600000,
+          Date.now(),
+          Date.now(),
+        ),
+    ]);
+  }
+}

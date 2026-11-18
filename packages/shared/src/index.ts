@@ -1,5 +1,4 @@
 import { z } from "zod";
-
 export const idSchema = z.uuid();
 const b64 = z
   .string()
@@ -21,8 +20,7 @@ const wrappedVaultSchema = z.object({
   recovery: envelopeSchema,
 });
 export const vaultKeySchema = wrappedVaultSchema.extend({
-  id: idSchema,
-  // Retain retired vault keys so existing encrypted backups remain recoverable.
+  id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
   kind: z.enum(["notes", "passwords"]),
   previous: z.array(wrappedVaultSchema).max(100).default([]),
 });
@@ -131,3 +129,23 @@ export const deviceSchema = z.object({
   lastSeenAt: z.number(),
 });
 export type Device = z.infer<typeof deviceSchema>;
+export const sessionSchema = z.object({
+  approved: z.boolean(),
+  userId: idSchema,
+  deviceId: idSchema,
+});
+export const keyResponseSchema = z.object({
+  bundle: keyBundleSchema.nullable(),
+  version: z.number().int().nonnegative(),
+});
+export const keyVersionSchema = z.object({ version: z.number().int().positive() });
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
+export const sessionListSchema = z.array(z.unknown());
+export function requireValue<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("必要なデータがありません");
+  return value;
+}
+export const recordSchema = z.record(z.string(), z.unknown());

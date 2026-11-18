@@ -1,4 +1,4 @@
-import { pullSchema, eventSchema, type Mutation } from "@veylo/shared";
+import { type Mutation, pullSchema, eventSchema } from "@veylo/shared";
 let turnstileHandler: ((sitekey: string) => Promise<void>) | undefined;
 export function setTurnstileHandler(handler: (sitekey: string) => Promise<void>) {
   turnstileHandler = handler;
@@ -26,12 +26,12 @@ function turnstileChallenge(
     typeof data.sitekey === "string"
   );
 }
-export async function request<T = unknown>(
+export async function request(
   path: string,
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
   signal?: AbortSignal,
-): Promise<T> {
+): Promise<unknown> {
   const init: RequestInit = {
     method,
     credentials: "same-origin",
@@ -56,7 +56,7 @@ export async function request<T = unknown>(
     ({ response, data } = await send());
   }
   if (!response.ok) throw new ApiError(response.status, data);
-  return data as T;
+  return data;
 }
 export const api = {
   pull: async (cursor: number) => pullSchema.parse(await request(`/sync?cursor=${cursor}`)),

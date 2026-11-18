@@ -1,21 +1,20 @@
-import type { LocalStore } from "@veylo/storage";
 import {
+  type KeyBundle,
+  type Backup,
+  type Attachment,
+  keyBundleSchema,
+  workspaceSchema,
+} from "@veylo/shared";
+import {
+  type Unlocked,
   createBackup,
   verifyBackup,
   decryptItem,
   decryptAttachment,
   itemKey,
-  type Unlocked,
 } from "@veylo/crypto";
+import { type LocalStore } from "@veylo/storage";
 import { itemSchema } from "@veylo/core";
-import {
-  keyBundleSchema,
-  workspaceSchema,
-  type KeyBundle,
-  type Backup,
-  type Attachment,
-} from "@veylo/shared";
-
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)
     throw new Error("別の保管庫への復元は新しいブラウザプロファイルで実行してください");
@@ -24,7 +23,6 @@ function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
       "既存の鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
     );
 }
-
 export async function writeBackup(
   db: LocalStore,
   bundle: KeyBundle,
@@ -56,7 +54,6 @@ export async function writeBackup(
     throw new Error("バックアップは64MBまでです。添付ファイルを整理してください");
   return text;
 }
-
 export async function readBackup(
   text: string,
   password: string,
@@ -76,8 +73,7 @@ export async function readBackup(
       continue;
     const raw = await decryptItem(itemKey(restoredKeys, item), item);
     const value = itemSchema.parse(raw);
-    if (value.id !== item.id || value.kind !== "notes")
-      throw new Error("バックアップの識別情報が不正です");
+    if (value.id !== item.id) throw new Error("バックアップの識別情報が不正です");
     const document = crdt.loadPage(raw, item.revisionId, item.deleted);
     try {
       if (crdt.pageDeleted(document) !== item.deleted)
@@ -88,7 +84,6 @@ export async function readBackup(
   }
   return { backup: data, keys: restoredKeys };
 }
-
 async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
   if (!workspaces) return;
   const cached = workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
@@ -97,7 +92,6 @@ async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"
     value: [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))],
   });
 }
-
 export async function restoreMissing(db: LocalStore, data: Backup) {
   await db.transaction(
     "rw",

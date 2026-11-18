@@ -1,8 +1,13 @@
+import { z } from "zod";
+const testReportSchema = z.object({
+  success: z.boolean(),
+  numFailedTests: z.number(),
+  numTotalTests: z.number(),
+  numRuntimeErrorTestSuites: z.number().optional(),
+});
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-
-// Targeted semantic mutations, not an exhaustive Stryker score. No production changes survive a run.
+import { resolve } from "node:path"; // Targeted semantic mutations, not an exhaustive Stryker score. No production changes survive a run.
 const groups: [string, string, [string, string][]][] = [
   [
     "packages/core/src/index.ts",
@@ -12,27 +17,39 @@ const groups: [string, string, [string, string][]][] = [
       ["seen.has(item.id)", "true"],
       ["id === targetId", "id !== targetId"],
       ['placement === "after"', 'placement === "before"'],
-      ["next! - 1", "next! + 1"],
+      ["requireValue(next) - 1", "requireValue(next) + 1"],
       ["previous + 1", "previous - 1"],
       ["(next - previous) / 2", "(next - previous) * 2"],
       ["seen.has(parent)", "true"],
-      ["if (!next || next.kind !== item.kind)", "if (false)"],
+      ["if (!next)", "if (false)"],
+    ],
+  ],
+  [
+    "packages/shared/src/index.ts",
+    "packages/crypto/src/crypto",
+    [
+      ["memory: z.literal(65536)", "memory: z.number()"],
+      ["iterations: z.literal(3)", "iterations: z.number()"],
+      ["parallelism: z.literal(1)", "parallelism: z.number()"],
+      ["v: z.literal(1), iv:", "v: z.number(), iv:"],
+      ["iv: b64.length(16)", "iv: b64"],
+    ],
+  ],
+  [
+    "packages/crypto/src/primitives.ts",
+    "packages/crypto/src/crypto",
+    [
+      ["salt.length !== 16", "false"],
+      ["item.keyVersion === 1", "true"],
     ],
   ],
   [
     "packages/crypto/src/index.ts",
-    "packages/crypto/src/crypto.test.ts",
+    "packages/crypto/src/crypto",
     [
-      ["kdf.memory !== 65536", "false"],
-      ["kdf.iterations !== 3", "false"],
-      ["kdf.parallelism !== 1", "false"],
-      ["decode(kdf.salt).length !== 16", "false"],
       ["password.length < 12", "password.length < 11"],
-      ["envelope.v !== 1", "false"],
-      ["decode(envelope.iv).length !== 12", "false"],
       ["e.updatedAt,", "0,"],
       ["e.deleted,", "false,"],
-      ["item.keyVersion === 1", "true"],
       ["bytes.length > 5 * 1024 * 1024", "bytes.length >= 5 * 1024 * 1024"],
       ["expected.some((n, i) => n !== actual[i])", "false"],
     ],
@@ -62,7 +79,7 @@ const groups: [string, string, [string, string][]][] = [
   ],
   [
     "packages/sync/src/index.ts",
-    "packages/sync/src/sync.test.ts",
+    "packages/sync/src/sync",
     [
       ["event.mutationId !== queued.id", "false"],
       ["event.item.revisionId !== queued.id", "false"],
@@ -73,9 +90,9 @@ const groups: [string, string, [string, string][]][] = [
       ["remote.vaultId !== mutation.item.vaultId", "false"],
       ["page.cursor < cursor", "false"],
       ["page.cursor !== (page.events.at(-1)?.cursor ?? cursor)", "false"],
-      ["event.cursor <= cursor", "false"],
+      ["event.cursor <= currentCursor", "false"],
       ["event.cursor > page.cursor", "false"],
-      ['navigator.locks.request("veylo-sync", run)', "run()"],
+      ['locks.request("veylo-sync", run)', "run()"],
     ],
   ],
   [
@@ -93,32 +110,50 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
-    "apps/api/src/index.ts",
-    "apps/api/src/api.test.ts",
+    "apps/api/src/context.ts",
+    "apps/api/src/api",
     [
       ['c.req.header("Origin") !== c.env.APP_ORIGIN', "false"],
       ['c.req.header("X-Veylo-Request") !== "1"', "false"],
       [
-        'Date.now() - c.get("session").reauthAt > REAUTH_LIFETIME',
-        'Date.now() - c.get("session").reauthAt >= REAUTH_LIFETIME',
+        "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
+        "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME",
       ],
-      ['row.device.status === "revoked"', "false"],
+    ],
+  ],
+  ["apps/api/src/index.ts", "apps/api/src/api", [['row.device.status === "revoked"', "false"]]],
+  [
+    "apps/api/src/account-routes.ts",
+    "apps/api/src/api",
+    [
       ["current.bundleVersion !== baseVersion", "false"],
       ["bundle.id === userId", "true"],
       ["n.id === v.id", "true"],
       ["n.previous.length >= v.previous.length", "true"],
-      ['ch.sessionId !== c.get("session").id', "false"],
+    ],
+  ],
+  [
+    "apps/api/src/auth-routes.ts",
+    "apps/api/src/api",
+    [
+      ["ch.sessionId !== currentSession(c).id", "false"],
       ["credential.userId !== ch.userId", "false"],
       ["if (!result.verified)", "if (false)"],
       ["if (!updated)", "if (false)"],
       ['if (!device || device.status === "revoked")', "if (!device)"],
+    ],
+  ],
+  [
+    "apps/api/src/sync-routes.ts",
+    "apps/api/src/api",
+    [
       ["asset.id !== id", "false"],
       ['onlyIf: { etagDoesNotMatch: "*" }', "onlyIf: {}"],
     ],
   ],
   [
     "packages/db/src/accounts.ts",
-    "packages/db/src/db.test.ts",
+    "packages/db/src/db",
     [
       ["gt(challenges.expiresAt, Date.now())", "gt(challenges.expiresAt, Date.now() - 1)"],
       ["eq(challenges.purpose, purpose)", "eq(challenges.id, hash)"],
@@ -134,7 +169,7 @@ const groups: [string, string, [string, string][]][] = [
   ],
   [
     "packages/db/src/index.ts",
-    "packages/db/src/db.test.ts",
+    "packages/db/src/db",
     [
       ["mutation.baseVersion + 1", "mutation.baseVersion + 2"],
       ["eq(schema.items.version, mutation.baseVersion)", "sql`1 = 1`"],
@@ -145,32 +180,45 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
-    "apps/web/src/application/vault.client.ts",
-    "tests/vault.test.ts",
+    "apps/web/src/application/vault-reading.client.ts",
+    "tests/vault",
     [
       ["await currentWrites.catch(() => {});", "await currentWrites;"],
-      ["page && !crdt.pageDeleted(page)", "page"],
-      ["if (version < localVersion)", "if (false)"],
-      ["if (asset.id !== id)", "if (false)"],
-      ['if (choice === "remote") return', "if (true) return"],
+      ["page && !requireValue(this.runtime.crdt).pageDeleted(page)", "page"],
     ],
   ],
   [
+    "apps/web/src/application/vault-account.client.ts",
+    "tests/vault",
+    [["if (version < localVersion)", "if (false)"]],
+  ],
+  [
+    "apps/web/src/application/vault-attachments.client.ts",
+    "tests/vault",
+    [["if (asset.id !== id)", "if (false)"]],
+  ],
+  [
+    "apps/web/src/application/vault-history.client.ts",
+    "tests/vault",
+    [['if (choice === "remote") return', "if (true) return"]],
+  ],
+  [
     "apps/web/src/application/backup.client.ts",
-    "tests/vault.test.ts",
+    "tests/vault",
     [
       ["if (!(await db.items.get(item.id)))", "if (true)"],
       ["(?:veylo-file:|#file=)", "veylo-file:"],
     ],
   ],
   [
-    "apps/web/src/application/vault.client.ts",
-    "apps/web/src/application/vault-auth.test.ts",
+    "packages/shared/src/index.ts",
+    "apps/web/src/application/vault-auth",
+    [["version: z.number().int().nonnegative()", "version: z.number().nonnegative()"]],
+  ],
+  [
+    "apps/web/src/application/vault-account.client.ts",
+    "apps/web/src/application/vault-auth",
     [
-      [
-        "remote.bundle = keyBundleSchema.parse(remote.bundle)",
-        "keyBundleSchema.parse(remote.bundle)",
-      ],
       ["bound !== session.userId", "false"],
       ["bundle.id !== session.userId", "false"],
       ["if (!session.approved) return", "if (false) return"],
@@ -198,7 +246,7 @@ const equivalentReason = (file: string, from: string) => {
   )
     return "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID.";
   if (
-    file === "apps/web/src/application/vault.client.ts" &&
+    file === "apps/web/src/application/vault-account.client.ts" &&
     from === "if (!session.approved) return"
   )
     return "connect stores session.approved in state before calling syncNow, which independently refuses to sync an unapproved device.";
@@ -226,9 +274,9 @@ async function run(test: string | undefined, name: string) {
     ],
     { stdout: "pipe", stderr: "pipe" },
   );
-  let timedOut = false;
+  const timeout = { expired: false };
   const timer = setTimeout(() => {
-    timedOut = true;
+    timeout.expired = true;
     child.kill("SIGTERM");
   }, 60_000);
   const [code, stdout, stderr] = await Promise.all([
@@ -238,10 +286,10 @@ async function run(test: string | undefined, name: string) {
   ]);
   clearTimeout(timer);
   await writeFile(resolve(directory, `${name}.log`), stdout + stderr);
-  if (timedOut) return "timeout";
+  if (timeout.expired) return "timeout";
   let data: TestReport;
   try {
-    data = JSON.parse(await readFile(report, "utf8")) as TestReport;
+    data = testReportSchema.parse(JSON.parse(await readFile(report, "utf8")));
   } catch {
     return "error";
   }
@@ -255,7 +303,7 @@ for (const [file, , changes] of groups) {
 }
 if (process.argv.includes("--check")) {
   const count = groups.reduce((total, [, , changes]) => total + changes.length, 0);
-  console.log(`Validated ${count} mutation targets`);
+  await Bun.write(Bun.stdout, `Validated ${count} mutation targets\n`);
   process.exit(0);
 }
 await mkdir(directory, { recursive: true });
@@ -293,7 +341,7 @@ for (const [file, test, changes] of groups)
       const equivalence = outcome === "survived" ? equivalentReason(file, from) : undefined;
       const status = equivalence ? "equivalent" : outcome;
       results.push({ file, from, to, status, equivalence });
-      console.log(`${results.length}: ${status} ${file}: ${from} -> ${to}`);
+      process.stdout.write(`${results.length}: ${status} ${file}: ${from} -> ${to}\n`);
     } finally {
       restore();
     }
@@ -307,7 +355,7 @@ const counts = Object.fromEntries(
     results.filter((r) => r.status === status).length,
   ]),
 );
-console.log(
+process.stdout.write(
   JSON.stringify(
     {
       ...counts,
@@ -316,6 +364,6 @@ console.log(
     },
     null,
     2,
-  ),
+  ) + "\n",
 );
 if (counts.survived || counts.error || counts.timeout) process.exitCode = 1;

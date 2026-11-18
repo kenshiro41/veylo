@@ -1,0 +1,321 @@
+import {
+  registerFixtureHooks,
+  db,
+  request,
+  eventMessage,
+  errorMessage,
+  receive,
+} from "./worker-runtime.fixture";
+import { requireValue } from "../tests/fixtures/required";
+import { pullSchema } from "../packages/shared/src/index";
+import { expect, test } from "bun:test";
+import { tokenHash } from "../packages/auth/src/index";
+import { encryptedItem } from "../tests/fixtures/encrypted";
+import legacy from "../tests/fixtures/legacy-backup.json";
+registerFixtureHooks();
+test("different accounts share only their joined workspace over HTTP, R2 and WebSocket", async () => {
+  const { memberVault, memberHeaders } = await registerWorkspaceMember();
+  const { workspaceId, envelope, access, join } = await provisionSharedWorkspace(
+    memberHeaders,
+    memberVault,
+  );
+  const sharedPage = crypto.randomUUID();
+  const sockets = [];
+  for (const sessionToken of ["owner-token", "member-token"]) {
+    const response = await request(`/pages/${sharedPage}/socket?workspace=${workspaceId}`, {
+      headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${sessionToken}` },
+    });
+    expect(response.status).toBe(101);
+    requireValue(response.webSocket).accept();
+    sockets.push(requireValue(response.webSocket));
+  }
+  const [owner, member] = sockets;
+  try {
+    const { item, asset } = await confirmSharedPageAndAttachment({
+      sharedPage,
+      workspaceId,
+      member,
+      owner,
+      memberHeaders,
+      envelope,
+      memberVault,
+    });
+    const unused = await rotateWorkspaceAfterRevocation({
+      envelope,
+      workspaceId,
+      access,
+      asset,
+      memberHeaders,
+      sharedPage,
+      join,
+      item,
+      member,
+      owner,
+    });
+    const renewed = { ...unused, id: crypto.randomUUID(), keyVersion: 2 };
+    expect(
+      (
+        await request(`/workspaces/${workspaceId}/invitations`, {
+          method: "POST",
+          body: JSON.stringify(renewed),
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await request("/workspaces/join", {
+          method: "POST",
+          headers: memberHeaders,
+          body: JSON.stringify({ ...join, id: renewed.id, token: renewed.token }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).status,
+    ).toBe(200);
+  } finally {
+    owner.close(1000);
+    member.close(1000);
+  }
+}, 15000);
+
+async function registerWorkspaceMember() {
+  const memberId = crypto.randomUUID();
+  const memberVault = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const memberBundle = {
+    ...legacy.bundle,
+    id: memberId,
+    vaults: [{ ...legacy.bundle.vaults[0], id: memberVault }],
+  };
+  await db.batch([
+    db
+      .prepare("INSERT INTO users (id, bundle, created_at) VALUES (?, ?, ?)")
+      .bind(memberId, JSON.stringify(memberBundle), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
+      )
+      .bind(memberVault, memberId, Date.now()),
+    db
+      .prepare(
+        "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at) VALUES (?, ?, ?, 'member', 'approved', ?, ?)",
+      )
+      .bind(deviceId, memberId, deviceId, Date.now(), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        await tokenHash("member-token"),
+        memberId,
+        deviceId,
+        Date.now() + 600000,
+        Date.now(),
+        Date.now(),
+      ),
+  ]);
+  const memberHeaders = { Cookie: "__Host-veylo_session=member-token" };
+  return { memberVault, memberHeaders };
+}
+
+async function provisionSharedWorkspace(
+  memberHeaders: { Cookie: string },
+  memberVault: `${string}-${string}-${string}-${string}-${string}`,
+) {
+  const workspaceId = crypto.randomUUID();
+  const envelope = legacy.bundle.vaults[0].master;
+  const access = { vaultId: legacy.bundle.vaults[0].id, keyVersion: 1, wrappedKey: envelope };
+  const workspace = { id: workspaceId, ownerId: legacy.bundle.id, metadata: envelope, access };
+  expect(
+    (await request("/workspaces", { method: "POST", body: JSON.stringify(workspace) })).status,
+  ).toBe(201);
+  expect((await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).status).toBe(
+    404,
+  );
+  const id = crypto.randomUUID();
+  const token = "A".repeat(43);
+  expect(
+    (
+      await request(`/workspaces/${workspaceId}/invitations`, {
+        method: "POST",
+        body: JSON.stringify({ id, token, encryptedKey: envelope }),
+      })
+    ).status,
+  ).toBe(201);
+  const join = { id, token, access: { ...access, vaultId: memberVault } };
+  expect(
+    (
+      await request("/workspaces/join", {
+        method: "POST",
+        headers: memberHeaders,
+        body: JSON.stringify(join),
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await request("/workspaces/join", {
+        method: "POST",
+        headers: memberHeaders,
+        body: JSON.stringify(join),
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await request(`/workspaces/${workspaceId}`, {
+        method: "PUT",
+        headers: memberHeaders,
+        body: JSON.stringify({ metadata: envelope }),
+      })
+    ).status,
+  ).toBe(403);
+  return { workspaceId, envelope, access, join };
+}
+
+async function confirmSharedPageAndAttachment({
+  sharedPage,
+  workspaceId,
+  member,
+  owner,
+  memberHeaders,
+  envelope,
+  memberVault,
+}: {
+  sharedPage: string;
+  workspaceId: string;
+  member: Parameters<typeof receive>[0];
+  owner: Parameters<typeof receive>[0];
+  memberHeaders: { Cookie: string };
+  envelope: (typeof legacy.bundle.vaults)[number]["master"];
+  memberVault: string;
+}) {
+  const item = encryptedItem({ id: sharedPage, vaultId: workspaceId });
+  const ack = receive(member, "ack");
+  const event = receive(owner, "event");
+  member.send(JSON.stringify({ id: item.revisionId, baseVersion: 0, item }));
+  expect(eventMessage(await ack).item).toEqual(item);
+  expect(eventMessage(await event).item).toEqual(item);
+  const shared = pullSchema.parse(
+    await (await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).json(),
+  );
+  expect(shared.events.map((e) => e.item)).toEqual([item]);
+  const personal = pullSchema.parse(
+    await (await request("/sync", { headers: memberHeaders })).json(),
+  );
+  expect(personal.events).toEqual([]);
+  const asset = {
+    id: crypto.randomUUID(),
+    vaultId: workspaceId,
+    keyVersion: 1,
+    wrappedKey: envelope,
+    content: envelope,
+  };
+  expect(
+    (
+      await request(`/files/${asset.id}`, {
+        method: "PUT",
+        headers: memberHeaders,
+        body: JSON.stringify(asset),
+      })
+    ).status,
+  ).toBe(200);
+  expect(await (await request(`/files/${asset.id}`)).json()).toEqual(asset);
+  const rejected = receive(member, "error");
+  const wrong = { ...item, vaultId: memberVault, revisionId: crypto.randomUUID() };
+  member.send(JSON.stringify({ id: wrong.revisionId, baseVersion: 1, item: wrong }));
+  expect(errorMessage(await rejected).status).toBe(403);
+  return { item, asset };
+}
+
+type WorkspaceRotation = {
+  envelope: (typeof legacy.bundle.vaults)[number]["master"];
+  workspaceId: string;
+  access: Awaited<ReturnType<typeof provisionSharedWorkspace>>["access"];
+  asset: Awaited<ReturnType<typeof confirmSharedPageAndAttachment>>["asset"];
+  memberHeaders: { Cookie: string };
+  sharedPage: string;
+  join: Awaited<ReturnType<typeof provisionSharedWorkspace>>["join"];
+  item: Awaited<ReturnType<typeof confirmSharedPageAndAttachment>>["item"];
+  member: Parameters<typeof receive>[0];
+  owner: Parameters<typeof receive>[0];
+};
+
+async function rotateWorkspaceAfterRevocation({
+  envelope,
+  workspaceId,
+  access,
+  asset,
+  memberHeaders,
+  sharedPage,
+  join,
+  item,
+  member,
+  owner,
+}: WorkspaceRotation) {
+  const unused = { id: crypto.randomUUID(), token: "B".repeat(43), encryptedKey: envelope };
+  expect(
+    (
+      await request(`/workspaces/${workspaceId}/invitations`, {
+        method: "POST",
+        body: JSON.stringify(unused),
+      })
+    ).status,
+  ).toBe(201);
+  expect(
+    (
+      await request(`/workspaces/${workspaceId}/stop-sharing`, {
+        method: "POST",
+        body: JSON.stringify({ access, metadata: envelope, baseVersion: 1 }),
+      })
+    ).status,
+  ).toBe(200);
+  for (const path of [`/sync?workspace=${workspaceId}`, `/files/${asset.id}`])
+    expect((await request(path, { headers: memberHeaders })).status).toBe(404);
+  expect(
+    (
+      await request(`/pages/${sharedPage}/socket?workspace=${workspaceId}`, {
+        headers: { ...memberHeaders, Upgrade: "websocket" },
+      })
+    ).status,
+  ).toBe(404);
+  expect(
+    (
+      await request("/workspaces/join", {
+        method: "POST",
+        headers: memberHeaders,
+        body: JSON.stringify({ ...join, id: unused.id, token: unused.token }),
+      })
+    ).status,
+  ).toBe(409);
+  const stale = { ...item, revisionId: crypto.randomUUID() };
+  expect(
+    (
+      await request("/sync", {
+        method: "POST",
+        body: JSON.stringify({ id: stale.revisionId, baseVersion: 1, item: stale }),
+      })
+    ).status,
+  ).toBe(422);
+  expect(
+    (
+      await request("/sync", {
+        method: "POST",
+        headers: memberHeaders,
+        body: JSON.stringify({ id: stale.revisionId, baseVersion: 1, item: stale }),
+      })
+    ).status,
+  ).toBe(404);
+  const closed = new Promise<number>((resolve) =>
+    member.addEventListener("close", (candidateEvent2) => resolve(candidateEvent2.code), {
+      once: true,
+    }),
+  );
+  const fresh = { ...item, keyVersion: 2, revisionId: crypto.randomUUID() };
+  const nextAck = receive(owner, "ack");
+  owner.send(JSON.stringify({ id: fresh.revisionId, baseVersion: 1, item: fresh }));
+  expect(eventMessage(await nextAck)).toMatchObject({ item: fresh, version: 2 });
+  expect(await closed).toBe(1008);
+  return unused;
+}

@@ -1,5 +1,18 @@
-import Dexie, { type EntityTable } from "dexie";
-import type { EncryptedItem, KeyBundle, Mutation, SyncEvent, Attachment } from "@veylo/shared";
+import {
+  eventSchema,
+  type EncryptedItem,
+  type Mutation,
+  type SyncEvent,
+  type Attachment,
+  keyBundleSchema,
+  recordSchema,
+} from "@veylo/shared";
+import { Dexie, type EntityTable } from "dexie";
+
+const quarantineVersionSchema = recordSchema
+  .transform((entry) => ({ version: eventSchema.shape.version.parse(entry.version) }))
+  .optional();
+
 export interface LocalItem {
   id: string;
   item: EncryptedItem;
@@ -60,7 +73,7 @@ export class LocalStore extends Dexie {
     });
   }
   async bundle() {
-    return (await this.meta.get("bundle"))?.value as KeyBundle | undefined;
+    return keyBundleSchema.optional().parse((await this.meta.get("bundle"))?.value);
   }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
@@ -80,14 +93,13 @@ export class LocalStore extends Dexie {
   async quarantine(item: EncryptedItem, version: number, cursor?: number) {
     await this.transaction("rw", [this.items, this.queue, this.conflicts, this.meta], async () => {
       const key = `quarantine:${item.vaultId}:${item.id}`;
-      const previous = (await this.meta.get(key))?.value as { version: number } | undefined;
+      const previous = quarantineVersionSchema.parse((await this.meta.get(key))?.value);
       const current = await this.items.get(item.id);
       if (current && current.item.vaultId !== item.vaultId)
         throw new Error("アイテムの保管庫が一致しません");
       const conflict = await this.conflicts.get(item.id);
       if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
-      if (version <= latestVersion(current, previous, conflict)) return;
-      // Keep only the latest rejected ciphertext per page, outside usable data and history.
+      if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
       await this.meta.put({ key, value: { item, version } });
       if (current) {
         await this.items.update(item.id, { version });
@@ -102,8 +114,9 @@ export class LocalStore extends Dexie {
     if (cursor > head) await this.meta.put({ key, value: cursor });
   }
   private async shouldApply(event: SyncEvent, current: LocalItem | undefined) {
-    const rejected = (await this.meta.get(`quarantine:${event.item.vaultId}:${event.item.id}`))
-      ?.value as { version: number } | undefined;
+    const rejected = quarantineVersionSchema.parse(
+      (await this.meta.get(`quarantine:${event.item.vaultId}:${event.item.id}`))?.value,
+    );
     if (rejected && event.version <= rejected.version) return false;
     const known = await this.revisions.get(event.item.revisionId);
     assertRevisionVersion(known?.version, event.version);

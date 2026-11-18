@@ -1,0 +1,188 @@
+import { vi, expect, it } from "vitest";
+vi.mock("@veylo/db", async () => {
+  const { accounts, items } = await import("./api-mocks");
+  return {
+    D1AccountRepository: function () {
+      return accounts;
+    },
+    D1ItemRepository: function () {
+      return items;
+    },
+  };
+});
+vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import {
+  registerFixtureHooks,
+  accounts,
+  items,
+  bundle,
+  userId,
+  deviceId,
+  session,
+  call,
+  result,
+} from "./api.fixture";
+import { encryptedItem } from "../../../tests/fixtures/encrypted";
+import { REAUTH_LIFETIME } from "../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+registerFixtureHooks();
+it("returns only the current account's keys, devices, and sessions", async () => {
+  accounts.listDevices.mockResolvedValue([{ id: deviceId }]);
+  accounts.listSessions.mockResolvedValue([{ deviceId }]);
+  expect(await result(await call("/keys"))).toEqual({ status: 200, body: { bundle, version: 1 } });
+  expect(await result(await call("/devices"))).toEqual({ status: 200, body: [{ id: deviceId }] });
+  expect(await result(await call("/sessions"))).toEqual({ status: 200, body: [{ deviceId }] });
+  expect(accounts.listDevices).toHaveBeenCalledWith(userId);
+  expect(accounts.listSessions).toHaveBeenCalledWith(userId);
+});
+it("requires recent authentication for key and device changes at the exact expiry boundary", async () => {
+  const now = 1_800_000_000_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    accounts.session.mockResolvedValue({
+      session: { ...session, reauthAt: now - REAUTH_LIFETIME - 1 },
+      device: { status: "approved" },
+    });
+    for (const [path, body] of [
+      ["/keys", { bundle, baseVersion: 1 }],
+      ["/sessions/revoke", {}],
+      [`/devices/${deviceId}/approve`, {}],
+      [`/devices/${deviceId}/revoke`, {}],
+    ] as const)
+      expect(await result(await call(path, body))).toEqual({
+        status: 403,
+        body: { error: "REAUTH_REQUIRED" },
+      });
+    accounts.session.mockResolvedValue({
+      session: { ...session, reauthAt: now - REAUTH_LIFETIME },
+      device: { status: "approved" },
+    });
+    accounts.changeDevice.mockResolvedValue(true);
+    expect((await call(`/devices/${deviceId}/revoke`, {})).status).toBe(200);
+  } finally {
+    clock.mockRestore();
+  }
+});
+it.each(["approve", "revoke"])(
+  "applies %s only to an owned device and returns 404 when unavailable",
+  async (action) => {
+    accounts.changeDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await result(await call(`/devices/${deviceId}/${action}`, {}))).toEqual({
+      status: 200,
+      body: { ok: true },
+    });
+    expect(accounts.changeDevice).toHaveBeenCalledWith(userId, deviceId, action);
+    expect((await call(`/devices/${deviceId}/${action}`, {})).status).toBe(404);
+    expect((await call(`/devices/invalid/${action}`, {})).status).toBe(400);
+    expect((await call(`/devices/${deviceId}/other`, {})).status).toBe(400);
+  },
+);
+it("accepts compatible key updates and a single-version rotation, rejecting stale compare-and-swap", async () => {
+  accounts.updateKeys
+    .mockResolvedValueOnce({ bundleVersion: 2 })
+    .mockResolvedValueOnce({ bundleVersion: 2 })
+    .mockImplementationOnce(async () => {});
+  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toEqual({
+    status: 200,
+    body: { version: 2 },
+  });
+  const rotated = {
+    ...bundle,
+    vaults: bundle.vaults.map((v) => ({
+      ...v,
+      keyVersion: v.keyVersion + 1,
+      previous: [
+        ...v.previous,
+        { keyVersion: v.keyVersion, master: v.master, recovery: v.recovery },
+      ],
+    })),
+  };
+  expect((await call("/keys", { bundle: rotated, baseVersion: 1 })).status).toBe(200);
+  expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
+  expect((await call("/keys", { bundle, baseVersion: 2 })).status).toBe(409);
+  expect(
+    await result(
+      await call("/keys", { bundle: { ...bundle, id: crypto.randomUUID() }, baseVersion: 2 }),
+    ),
+  ).toEqual({ status: 409, body: { error: "KEY_CONFLICT" } });
+  accounts.account.mockImplementationOnce(async () => {});
+  expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
+});
+it.each(["account", "vault-id", "vault-kind", "version-jump", "missing-vault", "history-loss"])(
+  "rejects a key update that changes %s",
+  async (kind) => {
+    const changed = structuredClone(bundle);
+    if (kind === "account") changed.id = crypto.randomUUID();
+    if (kind === "vault-id") changed.vaults[0].id = crypto.randomUUID();
+    if (kind === "vault-kind")
+      (changed.vaults = changed.vaults.toReversed()).forEach((v, i) => {
+        v.kind = i === 0 ? "notes" : "passwords";
+      });
+    if (kind === "version-jump") changed.vaults[0].keyVersion += 2;
+    if (kind === "missing-vault") changed.vaults.pop();
+    if (kind === "history-loss")
+      accounts.account.mockResolvedValueOnce({
+        bundle: {
+          ...bundle,
+          vaults: bundle.vaults.map((v) => ({
+            ...v,
+            previous: [{ keyVersion: 1, master: v.master, recovery: v.recovery }],
+          })),
+        },
+        bundleVersion: 1,
+      });
+    expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
+      status: 400,
+      body: { error: "VAULT_IDENTITY_MISMATCH" },
+    });
+    expect(accounts.updateKeys).not.toHaveBeenCalled();
+  },
+);
+it.each(["0", "1", "9007199254740991"])("accepts safe sync cursor %s", async (cursor) => {
+  items.pull.mockResolvedValueOnce({ events: [], cursor: Number(cursor), more: false });
+  expect((await call(`/sync?cursor=${cursor}`)).status).toBe(200);
+  expect(items.pull).toHaveBeenCalledWith(userId, Number(cursor));
+});
+it.each(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
+  "rejects unsafe sync cursor %s",
+  async (cursor) => {
+    expect((await call(`/sync?cursor=${cursor}`)).status).toBe(400);
+    expect(items.pull).not.toHaveBeenCalled();
+  },
+);
+it("defaults a missing cursor to zero and preserves repository error semantics", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  items.pull.mockResolvedValueOnce({ events: [], cursor: 0, more: false });
+  expect(await result(await call("/sync"))).toEqual({
+    status: 200,
+    body: { events: [], cursor: 0, more: false },
+  });
+  expect(items.pull).toHaveBeenCalledWith(userId, 0);
+  for (const [error, status, message] of [
+    ["SYNC_ROLLBACK", 409, "SYNC_ROLLBACK"],
+    ["MUTATION_REUSE", 409, "MUTATION_REUSE"],
+    ["ITEM_NOT_FOUND", 404, "NOT_FOUND"],
+    ["SQL secret detail", 500, "REQUEST_FAILED"],
+  ] as const) {
+    items.pull.mockRejectedValueOnce(new Error(error));
+    expect(await result(await call("/sync?cursor=1"))).toEqual({
+      status,
+      body: { error: message },
+    });
+  }
+  expect(logged).toHaveBeenCalledExactlyOnceWith("API_REQUEST_FAILED");
+});
+it("logs only a fixed failure code when a database write error contains private parameters", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  items.push.mockRejectedValueOnce(
+    new Error(
+      `Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${item.id},${JSON.stringify(item)}`,
+      { cause: new Error("private database diagnostic") },
+    ),
+  );
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 500,
+    body: { error: "REQUEST_FAILED" },
+  });
+  expect(logged).toHaveBeenCalledExactlyOnceWith("API_REQUEST_FAILED");
+});

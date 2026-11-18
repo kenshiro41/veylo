@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { report } from "../application/vault.client";
-
 export function run(action: () => Promise<unknown>) {
-  void (async () => {
+  (async () => {
     await action();
   })().catch(report);
 }
-
 export function useAsyncAction() {
   const active = useRef(false);
   const running = useRef(false);
@@ -27,18 +25,32 @@ export function useAsyncAction() {
     running.current = true;
     setBusy(true);
     setMessage("");
-    try {
-      const result = await action();
-      if (active.current) {
+    return performAction(
+      action,
+      (result) => {
+        if (!active.current) return;
         completed?.(result);
         setMessage(success);
-      }
-    } catch (error) {
-      report(error);
-    } finally {
-      running.current = false;
-      if (active.current) setBusy(false);
-    }
+      },
+      () => {
+        running.current = false;
+        if (active.current) setBusy(false);
+      },
+    );
   };
   return { busy, message, perform };
+}
+
+async function performAction<T>(
+  action: () => Promise<T>,
+  complete: (result: T) => void,
+  finish: () => void,
+) {
+  try {
+    complete(await action());
+  } catch (error) {
+    report(error);
+  } finally {
+    finish();
+  }
 }

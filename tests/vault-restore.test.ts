@@ -1,0 +1,323 @@
+const fail = () => {
+  throw new Error("disk full during conflict resolution");
+};
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { requireValue } from "./fixtures/required";
+import { expect, it, vi } from "vitest";
+import {
+  attachmentUrl,
+  backup,
+  conflicts,
+  renameWorkspace,
+  db,
+  history,
+  lockVault,
+  openVault,
+  resolve,
+  restore,
+  rotate,
+  save,
+  updatePage,
+  updatePassword,
+  uploadAttachment,
+  useVault,
+  verifyMaster,
+} from "../apps/web/src/application/vault.client";
+import { createItem } from "../packages/core/src/index";
+import {
+  createBackup,
+  decryptItem,
+  encryptAttachment,
+  encryptItem,
+  itemKey,
+  setup,
+  unlock,
+  encode,
+} from "../packages/crypto/src/index";
+registerFixtureHooks();
+it("restores missing pages and attachments into an empty store and queues them for sync", async () => {
+  const item = createItem();
+  await save(item);
+  await uploadAttachment(new File(["bytes"], "file"), item);
+  const text = await backup(password);
+  await lockVault();
+  await db.delete();
+  await db.open();
+  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  await restore(text, initial.recoveryKey, true);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 1 });
+  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await db.revisions.count()).toBe(1);
+  expect((await db.attachments.toArray())[0].uploaded).toBe(0);
+});
+it("rejects backups with payload identity mismatches before importing data", async () => {
+  const v = initial.bundle.vaults[0];
+  const item = createItem();
+  const encrypted = await encryptItem(requireValue(initial.keys.get(v.id)), v.id, 1, item.id, {
+    ...item,
+    id: crypto.randomUUID(),
+  });
+  const invalid = await createBackup(initial.bundle, initial.keys, [encrypted], []);
+  await expect(restore(JSON.stringify(invalid), initial.recoveryKey, true)).rejects.toThrow(
+    "識別情報",
+  );
+  expect(await db.items.count()).toBe(0);
+});
+it("rejects a different vault or incompatible key bundle without losing current pages", async () => {
+  await save(createItem());
+  const other = await setup(password);
+  const foreign = await createBackup(other.bundle, other.keys, [], []);
+  await expect(restore(JSON.stringify(foreign), other.recoveryKey, true)).rejects.toThrow(
+    "別の保管庫",
+  );
+  const compatible = await createBackup(initial.bundle, initial.keys, [], []);
+  await db.meta.put({
+    key: "bundle",
+    value: { ...initial.bundle, kdf: { ...initial.bundle.kdf, salt: "AAAAAAAAAAAAAAAAAAAAAA" } },
+  });
+  await expect(restore(JSON.stringify(compatible), initial.recoveryKey, true)).rejects.toThrow(
+    "既存の鍵",
+  );
+  expect(await db.items.count()).toBe(1);
+});
+it.each(["local", "remote", "both"] as const)(
+  "resolves conflicts choosing %s and keeps the expected content",
+  async (choice) => {
+    const item = { ...createItem(), title: "local title" };
+    await save(item);
+    const local = requireValue(await db.items.get(item.id)).item;
+    const v = initial.bundle.vaults[0];
+    const remote = await encryptItem(requireValue(initial.keys.get(v.id)), v.id, 1, item.id, {
+      ...item,
+      title: "remote title",
+    });
+    await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+    const listed = await conflicts();
+    expect(listed[0].localItem).toEqual(item);
+    expect(listed[0].remoteItem.title).toBe("remote title");
+    await resolve(item.id, choice);
+    expect(await db.conflicts.count()).toBe(0);
+    const pages = useVault.getState().items;
+    expect(pages.map((page) => page.title).toSorted()).toEqual(
+      choice === "both"
+        ? ["local title（競合コピー）", "remote title"]
+        : [choice === "local" ? "local title" : "remote title"],
+    );
+    expect(await db.queue.count()).toBe(choice === "remote" ? 0 : 1);
+    if (choice === "local") expect((await db.queue.toArray())[0].baseVersion).toBe(2);
+    if (choice === "both") expect(pages.find((page) => page.id !== item.id)?.parentId).toBeNull();
+    await expect(resolve("missing", choice)).resolves.toBeUndefined();
+  },
+);
+it.each(["local", "both"] as const)(
+  "keeps the entire conflict and outbox when saving the %s resolution fails",
+  async (choice) => {
+    const item = { ...createItem(), title: "local title" };
+    await save(item);
+    const row = requireValue(await db.items.get(item.id));
+    const vault = initial.bundle.vaults[0];
+    const remote = await encryptItem(
+      requireValue(initial.keys.get(vault.id)),
+      vault.id,
+      1,
+      item.id,
+      { ...item, title: "remote title" },
+    );
+    const conflict = { id: item.id, local: row.item, remote, version: 2 };
+    await db.conflicts.put(conflict);
+    const queue = await db.queue.toArray();
+    const revisions = await db.revisions.toArray();
+    db.queue.hook("creating", fail);
+    try {
+      await expect(resolve(item.id, choice)).rejects.toThrow("disk full");
+    } finally {
+      db.queue.hook("creating").unsubscribe(fail);
+    }
+    expect(await db.items.get(item.id)).toEqual(row);
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.conflicts.get(item.id)).toEqual(conflict);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+  },
+);
+it("resolves with the latest local edit instead of the stale conflict preview", async () => {
+  const item = { ...createItem(), title: "initial local edit" };
+  await save(item);
+  const local = requireValue(await db.items.get(item.id)).item;
+  const vault = initial.bundle.vaults[0];
+  const remote = await encryptItem(requireValue(initial.keys.get(vault.id)), vault.id, 1, item.id, {
+    ...item,
+    title: "remote title",
+  });
+  await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+  await updatePage(item.id, { title: "new edit after conflict detection" });
+  await resolve(item.id, "local");
+  expect(useVault.getState().items[0].title).toBe("new edit after conflict detection");
+});
+it("authenticates the remote choice before removing local edits", async () => {
+  const item = createItem();
+  await save(item);
+  const row = requireValue(await db.items.get(item.id));
+  const remote = { ...row.item, content: { ...row.item.content, data: "AAAA" } };
+  const conflict = { id: item.id, local: row.item, remote, version: 2 };
+  await db.conflicts.put(conflict);
+  const queue = await db.queue.toArray();
+  await expect(resolve(item.id, "remote")).rejects.toThrow();
+  expect(await db.items.get(item.id)).toEqual(row);
+  expect(await db.queue.toArray()).toEqual(queue);
+  expect(await db.conflicts.get(item.id)).toEqual(conflict);
+});
+it("keeps both conflict choices when the local title is already at its length limit", async () => {
+  const item = { ...createItem(), title: "A".repeat(300) };
+  await save(item);
+  const local = requireValue(await db.items.get(item.id)).item;
+  const vault = initial.bundle.vaults[0];
+  const remote = await encryptItem(requireValue(initial.keys.get(vault.id)), vault.id, 1, item.id, {
+    ...item,
+    title: "remote title",
+  });
+  await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+  await resolve(item.id, "both");
+  expect(useVault.getState().items).toHaveLength(2);
+  expect(useVault.getState().items.find((page) => page.id !== item.id)?.title).toHaveLength(300);
+});
+it("opens renamed personal workspaces after rotating their vault key", async () => {
+  await renameWorkspace("個人メモ");
+  const item = createItem();
+  await save(item);
+  await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+  expect(useVault.getState().workspaces[0].name).toBe("個人メモ");
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().workspaces[0].name).toBe("個人メモ");
+  expect(useVault.getState().items).toEqual([item]);
+});
+it.each([
+  [new Uint8Array([137, 80, 78, 71]), "image/png"],
+  [new Uint8Array([255, 216, 255]), "image/jpeg"],
+  [new TextEncoder().encode("GIF89a"), "image/gif"],
+  [new TextEncoder().encode("GIF87a"), "image/gif"],
+  [new TextEncoder().encode("RIFF0000WEBP"), "image/webp"],
+  [new TextEncoder().encode("<svg>script</svg>"), "application/octet-stream"],
+  [new Uint8Array(), "application/octet-stream"],
+])(
+  "serves decrypted attachment bytes with the detected safe type %s -> %s",
+  async (bytes, type) => {
+    const url = await uploadAttachment(new File([bytes], "untrusted.html"), createItem());
+    const objectUrl = await attachmentUrl(url);
+    try {
+      const response = await fetch(objectUrl);
+      expect(response.headers.get("Content-Type")).toBe(type);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  },
+);
+it("refuses external attachment URLs and mismatched IDs from the server", async () => {
+  await expect(attachmentUrl("https://example.org/tracker.png")).rejects.toThrow("外部");
+  const v = initial.bundle.vaults[0];
+  const asset = await encryptAttachment(
+    requireValue(initial.keys.get(v.id)),
+    v.id,
+    1,
+    new Uint8Array([1]),
+  );
+  const fetch = mockApi(() => asset);
+  await expect(attachmentUrl(`veylo-file:${crypto.randomUUID()}`)).rejects.toThrow("添付ID");
+  expect(await db.attachments.count()).toBe(0);
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
+  expect(await attachmentUrl(`veylo-file:${asset.id}`)).toBe("blob:test");
+  expect((await db.attachments.get(asset.id))?.uploaded).toBe(1);
+  await attachmentUrl(`veylo-file:${asset.id}`);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(createUrl).toHaveBeenCalledTimes(2);
+}); // Characterizations of unauthenticated cache entries; success means the defect was reproduced.
+it.each(["gcm", "foreign-vault"])(
+  "SA-05: a %s attachment cache blocks retry and backup",
+  async (kind) => {
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([1, 2, 3]));
+    const forged =
+      kind === "gcm"
+        ? { ...good, content: { ...good.content, data: encode(new Uint8Array(32)) } }
+        : await encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id);
+    const local = await uploadAttachment(new File(["local"], "local.txt"), createItem());
+    await save({ ...createItem(), title: "unsent page" });
+    const queue = await db.queue.toArray();
+    let served = forged;
+    const fetch = mockApi(() => served);
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:audit");
+    const reference = `veylo-file:${good.id}`;
+    await expect(attachmentUrl(reference)).rejects.toThrow();
+    expect((await db.attachments.get(good.id))?.asset).toEqual(forged);
+    served = good;
+    await expect(attachmentUrl(reference)).rejects.toThrow();
+    await expect(backup(password)).rejects.toThrow();
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+    await expect(attachmentUrl(reference)).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(createUrl).not.toHaveBeenCalled();
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await attachmentUrl(local)).toBe("blob:audit"); // Removing only the failed remote cache proves the valid server response is usable.
+    await db.attachments.delete(good.id);
+    expect(await attachmentUrl(reference)).toBe("blob:audit");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await expect(backup(password)).resolves.toContain(good.id);
+    expect(await db.queue.toArray()).toEqual(queue);
+  },
+);
+it("does not expose a downloaded attachment after the vault locks during the download", async () => {
+  const v = initial.bundle.vaults[0];
+  const asset = await encryptAttachment(
+    requireValue(initial.keys.get(v.id)),
+    v.id,
+    1,
+    new Uint8Array([1]),
+  );
+  mockApi(async () => {
+    await lockVault();
+    return asset;
+  });
+  await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow();
+  expect(useVault.getState().phase).toBe("locked");
+  expect((await db.attachments.get(asset.id))?.asset).toEqual(asset);
+});
+it("rewraps the master password while keeping existing content and recovery access", async () => {
+  const item = createItem();
+  await save(item);
+  await verifyMaster(password);
+  await updatePassword(password, "replacement master password");
+  await expect(verifyMaster(password)).rejects.toThrow();
+  await lockVault();
+  await openVault("replacement master password");
+  expect(useVault.getState().items).toEqual([item]);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items).toEqual([item]);
+});
+it("rotates keys and reencrypts current items and tombstones while retaining old history", async () => {
+  const item = createItem();
+  await save(item);
+  const deleted = createItem();
+  await save(deleted, true);
+  await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
+  expect((await db.items.toArray()).map((row) => row.item.keyVersion)).toEqual([2, 2]);
+  expect((await db.items.get(deleted.id))?.item.deleted).toBe(true);
+  expect(await history(item.id)).toHaveLength(2);
+  const reopened = await unlock(requireValue(await db.bundle()), initial.recoveryKey, true);
+  for (const row of await db.items.toArray())
+    expect(await decryptItem(itemKey(reopened, row.item), row.item)).toMatchObject(
+      row.id === item.id ? item : deleted,
+    );
+});
+it("locks and clears content when rotation fails", async () => {
+  await save(createItem());
+  await expect(
+    rotate(initial.bundle.vaults[0].id, "wrong password", initial.recoveryKey),
+  ).rejects.toThrow();
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
+  expect(await db.bundle()).toEqual(initial.bundle);
+});

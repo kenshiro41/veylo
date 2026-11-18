@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { Button } from "@astryxdesign/core/Button";
@@ -7,17 +7,18 @@ import { Brand, Modal, ErrorNotice } from "./components.client";
 import { Icon } from "./icon";
 import { useAppLifecycle, useTheme } from "./use-app-lifecycle";
 import { usePageNavigation } from "./use-page-navigation";
-import type { Panel } from "./panel";
+import { type Panel } from "./panel";
 import Gate from "./gate.client";
 import Workspace from "./workspace.client";
 import Panels from "./panels.client";
 import TurnstileChallenge from "./turnstile.client";
-
 export function RoutedApp() {
   usePageNavigation();
   return <App />;
 }
-
+function useOpenRestore(panel: (panel: Panel) => void) {
+  return () => panel("restore");
+}
 function VaultScreen({
   dark,
   toggleDark,
@@ -29,6 +30,7 @@ function VaultScreen({
   onCreated: (key: string) => void;
   panel: (panel: Panel) => void;
 }) {
+  const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   if (phase === "loading")
@@ -38,19 +40,22 @@ function VaultScreen({
         <span>保管庫を準備しています…</span>
       </div>
     );
-  if (phase !== "open") return <Gate onCreated={onCreated} onRestore={() => panel("restore")} />;
+  if (phase !== "open") return <Gate onCreated={onCreated} onRestore={handleRestore} />;
   return <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />;
 }
-
 function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () => void }) {
   return (
-    <button className="gate-theme icon-button" aria-label="テーマ切り替え" onClick={toggleDark}>
+    <button
+      type="button"
+      className="gate-theme icon-button"
+      aria-label="テーマ切り替え"
+      onClick={toggleDark}
+    >
       <Icon name={dark ? "sun" : "moon"} />
     </button>
   );
 }
-
-export default function App() {
+function useAppModel() {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
@@ -64,12 +69,45 @@ export default function App() {
       }),
     [],
   );
-  const onLocked = useCallback(() => {
+  const onLocked = () => {
     setPanel(null);
     setRecovery("");
-  }, []);
+  };
   useAppLifecycle(onLocked);
   const showRecovery = Boolean(recovery) && phase === "open";
+  const close = () => setRecovery("");
+  const handleClick = () => setRecovery("");
+  const close2 = () => setPanel(null);
+  return {
+    dark,
+    toggleDark,
+    setRecovery,
+    setPanel,
+    phase,
+    showRecovery,
+    closeDialog: close,
+    recovery,
+    handleClick: handleClick,
+    panel,
+    workspaceId,
+    closeDialog2: close2,
+  };
+}
+export default function App() {
+  const {
+    dark,
+    toggleDark,
+    setRecovery,
+    setPanel,
+    phase,
+    showRecovery,
+    closeDialog,
+    recovery,
+    handleClick,
+    panel,
+    workspaceId,
+    closeDialog2,
+  } = useAppModel();
   return (
     <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
       <div className={`app ${dark ? "dark" : ""}`}>
@@ -77,24 +115,20 @@ export default function App() {
         <VaultScreen dark={dark} toggleDark={toggleDark} onCreated={setRecovery} panel={setPanel} />
         {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
         {showRecovery && (
-          <Modal title="復旧キーを保管してください" close={() => setRecovery("")}>
+          <Modal title="復旧キーを保管してください" close={closeDialog}>
             <p>
               マスターパスワードを忘れたときに必要です。このキーを持つ人は保管庫を解除できます。安全な場所に書き留めてください。
             </p>
             <code className="recovery-key">{recovery}</code>
             <p className="muted">この画面を閉じると、復旧キーは再表示できません。</p>
-            <Button
-              label="安全な場所に保管しました"
-              variant="primary"
-              onClick={() => setRecovery("")}
-            />
+            <Button label="安全な場所に保管しました" variant="primary" onClick={handleClick} />
           </Modal>
         )}
         {panel && (
           <Panels
             key={panel === "restore" ? panel : `${panel}:${workspaceId}`}
             panel={panel}
-            close={() => setPanel(null)}
+            close={closeDialog2}
             open={setPanel}
           />
         )}

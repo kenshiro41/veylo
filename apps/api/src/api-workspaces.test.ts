@@ -1,0 +1,213 @@
+import { vi, expect, it } from "vitest";
+vi.mock("@veylo/db", async () => {
+  const { accounts, items } = await import("./api-mocks");
+  return {
+    D1AccountRepository: function () {
+      return accounts;
+    },
+    D1ItemRepository: function () {
+      return items;
+    },
+  };
+});
+vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { recordSchema } from "@veylo/shared";
+import {
+  registerFixtureHooks,
+  accounts,
+  items,
+  bundle,
+  userId,
+  session,
+  env,
+  pages,
+  call,
+  result,
+} from "./api.fixture";
+import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+import { requireValue } from "../../../tests/fixtures/required";
+import { app } from "./index";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+registerFixtureHooks();
+it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
+  const workspace = {
+    id: crypto.randomUUID(),
+    ownerId: userId,
+    metadata: bundle.vaults[0].master,
+    access: { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: bundle.vaults[0].master },
+  };
+  accounts.listWorkspaces.mockResolvedValue([workspace]);
+  expect((await result(await call("/workspaces"))).body).toEqual([workspace]);
+  expect((await call("/workspaces", workspace)).status).toBe(201);
+  expect((await call("/workspaces", { ...workspace, ownerId: crypto.randomUUID() })).status).toBe(
+    400,
+  );
+  expect(
+    (
+      await call("/workspaces", {
+        ...workspace,
+        access: { ...workspace.access, vaultId: crypto.randomUUID() },
+      })
+    ).status,
+  ).toBe(400);
+  const sharedVault = { id: workspace.id, userId, kind: "workspace", keyVersion: 1 };
+  accounts.vault.mockResolvedValue(sharedVault);
+  expect(
+    (await call(`/workspaces/${workspace.id}`, { metadata: workspace.metadata }, "PUT")).status,
+  ).toBe(200);
+  const invitation = {
+    id: crypto.randomUUID(),
+    token: "A".repeat(43),
+    encryptedKey: workspace.metadata,
+  };
+  expect((await call(`/workspaces/${workspace.id}/invitations`, invitation)).status).toBe(201);
+  expect(accounts.addInvitation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tokenHash: expect.any(String) as unknown,
+      workspaceId: workspace.id,
+    }) as unknown,
+    1,
+    userId,
+  );
+  expect(recordSchema.parse(accounts.addInvitation.mock.calls[0][0]).tokenHash).not.toBe(
+    invitation.token,
+  );
+  accounts.vault.mockResolvedValue({ ...sharedVault, userId: crypto.randomUUID() });
+  expect(
+    (await call(`/workspaces/${workspace.id}`, { metadata: workspace.metadata }, "PUT")).status,
+  ).toBe(403);
+  expect((await call(`/workspaces/${workspace.id}/invitations`, invitation)).status).toBe(403);
+  expect((await call("/workspaces/invitations/preview", invitation)).status).toBe(404);
+  accounts.invitation.mockResolvedValue({ ...workspace, encryptedKey: invitation.encryptedKey });
+  expect((await call("/workspaces/invitations/preview", invitation)).status).toBe(200);
+  accounts.joinWorkspace.mockResolvedValue(true);
+  expect((await call("/workspaces/join", { ...invitation, access: workspace.access })).status).toBe(
+    200,
+  );
+  accounts.joinWorkspace.mockResolvedValue(false);
+  expect((await call("/workspaces/join", { ...invitation, access: workspace.access })).status).toBe(
+    409,
+  );
+});
+it("scopes shared sync to a membership and the workspace owner's stream", async () => {
+  const ownerId = crypto.randomUUID();
+  const workspaceId = crypto.randomUUID();
+  const change = encryptedItem({ vaultId: workspaceId });
+  const mutation = { id: change.revisionId, baseVersion: 0, item: change };
+  accounts.vault.mockResolvedValue({
+    id: workspaceId,
+    userId: ownerId,
+    kind: "workspace",
+    keyVersion: 1,
+  });
+  items.push.mockResolvedValue({ ok: true, event: syncEvent(change) });
+  expect((await call("/sync", mutation)).status).toBe(200);
+  expect(items.push).toHaveBeenCalledWith(ownerId, mutation, userId);
+  items.pull.mockResolvedValue({ events: [], cursor: 0, more: false });
+  expect((await call(`/sync?workspace=${workspaceId}&cursor=0`)).status).toBe(200);
+  expect(items.pull).toHaveBeenCalledWith(ownerId, 0, workspaceId);
+  accounts.vault.mockImplementation(async () => {});
+  expect((await call(`/sync?workspace=${workspaceId}`)).status).toBe(404);
+  expect((await call("/sync", mutation)).status).toBe(404);
+});
+it.each([undefined, { userId, kind: "passwords" }])(
+  "denies workspace renaming and invitations without an eligible owned vault: %j",
+  async (vault) => {
+    const id = crypto.randomUUID();
+    accounts.vault.mockResolvedValue(vault);
+    expect(
+      (await call(`/workspaces/${id}`, { metadata: bundle.vaults[0].master }, "PUT")).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(`/workspaces/${id}/invitations`, {
+          id: crypto.randomUUID(),
+          token: "A".repeat(43),
+          encryptedKey: bundle.vaults[0].master,
+        })
+      ).status,
+    ).toBe(403);
+    expect(accounts.renameWorkspace).not.toHaveBeenCalled();
+    expect(accounts.addInvitation).not.toHaveBeenCalled();
+  },
+);
+it("returns a retryable error when a saved sync event cannot be broadcast", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const mutation = { id: item.revisionId, baseVersion: 0, item };
+  items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
+  pages.get.mockReturnValue({
+    fetch: vi.fn().mockResolvedValue(new Response(null, { status: 503 })),
+  });
+  expect(await result(await call("/sync", mutation))).toEqual({
+    status: 503,
+    body: { error: "REALTIME_UNAVAILABLE" },
+  });
+  expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
+});
+it.each(["workspace", "notes", undefined])(
+  "checks workspace membership before forwarding a shared socket: %s",
+  async (kind) => {
+    const id = crypto.randomUUID();
+    const workspaceId = crypto.randomUUID();
+    accounts.vault.mockResolvedValue(kind ? { id: workspaceId, kind } : undefined);
+    const forward = vi
+      .fn<(request: WorkerRequest) => Promise<Response>>()
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    pages.get.mockReturnValue({ fetch: forward });
+    const response = await call(`/pages/${id}/socket?workspace=${workspaceId}`, undefined, "GET", {
+      Upgrade: "websocket",
+    });
+    expect(response.status).toBe(kind === "workspace" ? 204 : 404);
+    if (kind === "workspace") {
+      expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${id}`);
+      const request = forward.mock.calls[0][0];
+      expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
+      expect(request.headers.get("X-Veylo-User")).toBe(userId);
+      expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
+    } else {
+      expect(pages.get).not.toHaveBeenCalled();
+    }
+  },
+);
+it("serves public health with security headers and no storage access", async () => {
+  const response = await app.request("/api/health", {}, env);
+  expect(await result(response.clone())).toEqual({ status: 200, body: { ok: true } });
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(accounts.session).not.toHaveBeenCalled();
+});
+it("guards page sockets by exact origin, session, approval and page identity", async () => {
+  const id = crypto.randomUUID();
+  expect((await call(`/pages/${id}/socket`)).status).toBe(426);
+  expect(
+    (
+      await call(`/pages/${id}/socket`, undefined, "GET", {
+        Origin: "https://evil.example",
+        Upgrade: "websocket",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (await call("/pages/invalid/socket", undefined, "GET", { Upgrade: "websocket" })).status,
+  ).toBe(400);
+  expect(
+    (await call(`/pages/${id}/socket`, undefined, "GET", { Cookie: "", Upgrade: "websocket" }))
+      .status,
+  ).toBe(401);
+  accounts.session.mockResolvedValueOnce({ session, device: { status: "pending" } });
+  expect(
+    (await call(`/pages/${id}/socket`, undefined, "GET", { Upgrade: "websocket" })).status,
+  ).toBe(403);
+  await call(`/pages/${id}/socket`, undefined, "GET", {
+    Upgrade: "websocket",
+    "X-Veylo-User": "forged",
+  });
+  expect(pages.idFromName).toHaveBeenLastCalledWith(`${userId}:${id}`);
+  const outcome = requireValue(pages.get.mock.results.at(-1));
+  if (outcome.type !== "return") throw new Error("Expected a Durable Object stub");
+  const stub = outcome.value;
+  const forwarded = stub.fetch.mock.calls[0][0];
+  expect(forwarded.headers.get("X-Veylo-User")).toBe(userId);
+  expect(forwarded.headers.get("X-Veylo-Session")).toBe(session.id);
+});

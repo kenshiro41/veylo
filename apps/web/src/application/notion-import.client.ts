@@ -1,7 +1,7 @@
+import { recordSchema, requireValue } from "@veylo/shared";
+import { type Item, createItem, itemSchema } from "@veylo/core";
 import { BlockNoteEditor } from "@blocknote/core";
 import { Unzip, UnzipInflate } from "fflate";
-import { createItem, itemSchema, type Item } from "@veylo/core";
-
 const MB = 1024 * 1024;
 const MAX_TOTAL = 64 * MB;
 const MAX_FILES = 5000;
@@ -10,7 +10,6 @@ export interface NotionImport {
   attachments: { reference: string; bytes: Uint8Array }[];
   warnings: string[];
 }
-
 function archivePath(path: string) {
   // eslint-disable-next-line no-control-regex -- Control characters are invalid in imported ZIP paths.
   if (/^[\\/]|^[a-z]:|[\\\u0000-\u001f]/i.test(path))
@@ -22,7 +21,6 @@ function archivePath(path: string) {
   if (parts.includes("..")) throw new Error("ZIP内のファイルパスが不正です");
   return parts.join("/");
 }
-
 function ignoredEntry(name: string, originalName: string) {
   return (
     !name ||
@@ -30,7 +28,6 @@ function ignoredEntry(name: string, originalName: string) {
     name.split("/").some((part) => part === "__MACOSX" || part === ".DS_Store")
   );
 }
-
 async function readFiles(file: File) {
   if (!file.size || file.size > MAX_TOTAL) throw new Error("インポートファイルは64MBまでです");
   const files = new Map<string, Uint8Array>();
@@ -97,9 +94,7 @@ async function readFiles(file: File) {
     files.set(archivePath(file.name), bytes);
   } else throw new Error("NotionのMarkdown & CSV形式のZIPを選択してください");
   return files;
-}
-
-// CSVの引用符内の改行・カンマ・二重引用符も、表のセル内に保持する。
+} // CSVの引用符内の改行・カンマ・二重引用符も、表のセル内に保持する。
 function csvRows(text: string) {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -153,7 +148,6 @@ function csvRows(text: string) {
   if (width * rows.length > 50000) throw new Error("CSVのセル数が多すぎます");
   return rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ""));
 }
-
 const sourceId = (path: string) =>
   path
     .match(/([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\.[^/.]+)?$/i)?.[1]
@@ -161,10 +155,7 @@ const sourceId = (path: string) =>
     .toLowerCase();
 const stem = (path: string) => path.replace(/\.(md|markdown|csv)$/i, "");
 const filenameTitle = (path: string) =>
-  stem(path)
-    .split("/")
-    .at(-1)!
-    .replace(/\s+[0-9a-f]{32}$/i, "");
+  requireValue(stem(path).split("/").at(-1)).replace(/\s+[0-9a-f]{32}$/i, "");
 function relativePath(source: string, target: string) {
   const parts = source.split("/").slice(0, -1);
   for (const part of target.normalize("NFC").split("/")) {
@@ -176,13 +167,12 @@ function relativePath(source: string, target: string) {
   }
   return parts.join("/");
 }
-
 function importedParent(path: string, parents: Map<string, string>) {
   let directory = path.slice(0, path.lastIndexOf("/"));
   if (!path.includes("/")) directory = "";
   while (directory) {
     if (parents.has(directory)) {
-      return parents.get(directory)!;
+      return requireValue(parents.get(directory));
     }
     directory = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
   }
@@ -190,17 +180,11 @@ function importedParent(path: string, parents: Map<string, string>) {
 }
 function parseMarkdownPage(item: Item, editor: BlockNoteEditor, text: string) {
   const blocks = editor.tryParseMarkdownToBlocks(text);
-  const first = blocks[0];
+  const first = blocks.at(0);
   if (first?.type === "heading" && first.props.level === 1) {
     item.title =
       first.content
-        .map((c) =>
-          c.type === "text"
-            ? c.text
-            : c.type === "link"
-              ? c.content.map((v) => v.text).join("")
-              : "",
-        )
+        .map((c) => (c.type === "text" ? c.text : c.content.map((v) => v.text).join("")))
         .join("")
         .slice(0, 300) || item.title;
     blocks.shift();
@@ -211,9 +195,11 @@ function parseImportedPage(
   item: Item,
   path: string,
   bytes: Uint8Array,
-  parents: Map<string, string>,
-  editor: BlockNoteEditor,
-  decoder: TextDecoder,
+  {
+    parents,
+    editor,
+    decoder,
+  }: { parents: Map<string, string>; editor: BlockNoteEditor; decoder: TextDecoder },
 ) {
   item.parentId = importedParent(path, parents);
   if (bytes.length > 512 * 1024)
@@ -233,7 +219,9 @@ function parseImportedPage(
           type: "tableContent",
           headerRows: 1,
           rows: csvRows(text).map((cells) => ({
-            cells: cells.map((text) => [{ type: "text", text, styles: {} }]),
+            cells: cells.map((candidateText) => [
+              { type: "text", text: candidateText, styles: {} },
+            ]),
           })),
         },
       },
@@ -242,7 +230,6 @@ function parseImportedPage(
     parseMarkdownPage(item, editor, text);
   }
 }
-
 type ResolveImportLink = (url: string, media: boolean) => string | undefined;
 interface ImportLinks {
   files: Map<string, Uint8Array>;
@@ -291,7 +278,7 @@ function importLinkResolver(path: string, pageId: string, context: ImportLinks):
     if (page) return `#page=${page.id}`;
     let asset = attachments.get(found);
     if (!asset) {
-      asset = { reference: crypto.randomUUID(), bytes: files.get(found)! };
+      asset = { reference: crypto.randomUUID(), bytes: requireValue(files.get(found)) };
       attachments.set(found, asset);
     }
     return media ? `veylo-file:${asset.reference}` : `#file=${asset.reference}`;
@@ -302,8 +289,8 @@ function mediaName(value: unknown, fallback: string) {
   return typeof value === "string" && value ? value : fallback;
 }
 function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink) {
-  const props = node.props as Record<string, unknown>;
-  const original = typeof props?.url === "string" ? props.url : "";
+  const props = recordSchema.parse(node.props);
+  const original = typeof props.url === "string" ? props.url : "";
   const url = resolve(original, true);
   if (!url?.startsWith("veylo-file:"))
     return {
@@ -324,7 +311,7 @@ function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink)
             },
           ],
     };
-  const name = original.split("/").at(-1)!;
+  const name = requireValue(original.split("/").at(-1));
   return {
     ...node,
     type: /\.(svg|html?)$/i.test(name) ? "file" : node.type,
@@ -345,7 +332,7 @@ function importContentRewriter(resolve: ResolveImportLink) {
           : [next];
       });
     if (typeof value !== "object" || value === null) return value;
-    const node = value as Record<string, unknown>;
+    const node = recordSchema.parse(value);
     if (node.type === "link" && typeof node.href === "string") {
       const href = resolve(node.href, false);
       return href ? { ...node, href } : node.content;
@@ -356,7 +343,6 @@ function importContentRewriter(resolve: ResolveImportLink) {
   };
   return rewrite;
 }
-
 export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const files = await readFiles(file);
   const paths = [...files.keys()].filter((p) => /\.(md|markdown|csv)$/i.test(p));
@@ -377,15 +363,13 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const warnings = new Set<string>();
   const editor = BlockNoteEditor.create();
   const decoder = new TextDecoder("utf-8", { fatal: true });
-
   for (const [path, item] of pages) {
-    parseImportedPage(item, path, files.get(path)!, parents, editor, decoder);
-
+    parseImportedPage(item, path, requireValue(files.get(path)), { parents, editor, decoder });
     const resolve = importLinkResolver(path, item.id, { files, pages, ids, attachments, warnings });
     const rewrite = importContentRewriter(resolve);
-    item.blocks = rewrite(item.blocks) as unknown[];
+    item.blocks = itemSchema.shape.blocks.parse(rewrite(item.blocks));
     itemSchema.parse(item);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((candidateResolve) => setTimeout(candidateResolve, 0));
   }
   const remaining = [...files].filter(([path]) => !pages.has(path) && !attachments.has(path));
   if (remaining.length) {
@@ -396,7 +380,7 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
       attachments.set(path, { reference, bytes });
       return {
         type: "file",
-        props: { url: `veylo-file:${reference}`, name: path.split("/").at(-1)! },
+        props: { url: `veylo-file:${reference}`, name: requireValue(path.split("/").at(-1)) },
       };
     });
     pages.set("", item);

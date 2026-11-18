@@ -1,0 +1,189 @@
+import { vi, expect, it } from "vitest";
+vi.mock("@veylo/db", async () => {
+  const { accounts, items } = await import("./api-mocks");
+  return {
+    D1AccountRepository: function () {
+      return accounts;
+    },
+    D1ItemRepository: function () {
+      return items;
+    },
+  };
+});
+vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import {
+  registerFixtureHooks,
+  accounts,
+  items,
+  bundle,
+  userId,
+  session,
+  env,
+  files,
+  call,
+  serverRequest,
+  result,
+} from "./api.fixture";
+import { app } from "./index";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+import { REAUTH_LIFETIME } from "../../../packages/auth/src/index";
+import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+registerFixtureHooks();
+it("accepts current keys and precise conflicts but rejects retired and unknown write keys", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const mutation = { id: item.revisionId, baseVersion: 0, item };
+  const event = syncEvent(item);
+  items.push
+    .mockResolvedValueOnce({ ok: true, event })
+    .mockResolvedValueOnce({ ok: false, item, version: 2 });
+  expect(await result(await call("/sync", mutation))).toEqual({ status: 200, body: event });
+  expect(items.push).toHaveBeenCalledWith(userId, mutation, userId);
+  expect(await result(await call("/sync", mutation))).toEqual({
+    status: 409,
+    body: { item, version: 2 },
+  });
+  expect(
+    await result(await call("/sync", { ...mutation, item: { ...item, keyVersion: 999 } })),
+  ).toEqual({ status: 422, body: { error: "KEY_REFRESH_REQUIRED" } });
+  accounts.vault.mockResolvedValueOnce({ ...bundle.vaults[0], keyVersion: 2, userId });
+  expect((await call("/sync", mutation)).status).toBe(422);
+  expect(items.push).toHaveBeenCalledTimes(2);
+});
+it("rejects an offline write encrypted with a retired key before persisting it", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  accounts.account.mockResolvedValue({
+    bundle: {
+      ...bundle,
+      vaults: [{ ...bundle.vaults[0], keyVersion: 2, previous: [bundle.vaults[0]] }],
+    },
+  });
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], keyVersion: 2, userId });
+  items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 422,
+    body: { error: "KEY_REFRESH_REQUIRED" },
+  });
+  expect(items.push).not.toHaveBeenCalled();
+});
+it("reports a key change racing with persistence as requiring a refresh", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  items.push.mockRejectedValueOnce(new Error("KEY_REFRESH_REQUIRED"));
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 422,
+    body: { error: "KEY_REFRESH_REQUIRED" },
+  });
+});
+it.each([undefined, { deleted: true, kind: "notes" }, { deleted: false, kind: "passwords" }])(
+  "denies sync into unavailable or retired vault %j",
+  async (vault) => {
+    accounts.vault.mockResolvedValueOnce(vault);
+    const item = encryptedItem();
+    expect((await call("/sync", { id: item.revisionId, baseVersion: 0, item })).status).toBe(404);
+    expect(items.push).not.toHaveBeenCalled();
+  },
+);
+it("rejects malformed JSON and invalid mutation IDs before accessing vault data", async () => {
+  const response = await app.request(
+    serverRequest("/sync", {
+      method: "POST",
+      headers: {
+        Origin: env.APP_ORIGIN,
+        "X-Veylo-Request": "1",
+        "Content-Type": "application/json",
+        Cookie: `veylo_session=x; ${await humanCookie(env.TURNSTILE_SECRET_KEY, false)}`,
+      },
+      body: "{",
+    }),
+    undefined,
+    env,
+  );
+  expect(await result(response)).toEqual({ status: 400, body: { error: "INVALID_REQUEST" } });
+  const item = encryptedItem();
+  expect((await call("/sync", { id: crypto.randomUUID(), baseVersion: 0, item })).status).toBe(400);
+  expect(accounts.vault).not.toHaveBeenCalled();
+});
+it("uploads immutable attachments under the account namespace and accepts exact retries", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+    status: 200,
+    body: { id: asset.id },
+  });
+  expect(files.put).toHaveBeenCalledWith(
+    expect.stringMatching(new RegExp(`^${userId}/${asset.id}/[0-9a-f-]{36}$`)) as unknown,
+    JSON.stringify(asset),
+    {
+      httpMetadata: { contentType: "application/octet-stream" },
+      onlyIf: { etagDoesNotMatch: "*" },
+    },
+  );
+  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(200);
+  expect(files.put).toHaveBeenCalledTimes(1);
+  expect(accounts.addAttachment).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: asset.id,
+      userId,
+      vaultId: asset.vaultId,
+      objectKey: expect.stringMatching(
+        new RegExp(`^${userId}/${asset.id}/[0-9a-f-]{36}$`),
+      ) as unknown,
+    }) as unknown,
+    1,
+    userId,
+  );
+  files.get.mockResolvedValueOnce({ text: async () => "different encrypted content" });
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+    status: 409,
+    body: { error: "IMMUTABLE_FILE" },
+  });
+  files.put.mockResolvedValueOnce(null);
+  expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(409);
+});
+it("requires a recently authenticated workspace owner and valid wrapping key to stop sharing", async () => {
+  const id = crypto.randomUUID();
+  const access = {
+    vaultId: bundle.vaults[0].id,
+    keyVersion: 1,
+    wrappedKey: bundle.vaults[0].master,
+  };
+  const body = { access, metadata: bundle.vaults[0].master, baseVersion: 1 };
+  accounts.vault.mockResolvedValue({ id, userId, kind: "workspace", keyVersion: 1 });
+  accounts.stopSharing.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(200);
+  expect(accounts.stopSharing).toHaveBeenCalledWith(
+    userId,
+    { id, ownerId: userId, access, metadata: body.metadata },
+    1,
+  );
+  expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(409);
+  expect(
+    (
+      await call(`/workspaces/${id}/stop-sharing`, {
+        ...body,
+        access: { ...access, vaultId: crypto.randomUUID() },
+      })
+    ).status,
+  ).toBe(400);
+  for (const vault of [
+    undefined,
+    { userId: crypto.randomUUID(), kind: "workspace" },
+    { userId, kind: "notes" },
+    { userId, kind: "workspace", deleted: true },
+  ]) {
+    accounts.vault.mockResolvedValueOnce(vault);
+    expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(403);
+  }
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1 },
+    device: { status: "approved" },
+  });
+  expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(403);
+  expect(accounts.stopSharing).toHaveBeenCalledTimes(2);
+});

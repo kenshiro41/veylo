@@ -1,0 +1,202 @@
+import { vi, expect, it } from "vitest";
+vi.mock("@simplewebauthn/browser", async () => {
+  const { passkey } = await import("./passkey-mock");
+  return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
+});
+import { registerFixtureHooks, passkey, initial } from "./vault-auth.fixture";
+import { type SyncEvent, mutationSchema } from "@veylo/shared";
+import { syncPullResponse } from "../../../../tests/fixtures/encrypted";
+import { jsonBody } from "../../../../tests/fixtures/http";
+import { ApiError } from "@veylo/api-client";
+import { createItem } from "@veylo/core";
+import {
+  connect,
+  disconnect,
+  db,
+  initialize,
+  report,
+  save,
+  syncNow,
+  useVault,
+} from "./vault.client";
+registerFixtureHooks();
+it.each(["retry", "logout"])(
+  "allows %s after synchronization times out without losing local data",
+  async (action) => {
+    await save(createItem());
+    useVault.setState({ cloud: true, approved: true });
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    const events: SyncEvent[] = [];
+    const fetch = vi
+      .fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json([]);
+        if (path === "/api/sync" && init?.method === "POST") {
+          const mutation = mutationSchema.parse(jsonBody(init));
+          const event = { mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 };
+          events.push(event);
+          return Response.json(event);
+        }
+        return syncPullResponse(path, events);
+      })
+      .mockImplementationOnce(
+        (_path, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            });
+          }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const syncing = syncNow();
+    const failure = expect(syncing).rejects.toMatchObject({ name: "TimeoutError" });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const logout = action === "logout" ? disconnect() : undefined;
+    deadline.abort(new DOMException("request timed out", "TimeoutError"));
+    await failure;
+    if (action === "retry") {
+      expect(useVault.getState()).toMatchObject({
+        cloud: true,
+        approved: true,
+        syncStatus: "同期を再試行します",
+      });
+      expect(await db.queue.count()).toBe(1);
+      await syncNow();
+      expect(useVault.getState().syncStatus).toBe("同期済み");
+      expect(await db.queue.count()).toBe(0);
+    } else {
+      await logout;
+      expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
+      expect(useVault.getState().cloud).toBe(false);
+      expect(await db.queue.count()).toBe(1);
+    }
+    expect(await db.items.count()).toBe(1);
+    expect(await db.bundle()).toEqual(initial.bundle);
+  },
+);
+it("reauthenticates before ending all cloud sessions and retains local keys", async () => {
+  useVault.setState({ cloud: true, approved: true });
+  const fetch = vi.fn(async (_path: string) =>
+    Response.json({
+      challenge: "challenge",
+      rp: { name: "Veylo" },
+      user: { id: "user", name: "user", displayName: "user" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await disconnect(true);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/auth/reauth/options",
+    "/api/auth/reauth/verify",
+    "/api/sessions/revoke",
+  ]);
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
+  expect(await db.bundle()).toEqual(initial.bundle);
+});
+it("keeps the current session when ending all sessions is cancelled", async () => {
+  useVault.setState({ cloud: true, approved: true });
+  passkey.authentication.mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"));
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(
+      Response.json({
+        challenge: "challenge",
+        rp: { name: "Veylo" },
+        user: { id: "user", name: "user", displayName: "user" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  await expect(disconnect(true)).rejects.toMatchObject({ name: "NotAllowedError" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(useVault.getState()).toMatchObject({ cloud: true, approved: true });
+});
+it("clears stale login state when checking approval reports an expired session", () => {
+  useVault.setState({ cloud: true, approved: false });
+  report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false });
+});
+it("waits for stale initialization to finish before starting a new login", async () => {
+  let expire!: (response: Response) => void;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/me")
+      return new Promise<Response>((resolve) => {
+        expire = resolve;
+      });
+    if (path.endsWith("/options"))
+      return Response.json({
+        challenge: "challenge",
+        rp: { name: "Veylo" },
+        user: { id: "user", name: "user", displayName: "user" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      });
+    if (path.endsWith("/verify"))
+      return Response.json({
+        userId: initial.bundle.id,
+        approved: false,
+        deviceId: crypto.randomUUID(),
+      });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const starting = initialize();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const login = connect("login");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(passkey.authentication).not.toHaveBeenCalled();
+  expire(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+  await Promise.all([starting, login]);
+  expect(useVault.getState()).toMatchObject({ cloud: true, approved: false, error: "" });
+});
+it.each(["bundle", "bound-user"])(
+  "logs out a mismatched %s account without binding or replacing local keys",
+  async (kind) => {
+    useVault.setState({ cloud: true, approved: true });
+    const foreign = crypto.randomUUID();
+    if (kind === "bound-user") await db.meta.put({ key: "userId", value: foreign });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          challenge: "challenge",
+          rp: { name: "Veylo" },
+          user: { id: "user", name: "user", displayName: "user" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          userId: kind === "bundle" ? foreign : initial.bundle.id,
+          approved: true,
+          deviceId: crypto.randomUUID(),
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(connect("login")).rejects.toThrow("別のアカウント");
+    expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
+    expect(await db.bundle()).toEqual(initial.bundle);
+    expect((await db.meta.get("userId"))?.value).toBe(kind === "bundle" ? undefined : foreign);
+    expect(useVault.getState().cloud).toBe(false);
+  },
+);
+it("propagates a cancelled passkey ceremony without creating a cloud session", async () => {
+  const cancellation = new DOMException("cancelled", "NotAllowedError");
+  passkey.authentication.mockRejectedValueOnce(cancellation);
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(
+      Response.json({
+        challenge: "challenge",
+        rp: { name: "Veylo" },
+        user: { id: "user", name: "user", displayName: "user" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  await expect(connect("login")).rejects.toBe(cancellation);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(useVault.getState().cloud).toBe(false);
+});

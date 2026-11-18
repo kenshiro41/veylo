@@ -1,10 +1,10 @@
-import { useEffect, useState, type MouseEvent, type MouseEventHandler } from "react";
+import { type getRouter } from "../router";
+import { type Item } from "@veylo/core";
+import { type MouseEvent, type MouseEventHandler, useEffect, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { idSchema } from "@veylo/shared";
-import type { Item } from "@veylo/core";
 import { attachmentUrl, report, useVault } from "../application/vault.client";
 import { run } from "./use-async-action";
-
 function isPlainClick(event: MouseEvent<HTMLElement>, anchor: HTMLAnchorElement | null) {
   return (
     event.button === 0 &&
@@ -16,9 +16,11 @@ function isPlainClick(event: MouseEvent<HTMLElement>, anchor: HTMLAnchorElement 
     !anchor?.hasAttribute("download")
   );
 }
-
 export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HTMLElement> {
-  const router = useRouter({ warn: false });
+  const navigation: { router?: ReturnType<typeof getRouter> } = {
+    router: useRouter({ warn: false }),
+  };
+  const router = navigation.router;
   const [resources] = useState(() => ({
     generation: 0,
     downloads: new Map<string, ReturnType<typeof setTimeout>>(),
@@ -34,37 +36,18 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
     },
     [resources],
   );
-
   const followHashLink = (match: RegExpExecArray, anchor: HTMLAnchorElement | null) => {
     if (match[1] === "page") {
-      const item = useVault.getState().items.find((item) => item.id === match[2]);
-      if (item) {
-        choose(item);
+      const candidateItem = useVault
+        .getState()
+        .items.find((candidateItem2) => candidateItem2.id === match[2]);
+      if (candidateItem) {
+        choose(candidateItem);
       } else report(new Error("ページが見つからないか、アクセス権限がありません"));
-    } else {
-      const epoch = resources.generation;
-      const name = anchor?.textContent || "添付ファイル";
-      run(async () => {
-        const url = await attachmentUrl(`veylo-file:${match[2]}`);
-        if (epoch !== resources.generation) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        const download = document.createElement("a");
-        download.href = url;
-        download.download = name;
-        download.click();
-        resources.downloads.set(
-          url,
-          setTimeout(() => {
-            URL.revokeObjectURL(url);
-            resources.downloads.delete(url);
-          }, 1000),
-        );
-      });
+      return;
     }
+    downloadAttachment(match[2], anchor?.textContent || "添付ファイル", resources);
   };
-
   const followRouteLink = (
     event: MouseEvent<HTMLElement>,
     anchor: HTMLAnchorElement | null,
@@ -78,7 +61,6 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
     window.dispatchEvent(new Event("veylo:flush"));
     router?.history.push(target.pathname);
   };
-
   return (event) => {
     if (!(event.target instanceof Element)) return;
     const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
@@ -97,4 +79,29 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
     event.stopPropagation();
     followHashLink(match, anchor);
   };
+}
+type DownloadResources = {
+  generation: number;
+  downloads: Map<string, ReturnType<typeof setTimeout>>;
+};
+function downloadAttachment(id: string, name: string, resources: DownloadResources) {
+  const epoch = resources.generation;
+  run(async () => {
+    const url = await attachmentUrl(`veylo-file:${id}`);
+    if (epoch !== resources.generation) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const download = document.createElement("a");
+    download.href = url;
+    download.download = name;
+    download.click();
+    resources.downloads.set(
+      url,
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+        resources.downloads.delete(url);
+      }, 1000),
+    );
+  });
 }

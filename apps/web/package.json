@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.69.1",
-    "@vitejs/plugin-react": "6.3.0"
+    "@vitejs/plugin-react": "6.3.0",
+    "oxc-transform-react": "0.156.0"
   }
 }

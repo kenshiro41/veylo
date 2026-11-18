@@ -1,0 +1,195 @@
+import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import { type Workspace } from "@veylo/shared";
+import { requireValue } from "../../../tests/fixtures/required";
+import { expect, it } from "vitest";
+import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
+import { d1 } from "../../../tests/fixtures/d1";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
+registerFixtureHooks();
+it("keeps declared columns, indexes and foreign keys consistent with the applied migrations", async () => {
+  for (const table of Object.values(schema)) {
+    const config = getTableConfig(table);
+    const columns = await d1.prepare(`PRAGMA table_info(${config.name})`).all<{ name: string }>();
+    expect(columns.results.map((column) => column.name)).toEqual(
+      config.columns.map((column) => snakeCase(column.name)),
+    );
+    const indexes = await d1.prepare(`PRAGMA index_list(${config.name})`).all<{ name: string }>();
+    for (const index of config.indexes)
+      expect(indexes.results.map((row) => row.name)).toContain(index.config.name);
+    const foreignKeys = await d1
+      .prepare(`PRAGMA foreign_key_list(${config.name})`)
+      .all<{ table: string; from: string; to: string }>();
+    expect(foreignKeys.results).toHaveLength(config.foreignKeys.length);
+    for (const foreignKey of config.foreignKeys) {
+      const {
+        columns: candidateColumns,
+        foreignColumns: candidateForeignColumns,
+        foreignTable: candidateForeignTable,
+      } = foreignKey.reference();
+      expect(foreignKeys.results).toEqual(
+        expect.arrayContaining(
+          candidateColumns.map(
+            (column, i) =>
+              expect.objectContaining({
+                from: snakeCase(column.name),
+                to: snakeCase(candidateForeignColumns[i].name),
+                table: getTableConfig(candidateForeignTable).name,
+              }) as unknown,
+          ),
+        ) as unknown,
+      );
+    }
+  }
+});
+it("binds writes and replay authorization to the current actor session", async () => {
+  const user = await register();
+  const scoped = new D1AccountRepository(d1, user.sessionHash);
+  const scopedItems = new D1ItemRepository(d1, user.sessionHash);
+  const vault = user.bundle.vaults[0];
+  const workspace: Workspace = {
+    id: crypto.randomUUID(),
+    ownerId: user.bundle.id,
+    metadata: vault.master,
+    access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
+  };
+  await accounts.createWorkspace(user.bundle.id, workspace);
+  const invitation = {
+    id: crypto.randomUUID(),
+    workspaceId: workspace.id,
+    tokenHash: "token",
+    encryptedKey: vault.master,
+    expiresAt: Date.now() + 600000,
+  };
+  await accounts.addInvitation(invitation);
+  const pending = crypto.randomUUID();
+  await accounts.addDevice({
+    id: pending,
+    userId: user.bundle.id,
+    tokenHash: pending,
+    name: "pending",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  });
+  const change = mutation(vault.id);
+  await items.push(user.bundle.id, change);
+  await scoped.assertAuthorized(user.bundle.id);
+  await accounts.removeSession(user.sessionHash);
+  await assertSessionWriteRejections({
+    scoped,
+    user,
+    pending,
+    workspace,
+    vault,
+    invitation,
+    scopedItems,
+    change,
+  });
+  expect(await scoped.advanceCounter(user.credential.id, 0, 1)).toBeUndefined();
+  expect(
+    (await scoped.updateDeviceName(user.bundle.id, user.deviceId, "revoked write")).meta.changes,
+  ).toBe(0);
+  expect(
+    (
+      await scoped.addAttachment({
+        id: crypto.randomUUID(),
+        userId: user.bundle.id,
+        vaultId: vault.id,
+        objectKey: "not registered",
+        createdAt: Date.now(),
+      })
+    ).meta.changes,
+  ).toBe(0);
+  expect((await accounts.account(user.bundle.id))?.bundleVersion).toBe(1);
+  expect(await accounts.invitation(invitation.id, invitation.tokenHash)).toBeDefined();
+  expect((await items.pull(user.bundle.id, 0)).events).toHaveLength(1);
+});
+it("checks actor ownership, approval and recent authentication with the D1 clock", async () => {
+  const user = await register();
+  const regular = new D1AccountRepository(d1, user.sessionHash);
+  const recent = new D1AccountRepository(d1, user.sessionHash, 300000);
+  await recent.assertAuthorized(user.bundle.id);
+  expect((await recent.updateKeys(user.bundle.id, user.bundle, 1))?.bundleVersion).toBe(2);
+  await expect(regular.assertAuthorized(crypto.randomUUID())).rejects.toThrow("SESSION_EXPIRED");
+  await database(d1)
+    .update(schema.sessions)
+    .set({ reauthAt: Date.now() - 600000 })
+    .where(eq(schema.sessions.id, user.sessionHash));
+  await regular.assertAuthorized(user.bundle.id);
+  await expect(recent.updateKeys(user.bundle.id, user.bundle, 2)).rejects.toThrow(
+    "REAUTH_REQUIRED",
+  );
+  await recent.reauthenticate(user.sessionHash);
+  await recent.assertAuthorized(user.bundle.id);
+  await database(d1)
+    .update(schema.devices)
+    .set({ status: "pending" })
+    .where(eq(schema.devices.id, user.deviceId));
+  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  expect(
+    (await regular.updateDeviceName(user.bundle.id, user.deviceId, "pending browser")).meta.changes,
+  ).toBe(1);
+  expect((await accounts.listDevices(user.bundle.id))[0].name).toBe("pending browser");
+  await database(d1)
+    .update(schema.devices)
+    .set({ status: "approved" })
+    .where(eq(schema.devices.id, user.deviceId));
+  await database(d1)
+    .update(schema.sessions)
+    .set({ expiresAt: Date.now() - 1 })
+    .where(eq(schema.sessions.id, user.sessionHash));
+  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+});
+async function assertSessionWriteRejections({
+  scoped,
+  user,
+  pending,
+  workspace,
+  vault,
+  invitation,
+  scopedItems,
+  change,
+}: {
+  scoped: D1AccountRepository;
+  user: Awaited<ReturnType<typeof register>>;
+  pending: `${string}-${string}-${string}-${string}-${string}`;
+  workspace: Workspace;
+  vault: Awaited<ReturnType<typeof register>>["bundle"]["vaults"][number];
+  invitation: Parameters<typeof accounts.addInvitation>[0];
+  scopedItems: D1ItemRepository;
+  change: ReturnType<typeof mutation>;
+}) {
+  const writes = [
+    () =>
+      scoped.addChallenge({
+        id: randomId,
+        purpose: "reauth",
+        challenge: "challenge",
+        userId: user.bundle.id,
+        sessionId: user.sessionHash,
+        deviceId: pending,
+        expiresAt: Date.now() + 60000,
+      }),
+    () => scoped.updateKeys(user.bundle.id, user.bundle, 1),
+    () => scoped.removeSessions(user.bundle.id),
+    () => scoped.changeDevice(user.bundle.id, pending, "approve"),
+    () => scoped.createWorkspace(user.bundle.id, { ...workspace, id: crypto.randomUUID() }),
+    () => scoped.renameWorkspace(user.bundle.id, workspace.id, vault.recovery),
+    () => scoped.stopSharing(user.bundle.id, { ...workspace, metadata: vault.recovery }, 1),
+    () => scoped.addInvitation({ ...invitation, id: crypto.randomUUID() }, 1, user.bundle.id),
+    () =>
+      scoped.joinWorkspace(
+        user.bundle.id,
+        invitation.id,
+        invitation.tokenHash,
+        requireValue(workspace.access),
+      ),
+    () => scoped.reauthenticate(user.sessionHash),
+    () => scopedItems.push(user.bundle.id, mutation(vault.id)),
+    () => scopedItems.push(user.bundle.id, change),
+  ];
+  const randomId = crypto.randomUUID();
+  for (const write of writes) await expect(write()).rejects.toThrow("SESSION_EXPIRED");
+}
+const snakeCase = (value: string) =>
+  value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);

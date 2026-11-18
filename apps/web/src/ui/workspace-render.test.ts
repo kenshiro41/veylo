@@ -1,13 +1,12 @@
-import { createElement, Profiler, type ComponentProps } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { type Item, createItem } from "@veylo/core";
+import { type Root, createRoot } from "react-dom/client";
+import { type ComponentProps, createElement, Profiler } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createItem, type Item } from "@veylo/core";
 import { Selector } from "@astryxdesign/core/Selector";
 import type * as Selectors from "@astryxdesign/core/Selector";
 import { useVault } from "../application/vault.client";
 import Workspace from "./workspace.client";
-
 vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
   const original = await importOriginal<typeof Selectors>();
   return {
@@ -20,7 +19,6 @@ vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
 vi.mock("./document.client", () => ({
   default: ({ item }: { item: Item | undefined }) => createElement("article", null, item?.title),
 }));
-
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -35,7 +33,6 @@ afterEach(() => {
   useVault.setState(useVault.getInitialState(), true);
   vi.clearAllMocks();
 });
-
 function mountWorkspace() {
   const items = Array.from({ length: 100 }, (_, i) => ({ ...createItem(), title: `Page ${i}` }));
   useVault.setState({ phase: "open", items, selected: items[0].id });
@@ -59,24 +56,14 @@ function mountWorkspace() {
   durations.length = 0;
   return { items, durations };
 }
-
 it("updates page selection without rendering the workspace selector again", () => {
-  const { items, durations } = mountWorkspace();
+  const { items } = mountWorkspace();
   for (const item of items.slice(10, 20)) flushSync(() => useVault.setState({ selected: item.id }));
   const selectorRenders = vi.mocked(Selector).mock.calls.length;
-  console.info(
-    JSON.stringify({
-      selectionUpdates: 10,
-      selectorRenders,
-      commits: durations.length,
-      medianRenderMs: durations.toSorted((a, b) => a - b)[Math.floor(durations.length / 2)],
-    }),
-  );
   expect(container.querySelector("article")?.textContent).toBe("Page 19");
   expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("Page 19");
   expect(selectorRenders).toBe(0);
 });
-
 it("keeps the workspace selector subscribed to workspace changes", () => {
   mountWorkspace();
   const id = crypto.randomUUID();
@@ -88,7 +75,6 @@ it("keeps the workspace selector subscribed to workspace changes", () => {
   );
   expect(container.querySelector(".workspace-select")?.textContent).toContain("Updated workspace");
 });
-
 it("avoids repeated drop indicator renders while preserving placement changes", async () => {
   const { durations } = mountWorkspace();
   const links = container.querySelectorAll<HTMLButtonElement>(".page-link");
@@ -112,13 +98,6 @@ it("avoids repeated drop indicator renders while preserving placement changes", 
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   };
   for (let i = 0; i < 10; i++) await hover(target.getBoundingClientRect().top);
-  console.info(
-    JSON.stringify({
-      dragOverEvents: 10,
-      commits: durations.length,
-      totalRenderMs: durations.reduce((sum, value) => sum + value, 0),
-    }),
-  );
   expect(target.dataset.drop).toBe("before");
   expect(durations.length).toBeLessThan(10);
   const commits = durations.length;

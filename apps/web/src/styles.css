@@ -1086,6 +1086,7 @@ textarea::placeholder {
   line-height: 1.9;
 }
 .success {
+  display: block;
   font-size: var(--text-sm);
   color: var(--accent);
   background: var(--wash);

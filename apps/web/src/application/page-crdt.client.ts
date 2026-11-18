@@ -1,22 +1,23 @@
+import { prosemirrorToYXmlFragment } from "y-prosemirror";
+import { recordSchema, requireValue, encryptedItemSchema, idSchema } from "@veylo/shared";
 import * as Y from "yjs";
-import { BlockNoteEditor, type Block } from "@blocknote/core";
-import { blocksToYXmlFragment, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
+import { BlockNoteEditor } from "@blocknote/core";
+import { _blocksToProsemirrorNode, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
 import { itemSchema, type Item } from "@veylo/core";
 import { decode, encode } from "@veylo/crypto";
-import { encryptedItemSchema, idSchema } from "@veylo/shared";
-
 export interface PageDocument {
   doc: Y.Doc;
   id: string;
   base: string;
 }
 let converter: BlockNoteEditor | undefined;
-const maxContentLength = encryptedItemSchema.shape.content.shape.data.maxLength!;
+const maxContentLength = requireValue(encryptedItemSchema.shape.content.shape.data.maxLength);
+const itemFields = itemSchema.keyof().options;
 const editor = () => (converter ??= BlockNoteEditor.create());
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const identify = (blocks: unknown[], path: string): unknown[] =>
   blocks.map((value, i) => {
-    const block = value as Record<string, unknown>;
+    const block = recordSchema.parse(value);
     const id = `${path}-${i}`;
     return {
       ...block,
@@ -24,14 +25,15 @@ const identify = (blocks: unknown[], path: string): unknown[] =>
       ...(Array.isArray(block.children) ? { children: identify(block.children, id) } : {}),
     };
   });
-function writeBody(page: PageDocument, blocks: unknown[]) {
-  blocksToYXmlFragment(
-    editor(),
-    identify(blocks.length ? blocks : [{ type: "paragraph", content: [] }], page.id) as Block[],
-    page.doc.getXmlFragment("body"),
-  );
+function isDocumentNode(value: unknown): value is ReturnType<typeof _blocksToProsemirrorNode> {
+  return value instanceof editor().prosemirrorState.doc.constructor;
 }
-
+function writeBody(page: PageDocument, blocks: unknown[]) {
+  const input = identify(blocks.length ? blocks : [{ type: "paragraph", content: [] }], page.id); // BlockNote accepts legacy partial blocks; its parser materializes a validated ProseMirror node.
+  const parsed: unknown = Reflect.apply(_blocksToProsemirrorNode, undefined, [editor(), input]);
+  if (!isDocumentNode(parsed)) throw new Error("ページ本文の形式が不正です");
+  prosemirrorToYXmlFragment(parsed, page.doc.getXmlFragment("body"));
+}
 export function readPage(page: PageDocument): Item {
   const fields = page.doc.getMap("page").toJSON();
   if (fields.richText)
@@ -40,7 +42,6 @@ export function readPage(page: PageDocument): Item {
   if (item.id !== page.id) throw new Error("CRDT のページIDが一致しません");
   return item;
 }
-
 function assertSnapshotState(
   state: unknown,
 ): asserts state is { v: 1; base: string; state: string } {
@@ -62,15 +63,14 @@ function validSnapshotBytes(state: unknown): state is string {
 }
 export function loadPage(value: unknown, revisionId: string, deleted = false): PageDocument {
   const item = itemSchema.parse(value);
-  const state: unknown = (value as { crdt?: unknown }).crdt;
+  const state: unknown = recordSchema.parse(value).crdt;
   const doc = new Y.Doc();
   let base = revisionId;
   try {
     if (state !== undefined) {
       assertSnapshotState(state);
       base = state.base;
-      Y.applyUpdate(doc, decode(state.state), "remote");
-      // Wire values are full snapshots; unresolved operations could poison a later merge.
+      Y.applyUpdate(doc, decode(state.state), "remote"); // Wire values are full snapshots; unresolved operations could poison a later merge.
       if (doc.store.pendingStructs || doc.store.pendingDs)
         throw new Error("CRDT の依存する履歴が欠落しています");
     } else {
@@ -79,7 +79,8 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
       doc.clientID = 0;
       doc.transact(() => {
         const fields = doc.getMap("page");
-        for (const [key, value] of Object.entries(item)) fields.set(key, value);
+        for (const [candidateKey, candidateValue] of Object.entries(item))
+          fields.set(candidateKey, candidateValue);
         fields.set("deleted", deleted);
         writeBody({ doc, id: item.id, base: revisionId }, item.blocks);
       });
@@ -93,45 +94,38 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
     throw error;
   }
 }
-
 export function pageDeleted(page: PageDocument) {
   return page.doc.getMap("page").get("deleted") === true;
 }
-
 export function snapshotPage(page: PageDocument) {
   return {
     ...readPage(page),
     crdt: { v: 1, base: page.base, state: encode(Y.encodeStateAsUpdate(page.doc)) },
   };
 }
-
 export function prepareBody(page: PageDocument) {
   if (page.doc.getMap("page").get("richText")) return;
   page.doc.getMap("page").set("richText", true);
 }
-
 export function editPage(page: PageDocument, item: Item, previous?: Item, deleted = false) {
   page.doc.transact(() => {
     const fields = page.doc.getMap("page");
-    for (const [key, value] of Object.entries(item)) {
-      if (previous && equal(previous[key as keyof Item], value)) continue;
-      if (key === "blocks" && !equal(readPage(page).blocks, value))
-        writeBody(page, value as unknown[]);
+    for (const key of itemFields) {
+      const value = item[key];
+      if (previous && equal(previous[key], value)) continue;
+      if (key === "blocks" && !equal(readPage(page).blocks, value)) writeBody(page, item.blocks);
       if ((key !== "blocks" || !fields.get("richText")) && !equal(fields.get(key), value))
         fields.set(key, value);
-    }
-    // Deleting a page must not be undone by an offline content edit.
+    } // Deleting a page must not be undone by an offline content edit.
     if (deleted) fields.set("deleted", true);
   });
 }
-
 export function mergePage(local: PageDocument, remote: PageDocument) {
   if (local.id !== remote.id || local.base !== remote.base) return false;
   const update = Y.encodeStateAsUpdate(remote.doc);
   const candidate = loadPage(snapshotPage(local), local.base);
   try {
-    Y.applyUpdate(candidate.doc, update, "remote");
-    // AES-GCM adds a 16-byte tag before the full JSON snapshot is base64 encoded.
+    Y.applyUpdate(candidate.doc, update, "remote"); // AES-GCM adds a 16-byte tag before the full JSON snapshot is base64 encoded.
     if (
       new TextEncoder().encode(JSON.stringify(snapshotPage(candidate))).length + 16 >
       (maxContentLength * 3) / 4

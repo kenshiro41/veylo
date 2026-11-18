@@ -1,15 +1,13 @@
-import type { ExecutionContext } from "@cloudflare/workers-types";
+import { workerEnv } from "../../../tests/fixtures/cloudflare";
 import { beforeEach, expect, it, vi } from "vitest";
 import server from "./server";
-import type { Env } from "../../api/src/index";
-
 const handlers = vi.hoisted(() => ({
   html: vi.fn<(request: Request, options: { context: { nonce: string } }) => Promise<Response>>(),
   api: vi.fn(),
   scheduled: vi.fn(),
 }));
 vi.mock("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
-vi.mock("@veylo/api", () => ({ default: { fetch: handlers.api }, scheduled: handlers.scheduled }));
+vi.mock("@veylo/api", () => ({ app: { fetch: handlers.api }, scheduled: handlers.scheduled }));
 beforeEach(() => {
   handlers.html
     .mockReset()
@@ -18,13 +16,11 @@ beforeEach(() => {
     );
   handlers.api.mockReset().mockResolvedValue(Response.json({ ok: true }));
 });
-const env = (origin: string) => ({ APP_ORIGIN: origin }) as Env;
-const context = {} as ExecutionContext;
-
+const env = (origin: string) => workerEnv({ APP_ORIGIN: origin });
+const context = { props: {}, waitUntil: vi.fn(), passThroughOnException: vi.fn() };
 it("exports the API's scheduled handler on the deployed worker", () => {
   expect(server.scheduled).toBe(handlers.scheduled);
 });
-
 it.each(["/api", "/api/me"])(
   "delegates %s with the original bindings and context",
   async (path) => {
@@ -36,7 +32,6 @@ it.each(["/api", "/api/me"])(
     expect(handlers.html).not.toHaveBeenCalled();
   },
 );
-
 it("sets production security headers and a fresh nonce matching the rendering context", async () => {
   const bindings = env("https://vault.example.org");
   const a = await server.fetch(new Request(bindings.APP_ORIGIN), bindings, context);
@@ -63,7 +58,6 @@ it("sets production security headers and a fresh nonce matching the rendering co
   expect(a.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(a.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
 });
-
 it.each(["http://localhost:4317", "http://127.0.0.1:4317"])(
   "permits development sockets only on %s",
   async (origin) => {
@@ -77,7 +71,6 @@ it.each(["http://localhost:4317", "http://127.0.0.1:4317"])(
     expect(response.headers.has("Strict-Transport-Security")).toBe(false);
   },
 );
-
 it("preserves non-HTML responses, status codes and cache directives", async () => {
   handlers.html.mockResolvedValueOnce(
     new Response("asset", {

@@ -1,0 +1,127 @@
+import { registerFixtureHooks, initial, workspace } from "./ui.fixture";
+import { flushSync } from "react-dom";
+import { page } from "vitest/browser";
+import { expect, it, vi } from "vitest";
+import { db, openVault, save, useVault } from "../application/vault.client";
+registerFixtureHooks();
+it("fetches device data only when device settings are opened", async () => {
+  await workspace();
+  flushSync(() => useVault.setState({ selected: null, cloud: true, approved: true }));
+  const requests = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([{}]));
+  vi.stubGlobal("fetch", requests);
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "バックアップを書き出す" })).toBeVisible();
+  await page.getByRole("button", { name: "ワークスペース", exact: true }).click();
+  await expect.element(page.getByRole("heading", { name: "現在のワークスペース" })).toBeVisible();
+  expect(requests).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "端末管理", exact: true }).click();
+  await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
+  expect(requests.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
+});
+it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "鍵と復旧", exact: true }).click();
+  await page.getByLabelText("現在のマスターパスワード", { exact: true }).fill("current secret");
+  await page.getByLabelText("新しいマスターパスワード（12文字以上）").fill("replacement secret");
+  await expect.element(page.getByLabelText("マスターパスワード", { exact: true })).toHaveValue("");
+  await page.getByLabelText("マスターパスワード", { exact: true }).fill("rotation secret");
+  await page.getByLabelText("復旧キー", { exact: true }).fill("recovery secret");
+  await expect
+    .element(page.getByLabelText("現在のマスターパスワード", { exact: true }))
+    .toHaveValue("current secret");
+  await page.getByLabelText("復旧キーで変更する").click();
+  await page.getByRole("button", { name: "保管庫", exact: true }).click();
+  await expect.element(page.getByLabelText("マスターパスワードで確認")).toHaveValue("");
+  await page.getByRole("button", { name: "鍵と復旧", exact: true }).click();
+  await expect.element(page.getByLabelText("復旧キーで変更する")).not.toBeChecked();
+  for (const input of document.querySelectorAll<HTMLInputElement>('dialog input[type="password"]'))
+    expect(input.value).toBe("");
+});
+it("searches page tags, selects multiple existing tags and saves additions and removals", async () => {
+  const { a, b } = await workspace();
+  const tags = page.getByRole("button", { name: "タグ", exact: true });
+  const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
+  await tags.click();
+  await expect.element(page.getByRole("option", { name: "work", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "personal", exact: true })).toBeVisible();
+  await search.fill("ERSON");
+  await expect.element(page.getByRole("option", { name: "personal", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "work", exact: true }))
+    .not.toBeInTheDocument();
+  await page.getByRole("option", { name: "personal", exact: true }).click();
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([
+    "work",
+    "personal",
+  ]);
+  await search.fill("personal");
+  await expect
+    .element(page.getByRole("option", { name: "「personal」を追加", exact: true }))
+    .not.toBeInTheDocument();
+  await search.fill("新規タグ");
+  await page.getByRole("option", { name: "「新規タグ」を追加", exact: true }).click();
+  await search.fill("work");
+  await page.getByRole("option", { name: "work", exact: true }).click();
+  await page.getByLabelText("ページタイトル").click();
+  await expect.element(tags).toHaveTextContent("personal, 新規タグ");
+  await page
+    .getByRole("navigation", { name: "ページ一覧" })
+    .getByRole("button", { name: /Beta/ })
+    .click();
+  await expect.element(tags).toHaveTextContent("personal");
+  await tags.click();
+  await expect.element(search).toHaveValue("");
+  await page.getByLabelText("ページタイトル").click();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([
+    "personal",
+    "新規タグ",
+  ]);
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.tags).toEqual(["personal"]);
+});
+it.each([
+  {
+    description: "a tag name exceeds 40 characters",
+    query: "あ".repeat(41),
+    count: 1,
+    message: "タグ名は40文字以内で入力してください。",
+  },
+  {
+    description: "comma-separated additions exceed 20 tags",
+    query: "追加1, 追加2",
+    count: 19,
+    message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+  },
+  {
+    description: "selecting an existing tag exceeds 20 tags",
+    query: "personal",
+    count: 20,
+    message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+  },
+])(
+  "shows an actionable validation message when $description",
+  async ({ query, count, message }) => {
+    const { a } = await workspace();
+    const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
+    await save({ ...a, tags });
+    const revisions = await db.revisions.count();
+    await page.getByRole("button", { name: "タグ", exact: true }).click();
+    await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
+    await page
+      .getByRole("option", {
+        name: query === "personal" ? query : `「${query}」を追加`,
+        exact: true,
+      })
+      .click();
+    const alert = page.getByRole("alert").filter({ hasText: message });
+    await expect.element(alert).toBeVisible();
+    await expect.element(alert).toHaveTextContent(message);
+    expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual(tags);
+    expect(await db.revisions.count()).toBe(revisions);
+  },
+);

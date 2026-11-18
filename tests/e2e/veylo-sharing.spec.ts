@@ -1,0 +1,177 @@
+import type { Page, BrowserContext } from "@playwright/test";
+import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
+import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
+import { test, expect } from "@playwright/test";
+import { requireValue } from "../fixtures/required";
+registerFixtureHooks();
+test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120000);
+  page.setDefaultTimeout(15000);
+  const memberContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const member = await memberContext.newPage();
+  try {
+    const { personalId, sharedId, sharedURL, code } = await publishWorkspaceInvitation(page);
+    await joinAndEditSharedWorkspace({ member, sharedId, code, page, personalId });
+    await revokeAndRenewWorkspaceInvitation({ page, sharedURL, memberContext, member, sharedId });
+  } finally {
+    await memberContext.close();
+  }
+});
+
+async function publishWorkspaceInvitation(page: Page) {
+  await createVault(page);
+  await passkey(page);
+  await register(page);
+  const personalId = requireValue(
+    workspaceSchema
+      .array()
+      .parse((await api(page, "/workspaces")).body)
+      .find((workspace) => !workspace.access),
+  ).id;
+  await page.getByLabel("ページタイトル").fill("所有者の個人メモ");
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByLabel("ワークスペース名", { exact: true }).fill("個人ノート");
+  await page.getByRole("button", { name: "名前を保存", exact: true }).click();
+  await expect(page.locator(".workspace-select button")).toHaveText("個人ノート");
+  await page.getByLabel("新しいワークスペース名").fill("チームA");
+  await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+  await expect(page.locator(".workspace-select button")).toHaveText("チームA");
+  const sharedId = requireValue(
+    workspaceSchema
+      .array()
+      .parse((await api(page, "/workspaces")).body)
+      .find((workspace) => workspace.id !== personalId),
+  ).id;
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+  await page.getByLabel("ページタイトル").fill("共同メモ");
+  const sharedURL = page.url();
+  expect(new URL(sharedURL).pathname).toMatch(new RegExp(`^/${sharedId}/pages/[0-9a-f-]{36}$`));
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type("Shared text");
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByLabel("新しいワークスペース名").fill("チームB");
+  await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+  await expect(page.locator(".workspace-select button")).toHaveText("チームB");
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText("共同メモ");
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+  await page.getByPlaceholder("ワークスペースを検索", { exact: true }).fill("ームA");
+  await expect(page.getByRole("option", { name: "チームB", exact: true })).toHaveCount(0);
+  await page.getByRole("option", { name: "チームA", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("共同メモ");
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByRole("button", { name: "招待コードを発行", exact: true }).click();
+  const code = await page.getByRole("textbox", { name: "招待コード", exact: true }).inputValue();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  return { personalId, sharedId, sharedURL, code };
+}
+
+async function joinAndEditSharedWorkspace({
+  member,
+  sharedId,
+  code,
+  page,
+  personalId,
+}: {
+  member: Page;
+  sharedId: string;
+  code: string;
+  page: Page;
+  personalId: string;
+}) {
+  await createVault(member);
+  await passkey(member);
+  await register(member);
+  expect((await api(member, `/sync?workspace=${sharedId}`)).status).toBe(404);
+  await member.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await member.getByLabel("受け取った招待コード").fill(code);
+  await member.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
+  await expect(member.locator(".workspace-select button")).toHaveText("チームA");
+  await expect(member.getByLabel("ワークスペース名", { exact: true })).toBeDisabled();
+  await member.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(member.getByLabel("ページタイトル")).toHaveValue("共同メモ");
+  await expect(member.locator(".bn-editor")).toContainText("Shared text");
+  await expect(member.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
+    "所有者の個人メモ",
+  );
+  await member.getByLabel("ページタイトル").fill("メンバーによる編集");
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
+  const rows = workspaceSchema.array().parse((await api(member, "/workspaces")).body);
+  const joined = requireValue(rows.find((w) => w.id === sharedId));
+  expect(
+    (await api(member, `/workspaces/${sharedId}`, { metadata: joined.metadata }, "PUT")).status,
+  ).toBe(403);
+  const [id, token] = code.split(".");
+  expect((await api(member, "/workspaces/join", { id, token, access: joined.access })).status).toBe(
+    409,
+  );
+  const personalEvents = pullSchema.parse((await api(member, "/sync?cursor=0")).body).events;
+  expect(
+    personalEvents.every(
+      (e: { item: { vaultId: string } }) =>
+        e.item.vaultId !== personalId && e.item.vaultId !== sharedId,
+    ),
+  ).toBe(true);
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+  await page.getByPlaceholder("ワークスペースを検索", { exact: true }).fill("個人");
+  await page.getByRole("option", { name: "個人ノート", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("所有者の個人メモ");
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+}
+
+async function revokeAndRenewWorkspaceInvitation({
+  page,
+  sharedURL,
+  memberContext,
+  member,
+  sharedId,
+}: {
+  page: Page;
+  sharedURL: string;
+  memberContext: BrowserContext;
+  member: Page;
+  sharedId: string;
+}) {
+  await page.goto(sharedURL);
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.locator(".workspace-select button")).toHaveText("チームA");
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
+  await memberContext.setOffline(true);
+  await member.getByRole("button", { name: "ロック", exact: true }).click();
+  await member.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await member.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(member.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByRole("button", { name: "全員への共有を停止して鍵を更新", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "共有を停止して鍵を更新しました" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByLabel("ページタイトル").fill("共有停止後のメモ");
+  await expect
+    .poll(async () =>
+      pullSchema
+        .parse((await api(page, `/sync?workspace=${sharedId}`)).body)
+        .events.some((event) => event.item.keyVersion === 2),
+    )
+    .toBe(true);
+  await expect(member.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
+  await memberContext.setOffline(false);
+  await expect(member.locator(".workspace-select button")).not.toHaveText("チームA");
+  expect((await api(member, `/sync?workspace=${sharedId}`)).status).toBe(404);
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByRole("button", { name: "招待コードを発行", exact: true }).click();
+  const renewed = await page.getByRole("textbox", { name: "招待コード", exact: true }).inputValue();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await member.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await member.getByLabel("受け取った招待コード").fill(renewed);
+  await member.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
+  await expect(member.locator(".workspace-select button")).toHaveText("チームA");
+  await member.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(member.getByLabel("ページタイトル")).toHaveValue("共有停止後のメモ");
+}

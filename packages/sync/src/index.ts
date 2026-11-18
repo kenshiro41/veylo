@@ -1,16 +1,14 @@
-import type { LocalStore } from "@veylo/storage";
-import { api, ApiError } from "@veylo/api-client";
 import {
-  conflictSchema,
-  encryptedItemSchema,
   type EncryptedItem,
   type KeyBundle,
   type Mutation,
   type SyncEvent,
+  conflictSchema,
+  encryptedItemSchema,
 } from "@veylo/shared";
-
+import { type LocalStore } from "@veylo/storage";
+import { api, ApiError } from "@veylo/api-client";
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
-
 function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
   if (
     event.mutationId !== queued.id ||
@@ -22,7 +20,6 @@ function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
   )
     throw new Error("同期応答が送信した変更と一致しません");
 }
-
 async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
   await db.transaction("rw", [db.items, db.queue, db.revisions, db.meta], async () => {
     const headKey = `sync-head:${event.item.vaultId}`;
@@ -32,8 +29,7 @@ async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
     if (latest) await db.items.put({ ...latest, version: event.version });
     await db.queue.delete(queued.id);
     await db.queue.where("item.id").equals(queued.item.id).modify({ baseVersion: event.version });
-    const localOrder = (await db.revisions.get(event.item.revisionId))?.localOrder ?? 0;
-    // Saves made during the push follow its version; legacy rows predate localOrder.
+    const localOrder = (await db.revisions.get(event.item.revisionId))?.localOrder ?? 0; // Saves made during the push follow its version; legacy rows predate localOrder.
     await db.revisions
       .where("itemId")
       .equals(event.item.id)
@@ -43,7 +39,6 @@ async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
     await db.meta.delete(`quarantine:${event.item.vaultId}:${event.item.id}`);
   });
 }
-
 async function validateConflict(
   db: LocalStore,
   mutation: Mutation,
@@ -58,7 +53,6 @@ async function validateConflict(
     throw new Error("過去の暗号文の再送を検出しました");
   return local;
 }
-
 async function recordConflict(
   db: LocalStore,
   mutation: Mutation,
@@ -91,7 +85,6 @@ async function recordConflict(
       version: conflict.version,
     });
 }
-
 function assertQueuedVault(
   bundle: KeyBundle | undefined,
   vault: KeyBundle["vaults"][number] | undefined,
@@ -99,13 +92,14 @@ function assertQueuedVault(
 ) {
   if (bundle && !vault && !vaultId) throw new Error("不正な保管庫の同期要求を検出しました");
 }
-
 async function pushQueue(
   db: LocalStore,
   transport: typeof api,
-  bundle: KeyBundle | undefined,
-  vaultId?: string,
-  validate?: ValidateItem,
+  {
+    bundle,
+    vaultId,
+    validate,
+  }: { bundle: KeyBundle | undefined; vaultId?: string; validate?: ValidateItem },
 ) {
   for (const mutation of await db.queue.toArray()) {
     if (vaultId && mutation.item.vaultId !== vaultId) continue;
@@ -116,7 +110,6 @@ async function pushQueue(
     await pushMutation(db, transport, mutation, validate);
   }
 }
-
 async function pushMutation(
   db: LocalStore,
   transport: typeof api,
@@ -133,18 +126,15 @@ async function pushMutation(
     await recordConflict(db, mutation, error, validate);
   }
 }
-
 function inScope(bundle: KeyBundle | undefined, vaultId: string | undefined, id: string) {
   return vaultId ? id === vaultId : !bundle || bundle.vaults.some((v) => v.id === id);
 }
-
 function assertCursor(page: Awaited<ReturnType<typeof api.pull>>, cursor: number) {
   if (page.cursor < cursor || (page.more && page.cursor === cursor))
     throw new Error("同期カーソルの巻き戻しを検出しました");
   if (page.cursor !== (page.events.at(-1)?.cursor ?? cursor))
     throw new Error("同期カーソルがイベントと一致しません");
 }
-
 async function assertHistoryHead(
   db: LocalStore,
   bundle: KeyBundle | undefined,
@@ -160,13 +150,14 @@ async function assertHistoryHead(
   )
     throw new Error("確認済みの同期履歴の欠落を検出しました");
 }
-
 async function pullChanges(
   db: LocalStore,
   transport: typeof api,
-  bundle: KeyBundle | undefined,
-  vaultId?: string,
-  validate?: ValidateItem,
+  {
+    bundle,
+    vaultId,
+    validate,
+  }: { bundle: KeyBundle | undefined; vaultId?: string; validate?: ValidateItem },
 ) {
   const personalScope = !vaultId || bundle?.vaults.some((v) => v.id === vaultId);
   const sharedVaultId = personalScope ? undefined : vaultId;
@@ -177,31 +168,42 @@ async function pullChanges(
     const page = await transport.pull(cursor);
     assertCursor(page, cursor);
     const currentBundle = await db.bundle();
-    cursor = await applyEvents(db, page, cursor, currentBundle, sharedVaultId, validate);
+    cursor = await applyEvents(db, page, {
+      cursor,
+      bundle: currentBundle,
+      sharedVaultId,
+      validate,
+    });
     more = page.more;
     if (!more) await assertHistoryHead(db, currentBundle, sharedVaultId, cursor);
     await db.meta.put({ key: cursorKey, value: cursor });
   }
 }
-
 async function applyEvents(
   db: LocalStore,
   page: Awaited<ReturnType<typeof api.pull>>,
-  cursor: number,
-  bundle: KeyBundle | undefined,
-  sharedVaultId: string | undefined,
-  validate?: ValidateItem,
+  {
+    cursor,
+    bundle,
+    sharedVaultId,
+    validate,
+  }: {
+    cursor: number;
+    bundle: KeyBundle | undefined;
+    sharedVaultId: string | undefined;
+    validate?: ValidateItem;
+  },
 ) {
+  let currentCursor = cursor;
   for (const event of page.events) {
-    if (event.cursor <= cursor) throw new Error("同期イベントの順序が不正です");
+    if (event.cursor <= currentCursor) throw new Error("同期イベントの順序が不正です");
     if (event.cursor > page.cursor || !inScope(bundle, sharedVaultId, event.item.vaultId))
       throw new Error("不正な同期イベント");
     await applySyncEvent(db, event, validate);
-    cursor = event.cursor;
+    currentCursor = event.cursor;
   }
   return page.cursor;
 }
-
 export async function applySyncEvent(db: LocalStore, event: SyncEvent, validate?: ValidateItem) {
   const validation = await validate?.(event.item);
   if (validation === "unauthenticated") {
@@ -214,7 +216,6 @@ export async function applySyncEvent(db: LocalStore, event: SyncEvent, validate?
     await db.apply(event);
   }
 }
-
 export async function synchronize(
   db: LocalStore,
   transport = api,
@@ -223,11 +224,11 @@ export async function synchronize(
 ) {
   const run = async () => {
     const bundle = await db.bundle();
-    await pushQueue(db, transport, bundle, vaultId, validate);
-    await pullChanges(db, transport, bundle, vaultId, validate);
-  };
-  // A browser-wide lock also serializes sync across open tabs.
-  if (typeof navigator !== "undefined" && navigator.locks)
-    return navigator.locks.request("veylo-sync", run);
+    await pushQueue(db, transport, { bundle, vaultId, validate });
+    await pullChanges(db, transport, { bundle, vaultId, validate });
+  }; // A browser-wide lock also serializes sync across open tabs.
+  const browser: { navigator?: Partial<Pick<Navigator, "locks">> } = globalThis;
+  const locks = browser.navigator?.locks;
+  if (locks) return locks.request("veylo-sync", run);
   return run();
 }

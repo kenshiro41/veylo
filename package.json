@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.61",
+  "version": "0.1.62",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -29,7 +29,7 @@
     "deploy:check": "bun scripts/run.ts deploy:check",
     "deploy": "bun scripts/deploy.ts",
     "test:deploy": "bun test scripts/deploy.test.ts",
-    "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/page-room.test.ts scripts/worker-runtime.test.ts"
+    "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/page-room.test.ts scripts/worker-runtime*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",
@@ -46,7 +46,8 @@
     "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
     "vite-plus": "1.6.0",
     "vitest": "5.1.0",
-    "wrangler": "4.162.0"
+    "wrangler": "4.162.0",
+    "zod": "4.6.7"
   },
   "overrides": {
     "esbuild": "0.28.2",

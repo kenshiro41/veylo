@@ -11,7 +11,8 @@
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
-    "types": ["bun", "node", "vite/client"]
+    "types": ["bun", "node", "vite/client"],
+    "paths": { "/src/*": ["./apps/web/src/*"] }
   },
   "include": [
     "apps/**/*.ts",

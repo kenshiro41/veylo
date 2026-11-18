@@ -1,15 +1,14 @@
-import { useState } from "react";
+import { type SubmitEvent, type ComponentProps, useState } from "react";
+import { type Panel } from "./panel";
 import { Button } from "@astryxdesign/core/Button";
 import { version as appVersion } from "../../../../package.json";
 import { useVault, updatePassword, backup, rotate } from "../application/vault.client";
 import { Modal, Field } from "./components.client";
 import { Icon } from "./icon";
 import { useAsyncAction } from "./use-async-action";
-import type { Panel } from "./panel";
 import DeviceSettings from "./devices.client";
 import WorkspaceSettings from "./workspace-settings.client";
-
-export default function SettingsPanel({
+function useSettingsPanelModel({
   initialSection,
   close,
   open,
@@ -19,26 +18,44 @@ export default function SettingsPanel({
   open: (panel: Panel) => void;
 }) {
   const [section, setSection] = useState(initialSection);
+  const openDevices = () => setSection("devices");
+  const rows = [
+    ["general", "保管庫"],
+    ["workspaces", "ワークスペース"],
+    ["security", "鍵と復旧"],
+    ["devices", "端末管理"],
+  ].map(([id, label]) => {
+    const handleClick = () => setSection(id);
+    return { id, handleClick, label };
+  });
+  return { close, setSection, section, openDevices, open, rows };
+}
+export default function SettingsPanel({
+  initialSection,
+  close,
+  open,
+}: {
+  initialSection: string;
+  close: () => void;
+  open: (panel: Panel) => void;
+}) {
+  const { section, openDevices, rows } = useSettingsPanelModel({ initialSection, close, open });
   return (
     <Modal title="設定とセキュリティ" close={close}>
       <div className="settings-tabs">
-        {[
-          ["general", "保管庫"],
-          ["workspaces", "ワークスペース"],
-          ["security", "鍵と復旧"],
-          ["devices", "端末管理"],
-        ].map(([id, label]) => (
+        {rows.map(({ id, handleClick, label }) => (
           <button
+            type="button"
             key={id}
             className={section === id ? "selected" : ""}
-            onClick={() => setSection(id)}
+            onClick={handleClick}
           >
             {label}
           </button>
         ))}
       </div>
       {section === "workspaces" ? (
-        <WorkspaceSettings devices={() => setSection("devices")} />
+        <WorkspaceSettings devices={openDevices} />
       ) : section === "devices" ? (
         <DeviceSettings close={close} />
       ) : section === "general" ? (
@@ -49,10 +66,40 @@ export default function SettingsPanel({
     </Modal>
   );
 }
-
-function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
+function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
   const [password, setPassword] = useState("");
   const { busy, message, perform } = useAsyncAction();
+  const handleClick2 = () => open("import");
+  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return perform(
+      () => backup(password),
+      "暗号化バックアップを保存しました",
+      (text) => {
+        const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `veylo-${new Date().toISOString().slice(0, 10)}.veylo`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setPassword("");
+      },
+    );
+  };
+  const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setPassword(e.target.value);
+  return {
+    handleClick2: handleClick2,
+    handleSubmit: handleSubmit,
+    password,
+    handleChange: handleChange,
+    busy,
+    message,
+  };
+}
+function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
+  const { handleClick2, handleSubmit, password, handleChange, busy, message } =
+    useGeneralSettingsModel({ open });
   return (
     <>
       <div className="settings-banner">
@@ -63,34 +110,12 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
         </div>
       </div>
       <h3 className="settings-heading">インポート</h3>
-      <Button label="Notionからインポート" onClick={() => open("import")} />
+      <Button label="Notionからインポート" onClick={handleClick2} />
       <h3 className="settings-heading">暗号化バックアップ</h3>
       <p>定期的に書き出して、安全な場所に保管してください。</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void perform(
-            () => backup(password),
-            "暗号化バックアップを保存しました",
-            (text) => {
-              const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `veylo-${new Date().toISOString().slice(0, 10)}.veylo`;
-              a.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-              setPassword("");
-            },
-          );
-        }}
-      >
+      <form onSubmit={handleSubmit}>
         <Field label="マスターパスワードで確認">
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+          <input type="password" required value={password} onChange={handleChange} />
         </Field>
         <Button
           label="バックアップを書き出す"
@@ -99,36 +124,64 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
           isLoading={busy}
         />
       </form>
-      {message && (
-        <p role="status" className="success">
-          {message}
-        </p>
-      )}
+      {message && <output className="success">{message}</output>}
       <p>Veylo {appVersion}</p>
     </>
   );
 }
-
-function SecuritySettings() {
+function useSecuritySettingsModel() {
   const action = useAsyncAction();
+  return { action };
+}
+function SecuritySettings() {
+  const { action } = useSecuritySettingsModel();
   return (
     <>
       <PasswordSettings {...action} />
       <div className="document-rule" />
       <RotationSettings {...action} />
-      {action.message && (
-        <p role="status" className="success">
-          {action.message}
-        </p>
-      )}
+      {action.message && <output className="success">{action.message}</output>}
     </>
   );
 }
-
-function PasswordSettings({ busy, perform }: ReturnType<typeof useAsyncAction>) {
+function usePasswordSettingsModel({
+  busy,
+  perform,
+}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
   const [password, setPassword] = useState("");
   const [next, setNext] = useState("");
   const [recovery, setRecovery] = useState(false);
+  const handleSubmit2 = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return perform(async () => {
+      await updatePassword(password, next, recovery);
+      setPassword("");
+      setNext("");
+    }, "パスワードを変更しました");
+  };
+  const handleChange2: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setPassword(e.target.value);
+  const handleChange3: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setRecovery(e.target.checked);
+  const handleChange4: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setNext(e.target.value);
+  return {
+    handleSubmit2: handleSubmit2,
+    recovery,
+    password,
+    handleChange2: handleChange2,
+    handleChange3: handleChange3,
+    next,
+    handleChange4: handleChange4,
+    busy,
+  };
+}
+function PasswordSettings({
+  busy,
+  perform,
+}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
+  const { handleSubmit2, recovery, password, handleChange2, handleChange3, next, handleChange4 } =
+    usePasswordSettingsModel({ busy, perform });
   return (
     <>
       <h3 className="settings-heading">マスターパスワードの変更</h3>
@@ -136,30 +189,12 @@ function PasswordSettings({ busy, perform }: ReturnType<typeof useAsyncAction>) 
         複数の無関係な単語を組み合わせるか、パスワード生成機能を使って設定してください。
         復旧キーを使って変更することもできます。
       </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void perform(async () => {
-            await updatePassword(password, next, recovery);
-            setPassword("");
-            setNext("");
-          }, "パスワードを変更しました");
-        }}
-      >
+      <form onSubmit={handleSubmit2}>
         <Field label={recovery ? "復旧キー" : "現在のマスターパスワード"}>
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+          <input type="password" required value={password} onChange={handleChange2} />
         </Field>
         <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={recovery}
-            onChange={(e) => setRecovery(e.target.checked)}
-          />
+          <input type="checkbox" checked={recovery} onChange={handleChange3} />
           復旧キーで変更する
         </label>
         <Field label="新しいマスターパスワード（12文字以上）">
@@ -168,7 +203,7 @@ function PasswordSettings({ busy, perform }: ReturnType<typeof useAsyncAction>) 
             required
             minLength={12}
             value={next}
-            onChange={(e) => setNext(e.target.value)}
+            onChange={handleChange4}
             autoComplete="new-password"
           />
         </Field>
@@ -177,42 +212,61 @@ function PasswordSettings({ busy, perform }: ReturnType<typeof useAsyncAction>) 
     </>
   );
 }
-
-function RotationSettings({ busy, perform }: ReturnType<typeof useAsyncAction>) {
+function useRotationSettingsModel({
+  busy,
+  perform,
+}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
   const bundle = useVault((state) => state.bundle);
   const [password, setPassword] = useState("");
   const [recoveryKey, setRecoveryKey] = useState("");
+  const handleChange5: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setPassword(e.target.value);
+  const handleChange6: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setRecoveryKey(e.target.value);
+  const rotations = bundle?.vaults
+    .filter((vault) => vault.kind === "notes")
+    .map((vault) => ({
+      id: vault.id,
+      submit: () =>
+        perform(async () => {
+          await rotate(vault.id, password, recoveryKey);
+          setPassword("");
+          setRecoveryKey("");
+        }, "鍵を更新しました"),
+    }));
+  return {
+    rotations,
+    password,
+    handleChange5: handleChange5,
+    recoveryKey,
+    handleChange6: handleChange6,
+    bundle,
+    perform,
+    setPassword,
+    setRecoveryKey,
+    busy,
+  };
+}
+function RotationSettings({
+  busy,
+  perform,
+}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
+  const { password, handleChange5, recoveryKey, handleChange6, rotations } =
+    useRotationSettingsModel({ busy, perform });
   return (
     <>
       <h3 className="settings-heading">個人保管庫の鍵をローテーション</h3>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
       <Field label="マスターパスワード">
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <input type="password" value={password} onChange={handleChange5} />
       </Field>
       <Field label="復旧キー">
-        <input
-          type="password"
-          value={recoveryKey}
-          onChange={(e) => setRecoveryKey(e.target.value)}
-        />
+        <input type="password" value={recoveryKey} onChange={handleChange6} />
       </Field>
       <div className="modal-actions">
-        {bundle?.vaults
-          .filter((v) => v.kind === "notes")
-          .map((v) => (
-            <Button
-              key={v.id}
-              label="メモの鍵を更新"
-              isLoading={busy}
-              onClick={() =>
-                void perform(async () => {
-                  await rotate(v.id, password, recoveryKey);
-                  setPassword("");
-                  setRecoveryKey("");
-                }, "鍵を更新しました")
-              }
-            />
-          ))}
+        {rotations?.map(({ id, submit }) => (
+          <Button key={id} label="メモの鍵を更新" isLoading={busy} onClick={submit} />
+        ))}
       </div>
     </>
   );

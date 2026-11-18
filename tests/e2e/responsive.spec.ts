@@ -1,5 +1,5 @@
-import { test, expect, type Locator } from "@playwright/test";
-
+import { type Page, type Locator, test, expect } from "@playwright/test";
+import { requireValue } from "../fixtures/required";
 async function expectContentFits(locator: Locator) {
   const metrics = await locator.evaluate((element) => ({
     width: element.clientWidth,
@@ -7,7 +7,6 @@ async function expectContentFits(locator: Locator) {
   }));
   expect(metrics.content).toBeLessThanOrEqual(metrics.width + 1);
 }
-
 for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
   test.describe(`レスポンシブUI ${width}px`, () => {
     test.use({
@@ -16,7 +15,6 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       hasTouch: width <= 960,
       reducedMotion: "reduce",
     });
-
     test("文字・余白を保ち、本文・メニュー・設定が画面内で操作できる", async ({ page }) => {
       await page.goto("/");
       await expectContentFits(page.locator("html"));
@@ -25,7 +23,8 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         "16px",
       );
       expect(
-        (await page.getByLabel("マスターパスワード", { exact: true }).boundingBox())!.height,
+        requireValue(await page.getByLabel("マスターパスワード", { exact: true }).boundingBox())
+          .height,
       ).toBeGreaterThanOrEqual(44);
       const password = "responsive interface test password";
       await page.getByLabel("マスターパスワード", { exact: true }).fill(password);
@@ -55,33 +54,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         await page.getByRole("button", { name: "メニュー", exact: true }).click();
       }
       await expect(page.locator(".sidebar")).toBeVisible();
-      await expectContentFits(page.locator(".sidebar"));
-      await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
-      for (const section of ["保管庫", "ワークスペース", "鍵と復旧", "端末管理"]) {
-        await dialog.getByRole("button", { name: section, exact: true }).click();
-        await expectContentFits(dialog.locator(":scope > div:first-child"));
-      }
-      await dialog.getByRole("button", { name: "鍵と復旧", exact: true }).click();
-      await page.setViewportSize({ width, height: 420 });
-      const scroll = dialog.locator(":scope > div:first-child");
-      await expectContentFits(scroll);
-      await expect(dialog).toHaveCSS("overflow-y", "hidden");
-      await expect(scroll).toHaveCSS("scrollbar-gutter", "stable");
-      await expect
-        .poll(async () => {
-          const bounds = (await dialog.boundingBox())!;
-          return (
-            bounds.x >= 0 &&
-            bounds.y >= 0 &&
-            bounds.x + bounds.width <= width &&
-            bounds.y + bounds.height <= 420
-          );
-        })
-        .toBe(true);
-      await dialog.getByLabel("復旧キー", { exact: true }).fill("入力できる");
-      expect(await scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-      await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+      await checkSettingsInShortViewport(page, width);
       await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
       await expect(page.locator(".app")).toHaveClass(/dark/);
       await expectContentFits(page.locator(".main"));
@@ -93,12 +66,42 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
           page.getByRole("heading", { name: "保管庫を解除", exact: true }),
         ).toBeVisible();
       } else {
-        const headerY = (await page.locator(".topbar").boundingBox())!.y;
+        const headerY = requireValue(await page.locator(".topbar").boundingBox()).y;
         await page.locator(".document-footer").scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
-        expect((await page.locator(".topbar").boundingBox())!.y).toBeCloseTo(headerY, 0);
-        expect((await page.locator(".sidebar").boundingBox())!.y).toBeCloseTo(0, 0);
+        expect(requireValue(await page.locator(".topbar").boundingBox()).y).toBeCloseTo(headerY, 0);
+        expect(requireValue(await page.locator(".sidebar").boundingBox()).y).toBeCloseTo(0, 0);
       }
     });
   });
+}
+
+async function checkSettingsInShortViewport(page: Page, width: number) {
+  await expectContentFits(page.locator(".sidebar"));
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
+  for (const section of ["保管庫", "ワークスペース", "鍵と復旧", "端末管理"]) {
+    await dialog.getByRole("button", { name: section, exact: true }).click();
+    await expectContentFits(dialog.locator(":scope > div:first-child"));
+  }
+  await dialog.getByRole("button", { name: "鍵と復旧", exact: true }).click();
+  await page.setViewportSize({ width, height: 420 });
+  const scroll = dialog.locator(":scope > div:first-child");
+  await expectContentFits(scroll);
+  await expect(dialog).toHaveCSS("overflow-y", "hidden");
+  await expect(scroll).toHaveCSS("scrollbar-gutter", "stable");
+  await expect
+    .poll(async () => {
+      const bounds = requireValue(await dialog.boundingBox());
+      return (
+        bounds.x >= 0 &&
+        bounds.y >= 0 &&
+        bounds.x + bounds.width <= width &&
+        bounds.y + bounds.height <= 420
+      );
+    })
+    .toBe(true);
+  await dialog.getByLabel("復旧キー", { exact: true }).fill("入力できる");
+  expect(await scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
 }

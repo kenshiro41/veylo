@@ -1,17 +1,20 @@
+const fail = () => {
+  throw new Error("Attachment storage failed");
+};
+import { type Backup } from "@veylo/shared";
+import { requireValue } from "../../../../tests/fixtures/required";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { LocalStore } from "@veylo/storage";
 import { createItem } from "@veylo/core";
 import { setup, encryptItem, encryptAttachment, createBackup } from "@veylo/crypto";
-import type { Backup } from "@veylo/shared";
 import { readBackup, restoreMissing, writeBackup } from "./backup.client";
-
 let initial: Awaited<ReturnType<typeof setup>>;
 let data: Backup;
 let db: LocalStore;
 beforeAll(async () => {
   initial = await setup("backup module test master password");
   const vault = initial.bundle.vaults[0];
-  const key = initial.keys.get(vault.id)!;
+  const key = requireValue(initial.keys.get(vault.id));
   const page = createItem();
   const item = await encryptItem(key, vault.id, 1, page.id, page);
   const asset = await encryptAttachment(key, vault.id, 1, new Uint8Array([1]));
@@ -24,7 +27,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.delete();
 });
-
 it("authenticates backup content and adds only missing records on repeated restoration", async () => {
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey, true);
   await restoreMissing(db, verified.backup);
@@ -37,38 +39,31 @@ it("authenticates backup content and adds only missing records on repeated resto
   expect(await db.revisions.count()).toBe(1);
   expect(await db.attachments.count()).toBe(1);
 });
-
 it("exports and restores 1001 small attachments accumulated in the vault", async () => {
   const vault = initial.bundle.vaults[0];
-  const key = initial.keys.get(vault.id)!;
+  const key = requireValue(initial.keys.get(vault.id));
   const assets = [];
   for (let i = 0; i < 1001; i++)
     assets.push(await encryptAttachment(key, vault.id, 1, new Uint8Array([i % 256])));
   await db.attachments.bulkPut(assets.map((asset) => ({ id: asset.id, asset, uploaded: 0 })));
-
   const text = await writeBackup(
     db,
     initial.bundle,
     initial.keys,
-    async (id) => (await db.attachments.get(id))!.asset,
+    async (id) => requireValue(await db.attachments.get(id)).asset,
   );
   expect(new TextEncoder().encode(text).length).toBeLessThan(64 * 1024 * 1024);
   const verified = await readBackup(text, initial.recoveryKey, true);
   expect(verified.backup.attachments).toEqual(
     (await db.attachments.toArray()).map((row) => row.asset),
   );
-
   await db.attachments.clear();
   await restoreMissing(db, verified.backup);
   expect(await db.attachments.count()).toBe(1001);
   const restored = await db.attachments.bulkGet(assets.map((asset) => asset.id));
   expect(restored.map((row) => row?.asset)).toEqual(assets);
 });
-
 it("rolls back the whole restore if attachment storage fails", async () => {
-  const fail = () => {
-    throw new Error("Attachment storage failed");
-  };
   db.attachments.hook("creating", fail);
   try {
     await expect(restoreMissing(db, data)).rejects.toThrow("Attachment storage failed");
@@ -79,7 +74,6 @@ it("rolls back the whole restore if attachment storage fails", async () => {
   for (const table of [db.items, db.queue, db.revisions, db.attachments])
     expect(await table.count()).toBe(0);
 });
-
 it("checks key compatibility again at commit time if the stored bundle has changed", async () => {
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey, true);
   await db.meta.put({ key: "bundle", value: { ...initial.bundle, id: crypto.randomUUID() } });

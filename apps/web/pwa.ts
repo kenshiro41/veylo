@@ -1,6 +1,5 @@
+import { type Plugin } from "vite";
 import { createHash } from "node:crypto";
-import type { Plugin } from "vite";
-
 export function prerenderHeaders(html: string, origin: string) {
   // Static HTML needs hashes: a build-time nonce would be reused for every visitor.
   const hashes = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
@@ -21,7 +20,6 @@ export function prerenderHeaders(html: string, origin: string) {
   Cache-Control: no-cache
 `;
 }
-
 export function pwa(): Plugin {
   return {
     name: "veylo-offline-shell",
@@ -35,7 +33,7 @@ export function pwa(): Plugin {
             .map((f) => `/${f}`),
           "/icon.svg",
           "/manifest.webmanifest",
-        ].sort();
+        ].toSorted();
         const version = createHash("sha256")
           .update(JSON.stringify(files))
           .digest("hex")

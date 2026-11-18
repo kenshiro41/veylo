@@ -1,7 +1,6 @@
 import { defineConfig } from "vite-plus";
 import { playwright } from "@vitest/browser-playwright";
 import { d1Command } from "./tests/fixtures/d1-command";
-
 export default defineConfig({
   fmt: { printWidth: 100 },
   server: { preTransformRequests: false },
@@ -15,7 +14,13 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["packages/*/src/**/*.ts", "apps/*/src/**/*.{ts,tsx}", "apps/web/pwa.ts"],
-      exclude: ["**/*.test.ts", "apps/web/src/routeTree.gen.ts"],
+      exclude: [
+        "**/*.test.ts",
+        "**/*.fixture.ts",
+        "**/*-mock.ts",
+        "**/*-mocks.ts",
+        "apps/web/src/routeTree.gen.ts",
+      ],
       reporter: ["text", "json", "json-summary", "html"],
       thresholds: {
         statements: 86,
@@ -28,8 +33,9 @@ export default defineConfig({
           functions: 100,
           lines: 100,
         },
-        "apps/api/src/index.ts": { statements: 100, branches: 100, functions: 100, lines: 100 },
-        "packages/crypto/src/index.ts": {
+        "apps/api/src/{index,context,account-routes,auth-routes,sync-routes,workspaces-routes,log-failure}.ts":
+          { statements: 100, branches: 100, functions: 100, lines: 100 },
+        "packages/crypto/src/{index,primitives,workspaces}.ts": {
           statements: 100,
           branches: 98,
           functions: 100,

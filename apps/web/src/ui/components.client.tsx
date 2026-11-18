@@ -1,9 +1,9 @@
-import { useEffect, useRef, type ReactNode } from "react";
+const dismissError = () => useVault.setState({ error: "" });
+import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useVault } from "../application/vault.client";
 import { Icon } from "./icon";
-
 export function Brand() {
   return (
     <div className="brand">
@@ -54,6 +54,20 @@ export function SecurityIcon({ name, label }: { name: string; label: string }) {
     </Tooltip>
   );
 }
+function useModalModel({
+  title,
+  children,
+  close,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+}) {
+  const handleOpenChange: NonNullable<ComponentProps<typeof Dialog>["onOpenChange"]> = (open) => {
+    if (!open) close();
+  };
+  return { title, handleOpenChange: handleOpenChange, close, children };
+}
 export function Modal({
   title,
   children,
@@ -63,13 +77,12 @@ export function Modal({
   children: ReactNode;
   close: () => void;
 }) {
+  const { handleOpenChange } = useModalModel({ title, children, close });
   return (
     <Dialog
       isOpen
       aria-label={title}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
+      onOpenChange={handleOpenChange}
       width="min(92vw, 560px)"
       className="modal"
     >
@@ -82,24 +95,23 @@ export function Modal({
     </Dialog>
   );
 }
-export function ErrorNotice() {
+function useErrorNoticeModel() {
   const error = useVault((s) => s.error);
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!error) return;
-    // DialogのshowModal後に、トーストをその上のレイヤーへ表示する。
+    if (!error) return; // DialogのshowModal後に、トーストをその上のレイヤーへ表示する。
     const frame = requestAnimationFrame(() => notice.current?.showPopover());
     return () => cancelAnimationFrame(frame);
   }, [error]);
+  return { error, notice };
+}
+export function ErrorNotice() {
+  const { error, notice } = useErrorNoticeModel();
   return error ? (
     <div ref={notice} popover="manual" role="alert" className="error-toast">
       <Icon name="shield" />
       <span>{error}</span>
-      <IconButton
-        name="close"
-        label="エラーを閉じる"
-        onClick={() => useVault.setState({ error: "" })}
-      />
+      <IconButton name="close" label="エラーを閉じる" onClick={dismissError} />
     </div>
   ) : null;
 }

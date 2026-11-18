@@ -1,42 +1,53 @@
-import type { D1Database, D1Result } from "@cloudflare/workers-types";
+import { type D1PreparedStatement, type D1Result } from "@cloudflare/workers-types";
 import { commands } from "vitest/browser";
-import type { Statement } from "./d1-command";
-
+import { type Statement } from "./d1-command";
+import { requireValue } from "./required";
+import { unavailable } from "./cloudflare";
 declare module "vitest/internal/browser" {
   interface BrowserCommands {
     d1: {
       (action: "init" | "dispose"): Promise<void>;
-      (action: "batch", statements: Statement[]): Promise<D1Result[]>;
-      (action: "raw", statements: Statement[]): Promise<unknown[][]>;
+      <T = unknown>(action: "batch", statements: Statement[]): Promise<D1Result<T>[]>;
+      <T = unknown[]>(action: "raw", statements: Statement[]): Promise<T[]>;
     };
   }
+} // Preserve D1's typed query contract while executing every statement on real workerd D1.
+class Query implements D1PreparedStatement {
+  params: unknown[] = [];
+  constructor(readonly sql: string) {}
+  bind(...params: unknown[]) {
+    this.params = params;
+    return this;
+  }
+  async run<T = Record<string, unknown>>() {
+    return requireValue(
+      (await commands.d1<T>("batch", [{ sql: this.sql, params: this.params }]))[0],
+    );
+  }
+  all<T = Record<string, unknown>>() {
+    return this.run<T>();
+  }
+  first = unavailable;
+  raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>;
+  raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>;
+  raw(options?: { columnNames?: boolean }): Promise<unknown[]> {
+    if (options?.columnNames)
+      return Promise.reject(new Error("Column headers are not used by the D1 fixture"));
+    return commands.d1("raw", [{ sql: this.sql, params: this.params }]);
+  }
 }
-
-// Forward the D1 binding over Vitest's server commands; SQL runs on real workerd D1.
 export const d1 = {
-  prepare(sql: string) {
-    return {
-      sql,
-      params: [] as unknown[],
-      bind(...params: unknown[]) {
-        this.params = params;
-        return this;
-      },
-      async run() {
-        return (await commands.d1("batch", [{ sql, params: this.params }]))[0];
-      },
-      async all() {
-        return this.run();
-      },
-      async raw() {
-        return commands.d1("raw", [{ sql, params: this.params }]);
-      },
-    };
-  },
-  batch(statements: Statement[]) {
-    return commands.d1(
+  prepare: (sql: string) => new Query(sql),
+  batch<T = unknown>(statements: D1PreparedStatement[]) {
+    return commands.d1<T>(
       "batch",
-      statements.map(({ sql, params }) => ({ sql, params })),
+      statements.map((statement) => {
+        if (!(statement instanceof Query)) throw new Error("Expected a fixture query");
+        return { sql: statement.sql, params: statement.params };
+      }),
     );
   },
-} as unknown as D1Database;
+  exec: unavailable,
+  withSession: unavailable,
+  dump: unavailable,
+};

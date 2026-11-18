@@ -1,26 +1,23 @@
-import type {
-  Response as WorkerResponse,
-  WebSocket,
-  WebSocketPair as WorkerWebSocketPair,
-  DurableObjectState,
-} from "@cloudflare/workers-types";
-import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
+  requireValue,
+  type Mutation,
+  type SyncEvent,
   eventSchema,
   idSchema,
   mutationSchema,
-  type Mutation,
-  type SyncEvent,
 } from "@veylo/shared";
+import { logFailure } from "./log-failure";
+import { type Env } from "./index";
+import {
+  type Response as WorkerResponse,
+  type WebSocket,
+  type WebSocketPair as WorkerWebSocketPair,
+} from "@cloudflare/workers-types";
+import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
-import type { Env } from "./index";
-
-// These globals exist in workerd; importing their types leaves browser/Bun globals intact.
+import { z } from "zod"; // These globals exist in workerd; importing their types leaves browser/Bun globals intact.
 declare const Response: typeof WorkerResponse;
-declare const WebSocketPair: typeof WorkerWebSocketPair;
-
-// D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
+declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
 export async function pushPage(env: Env, userId: string, mutation: Mutation, sessionId: string) {
   const accounts = new D1AccountRepository(env.DB);
   const vault = await accounts.vault(userId, mutation.item.vaultId);
@@ -28,9 +25,31 @@ export async function pushPage(env: Env, userId: string, mutation: Mutation, ses
     throw new HTTPException(404);
   if (mutation.item.keyVersion !== vault.keyVersion)
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
-  return new D1ItemRepository(env.DB, sessionId).push(vault.userId ?? userId, mutation, userId);
+  return new D1ItemRepository(env.DB, sessionId).push(vault.userId, mutation, userId);
 }
-
+export interface RoomSocket {
+  send(message: string): void;
+  close(code?: number, reason?: string): void;
+  deserializeAttachment(): unknown;
+}
+export interface RoomContext {
+  id: { equals(other: unknown): boolean };
+  acceptWebSocket(socket: WebSocket): void;
+  getWebSockets(): RoomSocket[];
+}
+const connectionSchema = z.object({
+  sessionId: z.string(),
+  userId: z.string(),
+  pageId: z.string(),
+  workspaceId: z.string().optional(),
+  humanExpiresAt: z.number(),
+});
+type RoomRequest = {
+  url: string;
+  method: string;
+  headers: Pick<Headers, "get">;
+  json(): Promise<unknown>;
+};
 interface Connection {
   sessionId: string;
   userId: string;
@@ -38,8 +57,7 @@ interface Connection {
   workspaceId?: string;
   humanExpiresAt: number;
 }
-
-function connectionFromRequest(request: Request): Connection {
+function connectionFromRequest(request: RoomRequest): Connection {
   return {
     sessionId: request.headers.get("X-Veylo-Session") ?? "",
     userId: request.headers.get("X-Veylo-User") ?? "",
@@ -57,13 +75,11 @@ function syncErrorStatus(error: unknown) {
     return 409;
   return 500;
 }
-
 export class PageRoom {
   constructor(
-    private ctx: DurableObjectState,
+    private ctx: RoomContext,
     private env: Env,
   ) {}
-
   private async authorized(connection: Connection) {
     const accounts = new D1AccountRepository(this.env.DB);
     const row = await accounts.session(connection.sessionId);
@@ -72,7 +88,6 @@ export class PageRoom {
     const vault = await accounts.vault(connection.userId, connection.workspaceId);
     return vault?.kind === "workspace" && !vault.deleted;
   }
-
   private async validConnection(connection: Connection) {
     if (
       !idSchema.safeParse(connection.pageId).success ||
@@ -89,11 +104,9 @@ export class PageRoom {
       return false;
     return true;
   }
-
-  async fetch(request: Request) {
+  async fetch(request: RoomRequest) {
     const connection = connectionFromRequest(request);
     if (!(await this.validConnection(connection))) return new Response(null, { status: 403 });
-
     if (request.method === "POST") {
       const event = eventSchema.parse(await request.json());
       if (
@@ -111,7 +124,6 @@ export class PageRoom {
     pair[1].serializeAttachment(connection);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
-
   private async broadcast(source: Connection, event: SyncEvent) {
     // One query per broadcast keeps fan-out within D1's Free-plan query limit.
     const sessions = new Set(
@@ -124,7 +136,7 @@ export class PageRoom {
     const message = JSON.stringify({ type: "event", event });
     for (const socket of this.ctx.getWebSockets()) {
       try {
-        const connection = socket.deserializeAttachment() as Connection;
+        const connection = connectionSchema.parse(socket.deserializeAttachment());
         if (!(connection.humanExpiresAt > Date.now())) {
           socket.close(4003, "TURNSTILE_REQUIRED");
           continue;
@@ -139,12 +151,11 @@ export class PageRoom {
         }
         socket.send(message);
       } catch {
-        console.error("WS_BROADCAST_FAILED");
+        logFailure("WS_BROADCAST_FAILED");
         socket.close(1011, "CONNECTION_FAILED");
       }
     }
   }
-
   private async authorizeMutation(connection: Connection, mutation: Mutation) {
     if (mutation.item.id !== connection.pageId) throw new HTTPException(403);
     const vault = await new D1AccountRepository(this.env.DB).vault(
@@ -157,9 +168,8 @@ export class PageRoom {
     )
       throw new HTTPException(403);
   }
-
   private async acceptMessage(
-    socket: WebSocket,
+    socket: RoomSocket,
     connection: Connection,
     message: string | ArrayBuffer,
   ) {
@@ -175,25 +185,26 @@ export class PageRoom {
       socket.close(1009, "MESSAGE_TOO_LARGE");
       return null;
     }
-    if (!(await this.env.RATE_LIMITER.limit({ key: `ws:${connection.sessionId}` })).success) {
+    if (
+      !(await requireValue(this.env.RATE_LIMITER).limit({ key: `ws:${connection.sessionId}` }))
+        .success
+    ) {
       socket.close(1008, "RATE_LIMITED");
       return null;
     }
     return message;
   }
-
-  async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+  async webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
     let mutationId: string | undefined;
     try {
-      const connection = socket.deserializeAttachment() as Connection;
+      const connection = connectionSchema.parse(socket.deserializeAttachment());
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
-      message = accepted;
-      if (message === "ping") {
+      if (accepted === "ping") {
         socket.send("pong");
         return;
       }
-      const mutation = mutationSchema.parse(JSON.parse(message));
+      const mutation = mutationSchema.parse(JSON.parse(accepted));
       mutationId = mutation.id;
       await this.authorizeMutation(connection, mutation);
       const result = await pushPage(this.env, connection.userId, mutation, connection.sessionId);
@@ -212,19 +223,17 @@ export class PageRoom {
       if (result.ok) await this.broadcast(connection, result.event);
     } catch (error) {
       const status = syncErrorStatus(error);
-      if (status === 500) console.error("WS_SYNC_FAILED");
+      if (status === 500) logFailure("WS_SYNC_FAILED");
       socket.send(
         JSON.stringify({ type: "error", mutationId, status, data: { error: "SYNC_FAILED" } }),
       );
     }
   }
-
-  webSocketClose(socket: WebSocket, code: number, reason: string) {
+  webSocketClose(socket: RoomSocket, code: number, reason: string) {
     socket.close(code, reason);
   }
-
-  webSocketError(socket: WebSocket, _error: unknown) {
-    console.error("WS_CONNECTION_FAILED");
+  webSocketError(socket: RoomSocket, _error: unknown) {
+    logFailure("WS_CONNECTION_FAILED");
     socket.close(1011, "CONNECTION_FAILED");
   }
 }

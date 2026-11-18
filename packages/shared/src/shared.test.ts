@@ -12,23 +12,21 @@ import {
   keyBundleSchema,
   mutationSchema,
   pullSchema,
+  requireValue,
   vaultKeySchema,
 } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-
 it.each([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-00000000000g"])(
   "rejects invalid UUID %j",
   (value) => expect(idSchema.safeParse(value).success).toBe(false),
 );
-
 it("accepts an authentic legacy bundle and supplies missing key history", () => {
   expect(keyBundleSchema.parse(legacy.bundle)).toEqual(legacy.bundle);
   const { previous: _previous, ...vault } = legacy.bundle.vaults[0];
   expect(vaultKeySchema.parse(vault).previous).toEqual([]);
   expect(kdfSchema.parse(legacy.bundle.kdf)).toEqual(legacy.bundle.kdf);
 });
-
 it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
   const [notes, retired] = legacy.bundle.vaults;
   for (const vaults of [
@@ -42,7 +40,6 @@ it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
     expect(keyBundleSchema.safeParse({ ...legacy.bundle, vaults }).success).toBe(false);
   expect(keyBundleSchema.safeParse({ ...legacy.bundle, vaults: [notes] }).success).toBe(true);
 });
-
 it.each([
   { v: 2 },
   { iv: "A".repeat(15) },
@@ -55,7 +52,6 @@ it.each([
 ])("rejects malformed envelopes %j", (change) => {
   expect(envelopeSchema.safeParse({ ...encryptedItem().content, ...change }).success).toBe(false);
 });
-
 it.each([
   { keyVersion: 0 },
   { keyVersion: -1 },
@@ -70,7 +66,6 @@ it.each([
 ])("rejects invalid encrypted item metadata %j", (change) => {
   expect(encryptedItemSchema.safeParse({ ...encryptedItem(), ...change }).success).toBe(false);
 });
-
 it("accepts the page ciphertext limit and rejects one byte beyond it", () => {
   const item = encryptedItem({ updatedAt: 0 });
   expect(
@@ -86,7 +81,6 @@ it("accepts the page ciphertext limit and rejects one byte beyond it", () => {
     }).success,
   ).toBe(false);
 });
-
 it("binds mutations and sync events to the exact revision and validates version boundaries", () => {
   const item = encryptedItem();
   const mutation = { id: item.revisionId, baseVersion: 0, item };
@@ -110,7 +104,6 @@ it("binds mutations and sync events to the exact revision and validates version 
   expect(conflictSchema.parse({ item, version: 1 })).toEqual({ item, version: 1 });
   expect(conflictSchema.safeParse({ item, version: 0 }).success).toBe(false);
 });
-
 it("validates backup format and limits while accepting empty collections", () => {
   expect(backupSchema.parse({ ...legacy, items: [], attachments: [] }).items).toEqual([]);
   for (const change of [
@@ -123,7 +116,6 @@ it("validates backup format and limits while accepting empty collections", () =>
   const item = encryptedItem();
   expect(attachmentSchema.safeParse({ ...item, keyVersion: 0 }).success).toBe(false);
 });
-
 it("accepts backups with more than 1000 attachments and still validates each attachment", () => {
   const asset = {
     id: crypto.randomUUID(),
@@ -132,16 +124,20 @@ it("accepts backups with more than 1000 attachments and still validates each att
     wrappedKey: legacy.manifest,
     content: legacy.manifest,
   };
-  const attachments = Array(1001).fill(asset);
+  const attachments = Array.from({ length: 1001 }, () => ({ ...asset }));
   expect(backupSchema.parse({ ...legacy, attachments }).attachments).toHaveLength(1001);
   attachments[1000] = { ...asset, keyVersion: 0 };
   expect(backupSchema.safeParse({ ...legacy, attachments }).success).toBe(false);
 });
-
 it("accepts all device states and rejects unrecognized states and oversized names", () => {
   const device = { id: crypto.randomUUID(), name: "", createdAt: 0, lastSeenAt: 0 };
   for (const status of ["pending", "approved", "revoked"])
     expect(deviceSchema.parse({ ...device, status }).status).toBe(status);
   for (const change of [{ status: "unknown" }, { status: "approved", name: "A".repeat(101) }])
     expect(deviceSchema.safeParse({ ...device, ...change }).success).toBe(false);
+});
+
+it("requires a value without rejecting falsey data", () => {
+  expect(requireValue(0)).toBe(0);
+  expect(() => requireValue(null)).toThrow("必要なデータがありません");
 });
