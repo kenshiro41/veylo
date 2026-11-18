@@ -104,10 +104,54 @@ it("checks session ownership and live access when authorizing a page room", asyn
   expect(
     await accounts.approvedRoomSession(owner.sessionHash, outsider.bundle.id, workspace.id),
   ).toBe(false);
+  const ownerScope = { userId: owner.bundle.id, workspaceId: workspace.id };
+  const ids = [owner.sessionHash, outsider.sessionHash];
+  const fullRoom = [
+    ...Array.from({ length: 32_766 }, (_, index) => index.toString(16).padStart(64, "0")),
+    ...ids,
+  ];
+  expect(
+    await accounts.roomMutationVault(owner.sessionHash, owner.bundle.id, workspace.id),
+  ).toMatchObject({
+    approved: 1,
+    vault: { id: workspace.id },
+  });
+  expect(
+    await accounts.roomMutationVault(outsider.sessionHash, outsider.bundle.id, workspace.id),
+  ).toEqual({
+    approved: 1,
+    vault: null,
+  });
+  expect(await accounts.approvedRoomRecipients(ownerScope, fullRoom, owner.sessionHash)).toEqual([
+    { id: null },
+    { id: owner.sessionHash },
+  ]);
+  const personalScope = { userId: outsider.bundle.id };
+  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toEqual([
+    { id: outsider.sessionHash },
+  ]);
+  await d1
+    .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
+    .bind(Date.now() - 1, outsider.sessionHash)
+    .run();
+  expect(
+    await accounts.roomMutationVault(
+      outsider.sessionHash,
+      outsider.bundle.id,
+      outsider.bundle.vaults[0].id,
+    ),
+  ).toMatchObject({ approved: 0 });
+  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toEqual([]);
   await accounts.removeSession(owner.sessionHash);
   expect(await accounts.approvedRoomSession(owner.sessionHash, owner.bundle.id, workspace.id)).toBe(
     false,
   );
+  expect(
+    await accounts.roomMutationVault(owner.sessionHash, owner.bundle.id, workspace.id),
+  ).toMatchObject({
+    approved: 0,
+  });
+  expect(await accounts.approvedRoomRecipients(ownerScope, ids, owner.sessionHash)).toEqual([]);
 });
 it("checks cursor gaps and rollback within the requested workspace", async () => {
   const { bundle } = await register();

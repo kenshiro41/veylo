@@ -104,6 +104,7 @@ test.each(["register", "login", "reauth"])(
 test("native WebSockets persist, replay, hibernate and reject revoked peers", async () => {
   const owner = await connect("owner-token");
   const peer = await connect("peer-token");
+  const peerSender = await connect("peer-token");
   try {
     const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
     const mutation = { id: item.revisionId, baseVersion: 0, item };
@@ -133,19 +134,27 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     expect(response.status).toBe(200);
     expect(eventMessage(await notification)).toEqual(eventSchema.parse(await response.json()));
     await db.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").bind(peerDevice).run();
+    const next = { ...item, revisionId: crypto.randomUUID() };
+    const pending = JSON.stringify({ id: next.revisionId, baseVersion: 2, item: next });
+    const rejected = new Promise<number>((resolve) =>
+      peerSender.addEventListener("close", ({ code }) => resolve(code), { once: true }),
+    );
+    peerSender.send(pending);
+    expect(await rejected).toBe(1008);
+    expect(await count()).toBe(2);
     const closed = new Promise<number>((resolve) =>
       peer.addEventListener("close", (candidateEvent) => resolve(candidateEvent.code), {
         once: true,
       }),
     );
-    const next = { ...item, revisionId: crypto.randomUUID() };
     const finalAck = receive(owner, "ack");
-    owner.send(JSON.stringify({ id: next.revisionId, baseVersion: 2, item: next }));
+    owner.send(pending);
     expect(eventMessage(await finalAck).version).toBe(3);
     expect(await closed).toBe(1008);
   } finally {
     owner.close(1000);
     peer.close(1000);
+    peerSender.close(1000);
   }
 }, 15000);
 test("a D1 trigger failure rolls back the write without ACK and the same mutation can retry", async () => {

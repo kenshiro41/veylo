@@ -1,6 +1,7 @@
 import { D1VaultRepository } from "./vaults";
 import { type KeyBundle } from "@veylo/shared";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { sessionIdsCondition } from "./authorization";
 import {
   users,
   devices,
@@ -27,18 +28,37 @@ export class D1AccountRepository extends D1VaultRepository {
       .where(and(eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())))
       .get();
   }
-  approvedSessions(userId: string) {
+  approvedSessions(userId: string, sessionIds?: string[]) {
     return this.db
       .select({ id: sessions.id })
       .from(sessions)
-      .innerJoin(devices, eq(sessions.deviceId, devices.id))
+      .innerJoin(
+        devices,
+        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
+      )
       .where(
         and(
           eq(sessions.userId, userId),
           gt(sessions.expiresAt, Date.now()),
           eq(devices.status, "approved"),
+          sessionIds && sessionIdsCondition(sessionIds),
         ),
       );
+  }
+  approvedRoomRecipients(
+    { userId, workspaceId }: { userId: string; workspaceId?: string },
+    sessionIds: string[],
+    sourceSessionId?: string,
+  ) {
+    const recipients = workspaceId
+      ? this.approvedWorkspaceSessions(workspaceId, sessionIds)
+      : this.approvedSessions(userId, sessionIds);
+    if (sourceSessionId === undefined) return recipients;
+    const approved = this.roomSessionCondition(sourceSessionId, userId, workspaceId);
+    // The null row records the source authorization independently of recipient membership.
+    return this.db.all<{ id: string | null }>(
+      sql`select null as id where ${approved} union all ${recipients.getSQL()}`,
+    );
   }
   async addChallenge(input: typeof challenges.$inferInsert) {
     const result = await this.db

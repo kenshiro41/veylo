@@ -27,11 +27,13 @@ syncRoutes.get("/api/sync", async (c) => {
 });
 syncRoutes.post("/api/sync", async (c) => {
   const mutation = mutationSchema.parse(await c.req.json());
-  const userId = currentSession(c).userId;
-  const { result, vault } = await pushPage(c.env, mutation, {
-    userId,
-    sessionId: currentSession(c).id,
-  });
+  const { userId, id: sessionId } = currentSession(c);
+  const { result, vault } = await pushPage(
+    c.env,
+    mutation,
+    { userId, sessionId },
+    await accounts(c).vault(userId, mutation.item.vaultId),
+  );
   if (result.ok) {
     const workspaceId = vault.kind === "workspace" ? vault.id : undefined;
     const response = await c.env.PAGES.get(
@@ -40,7 +42,7 @@ syncRoutes.post("/api/sync", async (c) => {
       new Request(`https://page.internal/${mutation.item.id}`, {
         method: "POST",
         headers: {
-          "X-Veylo-Session": currentSession(c).id,
+          "X-Veylo-Session": sessionId,
           "X-Veylo-User": userId,
           "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
           ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),

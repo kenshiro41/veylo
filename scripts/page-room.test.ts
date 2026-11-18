@@ -9,9 +9,17 @@ import { type Env } from "../apps/api/src/index";
 const userId = legacy.bundle.id;
 const pageId = crypto.randomUUID();
 const session = mock(async (id: string) => id === "approved");
-const vault = mock(async () => ({ ...legacy.bundle.vaults[0], userId, deleted: false }));
-const account = mock(async () => ({ bundle: legacy.bundle }));
-const approvedSessions = mock(async (_userId: string) => [{ id: "approved" }]);
+const notesVault = { ...legacy.bundle.vaults[0], userId, deleted: false };
+const roomMutationVault = mock(async (id: string) => ({
+  approved: Number(id === "approved"),
+  vault: notesVault,
+}));
+const approvedRoomRecipients = mock(
+  async (_scope: { userId: string }, ids: string[], source?: string) => [
+    ...(source === "approved" ? [{ id: null }] : []),
+    ...ids.filter((id) => id !== "revoked").map((id) => ({ id })),
+  ],
+);
 const push = mock(
   async (
     _userId: string,
@@ -24,9 +32,8 @@ const push = mock(
 await mock.module("../packages/db/src/index.ts", () => ({
   D1AccountRepository: class {
     approvedRoomSession = session;
-    vault = vault;
-    account = account;
-    approvedSessions = approvedSessions;
+    roomMutationVault = roomMutationVault;
+    approvedRoomRecipients = approvedRoomRecipients;
   },
   D1ItemRepository: class {
     push = push;
@@ -55,9 +62,8 @@ let env: Env;
 let room: InstanceType<typeof PageRoom>;
 beforeEach(() => {
   session.mockClear();
-  vault.mockClear();
-  account.mockClear();
-  approvedSessions.mockClear();
+  roomMutationVault.mockClear();
+  approvedRoomRecipients.mockClear();
   push.mockClear();
   sender = socket();
   peer = socket();
@@ -84,7 +90,8 @@ test("WebSocket writes persist before ack and broadcast, and exclude revoked rec
   await room.webSocketMessage(sender, JSON.stringify(change));
   expect(push).toHaveBeenCalledWith(userId, change, userId);
   expect(sender.send.mock.calls.map(([data]) => parseMessage(data).type)).toEqual(["ack"]);
-  expect(vault).toHaveBeenCalledTimes(1);
+  expect(session).not.toHaveBeenCalled();
+  expect(roomMutationVault).toHaveBeenCalledTimes(1);
   const message = parseMessage(peer.send.mock.calls[0][0]);
   expect(message).toEqual({ type: "event", event: syncEvent(change.item) });
   expect(revoked.send).not.toHaveBeenCalled();
@@ -97,7 +104,7 @@ test("a save with only the sending socket needs no recipient lookup", async () =
   );
   await room.webSocketMessage(sender, JSON.stringify(mutation()));
   expect(parseMessage(requireValue(sender.send.mock.calls[0])[0]).type).toBe("ack");
-  expect(approvedSessions).not.toHaveBeenCalled();
+  expect(approvedRoomRecipients).not.toHaveBeenCalled();
 });
 test("HTTP notifications use the same page room and session checks", async () => {
   const event = syncEvent(mutation().item);
@@ -115,6 +122,8 @@ test("HTTP notifications use the same page room and session checks", async () =>
     );
   expect((await notify(pageId, "approved")).status).toBe(204);
   expect(peer.send).toHaveBeenCalledTimes(1);
+  expect(session).not.toHaveBeenCalled();
+  expect(approvedRoomRecipients).toHaveBeenCalledTimes(1);
   expect((await notify(crypto.randomUUID(), "approved")).status).toBe(403);
   expect((await notify(pageId, "expired")).status).toBe(403);
   expect(peer.send).toHaveBeenCalledTimes(1);
@@ -138,8 +147,9 @@ test("expired human verification cannot write or receive WebSocket events", asyn
   expect(expired.send).not.toHaveBeenCalled();
   expect(peer.send).toHaveBeenCalledTimes(1);
 });
-test("broadcasts to more than 50 connections with one authorization query", async () => {
-  const peers = Array.from({ length: 60 }, () => socket());
+test("broadcasts to more than 100 distinct sessions with one authorization query", async () => {
+  const ids = Array.from({ length: 120 }, (_, index) => `peer-${index}`);
+  const peers = ids.map((id) => socket(id));
   room = new PageRoom(
     {
       id: { equals: () => true },
@@ -149,9 +159,13 @@ test("broadcasts to more than 50 connections with one authorization query", asyn
     env,
   );
   await room.webSocketMessage(sender, JSON.stringify(mutation()));
-  expect(approvedSessions).toHaveBeenCalledTimes(1);
-  expect(approvedSessions).toHaveBeenCalledWith(userId);
-  expect(session).toHaveBeenCalledTimes(1);
+  expect(approvedRoomRecipients).toHaveBeenCalledTimes(1);
+  expect(approvedRoomRecipients).toHaveBeenCalledWith(
+    expect.objectContaining({ userId }),
+    [...ids, "revoked"],
+    undefined,
+  );
+  expect(roomMutationVault).toHaveBeenCalledTimes(1);
   for (const candidatePeer of peers) expect(candidatePeer.send).toHaveBeenCalledTimes(1);
   expect(revoked.send).not.toHaveBeenCalled();
 });
@@ -200,7 +214,7 @@ test("rejects unknown vault keys and retains precise CAS conflicts for client me
 test("rejects retired WebSocket write keys, including rotations racing with persistence", async () => {
   const change = mutation();
   const rotated = { ...legacy.bundle.vaults[0], userId, deleted: false, keyVersion: 2 };
-  vault.mockResolvedValueOnce(rotated);
+  roomMutationVault.mockResolvedValueOnce({ approved: 1, vault: rotated });
   await room.webSocketMessage(sender, JSON.stringify(change));
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(422);
   expect(push).not.toHaveBeenCalled();

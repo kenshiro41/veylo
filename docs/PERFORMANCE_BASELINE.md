@@ -213,6 +213,18 @@ Workers CPU、課金対象の DO 稼働時間、Cloudflare 上の転送量は両
 
 承認済みセッション照会は全条件で `workspace_members_user` をカバリング索引として使用しました。一覧の実行計画と読取行数を踏まえ、現行の単列索引を採用します。INSERT と DELETE は各 1 件の成功時に返った D1 メタデータの値です。Cloudflare 上の検証環境での計測は未実施です。
 
+### PERF-04 WebSocket 保存と通知の D1 呼び出し
+
+変更前の `0f657fe` と変更後をローカル workerd / D1 で比較しました。1 アカウントに有効な承認済みセッションを 10 件作成し、うち 2 件で同じ個人ページに接続しました。WS 保存では ACK と他方への配送を確認し、HTTP 通知はページの DO が受け取る内部 POST を計測しました。
+
+| 1 回あたりの操作 | D1 呼び出し 前 → 後 | SQL 文 前 → 後 | D1 `rows_read` 前 → 後 |
+| --- | ---: | ---: | ---: |
+| WS ping | 1 → 1 | 1 → 1 | 2 → 2 |
+| WS 保存と他 1 接続への配送 | 4 → 3 | 5 → 4 | 29 → 21 |
+| 内部 HTTP 通知と 2 接続への配送 | 2 → 1 | 2 → 1 | 22 → 16 |
+
+WS 保存前のセッション・端末の確認と保管庫取得を同じ SELECT にまとめました。HTTP 通知では送信元と接続中の受信者を同じ SQL 文で照合します。受信候補のハッシュは 16,384 件ごとに JSON 引数にまとめ、D1 の文字列長とパラメータ数の制限に収めます。ping と書き込み時の認可は D1 で確認し、配信時は受信者の最新のセッション・共有参加資格と Turnstile の期限を検証します。 [D1 の上限](https://developers.cloudflare.com/d1/platform/limits/)
+
 ### 無料枠で処理できる量
 
 2026-11-18 確認。Workers は 100,000 要求/日、CPU 10 ms/HTTP 呼び出し、サブリクエストは外部 50 回、内部サービス 1,000 回/呼び出しです。ユーザーコードを実行しない静的配信は無料で、WS はアップグレードを 1 要求として数えます。D1 は 500 万行読取/日、10 万行書込/日、500 MB/DB、合計 5 GB/アカウントです。D1 呼び出し固有の上限は 50 回/Worker 呼び出しで、D1 バッチ内の複数文はこの上限ではまとめて 1 回に数えます。 [Workers 上限](https://developers.cloudflare.com/workers/platform/limits/) [静的配信の課金](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) [D1 料金](https://developers.cloudflare.com/d1/platform/pricing/) [D1 上限](https://developers.cloudflare.com/d1/platform/limits/)

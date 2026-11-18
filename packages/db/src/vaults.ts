@@ -1,8 +1,8 @@
 import { type Workspace, type Envelope, requireValue } from "@veylo/shared";
-import { type SQL, and, eq, exists, gt, or, sql } from "drizzle-orm";
+import { type SQL, and, eq, exists, getTableColumns, gt, or, sql } from "drizzle-orm";
 import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
-import { sessionCondition } from "./authorization";
+import { sessionCondition, sessionIdsCondition } from "./authorization";
 import {
   users,
   devices,
@@ -48,7 +48,17 @@ export class D1VaultRepository {
   vault(userId: string, id: string) {
     return this.db.select().from(vaults).where(this.vaultScope(userId, id)).get();
   }
-  async approvedRoomSession(sessionId: string, userId: string, workspaceId?: string) {
+  roomMutationVault(sessionId: string, userId: string, vaultId: string) {
+    return this.db
+      .select({
+        approved: sql<number>`${sessionCondition(sessionId, userId)}`,
+        vault: getTableColumns(vaults),
+      })
+      .from(sql`(select 1)`)
+      .leftJoin(vaults, this.vaultScope(userId, vaultId))
+      .get();
+  }
+  protected roomSessionCondition(sessionId: string, userId: string, workspaceId?: string) {
     const workspace = workspaceId
       ? this.db
           .select({ id: vaults.id })
@@ -61,8 +71,11 @@ export class D1VaultRepository {
             ),
           )
       : undefined;
-    const permitted = and(sessionCondition(sessionId, userId), workspace && exists(workspace));
-    const row = await this.db.get<{ approved: number }>(sql`select ${permitted} as approved`);
+    return and(sessionCondition(sessionId, userId), workspace && exists(workspace));
+  }
+  async approvedRoomSession(sessionId: string, userId: string, workspaceId?: string) {
+    const condition = this.roomSessionCondition(sessionId, userId, workspaceId);
+    const row = await this.db.get<{ approved: number }>(sql`select ${condition} as approved`);
     return row.approved === 1;
   }
   addAttachment(input: typeof attachments.$inferInsert, keyVersion = 1, actorId = input.userId) {
@@ -246,11 +259,14 @@ export class D1VaultRepository {
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;
   }
-  approvedWorkspaceSessions(workspaceId: string) {
+  approvedWorkspaceSessions(workspaceId: string, sessionIds?: string[]) {
     return this.db
       .select({ id: sessions.id })
       .from(sessions)
-      .innerJoin(devices, eq(sessions.deviceId, devices.id))
+      .innerJoin(
+        devices,
+        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
+      )
       .innerJoin(
         workspaceMembers,
         and(
@@ -258,6 +274,12 @@ export class D1VaultRepository {
           eq(workspaceMembers.workspaceId, workspaceId),
         ),
       )
-      .where(and(gt(sessions.expiresAt, Date.now()), eq(devices.status, "approved")));
+      .where(
+        and(
+          gt(sessions.expiresAt, Date.now()),
+          eq(devices.status, "approved"),
+          sessionIds && sessionIdsCondition(sessionIds),
+        ),
+      );
   }
 }

@@ -1,4 +1,18 @@
-import { sql, type SQL } from "drizzle-orm";
+import { inArray, sql, type SQL } from "drizzle-orm";
+import { sessions } from "./schema";
+
+export function sessionIdsCondition(ids: string[]) {
+  // Keep the 64-character session hashes within D1's string and parameter limits.
+  const idsPerParameter = 16_384;
+  const selects = [];
+  let offset = 0;
+  do {
+    const chunk = JSON.stringify(ids.slice(offset, offset + idsPerParameter));
+    selects.push(sql`select value from json_each(${chunk})`);
+    offset += idsPerParameter;
+  } while (offset < ids.length);
+  return inArray(sessions.id, sql`(${sql.join(selects, sql` union all `)})`);
+}
 
 // Omitted only for trusted repository setup/maintenance; HTTP and WS bind their session hash.
 export function sessionCondition(
