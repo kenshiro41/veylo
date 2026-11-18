@@ -4,9 +4,8 @@ import type {
   D1PreparedStatement,
   D1Result,
   TraceItem,
-  MessageBatch,
 } from "@cloudflare/workers-types";
-import { app, PageRoom as ApiPageRoom, queue, type Env } from "../../apps/api/src/index";
+import { app, PageRoom as ApiPageRoom, type Env } from "../../apps/api/src/index";
 
 const row = (metric: string, values: object = {}) =>
   console.log(JSON.stringify({ performance: metric, ...values }));
@@ -220,9 +219,6 @@ export class PageRoom extends ApiPageRoom {
 }
 
 export default {
-  queue(batch: MessageBatch, env: BenchmarkEnv) {
-    return queue(batch, observe(env));
-  },
   fetch(request: Request, env: BenchmarkEnv, context: Parameters<typeof app.fetch>[2]) {
     return app.fetch(request, observe(env), context);
   },

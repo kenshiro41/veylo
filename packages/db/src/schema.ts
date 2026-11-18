@@ -122,8 +122,9 @@ export const syncEvents = sqliteTable(
     version: integer().notNull(),
     ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
     createdAt: integer().notNull(),
+    workspaceId: text(),
   },
-  (t) => [index("events_user_cursor").on(t.userId, t.cursor)],
+  (t) => [index("events_user_scope_cursor").on(t.userId, t.workspaceId, t.cursor)],
 );
 export const challenges = sqliteTable("auth_challenges", {
   id: text().primaryKey(),

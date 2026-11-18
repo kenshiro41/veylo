@@ -78,6 +78,19 @@ export class D1VaultRepository {
     const row = await this.db.get<{ approved: number }>(sql`select ${condition} as approved`);
     return row.approved === 1;
   }
+  roomAccount(sessionId: string, userId: string, workspaceId?: string) {
+    return this.db
+      .select({
+        bundle: users.bundle,
+        bundleVersion: users.bundleVersion,
+        ownerId: workspaceId
+          ? sql<string>`(select user_id from vaults where id = ${workspaceId})`
+          : users.id,
+      })
+      .from(users)
+      .where(and(eq(users.id, userId), this.roomSessionCondition(sessionId, userId, workspaceId)))
+      .get();
+  }
   addAttachment(input: typeof attachments.$inferInsert, keyVersion = 1, actorId = input.userId) {
     return this.db
       .insert(attachments)
@@ -92,10 +105,14 @@ export class D1VaultRepository {
   attachment(id: string) {
     return this.db.select().from(attachments).where(eq(attachments.id, id)).get();
   }
-  async listWorkspaces(userId: string): Promise<Workspace[]> {
-    const account = await this.account(userId);
+  async listWorkspaces(
+    userId: string,
+    account?: Pick<typeof users.$inferSelect, "bundle">,
+  ): Promise<Workspace[]> {
     const personal = requireValue(
-      requireValue(account).bundle.vaults.find((v) => v.kind === "notes"),
+      requireValue(account ?? (await this.account(userId))).bundle.vaults.find(
+        (v) => v.kind === "notes",
+      ),
     );
     const metadata = await this.db
       .select()
@@ -113,7 +130,7 @@ export class D1VaultRepository {
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
       .innerJoin(vaults, eq(vaults.id, workspaces.id))
-      .where(eq(workspaceMembers.userId, userId));
+      .where(and(eq(workspaceMembers.userId, userId), eq(vaults.deleted, false)));
     return [{ id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null }, ...shared];
   }
   async createWorkspace(userId: string, workspace: Workspace) {

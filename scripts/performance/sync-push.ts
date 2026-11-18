@@ -40,6 +40,7 @@ async function post(
     throw new Error("PERF wrong acknowledgement");
   return {
     status,
+    route: "POST /api/sync",
     ms: performance.now() - start,
     bytes: new TextEncoder().encode(request + body).byteLength,
   };
@@ -52,12 +53,13 @@ async function measurePageBurst(
   metrics: Metric[],
 ) {
   const pageId = crypto.randomUUID();
-  const response = await runtime.dispatchFetch(
-    `${origin}/api/pages/${pageId}/socket?notify=cursor`,
-    {
-      headers: { Origin: origin, Upgrade: "websocket", Cookie: peerCookie },
-    },
-  );
+  const path =
+    process.env.PERF_PAGE_WS === "1"
+      ? `/api/pages/${pageId}/socket?notify=cursor`
+      : "/api/sync/socket";
+  const response = await runtime.dispatchFetch(`${origin}${path}`, {
+    headers: { Origin: origin, Upgrade: "websocket", Cookie: peerCookie },
+  });
   const socket = requireValue(response.webSocket);
   socket.accept();
   const cursors: number[] = [];

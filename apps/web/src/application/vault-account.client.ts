@@ -170,7 +170,6 @@ export class VaultAccount {
   clearCloudSession = () => {
     this.runtime.socket?.close();
     this.runtime.socket = undefined;
-    this.runtime.realtimeEvents = [];
     set({ cloud: false, approved: false, deviceId: undefined, syncStatus: "この端末に保存" });
   };
 }

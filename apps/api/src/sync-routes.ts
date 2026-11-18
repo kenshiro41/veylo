@@ -6,14 +6,15 @@ import { D1ItemRepository } from "@veylo/db";
 import { attachmentSchema, idSchema, mutationSchema } from "@veylo/shared";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { pushPage } from "./page-room"; // The internal Durable Object fetch uses the Worker's Request constructor.
+import { pushPage, roomName, scopeRoom } from "./page-room";
 import { logFailure } from "./log-failure";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
   const workspaceId = c.req.query("workspace");
   const userId = currentSession(c).userId;
   const vault = workspaceId && (await accounts(c).vault(userId, idSchema.parse(workspaceId)));
-  if (workspaceId && (!vault || vault.kind !== "workspace")) throw new HTTPException(404);
+  if (workspaceId && (!vault || vault.deleted || vault.kind !== "workspace"))
+    throw new HTTPException(404);
   return c.json(
     await new D1ItemRepository(c.env.DB).pull(
       vault ? vault.userId : userId,
@@ -36,37 +37,54 @@ syncRoutes.post("/api/sync", async (c) => {
     await accounts(c).vault(userId, mutation.item.vaultId),
   );
   if (!result.ok) return c.json({ item: result.item, version: result.version }, 409);
-  try {
-    await c.env.SYNC_NOTIFICATIONS.send({
-      userId,
-      sessionId,
-      pageId: mutation.item.id,
-      workspaceId: vault.kind === "workspace" ? vault.id : undefined,
-      humanExpiresAt: c.get("turnstileExpiresAt"),
-      cursor: result.event.cursor,
-    });
-  } catch {
-    logFailure("SYNC_NOTIFICATION_FAILED");
-    throw new HTTPException(503, { message: "REALTIME_UNAVAILABLE" });
-  }
+  const notification = {
+    userId,
+    sessionId,
+    pageId: scopeRoom,
+    itemId: mutation.item.id,
+    workspaceId: vault.kind === "workspace" ? vault.id : undefined,
+    humanExpiresAt: c.get("turnstileExpiresAt"),
+    cursor: result.event.cursor,
+  };
+  c.executionCtx.waitUntil(notifySaved(c.env, notification));
   return c.json(result.event);
 });
-syncRoutes.get("/api/pages/:id/socket", async (c) => {
+async function notifySaved(
+  env: AppEnv["Bindings"],
+  notification: Parameters<typeof roomName>[0] & {
+    itemId: string;
+    sessionId: string;
+    humanExpiresAt: number;
+    cursor: number;
+  },
+) {
+  try {
+    const response = await env.PAGES.get(env.PAGES.idFromName(roomName(notification))).fetch(
+      new Request(`https://page.internal/${scopeRoom}`, {
+        method: "POST",
+        body: JSON.stringify(notification),
+      }),
+    );
+    if (!response.ok && response.status !== 403) logFailure("SYNC_NOTIFICATION_FAILED");
+  } catch {
+    logFailure("SYNC_NOTIFICATION_FAILED");
+  }
+}
+async function upgradeSocket(c: Ctx, pageId: string) {
   if (c.req.header("Origin") !== c.env.APP_ORIGIN)
     throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
     return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
-  const id = idSchema.parse(c.req.param("id"));
   const session = currentSession(c);
-  const workspaceId = c.req.query("workspace");
+  const workspaceId = idSchema.optional().parse(c.req.query("workspace"));
   if (workspaceId) {
-    const vault = await accounts(c).vault(session.userId, idSchema.parse(workspaceId));
-    if (!vault || vault.kind !== "workspace") throw new HTTPException(404);
+    const vault = await accounts(c).vault(session.userId, workspaceId);
+    if (!vault || vault.deleted || vault.kind !== "workspace") throw new HTTPException(404);
   }
   const response = await c.env.PAGES.get(
-    c.env.PAGES.idFromName(`${workspaceId ?? session.userId}:${id}`),
+    c.env.PAGES.idFromName(roomName({ userId: session.userId, workspaceId, pageId })),
   ).fetch(
-    new Request(`https://page.internal/${id}`, {
+    new Request(`https://page.internal/${pageId}`, {
       headers: {
         Upgrade: "websocket",
         "X-Veylo-Session": session.id,
@@ -83,7 +101,9 @@ syncRoutes.get("/api/pages/:id/socket", async (c) => {
     webSocket: response.webSocket,
   };
   return new Response(response.body, init);
-});
+}
+syncRoutes.get("/api/pages/:id/socket", (c) => upgradeSocket(c, idSchema.parse(c.req.param("id"))));
+syncRoutes.get("/api/sync/socket", (c) => upgradeSocket(c, scopeRoom));
 async function storeImmutableAttachment(
   c: Ctx,
   id: string,

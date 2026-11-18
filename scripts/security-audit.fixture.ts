@@ -46,7 +46,6 @@ const beforeAllFixture1 = async () => {
   bucket = await requireValue(runtime).getR2Bucket("FILES");
   env = {
     DB: db,
-    SYNC_NOTIFICATIONS: { send: async () => {} },
     FILES: bucket,
     APP_ORIGIN: origin,
     RP_ID: new URL(origin).hostname,

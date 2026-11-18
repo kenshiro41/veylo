@@ -143,7 +143,7 @@ export class VaultWorkspaces {
         if (!useVault.getState().workspaces.some((w) => w.id === id))
           throw new Error("ワークスペースが見つかりません");
         this.runtime.generation++;
-        this.actions().clearPages();
+        this.actions().clearPages(id !== useVault.getState().workspaceId);
         set({
           workspaceId: id,
           items: [],

@@ -1,6 +1,6 @@
 import { requireValue } from "../../../../tests/fixtures/required";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PageSocket } from "./page-socket.client";
+import { VaultSocket } from "./page-socket.client";
 import { syncEvent } from "../../../../tests/fixtures/encrypted";
 class Socket extends EventTarget {
   static OPEN = 1;
@@ -24,14 +24,18 @@ class Socket extends EventTarget {
     this.dispatchEvent(new CloseEvent("close", { code, reason }));
   }
 }
-let connection: PageSocket | undefined;
+let connection: VaultSocket | undefined;
 const changed = vi.fn();
 const failed = vi.fn();
+const status = vi.fn();
+const accessChanged = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   Socket.instances = [];
   changed.mockReset();
   failed.mockReset();
+  status.mockReset();
+  accessChanged.mockReset();
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal(
     "fetch",
@@ -43,40 +47,46 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-const start = async (id: string) => {
-  connection = new PageSocket(id, changed, failed);
+const start = async (workspaceId?: string) => {
+  connection = new VaultSocket({ changed, status, failed, accessChanged }, workspaceId);
   await vi.advanceTimersByTimeAsync(0);
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(1));
   return requireValue(Socket.instances.at(-1));
 };
-it("uses HTTP cursor notifications to request a pull for the connected page", async () => {
-  const pageId = crypto.randomUUID();
-  const socket = await start(pageId);
-  expect(socket.url.searchParams.get("notify")).toBe("cursor");
+it("checks the vault on open and routes hints across pages without a Turnstile preflight", async () => {
+  const workspaceId = crypto.randomUUID();
+  const socket = await start(workspaceId);
+  expect(socket.url.pathname).toBe("/api/sync/socket");
+  expect(socket.url.searchParams.get("workspace")).toBe(workspaceId);
   socket.open();
-  changed.mockClear();
-  socket.message({ type: "sync", pageId, cursor: 100 });
-  expect(changed).toHaveBeenCalledExactlyOnceWith();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(socket.send).toHaveBeenCalledExactlyOnceWith("ping");
+  const state = { type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) };
+  socket.message(state);
+  expect(status).toHaveBeenCalledExactlyOnceWith(state);
+  expect(connection?.ready).toBe(true);
+  socket.message({ type: "sync", pageId: crypto.randomUUID(), cursor: 100 });
   socket.message({ type: "sync", pageId: crypto.randomUUID(), cursor: 101 });
-  expect(failed).toHaveBeenCalledTimes(1);
-  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls).toEqual([[100], [101]]);
+  await vi.advanceTimersByTimeAsync(59000);
+  expect(socket.send).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(socket.send).toHaveBeenCalledTimes(2);
 });
-it("transports encrypted mutations, validates acknowledgements and delivers page events", async () => {
+it("transports encrypted mutations and validates the acknowledgement ID", async () => {
   const event = syncEvent();
-  const socket = await start(event.item.id);
-  expect(socket.url.pathname).toBe(`/api/pages/${event.item.id}/socket`);
+  const socket = await start();
   socket.open();
   const mutation = { id: event.mutationId, item: event.item, baseVersion: event.version - 1 };
   const sent = requireValue(connection).push(mutation);
   expect(socket.send).toHaveBeenCalledWith(JSON.stringify(mutation));
   socket.message({ type: "ack", mutationId: mutation.id, event });
   await expect(sent).resolves.toEqual(event);
-  socket.message({ type: "event", event });
-  expect(changed).toHaveBeenLastCalledWith(event);
+  expect(changed).not.toHaveBeenCalled();
 });
 it("preserves conflict errors for automatic CRDT reconciliation", async () => {
   const event = syncEvent();
-  const socket = await start(event.item.id);
+  const socket = await start();
   socket.open();
   const sent = requireValue(connection).push({
     id: event.mutationId,
@@ -97,7 +107,7 @@ it("preserves conflict errors for automatic CRDT reconciliation", async () => {
 });
 it("retains unacknowledged changes after disconnect and reconnects without user action", async () => {
   const event = syncEvent();
-  const socket = await start(event.item.id);
+  const socket = await start();
   socket.open();
   const sent = requireValue(connection).push({
     id: event.mutationId,
@@ -111,11 +121,11 @@ it("retains unacknowledged changes after disconnect and reconnects without user 
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
   expect(Socket.instances).toHaveLength(2);
   Socket.instances[1].open();
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(Socket.instances[1].send).toHaveBeenCalledWith("ping");
 });
 it("retries rate-limited changes after the limit period without reporting an authentication failure", async () => {
   const event = syncEvent();
-  const socket = await start(event.item.id);
+  const socket = await start();
   socket.open();
   const mutation = { id: event.mutationId, item: event.item, baseVersion: 0 };
   const sent = requireValue(connection).push(mutation);
@@ -125,12 +135,12 @@ it("retries rate-limited changes after the limit period without reporting an aut
   expect(failed).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(59999);
   expect(Socket.instances).toHaveLength(1);
-  expect(socket.send).toHaveBeenCalledTimes(1);
+  expect(socket.send).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(1);
   expect(Socket.instances).toHaveLength(2);
   const reconnected = Socket.instances[1];
   reconnected.open();
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(Socket.instances[1].send).toHaveBeenCalledWith("ping");
   const retried = requireValue(connection).push(mutation);
   expect(reconnected.send).toHaveBeenCalledWith(JSON.stringify(mutation));
   reconnected.message({ type: "ack", mutationId: mutation.id, event });
@@ -138,7 +148,7 @@ it("retries rate-limited changes after the limit period without reporting an aut
   expect(failed).not.toHaveBeenCalled();
 });
 it("cancels a rate-limit retry when the page closes", async () => {
-  const socket = await start(syncEvent().item.id);
+  const socket = await start();
   socket.open();
   socket.close(1008, "RATE_LIMITED");
   requireValue(connection).close();
@@ -148,8 +158,9 @@ it("cancels a rate-limit retry when the page closes", async () => {
 });
 it("times out lost acknowledgements and stops reconnecting after an authorization failure", async () => {
   const event = syncEvent();
-  const socket = await start(event.item.id);
+  const socket = await start();
   socket.open();
+  socket.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
   const sent = requireValue(connection).push({
     id: event.mutationId,
     item: event.item,
@@ -165,13 +176,15 @@ it("times out lost acknowledgements and stops reconnecting after an authorizatio
   expect(Socket.instances).toHaveLength(2);
   expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }) as unknown);
 });
-it("rejects events from other pages and cancels reconnect when the page closes", async () => {
+it("rejects unexpected data frames and cancels reconnect when the vault closes", async () => {
   const event = syncEvent();
-  const socket = await start(crypto.randomUUID());
+  const socket = await start();
   socket.open();
   socket.message({ type: "event", event });
   expect(failed).toHaveBeenCalledWith(
-    expect.objectContaining({ message: expect.stringContaining("ページID") as unknown }) as unknown,
+    expect.objectContaining({
+      message: expect.stringContaining("応答が不正") as unknown,
+    }) as unknown,
   );
   requireValue(connection).close();
   vi.advanceTimersByTime(60000);

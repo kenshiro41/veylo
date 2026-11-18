@@ -3,10 +3,13 @@ import {
   type Mutation,
   type SyncEvent,
   idSchema,
+  keyBundleSchema,
   mutationSchema,
+  syncFingerprint,
+  workspaceFingerprint,
+  workspaceSchema,
 } from "@veylo/shared";
 import { logFailure } from "./log-failure";
-import { pageNotificationSchema } from "./sync-notifications";
 import { type Env } from "./index";
 import {
   type Response as WorkerResponse,
@@ -50,6 +53,10 @@ const connectionSchema = z.object({
   humanExpiresAt: z.number(),
   cursorNotifications: z.boolean().optional(),
 });
+const notificationSchema = connectionSchema.extend({
+  cursor: z.number().int().positive(),
+  itemId: idSchema.optional(),
+});
 type RoomRequest = {
   url: string;
   method: string;
@@ -57,6 +64,15 @@ type RoomRequest = {
   json(): Promise<unknown>;
 };
 type Connection = z.infer<typeof connectionSchema>;
+export const scopeRoom = "scope";
+export function roomName({
+  userId,
+  workspaceId,
+  pageId,
+}: Pick<Connection, "userId" | "workspaceId" | "pageId">) {
+  if (pageId === scopeRoom) return workspaceId ? `workspace:${workspaceId}` : `personal:${userId}`;
+  return `${workspaceId ?? userId}:${pageId}`;
+}
 function recipientConnection(socket: RoomSocket) {
   try {
     return connectionSchema.parse(socket.deserializeAttachment());
@@ -66,7 +82,7 @@ function recipientConnection(socket: RoomSocket) {
 }
 function assertRoomPage(connection: Connection, mutation: Mutation) {
   if (
-    mutation.item.id !== connection.pageId ||
+    (connection.pageId !== scopeRoom && mutation.item.id !== connection.pageId) ||
     (connection.workspaceId && mutation.item.vaultId !== connection.workspaceId)
   )
     throw new HTTPException(403);
@@ -100,15 +116,11 @@ export class PageRoom {
   }
   private validConnection(connection: Connection) {
     return (
-      idSchema.safeParse(connection.pageId).success &&
+      (connection.pageId === scopeRoom || idSchema.safeParse(connection.pageId).success) &&
       Number.isFinite(connection.humanExpiresAt) &&
       connection.humanExpiresAt > Date.now() &&
       (!connection.workspaceId || idSchema.safeParse(connection.workspaceId).success) &&
-      this.ctx.id.equals(
-        this.env.PAGES.idFromName(
-          `${connection.workspaceId ?? connection.userId}:${connection.pageId}`,
-        ),
-      )
+      this.ctx.id.equals(this.env.PAGES.idFromName(roomName(connection)))
     );
   }
   async fetch(request: RoomRequest) {
@@ -124,18 +136,38 @@ export class PageRoom {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
   private async notify(request: RoomRequest) {
-    const parsed = pageNotificationSchema.safeParse(await request.json());
+    const parsed = notificationSchema.safeParse(await request.json());
     if (!parsed.success) return new Response(null, { status: 400 });
     const source = parsed.data;
     if (!this.validConnection(source)) return new Response(null, { status: 403 });
     const recipients = await this.authorizeBroadcast(source);
     if (!recipients) return new Response(null, { status: 403 });
-    this.broadcast(
-      source,
-      { type: "sync", pageId: source.pageId, cursor: source.cursor },
-      recipients,
-    );
+    this.broadcast(source, this.hint(source.itemId ?? source.pageId, source.cursor), recipients);
     return new Response(null, { status: 204 });
+  }
+  private hint(pageId: string, cursor: number) {
+    return { type: "sync" as const, pageId, cursor };
+  }
+  private async checkStatus(socket: RoomSocket, connection: Connection) {
+    const { sessionId, userId, workspaceId } = connection;
+    const accounts = new D1AccountRepository(this.env.DB);
+    const account = await accounts.roomAccount(sessionId, userId, workspaceId);
+    if (!account) {
+      this.closeAccess(socket, connection);
+      return;
+    }
+    const [list, cursor, keys] = await Promise.all([
+      accounts.listWorkspaces(userId, account),
+      new D1ItemRepository(this.env.DB).head(account.ownerId, workspaceId),
+      syncFingerprint([account.bundleVersion, keyBundleSchema.parse(account.bundle)]),
+    ]);
+    const workspaces = await workspaceFingerprint(workspaceSchema.array().parse(list));
+    socket.send(JSON.stringify({ type: "status", cursor, keys, workspaces }));
+  }
+  private closeAccess(socket: RoomSocket, connection: Connection) {
+    if (connection.pageId === scopeRoom && connection.workspaceId)
+      socket.close(4004, "WORKSPACE_ACCESS_CHANGED");
+    else socket.close(1008, "SESSION_EXPIRED");
   }
   private async authorizeBroadcast(source: Connection, sender?: RoomSocket) {
     const sockets = this.ctx
@@ -181,7 +213,7 @@ export class PageRoom {
           (!source.workspaceId && connection.userId !== source.userId) ||
           !approved
         ) {
-          socket.close(1008, "SESSION_EXPIRED");
+          this.closeAccess(socket, connection);
           continue;
         }
         this.sendBroadcast(socket, connection, message.type, payload);
@@ -197,7 +229,7 @@ export class PageRoom {
     type: "event" | "sync",
     payload: string,
   ) {
-    if (type === "sync" && !connection.cursorNotifications) {
+    if (type === "sync" && connection.pageId !== scopeRoom && !connection.cursorNotifications) {
       // Older clients pull on reconnect and cannot parse a cursor notification.
       socket.close(1012, "SYNC_REQUIRED");
       return;
@@ -232,11 +264,7 @@ export class PageRoom {
       const connection = connectionSchema.parse(socket.deserializeAttachment());
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
-      if (accepted === "ping") {
-        if (await this.authorized(connection)) socket.send("pong");
-        else socket.close(1008, "SESSION_EXPIRED");
-        return;
-      }
+      if (accepted === "ping") return await this.ping(socket, connection);
       const mutation = mutationSchema.parse(JSON.parse(accepted));
       mutationId = mutation.id;
       assertRoomPage(connection, mutation);
@@ -256,7 +284,11 @@ export class PageRoom {
       );
       if (result.ok) {
         const recipients = await this.authorizeBroadcast(connection, socket);
-        this.broadcast(connection, { type: "event", event: result.event }, recipients ?? []);
+        const update =
+          connection.pageId === scopeRoom
+            ? this.hint(mutation.item.id, result.event.cursor)
+            : { type: "event" as const, event: result.event };
+        this.broadcast(connection, update, recipients ?? []);
       }
     } catch (error) {
       const status = syncErrorStatus(error);
@@ -265,6 +297,11 @@ export class PageRoom {
         JSON.stringify({ type: "error", mutationId, status, data: { error: "SYNC_FAILED" } }),
       );
     }
+  }
+  private async ping(socket: RoomSocket, connection: Connection) {
+    if (connection.pageId === scopeRoom) return this.checkStatus(socket, connection);
+    if (await this.authorized(connection)) socket.send("pong");
+    else this.closeAccess(socket, connection);
   }
   private async saveMutation(socket: RoomSocket, connection: Connection, mutation: Mutation) {
     const access = await new D1AccountRepository(this.env.DB).roomMutationVault(
@@ -276,7 +313,7 @@ export class PageRoom {
       access?.approved !== 1 ||
       (connection.workspaceId && (access.vault?.kind !== "workspace" || access.vault.deleted))
     ) {
-      socket.close(1008, "SESSION_EXPIRED");
+      this.closeAccess(socket, connection);
       return;
     }
     if (!connection.workspaceId && access.vault?.kind === "workspace") throw new HTTPException(403);

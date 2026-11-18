@@ -21,7 +21,7 @@ import {
   session,
   env,
   pages,
-  queueSend,
+  notifyRoom,
   call,
   result,
 } from "./api.fixture";
@@ -104,9 +104,13 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   items.push.mockResolvedValue({ ok: true, event: syncEvent(change) });
   expect((await call("/sync", mutation)).status).toBe(200);
   expect(items.push).toHaveBeenCalledWith(ownerId, mutation, userId);
-  expect(queueSend).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ pageId: change.id, workspaceId, userId }) as unknown,
-  );
+  expect(notifyRoom).toHaveBeenCalledOnce();
+  expect(await notifyRoom.mock.calls[0][0].json()).toMatchObject({
+    pageId: "scope",
+    itemId: change.id,
+    workspaceId,
+    userId,
+  });
   items.pull.mockResolvedValue({ events: [], cursor: 0, more: false });
   expect((await call(`/sync?workspace=${workspaceId}&cursor=0`)).status).toBe(200);
   expect(items.pull).toHaveBeenCalledWith(ownerId, 0, workspaceId);
@@ -135,14 +139,14 @@ it.each([undefined, { userId, kind: "passwords" }])(
     expect(accounts.addInvitation).not.toHaveBeenCalled();
   },
 );
-it("returns a retryable error when a saved sync event cannot be queued", async () => {
+it("acknowledges a durable sync event when notification delivery fails", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   const mutation = { id: item.revisionId, baseVersion: 0, item };
   items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
-  queueSend.mockRejectedValueOnce(new Error("queue unavailable"));
+  notifyRoom.mockRejectedValueOnce(new Error("room unavailable"));
   expect(await result(await call("/sync", mutation))).toEqual({
-    status: 503,
-    body: { error: "REALTIME_UNAVAILABLE" },
+    status: 200,
+    body: syncEvent(item),
   });
   expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
 });

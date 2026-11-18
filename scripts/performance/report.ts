@@ -1,7 +1,13 @@
 import type { Metric } from "./runtime";
 import type { Sample } from "./browser";
 
-export type HttpSample = { ms: number; status: number; events?: number; bytes?: number };
+export type HttpSample = {
+  ms: number;
+  status: number;
+  route: string;
+  events?: number;
+  bytes?: number;
+};
 export type Result = {
   operation: string;
   ms: number;
@@ -92,6 +98,12 @@ function summarizeOperation(samples: Result[], plans: Plan[], details: boolean) 
     latencyMs: quantiles(samples.map((sample) => sample.ms)),
     httpLatencyMs: quantiles(http.map((sample) => sample.ms).filter((ms) => ms >= 0)),
     httpRequests: http.length,
+    httpByRoute: Object.fromEntries(
+      [...new Set(http.map((sample) => sample.route))].map((route) => [
+        route,
+        http.filter((sample) => sample.route === route).length,
+      ]),
+    ),
     httpFailures: failures.length,
     httpErrorRate: http.length ? failures.length / http.length : null,
     eventsPerPage: http.flatMap((sample) => sample.events ?? []),

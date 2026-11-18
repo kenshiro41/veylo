@@ -35,10 +35,6 @@
     "bindings": [{ "name": "PAGES", "class_name": "PageRoom" }],
   },
   "migrations": [{ "tag": "page-rooms-v1", "new_sqlite_classes": ["PageRoom"] }],
-  "queues": {
-    "producers": [{ "binding": "SYNC_NOTIFICATIONS", "queue": "veylo-sync-notifications-dev" }],
-    "consumers": [{ "queue": "veylo-sync-notifications-dev", "max_batch_size": 40, "max_batch_timeout": 1 }]
-  },
   "ratelimits": [
     { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } },
     { "name": "AUTH_LIMITER", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },

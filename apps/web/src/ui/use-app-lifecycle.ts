@@ -3,8 +3,10 @@ import {
   initialize,
   lockVault,
   report,
-  syncInBackground,
+  pollSync,
+  resumeSync,
   useVault,
+  watchVault,
 } from "../application/vault.client";
 import { run } from "./use-async-action";
 export function useAppLifecycle(onLocked: () => void) {
@@ -13,6 +15,11 @@ export function useAppLifecycle(onLocked: () => void) {
     if (import.meta.env.PROD && "serviceWorker" in navigator)
       navigator.serviceWorker.register("/sw.js").catch(report);
   }, []);
+  useVaultConnection();
+  useEffect(() => {
+    window.addEventListener("veylo:locked", onLocked);
+    return () => window.removeEventListener("veylo:locked", onLocked);
+  }, [onLocked]);
   useEffect(() => {
     let last = Date.now();
     const expired = () => {
@@ -27,18 +34,16 @@ export function useAppLifecycle(onLocked: () => void) {
       if (state.phase === "open" && previous.phase !== "open") last = Date.now();
     });
     const timer = setInterval(expired, 5000);
-    const sync = (ifIdle: boolean) => {
-      const state = useVault.getState();
-      if (state.phase === "locked" && state.bundle) return;
-      if (navigator.onLine) syncInBackground({ ifIdle });
-    };
     const poll = () => {
-      if (!document.hidden && !expired()) sync(true);
+      if (document.hidden || expired() || !navigator.onLine) return;
+      const { phase, bundle, cloud, approved } = useVault.getState();
+      if (phase === "locked" && bundle && (!cloud || approved)) return;
+      pollSync();
     };
     let polling = setInterval(poll, 30000);
     const resume = () => {
       if (expired()) return;
-      sync(false);
+      if (navigator.onLine) resumeSync();
       clearInterval(polling);
       polling = setInterval(poll, 30000);
     };
@@ -62,7 +67,6 @@ export function useAppLifecycle(onLocked: () => void) {
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", show);
     window.addEventListener("online", resume);
-    window.addEventListener("veylo:locked", onLocked);
     window.addEventListener("beforeunload", leaving);
     return () => {
       clearInterval(timer);
@@ -75,10 +79,25 @@ export function useAppLifecycle(onLocked: () => void) {
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
       window.removeEventListener("online", resume);
-      window.removeEventListener("veylo:locked", onLocked);
       window.removeEventListener("beforeunload", leaving);
     };
-  }, [onLocked]);
+  }, []);
+}
+function useVaultConnection() {
+  useEffect(() => {
+    const scope = (state: ReturnType<typeof useVault.getState>) =>
+      state.phase === "open" && state.cloud && state.approved ? state.workspaceId : null;
+    let close = watchVault();
+    const unsubscribe = useVault.subscribe((state, previous) => {
+      if (scope(state) === scope(previous)) return;
+      close?.();
+      close = watchVault();
+    });
+    return () => {
+      unsubscribe();
+      close?.();
+    };
+  }, []);
 }
 export function useTheme() {
   const [dark, setDark] = useState(() => localStorage.getItem("veylo-theme") === "dark");

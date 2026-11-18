@@ -10,11 +10,9 @@ import { REAUTH_LIFETIME } from "@veylo/auth";
 import { setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
-import type { PageNotification } from "./sync-notifications";
 export declare const Request: typeof WorkerRequest;
 export interface Env {
   DB: D1Database;
-  SYNC_NOTIFICATIONS: { send(notification: PageNotification): Promise<void> };
   FILES: {
     get(key: string): Promise<{ text(): Promise<string> } | null>;
     put(

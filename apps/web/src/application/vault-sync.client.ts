@@ -1,11 +1,14 @@
 import {
   recordSchema,
-  type SyncEvent,
+  type EncryptedItem,
+  type SyncStatus,
   type Workspace,
   type Attachment,
   requireValue,
   attachmentSchema,
   pullSchema,
+  syncFingerprint,
+  workspaceFingerprint,
 } from "@veylo/shared";
 import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
@@ -19,10 +22,13 @@ import {
   encryptAttachment,
   decryptAttachment,
 } from "@veylo/crypto";
-import { applySyncEvent, synchronize } from "@veylo/sync";
+import { synchronize } from "@veylo/sync";
 import { api, request, ApiError } from "@veylo/api-client";
 const set = useVault.setState;
+type SyncWork = { keys?: boolean; workspaces?: boolean; pull?: boolean; cursor?: number };
+const fullSync = { keys: true, workspaces: true, pull: true };
 export class VaultSync {
+  private requested: SyncWork = {};
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
@@ -118,17 +124,90 @@ export class VaultSync {
     if (useVault.getState().cloud) set({ syncStatus: "同期を再試行します" }); // Network failures keep the outbox and use the retry indicator; other failures need a notice.
     if (!(error instanceof TypeError)) this.actions().report(error);
   };
-  syncInBackground = ({ ifIdle = false } = {}) => {
+  syncInBackground = ({
+    ifIdle = false,
+    work = fullSync,
+  }: { ifIdle?: boolean; work?: SyncWork } = {}) => {
     if (ifIdle && this.runtime.syncDone) return;
-    this.syncNow().catch(this.reportSyncFailure);
+    this.sync(work).catch(this.reportSyncFailure);
+  };
+  pollSync = () => {
+    if (this.checkPendingApproval()) return;
+    if (!this.runtime.socket?.ready) this.syncInBackground({ ifIdle: true });
+  };
+  resumeSync = () => {
+    if (this.runtime.retryInitialization) {
+      this.actions().initialize().catch(this.reportSyncFailure);
+      return;
+    }
+    if (this.checkPendingApproval()) return;
+    const { phase, bundle } = useVault.getState();
+    if (phase === "locked" && bundle) return;
+    if (!this.runtime.socket?.check()) this.syncInBackground();
+  };
+  private checkPendingApproval() {
+    const { cloud, approved } = useVault.getState();
+    if (!cloud || approved) return false;
+    this.actions().checkApproval().catch(this.reportSyncFailure);
+    return true;
+  }
+  private async syncCursor(workspaceId?: string) {
+    return Number(
+      (await db.meta.get(workspaceId ? `cursor:${workspaceId}` : "cursor"))?.value ?? 0,
+    );
+  }
+  private async confirmedHead(vaultIds: string[]) {
+    const heads = await db.meta.bulkGet(vaultIds.map((id) => `sync-head:${id}`));
+    return Math.max(0, ...heads.map((head) => Number(head?.value ?? 0)));
+  }
+  syncHint = async (cursor: number, workspaceId?: string) => {
+    const epoch = this.runtime.generation;
+    if (cursor <= (await this.syncCursor(workspaceId))) return;
+    if (this.actions().isOpenGeneration(epoch)) this.syncInBackground({ work: { cursor } });
+  };
+  private async localMetadata(workspaceId?: string) {
+    const [keyVersion, bundle, list] = await Promise.all([
+      db.meta.get("keyVersion"),
+      db.bundle(),
+      this.actions().cachedWorkspaces(),
+    ]);
+    const scope = workspaceId ? [workspaceId] : (bundle?.vaults ?? []).map((entry) => entry.id);
+    const [keys, workspaces, head] = await Promise.all([
+      syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
+      workspaceFingerprint(list),
+      this.confirmedHead(scope),
+    ]);
+    return { keys, workspaces, head };
+  }
+  syncStatus = async (status: SyncStatus, workspaceId?: string) => {
+    const epoch = this.runtime.generation;
+    const [cursor, metadata, pending, pendingName] = await Promise.all([
+      this.syncCursor(workspaceId),
+      this.localMetadata(workspaceId),
+      db.queue.count(),
+      db.meta.get("workspaceNamePending"),
+    ]);
+    if (!this.actions().isOpenGeneration(epoch)) return;
+    const work = {
+      keys: metadata.keys !== status.keys,
+      workspaces: metadata.workspaces !== status.workspaces || !!pendingName,
+      pull: status.cursor < Math.max(cursor, metadata.head),
+      cursor: status.cursor > cursor ? status.cursor : undefined,
+    };
+    if (pending || Object.values(work).some(Boolean)) this.syncInBackground({ work });
   };
   syncNow = (): Promise<void> => {
+    if (navigator.onLine) window.dispatchEvent(new Event("veylo:flush"));
+    return this.sync(fullSync);
+  };
+  private sync = (work: SyncWork): Promise<void> => {
+    const state = useVault.getState();
+    if (!state.cloud || !state.approved || this.runtime.changingWorkspace) return Promise.resolve();
+    this.request(work);
     if (this.runtime.syncDone) {
       this.runtime.syncAgain = true;
       return this.runtime.syncDone;
     }
-    const state = useVault.getState();
-    if (!state.cloud || !state.approved || this.runtime.changingWorkspace) return Promise.resolve();
     if (!navigator.onLine)
       return Promise.reject(
         new TypeError("オフラインです。オンラインに戻ってから同期してください"),
@@ -136,7 +215,7 @@ export class VaultSync {
     this.runtime.syncDone = this.runSync().then(
       () => {
         this.runtime.syncDone = undefined;
-        if (this.runtime.syncAgain) return this.syncNow();
+        if (this.shouldSyncAgain()) return this.sync({});
         return;
       },
       (error: unknown) => {
@@ -146,6 +225,15 @@ export class VaultSync {
     );
     return this.runtime.syncDone;
   };
+  private request(work: SyncWork) {
+    const pending = this.requested;
+    this.requested = {
+      keys: pending.keys || work.keys,
+      workspaces: pending.workspaces || work.workspaces,
+      pull: pending.pull || work.pull,
+      cursor: Math.max(pending.cursor ?? 0, work.cursor ?? 0),
+    };
+  }
   shouldSyncAgain = () => {
     const state = useVault.getState();
     return (
@@ -156,24 +244,23 @@ export class VaultSync {
       !this.runtime.changingWorkspace
     );
   };
-  syncIteration = async () => {
+  syncIteration = async (work: SyncWork) => {
     this.runtime.syncAgain = false;
-    window.dispatchEvent(new Event("veylo:flush"));
     await this.runtime.writes;
-    await this.actions().connectKeys();
+    if (work.keys) await this.actions().connectKeys();
+    if (!useVault.getState().cloud) return false;
     if (useVault.getState().phase !== "open") {
       set({ syncStatus: "保管庫を解除して同期してください" });
       return false;
     }
-    await this.actions().loadWorkspaces(true);
+    if (work.workspaces) await this.actions().loadWorkspaces(true);
     const currentVaultId = requireValue(this.actions().notesVault()).id;
     const workspaces = await this.actions().cachedWorkspaces();
     const pendingVaultIds = (await db.queue.toArray()).map((m) => m.item.vaultId);
-    const events = this.runtime.realtimeEvents;
-    this.runtime.realtimeEvents = [];
-    await this.applyRealtimeEvents(events, currentVaultId);
+    const workspaceId = workspaces.find((entry) => entry.id === currentVaultId && entry.access)?.id;
+    const pull = work.pull || (work.cursor ?? 0) > (await this.syncCursor(workspaceId));
     for (const vaultId of new Set([currentVaultId, ...pendingVaultIds]))
-      await this.syncVault(vaultId, currentVaultId, workspaces);
+      await this.syncVault(vaultId, currentVaultId, workspaces, pull);
     return true;
   };
   upgradeQueuedItems = async (vaultId: string, version: number) => {
@@ -237,7 +324,12 @@ export class VaultSync {
     await request(`/files/${row.id}`, asset, "PUT");
     await db.attachments.update(row.id, { uploaded: 1 });
   };
-  syncVault = async (vaultId: string, currentVaultId: string, workspaces: Workspace[]) => {
+  syncVault = async (
+    vaultId: string,
+    currentVaultId: string,
+    workspaces: Workspace[],
+    pull: boolean,
+  ) => {
     const shared = workspaces.some((w) => w.id === vaultId && w.access && !w.revoked);
     if (vaultId !== requireValue(this.actions().personalVault()).id && !shared) return;
     const version = shared
@@ -254,18 +346,14 @@ export class VaultSync {
     await synchronize(
       db,
       {
-        ...api,
-        pull: shared
-          ? async (cursor) =>
-              pullSchema.parse(await request(`/sync?workspace=${vaultId}&cursor=${cursor}`))
-          : api.pull,
+        pull: pull ? this.pullVault(shared ? vaultId : undefined) : undefined,
         push: (mutation) =>
           this.runtime.socket && vaultId === currentVaultId
             ? this.runtime.socket.push(mutation)
             : api.push(mutation),
       },
       vaultId,
-      (item) => this.actions().validateIncomingItem(item, true),
+      this.validateSyncItem,
     );
     if (vaultId === currentVaultId) {
       await this.mergeConflicts();
@@ -273,17 +361,50 @@ export class VaultSync {
       if (useVault.getState().phase === "open") await this.actions().refresh();
     }
   };
-  applyRealtimeEvents = async (events: SyncEvent[], currentVaultId: string) => {
-    for (const event of events) {
-      if (event.item.vaultId !== currentVaultId) throw new Error("不正な保管庫の同期要求です");
-      await applySyncEvent(db, event, (item) => this.actions().validateIncomingItem(item, true));
-    }
+  private pullVault(workspaceId?: string) {
+    if (!workspaceId) return api.pull;
+    return async (cursor: number) =>
+      pullSchema.parse(await request(`/sync?workspace=${workspaceId}&cursor=${cursor}`));
+  }
+  private validateSyncItem = (item: EncryptedItem) => {
+    const { bundle, workspaces } = useVault.getState();
+    const vault = bundle?.vaults.find((entry) => entry.id === item.vaultId);
+    const workspace = workspaces.find((entry) => entry.id === item.vaultId);
+    const version = vault?.keyVersion ?? (workspace && (workspace.keyVersion ?? 1));
+    if (version !== undefined && item.keyVersion > version)
+      throw new ApiError(422, { error: "KEY_REFRESH_REQUIRED" });
+    return this.actions().validateIncomingItem(item, true);
   };
+  private async runIteration() {
+    const work = this.requested;
+    this.requested = {};
+    try {
+      return await this.syncWithMetadataRetry(work);
+    } catch (error) {
+      this.request(work);
+      throw error;
+    }
+  }
+  private async syncWithMetadataRetry(work: SyncWork) {
+    try {
+      return await this.syncIteration(work);
+    } catch (error) {
+      if (!(error instanceof ApiError) || ![404, 422].includes(error.status)) throw error;
+      if (work.keys && work.workspaces) throw error;
+      this.request(fullSync);
+      const pending = this.requested;
+      this.requested = {};
+      return this.syncIteration(pending).catch((failure: unknown) => {
+        this.request(pending);
+        throw failure;
+      });
+    }
+  }
   runSync = async () => {
     set({ syncStatus: "同期しています…" });
     try {
       do {
-        if (!(await this.syncIteration())) return;
+        if (!(await this.runIteration())) return;
       } while (this.shouldSyncAgain());
       set({
         syncStatus: (await db.meta.where("key").startsWith("unverified:").count())

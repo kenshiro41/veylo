@@ -12,13 +12,10 @@ import { createItem } from "@veylo/core";
 import Editor from "./editor.client";
 const lifecycle = vi.hoisted(() => ({
   page: vi.fn<() => PageDocument>(),
-  watch: vi.fn<() => () => void>(),
-  stop: vi.fn(),
   suspend: false,
 }));
 vi.mock("../application/vault.client", () => ({
   pageDocument: lifecycle.page,
-  watchPage: lifecycle.watch,
   useVault: Object.assign(
     (select: (state: { cloud: boolean; approved: boolean }) => boolean) =>
       select({ cloud: false, approved: false }),
@@ -40,8 +37,6 @@ const item = createItem();
 beforeEach(() => {
   page = { doc: new Y.Doc(), id: item.id, base: item.id };
   lifecycle.page.mockReturnValue(page);
-  lifecycle.watch.mockReset().mockReturnValue(lifecycle.stop);
-  lifecycle.stop.mockReset();
   lifecycle.suspend = false;
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -65,7 +60,6 @@ it("leaves the shared document unchanged when rendering suspends before commit",
   );
   expect(container.textContent).toBe("Loading editor");
   expect(page.doc.getMap("page").has("richText")).toBe(false);
-  expect(lifecycle.watch).not.toHaveBeenCalled();
 });
 it("prepares the document once across Strict Mode effects and theme renders", () => {
   const updated = vi.fn();
@@ -76,5 +70,4 @@ it("prepares the document once across Strict Mode effects and theme renders", ()
   render(true);
   expect(updated).toHaveBeenCalledOnce();
   flushSync(() => root.render(null));
-  expect(lifecycle.stop).toHaveBeenCalledTimes(lifecycle.watch.mock.calls.length);
 });

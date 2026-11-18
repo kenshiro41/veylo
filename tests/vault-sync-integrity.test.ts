@@ -11,7 +11,7 @@ import {
   lockVault,
   openVault,
   save,
-  watchPage,
+  watchVault,
   syncNow,
   useVault,
 } from "../apps/web/src/application/vault.client";
@@ -168,11 +168,13 @@ it.each([
       }),
     );
     useVault.setState({ cloud: true, approved: true });
-    const stop = channel === "realtime" ? watchPage(item.id) : () => {};
+    const stop = channel === "realtime" ? requireValue(watchVault()) : () => {};
     try {
       if (channel === "realtime") {
         await expect.poll(() => typeof receive()).toBe("function");
-        receive()({ data: JSON.stringify({ type: "event", event: events[0] }) });
+        receive()({
+          data: JSON.stringify({ type: "sync", pageId: bad.id, cursor: events[0].cursor }),
+        });
       }
       await syncNow();
       expect((await db.items.get(item.id))?.item).toEqual(good);

@@ -24,12 +24,6 @@ export const deploymentConfigSchema = z
 export const workerRuntimeConfigSchema = z.object({
   compatibility_date: z.string(),
   compatibility_flags: z.array(z.string()),
-  queues: z.object({
-    producers: z.array(z.object({ binding: z.string(), queue: z.string() })),
-    consumers: z.array(
-      z.object({ queue: z.string(), max_batch_size: z.number(), max_batch_timeout: z.number() }),
-    ),
-  }),
   ratelimits: z.array(
     z.object({
       name: z.string(),
@@ -38,19 +32,3 @@ export const workerRuntimeConfigSchema = z.object({
     }),
   ),
 });
-export function localQueues({
-  producers,
-  consumers,
-}: z.infer<typeof workerRuntimeConfigSchema>["queues"]) {
-  return {
-    triggers: consumers.map(({ queue, max_batch_size, max_batch_timeout }) => ({
-      type: "queue" as const,
-      name: queue,
-      maxBatchSize: max_batch_size,
-      maxBatchTimeout: max_batch_timeout,
-    })),
-    bindings: Object.fromEntries(
-      producers.map(({ binding, queue }) => [binding, { type: "queue" as const, name: queue }]),
-    ),
-  };
-}

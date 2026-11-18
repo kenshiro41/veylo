@@ -21,7 +21,7 @@ import {
   syncNow,
   updatePassword,
   useVault,
-  watchPage,
+  watchVault,
 } from "./vault.client";
 registerFixtureHooks();
 it.each(["password", "recovery", "rotation", "sync"] as const)(
@@ -125,6 +125,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
   const Socket = vi.fn(
     class {
       close = close;
+      addEventListener() {}
     },
   );
   vi.stubGlobal("WebSocket", Socket);
@@ -152,7 +153,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
         expect(readPage(page)).toEqual(item);
         markPageDirty(item.id);
         useVault.setState({ saveFailed: true });
-        watchPage(item.id);
+        watchVault();
         await vi.waitFor(() => expect(Socket).toHaveBeenCalledOnce());
         throw new TypeError("sync unavailable");
       }

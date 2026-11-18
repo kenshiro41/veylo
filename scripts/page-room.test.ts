@@ -6,7 +6,6 @@ import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { encryptedItem, syncEvent } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
 import { type Env } from "../apps/api/src/index";
-import { queue } from "../apps/api/src/sync-notifications";
 const userId = legacy.bundle.id;
 const pageId = crypto.randomUUID();
 const session = mock(async (id: string) => id === "approved");
@@ -157,65 +156,6 @@ test("HTTP notifications reconnect older clients and skip D1 for an empty room",
   expect((await notify(pageId, "approved")).status).toBe(204);
   expect(approvedRoomRecipients).not.toHaveBeenCalled();
   expect(session).not.toHaveBeenCalled();
-});
-function queuedNotification(cursor: number, id = pageId) {
-  return {
-    id: String(cursor),
-    timestamp: new Date(),
-    attempts: 1,
-    body: {
-      pageId: id,
-      userId,
-      sessionId: "approved",
-      humanExpiresAt: Date.now() + 3600000,
-      cursor,
-    },
-    ack: mock(),
-    retry: mock(),
-  };
-}
-function deliver(messages: ReturnType<typeof queuedNotification>[]) {
-  return queue({ messages }, env);
-}
-test("a 100-update burst sends only one cursor per batch to each approved peer", async () => {
-  const forward = mock<ReturnType<Env["PAGES"]["get"]>["fetch"]>(
-    async (request) => new Response(null, { status: (await room.fetch(request)).status }),
-  );
-  env.PAGES.get = () => ({ fetch: forward });
-  for (const [base, count] of [
-    [0, 40],
-    [40, 40],
-    [80, 20],
-  ]) {
-    const messages = Array.from({ length: count }, (_, index) =>
-      queuedNotification(base + count - index),
-    );
-    await deliver(messages);
-    expect(
-      messages.every(({ ack, retry }) => ack.mock.calls.length === 1 && !retry.mock.calls.length),
-    ).toBe(true);
-  }
-  expect(forward).toHaveBeenCalledTimes(3);
-  expect(approvedRoomRecipients).toHaveBeenCalledTimes(3);
-  expect(peer.send.mock.calls.map(([data]) => parseMessage(data))).toEqual(
-    [40, 80, 100].map((cursor) => ({ type: "sync", pageId, cursor })),
-  );
-  expect(revoked.send).not.toHaveBeenCalled();
-});
-test("only the failed notification group is retried", async () => {
-  const forwarded = mock<ReturnType<Env["PAGES"]["get"]>["fetch"]>()
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(new Response(null, { status: 204 }));
-  env.PAGES.get = () => ({ fetch: forwarded });
-  const messages = [
-    queuedNotification(1),
-    queuedNotification(2, crypto.randomUUID()),
-    queuedNotification(3),
-  ];
-  await deliver(messages);
-  expect(forwarded).toHaveBeenCalledTimes(2);
-  expect(messages.map(({ retry }) => retry.mock.calls.length)).toEqual([1, 0, 1]);
-  expect(messages.map(({ ack }) => ack.mock.calls.length)).toEqual([0, 1, 0]);
 });
 test("expired human verification cannot write or receive WebSocket events", async () => {
   const expired = socket("approved", Date.now() - 1);

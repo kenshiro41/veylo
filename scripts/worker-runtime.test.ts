@@ -109,18 +109,23 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
     const mutation = { id: item.revisionId, baseVersion: 0, item };
     const ack = receive(owner, "ack");
-    const event = receive(peer, "event");
+    const event = receive(peer, "sync");
     owner.send(JSON.stringify(mutation));
     const saved = eventMessage(await ack);
     expect(saved).toMatchObject({ version: 1, item });
-    expect(eventMessage(await event)).toEqual(saved);
+    expect(pageSocketMessageSchema.parse(JSON.parse(await event))).toEqual({
+      type: "sync",
+      pageId,
+      cursor: saved.cursor,
+    });
     await requireValue(runtime).unsafeEvictDurableObject("veylo-runtime-test", "PageRoom", {
-      name: `${legacy.bundle.id}:${pageId}`,
+      name: `personal:${legacy.bundle.id}`,
       webSockets: "hibernate",
     });
-    const pong = receive(owner, "pong");
+    const status = receive(owner, "status");
     owner.send("ping");
-    expect(await pong).toBe("pong");
+    const head = pageSocketMessageSchema.parse(JSON.parse(await status));
+    expect(head).toMatchObject({ cursor: saved.cursor });
     const replay = receive(owner, "ack");
     owner.send(JSON.stringify(mutation));
     expect(eventMessage(await replay)).toEqual(saved);

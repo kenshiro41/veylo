@@ -19,7 +19,7 @@ export const session = {
   createdAt: Date.now(),
 };
 export let env: Env;
-export let queueSend: ReturnType<typeof vi.fn<Env["SYNC_NOTIFICATIONS"]["send"]>>;
+export let notifyRoom: ReturnType<typeof vi.fn<(request: WorkerRequest) => Promise<Response>>>;
 export let pages: {
   idFromName: ReturnType<typeof vi.fn<(name: string) => string>>;
   get: ReturnType<
@@ -52,20 +52,17 @@ const beforeEachFixture2 = () => {
     put: vi.fn().mockResolvedValue({ etag: "etag" }),
     delete: vi.fn(),
   };
+  notifyRoom = vi
+    .fn<(request: WorkerRequest) => Promise<Response>>()
+    .mockResolvedValue(new Response(null, { status: 204 }));
   pages = {
     idFromName: vi.fn((name: string) => name),
-    get: vi.fn(() => ({
-      fetch: vi
-        .fn<(request: WorkerRequest) => Promise<Response>>()
-        .mockResolvedValue(new Response(null, { status: 204 })),
-    })),
+    get: vi.fn(() => ({ fetch: notifyRoom })),
   };
   rateLimit = vi.fn().mockResolvedValue({ success: true });
   authLimit = vi.fn().mockResolvedValue({ success: true });
-  queueSend = vi.fn(async () => {});
   env = {
     DB: unusedDatabase,
-    SYNC_NOTIFICATIONS: { send: queueSend },
     FILES: files,
     PAGES: pages,
     APP_ORIGIN: "http://localhost",
@@ -94,7 +91,8 @@ export async function call(
   const human = verified
     ? await humanCookie(env.TURNSTILE_SECRET_KEY, env.APP_ORIGIN.startsWith("https:"))
     : "";
-  return app.request(
+  const background: Promise<unknown>[] = [];
+  const response = await app.request(
     serverRequest(path, {
       method,
       headers: {
@@ -108,7 +106,16 @@ export async function call(
     }),
     undefined,
     env,
+    {
+      waitUntil: (promise) => {
+        background.push(promise);
+      },
+      passThroughOnException() {},
+      props: {},
+    },
   );
+  await Promise.all(background);
+  return response;
 }
 export function serverRequest(path: string, init: RequestInit) {
   const request = new Request(`http://localhost/api${path}`, init); // Browser Request strips server-only Origin/Cookie headers; Hono receives them on the Worker.

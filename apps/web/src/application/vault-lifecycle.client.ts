@@ -29,6 +29,7 @@ export class VaultLifecycle {
     return error instanceof TypeError || (error instanceof ApiError && error.status === 401);
   };
   initializeVault = async () => {
+    this.runtime.retryInitialization = false;
     const bundle = await db.bundle();
     if (useVault.getState().phase !== "open") set({ bundle, phase: bundle ? "locked" : "setup" });
     try {
@@ -39,8 +40,12 @@ export class VaultLifecycle {
         await this.actions().syncNow();
       }
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) this.actions().clearCloudSession();
-      if (!this.isOfflineOrUnauthenticated(error)) this.actions().report(error);
+      if (!this.isOfflineOrUnauthenticated(error)) {
+        this.actions().report(error);
+        return;
+      }
+      if (error instanceof ApiError) this.actions().clearCloudSession();
+      else this.runtime.retryInitialization = !useVault.getState().cloud;
     }
   };
   createVault = async (password: string) => {

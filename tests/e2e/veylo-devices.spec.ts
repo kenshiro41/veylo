@@ -198,9 +198,7 @@ async function approveSecondDevice(
   await newPage.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(newPage.getByLabel("ページタイトル")).toHaveValue("Cross-device secret");
   await expect(newPage.locator(".bn-editor")).toBeVisible();
-  await expect
-    .poll(() => pageSockets.some((url) => /\/api\/pages\/[^/]+\/socket$/.test(url)))
-    .toBe(true);
+  await expect.poll(() => pageSockets.includes("/api/sync/socket")).toBe(true);
   return { second, newPage, pending };
 }
 

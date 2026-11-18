@@ -193,3 +193,26 @@ async function assertSessionWriteRejections({
 }
 const snakeCase = (value: string) =>
   value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+it("checks the live session and keeps the latest cursor scoped to personal notes or a workspace", async () => {
+  const { bundle, sessionHash } = await register();
+  const vault = bundle.vaults[0];
+  const work = {
+    id: crypto.randomUUID(),
+    ownerId: bundle.id,
+    metadata: null,
+    access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
+  };
+  await accounts.createWorkspace(bundle.id, work);
+  expect(await items.head(bundle.id)).toBe(0);
+  const personal = await items.push(bundle.id, mutation(vault.id));
+  const shared = await items.push(bundle.id, mutation(work.id));
+  if (!personal.ok || !shared.ok) throw new Error("Fixture save failed");
+  expect(await items.head(bundle.id)).toBe(personal.event.cursor);
+  expect(await items.head(bundle.id, work.id)).toBe(shared.event.cursor);
+  expect(await accounts.roomAccount(sessionHash, bundle.id, work.id)).toMatchObject({
+    ownerId: bundle.id,
+    bundleVersion: 1,
+  });
+  await accounts.removeSession(sessionHash);
+  expect(await accounts.roomAccount(sessionHash, bundle.id)).toBeUndefined();
+});

@@ -11,7 +11,6 @@ import {
   uploadAttachment,
   attachmentUrl,
   pageDocument,
-  watchPage,
   useVault,
   markPageDirty,
 } from "../application/vault.client";
@@ -21,11 +20,6 @@ function useEditorModel(item: Item) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
   const page = pageDocument(item.id);
   useEffect(() => prepareBody(page), [page]);
-  const cloud = useVault((state) => state.cloud);
-  const approved = useVault((state) => state.approved);
-  useEffect(() => {
-    if (cloud && approved) return watchPage(item.id);
-  }, [item.id, cloud, approved]);
   const editor = useCreateBlockNote(
     withCollaboration({
       collaboration: {

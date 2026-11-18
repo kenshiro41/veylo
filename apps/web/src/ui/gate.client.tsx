@@ -7,7 +7,6 @@ import {
   connect,
   checkApproval,
   disconnect,
-  syncInBackground,
 } from "../application/vault.client";
 import { Brand, Field, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
@@ -190,7 +189,6 @@ function useGateModel({
       } else await openVault(password, recovering);
       setPassword("");
       setConfirm("");
-      syncInBackground();
     });
   };
   const toggleRecovery = () => {

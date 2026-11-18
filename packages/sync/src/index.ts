@@ -96,7 +96,7 @@ function assertQueuedVault(
 }
 async function pushQueue(
   db: LocalStore,
-  transport: typeof api,
+  transport: Pick<typeof api, "push">,
   {
     bundle,
     vaultId,
@@ -114,7 +114,7 @@ async function pushQueue(
 }
 async function pushMutation(
   db: LocalStore,
-  transport: typeof api,
+  transport: Pick<typeof api, "push">,
   mutation: Mutation,
   validate?: ValidateItem,
 ) {
@@ -154,7 +154,7 @@ async function assertHistoryHead(
 }
 async function pullChanges(
   db: LocalStore,
-  transport: typeof api,
+  pull: typeof api.pull,
   {
     bundle,
     vaultId,
@@ -167,7 +167,7 @@ async function pullChanges(
   let cursor = Number((await db.meta.get(cursorKey))?.value ?? 0);
   let more = true;
   while (more) {
-    const page = await transport.pull(cursor);
+    const page = await pull(cursor);
     assertCursor(page, cursor);
     const currentBundle = await db.bundle();
     cursor = await applyEvents(db, page, {
@@ -229,9 +229,6 @@ async function applyValidatedEvents(db: LocalStore, pending: Map<string, Validat
   );
   pending.clear();
 }
-export async function applySyncEvent(db: LocalStore, event: SyncEvent, validate?: ValidateItem) {
-  await storeValidatedEvent(db, event, await validate?.(event.item));
-}
 async function storeValidatedEvent(
   db: LocalStore,
   event: SyncEvent,
@@ -249,14 +246,14 @@ async function storeValidatedEvent(
 }
 export async function synchronize(
   db: LocalStore,
-  transport = api,
+  transport: Pick<typeof api, "push"> & Partial<Pick<typeof api, "pull">> = api,
   vaultId?: string,
   validate?: ValidateItem,
 ) {
   const run = async () => {
     const bundle = await db.bundle();
     await pushQueue(db, transport, { bundle, vaultId, validate });
-    await pullChanges(db, transport, { bundle, vaultId, validate });
+    if (transport.pull) await pullChanges(db, transport.pull, { bundle, vaultId, validate });
   }; // A browser-wide lock also serializes sync across open tabs.
   const browser: { navigator?: Partial<Pick<Navigator, "locks">> } = globalThis;
   const locks = browser.navigator?.locks;

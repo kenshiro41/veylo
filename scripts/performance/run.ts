@@ -12,16 +12,18 @@ import {
   unlock,
 } from "./browser";
 import { summary, type HttpSample, type Result } from "./report";
-import { buildWorker, createRuntime, type Metric, origin, seed } from "./runtime";
+import { buildWorker, createRuntime, type Metric, origin, password, seed } from "./runtime";
 
 const options = z.object({
-  items: z.union([z.literal(10), z.literal(1000), z.literal(10000)]).default(1000),
+  items: z.union([z.literal(10), z.literal(100), z.literal(1000), z.literal(10000)]).default(1000),
   history: z.union([z.literal(1), z.literal(100), z.literal(1000)]).default(1),
   devices: z.union([z.literal(1), z.literal(3), z.literal(10)]).default(3),
   latency: z.number().int().nonnegative().default(0),
   idleMs: z.number().int().positive().default(31_000),
   samples: z.number().int().positive().default(3),
   mode: z.enum(["timing", "profile"]).default("timing"),
+  legacySocket: z.boolean(),
+  longIdle: z.boolean(),
 });
 
 function numberFromEnv(value: string | undefined) {
@@ -36,7 +38,25 @@ const config = options.parse({
   idleMs: numberFromEnv(process.env.PERF_IDLE_MS),
   samples: numberFromEnv(process.env.PERF_SAMPLES),
   mode: process.env.PERF_MODE,
+  legacySocket: process.env.PERF_PAGE_WS === "1",
+  longIdle: process.env.PERF_LONG_IDLE === "1",
 });
+
+const measuredRoutes = new Set([
+  "GET /api/me",
+  "GET /api/keys",
+  "GET /api/workspaces",
+  "GET /api/sync",
+  "POST /api/sync",
+  "GET /api/turnstile/status",
+]);
+function measuredRoute(method: string, url: URL) {
+  const route = `${method} ${url.pathname}`;
+  return measuredRoutes.has(route) ? route : "other";
+}
+function socketPath(fixture: Setup) {
+  return config.legacySocket ? `/api/pages/${fixture.hotPageId}/socket` : "/api/sync/socket";
+}
 
 function observeHttp(page: Page, http: Promise<HttpSample>[]) {
   page.on("requestfinished", (request) => {
@@ -46,7 +66,11 @@ function observeHttp(page: Page, http: Promise<HttpSample>[]) {
       (async () => {
         const response = requireValue(await request.response());
         const { responseEnd } = request.timing();
-        const sample: HttpSample = { status: response.status(), ms: responseEnd };
+        const sample: HttpSample = {
+          status: response.status(),
+          ms: responseEnd,
+          route: measuredRoute(request.method(), url),
+        };
         if (config.mode === "profile") {
           const sizes = await request.sizes();
           sample.bytes = sizes.requestBodySize + sizes.responseBodySize;
@@ -59,7 +83,13 @@ function observeHttp(page: Page, http: Promise<HttpSample>[]) {
   });
   page.on("requestfailed", (request) => {
     if (request.url().startsWith(`${origin}/api/`))
-      http.push(Promise.resolve({ status: 0, ms: request.timing().responseEnd }));
+      http.push(
+        Promise.resolve({
+          status: 0,
+          ms: request.timing().responseEnd,
+          route: measuredRoute(request.method(), new URL(request.url())),
+        }),
+      );
   });
 }
 
@@ -100,11 +130,20 @@ async function loadDevice(page: Page, fixture: Setup, index: number) {
   );
 }
 
-async function afterSync(page: Page, action: () => Promise<unknown>) {
+async function afterPull(page: Page, action: () => Promise<unknown>) {
   const pulled = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === "/api/sync", {
     timeout: 120_000,
   });
   await Promise.all([pulled, action()]);
+  await synced(page);
+}
+
+async function afterSave(page: Page, fixture: Setup, action: () => Promise<unknown>) {
+  const before = await fixture.hotVersion();
+  await action();
+  await expect
+    .poll(fixture.hotVersion, { timeout: 30000, intervals: [25, 50, 100] })
+    .toBeGreaterThan(before);
   await synced(page);
 }
 
@@ -141,7 +180,7 @@ async function loadAndEdit(page: Page, fixture: Setup, measure: Measure) {
   assertPulled(requireValue(results.at(-1)), config.items + config.history - 1);
   await fixture.insert(100, "delta");
   const delta = await measure("deltaSync100", [page], () =>
-    afterSync(page, () => page.locator(".sync-button").click()),
+    afterPull(page, () => page.locator(".sync-button").click()),
   );
   assertPulled(delta, 100);
   results.push(delta);
@@ -156,19 +195,17 @@ async function loadAndEdit(page: Page, fixture: Setup, measure: Measure) {
   );
   await menu(page).getByText("Performance note 2", { exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("Performance note 2");
-  const opened = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === "/api/sync");
   results.push(await measure("openMemo", [page], () => openMemo(page)));
-  await opened;
   await synced(page);
   const title = page.getByLabel("ページタイトル");
   const save = await measure("saveMemo", [page], () =>
-    afterSync(page, () => title.fill("Performance note saved")),
+    afterSave(page, fixture, () => title.fill("Performance note saved")),
   );
   const savedBytes = await fixture.updateBytes();
   if (savedBytes === 0) throw new Error("PERF autosave did not persist a Yjs snapshot");
   results.push({ ...save, yjsBytes: savedBytes });
   const typing = await measure("continuousTyping", [page], () =>
-    afterSync(page, () => edit(page, "synthetic typing ".repeat(4), 8)),
+    afterSave(page, fixture, () => edit(page, "edit ".repeat(20), 8)),
   );
   results.push({ ...typing, yjsBytes: await fixture.updateBytes() });
   return results;
@@ -177,16 +214,13 @@ async function loadAndEdit(page: Page, fixture: Setup, measure: Measure) {
 async function connectPeers(runtime: Runtime, fixture: Setup) {
   const peers: NonNullable<Awaited<ReturnType<Runtime["dispatchFetch"]>>["webSocket"]>[] = [];
   for (const token of fixture.tokens.slice(1)) {
-    const response = await runtime.dispatchFetch(
-      `${origin}/api/pages/${fixture.hotPageId}/socket`,
-      {
-        headers: {
-          Upgrade: "websocket",
-          Origin: origin,
-          Cookie: `veylo_session=${token}; veylo_human=${fixture.clearance}`,
-        },
+    const response = await runtime.dispatchFetch(`${origin}${socketPath(fixture)}`, {
+      headers: {
+        Upgrade: "websocket",
+        Origin: origin,
+        Cookie: `veylo_session=${token}; veylo_human=${fixture.clearance}`,
       },
-    );
+    });
     if (response.status !== 101)
       throw new Error(`PERF peer connection failed (${response.status})`);
     const socket = requireValue(response.webSocket);
@@ -196,13 +230,21 @@ async function connectPeers(runtime: Runtime, fixture: Setup) {
   return peers;
 }
 
-async function reconnectSocket(page: Page, trigger: () => Promise<unknown>) {
+async function reconnectSocket(page: Page, fixture: Setup, runtime: Runtime) {
   const connected = page.waitForEvent("websocket", {
-    predicate: (socket) => new URL(socket.url()).pathname.endsWith("/socket"),
+    predicate: (socket) => new URL(socket.url()).pathname === socketPath(fixture),
   });
-  const pulled = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === "/api/sync");
-  await Promise.all([connected, pulled, trigger()]);
-  await synced(page);
+  await runtime.unsafeEvictDurableObject("performance", "PageRoom", {
+    name: config.legacySocket
+      ? `${fixture.bundle.id}:${fixture.hotPageId}`
+      : `personal:${fixture.bundle.id}`,
+    webSockets: "close",
+  });
+  await fixture.insert(1, "reconnect");
+  await connected;
+  await expect(menu(page).getByText("Reconnected note", { exact: true })).toBeVisible({
+    timeout: 45000,
+  });
 }
 
 async function realtime(page: Page, fixture: Setup, runtime: Runtime, measure: Measure) {
@@ -226,24 +268,21 @@ async function realtime(page: Page, fixture: Setup, runtime: Runtime, measure: M
               );
             }),
         );
-        await Promise.all([...delivered, afterSync(page, () => edit(page, "fanout memo"))]);
+        await Promise.all([
+          ...delivered,
+          afterSave(page, fixture, () => edit(page, "fanout memo")),
+        ]);
       }),
     );
-    const reconnect = async () => {
-      await runtime.unsafeEvictDurableObject("performance", "PageRoom", {
-        name: `${fixture.bundle.id}:${fixture.hotPageId}`,
-        webSockets: "close",
-      });
-    };
     results.push(
-      await measure("websocketReconnect", [page], () => reconnectSocket(page, reconnect)),
+      await measure("websocketReconnect", [page], () => reconnectSocket(page, fixture, runtime)),
     );
     results.push(
       await measure("offlineRecovery", [page], async () => {
         await page.context().setOffline(true);
         await edit(page, "offline memo");
         await expect(page.locator(".sync-button")).toHaveText("オフライン");
-        await afterSync(page, () => page.context().setOffline(false));
+        await afterSave(page, fixture, () => page.context().setOffline(false));
         await expect(page.locator(".bn-editor")).toContainText("offline memo");
       }),
     );
@@ -264,16 +303,51 @@ async function collaboration(page: Page, peer: Page, fixture: Setup, measure: Me
   const left = "collaboration-left";
   const right = "collaboration-right";
   return measure("concurrentEdit", [page, peer], async () => {
-    await Promise.all([
-      afterSync(page, () => edit(page, left)),
-      afterSync(peer, () => edit(peer, right)),
-    ]);
+    await Promise.all(
+      config.legacySocket
+        ? [afterPull(page, () => edit(page, left)), afterPull(peer, () => edit(peer, right))]
+        : [edit(page, left), edit(peer, right)],
+    );
     for (const browser of [page, peer]) {
       const editor = browser.locator(".bn-editor");
-      await expect(editor).toContainText(left);
-      await expect(editor).toContainText(right);
+      await expect(editor).toContainText(left, { timeout: 75000 });
+      await expect(editor).toContainText(right, { timeout: 75000 });
     }
   });
+}
+
+async function secondTab(page: Page, http: Promise<HttpSample>[], measure: Measure) {
+  const tab = await page.context().newPage();
+  observeHttp(tab, http);
+  try {
+    return await measure("secondTab", [page, tab], async () => {
+      await tab.goto(origin);
+      await expect(tab.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+      await tab.getByLabel("マスターパスワード", { exact: true }).fill(password);
+      await tab.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+      await expect(tab.getByRole("alert")).toContainText("別のタブ");
+      await expect(menu(page)).toBeVisible();
+    });
+  } finally {
+    await tab.close();
+  }
+}
+
+async function longIdle(page: Page, measure: Measure) {
+  await page.bringToFront();
+  await page.locator("body").press("Shift");
+  const first = await measure("idle30Minutes", [page], async () => {
+    for (let step = 0; step < 12; step++) {
+      await page.clock.fastForward(25000);
+      await Bun.sleep(200);
+    }
+    await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+    await page.clock.fastForward(25 * 60000);
+  });
+  const second = await measure("idleNext30Minutes", [page], () =>
+    page.clock.fastForward(30 * 60000),
+  );
+  return [first, second];
 }
 
 async function run(browser: Browser, worker: string) {
@@ -289,6 +363,7 @@ async function run(browser: Browser, worker: string) {
     await fixture.insert(config.history - 1, "history");
     const page = await openBrowser(browser, details, config.latency);
     pages.push(page);
+    if (config.longIdle) await page.clock.install();
     observeHttp(page, http);
     const measure = createMeasure(workerMetrics, http);
     const results = await loadAndEdit(page, fixture, measure);
@@ -299,6 +374,8 @@ async function run(browser: Browser, worker: string) {
       observeHttp(peer, http);
       results.push(await collaboration(page, peer, fixture, measure));
     }
+    results.push(await secondTab(page, http, measure));
+    if (config.longIdle) results.push(...(await longIdle(page, measure)));
     return results;
   } finally {
     await Promise.all(pages.map((page) => page.context().close()));

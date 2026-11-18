@@ -65,10 +65,20 @@ export const eventSchema = z
   })
   .refine((e) => e.mutationId === e.item.revisionId);
 export type SyncEvent = z.infer<typeof eventSchema>;
+export const syncStatusSchema = z.object({
+  type: z.literal("status"),
+  cursor: z.number().int().nonnegative(),
+  keys: z.string().regex(/^[0-9a-f]{64}$/u),
+  workspaces: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+export type SyncStatus = z.infer<typeof syncStatusSchema>;
 export const pageSocketMessageSchema = z.discriminatedUnion("type", [
+  syncStatusSchema,
   z.object({ type: z.literal("event"), event: eventSchema }),
   z.object({ type: z.literal("sync"), pageId: idSchema, cursor: z.number().int().positive() }),
-  z.object({ type: z.literal("ack"), mutationId: idSchema, event: eventSchema }),
+  z
+    .object({ type: z.literal("ack"), mutationId: idSchema, event: eventSchema })
+    .refine((ack) => ack.mutationId === ack.event.mutationId),
   z.object({
     type: z.literal("error"),
     mutationId: idSchema.optional(),
@@ -103,6 +113,18 @@ export const workspaceSchema = z.object({
   access: workspaceAccessSchema.optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
+export async function syncFingerprint(value: unknown) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(value)),
+  );
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+export function workspaceFingerprint(workspaces: Workspace[]) {
+  return syncFingerprint(
+    workspaces.filter((entry) => !entry.revoked).toSorted((a, b) => a.id.localeCompare(b.id)),
+  );
+}
 export const workspaceNameSchema = z
   .string()
   .trim()

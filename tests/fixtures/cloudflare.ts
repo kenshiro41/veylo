@@ -13,7 +13,6 @@ export const unusedDatabase: D1Database = {
 export function workerEnv(overrides: Partial<Env> = {}): Env {
   return {
     DB: unusedDatabase,
-    SYNC_NOTIFICATIONS: { send: unavailable },
     FILES: { get: unavailable, put: unavailable, delete: unavailable },
     PAGES: { idFromName: unavailable, get: unavailable },
     APP_ORIGIN: "http://localhost",

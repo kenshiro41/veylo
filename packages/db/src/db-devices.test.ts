@@ -178,9 +178,9 @@ it("uses one indexed query for page candidates and their ciphertext", async () =
       .bind(...params)
       .all<{ detail: string }>();
     const details = plan.results.map((row) => row.detail).join("\n");
-    expect(details).toContain("INDEX events_user_cursor (user_id=? AND cursor>?)");
-    expect(details).toContain("INDEX sqlite_autoindex_items_1 (id=?)");
-    expect(details).toContain("INDEX sqlite_autoindex_vaults_1 (id=?)");
+    expect(details).toContain(
+      "INDEX events_user_scope_cursor (user_id=? AND workspace_id=? AND cursor>?)",
+    );
     expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
     expect(details).not.toMatch(/\bSCAN (i|sync_events)\b/);
   } finally {

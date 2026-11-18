@@ -7,7 +7,11 @@ import {
   receive,
 } from "./worker-runtime.fixture";
 import { requireValue } from "../tests/fixtures/required";
-import { pullSchema } from "../packages/shared/src/index";
+import {
+  pullSchema,
+  syncStatusSchema,
+  pageSocketMessageSchema,
+} from "../packages/shared/src/index";
 import { expect, test } from "bun:test";
 import { tokenHash } from "../packages/auth/src/index";
 import { encryptedItem } from "../tests/fixtures/encrypted";
@@ -22,7 +26,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
   const sharedPage = crypto.randomUUID();
   const sockets = [];
   for (const sessionToken of ["owner-token", "member-token"]) {
-    const response = await request(`/pages/${sharedPage}/socket?workspace=${workspaceId}`, {
+    const response = await request(`/sync/socket?workspace=${workspaceId}`, {
       headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${sessionToken}` },
     });
     expect(response.status).toBe(101);
@@ -40,13 +44,16 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
       envelope,
       memberVault,
     });
+    const status = receive(member, "status");
+    member.send("ping");
+    const initialStatus = syncStatusSchema.parse(JSON.parse(await status));
+    expect(initialStatus.cursor).toBeGreaterThan(0);
     const unused = await rotateWorkspaceAfterRevocation({
       envelope,
       workspaceId,
       access,
       asset,
       memberHeaders,
-      sharedPage,
       join,
       item,
       member,
@@ -193,10 +200,15 @@ async function confirmSharedPageAndAttachment({
 }) {
   const item = encryptedItem({ id: sharedPage, vaultId: workspaceId });
   const ack = receive(member, "ack");
-  const event = receive(owner, "event");
+  const event = receive(owner, "sync");
   member.send(JSON.stringify({ id: item.revisionId, baseVersion: 0, item }));
-  expect(eventMessage(await ack).item).toEqual(item);
-  expect(eventMessage(await event).item).toEqual(item);
+  const saved = eventMessage(await ack);
+  expect(saved.item).toEqual(item);
+  expect(pageSocketMessageSchema.parse(JSON.parse(await event))).toEqual({
+    type: "sync",
+    pageId: sharedPage,
+    cursor: saved.cursor,
+  });
   const shared = pullSchema.parse(
     await (await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).json(),
   );
@@ -235,7 +247,6 @@ type WorkspaceRotation = {
   access: Awaited<ReturnType<typeof provisionSharedWorkspace>>["access"];
   asset: Awaited<ReturnType<typeof confirmSharedPageAndAttachment>>["asset"];
   memberHeaders: { Cookie: string };
-  sharedPage: string;
   join: Awaited<ReturnType<typeof provisionSharedWorkspace>>["join"];
   item: Awaited<ReturnType<typeof confirmSharedPageAndAttachment>>["item"];
   member: Parameters<typeof receive>[0];
@@ -248,7 +259,6 @@ async function rotateWorkspaceAfterRevocation({
   access,
   asset,
   memberHeaders,
-  sharedPage,
   join,
   item,
   member,
@@ -275,7 +285,7 @@ async function rotateWorkspaceAfterRevocation({
     expect((await request(path, { headers: memberHeaders })).status).toBe(404);
   expect(
     (
-      await request(`/pages/${sharedPage}/socket?workspace=${workspaceId}`, {
+      await request(`/sync/socket?workspace=${workspaceId}`, {
         headers: { ...memberHeaders, Upgrade: "websocket" },
       })
     ).status,
@@ -312,10 +322,11 @@ async function rotateWorkspaceAfterRevocation({
       once: true,
     }),
   );
+  member.send("ping");
+  expect(await closed).toBe(4004);
   const fresh = { ...item, keyVersion: 2, revisionId: crypto.randomUUID() };
   const nextAck = receive(owner, "ack");
   owner.send(JSON.stringify({ id: fresh.revisionId, baseVersion: 1, item: fresh }));
   expect(eventMessage(await nextAck)).toMatchObject({ item: fresh, version: 2 });
-  expect(await closed).toBe(1008);
   return unused;
 }

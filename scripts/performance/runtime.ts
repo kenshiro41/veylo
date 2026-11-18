@@ -6,7 +6,7 @@ import { setup, encryptItem, itemKey, decryptItem, decode } from "../../packages
 import { tokenHash } from "../../packages/auth/src/index";
 import { encryptedItemSchema, requireValue } from "../../packages/shared/src/index";
 import { z } from "zod";
-import { localQueues, workerRuntimeConfigSchema } from "../deploy-config";
+import { workerRuntimeConfigSchema } from "../deploy-config";
 import { humanCookie } from "../../tests/fixtures/human";
 
 export const origin = "http://localhost:4318";
@@ -71,13 +71,11 @@ export async function createRuntime(
   const config = workerRuntimeConfigSchema.parse(
     Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
   );
-  const queues = localQueues(config.queues);
   const main = {
     config: {
       name: "performance",
       compatibilityDate: config.compatibility_date,
       compatibilityFlags: config.compatibility_flags,
-      triggers: queues.triggers,
       manifest: {
         mainModule: "worker.js",
         modules: { "worker.js": { type: "esm" as const, contents: worker } },
@@ -91,7 +89,6 @@ export async function createRuntime(
       },
       ...(details ? { tailConsumers: [{ worker: "performance-tail" }] } : {}),
       env: {
-        ...queues.bindings,
         APP_ORIGIN: { type: "json" as const, value: origin },
         RP_ID: { type: "json" as const, value: "localhost" },
         TURNSTILE_SITE_KEY: { type: "json" as const, value: "unused-local-site-key" },
@@ -161,12 +158,12 @@ async function seedSessions(db: D1Database, userId: string, devices: number, now
 }
 
 function fixturePage(
-  mode: "initial" | "history" | "delta",
+  mode: "initial" | "history" | "delta" | "reconnect",
   pages: ReturnType<typeof createItem>[],
   index: number,
 ) {
   if (mode === "initial") return pages[index] ?? createItem();
-  return requireValue(pages[mode === "delta" ? 1 : 0]);
+  return requireValue(pages[mode === "history" ? 0 : 1]);
 }
 
 export async function seed(db: D1Database, devices: number) {
@@ -188,16 +185,17 @@ export async function seed(db: D1Database, devices: number) {
   ]);
   const authentication = await seedSessions(db, bundle.id, devices, now);
   const pages = [createItem(), createItem()];
-  async function insert(count: number, mode: "initial" | "history" | "delta") {
+  async function insert(count: number, mode: "initial" | "history" | "delta" | "reconnect") {
     const newPages = mode === "initial";
     const statements: D1PreparedStatement[] = [];
     for (let index = 0; index < count; index++) {
       const page = fixturePage(mode, pages, index);
       const position = newPages ? index : mode === "history" ? 0 : 1;
+      const title = position === 0 ? "Performance note" : `Performance note ${position + 1}`;
       const item = await encryptItem(key, vault.id, 1, page.id, {
         ...page,
         order: position,
-        title: position === 0 ? "Performance note" : `Performance note ${position + 1}`,
+        title: mode === "reconnect" ? "Reconnected note" : title,
       });
       statements.push(
         newPages
@@ -235,11 +233,19 @@ export async function seed(db: D1Database, devices: number) {
     const { crdt } = z.object({ crdt: z.object({ state: z.string() }).optional() }).parse(value);
     return crdt ? decode(crdt.state).byteLength : 0;
   }
+  async function hotVersion() {
+    const row = await db
+      .prepare("SELECT version FROM items WHERE id = ?")
+      .bind(requireValue(pages[0]).id)
+      .first<number>("version");
+    return requireValue(row);
+  }
   return {
     bundle,
     ...authentication,
     insert,
     updateBytes,
+    hotVersion,
     hotPageId: requireValue(pages[0]).id,
   };
 }

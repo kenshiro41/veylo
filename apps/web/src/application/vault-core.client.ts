@@ -1,8 +1,7 @@
 import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { ApiError } from "@veylo/api-client";
-import { requireValue } from "@veylo/shared";
-import { PageSocket } from "./page-socket.client";
+import { VaultSocket } from "./page-socket.client";
 const set = useVault.setState;
 export class VaultCore {
   constructor(
@@ -44,31 +43,39 @@ export class VaultCore {
     if (!page) throw new Error("ページが見つかりません");
     return page;
   };
-  watchPage = (id: string) => {
+  watchVault = () => {
     const state = useVault.getState();
-    if (!state.cloud || !state.approved || state.phase !== "open") return () => {};
-    this.runtime.socket?.close();
-    const connection = new PageSocket(
-      id,
-      (event) => {
-        if (event) this.runtime.realtimeEvents.push(event);
-        this.actions().syncInBackground();
+    if (!state.cloud || !state.approved || state.phase !== "open" || !state.workspaceId) return;
+    const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
+    const connection = new VaultSocket(
+      {
+        changed: (cursor) => {
+          this.actions().syncHint(cursor, workspaceId).catch(this.actions().reportSyncFailure);
+        },
+        status: (status) => {
+          this.actions().syncStatus(status, workspaceId).catch(this.actions().reportSyncFailure);
+        },
+        failed: this.report,
+        accessChanged: () =>
+          this.actions().syncInBackground({ work: { workspaces: true, pull: true } }),
       },
-      this.report,
-      state.workspaces.find((w) => w.id === state.workspaceId)?.access
-        ? requireValue(state.workspaceId)
-        : undefined,
+      workspaceId,
     );
     this.runtime.socket = connection;
+    const fallback = setTimeout(() => {
+      if (this.runtime.socket === connection && navigator.onLine) this.actions().pollSync();
+    }, 2000);
     return () => {
+      clearTimeout(fallback);
       connection.close();
       if (this.runtime.socket === connection) this.runtime.socket = undefined;
     };
   };
-  clearPages = () => {
-    this.runtime.socket?.close();
-    this.runtime.socket = undefined;
-    this.runtime.realtimeEvents = [];
+  clearPages = (closeConnection = true) => {
+    if (closeConnection) {
+      this.runtime.socket?.close();
+      this.runtime.socket = undefined;
+    }
     for (const page of this.runtime.pageDocuments.values()) page.doc.destroy();
     this.runtime.pageDocuments.clear();
     for (const url of this.runtime.attachmentUrls) URL.revokeObjectURL(url);

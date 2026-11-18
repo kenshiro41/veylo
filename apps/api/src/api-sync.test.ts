@@ -21,7 +21,7 @@ import {
   env,
   files,
   pages,
-  queueSend,
+  notifyRoom,
   call,
   serverRequest,
   result,
@@ -50,15 +50,17 @@ it("accepts current keys and precise conflicts but rejects retired and unknown w
   accounts.vault.mockResolvedValueOnce({ ...bundle.vaults[0], keyVersion: 2, userId });
   expect((await call("/sync", mutation)).status).toBe(422);
   expect(items.push).toHaveBeenCalledTimes(2);
-  expect(queueSend).toHaveBeenCalledExactlyOnceWith({
+  expect(notifyRoom).toHaveBeenCalledOnce();
+  const request = notifyRoom.mock.calls[0][0];
+  expect(await request.json()).toEqual({
     userId,
     sessionId: session.id,
-    pageId: item.id,
-    workspaceId: undefined,
+    pageId: "scope",
+    itemId: item.id,
     humanExpiresAt: expect.any(Number) as unknown,
     cursor: event.cursor,
   });
-  expect(pages.get).not.toHaveBeenCalled();
+  expect(pages.idFromName).toHaveBeenCalledWith(`personal:${userId}`);
 });
 it("rejects an offline write encrypted with a retired key before persisting it", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
@@ -197,4 +199,23 @@ it("requires a recently authenticated workspace owner and valid wrapping key to 
   });
   expect((await call(`/workspaces/${id}/stop-sharing`, body)).status).toBe(403);
   expect(accounts.stopSharing).toHaveBeenCalledTimes(2);
+});
+it("routes the scoped socket after origin and session checks", async () => {
+  const headers = { Upgrade: "websocket", Origin: env.APP_ORIGIN };
+  const response = await call("/sync/socket", undefined, "GET", headers);
+  expect(response.status).toBe(204);
+  expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`personal:${userId}`);
+  expect(notifyRoom.mock.calls[0][0].headers.get("X-Veylo-Session")).toBe(session.id);
+});
+it.each([403, 503])("acknowledges a durable save when the room returns %s", async (status) => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const event = syncEvent(item);
+  items.push.mockResolvedValueOnce({ ok: true, event });
+  notifyRoom.mockResolvedValueOnce(new Response(null, { status }));
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 200,
+    body: event,
+  });
+  expect(log).toHaveBeenCalledTimes(status === 403 ? 0 : 1);
 });

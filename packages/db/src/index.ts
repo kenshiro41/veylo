@@ -1,7 +1,7 @@
 import { type Mutation, type SyncEvent } from "@veylo/shared";
 import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
-import { and, eq, gte, asc, sql } from "drizzle-orm";
+import { and, eq, gte, asc, desc, isNull, sql } from "drizzle-orm";
 import { type ItemRepository } from "@veylo/core";
 import { sessionCondition } from "./authorization";
 import { D1AccountRepository } from "./accounts";
@@ -123,16 +123,23 @@ export class D1ItemRepository implements ItemRepository {
     if (!row.current) throw new Error("ITEM_NOT_FOUND");
     return { ok: false as const, ...row.current };
   }
-  async pull(userId: string, cursor: number, vaultId?: string) {
-    const scope = and(
+  private historyScope(userId: string, vaultId?: string) {
+    return and(
       eq(schema.syncEvents.userId, userId),
-      // For sparse shared scopes the indexed item list bounds the cost of filtering other events.
-      vaultId
-        ? sql`${schema.syncEvents.itemId} in (select i.id from items i
-          inner join vaults v on v.id = i.vault_id where v.id = ${vaultId})`
-        : sql`exists (select 1 from items i inner join vaults v on v.id = i.vault_id
-          where i.id = ${schema.syncEvents.itemId} and v.user_id = ${userId} and v.kind != 'workspace')`,
+      vaultId ? eq(schema.syncEvents.workspaceId, vaultId) : isNull(schema.syncEvents.workspaceId),
     );
+  }
+  async head(userId: string, vaultId?: string) {
+    const row = await this.db
+      .select({ cursor: schema.syncEvents.cursor })
+      .from(schema.syncEvents)
+      .where(this.historyScope(userId, vaultId))
+      .orderBy(desc(schema.syncEvents.cursor))
+      .limit(1)
+      .get();
+    return row?.cursor ?? 0;
+  }
+  async pull(userId: string, cursor: number, vaultId?: string) {
     const candidates = this.db
       .select({
         cursor: schema.syncEvents.cursor,
@@ -140,7 +147,7 @@ export class D1ItemRepository implements ItemRepository {
           else length(cast(${schema.syncEvents.ciphertext} as blob)) end`.as("size"),
       })
       .from(schema.syncEvents)
-      .where(and(scope, gte(schema.syncEvents.cursor, cursor)))
+      .where(and(this.historyScope(userId, vaultId), gte(schema.syncEvents.cursor, cursor)))
       .orderBy(asc(schema.syncEvents.cursor))
       .limit(pageEventLimit + 2) // Allow the previous cursor and one event beyond the page.
       .as("candidates");

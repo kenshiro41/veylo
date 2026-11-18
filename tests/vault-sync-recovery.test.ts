@@ -8,7 +8,7 @@ import {
   restore,
   save,
   updatePage,
-  watchPage,
+  watchVault,
   syncNow,
   uploadAttachment,
   useVault,
@@ -224,7 +224,7 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
   expect(await db.meta.get("cursor")).toBeUndefined();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
 });
-it("authenticates realtime CRDT events before saving them", async () => {
+it("does not advance local history based on a realtime hint", async () => {
   const item = createItem();
   await save(item);
   await db.queue.clear();
@@ -247,18 +247,16 @@ it("authenticates realtime CRDT events before saving them", async () => {
       : { events: [], cursor: 0, more: false },
   );
   useVault.setState({ cloud: true, approved: true });
-  const stop = watchPage(item.id);
+  const stop = requireValue(watchVault());
   try {
     await expect.poll(() => typeof receive).toBe("function");
-    receive({ data: JSON.stringify({ type: "event", event: syncEvent(remote) }) });
+    receive({ data: JSON.stringify({ type: "sync", pageId: remote.id, cursor: 1 }) });
     await syncNow();
     expect(await db.items.toArray()).toEqual(before);
     expect(await db.revisions.count()).toBe(1);
     expect((await db.meta.get("cursor"))?.value).toBe(0);
     expect(await db.meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
-    expect((await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`))?.value).toMatchObject({
-      item: remote,
-    });
+    expect(await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
     expect(useVault.getState().items).toEqual([item]);
   } finally {
     stop();

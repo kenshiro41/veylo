@@ -14,7 +14,9 @@ const vault = vi.hoisted(() => ({
   state: { phase: "open", unsaved: 0, hasBundle: false },
   initialize: vi.fn(),
   lock: vi.fn(),
-  sync: vi.fn(),
+  poll: vi.fn(),
+  resume: vi.fn(),
+  watch: vi.fn(),
   report: vi.fn(),
   subscribe:
     vi.fn<
@@ -24,7 +26,9 @@ const vault = vi.hoisted(() => ({
 vi.mock("../application/vault.client", () => ({
   initialize: vault.initialize,
   lockVault: vault.lock,
-  syncInBackground: vault.sync,
+  pollSync: vault.poll,
+  resumeSync: vault.resume,
+  watchVault: vault.watch,
   report: vault.report,
   useVault: {
     getState: () => ({ ...vault.state, bundle: vault.state.hasBundle ? legacy.bundle : undefined }),
@@ -48,7 +52,8 @@ beforeEach(() => {
   vault.lock.mockReset().mockImplementation(async () => {
     vault.state.phase = "locked";
   });
-  vault.sync.mockReset();
+  vault.poll.mockReset();
+  vault.resume.mockReset();
   vault.report.mockReset();
   vault.subscribe.mockReset().mockReturnValue(() => {});
   locked.mockReset();
@@ -66,11 +71,10 @@ const mount = () =>
 it("keeps one periodic sync after Strict Mode remounting and handles reconnection", async () => {
   mount();
   await vi.advanceTimersByTimeAsync(30000);
-  expect(vault.sync).toHaveBeenCalledTimes(1);
-  expect(vault.sync).toHaveBeenLastCalledWith({ ifIdle: true });
+  expect(vault.poll).toHaveBeenCalledTimes(1);
   window.dispatchEvent(new Event("online"));
-  expect(vault.sync).toHaveBeenCalledTimes(2);
-  expect(vault.sync).toHaveBeenLastCalledWith({ ifIdle: false });
+  expect(vault.poll).toHaveBeenCalledOnce();
+  expect(vault.resume).toHaveBeenCalledOnce();
 });
 it("pauses the fallback in hidden tabs and restarts its interval on return", async () => {
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
@@ -78,15 +82,14 @@ it("pauses the fallback in hidden tabs and restarts its interval on return", asy
     mount();
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(85000);
-    expect(vault.sync).not.toHaveBeenCalled();
+    expect(vault.poll).not.toHaveBeenCalled();
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(vault.sync).toHaveBeenCalledExactlyOnceWith({ ifIdle: false });
+    expect(vault.resume).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(25000);
-    expect(vault.sync).toHaveBeenCalledTimes(1);
+    expect(vault.poll).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5000);
-    expect(vault.sync).toHaveBeenCalledTimes(2);
-    expect(vault.sync).toHaveBeenLastCalledWith({ ifIdle: true });
+    expect(vault.poll).toHaveBeenCalledOnce();
   } finally {
     hidden.mockRestore();
   }
@@ -96,10 +99,10 @@ it("skips polling a locked vault that already has keys and resumes polling after
   vault.state.phase = "locked";
   vault.state.hasBundle = true;
   await vi.advanceTimersByTimeAsync(90000);
-  expect(vault.sync).not.toHaveBeenCalled();
+  expect(vault.poll).not.toHaveBeenCalled();
   vault.state.phase = "open";
   await vi.advanceTimersByTimeAsync(30000);
-  expect(vault.sync).toHaveBeenCalledOnce();
+  expect(vault.poll).toHaveBeenCalledOnce();
 });
 it.each(["pointerdown", "keydown"])(
   "resets the idle deadline on %s and locks only an open vault",
@@ -124,7 +127,7 @@ it("removes timers and external event subscriptions when unmounted", async () =>
   window.dispatchEvent(new Event("online"));
   window.dispatchEvent(new Event("veylo:locked"));
   await vi.advanceTimersByTimeAsync(600000);
-  expect(vault.sync).not.toHaveBeenCalled();
+  expect(vault.poll).not.toHaveBeenCalled();
   expect(vault.lock).not.toHaveBeenCalled();
   expect(locked).toHaveBeenCalledTimes(1);
 });

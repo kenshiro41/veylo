@@ -7,19 +7,24 @@ registerFixtureHooks();
 it("fetches device data only when device settings are opened", async () => {
   await workspace();
   flushSync(() => useVault.setState({ selected: null, cloud: true, approved: true }));
-  const requests = vi
-    .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(Response.json([]))
-    .mockResolvedValueOnce(Response.json([{}]));
+  const requests = vi.fn(async (path: string) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/sync?cursor=0") return Response.json({ events: [], cursor: 0, more: false });
+    return Response.json(path === "/api/sessions" ? [{}] : []);
+  });
+  const deviceRequests = () =>
+    requests.mock.calls
+      .map(([path]) => path)
+      .filter((path) => path === "/api/devices" || path === "/api/sessions");
   vi.stubGlobal("fetch", requests);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "バックアップを書き出す" })).toBeVisible();
   await page.getByRole("button", { name: "ワークスペース", exact: true }).click();
   await expect.element(page.getByRole("heading", { name: "現在のワークスペース" })).toBeVisible();
-  expect(requests).not.toHaveBeenCalled();
+  expect(deviceRequests()).toEqual([]);
   await page.getByRole("button", { name: "端末管理", exact: true }).click();
   await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
-  expect(requests.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
+  expect(deviceRequests()).toEqual(["/api/devices", "/api/sessions"]);
 });
 it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
   await workspace();

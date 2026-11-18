@@ -50,6 +50,7 @@ it("downloads authenticated cloud pages immediately after unlocking an empty loc
   vi.stubGlobal(
     "WebSocket",
     class {
+      addEventListener() {}
       close() {}
     },
   );
