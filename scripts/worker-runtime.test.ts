@@ -19,6 +19,7 @@ import { expect, test } from "bun:test";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
 import { humanCookie } from "../tests/fixtures/human";
+import { tokenHash } from "../packages/auth/src/index";
 registerFixtureHooks();
 test("workerd serves the API and generates WebAuthn challenges with Secure cookies", async () => {
   expect(await (await request("/health")).json()).toEqual({ ok: true });
@@ -75,6 +76,19 @@ test("workerd denies unverified and forged requests even with a valid account se
     ).status,
   ).toBe(403);
   expect((await request("/keys")).status).toBe(200);
+});
+test("workerd only upgrades authenticated, same-origin, verified connections", async () => {
+  const upgrade = { Upgrade: "websocket" };
+  const expired = await humanCookie("runtime-test-secret", true, Date.now() - 1);
+  for (const [headers, verified, status] of [
+    [{ ...upgrade, Cookie: "" }, true, 401],
+    [{ ...upgrade, Origin: "https://other.example.org" }, true, 403],
+    [{ ...upgrade, Cookie: `__Host-veylo_session=owner-token; ${expired}` }, false, 403],
+  ] as const) {
+    const response = await request("/sync/socket", { headers }, verified);
+    expect(response.status).toBe(status);
+    expect(response.webSocket).toBeFalsy();
+  }
 });
 test.each(["register", "login", "reauth"])(
   "HTTPS %s verification consumes its challenge and expires its Secure cookie",
@@ -169,7 +183,7 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     peerSender.close(1000);
   }
 }, 15000);
-test("a D1 trigger failure rolls back the write without ACK and the same mutation can retry", async () => {
+test("a D1 failure rolls back without ACK and the same mutation can retry after DO eviction", async () => {
   const before = await db
     .prepare("SELECT revision_id, version FROM items WHERE id = ?")
     .bind(pageId)
@@ -215,15 +229,80 @@ test("a D1 trigger failure rolls back the write without ACK and the same mutatio
         .first("count"),
     ).toBe(0);
     await db.prepare("DROP TRIGGER review_write_failure").run();
-    const ack = receive(socket, "ack");
-    socket.send(JSON.stringify(mutation));
-    expect(eventMessage(await ack)).toMatchObject({
-      version: requireValue(before).version + 1,
-      item,
+    await requireValue(runtime).unsafeEvictDurableObject("veylo-runtime-test", "PageRoom", {
+      name: `personal:${legacy.bundle.id}`,
+      webSockets: "close",
     });
-    expect(await count()).toBe(Number(events) + 1);
+    const reconnected = await connect("owner-token");
+    try {
+      const ack = receive(reconnected, "ack");
+      reconnected.send(JSON.stringify(mutation));
+      expect(eventMessage(await ack)).toMatchObject({
+        version: requireValue(before).version + 1,
+        item,
+      });
+      expect(await count()).toBe(Number(events) + 1);
+    } finally {
+      reconnected.close(1000);
+    }
   } finally {
     await db.prepare("DROP TRIGGER IF EXISTS review_write_failure").run();
     socket.close();
   }
+}, 15000);
+test("retries an interrupted WS save through HTTP with exactly one durable revision", async () => {
+  const item = encryptedItem({ vaultId: legacy.bundle.vaults[0].id });
+  const body = JSON.stringify({ id: item.revisionId, baseVersion: 0, item });
+  const socket = await connect("owner-token");
+  socket.send(body);
+  socket.close(1000);
+  const response = await request("/sync", { method: "POST", body });
+  expect(response.status).toBe(200);
+  const saved = eventSchema.parse(await response.json());
+  expect(saved).toMatchObject({ item, version: 1 });
+  expect(
+    await db
+      .prepare("SELECT count(*) AS count FROM sync_events WHERE mutation_id = ?")
+      .bind(item.revisionId)
+      .first("count"),
+  ).toBe(1);
 });
+test("an existing socket stops sending and receiving after logout", async () => {
+  const token = "logout-session";
+  const session = await tokenHash(token);
+  await db
+    .prepare(`INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at)
+      SELECT ?, user_id, device_id, expires_at, reauth_at, created_at FROM sessions WHERE id = ?`)
+    .bind(session, await tokenHash("owner-token"))
+    .run();
+  const sender = await connect(token);
+  const receiver = await connect(token);
+  try {
+    const before = await count();
+    const response = await request("/logout", {
+      method: "POST",
+      body: "{}",
+      headers: { Cookie: `__Host-veylo_session=${token}` },
+    });
+    expect(response.status).toBe(200);
+    const item = encryptedItem({ vaultId: legacy.bundle.vaults[0].id });
+    const body = JSON.stringify({ id: item.revisionId, baseVersion: 0, item });
+    const senderClosed = closedAccess(sender);
+    sender.send(body);
+    expect(await senderClosed).toBe("SESSION_EXPIRED");
+    expect(await count()).toBe(before);
+    const receiverClosed = closedAccess(receiver);
+    expect((await request("/sync", { method: "POST", body })).status).toBe(200);
+    expect(await receiverClosed).toBe("SESSION_EXPIRED");
+  } finally {
+    sender.close(1000);
+    receiver.close(1000);
+  }
+}, 30000);
+
+function closedAccess(socket: Awaited<ReturnType<typeof connect>>) {
+  return new Promise<string>((resolve, reject) => {
+    socket.addEventListener("message", () => reject(new Error("Unexpected data frame")));
+    socket.addEventListener("close", ({ reason }) => resolve(reason), { once: true });
+  });
+}

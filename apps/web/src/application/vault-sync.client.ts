@@ -132,19 +132,20 @@ export class VaultSync {
     this.sync(work).catch(this.reportSyncFailure);
   };
   pollSync = () => {
-    if (this.checkPendingApproval()) return;
+    if (this.retryInitialization() || this.checkPendingApproval()) return;
     if (!this.runtime.socket?.ready) this.syncInBackground({ ifIdle: true });
   };
   resumeSync = () => {
-    if (this.runtime.retryInitialization) {
-      this.actions().initialize().catch(this.reportSyncFailure);
-      return;
-    }
-    if (this.checkPendingApproval()) return;
+    if (this.retryInitialization() || this.checkPendingApproval()) return;
     const { phase, bundle } = useVault.getState();
     if (phase === "locked" && bundle) return;
     if (!this.runtime.socket?.check()) this.syncInBackground();
   };
+  private retryInitialization() {
+    if (!this.runtime.retryInitialization || useVault.getState().cloud) return false;
+    this.actions().initialize().catch(this.reportSyncFailure);
+    return true;
+  }
   private checkPendingApproval() {
     const { cloud, approved } = useVault.getState();
     if (!cloud || approved) return false;

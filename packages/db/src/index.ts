@@ -93,7 +93,6 @@ export class D1ItemRepository implements ItemRepository {
     return this.readConflict(userId, actorId, e);
   }
   private async readConflict(userId: string, actorId: string, e: Mutation["item"]) {
-    await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
     const row = await this.db
       .select({
         keyVersion: schema.vaults.keyVersion,
@@ -113,17 +112,21 @@ export class D1ItemRepository implements ItemRepository {
           eq(schema.vaults.id, e.vaultId),
           eq(schema.vaults.userId, userId),
           eq(schema.vaults.deleted, false),
+          sessionCondition(this.sessionId, actorId),
           sql`(${schema.vaults.userId} = ${actorId} or exists (select 1 from workspace_members m
         where m.workspace_id = ${e.vaultId} and m.user_id = ${actorId}))`,
         ),
       )
       .get();
-    if (!row) throw new Error("ITEM_NOT_FOUND");
+    if (!row) {
+      await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
+      throw new Error("ITEM_NOT_FOUND");
+    }
     if (row.keyVersion !== e.keyVersion) throw new Error("KEY_REFRESH_REQUIRED");
     if (!row.current) throw new Error("ITEM_NOT_FOUND");
     return { ok: false as const, ...row.current };
   }
-  private historyScope(userId: string, vaultId?: string) {
+  private historyScope(userId: string | ReturnType<typeof sql>, vaultId?: string) {
     return and(
       eq(schema.syncEvents.userId, userId),
       vaultId ? eq(schema.syncEvents.workspaceId, vaultId) : isNull(schema.syncEvents.workspaceId),
@@ -139,7 +142,22 @@ export class D1ItemRepository implements ItemRepository {
       .get();
     return row?.cursor ?? 0;
   }
+  private historyAccess(userId: string, vaultId?: string) {
+    const owner = vaultId
+      ? sql`(${new D1AccountRepository(this.db.$client).workspaceOwner(userId, vaultId)})`
+      : sql`${userId}`;
+    // Read authorization and the history page share one D1 statement and snapshot.
+    return this.db.$with("sync_access").as(
+      this.db
+        .select({
+          approved: sessionCondition(this.sessionId, userId).as("approved"),
+          ownerId: owner.as("owner_id"),
+        })
+        .from(sql`(select 1)`),
+    );
+  }
   async pull(userId: string, cursor: number, vaultId?: string) {
+    const access = this.historyAccess(userId, vaultId);
     const candidates = this.db
       .select({
         cursor: schema.syncEvents.cursor,
@@ -147,7 +165,12 @@ export class D1ItemRepository implements ItemRepository {
           else length(cast(${schema.syncEvents.ciphertext} as blob)) end`.as("size"),
       })
       .from(schema.syncEvents)
-      .where(and(this.historyScope(userId, vaultId), gte(schema.syncEvents.cursor, cursor)))
+      .where(
+        and(
+          this.historyScope(sql`(select owner_id from ${access} where approved = 1)`, vaultId),
+          gte(schema.syncEvents.cursor, cursor),
+        ),
+      )
       .orderBy(asc(schema.syncEvents.cursor))
       .limit(pageEventLimit + 2) // Allow the previous cursor and one event beyond the page.
       .as("candidates");
@@ -165,7 +188,10 @@ export class D1ItemRepository implements ItemRepository {
     // Keep the cursors of excluded candidates for rollback and pagination checks.
     // Only eligible events join to ciphertext, allowing one oversized event to make progress.
     const rows = await this.db
+      .with(access)
       .select({
+        approved: access.approved,
+        ownerId: access.ownerId,
         cursor: page.cursor,
         event: {
           cursor: schema.syncEvents.cursor,
@@ -174,7 +200,8 @@ export class D1ItemRepository implements ItemRepository {
           item: schema.syncEvents.ciphertext,
         },
       })
-      .from(page)
+      .from(access)
+      .leftJoin(page, sql`true`)
       .leftJoin(
         schema.syncEvents,
         eq(
@@ -186,7 +213,10 @@ export class D1ItemRepository implements ItemRepository {
         ),
       )
       .orderBy(asc(page.cursor));
-    if (cursor > 0 && rows.length === 0) throw new Error("SYNC_ROLLBACK");
+    const state = rows.at(0);
+    if (state?.approved !== 1) throw new Error("SESSION_EXPIRED");
+    if (state.ownerId === null) throw new Error("ITEM_NOT_FOUND");
+    if (cursor > 0 && state.cursor === null) throw new Error("SYNC_ROLLBACK");
     const events = rows.flatMap(({ event }) => (event ? [event] : []));
     const last = events.at(-1)?.cursor ?? cursor;
     return { events, cursor: last, more: (rows.at(-1)?.cursor ?? last) > last };

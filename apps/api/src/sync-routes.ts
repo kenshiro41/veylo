@@ -11,19 +11,16 @@ import { logFailure } from "./log-failure";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
   const workspaceId = c.req.query("workspace");
-  const userId = currentSession(c).userId;
-  const vault = workspaceId && (await accounts(c).vault(userId, idSchema.parse(workspaceId)));
-  if (workspaceId && (!vault || vault.deleted || vault.kind !== "workspace"))
-    throw new HTTPException(404);
+  const { userId, id: sessionId } = currentSession(c);
   return c.json(
-    await new D1ItemRepository(c.env.DB).pull(
-      vault ? vault.userId : userId,
+    await new D1ItemRepository(c.env.DB, sessionId).pull(
+      userId,
       z.coerce
         .number()
         .int()
         .nonnegative()
         .parse(c.req.query("cursor") ?? "0"),
-      ...(workspaceId ? [workspaceId] : []),
+      ...(workspaceId ? [idSchema.parse(workspaceId)] : []),
     ),
   );
 });

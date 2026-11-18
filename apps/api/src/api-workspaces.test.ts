@@ -113,8 +113,9 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   });
   items.pull.mockResolvedValue({ events: [], cursor: 0, more: false });
   expect((await call(`/sync?workspace=${workspaceId}&cursor=0`)).status).toBe(200);
-  expect(items.pull).toHaveBeenCalledWith(ownerId, 0, workspaceId);
+  expect(items.pull).toHaveBeenCalledWith(userId, 0, workspaceId);
   accounts.vault.mockImplementation(async () => {});
+  items.pull.mockRejectedValueOnce(new Error("ITEM_NOT_FOUND"));
   expect((await call(`/sync?workspace=${workspaceId}`)).status).toBe(404);
   expect((await call("/sync", mutation)).status).toBe(404);
 });

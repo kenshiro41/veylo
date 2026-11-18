@@ -54,6 +54,7 @@ export class VaultSocket {
         clearTimeout(this.checkTimer);
         this.checkTimer = undefined;
         this.checked = true;
+        this.delay = 1000;
         this.callbacks.status(message);
         return;
       case "sync":
@@ -84,7 +85,6 @@ export class VaultSocket {
         return;
       }
       opened = true;
-      this.delay = 1000;
       this.check();
       this.heartbeat = setInterval(this.check, 60000);
     });
@@ -123,6 +123,7 @@ export class VaultSocket {
     this.scheduleRetry(!opened || code === 4003);
   }
   private scheduleRetry(verify: boolean) {
+    const delay = this.delay * (1 + Math.random() / 4);
     this.retry = setTimeout(() => {
       if (verify && navigator.onLine) {
         request("/turnstile/status")
@@ -136,7 +137,7 @@ export class VaultSocket {
       }
       this.retry = undefined;
       this.connect();
-    }, this.delay);
+    }, delay);
     this.delay = Math.min(this.delay * 2, 30000);
   }
   private finish(id: string) {

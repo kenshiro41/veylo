@@ -7,6 +7,7 @@ import {
   deviceSchema,
   keyBundleSchema,
   attachmentSchema,
+  pageSocketMessageSchema,
 } from "../../packages/shared/src/index";
 import { test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
@@ -81,6 +82,32 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   ).resolves.toBeInstanceOf(Map);
   await second.close();
   await anonymous.close();
+});
+test("WSのACKを失っても再接続後に同じ保存を一度だけ確定する", async ({ page }) => {
+  let armed = false;
+  let dropped: string | undefined;
+  await page.routeWebSocket("**/api/sync/socket**", (route) => {
+    const server = route.connectToServer();
+    server.onMessage(async (message) => {
+      const frame = pageSocketMessageSchema.parse(JSON.parse(message.toString()));
+      if (armed && frame.type === "ack") {
+        armed = false;
+        dropped = frame.mutationId;
+        await route.close({ code: 1012, reason: "Injected disconnect" });
+        return;
+      }
+      route.send(message);
+    });
+  });
+  await publishEncryptedPage(page);
+  const previous = pullSchema.parse((await api(page, "/sync?cursor=0")).body).cursor;
+  armed = true;
+  await page.getByLabel("ページタイトル").fill("Saved after reconnect");
+  await expect.poll(() => dropped).toBeDefined();
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  const next = pullSchema.parse((await api(page, `/sync?cursor=${previous}`)).body);
+  expect(next.events.map((event) => event.mutationId)).toEqual([dropped]);
+  expect(await page.getByLabel("ページタイトル").inputValue()).toBe("Saved after reconnect");
 });
 
 async function publishEncryptedPage(page: Page) {

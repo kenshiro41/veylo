@@ -31,6 +31,7 @@ const status = vi.fn();
 const accessChanged = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
   Socket.instances = [];
   changed.mockReset();
   failed.mockReset();
@@ -44,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   connection?.close();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -122,6 +124,22 @@ it("retains unacknowledged changes after disconnect and reconnects without user 
   expect(Socket.instances).toHaveLength(2);
   Socket.instances[1].open();
   expect(Socket.instances[1].send).toHaveBeenCalledWith("ping");
+});
+it("backs off with jitter when connections open but never complete reconciliation", async () => {
+  vi.mocked(Math.random).mockReturnValue(0.8);
+  const socket = await start();
+  socket.open();
+  socket.close();
+  await vi.advanceTimersByTimeAsync(1199);
+  expect(Socket.instances).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  const retry = Socket.instances[1];
+  retry.open();
+  retry.close();
+  await vi.advanceTimersByTimeAsync(2399);
+  expect(Socket.instances).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(Socket.instances).toHaveLength(3);
 });
 it("retries rate-limited changes after the limit period without reporting an authentication failure", async () => {
   const event = syncEvent();

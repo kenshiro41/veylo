@@ -97,14 +97,17 @@ function connectionFromRequest(request: RoomRequest): Connection {
     cursorNotifications: request.headers.get("X-Veylo-Notify") === "cursor",
   };
 }
+const repositoryErrorStatus = new Map([
+  ["SESSION_EXPIRED", 401],
+  ["ITEM_NOT_FOUND", 404],
+  ["KEY_REFRESH_REQUIRED", 422],
+  ["MUTATION_REUSE", 409],
+  ["SYNC_ROLLBACK", 409],
+]);
 function syncErrorStatus(error: unknown) {
-  if (error instanceof Error && error.message === "SESSION_EXPIRED") return 401;
   if (error instanceof HTTPException) return error.status;
-  if (error instanceof Error && error.message === "KEY_REFRESH_REQUIRED") return 422;
   if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
-  if (error instanceof Error && ["MUTATION_REUSE", "SYNC_ROLLBACK"].includes(error.message))
-    return 409;
-  return 500;
+  return (error instanceof Error && repositoryErrorStatus.get(error.message)) || 500;
 }
 export class PageRoom {
   constructor(
@@ -270,17 +273,16 @@ export class PageRoom {
       assertRoomPage(connection, mutation);
       const result = await this.saveMutation(socket, connection, mutation);
       if (!result) return;
-      socket.send(
-        JSON.stringify(
-          result.ok
-            ? { type: "ack", mutationId, event: result.event }
-            : {
-                type: "error",
-                mutationId,
-                status: 409,
-                data: { item: result.item, version: result.version },
-              },
-        ),
+      this.reply(
+        socket,
+        result.ok
+          ? { type: "ack", mutationId, event: result.event }
+          : {
+              type: "error",
+              mutationId,
+              status: 409,
+              data: { item: result.item, version: result.version },
+            },
       );
       if (result.ok) {
         const recipients = await this.authorizeBroadcast(connection, socket);
@@ -293,9 +295,15 @@ export class PageRoom {
     } catch (error) {
       const status = syncErrorStatus(error);
       if (status === 500) logFailure("WS_SYNC_FAILED");
-      socket.send(
-        JSON.stringify({ type: "error", mutationId, status, data: { error: "SYNC_FAILED" } }),
-      );
+      this.reply(socket, { type: "error", mutationId, status, data: { error: "SYNC_FAILED" } });
+    }
+  }
+  private reply(socket: RoomSocket, message: object) {
+    try {
+      socket.send(JSON.stringify(message));
+    } catch {
+      // A sender can disconnect after persistence while authorized peers still need the hint.
+      logFailure("WS_CONNECTION_FAILED");
     }
   }
   private async ping(socket: RoomSocket, connection: Connection) {

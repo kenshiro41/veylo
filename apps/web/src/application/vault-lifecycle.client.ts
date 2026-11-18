@@ -26,7 +26,11 @@ export class VaultLifecycle {
     }));
   };
   isOfflineOrUnauthenticated = (error: unknown) => {
-    return error instanceof TypeError || (error instanceof ApiError && error.status === 401);
+    return (
+      error instanceof TypeError ||
+      (error instanceof DOMException && error.name === "TimeoutError") ||
+      (error instanceof ApiError && error.status === 401)
+    );
   };
   initializeVault = async () => {
     this.runtime.retryInitialization = false;

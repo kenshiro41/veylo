@@ -116,6 +116,25 @@ test("a save with only the sending socket needs no recipient lookup", async () =
   expect(parseMessage(requireValue(sender.send.mock.calls[0])[0]).type).toBe("ack");
   expect(approvedRoomRecipients).not.toHaveBeenCalled();
 });
+test("a sender disconnecting during ACK does not suppress delivery to approved peers", async () => {
+  const change = mutation();
+  sender.send.mockImplementationOnce(() => {
+    throw new Error("socket closed");
+  });
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await room.webSocketMessage(sender, JSON.stringify(change));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(sender.send).toHaveBeenCalledTimes(1);
+    expect(parseMessage(requireValue(peer.send.mock.calls[0])[0])).toEqual({
+      type: "event",
+      event: syncEvent(change.item),
+    });
+    expect(revoked.send).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
 const notify = (id: string, sessionId: string) =>
   room.fetch(
     new Request(`https://internal/${id}`, {

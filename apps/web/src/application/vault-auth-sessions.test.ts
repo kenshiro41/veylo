@@ -14,6 +14,7 @@ import {
   disconnect,
   db,
   initialize,
+  pollSync,
   report,
   save,
   syncInBackground,
@@ -144,6 +145,29 @@ it("clears stale login state when checking approval reports an expired session",
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
   expect(useVault.getState()).toMatchObject({ cloud: false, approved: false });
 });
+it.each([new TypeError("network unavailable"), new DOMException("timeout", "TimeoutError")])(
+  "retries cloud initialization after %s without an online or visibility event",
+  async (error) => {
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/me")
+        return Response.json({
+          approved: true,
+          userId: initial.bundle.id,
+          deviceId: crypto.randomUUID(),
+        });
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return syncPullResponse(path, []);
+    });
+    vi.stubGlobal("fetch", fetch.mockRejectedValueOnce(error));
+    await initialize();
+    expect(useVault.getState().cloud).toBe(false);
+    pollSync();
+    await expect.poll(() => useVault.getState().syncStatus).toBe("同期済み");
+    expect(useVault.getState()).toMatchObject({ cloud: true, approved: true });
+    expect(fetch.mock.calls.filter(([path]) => path === "/api/me")).toHaveLength(2);
+  },
+);
 it("waits for stale initialization to finish before starting a new login", async () => {
   let expire!: (response: Response) => void;
   const fetch = vi.fn(async (path: string) => {

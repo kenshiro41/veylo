@@ -140,6 +140,11 @@ async function provisionSharedWorkspace(
   expect((await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).status).toBe(
     404,
   );
+  const upgrade = await request(`/sync/socket?workspace=${workspaceId}`, {
+    headers: { ...memberHeaders, Upgrade: "websocket" },
+  });
+  expect(upgrade.status).toBe(404);
+  expect(upgrade.webSocket).toBeFalsy();
   const id = crypto.randomUUID();
   const token = "A".repeat(43);
   expect(

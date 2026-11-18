@@ -88,8 +88,13 @@ class Statement implements D1PreparedStatement {
   }
   private async profileRead(ms: number) {
     // D1 raw()/first() drop metadata. Replay only reads in the separate instrumented run.
-    if (!/^\s*select\b/iu.test(this.sql)) throw new Error("PERF expected a read-only SELECT");
-    const result = await this.native().all();
+    if (!/^\s*(?:select|with)\b/iu.test(this.sql))
+      throw new Error("PERF expected a read-only SELECT");
+    // A WITH clause can precede a write. The SELECT wrapper restricts the replay to reads.
+    const statement = /^\s*with\b/iu.test(this.sql)
+      ? this.db.prepare(`select * from (${this.sql})`).bind(...this.params)
+      : this.native();
+    const result = await statement.all();
     this.record(result.meta, ms);
     await this.plan();
   }

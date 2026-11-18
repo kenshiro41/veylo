@@ -59,19 +59,22 @@ export class D1VaultRepository {
       .get();
   }
   protected roomSessionCondition(sessionId: string, userId: string, workspaceId?: string) {
-    const workspace = workspaceId
-      ? this.db
-          .select({ id: vaults.id })
-          .from(vaults)
-          .where(
-            and(
-              this.vaultScope(userId, workspaceId),
-              eq(vaults.kind, "workspace"),
-              eq(vaults.deleted, false),
-            ),
-          )
-      : undefined;
-    return and(sessionCondition(sessionId, userId), workspace && exists(workspace));
+    return and(
+      sessionCondition(sessionId, userId),
+      workspaceId ? exists(this.workspaceOwner(userId, workspaceId)) : undefined,
+    );
+  }
+  workspaceOwner(userId: string, workspaceId: string) {
+    return this.db
+      .select({ ownerId: vaults.userId })
+      .from(vaults)
+      .where(
+        and(
+          this.vaultScope(userId, workspaceId),
+          eq(vaults.kind, "workspace"),
+          eq(vaults.deleted, false),
+        ),
+      );
   }
   async approvedRoomSession(sessionId: string, userId: string, workspaceId?: string) {
     const condition = this.roomSessionCondition(sessionId, userId, workspaceId);
