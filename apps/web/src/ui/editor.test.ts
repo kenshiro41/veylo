@@ -4,7 +4,7 @@ const render = (dark: boolean) =>
   );
 import { type PageDocument } from "../application/page-crdt.client";
 import { type Root, createRoot } from "react-dom/client";
-import { createElement, StrictMode, Suspense } from "react";
+import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -23,13 +23,16 @@ vi.mock("../application/vault.client", () => ({
   ),
 }));
 vi.mock("@blocknote/react", () => ({
+  BlockNoteViewRaw: () => null,
+  ComponentsContext: createContext(undefined),
+  FormattingToolbarController: () => null,
   SideMenuController: () => null,
   useCreateBlockNote: () => {
     if (lifecycle.suspend) throw new Promise<void>(() => {});
     return { onChange: () => () => {} };
   },
 }));
-vi.mock("@blocknote/ariakit", () => ({ BlockNoteView: () => null }));
+vi.mock("@blocknote/ariakit", () => ({ components: { FilePanel: {} } }));
 let root: Root;
 let container: HTMLDivElement;
 let page: PageDocument;

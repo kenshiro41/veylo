@@ -1,39 +1,97 @@
 import { registerFixtureHooks, openSample } from "./editor-style.fixture";
 import { test, expect } from "@playwright/test";
 registerFixtureHooks();
-test("ブロックメニューは見出し・複数行・入れ子の本文の上下中央に揃う", async ({ page }) => {
+test("PC のブロックメニューは本文の上下中央に揃い、狭い画面では非表示になる", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await openSample(page);
   const menu = page.locator(".bn-side-menu");
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 1000 });
-    const blocks = page.locator(".bn-editor .bn-block-content");
-    for (let index = 0; index < (await blocks.count()); index++) {
-      const block = blocks.nth(index);
-      if (!(await block.isVisible())) continue;
-      await block.scrollIntoViewIfNeeded();
-      await block.hover({ position: { x: 40, y: 10 } });
-      await expect(menu).toBeVisible();
-      const type = await block.getAttribute("data-content-type");
-      await expect
-        .poll(
-          async () => {
-            const content = await block.boundingBox();
-            const side = await menu.boundingBox();
-            if (!content || !side) return Number.POSITIVE_INFINITY;
-            return Math.abs(side.y + side.height / 2 - content.y - content.height / 2);
-          },
-          { message: `${width}px ${type}: メニューと本文の中心が揃う` },
-        )
-        .toBeLessThan(1);
-    }
+  const blocks = page.locator(".bn-editor .bn-block-content");
+  for (const block of await blocks.all()) {
+    if (!(await block.isVisible())) continue;
+    await block.scrollIntoViewIfNeeded();
+    await block.hover({ position: { x: 40, y: 10 } });
+    await expect(menu).toBeVisible();
+    const type = await block.getAttribute("data-content-type");
+    await expect
+      .poll(
+        async () => {
+          const content = await block.boundingBox();
+          const side = await menu.boundingBox();
+          if (!content || !side) return Number.POSITIVE_INFINITY;
+          return Math.abs(side.y + side.height / 2 - content.y - content.height / 2);
+        },
+        { message: `${type}: メニューと本文の中心が揃う` },
+      )
+      .toBeLessThan(1);
   }
   const last = page.getByText("最後の段落", { exact: true });
+  await page.setViewportSize({ width: 390, height: 1000 });
+  await last.hover();
+  await expect(menu).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await last.hover();
   await page.getByRole("button", { name: "ブロックメニュー", exact: true }).click();
   await page.getByRole("menuitem", { name: "削除", exact: true }).click();
   await expect(last).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "大きな見出し", exact: true })).toHaveCount(1);
 });
+
+test.describe("スマートフォンのブロック追加", () => {
+  test.use({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("ツールバーから添付を追加でき、パネルがダークテーマと画面幅に合う", async ({ page }) => {
+    await openSample(page);
+    await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
+    const last = page.getByText("最後の段落", { exact: true });
+    await last.tap();
+    await page.keyboard.press("End");
+    await page.setViewportSize({ width: 320, height: 550 });
+    const toolbar = page.locator(".bn-mobile-formatting-toolbar");
+    await toolbar.getByRole("button", { name: "ブロックを追加", exact: true }).tap();
+    const menu = page.getByRole("listbox");
+    for (const title of [/^表/, /^画像/, /^ビデオ/, /^オーディオ/, /^ファイル/]) {
+      await expect(menu.getByRole("option", { name: title })).toHaveCount(1);
+    }
+    await menu.getByRole("option", { name: /^画像/ }).tap();
+    const panel = page.locator(".bn-panel");
+    await expect(panel).toBeVisible();
+    const editorBackground = await page
+      .locator(".bn-editor")
+      .evaluate((editor) => getComputedStyle(editor).backgroundColor);
+    await expect(panel).toHaveCSS("background-color", editorBackground);
+    expect(
+      await panel.evaluate((element) => {
+        const { left, right } = element.getBoundingClientRect();
+        return left >= 0 && right <= innerWidth;
+      }),
+    ).toBe(true);
+    const input = page.getByLabel("画像をアップロード", { exact: true });
+    await expect(input).toHaveAttribute("accept", "image/*");
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      panel.locator(".editor-attachment-picker").tap(),
+    ]);
+    await chooser.setFiles({
+      name: "toolbar.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQTX4NAAIkAXSaGkHUAAAAAElFTkSuQmCC",
+        "base64",
+      ),
+    });
+    const image = page.getByRole("img", { name: "toolbar.png", exact: true });
+    await expect(image).toHaveAttribute("src", /^blob:/);
+    await expect(image).toHaveJSProperty("naturalWidth", 1);
+    await expect(last).toBeVisible();
+
+    await image.tap();
+    await toolbar.getByRole("button", { name: "画像を置換", exact: true }).tap();
+    const replacement = page.locator(".bn-ak-panel-popover .bn-panel");
+    await expect(replacement).toHaveCSS("background-color", editorBackground);
+    await expect(replacement.locator(".editor-attachment-picker")).toBeVisible();
+  });
+});
+
 test("ツールバーと色メニューに不要なスクロールバーを出さず、テーマを継承する", async ({ page }) => {
   await openSample(page);
   for (const dark of [false, true]) {

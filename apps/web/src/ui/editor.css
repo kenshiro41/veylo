@@ -1,5 +1,5 @@
 @import "@blocknote/ariakit/style.css";
-.document .bn-container[data-color-scheme] {
+.veylo-editor[data-color-scheme] {
   --bn-colors-editor-background: var(--paper);
   --bn-colors-editor-text: var(--ink);
   --bn-colors-menu-background: var(--paper);
@@ -230,7 +230,100 @@
   line-height: 1.6;
 }
 
-.document .bn-ariakit :is(.bn-ak-menu, .bn-ak-popover, .bn-ak-toolbar, .bn-ak-tooltip) {
+.document .bn-editor .bn-add-file-button {
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.document .bn-editor .bn-add-file-button:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.veylo-editor .bn-panel {
+  width: min(340px, calc(100vw - 24px));
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 8px 24px #0f172a24;
+}
+
+.veylo-editor .bn-panel .bn-ak-tab-list {
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: 7px;
+  background: var(--canvas);
+}
+
+.veylo-editor .bn-panel .bn-ak-tab {
+  flex: 1;
+  padding: 0 var(--space-2);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  outline-color: var(--accent);
+}
+
+.veylo-editor .bn-panel .bn-ak-tab:hover {
+  background: var(--hover);
+}
+
+.veylo-editor .bn-panel .bn-ak-tab[aria-selected="true"] {
+  background: var(--wash);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.veylo-editor .bn-panel .bn-ak-panels {
+  padding: var(--space-3) 0 0;
+}
+
+.veylo-editor .bn-panel .bn-form {
+  width: 100%;
+}
+
+.veylo-editor .bn-panel .bn-text-input {
+  width: 100%;
+  border-color: var(--line);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.veylo-editor .bn-panel :is(.editor-attachment-picker, .bn-button) {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 44px;
+  padding-inline: var(--space-3);
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--color-on-accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.veylo-editor .bn-panel :is(.editor-attachment-picker, .bn-button):hover {
+  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
+}
+
+.veylo-editor .editor-attachment-picker:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.veylo-editor
+  :is(.bn-ak-menu, .bn-ak-popover:not(.bn-ak-panel-popover), .bn-ak-toolbar, .bn-ak-tooltip) {
   max-width: calc(100vw - 16px);
   border-color: var(--bn-colors-border);
   background: var(--bn-colors-menu-background);
@@ -239,14 +332,14 @@
   font-size: var(--text-sm);
 }
 
-.document .bn-ariakit .bn-toolbar {
+.veylo-editor .bn-toolbar {
   gap: 2px;
   border: 1px solid var(--bn-colors-border);
   overflow: auto;
   scrollbar-width: thin;
 }
 
-.document .bn-ariakit .bn-toolbar .bn-ak-button {
+.veylo-editor .bn-toolbar .bn-ak-button {
   flex-shrink: 0;
   height: 34px;
   padding-inline: 10px;
@@ -257,29 +350,27 @@
   font-size: var(--text-sm);
 }
 
-.document .bn-ariakit .bn-toolbar .bn-ak-button:is(:hover, [data-selected]) {
+.veylo-editor .bn-toolbar .bn-ak-button:is(:hover, [data-selected]) {
   padding-top: 0;
   box-shadow: none;
   background: var(--bn-colors-hovered-background);
 }
 
-.document
-  .bn-ariakit
-  .bn-ak-menu-item:is(:hover, [aria-selected="true"], [data-active-item="true"]) {
+.veylo-editor .bn-ak-menu-item:is(:hover, [aria-selected="true"], [data-active-item="true"]) {
   background: var(--bn-colors-selected-background);
   color: var(--bn-colors-selected-text);
 }
 
-.document .bn-ariakit :is(.bn-color-picker-dropdown, .bn-suggestion-menu) {
+.veylo-editor :is(.bn-color-picker-dropdown, .bn-suggestion-menu) {
   max-height: min(420px, 60dvh, var(--popover-available-height, 60dvh));
   overflow: auto;
 }
 
-.document .bn-ariakit .bn-suggestion-menu-item-body {
+.veylo-editor .bn-suggestion-menu-item-body {
   min-width: 0;
 }
 
-.document .bn-ariakit .bn-ak-group-label,
-.document .bn-ariakit .bn-suggestion-menu-item-subtitle {
+.veylo-editor .bn-ak-group-label,
+.veylo-editor .bn-suggestion-menu-item-subtitle {
   color: var(--bn-colors-side-menu);
 }

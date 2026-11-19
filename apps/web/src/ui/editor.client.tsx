@@ -1,8 +1,21 @@
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type ComponentProps, useEffect, useRef, useState } from "react";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type Item } from "@veylo/core";
-import { SideMenuController, useCreateBlockNote } from "@blocknote/react";
-import { BlockNoteView } from "@blocknote/ariakit";
+import {
+  BlockNoteViewRaw,
+  type Components,
+  ComponentsContext,
+  FormattingToolbar,
+  FormattingToolbarController,
+  getFormattingToolbarItems,
+  SideMenuController,
+  useBlockNoteEditor,
+  useCreateBlockNote,
+  useExtension,
+} from "@blocknote/react";
+import { components } from "@blocknote/ariakit";
 import { createExtension } from "@blocknote/core";
+import { SuggestionMenu } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import {
@@ -15,7 +28,9 @@ import {
   markPageDirty,
 } from "../application/vault.client";
 import { prepareBody } from "../application/page-crdt.client";
+import { Icon } from "./icon";
 import editorStyles from "./editor.css?url";
+
 function useEditorModel(item: Item) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
   const page = pageDocument(item.id);
@@ -30,6 +45,7 @@ function useEditorModel(item: Item) {
       extensions: [keepColorsOnEnter],
       uploadFile: (file) => uploadAttachment(file, item),
       resolveFileUrl: async (value) => {
+        if (value === "") return "";
         const epoch = resources.generation;
         const url = await attachmentUrl(value);
         if (epoch !== resources.generation) {
@@ -84,15 +100,81 @@ function useEditorModel(item: Item) {
 }
 export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
   const editor = useEditorModel(item);
+  const compact = useMediaQuery("(max-width: 960px)");
   return (
     <>
       <link rel="stylesheet" href={editorStyles} />
-      <BlockNoteView editor={editor} theme={dark ? "dark" : "light"} sideMenu={false}>
-        <SideMenuController floatingUIOptions={floatingUIOptions} />
-      </BlockNoteView>
+      <ComponentsContext.Provider value={editorComponents}>
+        <BlockNoteViewRaw
+          className="bn-ariakit veylo-editor"
+          editor={editor}
+          theme={dark ? "dark" : "light"}
+          sideMenu={false}
+          formattingToolbar={!compact}
+        >
+          {compact ? (
+            <FormattingToolbarController formattingToolbar={CompactFormattingToolbar} />
+          ) : (
+            <SideMenuController floatingUIOptions={floatingUIOptions} />
+          )}
+        </BlockNoteViewRaw>
+      </ComponentsContext.Provider>
     </>
   );
 }
+
+function useOpenBlockMenu() {
+  const editor = useBlockNoteEditor();
+  const suggestionMenu = useExtension(SuggestionMenu);
+
+  return () => {
+    const { block } = editor.getTextCursorPosition();
+    const target =
+      Array.isArray(block.content) && block.content.length === 0
+        ? block
+        : editor.insertBlocks([{ type: "paragraph" }], block, "after")[0];
+    editor.setTextCursorPosition(target);
+    suggestionMenu.openSuggestionMenu("/");
+  };
+}
+
+function CompactFormattingToolbar() {
+  const openBlockMenu = useOpenBlockMenu();
+  return (
+    <FormattingToolbar>
+      <components.FormattingToolbar.Button
+        label={ja.side_menu.add_block_label}
+        mainTooltip={ja.side_menu.add_block_label}
+        icon={<Icon name="plus" size={16} />}
+        onClick={openBlockMenu}
+      />
+      {getFormattingToolbarItems()}
+    </FormattingToolbar>
+  );
+}
+
+type AttachmentInputProps = ComponentProps<Components["FilePanel"]["FileInput"]>;
+
+function selectAttachmentFile(onChange: AttachmentInputProps["onChange"]) {
+  return (event: ChangeEvent<HTMLInputElement>) => onChange(event.currentTarget.files?.[0] ?? null);
+}
+
+function AttachmentInput({ accept, placeholder, onChange }: AttachmentInputProps) {
+  const selectFile = selectAttachmentFile(onChange);
+  return (
+    <label className="editor-attachment-picker">
+      <input className="bn-visually-hidden" type="file" accept={accept} onChange={selectFile} />
+      <Icon name="upload" size={16} />
+      {placeholder}
+    </label>
+  );
+}
+
+const editorComponents: Components = {
+  ...components,
+  FilePanel: { ...components.FilePanel, FileInput: AttachmentInput },
+};
+
 const keepColorsOnEnter = createExtension({
   key: "keepColorsOnEnter",
   keyboardShortcuts: {

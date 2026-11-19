@@ -71,7 +71,8 @@ textarea::placeholder {
 :is(.astryx-selector-search, .astryx-multi-selector-search) > div {
   min-height: var(--selector-row-height);
 }
-.app {
+.app,
+.veylo-editor {
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -82,8 +83,6 @@ textarea::placeholder {
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
-  --selector-row-height: 36px;
-  --page-gutter: clamp(2rem, 4vw, 4rem);
   --paper: #fff;
   --canvas: #f8faff;
   --sidebar: #f1f5fc;
@@ -100,6 +99,10 @@ textarea::placeholder {
   --color-icon-accent: var(--accent);
   --color-on-accent: #fff;
   --color-text-primary: var(--ink);
+}
+.app {
+  --selector-row-height: 36px;
+  --page-gutter: clamp(2rem, 4vw, 4rem);
   min-height: 100dvh;
   background: var(--paper);
   color: var(--ink);
@@ -107,7 +110,8 @@ textarea::placeholder {
   line-height: 1.65;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", sans-serif;
 }
-.app.dark {
+.app.dark,
+.veylo-editor.dark {
   --paper: #182131;
   --canvas: #141d2c;
   --sidebar: #101827;

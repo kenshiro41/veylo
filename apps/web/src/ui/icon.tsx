@@ -21,6 +21,7 @@ const paths: Record<string, string> = {
   menu: "M4 6h16 M4 12h16 M4 18h16",
   arrow: "M5 12h14 m-5-5 5 5-5 5",
   download: "M12 3v12 m-5-5 5 5 5-5 M4 16v5h16v-5",
+  upload: "M12 15V3 m-5 5 5-5 5 5 M4 16v5h16v-5",
 };
 export function Icon({
   name,
