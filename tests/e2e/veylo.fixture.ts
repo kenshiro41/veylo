@@ -8,8 +8,13 @@ const beforeEachFixture1 = async ({ context }: { context: BrowserContext }, info
     }),
   );
 };
+export async function chooseLocalVault(page: Page) {
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
+}
 export async function createVault(page: Page) {
   await page.goto("/");
+  await chooseLocalVault(page);
   await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
   await page.getByLabel("マスターパスワード（確認）").fill(master);
   await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
@@ -41,12 +46,13 @@ export async function api(
     { path, body, method },
   );
 }
-export async function passkey(page: Page) {
+export async function passkey(page: Page, hasPrf = false) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
+      hasPrf,
       transport: "internal",
       hasResidentKey: true,
       hasUserVerification: true,
@@ -58,9 +64,10 @@ export async function passkey(page: Page) {
 }
 export async function register(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "端末管理", exact: true }).click();
+  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
   const verified = page.waitForResponse((r) => r.url().endsWith("/api/auth/register/verify"));
-  await page.getByRole("button", { name: "パスキーを登録して同期", exact: true }).click();
+  await page.getByText("パスキーで解除できない環境の場合", { exact: true }).click();
+  await page.getByRole("button", { name: "従来の方式で同期", exact: true }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "パスキーを登録しました" }),
   ).toBeVisible();

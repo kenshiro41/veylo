@@ -12,7 +12,13 @@ import {
 } from "./context";
 import { Hono } from "hono";
 import { type ChallengePurpose } from "@veylo/db";
-import { idSchema, keyBundleSchema } from "@veylo/shared";
+import {
+  credentialIdSchema,
+  idSchema,
+  keyBundleSchema,
+  preservesPasskeyAccess,
+  requireValue,
+} from "@veylo/shared";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -106,6 +112,12 @@ authRoutes.post("/api/auth/register/verify", async (c) => {
     .parse(await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
   const credential = await verifiedCredential(c, response, ch.challenge);
+  if (
+    bundle.passkeyAccess &&
+    (bundle.passkeyAccess.credentials.length !== 1 ||
+      bundle.passkeyAccess.credentials[0]?.id !== credential.id)
+  )
+    throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
   const now = Date.now();
   const sessionToken = randomToken();
   const deviceToken = randomToken();
@@ -136,11 +148,79 @@ authRoutes.post("/api/auth/passkeys/verify", async (c) => {
   const { userId, id: sessionId } = currentSession(c);
   const ch = await consume(c, "add-passkey");
   if (ch.sessionId !== sessionId || ch.userId !== userId) throw new HTTPException(400);
-  const response = object<RegistrationResponseJSON>().parse(await c.req.json());
+  const body = object<
+    | RegistrationResponseJSON
+    | {
+        response: RegistrationResponseJSON;
+        bundle: unknown;
+        baseVersion: unknown;
+      }
+  >().parse(await c.req.json());
+  if ("bundle" in body) return addUnlockPasskey(c, userId, ch.challenge, body);
+  const response = body;
   const credential = await verifiedCredential(c, response, ch.challenge);
   if (!(await accounts(c, true).addPasskey(userId, credential)))
     throw new HTTPException(409, { message: "PASSKEY_EXISTS" });
   return c.json({ ok: true }, 201);
+});
+async function addUnlockPasskey(c: Ctx, userId: string, expectedChallenge: string, input: unknown) {
+  const { response, bundle, baseVersion } = z
+    .object({
+      response: object<RegistrationResponseJSON>(),
+      bundle: keyBundleSchema,
+      baseVersion: z.number().int().positive(),
+    })
+    .parse(input);
+  const credential = await verifiedCredential(c, response, expectedChallenge);
+  const db = accounts(c, true);
+  const current = await db.account(userId);
+  if (!current || current.bundleVersion !== baseVersion)
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  if (!addsCredential(keyBundleSchema.parse(current.bundle), bundle, credential.id))
+    throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
+  if (!(await db.addUnlockPasskey(userId, credential, bundle, baseVersion)))
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  return c.json({ version: baseVersion + 1 }, 201);
+}
+function addsCredential(
+  previous: z.infer<typeof keyBundleSchema>,
+  next: z.infer<typeof keyBundleSchema>,
+  credentialId: string,
+) {
+  const access = previous.passkeyAccess;
+  const entries = next.passkeyAccess?.credentials;
+  return (
+    access &&
+    entries &&
+    next.id === previous.id &&
+    JSON.stringify(previous.vaults) === JSON.stringify(next.vaults) &&
+    preservesPasskeyAccess(previous, next) &&
+    entries.length === access.credentials.length + 1 &&
+    entries.some(({ id }) => id === credentialId)
+  );
+}
+authRoutes.get("/api/auth/passkeys", async (c) => {
+  const { userId } = currentSession(c);
+  const db = accounts(c);
+  const { bundle } = requireValue(await db.account(userId));
+  const access = keyBundleSchema.parse(bundle).passkeyAccess;
+  return c.json(
+    (await db.passkeyIds(userId)).map(({ id }) => ({
+      id,
+      unlocks: !!access?.credentials.some((entry) => entry.id === id),
+    })),
+  );
+});
+authRoutes.post("/api/auth/passkeys/:id/revoke", async (c) => {
+  recent(c);
+  const id = credentialIdSchema.parse(c.req.param("id"));
+  const { userId } = currentSession(c);
+  const db = accounts(c, true);
+  const current = requireValue(await db.account(userId));
+  if (!(await db.revokePasskey(userId, id, current)))
+    throw new HTTPException(409, { message: "PASSKEY_REVOKE_CONFLICT" });
+  cookie(c, "session", "", 0);
+  return c.json({ ok: true });
 });
 async function authOptions(c: Ctx, purpose: "login" | "reauth") {
   const options = await generateAuthenticationOptions({
@@ -198,9 +278,9 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
     await db.reauthenticate(currentSession(c).id);
     return c.json({ ok: true });
   }
-  return loginSession(c, credential.userId, ch.deviceId);
+  return loginSession(c, credential.userId, ch.deviceId, credential.id);
 }
-async function loginSession(c: Ctx, userId: string, deviceId: string) {
+async function loginSession(c: Ctx, userId: string, deviceId: string, credentialId: string) {
   const db = accounts(c);
   const now = Date.now();
   const raw = randomToken();
@@ -224,14 +304,18 @@ async function loginSession(c: Ctx, userId: string, deviceId: string) {
   if (!device) throw new Error("Device insert failed");
   const previous = getCookie(c, cookieName(c, "session"));
   if (previous) await db.removeSession(await tokenHash(previous));
-  await db.startSession({
-    id: await tokenHash(raw),
-    userId,
-    deviceId: device.id,
-    expiresAt: now + SESSION_LIFETIME,
-    reauthAt: now,
-    createdAt: now,
-  });
+  const started = await db.startPasskeySession(
+    {
+      id: await tokenHash(raw),
+      userId,
+      deviceId: device.id,
+      expiresAt: now + SESSION_LIFETIME,
+      reauthAt: now,
+      createdAt: now,
+    },
+    credentialId,
+  );
+  if (!started) throw new HTTPException(409, { message: "AUTH_RETRY" });
   cookie(c, "session", raw, SESSION_LIFETIME / 1000);
   return c.json({ userId, deviceId: device.id, approved: device.status === "approved" });
 }

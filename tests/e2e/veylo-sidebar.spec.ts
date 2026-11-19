@@ -8,6 +8,7 @@ import { verifyBackup } from "../../packages/crypto/src/index";
 registerFixtureHooks();
 test("旧保管庫はメモだけを表示し、旧暗号文をバックアップに保持する", async ({ page }) => {
   await page.goto("/");
+  await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
   await page
     .getByLabel("バックアップファイル")

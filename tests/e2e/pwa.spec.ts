@@ -1,3 +1,4 @@
+import { chooseLocalVault } from "./veylo.fixture";
 import { requireValue } from "../fixtures/required";
 import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
@@ -13,7 +14,7 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
   expect(csp.split("; ").find((part) => part.startsWith("script-src"))).not.toContain(
     "'unsafe-inline'",
   );
-  await expect(page.getByRole("button", { name: "保管庫をつくる", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
   await page.route("https://challenges.cloudflare.com/**", (route) =>
     route.fulfill({
       contentType: "application/javascript",
@@ -89,6 +90,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   );
   const assetResponse = await context.request.get(asset);
   expect(assetResponse.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  await chooseLocalVault(page);
   await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
   await page.getByLabel("マスターパスワード（確認）").fill("offline production password");
   await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
@@ -114,7 +116,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
   await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("PWA private note");

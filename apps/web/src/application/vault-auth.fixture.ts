@@ -13,7 +13,9 @@ const beforeEachFixture2 = async () => {
   await db.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(initial.recoveryKey, true);
   passkey.registration.mockReset().mockResolvedValue({ id: "registration-response" });
-  passkey.authentication.mockReset().mockResolvedValue({ id: "authentication-response" });
+  passkey.authentication
+    .mockReset()
+    .mockResolvedValue({ id: "authentication-response", clientExtensionResults: {} });
 };
 const afterEachFixture3 = async () => {
   vi.restoreAllMocks();

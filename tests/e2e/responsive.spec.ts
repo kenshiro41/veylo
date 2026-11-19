@@ -1,6 +1,6 @@
 import { type Page, type Locator, test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
-import { createVault } from "./veylo.fixture";
+import { createVault, chooseLocalVault } from "./veylo.fixture";
 async function expectContentFits(locator: Locator) {
   const metrics = await locator.evaluate((element) => ({
     width: element.clientWidth,
@@ -19,6 +19,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
     test("文字・余白を保ち、本文・メニュー・設定が画面内で操作できる", async ({ page }) => {
       await page.goto("/");
       await expectContentFits(page.locator("html"));
+      await chooseLocalVault(page);
       await expect(page.getByLabel("マスターパスワード", { exact: true })).toHaveCSS(
         "font-size",
         "16px",
@@ -69,7 +70,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         // The drawer remains usable even when fixed sections cannot fit vertically.
         await page.getByRole("button", { name: "ロック", exact: true }).click();
         await expect(
-          page.getByRole("heading", { name: "保管庫を解除", exact: true }),
+          page.getByRole("heading", { name: "保管庫を開く", exact: true }),
         ).toBeVisible();
       } else {
         const headerY = requireValue(await page.locator(".topbar").boundingBox()).y;
@@ -161,11 +162,17 @@ async function checkSettingsInShortViewport(page: Page, width: number) {
   await expectContentFits(page.locator(".sidebar"));
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
-  for (const section of ["保管庫", "ワークスペース", "鍵と復旧", "端末管理"]) {
+  for (const section of [
+    "データとバックアップ",
+    "ワークスペース",
+    "セキュリティと復旧",
+    "アカウントと端末",
+  ]) {
     await dialog.getByRole("button", { name: section, exact: true }).click();
     await expectContentFits(dialog.locator(":scope > div:first-child"));
   }
-  await dialog.getByRole("button", { name: "鍵と復旧", exact: true }).click();
+  await dialog.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await dialog.getByText("詳細設定", { exact: true }).click();
   await page.setViewportSize({ width, height: 420 });
   const scroll = dialog.locator(":scope > div:first-child");
   await expectContentFits(scroll);

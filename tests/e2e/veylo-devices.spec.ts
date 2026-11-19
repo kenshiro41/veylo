@@ -28,7 +28,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await newPage.locator(".sync-button").click();
   await expect(newPage.getByRole("alert")).toContainText("パスキーでログイン");
   await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await newPage.getByRole("button", { name: "端末管理", exact: true }).click();
+  await newPage.getByRole("button", { name: "アカウントと端末", exact: true }).click();
   await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(newPage.getByRole("button", { name: "承認状態を確認", exact: true })).toBeVisible();
   const updatedDevices = deviceSchema.array().parse((await api(page, "/devices")).body);
@@ -194,6 +194,7 @@ async function approveSecondDevice(
       });
   }
   await copyPasskey(auth, otherAuth);
+  await newPage.getByText("別の方法を使用", { exact: true }).click();
   await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(
     newPage.getByRole("button", { name: "承認リンクをコピー", exact: true }),
@@ -209,8 +210,7 @@ async function approveSecondDevice(
   await approveFromLink(page, newPage, pending.id);
   await copyPasskey(auth, otherAuth);
   expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(404);
-  await newPage.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
-  await expect(newPage.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(newPage.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
   await expect(newPage.getByLabel("ページタイトル")).not.toBeVisible();
   const pageSockets: string[] = [];
   newPage.on("websocket", (socket) => pageSockets.push(new URL(socket.url()).pathname));

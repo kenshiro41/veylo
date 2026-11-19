@@ -1,6 +1,12 @@
 import { currentSession, type AppEnv, accounts, cookie, recent } from "./context";
 import { Hono } from "hono";
-import { requireValue, idSchema, keyBundleSchema, preservesRecoveryKeys } from "@veylo/shared";
+import {
+  requireValue,
+  idSchema,
+  keyBundleSchema,
+  preservesRecoveryKeys,
+  preservesPasskeyAccess,
+} from "@veylo/shared";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
 export const accountRoutes = new Hono<AppEnv>();
@@ -21,6 +27,7 @@ accountRoutes.post("/api/keys", async (c) => {
   const previous = keyBundleSchema.parse(current.bundle);
   const valid =
     bundle.id === userId &&
+    preservesPasskeyAccess(previous, bundle) &&
     preservesRecoveryKeys(previous, bundle) &&
     previous.vaults.every((v) =>
       bundle.vaults.some((n) => n.id === v.id && n.keyVersion <= v.keyVersion + 1),

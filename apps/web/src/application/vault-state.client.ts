@@ -6,6 +6,7 @@ import { type KeyBundle, type KeyResponse, type Session, type Workspace } from "
 import { create } from "zustand";
 import { LocalStore } from "@veylo/storage";
 import { type PageDocument } from "./page-crdt.client";
+import { type PasskeyKey } from "./passkeys.client";
 interface State {
   phase: "loading" | "setup" | "locked" | "open";
   bundle?: KeyBundle;
@@ -18,6 +19,7 @@ interface State {
   conflicts: number;
   syncStatus: string;
   session: Session | null;
+  accountId?: string;
   error: string;
   workspaces: (Workspace & { name: string })[];
   workspaceId: string | null;
@@ -47,6 +49,12 @@ export function assertWorkspaceWritable() {
 }
 export class VaultRuntime {
   keys: Unlocked = new Map();
+  pendingPasskey?: {
+    credential: PasskeyKey;
+    session: Session;
+    epoch: number;
+    timer: ReturnType<typeof setTimeout>;
+  };
   generation = 0;
   lockGeneration = 0;
   attachmentUrls = new Set<string>();

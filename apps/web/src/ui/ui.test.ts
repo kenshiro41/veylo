@@ -9,10 +9,12 @@ registerFixtureHooks();
 it("shows password mismatch errors, permits recovery, and clears secrets when locking", async () => {
   mount();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を作成", exact: true }))
+    .element(page.getByRole("heading", { name: "Veylo を使い始める", exact: true }))
     .toBeVisible();
   await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
   expect(localStorage.getItem("veylo-theme")).toBe("dark");
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
   await page
     .getByLabelText("マスターパスワード", { exact: true })
     .fill("component test master password");
@@ -30,7 +32,7 @@ it("shows password mismatch errors, permits recovery, and clears secrets when lo
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を解除", exact: true }))
+    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
     .toBeVisible();
   expect(document.body.textContent).not.toContain(key);
   expect(document.querySelector(".bn-editor")).toBeNull();
@@ -72,7 +74,8 @@ it("downloads authenticated cloud pages immediately after unlocking an empty loc
   mount();
   await expect.poll(() => useVault.getState().syncStatus).toBe("保管庫を解除して同期してください");
   expect(await db.items.count()).toBe(0);
-  await page.getByRole("button", { name: "復旧キーで解除する", exact: true }).click();
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
   await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect.poll(() => useVault.getState().items[0]?.title, { timeout: 5000 }).toBe(item.title);

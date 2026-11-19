@@ -12,6 +12,7 @@ import {
   keyBundleSchema,
   mutationSchema,
   pullSchema,
+  preservesPasskeyAccess,
   requireValue,
   vaultKeySchema,
 } from "./index";
@@ -26,6 +27,27 @@ it("accepts an authentic legacy bundle and supplies missing key history", () => 
   const { previous: _previous, ...vault } = legacy.bundle.vaults[0];
   expect(vaultKeySchema.parse(vault).previous).toEqual([]);
   expect(kdfSchema.parse(legacy.bundle.kdf)).toEqual(legacy.bundle.kdf);
+});
+it("requires a coherent passkey bundle and protects its recovery wrap", () => {
+  const key = { v: 1, iv: "A".repeat(16), data: "A".repeat(64) };
+  const passkeyAccess = { v: 1, recovery: key, credentials: [{ id: "credential", key }] };
+  const enabled = keyBundleSchema.parse({ ...legacy.bundle, kdf: null, passkeyAccess });
+  expect(keyBundleSchema.safeParse({ ...legacy.bundle, passkeyAccess }).success).toBe(false);
+  expect(keyBundleSchema.safeParse({ ...legacy.bundle, kdf: null }).success).toBe(false);
+  expect(
+    keyBundleSchema.safeParse({
+      ...enabled,
+      passkeyAccess: {
+        ...passkeyAccess,
+        credentials: [...passkeyAccess.credentials, ...passkeyAccess.credentials],
+      },
+    }).success,
+  ).toBe(false);
+  const next = keyBundleSchema.parse({
+    ...enabled,
+    passkeyAccess: { ...passkeyAccess, recovery: { ...key, iv: "B".repeat(16) } },
+  });
+  expect(preservesPasskeyAccess(enabled, next)).toBe(false);
 });
 it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
   const [notes, retired] = legacy.bundle.vaults;

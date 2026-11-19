@@ -14,7 +14,7 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   await page.locator(".bn-editor").press("Enter");
   await page.keyboard.type("offline private memo");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
   await expect(page.getByText("offline private memo", { exact: true })).toHaveCount(0);
   await context.setOffline(true);
   await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
@@ -72,6 +72,7 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
   const clean = await browser.newContext();
   const restored = await clean.newPage();
   await restored.goto("/");
+  await restored.getByText("別の方法を使用", { exact: true }).click();
   await restored.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
   await restored.getByLabel("バックアップファイル").setInputFiles(path);
   await restored.getByRole("dialog").getByLabel("マスターパスワード", { exact: true }).fill(master);
@@ -99,7 +100,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   });
   const settings = async () => {
     await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-    await page.getByRole("button", { name: "端末管理", exact: true }).click();
+    await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
   }; // End the server session while the open app still believes it is connected.
   expect((await api(page, "/logout", {})).status).toBe(200);
   await page.locator(".sync-button").click();
@@ -124,8 +125,9 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   }
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
   await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");

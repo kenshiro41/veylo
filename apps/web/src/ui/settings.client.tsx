@@ -26,10 +26,10 @@ function useSettingsPanelModel({
   const [section, setSection] = useState(initialSection);
   const openDevices = () => setSection("devices");
   const rows = [
-    ["general", "保管庫"],
+    ["devices", "アカウントと端末"],
+    ["security", "セキュリティと復旧"],
+    ["general", "データとバックアップ"],
     ["workspaces", "ワークスペース"],
-    ["security", "鍵と復旧"],
-    ["devices", "端末管理"],
   ].map(([id, label]) => {
     const handleClick = () => setSection(id);
     return { id, handleClick, label };
@@ -74,9 +74,12 @@ export default function SettingsPanel({
 }
 function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
   const [password, setPassword] = useState("");
-  const [recovery, setRecovery] = useState(false);
+  const [recoverySelected, setRecovery] = useState(false);
+  const passkeyVault = useVault((state) => !!state.bundle?.passkeyAccess);
+  const recovery = passkeyVault || recoverySelected;
   const { busy, message, perform } = useAsyncAction();
   const handleClick2 = () => open("import");
+  const restoreBackup = () => open("restore");
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return perform(
@@ -105,6 +108,8 @@ function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
     password,
     recovery,
     changeRecovery,
+    passkeyVault,
+    restoreBackup,
     handleChange: handleChange,
     busy,
     message,
@@ -118,23 +123,18 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
     handleChange,
     recovery,
     changeRecovery,
+    passkeyVault,
+    restoreBackup,
     busy,
     message,
   } = useGeneralSettingsModel({ open });
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <>
-      <div className="settings-banner">
-        <Icon name="shield" size={28} />
-        <div>
-          <h3>自動ロック</h3>
-          <p>5分間操作がないと、保管庫は自動でロックされます。</p>
-        </div>
-      </div>
       <h3 className="settings-heading">インポート</h3>
       <Button label="Notionからインポート" isDisabled={readOnly} onClick={handleClick2} />
       <h3 className="settings-heading">暗号化バックアップ</h3>
-      <p>定期的に書き出して、安全な場所に保管してください。</p>
+      <Button label="バックアップから復元" onClick={restoreBackup} />
       <form onSubmit={handleSubmit}>
         <Field label={recovery ? "復旧キーで確認" : "マスターパスワードで確認"}>
           <input
@@ -146,10 +146,12 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
             disabled={busy}
           />
         </Field>
-        <label className="checkbox">
-          <input type="checkbox" checked={recovery} onChange={changeRecovery} disabled={busy} />
-          復旧キーを使う
-        </label>
+        {!passkeyVault && (
+          <label className="checkbox">
+            <input type="checkbox" checked={recovery} onChange={changeRecovery} disabled={busy} />
+            復旧キーを使う
+          </label>
+        )}
         <Button
           label="バックアップを書き出す"
           icon={<Icon name="download" />}
@@ -168,11 +170,25 @@ function useSecuritySettingsModel() {
 }
 function SecuritySettings() {
   const { action } = useSecuritySettingsModel();
+  const passkeyVault = useVault((state) => !!state.bundle?.passkeyAccess);
   return (
     <>
-      <PasswordSettings {...action} />
-      <div className="document-rule" />
-      <RotationSettings {...action} />
+      <div className="settings-banner">
+        <Icon name="shield" size={28} />
+        <div>
+          <h3>自動ロック</h3>
+          <p>5分間操作がないと、保管庫は自動でロックされます。</p>
+        </div>
+      </div>
+      {passkeyVault ? (
+        <p>復旧キーと、暗号化バックアップを安全な場所に保管してください。</p>
+      ) : (
+        <PasswordSettings {...action} />
+      )}
+      <details className="gate-options">
+        <summary>詳細設定</summary>
+        <RotationSettings {...action} />
+      </details>
       {action.message && <output className="success">{action.message}</output>}
     </>
   );
@@ -284,15 +300,17 @@ function RotationSettings({
   busy,
   perform,
 }: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const { password, handleChange5, recoveryKey, handleChange6, rotations } =
+  const { password, handleChange5, recoveryKey, handleChange6, rotations, bundle } =
     useRotationSettingsModel({ busy, perform });
   return (
     <>
       <h3 className="settings-heading">個人保管庫の鍵をローテーション</h3>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
-      <Field label="マスターパスワード">
-        <input type="password" value={password} onChange={handleChange5} />
-      </Field>
+      {!bundle?.passkeyAccess && (
+        <Field label="マスターパスワード">
+          <input type="password" value={password} onChange={handleChange5} />
+        </Field>
+      )}
       <Field label="復旧キー">
         <input type="password" value={recoveryKey} onChange={handleChange6} />
       </Field>

@@ -32,7 +32,7 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.reload();
   await expect(page).toHaveURL(secondURL);
-  await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
   await expect(page.getByText("saved before browser back")).toHaveCount(0);
   await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();

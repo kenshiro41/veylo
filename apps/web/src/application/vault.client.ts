@@ -1,7 +1,8 @@
 import { VaultRuntime } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 export { db, useVault, isWorkspaceReadOnly } from "./vault-state.client";
-export { addPasskey, reauthenticate } from "./passkeys.client";
+export { reauthenticate } from "./passkeys.client";
+export { generateRecoveryKey } from "@veylo/crypto";
 import { VaultLifecycle } from "./vault-lifecycle.client";
 import { VaultWorkspaces } from "./vault-workspaces.client";
 import { VaultReading } from "./vault-reading.client";
@@ -26,7 +27,9 @@ const actions: VaultActions = {
   isOfflineOrUnauthenticated: lifecycleActions.isOfflineOrUnauthenticated,
   initializeVault: lifecycleActions.initializeVault,
   createVault: lifecycleActions.createVault,
+  createSyncedVault: lifecycleActions.createSyncedVault,
   openVault: lifecycleActions.openVault,
+  openWithPasskey: lifecycleActions.openWithPasskey,
   lockVault: lifecycleActions.lockVault,
   rotate: lifecycleActions.rotate,
   cachedWorkspaces: workspacesActions.cachedWorkspaces,
@@ -72,6 +75,10 @@ const actions: VaultActions = {
   syncVault: syncActions.syncVault,
   runSync: syncActions.runSync,
   connect: accountActions.connect,
+  migrateToPasskey: accountActions.migrateToPasskey,
+  addPasskey: accountActions.addPasskey,
+  revokePasskey: accountActions.revokePasskey,
+  clearPendingPasskey: accountActions.clearPendingPasskey,
   refreshSession: accountActions.refreshSession,
   saveKeyBundle: accountActions.saveKeyBundle,
   pendingKeys: accountActions.pendingKeys,
@@ -126,6 +133,7 @@ export const {
   report,
   initialize,
   createVault,
+  createSyncedVault,
   openVault,
   lockVault,
   save,
@@ -140,6 +148,9 @@ export const {
   resumeSync,
   syncNow,
   connect,
+  migrateToPasskey,
+  addPasskey,
+  revokePasskey,
   connectKeys,
   checkApproval,
   verifyMaster,

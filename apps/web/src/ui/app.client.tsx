@@ -33,12 +33,14 @@ function VaultScreen({
   onCreated,
   panel,
   linkNotice,
+  showError,
 }: {
   dark: boolean;
   toggleDark: () => void;
   onCreated: (key: string) => void;
   panel: (panel: Panel) => void;
   linkNotice?: string;
+  showError: boolean;
 }) {
   const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
@@ -48,11 +50,24 @@ function VaultScreen({
       <div className="loading">
         <Brand />
         <span>保管庫を準備しています…</span>
+        {showError && <ErrorNotice />}
       </div>
     );
   if (phase !== "open")
-    return <Gate onCreated={onCreated} onRestore={handleRestore} linkNotice={linkNotice} />;
-  return <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />;
+    return (
+      <Gate
+        onCreated={onCreated}
+        onRestore={handleRestore}
+        linkNotice={linkNotice}
+        showError={showError}
+      />
+    );
+  return (
+    <>
+      <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />
+      {showError && <ErrorNotice />}
+    </>
+  );
 }
 function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () => void }) {
   return (
@@ -148,6 +163,7 @@ export default function App() {
           onCreated={setRecovery}
           panel={setPanel}
           linkNotice={linkNotice}
+          showError={showError}
         />
         {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
         {showRecovery && (
@@ -174,7 +190,6 @@ export default function App() {
         {activeLink && (
           <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
         )}
-        {showError && <ErrorNotice />}
       </div>
     </Theme>
   );

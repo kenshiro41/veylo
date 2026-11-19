@@ -383,6 +383,19 @@ textarea::placeholder {
   width: 100%;
   max-width: 400px;
 }
+.gate-options {
+  margin-top: var(--space-5);
+}
+.gate-options summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.gate-options button {
+  display: block;
+}
+.gate-form-inner > button + button {
+  margin-top: var(--space-3);
+}
 .small-icon {
   display: grid;
   place-items: center;

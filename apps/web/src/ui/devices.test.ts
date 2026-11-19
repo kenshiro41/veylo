@@ -11,7 +11,10 @@ import { useAppLink } from "./use-app-link";
 import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
 
 vi.mock("@simplewebauthn/browser", () => ({
-  startAuthentication: vi.fn(async () => ({ id: "authentication-response" })),
+  startAuthentication: vi.fn(async () => ({
+    id: "authentication-response",
+    clientExtensionResults: {},
+  })),
 }));
 
 let root: Root;
@@ -43,7 +46,7 @@ const device = (status: "pending" | "approved" | "revoked") => ({
 
 it("requests no device data before login and device approval", async () => {
   mount();
-  await expect.element(page.getByRole("button", { name: "パスキーを登録して同期" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "パスキーを設定して同期" })).toBeVisible();
   flushSync(() => useVault.setState({ session: testSession(false) }));
   await expect.element(page.getByRole("button", { name: "承認状態を確認" })).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
@@ -57,7 +60,7 @@ it.each(["gate", "settings"])(
     flushSync(() =>
       root.render(
         screen === "gate"
-          ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn() })
+          ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true })
           : createElement(DeviceSettings, { close: vi.fn() }),
       ),
     );

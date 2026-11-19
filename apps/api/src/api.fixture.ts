@@ -77,6 +77,7 @@ const beforeEachFixture2 = () => {
     device: { id: deviceId, status: "approved" },
   });
   accounts.account.mockResolvedValue({ id: userId, bundle, bundleVersion: 1 });
+  accounts.startPasskeySession.mockResolvedValue(true);
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId, writable: true });

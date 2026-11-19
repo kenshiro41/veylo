@@ -68,9 +68,10 @@ export async function workspace() {
   await lockVault();
   mount();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を解除", exact: true }))
+    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
     .toBeVisible();
-  await page.getByRole("button", { name: "復旧キーで解除する", exact: true }).click();
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
   await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Alpha");

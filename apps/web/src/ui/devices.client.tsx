@@ -1,5 +1,6 @@
-import { type ComponentProps, useEffect, useState } from "react";
-import { type Device, sessionListSchema, deviceSchema } from "@veylo/shared";
+import { type ComponentProps, type SubmitEvent, useEffect, useState } from "react";
+import { type Device, sessionListSchema, deviceSchema, credentialIdSchema } from "@veylo/shared";
+import { z } from "zod";
 import { Button } from "@astryxdesign/core/Button";
 import { request } from "@veylo/api-client";
 import {
@@ -9,6 +10,8 @@ import {
   syncNow,
   disconnect,
   addPasskey,
+  migrateToPasskey,
+  revokePasskey,
   reauthenticate,
   report,
 } from "../application/vault.client";
@@ -186,6 +189,7 @@ function useDeviceSettingsModel({ close }: { close: () => void }) {
   };
 }
 export default function DeviceSettings({ close }: { close: () => void }) {
+  const registered = useVault((state) => !!state.accountId || !!state.bundle?.passkeyAccess);
   const {
     cloud,
     busy,
@@ -211,19 +215,22 @@ export default function DeviceSettings({ close }: { close: () => void }) {
         <Icon name="cloud" size={28} />
         <div>
           <h3>端末間同期</h3>
-          <p>メモを暗号化して同期します。マスターパスワードは送信しません。</p>
+          <p>
+            {cloud
+              ? approved
+                ? "この端末は承認済みです。"
+                : "この端末は承認待ちです。"
+              : registered
+                ? "同期するにはログインしてください。"
+                : "この端末に保存しています。"}
+          </p>
         </div>
       </div>
       {!cloud ? (
-        <div className="modal-actions">
-          <Button
-            label="パスキーを登録して同期"
-            variant="primary"
-            isLoading={busy}
-            onClick={handleClick}
-          />
+        <>
+          {!registered && <EnableSync legacy={handleClick} busy={busy} />}
           <Button label="パスキーでログイン" isLoading={busy} onClick={handleClick2} />
-        </div>
+        </>
       ) : !approved ? (
         <>
           <PendingDeviceApproval />
@@ -246,6 +253,161 @@ export default function DeviceSettings({ close }: { close: () => void }) {
       )}
       {message && <output className="success">{message}</output>}
     </>
+  );
+}
+const enableSync = (key: string) => connect("register", key);
+function EnableSync({ legacy, busy }: { legacy: () => void; busy: boolean }) {
+  return (
+    <>
+      <RecoveryConfirmation
+        label="パスキーを設定して同期"
+        action={enableSync}
+        success="パスキーを登録しました"
+        disabled={busy}
+      />
+      <details className="gate-options">
+        <summary>パスキーで解除できない環境の場合</summary>
+        <p>同期のログインにパスキーを使い、保管庫はマスターパスワードで開きます。</p>
+        <Button label="従来の方式で同期" isLoading={busy} onClick={legacy} />
+      </details>
+    </>
+  );
+}
+
+function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {
+  const [key, setKey] = useState("");
+  const { perform, busy, message } = useAsyncAction();
+  const changeKey: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
+    setKey(event.target.value);
+  const clear = () => setKey("");
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(() => action(key), success, clear);
+  };
+  return { key, busy, message, changeKey, submit };
+}
+function RecoveryConfirmation({
+  label,
+  action,
+  success,
+  disabled,
+}: {
+  label: string;
+  action: (key: string) => Promise<unknown>;
+  success: string;
+  disabled?: boolean;
+}) {
+  const { key, busy, message, changeKey, submit } = useRecoveryConfirmation(action, success);
+  return (
+    <form onSubmit={submit}>
+      <Field label="復旧キー">
+        <input
+          type="password"
+          autoComplete="off"
+          required
+          value={key}
+          onChange={changeKey}
+          disabled={busy || disabled}
+        />
+      </Field>
+      <Button
+        label={label}
+        type="submit"
+        variant="primary"
+        isLoading={busy}
+        isDisabled={disabled}
+      />
+      {message && <output className="success">{message}</output>}
+    </form>
+  );
+}
+
+const accountPasskeysSchema = z.array(z.object({ id: credentialIdSchema, unlocks: z.boolean() }));
+function useRegisteredPasskeys() {
+  const { busy, perform } = useAsyncAction();
+  const [entries, setEntries] = useState<z.infer<typeof accountPasskeysSchema>>();
+  const load = () =>
+    perform(
+      async () => accountPasskeysSchema.parse(await request("/auth/passkeys")),
+      "",
+      setEntries,
+    );
+  const unlockCount = entries?.filter((entry) => entry.unlocks).length ?? 0;
+  const rows = entries?.map(({ id, unlocks }) => ({
+    id,
+    unlocks,
+    revoke: () => perform(() => revokePasskey(id)),
+    disabled: entries.length < 2 || (unlocks && unlockCount < 2),
+  }));
+  return { rows, busy, load };
+}
+function RegisteredPasskeys() {
+  const { rows, busy, load } = useRegisteredPasskeys();
+  if (!rows) return <Button label="パスキーの一覧を表示" onClick={load} isLoading={busy} />;
+  return (
+    <ul>
+      {rows.map(({ id, unlocks, revoke, disabled }) => (
+        <li key={id} className="device-row">
+          <span>
+            {id.slice(-8)} · {unlocks ? "保管庫を開けます" : "ログイン用"}
+          </span>
+          <Button
+            label="パスキーを失効"
+            size="sm"
+            onClick={revoke}
+            isLoading={busy}
+            isDisabled={disabled}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PasskeySettings({
+  registerSpare,
+  busy,
+}: {
+  registerSpare: ReturnType<typeof useDeviceSettingsModel>["registerSpare"];
+  busy: boolean;
+}) {
+  const hasAccess = useVault((state) => !!state.bundle?.passkeyAccess);
+  return (
+    <details className="gate-options">
+      <summary>パスキーを管理</summary>
+      {hasAccess ? (
+        <>
+          <RecoveryConfirmation
+            label="予備のパスキーを登録"
+            action={addPasskey}
+            success="予備のパスキーを登録しました"
+          />
+          <details>
+            <summary>登録済みのパスキーに保管庫の解除を追加</summary>
+            <RecoveryConfirmation
+              label="このパスキーで解除できるようにする"
+              action={migrateToPasskey}
+              success="パスキーで解除できます"
+            />
+          </details>
+        </>
+      ) : (
+        <Button label="予備のパスキーを登録" isLoading={busy} onClick={registerSpare} />
+      )}
+      <RegisteredPasskeys />
+    </details>
+  );
+}
+
+function PasskeyMigration() {
+  const hasAccess = useVault((state) => !!state.bundle?.passkeyAccess);
+  if (hasAccess) return <p>パスキーでログインすると、保管庫も開きます。</p>;
+  return (
+    <RecoveryConfirmation
+      label="パスキーだけで開けるようにする"
+      action={migrateToPasskey}
+      success="パスキーで解除できます"
+    />
   );
 }
 function ApprovedDevices({
@@ -281,10 +443,11 @@ function ApprovedDevices({
           isDisabled={!readyToSync}
           onClick={handleClick5}
         />
-        <Button label="予備のパスキーを登録" isLoading={busy} onClick={registerSpare} />
         <Button label="セッションを終了" onClick={handleClick6} />
         <Button label="すべてのセッションを終了" isLoading={busy} onClick={handleClick7} />
       </div>
+      <PasskeyMigration />
+      <PasskeySettings registerSpare={registerSpare} busy={busy} />
       <p>
         セッションの終了は端末の承認を保持します。端末を失効すると、再ログイン後に再承認が必要です。
       </p>

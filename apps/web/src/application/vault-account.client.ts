@@ -1,6 +1,6 @@
 import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
-import { unlock, changePassword } from "@veylo/crypto";
+import { unlock, changePassword, enablePasskeyAccess } from "@veylo/crypto";
 import {
   type KeyBundle,
   type KeyResponse,
@@ -13,31 +13,155 @@ import {
 } from "@veylo/shared";
 import { ApiError, request } from "@veylo/api-client";
 import { writeBackup, readBackup, restoreMissing } from "./backup.client";
-import { authenticate, reauthenticate, withSessionChange } from "./passkeys.client";
+import {
+  authenticate,
+  assertPasskey,
+  missingPRF,
+  reauthenticate,
+  registerSpare,
+  withSessionChange,
+  type PasskeyKey,
+} from "./passkeys.client";
 const set = useVault.setState;
 export class VaultAccount {
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
-  connect = async (mode: "register" | "login") => {
+  connect = async (mode: "register" | "login", recoveryKey?: string) => {
     await this.runtime.initializing;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+    if (!navigator.onLine) throw new Error("パスキーで開くにはインターネット接続が必要です");
+    if (mode === "login" && this.runtime.pendingPasskey && useVault.getState().session?.approved) {
+      await this.finishLogin();
+      return;
+    }
+    const epoch = this.runtime.lockGeneration;
     const connected = await withSessionChange(async () => {
-      const session = await authenticate(mode, await db.bundle());
+      this.clearPendingPasskey();
+      const local = await db.bundle();
+      const activate =
+        recoveryKey && local
+          ? (credential: PasskeyKey) =>
+              this.preparePasskeyBundle(local, recoveryKey, credential, epoch)
+          : undefined;
+      const { session, key, bundle } = await authenticate(mode, local, activate);
       if (!(await this.acceptSession(session))) {
         this.clearCloudSession();
         await request("/logout", {});
         this.runtime.lockChannel?.postMessage("session");
         throw new Error("このローカル保管庫は別のアカウントに接続されています");
       }
-      set({ session, error: "" });
+      if (bundle?.passkeyAccess) {
+        await this.saveKeyBundle(bundle, 1);
+        set({ bundle });
+      }
+      set({ session, accountId: session.userId, error: "" });
+      if (key && epoch === this.runtime.lockGeneration) this.rememberPasskey(key, session, epoch);
       this.runtime.lockChannel?.postMessage("session");
       return session;
     });
     if (!connected.approved) return;
-    await this.actions().syncNow();
+    if (mode === "login") await this.finishLogin();
+    else await this.actions().syncNow();
   };
+  private async finishLogin() {
+    await this.actions().syncNow();
+    await this.continuePasskeyOpen(true);
+  }
+  private rememberPasskey(credential: PasskeyKey, session: Session, epoch: number) {
+    this.runtime.pendingPasskey = {
+      credential,
+      session,
+      epoch,
+      timer: setTimeout(this.clearPendingPasskey, 300_000),
+    };
+  }
+  clearPendingPasskey = () => {
+    clearTimeout(this.runtime.pendingPasskey?.timer);
+    this.runtime.pendingPasskey = undefined;
+  };
+  private async continuePasskeyOpen(explicit = false) {
+    const proof = this.runtime.pendingPasskey;
+    this.clearPendingPasskey();
+    const { session, phase, bundle, pendingKeys } = useVault.getState();
+    if (phase !== "locked" || !session?.approved || !currentPasskeyAccess(bundle, pendingKeys))
+      return;
+    if (!proof) {
+      if (explicit) throw new Error(missingPRF);
+      return;
+    }
+    if (proof.session.deviceId !== session.deviceId || proof.session.userId !== session.userId)
+      return;
+    this.actions().assertNotLocked(proof.epoch);
+    await this.actions().openWithPasskey(proof.credential);
+    this.actions().syncInBackground();
+  }
+  private async preparePasskeyBundle(
+    bundle: KeyBundle,
+    recoveryKey: string,
+    credential: PasskeyKey,
+    epoch: number,
+  ) {
+    const next = await enablePasskeyAccess(bundle, recoveryKey, credential, this.runtime.keys);
+    this.actions().assertNotLocked(epoch);
+    return next;
+  }
+  migrateToPasskey = async (recoveryKey: string) => {
+    await this.actions().requireKeyChangeCloud();
+    const epoch = this.runtime.lockGeneration;
+    const bundle = requireValue(await db.bundle());
+    await withSessionChange(async () => {
+      const credential = await assertPasskey(true);
+      if (!credential) throw new Error(missingPRF);
+      if (bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id)) return;
+      const next = await this.preparePasskeyBundle(bundle, recoveryKey, credential, epoch);
+      const baseVersion = await this.keyBaseVersion(bundle);
+      const { version } = keyVersionSchema.parse(
+        await request("/keys", { bundle: next, baseVersion }),
+      );
+      await this.commitPasskeyBundle(next, version);
+    });
+  };
+  addPasskey = async (recoveryKey?: string) => {
+    await this.actions().requireKeyChangeCloud();
+    const bundle = requireValue(await db.bundle());
+    const epoch = this.runtime.lockGeneration;
+    await withSessionChange(async () => {
+      await assertPasskey(false);
+      if (!bundle.passkeyAccess) return registerSpare();
+      if (!recoveryKey) throw new Error("復旧キーを入力してください");
+      let candidate: KeyBundle | undefined;
+      const result = await registerSpare(async (credential) => {
+        candidate = await this.preparePasskeyBundle(bundle, recoveryKey, credential, epoch);
+        return { bundle: candidate, baseVersion: await this.keyBaseVersion(bundle) };
+      });
+      await this.commitPasskeyBundle(
+        requireValue(candidate),
+        keyVersionSchema.parse(result).version,
+      );
+    });
+  };
+  private async keyBaseVersion(previous: KeyBundle) {
+    return db.transaction("r", db.meta, async () => {
+      if (JSON.stringify(await db.bundle()) !== JSON.stringify(previous))
+        throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
+      return Number((await db.meta.get("keyVersion"))?.value ?? 0);
+    });
+  }
+  private async commitPasskeyBundle(next: KeyBundle, version: number) {
+    await this.saveKeyBundle(next, version);
+    set({ bundle: next });
+    this.runtime.lockChannel?.postMessage("session");
+  }
+  revokePasskey = (id: string) =>
+    withSessionChange(async () => {
+      await assertPasskey(false);
+      await request(`/auth/passkeys/${encodeURIComponent(id)}/revoke`, {});
+      this.clearCloudSession();
+      this.runtime.lockChannel?.postMessage("session");
+      await this.actions().lockVault();
+    });
   private async acceptSession(session: Session) {
     return db.transaction("rw", db.meta, async () => {
       const bundle = await db.bundle();
@@ -58,7 +182,7 @@ export class VaultAccount {
         }
         const previous = useVault.getState().session;
         if (previous?.deviceId !== session.deviceId || previous.approved !== session.approved)
-          set({ session });
+          set({ session, accountId: session.userId });
         return session;
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) throw error;
@@ -69,10 +193,11 @@ export class VaultAccount {
   };
   saveKeyBundle = async (bundle: KeyBundle, version?: number, verified?: KeyResponse) => {
     await db.transaction("rw", db.meta, async () => {
+      if (version !== undefined)
+        await this.validateRemoteBundle(bundle, version, await db.bundle());
       if (verified) {
         if (JSON.stringify(await this.pendingKeys()) !== JSON.stringify(verified))
           throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
-        await this.validateRemoteBundle(bundle, verified.version, await db.bundle());
       }
       await db.meta.put({ key: "bundle", value: bundle });
       if (version !== undefined) await db.meta.put({ key: "keyVersion", value: version });
@@ -96,8 +221,7 @@ export class VaultAccount {
     if (JSON.stringify(local) === JSON.stringify(bundle)) return storedVersion !== version;
     if (localVersion > 0 && version === localVersion)
       throw new Error("鍵データの差し替えを検出しました");
-    if (!preservesRecoveryKeys(local, bundle))
-      throw new Error("これまでの復旧キーで開ける鍵が同期データにありません");
+    assertRecoveryPaths(local, bundle);
     return true;
   }
   pendingKeys = async () =>
@@ -120,7 +244,11 @@ export class VaultAccount {
       return remote;
     });
     if (!pending) {
-      set({ pendingKeys: undefined });
+      set((state) => ({
+        bundle: remote.bundle,
+        pendingKeys: undefined,
+        phase: state.phase === "setup" ? "locked" : state.phase,
+      }));
       return;
     }
     if (useVault.getState().phase === "open") await this.actions().lockVault();
@@ -128,7 +256,10 @@ export class VaultAccount {
   };
   checkApproval = async () => {
     const session = await this.refreshSession();
-    if (session?.approved) await this.actions().syncNow();
+    if (session?.approved) {
+      await this.actions().syncNow();
+      await this.continuePasskeyOpen();
+    }
     return session?.approved ?? false;
   };
   verifyMaster = async (password: string, recovery = false) => {
@@ -220,13 +351,28 @@ export class VaultAccount {
       this.clearCloudSession();
       this.runtime.lockChannel?.postMessage("session");
       await db.transaction("rw", db.meta, async () => {
-        if (!(await db.bundle()) && !(await this.pendingKeys())) await db.meta.delete("userId");
+        if (!(await db.bundle()) && !(await this.pendingKeys())) {
+          await db.meta.delete("userId");
+          set({ accountId: undefined });
+        }
       });
     });
   };
   clearCloudSession = () => {
+    this.clearPendingPasskey();
     this.runtime.socket?.close();
     this.runtime.socket = undefined;
     set({ session: null, syncStatus: "この端末に保存" });
   };
+}
+
+function currentPasskeyAccess(bundle: KeyBundle | undefined, pending: KeyResponse | undefined) {
+  return (pending?.bundle ?? bundle)?.passkeyAccess;
+}
+
+function assertRecoveryPaths(local: KeyBundle, remote: KeyBundle) {
+  if (local.passkeyAccess && !remote.passkeyAccess)
+    throw new Error("パスキー解除からパスワード解除への変更を拒否しました");
+  if (!preservesRecoveryKeys(local, remote))
+    throw new Error("これまでの復旧キーで開ける鍵が同期データにありません");
 }

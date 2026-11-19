@@ -33,7 +33,9 @@ it("submits reauthentication responses to the bound session endpoint", async () 
   expect(fetch.mock.calls[0][0]).toBe("/api/auth/reauth/options");
   expect(fetch).toHaveBeenLastCalledWith(
     "/api/auth/reauth/verify",
-    expect.objectContaining({ body: JSON.stringify({ id: "authentication-response" }) }) as unknown,
+    expect.objectContaining({
+      body: JSON.stringify({ id: "authentication-response", clientExtensionResults: {} }),
+    }) as unknown,
   );
 });
 it.each(["password", "recovery", "rotation"] as const)(
@@ -166,7 +168,7 @@ it("persists a successfully reauthenticated password change and its cloud versio
   vi.stubGlobal("fetch", fetch);
   await updatePassword(password, "replacement master password");
   expect((await db.meta.get("keyVersion"))?.value).toBe(8);
-  expect((await db.bundle())?.kdf.salt).not.toBe(initial.bundle.kdf.salt);
+  expect((await db.bundle())?.kdf?.salt).not.toBe(initial.bundle.kdf.salt);
   await lockVault();
   await openVault("replacement master password");
   expect(useVault.getState().phase).toBe("open");

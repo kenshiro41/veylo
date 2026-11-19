@@ -43,6 +43,8 @@ test("another open tab can create a workspace after passkey login and sees logou
   await page.reload();
   const second = await context.newPage();
   await second.goto("/");
+  await second.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByText("別の方法を使用", { exact: true }).click();
   await expect(
     second.getByRole("button", { name: "パスキーでログイン", exact: true }),
   ).toBeVisible();
@@ -90,6 +92,7 @@ test("requires a valid authenticator assertion and can log in with a spare passk
     { times: 1 },
   );
   await openDeviceSettings(page);
+  await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
@@ -114,5 +117,5 @@ test("requires a valid authenticator assertion and can log in with a spare passk
 
 async function openDeviceSettings(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "端末管理", exact: true }).click();
+  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
 }

@@ -76,7 +76,7 @@ it("adds a spare credential only when the registration challenge belongs to this
     body: { error: "PASSKEY_EXISTS" },
   });
   expect(accounts.register).not.toHaveBeenCalled();
-  expect(accounts.startSession).not.toHaveBeenCalled();
+  expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
 it("binds reauthentication challenges to both the current account and session", async () => {
   webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
@@ -114,7 +114,7 @@ it.each(["login", "reauth"])(
     expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
     expect(accounts.reauthenticate).not.toHaveBeenCalled();
-    expect(accounts.startSession).not.toHaveBeenCalled();
+    expect(accounts.startPasskeySession).not.toHaveBeenCalled();
     expect(accounts.removeSession).not.toHaveBeenCalled();
     expect(accounts.addDevice).not.toHaveBeenCalled();
     expect(cookies()).not.toContain("veylo_session=");
@@ -135,7 +135,7 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
   expect(await result(await call("/auth/login/verify", authResponse, "POST", authHeaders))).toEqual(
     { status: 409, body: { error: "AUTH_RETRY" } },
   );
-  expect(accounts.startSession).not.toHaveBeenCalled();
+  expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
 it("refuses reauthentication with another account or session and updates only the bound session", async () => {
   authentication();
@@ -150,7 +150,7 @@ it("refuses reauthentication with another account or session and updates only th
     await result(await call("/auth/reauth/verify", authResponse, "POST", authHeaders)),
   ).toEqual({ status: 200, body: { ok: true } });
   expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
-  expect(accounts.startSession).not.toHaveBeenCalled();
+  expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
 it("replaces the previous session for known approved devices", async () => {
   authentication();
@@ -173,14 +173,15 @@ it("replaces the previous session for known approved devices", async () => {
   expect(accounts.removeSession).toHaveBeenCalledWith(
     expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
   );
-  expect(accounts.startSession).toHaveBeenCalledWith(
+  expect(accounts.startPasskeySession).toHaveBeenCalledWith(
     expect.objectContaining({
       userId,
       deviceId,
       id: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
     }) as unknown,
+    "credential-id",
   );
-  expect(accounts.startSession).toHaveBeenCalledTimes(1);
+  expect(accounts.startPasskeySession).toHaveBeenCalledTimes(1);
 });
 it("allows a revoked browser to log in as a new pending device without restoring its approval", async () => {
   authentication();
@@ -193,8 +194,9 @@ it("allows a revoked browser to log in as a new pending device without restoring
   expect(accounts.addDevice).toHaveBeenCalledWith(
     expect.objectContaining({ userId, status: "pending" }) as unknown,
   );
-  expect(accounts.startSession).toHaveBeenCalledWith(
+  expect(accounts.startPasskeySession).toHaveBeenCalledWith(
     expect.objectContaining({ deviceId: replacement }) as unknown,
+    "credential-id",
   );
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   expect(cookies()).toMatch(/veylo_device=[A-Za-z0-9_-]{43}/);
@@ -262,4 +264,86 @@ it("accepts an identical concurrently registered attachment and preserves its R2
   expect((await call(`/files/${item.id}`, asset, "PUT")).status).toBe(200);
   expect(files.put).not.toHaveBeenCalled();
   expect(files.delete).not.toHaveBeenCalled();
+});
+
+const wrap = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
+function accountWithPasskeys(...ids: string[]) {
+  return {
+    ...bundle,
+    kdf: null,
+    passkeyAccess: {
+      v: 1,
+      recovery: wrap,
+      credentials: ids.map((id) => ({ id, key: wrap })),
+    },
+  };
+}
+function verifyRegistration(id: string) {
+  accounts.consumeChallenge.mockResolvedValue({ userId, sessionId: session.id, challenge: "new" });
+  webauthn.verifyRegistrationResponse.mockResolvedValue({
+    verified: true,
+    registrationInfo: { credential: { id, publicKey: new Uint8Array([251, 255]), counter: 0 } },
+  });
+}
+it("binds the initial PRF wrap to the credential that was verified", async () => {
+  verifyRegistration("first");
+  const register = (candidate: ReturnType<typeof accountWithPasskeys>) =>
+    call("/auth/register/verify", { response: {}, bundle: candidate }, "POST", authHeaders);
+  expect((await register(accountWithPasskeys("other"))).status).toBe(400);
+  expect((await register(accountWithPasskeys("first", "other"))).status).toBe(400);
+  expect(accounts.register).not.toHaveBeenCalled();
+  expect((await register(accountWithPasskeys("first"))).status).toBe(200);
+});
+it("requires the same bundle version and retains the current wraps when adding a PRF credential", async () => {
+  verifyRegistration("spare");
+  const previous = accountWithPasskeys("first");
+  const candidate = accountWithPasskeys("first", "spare");
+  const add = (candidateBundle: ReturnType<typeof accountWithPasskeys>, baseVersion = 2) =>
+    call(
+      "/auth/passkeys/verify",
+      { response: {}, bundle: candidateBundle, baseVersion },
+      "POST",
+      authHeaders,
+    );
+  accounts.account.mockResolvedValue({ id: userId, bundle: previous, bundleVersion: 2 });
+  expect((await add(candidate, 1)).status).toBe(409);
+  expect((await add(accountWithPasskeys("first", "other"))).status).toBe(400);
+  expect((await add(accountWithPasskeys("spare"))).status).toBe(400);
+  expect(accounts.addUnlockPasskey).not.toHaveBeenCalled();
+  accounts.addUnlockPasskey.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  expect((await add(candidate)).status).toBe(409);
+  expect(await result(await add(candidate))).toEqual({ status: 201, body: { version: 3 } });
+});
+it("lists login-only credentials separately and requires an approved recent session to revoke", async () => {
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle: accountWithPasskeys("first"),
+    bundleVersion: 2,
+  });
+  accounts.passkeyIds.mockResolvedValue([{ id: "first" }, { id: "login-only" }]);
+  expect(await result(await call("/auth/passkeys"))).toEqual({
+    status: 200,
+    body: [
+      { id: "first", unlocks: true },
+      { id: "login-only", unlocks: false },
+    ],
+  });
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: 0 },
+    device: { status: "approved" },
+  });
+  expect((await call("/auth/passkeys/login-only/revoke", {})).status).toBe(403);
+  expect(accounts.revokePasskey).not.toHaveBeenCalled();
+  accounts.revokePasskey.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  expect((await call("/auth/passkeys/login-only/revoke", {})).status).toBe(409);
+  expect((await call("/auth/passkeys/login-only/revoke", {})).status).toBe(200);
+  expect(cookies()).toMatch(/veylo_session=; /);
+});
+it("does not issue a session when the credential is removed before session creation", async () => {
+  authentication();
+  accounts.deviceByToken.mockResolvedValue({ id: deviceId, status: "approved" });
+  accounts.startPasskeySession.mockResolvedValue(false);
+  const response = await call("/auth/login/verify", authResponse, "POST", authHeaders);
+  expect(response.status).toBe(409);
+  expect(cookies()).not.toMatch(/veylo_session=[A-Za-z0-9_-]/);
 });

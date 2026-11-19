@@ -1,5 +1,5 @@
 import { D1VaultRepository } from "./vaults";
-import { type KeyBundle } from "@veylo/shared";
+import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { sessionIdsCondition } from "./authorization";
 import {
@@ -13,6 +13,7 @@ import {
   workspaceInvitations,
 } from "./schema";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
+type Credential = Pick<typeof passkeys.$inferInsert, "id" | "publicKey" | "counter" | "transports">;
 function canChangeDevice(status: string, action: "approve" | "revoke") {
   return status !== "revoked" && (action !== "approve" || status === "pending");
 }
@@ -27,10 +28,7 @@ export class D1AccountRepository extends D1VaultRepository {
       .where(eq(passkeys.userId, userId))
       .all();
   }
-  async addPasskey(
-    userId: string,
-    credential: Pick<typeof passkeys.$inferInsert, "id" | "publicKey" | "counter" | "transports">,
-  ) {
+  async addPasskey(userId: string, credential: Credential) {
     const result = await this.db
       .insert(passkeys)
       .select(sql`select ${credential.id}, ${userId}, ${credential.publicKey},
@@ -40,6 +38,66 @@ export class D1AccountRepository extends D1VaultRepository {
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
     return result.meta.changes === 1;
+  }
+  async addUnlockPasskey(
+    userId: string,
+    credential: Credential,
+    bundle: KeyBundle,
+    baseVersion: number,
+  ) {
+    // Only the credential insert reports a single change. Updating users also runs the vault key trigger.
+    const [, inserted] = await this.db.batch([
+      this.db
+        .update(users)
+        .set({ bundle, bundleVersion: baseVersion + 1 })
+        .where(
+          and(
+            eq(users.id, userId),
+            eq(users.bundleVersion, baseVersion),
+            this.authorized(userId),
+            sql`not exists (select 1 from passkeys where id = ${credential.id})`,
+          ),
+        ),
+      this.db.insert(passkeys)
+        .select(sql`select ${credential.id}, ${userId}, ${credential.publicKey},
+        ${credential.counter}, ${JSON.stringify(credential.transports)}, ${Date.now()} where changes() = 1`),
+    ]);
+    if (inserted.meta.changes === 0) await this.assertAuthorized(userId);
+    return inserted.meta.changes === 1;
+  }
+  async revokePasskey(
+    userId: string,
+    id: string,
+    current: { bundle: KeyBundle; bundleVersion: number },
+  ) {
+    const { bundle, bundleVersion } = current;
+    const access = bundle.passkeyAccess;
+    const credentials = access?.credentials.filter((entry) => entry.id !== id);
+    if (credentials?.length === 0) return false;
+    const next =
+      access && credentials
+        ? keyBundleSchema.parse({ ...bundle, passkeyAccess: { ...access, credentials } })
+        : bundle;
+    const [, removed] = await this.db.batch([
+      this.db
+        .update(users)
+        .set({ bundle: next, bundleVersion: bundleVersion + 1 })
+        .where(
+          and(
+            eq(users.id, userId),
+            eq(users.bundleVersion, bundleVersion),
+            this.authorized(userId),
+            sql`exists (select 1 from passkeys where id = ${id} and user_id = ${userId})
+            and (select count(*) from passkeys where user_id = ${userId}) > 1`,
+          ),
+        ),
+      this.db
+        .delete(passkeys)
+        .where(and(eq(passkeys.id, id), eq(passkeys.userId, userId), sql`changes() = 1`)),
+      this.db.delete(sessions).where(and(eq(sessions.userId, userId), sql`changes() = 1`)),
+    ]);
+    if (removed.meta.changes === 0) await this.assertAuthorized(userId);
+    return removed.meta.changes === 1;
   }
   session(hash: string) {
     return this.db
@@ -255,13 +313,31 @@ export class D1AccountRepository extends D1VaultRepository {
       this.db.insert(sessions).values(input),
     ]);
   }
+  async startPasskeySession(input: typeof sessions.$inferInsert, credentialId: string) {
+    const [, inserted] = await this.db.batch([
+      this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
+      this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
+        ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}
+        where exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
+    ]);
+    return inserted.meta.changes === 1;
+  }
   async updateKeys(userId: string, bundle: KeyBundle, baseVersion: number) {
     const result = (
       await this.db
         .update(users)
         .set({ bundle, bundleVersion: baseVersion + 1 })
         .where(
-          and(eq(users.id, userId), eq(users.bundleVersion, baseVersion), this.authorized(userId)),
+          and(
+            eq(users.id, userId),
+            eq(users.bundleVersion, baseVersion),
+            this.authorized(userId),
+            sql`not exists (
+              select 1 from json_each(${JSON.stringify(bundle.passkeyAccess?.credentials ?? [])}) as entry
+              where not exists (select 1 from passkeys
+                where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
+            )`,
+          ),
         )
         .returning()
         .all()

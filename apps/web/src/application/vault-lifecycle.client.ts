@@ -11,17 +11,26 @@ import {
   decryptAttachment,
   workspaceKeyBytes,
   rotateVault,
+  unlockWithPasskey,
+  enablePasskeyAccess,
+  generateRecoveryKey,
 } from "@veylo/crypto";
 import {
   requireValue,
   keyVersionSchema,
   type EncryptedItem,
   type KeyBundle,
+  type Session,
   type Workspace,
 } from "@veylo/shared";
 import { createItem, itemSchema } from "@veylo/core";
 import { request, ApiError } from "@veylo/api-client";
-import { reauthenticate } from "./passkeys.client";
+import {
+  authenticate,
+  reauthenticate,
+  withSessionChange,
+  type PasskeyKey,
+} from "./passkeys.client";
 const set = useVault.setState;
 export class VaultLifecycle {
   constructor(
@@ -42,10 +51,7 @@ export class VaultLifecycle {
   };
   initializeVault = async () => {
     this.runtime.retryInitialization = false;
-    const bundle = await db.bundle();
-    const pendingKeys = await this.actions().pendingKeys();
-    if (useVault.getState().phase !== "open")
-      set({ bundle, pendingKeys, phase: bundle || pendingKeys ? "locked" : "setup" });
+    await this.loadStoredVault();
     try {
       const session = await this.actions().refreshSession();
       if (session?.approved) {
@@ -60,7 +66,50 @@ export class VaultLifecycle {
       else this.runtime.retryInitialization = !useVault.getState().session;
     }
   };
-  createVault = async (password: string) => {
+  private async loadStoredVault() {
+    const bundle = await db.bundle();
+    const pendingKeys = await this.actions().pendingKeys();
+    const accountId = (await db.meta.get("userId"))?.value;
+    if (useVault.getState().phase === "open") return;
+    set({
+      bundle,
+      pendingKeys,
+      accountId: typeof accountId === "string" ? accountId : undefined,
+      phase: bundle || pendingKeys ? "locked" : "setup",
+    });
+  }
+  createVault = (password: string) => this.createInitialVault(() => setup(password));
+  createSyncedVault = async (recoveryKey: string) => {
+    if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
+    await withSessionChange(() =>
+      this.createInitialVault(() => this.registerNewVault(recoveryKey)),
+    );
+    this.runtime.lockChannel?.postMessage("session");
+    this.actions().syncInBackground();
+  };
+  private async registerNewVault(recoveryKey: string) {
+    // The temporary password and its bundle live only in this setup ceremony.
+    const initial = await setup(generateRecoveryKey(), recoveryKey);
+    try {
+      const { session, bundle } = await authenticate("register", initial.bundle, (credential) =>
+        enablePasskeyAccess(initial.bundle, recoveryKey, credential, initial.keys),
+      );
+      if (session.userId !== initial.bundle.id || !session.approved)
+        throw new Error("登録したアカウントを確認できませんでした");
+      return { ...initial, bundle: requireValue(bundle), session };
+    } catch (error) {
+      initial.keys.clear();
+      throw error;
+    }
+  }
+  private async createInitialVault(
+    prepare: () => Promise<{
+      bundle: KeyBundle;
+      keys: Unlocked;
+      recoveryKey: string;
+      session?: Session;
+    }>,
+  ) {
     const epoch = this.runtime.lockGeneration;
     await this.actions().acquireEditor(epoch);
     let createdKeys: Unlocked | undefined;
@@ -72,7 +121,9 @@ export class VaultLifecycle {
         set({ bundle: existing, phase: "locked" });
         throw new Error("保管庫は既に作成されています。マスターパスワードで解除してください");
       }
-      const result = await setup(password);
+      if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
+        throw new Error("端末の承認と保管庫の解除を完了してください");
+      const result = await prepare();
       createdKeys = result.keys;
       this.actions().assertNotLocked(epoch);
       this.runtime.crdt = await import("./page-crdt.client");
@@ -96,6 +147,10 @@ export class VaultLifecycle {
         if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
           throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
         await db.meta.put({ key: "bundle", value: result.bundle });
+        if (result.session) {
+          await db.meta.put({ key: "userId", value: result.session.userId });
+          await db.meta.put({ key: "keyVersion", value: 1 });
+        }
         await db.save(encrypted);
       });
       this.actions().assertNotLocked(epoch);
@@ -104,6 +159,7 @@ export class VaultLifecycle {
       this.runtime.pageDocuments.set(welcome.id, page);
       set({
         bundle: result.bundle,
+        ...(result.session ? { session: result.session, accountId: result.session.userId } : {}),
         phase: "open",
         ...workspaces,
         items: [welcome],
@@ -118,13 +174,35 @@ export class VaultLifecycle {
       if (epoch === this.runtime.lockGeneration) this.actions().releaseEditor();
       throw error;
     }
-  };
-  openVault = async (password: string, recovery = false, localOnly = false) => {
+  }
+  openVault = (password: string, recovery = false, localOnly = false) =>
+    this.openBundle((bundle) => unlock(bundle, password, recovery), localOnly);
+  openWithPasskey = (credential: PasskeyKey) =>
+    this.openBundle((bundle) => unlockWithPasskey(bundle, credential));
+  private async openBundle(open: (bundle: KeyBundle) => Promise<Unlocked>, localOnly = false) {
     const epoch = this.runtime.lockGeneration;
-    const pending = localOnly ? undefined : await this.actions().pendingKeys();
-    const bundle = pending ? pending.bundle : await db.bundle();
+    const remote = await this.actions().pendingKeys();
+    if (localOnly && remote?.bundle.passkeyAccess)
+      throw new Error("パスキーまたは復旧キーで開いてください");
+    const pending = localOnly ? undefined : remote;
+    const bundle = pending?.bundle ?? (await db.bundle());
     if (!bundle) return;
-    const opened = await unlock(bundle, password, recovery);
+    const opened = await open(bundle);
+    await this.activateVault(bundle, opened, { pending, epoch, localOnly });
+  }
+  private async activateVault(
+    bundle: KeyBundle,
+    opened: Unlocked,
+    {
+      pending,
+      epoch,
+      localOnly,
+    }: {
+      pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
+      epoch: number;
+      localOnly: boolean;
+    },
+  ) {
     try {
       await this.actions().acquireEditor(epoch);
       this.runtime.crdt = await import("./page-crdt.client");
@@ -134,6 +212,7 @@ export class VaultLifecycle {
         await this.actions().saveKeyBundle(bundle, pending.version, pending);
       }
       this.actions().assertNotLocked(epoch);
+      this.actions().clearPendingPasskey();
       this.runtime.keys = opened;
       this.runtime.generation++;
       set({
@@ -160,7 +239,7 @@ export class VaultLifecycle {
       });
       throw e;
     }
-  };
+  }
   private async openLocalPages(epoch: number) {
     await this.actions().loadWorkspaces();
     this.actions().assertNotLocked(epoch);
@@ -185,6 +264,7 @@ export class VaultLifecycle {
   }
   lockVault = async (keepEditor = false, broadcast = true) => {
     this.runtime.lockGeneration++;
+    this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush")); // A failed save must never prevent clearing decrypted state and releasing the editor lock.
     let pendingWrites: Promise<void>;
@@ -235,7 +315,11 @@ export class VaultLifecycle {
         version = result.version;
       }
       await this.actions().saveKeyBundle(next, version);
-      opened = await unlock(next, password);
+      opened = await unlock(
+        next,
+        next.passkeyAccess ? recoveryKey : password,
+        !!next.passkeyAccess,
+      );
       this.actions().assertNotLocked(epoch);
       const vault = requireValue(next.vaults.find((v) => v.id === vaultId));
       for (const row of await db.items.toArray())

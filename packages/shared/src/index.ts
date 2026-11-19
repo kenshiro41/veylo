@@ -24,15 +24,32 @@ export const vaultKeySchema = wrappedVaultSchema.extend({
   kind: z.enum(["notes", "passwords"]),
   previous: z.array(wrappedVaultSchema).max(100).default([]),
 });
+export const credentialIdSchema = z
+  .string()
+  .min(1)
+  .max(1366)
+  .regex(/^[A-Za-z0-9_-]+$/);
+const keyEnvelopeSchema = envelopeSchema.extend({ data: b64.length(64) });
+const passkeyAccessSchema = z.object({
+  v: z.literal(1),
+  recovery: keyEnvelopeSchema,
+  credentials: z
+    .array(z.object({ id: credentialIdSchema, key: keyEnvelopeSchema }))
+    .min(1)
+    .max(16)
+    .refine((entries) => new Set(entries.map(({ id }) => id)).size === entries.length),
+});
 export const keyBundleSchema = z
   .object({
     v: z.literal(1),
     id: idSchema,
-    kdf: kdfSchema,
+    kdf: kdfSchema.nullable(),
     vaults: z.array(vaultKeySchema).min(1).max(2),
+    passkeyAccess: passkeyAccessSchema.optional(),
   })
   .refine(
     (b) =>
+      (b.kdf === null) === Boolean(b.passkeyAccess) &&
       b.vaults.some((v) => v.kind === "notes") &&
       new Set(b.vaults.map((v) => v.kind)).size === b.vaults.length &&
       new Set(b.vaults.map((v) => v.id)).size === b.vaults.length,
@@ -40,6 +57,15 @@ export const keyBundleSchema = z
 export type KeyBundle = z.infer<typeof keyBundleSchema>;
 function sameRecoveryEnvelope(previous: Envelope, next?: Envelope) {
   return next?.iv === previous.iv && next.data === previous.data;
+}
+export function preservesPasskeyAccess(previous: KeyBundle, next: KeyBundle) {
+  const access = previous.passkeyAccess;
+  if (!access) return true;
+  const updated = next.passkeyAccess;
+  if (!updated || !sameRecoveryEnvelope(access.recovery, updated.recovery)) return false;
+  return access.credentials.every(({ id, key }) =>
+    sameRecoveryEnvelope(key, updated.credentials.find((entry) => entry.id === id)?.key),
+  );
 }
 export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
   return previous.vaults.every((vault) => {

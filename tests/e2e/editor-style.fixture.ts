@@ -1,3 +1,4 @@
+import { chooseLocalVault } from "./veylo.fixture";
 import { type Page, expect } from "@playwright/test";
 const sampleBlocks = [
   {
@@ -125,6 +126,7 @@ const sampleBlocks = [
 export async function openSample(page: Page) {
   await page.goto("/");
   const password = "editor appearance test password";
+  await chooseLocalVault(page);
   await page.getByLabel("マスターパスワード", { exact: true }).fill(password);
   await page.getByLabel("マスターパスワード（確認）").fill(password);
   await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();

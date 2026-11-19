@@ -1,289 +1,448 @@
-import { type ComponentProps, type SubmitEvent, useState } from "react";
+import { type ChangeEvent, type SubmitEvent, useState, useSyncExternalStore } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import {
   useVault,
   createVault,
+  createSyncedVault,
+  generateRecoveryKey,
   openVault,
   connect,
   checkApproval,
   disconnect,
 } from "../application/vault.client";
-import { Brand, Field, SecurityIcon } from "./components.client";
+import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
 import { useAsyncAction } from "./use-async-action";
 import { PendingDeviceApproval } from "./devices.client";
-function useCloudLoginActions(perform: ReturnType<typeof useAsyncAction>["perform"]) {
-  return {
-    login: () => perform(() => connect("login")),
-    confirmApproval: () => perform(checkApproval),
-    logout: () => perform(disconnect),
+
+type GateStep = "approval" | "new" | "passkey" | "password";
+function gateStep(state: ReturnType<typeof useVault.getState>): GateStep {
+  if (state.session?.approved === false) return "approval";
+  const bundle = state.pendingKeys?.bundle ?? state.bundle;
+  if (bundle) return bundle.passkeyAccess ? "passkey" : "password";
+  return state.accountId || state.session ? "passkey" : "new";
+}
+
+function subscribeConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
   };
 }
-function CloudLogin({
-  busy,
-  perform,
-  onRestore,
-}: {
-  busy: boolean;
-  perform: ReturnType<typeof useAsyncAction>["perform"];
-  onRestore: () => void;
-}) {
-  const session = useVault((state) => state.session);
-  const { login, confirmApproval, logout } = useCloudLoginActions(perform);
-  return (
-    <>
-      {!session && (
-        <Button
-          label="パスキーでログイン"
-          icon={<Icon name="key" />}
-          width="100%"
-          isLoading={busy}
-          onClick={login}
-        />
-      )}
-      {session?.approved === false && (
-        <>
-          <PendingDeviceApproval />
-          <Button
-            label="端末の承認を確認する"
-            width="100%"
-            isLoading={busy}
-            onClick={confirmApproval}
-          />
-        </>
-      )}
-      <button
-        type="button"
-        className="text-button restore-link"
-        disabled={busy}
-        onClick={onRestore}
-      >
-        暗号化バックアップから復元
-      </button>
-      {session && (
-        <button type="button" className="text-button" disabled={busy} onClick={logout}>
-          セッションを終了
-        </button>
-      )}
-    </>
-  );
-}
-function PasswordFields({
-  creating,
-  recovering,
-  password,
-  confirm,
-  changePassword,
-  changeConfirmation,
-}: {
-  creating: boolean;
-  recovering: boolean;
-  password: string;
-  confirm: string;
-  changePassword: NonNullable<ComponentProps<"input">["onChange"]>;
-  changeConfirmation: NonNullable<ComponentProps<"input">["onChange"]>;
-}) {
-  const autoComplete = recovering ? "off" : "current-password";
-  return (
-    <>
-      <Field label={recovering ? "復旧キー" : "マスターパスワード"}>
-        <input
-          required
-          type="password"
-          autoComplete={creating ? "new-password" : autoComplete}
-          minLength={creating ? 12 : undefined}
-          value={password}
-          onChange={changePassword}
-          placeholder={creating ? "12文字以上のパスワード" : undefined}
-        />
-      </Field>
-      {creating && (
-        <Field label="マスターパスワード（確認）">
-          <input
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={12}
-            value={confirm}
-            onChange={changeConfirmation}
-            placeholder="もう一度入力してください"
-          />
-        </Field>
-      )}
-    </>
-  );
-}
-function useGateModel({ onCreated }: { onCreated: (key: string) => void }) {
-  const phase = useVault((state) => state.phase);
+const isOnline = () => navigator.onLine;
+
+function useGateModel() {
+  const step = useVault<GateStep>(gateStep);
+  const hasBundle = useVault((state) => !!(state.pendingKeys || state.bundle));
   const session = useVault((state) => state.session);
   const keyUpdate = useVault((state) => !!state.pendingKeys && !!state.bundle);
-  const creating = phase === "setup";
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [recovering, setRecovering] = useState(false);
-  const [localOnly, setLocalOnly] = useState(false);
-  const { busy, perform } = useAsyncAction();
-  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    return perform(async () => {
-      if (creating) {
-        if (password !== confirm) throw new Error("パスワードが一致しません");
-        onCreated(await createVault(password));
-      } else await openVault(password, recovering, keyUpdate && localOnly);
-      setPassword("");
-      setConfirm("");
-    });
-  };
-  const toggleRecovery = () => {
-    setRecovering(!recovering);
-    setPassword("");
-  };
-  const changePassword: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
-    setPassword(event.target.value);
-  const changeConfirmation: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
-    setConfirm(event.target.value);
-  const changeLocalOnly: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
-    setLocalOnly(event.target.checked);
-  const title = creating ? (session ? "新しい端末を設定" : "保管庫を作成") : "保管庫を解除";
+  const legacyUpdate = useVault((state) => !!state.bundle && !!state.pendingKeys?.bundle.kdf);
+  const online = useSyncExternalStore(subscribeConnection, isOnline);
+  const [view, setView] = useState<"main" | "choose" | "local" | "recover">("main");
+  const [newRecoveryKey, setNewRecoveryKey] = useState("");
+  const action = useAsyncAction();
+  const back = () => setView("main");
+  const signIn = () => action.perform(() => connect("login"));
+  const choose = () => setView("choose");
+  const chooseLocal = () => setView("local");
+  const chooseSync = () => setNewRecoveryKey(generateRecoveryKey());
+  const recover = () => setView("recover");
+  const logout = () => action.perform(disconnect, "", back);
+  const closeSetup = () => setNewRecoveryKey("");
+  const finishSetup = () => action.perform(() => createSyncedVault(newRecoveryKey), "", closeSetup);
+  const confirmApproval = () => action.perform(checkApproval);
   return {
-    creating,
-    title,
-    showPasswordForm: !creating || !session,
-    recovering,
-    handleSubmit,
-    password,
-    confirm,
-    changePassword,
-    changeConfirmation,
-    busy,
-    toggleRecovery,
+    step,
+    hasBundle,
+    session,
     keyUpdate,
-    localOnly,
-    changeLocalOnly,
-    perform,
+    legacyUpdate,
+    online,
+    view,
+    newRecoveryKey,
+    action,
+    back,
+    signIn,
+    alternateSignIn: !session && step !== "passkey" && online ? signIn : undefined,
+    choose,
+    chooseLocal,
+    chooseSync,
+    recover,
+    logout,
+    closeSetup,
+    finishSetup,
+    confirmApproval,
   };
 }
+
 export default function Gate({
   onCreated,
   onRestore,
   linkNotice,
+  showError,
 }: {
   onCreated: (key: string) => void;
   onRestore: () => void;
   linkNotice?: string;
+  showError: boolean;
 }) {
+  const model = useGateModel();
   const {
-    creating,
-    title,
-    showPasswordForm,
-    recovering,
-    handleSubmit,
-    password,
-    confirm,
-    changePassword,
-    changeConfirmation,
-    busy,
-    toggleRecovery,
-    keyUpdate,
-    localOnly,
-    changeLocalOnly,
-    perform,
-  } = useGateModel({ onCreated });
+    step,
+    view,
+    newRecoveryKey,
+    action,
+    back,
+    alternateSignIn,
+    recover,
+    logout,
+    session,
+    hasBundle,
+    closeSetup,
+    finishSetup,
+  } = model;
   return (
     <div className="gate">
       <GateStory />
-      <section className="gate-form">
+      <section className="gate-form" aria-label="保管庫へのアクセス">
         <div className="gate-form-inner">
-          <span className="small-icon">
-            <Icon name={creating ? "plus" : "lock"} size={25} />
-          </span>
-          <h2>{title}</h2>
           {linkNotice && <p className="notice">{linkNotice}</p>}
-          {keyUpdate && (
-            <p className="notice">
-              鍵が更新されました。同期を続けるには、更新後のパスワードか復旧キーで解除してください。
-            </p>
-          )}
-          {showPasswordForm && (
-            <form onSubmit={handleSubmit}>
-              <PasswordFields
-                creating={creating}
-                recovering={recovering}
-                password={password}
-                confirm={confirm}
-                changePassword={changePassword}
-                changeConfirmation={changeConfirmation}
-              />
-              {keyUpdate && (
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={localOnly}
-                    disabled={busy}
-                    onChange={changeLocalOnly}
-                  />
-                  端末に保存済みの鍵で解除する
-                </label>
-              )}
-              <Button
-                label={creating ? "保管庫をつくる" : "保管庫を解除"}
-                variant="primary"
-                type="submit"
-                isLoading={busy}
-                width="100%"
-              />
-            </form>
-          )}
-          {!creating && (
-            <button type="button" className="text-button" disabled={busy} onClick={toggleRecovery}>
-              {recovering ? "パスワードで解除する" : "復旧キーで解除する"}
-            </button>
-          )}
-          <CloudLogin busy={busy} perform={perform} onRestore={onRestore} />
+          <GateContent key={view === "main" ? step : view} model={model} onCreated={onCreated} />
+          <GateOptions
+            back={view !== "main" ? back : undefined}
+            busy={action.busy}
+            hasBundle={hasBundle}
+            recover={recover}
+            onRestore={onRestore}
+            signIn={alternateSignIn}
+            logout={session ? logout : undefined}
+          />
         </div>
       </section>
+      {newRecoveryKey && (
+        <Modal title="復旧キーを保管してください" close={closeSetup}>
+          <p>パスキーを失ったときに、保存済みのデータを開くために使います。</p>
+          <code className="recovery-key">{newRecoveryKey}</code>
+          <Button
+            label="保管したのでパスキーを設定"
+            variant="primary"
+            isLoading={action.busy}
+            onClick={finishSetup}
+          />
+        </Modal>
+      )}
+      {showError && !newRecoveryKey && <ErrorNotice />}
     </div>
   );
 }
+
 function GateStory() {
   return (
     <section className="gate-story">
       <Brand />
       <div className="gate-message">
-        <span className="eyebrow">A PRIVATE SPACE FOR YOUR MIND</span>
         <h1>
           あなたの大切を、
           <br />
           <em>あなただけに。</em>
         </h1>
-        <p>
-          ふと浮かんだアイデアも、大切な記録も。
-          <br />
-          安心して置いておける、静かなワークスペース。
-        </p>
         <div className="vault-art" aria-hidden="true">
           <div className="art-orbit orbit-one" />
           <div className="art-orbit orbit-two" />
           <div className="art-paper">
-            <span>My little corner</span>
             <div />
             <div />
             <div />
-            <small>思いついたことから、ひとつずつ。</small>
           </div>
           <div className="art-lock">
             <Icon name="lock" size={38} />
           </div>
-          <span className="art-leaf">✳</span>
         </div>
         <div className="gate-promises">
           <SecurityIcon name="shield" label="エンドツーエンド暗号化" />
-          <span>
-            <Icon name="note" /> オフラインでも、いつも通り
-          </span>
         </div>
       </div>
-      <small className="gate-footer">Less noise. More peace of mind.</small>
     </section>
+  );
+}
+
+function focusHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus();
+}
+
+function GateContent({
+  model,
+  onCreated,
+}: {
+  model: ReturnType<typeof useGateModel>;
+  onCreated: (key: string) => void;
+}) {
+  const {
+    step,
+    view,
+    keyUpdate,
+    legacyUpdate,
+    online,
+    action,
+    signIn,
+    confirmApproval,
+    choose,
+    chooseLocal,
+    chooseSync,
+  } = model;
+  const { busy } = action;
+  if (view === "choose")
+    return (
+      <>
+        <h2 ref={focusHeading} tabIndex={-1}>
+          どこで使いますか？
+        </h2>
+        <Button
+          label="複数の端末で使う"
+          variant="primary"
+          width="100%"
+          onClick={chooseSync}
+          isDisabled={!online}
+        />
+        <Button label="この端末だけで使う" width="100%" onClick={chooseLocal} />
+        {!online && <p className="notice">同期の設定にはインターネット接続が必要です。</p>}
+      </>
+    );
+  if (view === "local" || view === "recover" || step === "password")
+    return (
+      <SecretForm
+        mode={view === "main" ? "password" : view}
+        action={action}
+        onCreated={onCreated}
+        keyUpdate={keyUpdate}
+        legacyUpdate={legacyUpdate}
+      />
+    );
+  if (step === "approval")
+    return (
+      <>
+        <h2 ref={focusHeading} tabIndex={-1}>
+          この端末を承認する
+        </h2>
+        <PendingDeviceApproval />
+        <output>承認を待っています。確認できると自動で続行します。</output>
+        <Button label="端末の承認を確認する" onClick={confirmApproval} isLoading={busy} />
+      </>
+    );
+  if (step === "new")
+    return (
+      <>
+        <h2 ref={focusHeading} tabIndex={-1}>
+          Veylo を使い始める
+        </h2>
+        <Button
+          label="新しく始める"
+          variant="primary"
+          width="100%"
+          onClick={choose}
+          isDisabled={busy}
+        />
+      </>
+    );
+  return (
+    <>
+      <h2 ref={focusHeading} tabIndex={-1}>
+        保管庫を開く
+      </h2>
+      <Button
+        label="パスキーで開く"
+        variant="primary"
+        icon={<Icon name="key" />}
+        width="100%"
+        isLoading={busy}
+        isDisabled={!online}
+        onClick={signIn}
+      />
+      {!online && <p className="notice">オフラインです。保存済みの保管庫は復旧キーで開けます。</p>}
+    </>
+  );
+}
+
+function GateOptions({
+  busy,
+  hasBundle,
+  recover,
+  onRestore,
+  logout,
+  signIn,
+  back,
+}: {
+  busy: boolean;
+  hasBundle: boolean;
+  recover: () => void;
+  onRestore: () => void;
+  logout?: () => void;
+  signIn?: () => void;
+  back?: () => void;
+}) {
+  if (back)
+    return (
+      <button className="text-button" type="button" onClick={back} disabled={busy}>
+        戻る
+      </button>
+    );
+  return (
+    <details className="gate-options">
+      <summary>別の方法を使用</summary>
+      {signIn && (
+        <button type="button" className="text-button" disabled={busy} onClick={signIn}>
+          パスキーでログイン
+        </button>
+      )}
+      {hasBundle && (
+        <button type="button" className="text-button" disabled={busy} onClick={recover}>
+          アクセスを回復する
+        </button>
+      )}
+      <button type="button" className="text-button" disabled={busy} onClick={onRestore}>
+        暗号化バックアップから復元
+      </button>
+      {logout && (
+        <button type="button" className="text-button" disabled={busy} onClick={logout}>
+          セッションを終了
+        </button>
+      )}
+    </details>
+  );
+}
+
+const secretLabels = {
+  local: {
+    title: "この端末で使う",
+    field: "マスターパスワード",
+    action: "保管庫をつくる",
+    autoComplete: "new-password",
+  },
+  password: {
+    title: "保管庫を開く",
+    field: "マスターパスワード",
+    action: "保管庫を解除",
+    autoComplete: "current-password",
+  },
+  recover: {
+    title: "アクセスを回復する",
+    field: "復旧キー",
+    action: "保管庫を解除",
+    autoComplete: "off",
+  },
+};
+
+function useSecretForm(
+  mode: keyof typeof secretLabels,
+  action: ReturnType<typeof useAsyncAction>,
+  onCreated: (key: string) => void,
+) {
+  const creating = mode === "local";
+  const recovering = mode === "recover";
+  const [secret, setSecret] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [localOnly, setLocalOnly] = useState(false);
+  const { busy, perform } = action;
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(async () => {
+      if (creating) {
+        if (secret !== confirm) throw new Error("パスワードが一致しません");
+        onCreated(await createVault(secret));
+      } else await openVault(secret, recovering, localOnly);
+    });
+  };
+  const changeSecret = (event: ChangeEvent<HTMLInputElement>) => setSecret(event.target.value);
+  const changeConfirm = (event: ChangeEvent<HTMLInputElement>) => setConfirm(event.target.value);
+  const changeLocalOnly = (event: ChangeEvent<HTMLInputElement>) =>
+    setLocalOnly(event.target.checked);
+  return {
+    creating,
+    recovering,
+    secret,
+    confirm,
+    localOnly,
+    busy,
+    submit,
+    changeSecret,
+    changeConfirm,
+    changeLocalOnly,
+  };
+}
+function SecretForm({
+  mode,
+  action,
+  onCreated,
+  keyUpdate,
+  legacyUpdate,
+}: {
+  mode: "password" | "local" | "recover";
+  action: ReturnType<typeof useAsyncAction>;
+  onCreated: (key: string) => void;
+  keyUpdate: boolean;
+  legacyUpdate: boolean;
+}) {
+  const labels = secretLabels[mode];
+  const {
+    creating,
+    recovering,
+    secret,
+    confirm,
+    localOnly,
+    busy,
+    submit,
+    changeSecret,
+    changeConfirm,
+    changeLocalOnly,
+  } = useSecretForm(mode, action, onCreated);
+  return (
+    <>
+      <h2 ref={focusHeading} tabIndex={-1}>
+        {labels.title}
+      </h2>
+      {recovering && (
+        <p>この端末にあるデータを開きます。同期にはパスキーでログインしてください。</p>
+      )}
+      {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
+      <form onSubmit={submit}>
+        <Field label={labels.field}>
+          <input
+            type="password"
+            required
+            autoComplete={labels.autoComplete}
+            minLength={creating ? 12 : undefined}
+            value={secret}
+            onChange={changeSecret}
+          />
+        </Field>
+        {creating && (
+          <Field label="マスターパスワード（確認）">
+            <input
+              type="password"
+              required
+              autoComplete="new-password"
+              minLength={12}
+              value={confirm}
+              onChange={changeConfirm}
+            />
+          </Field>
+        )}
+        {legacyUpdate && (
+          <label className="checkbox">
+            <input type="checkbox" checked={localOnly} onChange={changeLocalOnly} />
+            端末に保存済みの鍵で解除する
+          </label>
+        )}
+        <Button
+          label={labels.action}
+          variant="primary"
+          type="submit"
+          isLoading={busy}
+          width="100%"
+        />
+      </form>
+    </>
   );
 }

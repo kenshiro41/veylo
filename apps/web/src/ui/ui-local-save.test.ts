@@ -82,7 +82,7 @@ it("keeps the unsaved-change warning when a failed editor is unmounted by lockin
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を解除", exact: true }))
+    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
     .toBeVisible();
   await expect
     .element(page.getByRole("alert").filter({ hasText: "保存できていない変更" }))

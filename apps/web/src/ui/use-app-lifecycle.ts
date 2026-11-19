@@ -33,7 +33,15 @@ export function useAppLifecycle(onLocked: () => void) {
     const unsubscribe = useVault.subscribe((state, previous) => {
       if (state.phase === "open" && previous.phase !== "open") last = Date.now();
     });
-    const timer = setInterval(expired, 5000);
+    const timer = setInterval(() => {
+      if (
+        !expired() &&
+        !document.hidden &&
+        navigator.onLine &&
+        useVault.getState().session?.approved === false
+      )
+        pollSync();
+    }, 5000);
     const poll = () => {
       if (document.hidden || expired() || !navigator.onLine) return;
       const { phase, bundle, session } = useVault.getState();

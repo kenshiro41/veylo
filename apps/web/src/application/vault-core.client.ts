@@ -21,6 +21,11 @@ const apiErrorMessages = new Map<unknown, string>([
   ["CHALLENGE_EXPIRED", "パスキーの確認時間が過ぎました。もう一度操作してください"],
   ["AUTH_RETRY", "別のパスキー操作が実行されました。もう一度操作してください"],
   ["PASSKEY_EXISTS", "登録済みのパスキーです。別の認証器を選んでください"],
+  ["PASSKEY_WRAP_MISMATCH", "パスキーの登録と保管庫の鍵が一致しません。もう一度設定してください"],
+  [
+    "PASSKEY_REVOKE_CONFLICT",
+    "失効できませんでした。保管庫を開けるパスキーを1つ以上残してください",
+  ],
   ["ACCOUNT_EXISTS", "この保管庫は登録済みです。パスキーでログインしてください"],
   ["KEY_CONFLICT", "別の端末で鍵が更新されました。同期してから再試行してください"],
 ]);
@@ -31,6 +36,11 @@ const browserErrorMessages = new Map([
     "暗号化データを開けませんでした。パスワード、復旧キー、またはバックアップファイルを確認してください",
   ],
 ]);
+function browserErrorMessage(error: unknown) {
+  if (error instanceof DOMException) return browserErrorMessages.get(error.name) ?? error.message;
+  if (error instanceof Error && error.cause instanceof DOMException)
+    return browserErrorMessages.get(error.cause.name) ?? error.message;
+}
 export class VaultCore {
   constructor(
     private runtime: VaultRuntime,
@@ -163,9 +173,11 @@ export class VaultCore {
     set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
-    if (error instanceof DOMException) return browserErrorMessages.get(error.name) ?? error.message;
     if (!(error instanceof ApiError))
-      return error instanceof Error ? error.message : "処理に失敗しました";
+      return (
+        browserErrorMessage(error) ??
+        (error instanceof Error ? error.message : "処理に失敗しました")
+      );
     const code = isRecord(error.data) ? error.data.error : undefined;
     const message = apiErrorMessages.get(code);
     if (message) return message;

@@ -85,7 +85,7 @@ it("keeps the workspace name entered while checking server-side device approval"
   await page.getByLabelText("新しいワークスペース名").fill("Upcoming team");
   flushSync(() => useVault.setState({ session }));
   await page.getByRole("button", { name: "承認状態を確認" }).click();
-  expect(fetch).toHaveBeenCalledOnce();
+  await expect.poll(() => fetch.mock.calls.length).toBe(1);
   await expect.element(page.getByLabelText("新しいワークスペース名")).toHaveValue("Upcoming team");
   await expect.element(page.getByRole("button", { name: "ワークスペースを作成" })).toBeDisabled();
 });
