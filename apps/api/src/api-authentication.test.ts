@@ -78,7 +78,7 @@ it("adds a spare credential only when the registration challenge belongs to this
   expect(accounts.register).not.toHaveBeenCalled();
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
-it("binds reauthentication challenges to both the current account and session", async () => {
+it("binds challenges to the current session or the expected login account when supplied", async () => {
   webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
   expect((await call("/auth/reauth/options", {})).status).toBe(200);
   expect(accounts.addChallenge).toHaveBeenCalledWith(
@@ -87,6 +87,10 @@ it("binds reauthentication challenges to both the current account and session", 
   expect((await call("/auth/login/options", {})).status).toBe(200);
   expect(accounts.addChallenge).toHaveBeenLastCalledWith(
     expect.objectContaining({ purpose: "login", userId: null, sessionId: null }) as unknown,
+  );
+  expect((await call("/auth/login/options", { expectedUserId: userId })).status).toBe(200);
+  expect(accounts.addChallenge).toHaveBeenLastCalledWith(
+    expect.objectContaining({ purpose: "login", userId, sessionId: null }) as unknown,
   );
 });
 it.each(["login", "reauth"])(
@@ -182,6 +186,23 @@ it("replaces the previous session for known approved devices", async () => {
     "credential-id",
   );
   expect(accounts.startPasskeySession).toHaveBeenCalledTimes(1);
+});
+it("rejects a valid passkey for another account before replacing browser authorization", async () => {
+  authentication();
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    userId: crypto.randomUUID(),
+    sessionId: null,
+    deviceId,
+    challenge: "challenge",
+  });
+  expect(await result(await call("/auth/login/verify", authResponse, "POST", authHeaders))).toEqual(
+    { status: 400, body: { error: "ACCOUNT_MISMATCH" } },
+  );
+  expect(accounts.addDevice).not.toHaveBeenCalled();
+  expect(accounts.removeSession).not.toHaveBeenCalled();
+  expect(accounts.startPasskeySession).not.toHaveBeenCalled();
+  expect(cookies()).not.toContain("veylo_device=");
+  expect(cookies()).not.toContain("veylo_session=");
 });
 it("allows a revoked browser to log in as a new pending device without restoring its approval", async () => {
   authentication();

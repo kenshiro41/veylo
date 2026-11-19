@@ -6,6 +6,7 @@ import {
   type KeyResponse,
   type Session,
   requireValue,
+  idSchema,
   sessionSchema,
   keyResponseSchema,
   keyVersionSchema,
@@ -14,7 +15,8 @@ import {
 import { ApiError, request } from "@veylo/api-client";
 import { writeBackup, readBackup, restoreMissing } from "./backup.client";
 import {
-  authenticate,
+  loginWithPasskey,
+  registerPasskey,
   assertPasskey,
   missingPRF,
   reauthenticate,
@@ -39,13 +41,7 @@ export class VaultAccount {
     const epoch = this.runtime.lockGeneration;
     const connected = await withSessionChange(async () => {
       this.clearPendingPasskey();
-      const local = await db.bundle();
-      const activate =
-        recoveryKey && local
-          ? (credential: PasskeyKey) =>
-              this.preparePasskeyBundle(local, recoveryKey, credential, epoch)
-          : undefined;
-      const { session, key, bundle } = await authenticate(mode, local, activate);
+      const { session, key, bundle } = await this.authenticateVault(mode, recoveryKey, epoch);
       if (!(await this.acceptSession(session))) {
         this.clearCloudSession();
         await request("/logout", {});
@@ -65,6 +61,24 @@ export class VaultAccount {
     if (mode === "login") await this.finishLogin();
     else await this.actions().syncNow();
   };
+  private async authenticateVault(
+    mode: "register" | "login",
+    recoveryKey: string | undefined,
+    epoch: number,
+  ): Promise<{ session: Session; key?: PasskeyKey; bundle?: KeyBundle }> {
+    const local = await db.bundle();
+    if (mode === "login") {
+      const expectedUserId =
+        local?.id ?? idSchema.optional().parse((await db.meta.get("userId"))?.value);
+      return loginWithPasskey(expectedUserId);
+    }
+    return registerPasskey(
+      local,
+      recoveryKey && local
+        ? (credential) => this.preparePasskeyBundle(local, recoveryKey, credential, epoch)
+        : undefined,
+    );
+  }
   private async finishLogin() {
     await this.actions().syncNow();
     await this.continuePasskeyOpen(true);

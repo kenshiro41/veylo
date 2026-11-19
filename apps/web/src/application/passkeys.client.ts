@@ -1,6 +1,5 @@
 import {
   type KeyBundle,
-  type Session,
   authenticationOptionsSchema,
   registrationOptionsSchema,
   sessionSchema,
@@ -33,8 +32,10 @@ async function readPasskeyKey(assertion: Assertion): Promise<PasskeyKey | undefi
   }
 }
 
-async function login() {
-  const options = authenticationOptionsSchema.parse(await request("/auth/login/options", {}));
+export async function loginWithPasskey(expectedUserId?: string) {
+  const options = authenticationOptionsSchema.parse(
+    await request("/auth/login/options", { expectedUserId }),
+  );
   const assertion = await startAuthentication({ optionsJSON: { ...options, extensions: { prf } } });
   const key = await readPasskeyKey(assertion);
   const session = sessionSchema.parse(
@@ -43,12 +44,10 @@ async function login() {
   return { session, key };
 }
 
-export async function authenticate(
-  mode: "register" | "login",
-  bundle?: KeyBundle,
+export async function registerPasskey(
+  bundle: KeyBundle | undefined,
   activate?: (key: PasskeyKey) => Promise<KeyBundle>,
-): Promise<{ session: Session; key?: PasskeyKey; bundle?: KeyBundle }> {
-  if (mode === "login") return login();
+) {
   if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
   const options = registrationOptionsSchema.parse(
     await request("/auth/register/options", { bundleId: bundle.id }),

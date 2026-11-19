@@ -222,19 +222,29 @@ authRoutes.post("/api/auth/passkeys/:id/revoke", async (c) => {
   cookie(c, "session", "", 0);
   return c.json({ ok: true });
 });
-async function authOptions(c: Ctx, purpose: "login" | "reauth") {
+async function authOptions(
+  c: Ctx,
+  purpose: "login" | "reauth",
+  userId: string | null,
+  sessionId?: string,
+) {
   const options = await generateAuthenticationOptions({
     rpID: c.env.RP_ID,
     userVerification: "required",
   });
-  await challenge(c, purpose, options.challenge, {
-    userId: purpose === "reauth" ? currentSession(c).userId : null,
-    sessionId: purpose === "reauth" ? currentSession(c).id : null,
-  });
+  await challenge(c, purpose, options.challenge, { userId, sessionId });
   return c.json(options);
 }
-authRoutes.post("/api/auth/login/options", (c) => authOptions(c, "login"));
-authRoutes.post("/api/auth/reauth/options", (c) => authOptions(c, "reauth"));
+authRoutes.post("/api/auth/login/options", async (c) => {
+  const { expectedUserId } = z
+    .object({ expectedUserId: idSchema.optional() })
+    .parse(await c.req.json());
+  return authOptions(c, "login", expectedUserId ?? null);
+});
+authRoutes.post("/api/auth/reauth/options", (c) => {
+  const { id, userId } = currentSession(c);
+  return authOptions(c, "reauth", userId, id);
+});
 async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   const ch = await consume(c, purpose);
   const response = object<AuthenticationResponseJSON>().parse(await c.req.json());
@@ -278,9 +288,16 @@ async function authenticate(c: Ctx, purpose: "login" | "reauth") {
     await db.reauthenticate(currentSession(c).id);
     return c.json({ ok: true });
   }
-  return loginSession(c, credential.userId, ch.deviceId, credential.id);
+  return loginSession(c, credential.userId, ch, credential.id);
 }
-async function loginSession(c: Ctx, userId: string, deviceId: string, credentialId: string) {
+async function loginSession(
+  c: Ctx,
+  userId: string,
+  ch: { deviceId: string; userId: string | null },
+  credentialId: string,
+) {
+  if (ch.userId !== null && ch.userId !== userId)
+    throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   const db = accounts(c);
   const now = Date.now();
   const raw = randomToken();
@@ -291,7 +308,7 @@ async function loginSession(c: Ctx, userId: string, deviceId: string, credential
   if (!device || device.status === "revoked") {
     const newToken = randomToken();
     device = await db.addDevice({
-      id: deviceId,
+      id: ch.deviceId,
       userId,
       name: deviceName(c.req.header("User-Agent")) ?? "OS不明 · ブラウザ不明",
       tokenHash: await tokenHash(newToken),

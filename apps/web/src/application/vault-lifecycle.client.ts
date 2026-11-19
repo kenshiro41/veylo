@@ -26,7 +26,7 @@ import {
 import { createItem, itemSchema } from "@veylo/core";
 import { request, ApiError } from "@veylo/api-client";
 import {
-  authenticate,
+  registerPasskey,
   reauthenticate,
   withSessionChange,
   type PasskeyKey,
@@ -91,12 +91,12 @@ export class VaultLifecycle {
     // The temporary password and its bundle live only in this setup ceremony.
     const initial = await setup(generateRecoveryKey(), recoveryKey);
     try {
-      const { session, bundle } = await authenticate("register", initial.bundle, (credential) =>
+      const { session, bundle } = await registerPasskey(initial.bundle, (credential) =>
         enablePasskeyAccess(initial.bundle, recoveryKey, credential, initial.keys),
       );
       if (session.userId !== initial.bundle.id || !session.approved)
         throw new Error("登録したアカウントを確認できませんでした");
-      return { ...initial, bundle: requireValue(bundle), session };
+      return { ...initial, bundle, session };
     } catch (error) {
       initial.keys.clear();
       throw error;

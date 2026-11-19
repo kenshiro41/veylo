@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { api, createVault, master, passkey, register, registerFixtureHooks } from "./veylo.fixture";
 import { humanCookie } from "../fixtures/human";
-import { keyResponseSchema, recordSchema } from "../../packages/shared/src/index";
+import { keyResponseSchema, recordSchema, sessionSchema } from "../../packages/shared/src/index";
 import { unlock } from "../../packages/crypto/src/index";
 
 registerFixtureHooks();
@@ -80,6 +80,90 @@ test("an authenticator without PRF cannot enable passwordless sync", async ({ pa
   expect((await api(page, "/me")).status).toBe(401);
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(page.getByRole("button", { name: "この端末だけで使う", exact: true })).toBeVisible();
+});
+
+test("ending sessions keeps this browser approved for reopening a synced vault", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await human(page);
+  await passkey(page, true);
+  await syncedSetup(page);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  const originalSession = sessionSchema.parse((await api(page, "/me")).body);
+  expect(originalSession.approved).toBe(true);
+
+  for (const action of ["セッションを終了", "すべてのセッションを終了"]) {
+    await settings(page);
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect((await api(page, "/me")).status).toBe(401);
+    await page.reload();
+    await human(page);
+    await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+    expect((await api(page, "/me")).body).toEqual(originalSession);
+  }
+});
+
+test("choosing a different account's passkey keeps this browser's approval", async ({
+  page,
+  browser,
+}) => {
+  const other = await browser.newContext();
+  const otherPage = await other.newPage();
+  await otherPage.goto("/");
+  await human(otherPage);
+  const foreign = await passkey(otherPage, true);
+  await syncedSetup(otherPage);
+  await expect(otherPage.getByLabel("ページタイトル")).toHaveValue("使い方");
+  const {
+    credentials: [credential],
+  } = await foreign.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: foreign.authenticatorId,
+  });
+  await other.close();
+
+  await page.goto("/");
+  await human(page);
+  const local = await passkey(page, true);
+  await syncedSetup(page);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  const originalSession = sessionSchema.parse((await api(page, "/me")).body);
+  await settings(page);
+  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.reload();
+  await human(page);
+  await local.cdp.send("WebAuthn.addCredential", {
+    authenticatorId: local.authenticatorId,
+    credential,
+  });
+  await page.evaluate((id) => {
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (options) =>
+      get({
+        ...options,
+        publicKey: options?.publicKey && {
+          ...options.publicKey,
+          allowCredentials: [{ type: "public-key", id: Uint8Array.fromBase64(id) }],
+        },
+      });
+  }, credential.credentialId);
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("別のアカウント");
+  expect((await api(page, "/me")).status).toBe(401);
+
+  await page.reload();
+  await human(page);
+  await local.cdp.send("WebAuthn.removeCredential", {
+    authenticatorId: local.authenticatorId,
+    credentialId: credential.credentialId,
+  });
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  expect((await api(page, "/me")).body).toEqual(originalSession);
 });
 
 test("migration removes the password path and stale clients cannot restore it", async ({

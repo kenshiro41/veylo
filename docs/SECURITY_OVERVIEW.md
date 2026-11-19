@@ -92,7 +92,7 @@ sequenceDiagram
   participant DB as D1
 
   B->>A: /auth/login/options
-  A->>DB: purpose=login の challenge と端末IDを保存
+  A->>DB: challenge、端末ID、指定されたアカウントIDを保存
   A-->>B: WebAuthn options + challenge Cookie
   B->>B: Passkeyで認証
   B->>A: /auth/login/verify + 署名応答
@@ -107,10 +107,10 @@ sequenceDiagram
   Note over B,A: pending端末は /me と logout 以外の保護APIを使えない
 ```
 
-1. ブラウザーは `/auth/login/options` を要求します。API は `login` 用の challenge を5分間保存し、ランダムな challenge Cookie を返します。ログイン challenge は特定ユーザーや既存セッションには束縛されません。
+1. ブラウザーは `/auth/login/options` を要求します。ローカルの保管庫またはアカウントがある場合は、そのアカウントIDを送ります。API は `login` 用の challenge にこのIDを記録し、5分間有効なランダムの challenge Cookie を返します。
 2. ブラウザーが discoverable Passkey で認証し、署名応答を `/auth/login/verify` へ送ります。API は Cookie のハッシュと目的を照合して challenge を一度だけ消費し、credential ID から登録済み公開鍵を取得します。
 3. API は userHandle が credential の所有者と一致すること、challenge、正確な Origin、RP ID、ユーザー検証と署名を検証します。認証器カウンターは以前の値との比較更新（CAS）を行い、競合した認証は再試行を要求します。
-4. 検証後、API は端末 Cookie を同じアカウントの端末トークンと照合します。認識済み端末が `approved` なら承認状態を維持します。Cookie がない・一致しない・端末が `revoked` の場合は新しい端末として登録し、状態を `pending` にします。既知の `pending` 端末は承認待ちのままです。
+4. 指定されたアカウントとパスキーの所有者が異なる場合、API は現在の端末 Cookie とセッションを保持したままログインを拒否します。ログインを続ける場合は、端末 Cookie をそのアカウントの端末トークンと照合します。認識済み端末が `approved` なら承認状態を維持します。Cookie がない・一致しない・端末が `revoked` の場合は新しい端末として登録し、状態を `pending` にします。既知の `pending` 端末は承認待ちのままです。
 5. ログイン成功時にはセッションを作成します。同じブラウザーから旧 session Cookie が送られた場合、その session だけを置き換えます。別ブラウザーの session は別の Cookie を持つため、この処理では削除されません。
 
 session Cookie は7日間、端末認識 Cookie は365日間有効です。いずれも独立したランダムトークンで、D1 にはトークン本体ではなく SHA-256 ハッシュを保存します。端末 Cookie がなくなれば、同じブラウザーであっても新しい端末として承認が必要になります。
