@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 import {
   report,
   attachmentUrl,
@@ -221,7 +222,7 @@ it("does not retain shared keys when locking during a background key import", as
     if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
     return { events: [], cursor: 0, more: false };
   });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   let release!: () => void;
   const candidateBlocked4 = new Promise<void>((candidateResolve5) => {
     release = candidateResolve5;
@@ -258,7 +259,7 @@ it("joins overlapping syncs and waits for changes requested during the first pas
     await candidateBlocked5;
     return { events: [], cursor: 0, more: false };
   });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const first = syncNow();
   await expect.poll(() => pulls).toBe(1);
   let finished = false;
@@ -280,7 +281,7 @@ it("propagates a shared sync failure to every caller and allows the next retry",
   });
   const fetch = vi.fn().mockReturnValue(response);
   vi.stubGlobal("fetch", fetch);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const first = syncNow();
   await expect.poll(() => fetch.mock.calls.length).toBe(1);
   const second = syncNow();
@@ -303,7 +304,7 @@ it("waits for synchronization requested while the previous result is being publi
     pulls++;
     return { events: [], cursor: 0, more: false };
   });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   let requested = false;
   const unsubscribe = useVault.subscribe((state) => {
     if (!requested && state.syncStatus === "同期済み") {

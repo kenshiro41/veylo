@@ -24,6 +24,8 @@ flowchart LR
 
 Presentation は `apps/web/src/ui`。フォームと BlockNote のイベントをユースケースへ渡し、鍵や Dexie を直接操作しません。Application は `apps/web/src/application` と `packages/sync`。Domain は `packages/core`。Infrastructure は `crypto`、`storage`、`api-client`、`db`、`auth` です。`shared` はバージョン付き転送形式の検証です。
 
+サーバー接続は `VaultAccount` が扱い、ローカル保管庫の解除と鍵の寿命は `VaultLifecycle` が扱います。受信した鍵束は候補として保存し、ブラウザーで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。[認証・保管庫・復旧](AUTHENTICATION.md)
+
 | モジュール                                         | 所有する責務                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `ui/app.client`                                    | 保管庫の段階に応じた画面の組立て、表示中パネル、初回の復旧キー表示               |
@@ -62,7 +64,7 @@ IndexedDB の `veylo-v1`:
 | revisions   | 暗号化リビジョン。確認済みの同期バージョンも保持               |
 | conflicts   | 競合したローカル / リモートの両暗号文                          |
 | attachments | 暗号化ファイルとアップロード状態                               |
-| meta        | ラップ済み鍵束、鍵束バージョン、カーソル、接続アカウントID     |
+| meta        | ラップ済み鍵束、鍵束バージョン、鍵束の候補、カーソル、接続アカウントID |
 
 ストアにタイトル、本文、タグ、親子関係、マスターパスワード、ファイル名を平文で保存しません。復号後の一覧と検索はメモリ上だけです。書込みはシリアル化し、IndexedDB トランザクションで items・queue・revisions を一緒に更新します。通信に失敗しても outbox は消しません。
 

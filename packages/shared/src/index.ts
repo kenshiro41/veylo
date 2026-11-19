@@ -38,6 +38,24 @@ export const keyBundleSchema = z
       new Set(b.vaults.map((v) => v.id)).size === b.vaults.length,
   );
 export type KeyBundle = z.infer<typeof keyBundleSchema>;
+function sameRecoveryEnvelope(previous: Envelope, next?: Envelope) {
+  return next?.iv === previous.iv && next.data === previous.data;
+}
+export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
+  return previous.vaults.every((vault) => {
+    const updated = next.vaults.find((entry) => entry.id === vault.id && entry.kind === vault.kind);
+    if (!updated || updated.keyVersion < vault.keyVersion) return false;
+    const history = new Map(updated.previous.map((key) => [key.keyVersion, key.recovery]));
+    const current =
+      updated.keyVersion === vault.keyVersion ? updated.recovery : history.get(vault.keyVersion);
+    return (
+      sameRecoveryEnvelope(vault.recovery, current) &&
+      vault.previous.every(({ keyVersion, recovery }) =>
+        sameRecoveryEnvelope(recovery, history.get(keyVersion)),
+      )
+    );
+  });
+}
 export const encryptedItemSchema = z.object({
   id: idSchema,
   vaultId: idSchema,
@@ -165,10 +183,12 @@ export const sessionSchema = z.object({
   userId: idSchema,
   deviceId: idSchema,
 });
+export type Session = z.infer<typeof sessionSchema>;
 export const keyResponseSchema = z.object({
-  bundle: keyBundleSchema.nullable(),
-  version: z.number().int().nonnegative(),
+  bundle: keyBundleSchema,
+  version: z.number().int().positive(),
 });
+export type KeyResponse = z.infer<typeof keyResponseSchema>;
 export const keyVersionSchema = z.object({ version: z.number().int().positive() });
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

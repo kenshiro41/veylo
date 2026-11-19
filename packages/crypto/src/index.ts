@@ -12,6 +12,7 @@ import {
 import {
   encoder,
   encode,
+  decode,
   random,
   aes,
   seal,
@@ -25,6 +26,32 @@ export { encode, decode, seal, open, derive, itemKey, type Unlocked } from "./pr
 export * from "./workspaces";
 const wrapAAD = (bundleId: string, vaultId: string, version: number, purpose: string) =>
   JSON.stringify(["veylo", 1, "vmk", bundleId, vaultId, version, purpose]);
+async function recoveryWrappingKey(secret: string) {
+  const normalized = secret.trim();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(normalized)) throw new Error("復旧キーの形式を確認してください");
+  const raw = decode(normalized);
+  try {
+    return await aes(raw);
+  } finally {
+    raw.fill(0);
+  }
+}
+
+async function unwrapVaultKey(
+  key: CryptoKey,
+  { bundleId, vaultId }: { bundleId: string; vaultId: string },
+  wrapped: KeyBundle["vaults"][number]["previous"][number],
+  purpose: "master" | "recovery",
+) {
+  const raw = await open(
+    key,
+    wrapped[purpose],
+    wrapAAD(bundleId, vaultId, wrapped.keyVersion, purpose),
+  );
+  if (raw.length === 32) return raw;
+  raw.fill(0);
+  throw new Error("保管庫の鍵の長さが不正です");
+}
 async function validateNewPassword(password: string) {
   if (password.length < 12) throw new Error("マスターパスワードは12文字以上にしてください");
   const [{ ZxcvbnFactory }, common, en] = await Promise.all([
@@ -55,7 +82,7 @@ export async function setup(password: string) {
     parallelism: 1,
   };
   const kek = await derive(password, kdf);
-  const rk = await aes(recoveryKey);
+  const rk = await recoveryWrappingKey(recoveryKey);
   const vid = crypto.randomUUID();
   const raw = random();
   try {
@@ -79,10 +106,11 @@ async function unlockVaultKeys(
   vault: KeyBundle["vaults"][number],
 ) {
   for (const wrapped of [...vault.previous, vault]) {
-    const raw = await open(
+    const raw = await unwrapVaultKey(
       key,
-      recovery ? wrapped.recovery : wrapped.master,
-      wrapAAD(bundleId, vault.id, wrapped.keyVersion, recovery ? "recovery" : "master"),
+      { bundleId, vaultId: vault.id },
+      wrapped,
+      recovery ? "recovery" : "master",
     );
     try {
       const vmk = await aes(raw);
@@ -99,7 +127,7 @@ export async function unlock(
   recovery = false,
 ): Promise<Unlocked> {
   const bundle = keyBundleSchema.parse(input);
-  const key = recovery ? await aes(password) : await derive(password, bundle.kdf);
+  const key = recovery ? await recoveryWrappingKey(password) : await derive(password, bundle.kdf);
   const keys: Unlocked = new Map();
   for (const vault of bundle.vaults) {
     await unlockVaultKeys(keys, { bundleId: bundle.id, key, recovery }, vault);
@@ -114,16 +142,17 @@ export async function changePassword(
 ): Promise<KeyBundle> {
   const bundle = keyBundleSchema.parse(input);
   await validateNewPassword(password);
-  const oldKey = recovery ? await aes(old) : await derive(old, bundle.kdf);
+  const oldKey = recovery ? await recoveryWrappingKey(old) : await derive(old, bundle.kdf);
   const kdf = { ...bundle.kdf, salt: encode(random(16)) };
   const next = await derive(password, kdf);
   const vaults = [];
   for (const v of bundle.vaults) {
     const rewrap = async (wrapped: (typeof v.previous)[number]) => {
-      const raw = await open(
+      const raw = await unwrapVaultKey(
         oldKey,
-        recovery ? wrapped.recovery : wrapped.master,
-        wrapAAD(bundle.id, v.id, wrapped.keyVersion, recovery ? "recovery" : "master"),
+        { bundleId: bundle.id, vaultId: v.id },
+        wrapped,
+        recovery ? "recovery" : "master",
       );
       try {
         return {
@@ -207,21 +236,19 @@ export async function rotateVault(
 ) {
   const bundle = keyBundleSchema.parse(input);
   const kek = await derive(password, bundle.kdf);
-  const rk = await aes(recoveryKey);
+  const rk = await recoveryWrappingKey(recoveryKey);
   const vault = bundle.vaults.find((v) => v.id === vaultId);
   if (!vault) throw new Error("Vault が見つかりません");
-  const old = await open(
-    kek,
-    vault.master,
-    wrapAAD(bundle.id, vault.id, vault.keyVersion, "master"),
-  );
-  old.fill(0);
-  const recovered = await open(
-    rk,
-    vault.recovery,
-    wrapAAD(bundle.id, vault.id, vault.keyVersion, "recovery"),
-  );
-  recovered.fill(0);
+  const identity = { bundleId: bundle.id, vaultId };
+  const old = await unwrapVaultKey(kek, identity, vault, "master");
+  try {
+    const recovered = await unwrapVaultKey(rk, identity, vault, "recovery");
+    const matches = recovered.every((byte, i) => byte === old[i]);
+    recovered.fill(0);
+    if (!matches) throw new Error("マスターパスワードと復旧キーの鍵が一致しません");
+  } finally {
+    old.fill(0);
+  }
   const raw = random();
   const keyVersion = vault.keyVersion + 1;
   try {
@@ -322,6 +349,6 @@ export async function verifyBackup(input: unknown, password: string, recovery = 
   if (expected.length !== actual.length || expected.some((n, i) => n !== actual[i]))
     throw new Error("バックアップの改ざんを検出しました");
   for (const item of backup.items) await decryptItem(itemKey(keys, item), item);
-  for (const asset of backup.attachments) await decryptAttachment(keys, asset);
+  for (const asset of backup.attachments) (await decryptAttachment(keys, asset)).fill(0);
   return { backup, keys };
 }

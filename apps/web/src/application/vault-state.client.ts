@@ -2,13 +2,14 @@ import type * as PageCrdt from "./page-crdt.client";
 import { type VaultSocket } from "./page-socket.client";
 import { type Item } from "@veylo/core";
 import { type Unlocked } from "@veylo/crypto";
-import { type KeyBundle, type Workspace } from "@veylo/shared";
+import { type KeyBundle, type KeyResponse, type Session, type Workspace } from "@veylo/shared";
 import { create } from "zustand";
 import { LocalStore } from "@veylo/storage";
 import { type PageDocument } from "./page-crdt.client";
 interface State {
   phase: "loading" | "setup" | "locked" | "open";
   bundle?: KeyBundle;
+  pendingKeys?: KeyResponse;
   items: Item[];
   selected: string | null;
   pending: number;
@@ -16,9 +17,7 @@ interface State {
   saveFailed: boolean;
   conflicts: number;
   syncStatus: string;
-  cloud: boolean;
-  approved: boolean;
-  deviceId?: string;
+  session: Session | null;
   error: string;
   workspaces: (Workspace & { name: string })[];
   workspaceId: string | null;
@@ -33,8 +32,7 @@ export const useVault = create<State>(() => ({
   saveFailed: false,
   conflicts: 0,
   syncStatus: "この端末に保存",
-  cloud: false,
-  approved: false,
+  session: null,
   error: "",
   workspaces: [],
   workspaceId: null,

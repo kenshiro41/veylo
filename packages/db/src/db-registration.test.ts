@@ -1,9 +1,23 @@
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 import { requireValue } from "../../../tests/fixtures/required";
 import { expect, it, vi } from "vitest";
-import { database, eq, schema } from "./index";
+import { database, eq, schema, D1AccountRepository } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
 registerFixtureHooks();
+it("registers a spare credential under an approved session and never replaces an existing ID", async () => {
+  const input = await register();
+  const userId = input.bundle.id;
+  const scoped = new D1AccountRepository(d1, input.sessionHash, 300000);
+  const spare = { ...input.credential, id: crypto.randomUUID() };
+  expect(await scoped.addPasskey(userId, spare)).toBe(true);
+  expect(await scoped.addPasskey(userId, { ...spare, publicKey: "different" })).toBe(false);
+  expect(await scoped.passkey(spare.id)).toMatchObject({ ...spare, userId });
+  expect(await scoped.passkeyIds(userId)).toHaveLength(2);
+  await scoped.removeSession(input.sessionHash);
+  await expect(scoped.addPasskey(userId, { ...spare, id: crypto.randomUUID() })).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
+});
 it("registers account, credential, session and normalized vault keys atomically", async () => {
   const input = await register();
   expect(await accounts.account(input.bundle.id)).toMatchObject({

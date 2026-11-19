@@ -237,7 +237,7 @@ const syncIcons: Record<string, string> = {
 function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
   const state = useVault(
     useShallow((candidateState) => ({
-      canSync: candidateState.cloud && candidateState.approved,
+      canSync: candidateState.session?.approved && !candidateState.pendingKeys,
       pending: candidateState.pending,
       unsaved: candidateState.unsaved,
       saveFailed: candidateState.saveFailed,

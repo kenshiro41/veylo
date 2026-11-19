@@ -53,14 +53,14 @@ async function validAccess(c: Ctx, access: z.infer<typeof workspaceAccessSchema>
 }
 workspacesRoutes.post("/api/workspaces", async (c) => {
   const workspace = workspaceSchema
-    .omit({ role: true })
+    .pick({ id: true, ownerId: true })
     .extend({ access: workspaceAccessSchema, metadata: envelopeSchema })
     .parse(await c.req.json());
   const userId = currentSession(c).userId;
   if (workspace.ownerId !== userId) throw new HTTPException(400);
   await validAccess(c, workspace.access);
   await accounts(c).createWorkspace(userId, workspace);
-  return c.json(workspace, 201);
+  return c.json({ ...workspace, keyVersion: 1, role: "editor" }, 201);
 });
 workspacesRoutes.put("/api/workspaces/:id", async (c) => {
   const id = idSchema.parse(c.req.param("id"));

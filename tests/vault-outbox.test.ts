@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 const fail = () => {
   throw new DOMException("disk full", "QuotaExceededError");
 };
@@ -5,7 +6,6 @@ import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixtur
 import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
 import { syncEvent } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
 import { expect, it, vi } from "vitest";
 import {
   add,
@@ -183,10 +183,10 @@ it("initializes for local use when unauthenticated and does not bind a different
     vi.fn().mockResolvedValue(Response.json({ error: "AUTH_REQUIRED" }, { status: 401 })),
   );
   await initialize();
-  expect(useVault.getState()).toMatchObject({ phase: "locked", cloud: false, approved: false });
-  mockApi(() => ({ approved: true, userId: crypto.randomUUID() }));
+  expect(useVault.getState()).toMatchObject({ phase: "locked", session: null });
+  mockApi(() => ({ approved: true, userId: crypto.randomUUID(), deviceId: crypto.randomUUID() }));
   await initialize();
-  expect(useVault.getState().cloud).toBe(false);
+  expect(useVault.getState().session).toBeNull();
   await db.meta.delete("bundle");
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
   await initialize();
@@ -208,16 +208,28 @@ it("loads remote keys, rejects rollback and substitution, and locks after a key 
   expect(await db.bundle()).toEqual(initial.bundle);
   mockApi(() => ({ bundle: changed, version: 3 }));
   await connectKeys();
-  expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: changed, items: [] });
-  expect((await db.meta.get("keyVersion"))?.value).toBe(3);
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    bundle: initial.bundle,
+    pendingKeys: { bundle: changed, version: 3 },
+    items: [],
+  });
+  expect((await db.meta.get("keyVersion"))?.value).toBe(2);
 });
-it("uploads a local key bundle only when the cloud has none", async () => {
-  const fetch = mockApi((path, body, method) =>
-    method === "POST" ? { version: 1 } : { bundle: null, version: 0 },
-  );
-  await connectKeys();
-  expect(jsonBody(fetch.mock.calls[1][1])).toEqual({ bundle: initial.bundle, baseVersion: 0 });
-  expect((await db.meta.get("keyVersion"))?.value).toBe(1);
+it("rejects a key update that would invalidate an already issued recovery key", async () => {
+  const damaged = structuredClone(initial.bundle);
+  damaged.vaults[0].recovery = damaged.vaults[0].master;
+  mockApi(() => ({ bundle: damaged, version: 2 }));
+  await expect(connectKeys()).rejects.toThrow("復旧キー");
+  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await db.meta.get("pendingKeys")).toBeUndefined();
+});
+it("leaves the local key bundle alone when the server responds with an empty bundle", async () => {
+  const fetch = mockApi(() => ({ bundle: null, version: 0 }));
+  await expect(connectKeys()).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(await db.bundle()).toEqual(initial.bundle);
+  expect((await db.meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it("keeps the vault unlocked when remote keys differ only in JSON property order", async () => {
   const { v, id, kdf, vaults } = initial.bundle;
@@ -227,29 +239,45 @@ it("keeps the vault unlocked when remote keys differ only in JSON property order
   await save(createItem());
   expect(await db.items.count()).toBe(1);
 });
-it("locks and persists a first remote bundle when no local vault exists", async () => {
+it("stages a first remote bundle and commits it only when the new device can unlock it", async () => {
   await lockVault();
   await db.meta.delete("bundle");
   useVault.setState({ bundle: undefined, phase: "setup" });
   mockApi(() => ({ bundle: initial.bundle, version: 1 }));
   await connectKeys();
+  expect(await db.bundle()).toBeUndefined();
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    pendingKeys: { bundle: initial.bundle },
+  });
+  await expect(openVault("incorrect password")).rejects.toThrow();
+  expect(await db.bundle()).toBeUndefined();
+  await openVault(password);
   expect(await db.bundle()).toEqual(initial.bundle);
-  expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: initial.bundle });
+  expect(useVault.getState()).toMatchObject({
+    phase: "open",
+    bundle: initial.bundle,
+    pendingKeys: undefined,
+  });
 });
 it("checks device approval and avoids synchronization while pending", async () => {
-  const fetch = mockApi(() => ({ approved: false }));
+  const fetch = mockApi(() => ({
+    approved: false,
+    userId: initial.bundle.id,
+    deviceId: crypto.randomUUID(),
+  }));
   expect(await checkApproval()).toBe(false);
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(useVault.getState().approved).toBe(false);
+  expect(useVault.getState().session?.approved).toBe(false);
 });
 it("skips synchronization unless connected, approved, and online", async () => {
   const fetch = mockApi(() => {
     throw new Error("unexpected request");
   });
   await syncNow();
-  useVault.setState({ cloud: true });
+  useVault.setState({ session: testSession(false) });
   await syncNow();
-  useVault.setState({ approved: true });
+  useVault.setState({ session: testSession() });
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   await expect(syncNow()).rejects.toThrow("オフライン");
   expect(fetch).not.toHaveBeenCalled();
@@ -258,7 +286,7 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
   const item = createItem();
   await save(item);
   const attachment = await uploadAttachment(new File(["file bytes"], "secret.txt"), item);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const fetch = mockApi((path, body) => {
     if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
     if (path.startsWith("/api/files/")) return { id: attachment.slice(11) };
@@ -294,7 +322,7 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
   await expect.poll(() => useVault.getState().error).toContain("端末承認");
 });
 it("announces network failures from background synchronization through the retry indicator", async () => {
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
   syncInBackground();
   await expect.poll(() => useVault.getState().syncStatus).toBe("同期を再試行します");

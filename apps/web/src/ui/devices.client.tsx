@@ -8,6 +8,7 @@ import {
   checkApproval,
   syncNow,
   disconnect,
+  addPasskey,
   reauthenticate,
   report,
 } from "../application/vault.client";
@@ -32,7 +33,7 @@ async function changeDevice(id: string, action: "approve" | "revoke") {
 }
 
 function usePendingDeviceApproval() {
-  const id = useVault((state) => state.deviceId);
+  const id = useVault((state) => state.session?.deviceId);
   const { busy, message, perform } = useAsyncAction();
   const copy = () =>
     perform(async () => {
@@ -57,7 +58,7 @@ export function PendingDeviceApproval() {
 }
 
 function useLinkedDeviceApproval(id: string) {
-  const connected = useVault((state) => state.cloud && state.approved);
+  const connected = useVault((state) => state.session?.approved);
   const [target, setTarget] = useState<Device | null>();
   const { busy, message, perform } = useAsyncAction();
   useEffect(() => {
@@ -122,9 +123,9 @@ export function DeviceApprovalDialog({
 }
 
 function useDeviceSettingsModel({ close }: { close: () => void }) {
-  const cloud = useVault((state) => state.cloud);
-  const approved = useVault((state) => state.approved);
-  const currentDeviceId = useVault((state) => state.deviceId);
+  const cloud = useVault((state) => !!state.session);
+  const approved = useVault((state) => state.session?.approved);
+  const currentDeviceId = useVault((state) => state.session?.deviceId);
   const { busy, message, perform } = useAsyncAction();
   const [approvalId, setApprovalId] = useState("");
   const [data, setData] = useState<{ devices: Device[]; sessionCount: number }>({
@@ -151,6 +152,7 @@ function useDeviceSettingsModel({ close }: { close: () => void }) {
   const handleClick5 = () => perform(syncNow, "同期を実行しました");
   const handleClick6 = () => perform(disconnect, "", close);
   const handleClick7 = () => perform(() => disconnect(true), "", close);
+  const registerSpare = () => perform(addPasskey, "予備のパスキーを登録しました");
   const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setApprovalId(e.target.value);
   const rows = data.devices.map((device) => {
@@ -174,7 +176,8 @@ function useDeviceSettingsModel({ close }: { close: () => void }) {
     handleClick4: handleClick4,
     handleClick5: handleClick5,
     handleClick6: handleClick6,
-    handleClick7: handleClick7,
+    handleClick7,
+    registerSpare,
     data,
     approvalId,
     handleChange: handleChange,
@@ -195,6 +198,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
     handleClick5,
     handleClick6,
     handleClick7,
+    registerSpare,
     data,
     approvalId,
     handleChange,
@@ -232,6 +236,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
           handleClick6={handleClick6}
           busy={busy}
           handleClick7={handleClick7}
+          registerSpare={registerSpare}
           data={data}
           approvalId={approvalId}
           handleChange={handleChange}
@@ -248,6 +253,7 @@ function ApprovedDevices({
   handleClick6,
   busy,
   handleClick7,
+  registerSpare,
   data,
   approvalId,
   handleChange,
@@ -258,16 +264,24 @@ function ApprovedDevices({
   handleClick6: ReturnType<typeof useDeviceSettingsModel>["handleClick6"];
   busy: ReturnType<typeof useDeviceSettingsModel>["busy"];
   handleClick7: ReturnType<typeof useDeviceSettingsModel>["handleClick7"];
+  registerSpare: ReturnType<typeof useDeviceSettingsModel>["registerSpare"];
   data: ReturnType<typeof useDeviceSettingsModel>["data"];
   approvalId: ReturnType<typeof useDeviceSettingsModel>["approvalId"];
   handleChange: ReturnType<typeof useDeviceSettingsModel>["handleChange"];
   rows: ReturnType<typeof useDeviceSettingsModel>["rows"];
   currentDeviceId: ReturnType<typeof useDeviceSettingsModel>["currentDeviceId"];
 }) {
+  const readyToSync = useVault((state) => !state.pendingKeys);
   return (
     <>
       <div className="modal-actions">
-        <Button label="今すぐ同期" icon={<Icon name="sync" />} onClick={handleClick5} />
+        <Button
+          label="今すぐ同期"
+          icon={<Icon name="sync" />}
+          isDisabled={!readyToSync}
+          onClick={handleClick5}
+        />
+        <Button label="予備のパスキーを登録" isLoading={busy} onClick={registerSpare} />
         <Button label="セッションを終了" onClick={handleClick6} />
         <Button label="すべてのセッションを終了" isLoading={busy} onClick={handleClick7} />
       </div>

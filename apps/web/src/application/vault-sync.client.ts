@@ -129,7 +129,7 @@ export class VaultSync {
     await merge;
   };
   reportSyncFailure = (error: unknown) => {
-    if (useVault.getState().cloud) set({ syncStatus: "同期を再試行します" }); // Network failures keep the outbox and use the retry indicator; other failures need a notice.
+    if (useVault.getState().session) set({ syncStatus: "同期を再試行します" }); // Network failures keep the outbox and use the retry indicator; other failures need a notice.
     if (!(error instanceof TypeError)) this.actions().report(error);
   };
   syncInBackground = ({
@@ -150,13 +150,13 @@ export class VaultSync {
     if (!this.runtime.socket?.check()) this.syncInBackground();
   };
   private retryInitialization() {
-    if (!this.runtime.retryInitialization || useVault.getState().cloud) return false;
+    if (!this.runtime.retryInitialization || useVault.getState().session) return false;
     this.actions().initialize().catch(this.reportSyncFailure);
     return true;
   }
   private checkPendingApproval() {
-    const { cloud, approved } = useVault.getState();
-    if (!cloud || approved) return false;
+    const { session } = useVault.getState();
+    if (!session || session.approved) return false;
     this.actions().checkApproval().catch(this.reportSyncFailure);
     return true;
   }
@@ -211,7 +211,8 @@ export class VaultSync {
   };
   private sync = (work: SyncWork): Promise<void> => {
     const state = useVault.getState();
-    if (!state.cloud || !state.approved || this.runtime.changingWorkspace) return Promise.resolve();
+    if (!state.session?.approved || this.runtime.changingWorkspace) return Promise.resolve();
+    if (state.pendingKeys && state.phase === "open") return Promise.resolve();
     this.request(work);
     if (this.runtime.syncDone) {
       this.runtime.syncAgain = true;
@@ -247,8 +248,7 @@ export class VaultSync {
     const state = useVault.getState();
     return (
       this.runtime.syncAgain &&
-      state.cloud &&
-      state.approved &&
+      state.session?.approved &&
       navigator.onLine &&
       !this.runtime.changingWorkspace
     );
@@ -257,7 +257,7 @@ export class VaultSync {
     this.runtime.syncAgain = false;
     await this.runtime.writes;
     if (work.keys) await this.actions().connectKeys();
-    if (!useVault.getState().cloud) return false;
+    if (!useVault.getState().session) return false;
     if (useVault.getState().phase !== "open") {
       set({ syncStatus: "保管庫を解除して同期してください" });
       return false;

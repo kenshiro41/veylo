@@ -36,8 +36,8 @@ export function useAppLifecycle(onLocked: () => void) {
     const timer = setInterval(expired, 5000);
     const poll = () => {
       if (document.hidden || expired() || !navigator.onLine) return;
-      const { phase, bundle, cloud, approved } = useVault.getState();
-      if (phase === "locked" && bundle && (!cloud || approved)) return;
+      const { phase, bundle, session } = useVault.getState();
+      if (phase === "locked" && bundle && session?.approved !== false) return;
       pollSync();
     };
     let polling = setInterval(poll, 30000);
@@ -86,7 +86,7 @@ export function useAppLifecycle(onLocked: () => void) {
 function useVaultConnection() {
   useEffect(() => {
     const scope = (state: ReturnType<typeof useVault.getState>) =>
-      state.phase === "open" && state.cloud && state.approved ? state.workspaceId : null;
+      state.phase === "open" && state.session?.approved ? state.workspaceId : null;
     let close = watchVault();
     const unsubscribe = useVault.subscribe((state, previous) => {
       if (scope(state) === scope(previous)) return;

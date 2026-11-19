@@ -24,8 +24,10 @@ function useRestoreDialogModel({ close }: { close: () => void }) {
     setFile(e.target.files?.[0]);
   const handleChange2: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setPassword(e.target.value);
-  const handleChange3: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+  const handleChange3: NonNullable<ComponentProps<"input">["onChange"]> = (e) => {
     setRecovery(e.target.checked);
+    setPassword("");
+  };
   return {
     close,
     handleSubmit: handleSubmit,
@@ -50,10 +52,17 @@ export default function RestoreDialog({ close }: { close: () => void }) {
           <input type="file" accept=".json,.veylo" required onChange={handleChange} />
         </Field>
         <Field label={recovery ? "復旧キー" : "マスターパスワード"}>
-          <input type="password" required value={password} onChange={handleChange2} />
+          <input
+            type="password"
+            autoComplete={recovery ? "off" : "current-password"}
+            required
+            value={password}
+            onChange={handleChange2}
+            disabled={busy}
+          />
         </Field>
         <label className="checkbox">
-          <input type="checkbox" checked={recovery} onChange={handleChange3} />
+          <input type="checkbox" checked={recovery} onChange={handleChange3} disabled={busy} />
           復旧キーを使う
         </label>
         <Button label="検証して復元" type="submit" variant="primary" isLoading={busy} />

@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 import {
   report,
   backup,
@@ -71,7 +72,7 @@ it("SA-02: preserves pending shared edits and merges a valid repair after key ro
       return syncPullResponse(path, events);
     }),
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   try {
     await syncNow();
     expect(await db.items.get(page.id)).toEqual(before);
@@ -131,7 +132,7 @@ it("SA-02: does not isolate an update or advance receipt when locking during GCM
     await gate.promise;
     return decrypt(...args);
   });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const syncing = expect(syncNow()).rejects.toThrow("ロック");
   try {
     await entered.promise;
@@ -175,14 +176,14 @@ it("rejects an authenticated shared page colliding with a personal page ID", asy
       ? { bundle: initial.bundle, version: 1 }
       : { events: [event], cursor: event.cursor, more: false },
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("保管庫が一致しません");
   expect(await db.items.toArray()).toEqual(before);
   expect(await db.revisions.toArray()).toEqual(revisions);
   expect(await db.conflicts.count()).toBe(0);
   expect(await db.meta.get(`cursor:${shared.id}`)).toBeUndefined();
   expect(await db.meta.get(`sync-head:${shared.id}`)).toBeUndefined();
-  useVault.setState({ cloud: false, approved: false });
+  useVault.setState({ session: null });
   await switchWorkspace(initial.bundle.vaults[0].id);
   expect(useVault.getState().items).toEqual([personal]);
 });
@@ -211,7 +212,7 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
       ? { bundle: initial.bundle, version: 1 }
       : { events: [event], cursor: event.cursor, more: false },
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
   const before = await db.items.toArray();
@@ -246,7 +247,7 @@ it("does not advance local history based on a realtime hint", async () => {
       ? { bundle: initial.bundle, version: 1 }
       : { events: [], cursor: 0, more: false },
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const stop = requireValue(watchVault());
   try {
     await expect.poll(() => typeof receive).toBe("function");

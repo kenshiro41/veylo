@@ -8,6 +8,7 @@ import {
   cookieName,
   cookie,
   object,
+  recent,
 } from "./context";
 import { Hono } from "hono";
 import { type ChallengePurpose } from "@veylo/db";
@@ -52,32 +53,27 @@ async function consume(c: Ctx, purpose: ChallengePurpose) {
   if (!row) throw new HTTPException(400, { message: "CHALLENGE_EXPIRED" });
   return row;
 }
-authRoutes.post("/api/auth/register/options", async (c) => {
-  const { bundleId } = z.object({ bundleId: idSchema }).parse(await c.req.json());
-  if (await accounts(c).account(bundleId))
-    throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
-  const options = await generateRegistrationOptions({
+function registrationOptions(c: Ctx, userId: string, excludeCredentials?: { id: string }[]) {
+  return generateRegistrationOptions({
     rpName: "Veylo",
     rpID: c.env.RP_ID,
-    userID: new TextEncoder().encode(bundleId),
-    userName: bundleId,
+    userID: new TextEncoder().encode(userId),
+    userName: userId,
+    excludeCredentials,
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });
-  await challenge(c, "register", options.challenge, { userId: bundleId });
-  return c.json(options);
-});
-authRoutes.post("/api/auth/register/verify", async (c) => {
-  const ch = await consume(c, "register");
-  const { response, bundle } = z
-    .object({ response: object<RegistrationResponseJSON>(), bundle: keyBundleSchema })
-    .parse(await c.req.json());
-  if (ch.userId !== bundle.id) throw new HTTPException(400);
+}
+async function verifiedCredential(
+  c: Ctx,
+  response: RegistrationResponseJSON,
+  expectedChallenge: string,
+) {
   let verified;
   try {
     verified = await verifyRegistrationResponse({
       response,
-      expectedChallenge: ch.challenge,
+      expectedChallenge,
       expectedOrigin: c.env.APP_ORIGIN,
       expectedRPID: c.env.RP_ID,
       requireUserVerification: true,
@@ -88,26 +84,63 @@ authRoutes.post("/api/auth/register/verify", async (c) => {
   if (!verified.verified) throw new HTTPException(400);
   if (!Object.hasOwn(verified, "registrationInfo")) throw new HTTPException(400);
   const { credential } = verified.registrationInfo;
+  return {
+    id: credential.id,
+    publicKey: base64(credential.publicKey),
+    counter: credential.counter,
+    transports: credential.transports ?? [],
+  };
+}
+authRoutes.post("/api/auth/register/options", async (c) => {
+  const { bundleId } = z.object({ bundleId: idSchema }).parse(await c.req.json());
+  if (await accounts(c).account(bundleId))
+    throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
+  const options = await registrationOptions(c, bundleId);
+  await challenge(c, "register", options.challenge, { userId: bundleId });
+  return c.json(options);
+});
+authRoutes.post("/api/auth/register/verify", async (c) => {
+  const ch = await consume(c, "register");
+  const { response, bundle } = z
+    .object({ response: object<RegistrationResponseJSON>(), bundle: keyBundleSchema })
+    .parse(await c.req.json());
+  if (ch.userId !== bundle.id) throw new HTTPException(400);
+  const credential = await verifiedCredential(c, response, ch.challenge);
   const now = Date.now();
   const sessionToken = randomToken();
   const deviceToken = randomToken();
+  const previous = getCookie(c, cookieName(c, "session"));
   await accounts(c).register({
     bundle,
     deviceId: ch.deviceId,
     deviceHash: await tokenHash(deviceToken),
     name: deviceName(c.req.header("User-Agent")) ?? "OS不明 · ブラウザ不明",
     sessionHash: await tokenHash(sessionToken),
+    ...(previous ? { previousSessionHash: await tokenHash(previous) } : {}),
     expiresAt: now + SESSION_LIFETIME,
-    credential: {
-      id: credential.id,
-      publicKey: base64(credential.publicKey),
-      counter: credential.counter,
-      transports: credential.transports ?? [],
-    },
+    credential,
   });
   cookie(c, "session", sessionToken, SESSION_LIFETIME / 1000);
   cookie(c, "device", deviceToken, 365 * 86400);
   return c.json({ userId: bundle.id, deviceId: ch.deviceId, approved: true });
+});
+authRoutes.post("/api/auth/passkeys/options", async (c) => {
+  recent(c);
+  const { userId, id: sessionId } = currentSession(c);
+  const options = await registrationOptions(c, userId, await accounts(c).passkeyIds(userId));
+  await challenge(c, "add-passkey", options.challenge, { userId, sessionId });
+  return c.json(options);
+});
+authRoutes.post("/api/auth/passkeys/verify", async (c) => {
+  recent(c);
+  const { userId, id: sessionId } = currentSession(c);
+  const ch = await consume(c, "add-passkey");
+  if (ch.sessionId !== sessionId || ch.userId !== userId) throw new HTTPException(400);
+  const response = object<RegistrationResponseJSON>().parse(await c.req.json());
+  const credential = await verifiedCredential(c, response, ch.challenge);
+  if (!(await accounts(c, true).addPasskey(userId, credential)))
+    throw new HTTPException(409, { message: "PASSKEY_EXISTS" });
+  return c.json({ ok: true }, 201);
 });
 async function authOptions(c: Ctx, purpose: "login" | "reauth") {
   const options = await generateAuthenticationOptions({

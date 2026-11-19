@@ -1,6 +1,6 @@
 import { currentSession, type AppEnv, accounts, cookie, recent } from "./context";
 import { Hono } from "hono";
-import { requireValue, idSchema, keyBundleSchema } from "@veylo/shared";
+import { requireValue, idSchema, keyBundleSchema, preservesRecoveryKeys } from "@veylo/shared";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
 export const accountRoutes = new Hono<AppEnv>();
@@ -18,16 +18,12 @@ accountRoutes.post("/api/keys", async (c) => {
   const current = await db.account(userId);
   if (!current || current.bundleVersion !== baseVersion)
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  const previous = keyBundleSchema.parse(current.bundle);
   const valid =
     bundle.id === userId &&
-    current.bundle.vaults.every((v) =>
-      bundle.vaults.some(
-        (n) =>
-          n.id === v.id &&
-          n.kind === v.kind &&
-          (n.keyVersion === v.keyVersion || n.keyVersion === v.keyVersion + 1) &&
-          n.previous.length >= v.previous.length,
-      ),
+    preservesRecoveryKeys(previous, bundle) &&
+    previous.vaults.every((v) =>
+      bundle.vaults.some((n) => n.id === v.id && n.keyVersion <= v.keyVersion + 1),
     );
   if (!valid) throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" }); // The migration trigger updates normalized key rows in this same CAS transaction.
   const result = await db.updateKeys(userId, bundle, baseVersion);

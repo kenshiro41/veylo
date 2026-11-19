@@ -30,6 +30,40 @@ import { requireValue } from "../../../tests/fixtures/required";
 import { app } from "./index";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
+it("uses the current approved passkey session for creation without requiring another assertion", async () => {
+  const workspace = {
+    id: crypto.randomUUID(),
+    ownerId: userId,
+    metadata: bundle.vaults[0].master,
+    access: { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: bundle.vaults[0].master },
+  };
+  expect(await result(await call("/workspaces", workspace, "POST", { Cookie: "" }))).toMatchObject({
+    status: 401,
+    body: { error: "AUTH_REQUIRED" },
+  });
+  accounts.session.mockImplementationOnce(async () => {});
+  expect(await result(await call("/workspaces", workspace))).toMatchObject({
+    status: 401,
+    body: { error: "SESSION_EXPIRED" },
+  });
+  accounts.session.mockResolvedValueOnce({ session, device: { status: "pending" } });
+  expect(await result(await call("/workspaces", workspace))).toMatchObject({
+    status: 403,
+    body: { error: "DEVICE_APPROVAL_REQUIRED" },
+  });
+  expect(accounts.createWorkspace).not.toHaveBeenCalled();
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: 0 },
+    device: { status: "approved" },
+  });
+  expect(
+    await result(await call("/workspaces", { ...workspace, keyVersion: 9, role: "viewer" })),
+  ).toEqual({
+    status: 201,
+    body: { ...workspace, keyVersion: 1, role: "editor" },
+  });
+  expect(accounts.createWorkspace).toHaveBeenCalledExactlyOnceWith(userId, workspace);
+});
 it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
   const workspace = {
     id: crypto.randomUUID(),

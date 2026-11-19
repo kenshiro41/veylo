@@ -93,7 +93,10 @@ function useAppModel() {
   const showError = !panel && !showRecovery && !activeLink;
   const openDevices = () => setPanel("devices");
   const close = () => setRecovery("");
-  const handleClick = () => setRecovery("");
+  const setUpSync = () => {
+    setRecovery("");
+    openDevices();
+  };
   const close2 = () => setPanel(null);
   return {
     dark,
@@ -104,7 +107,7 @@ function useAppModel() {
     showRecovery,
     closeDialog: close,
     recovery,
-    handleClick: handleClick,
+    setUpSync,
     panel,
     workspaceId,
     closeDialog2: close2,
@@ -125,7 +128,7 @@ export default function App() {
     showRecovery,
     closeDialog,
     recovery,
-    handleClick,
+    setUpSync,
     panel,
     workspaceId,
     closeDialog2,
@@ -154,7 +157,10 @@ export default function App() {
             </p>
             <code className="recovery-key">{recovery}</code>
             <p className="muted">この画面を閉じると、復旧キーは再表示できません。</p>
-            <Button label="安全な場所に保管しました" variant="primary" onClick={handleClick} />
+            <div className="modal-actions">
+              <Button label="安全な場所に保管しました" variant="primary" onClick={closeDialog} />
+              <Button label="保管したので同期を設定" onClick={setUpSync} />
+            </div>
           </Modal>
         )}
         {panel && (

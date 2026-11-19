@@ -1,7 +1,7 @@
 import { VaultRuntime } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 export { db, useVault, isWorkspaceReadOnly } from "./vault-state.client";
-export { reauthenticate } from "./passkeys.client";
+export { addPasskey, reauthenticate } from "./passkeys.client";
 import { VaultLifecycle } from "./vault-lifecycle.client";
 import { VaultWorkspaces } from "./vault-workspaces.client";
 import { VaultReading } from "./vault-reading.client";
@@ -72,8 +72,9 @@ const actions: VaultActions = {
   syncVault: syncActions.syncVault,
   runSync: syncActions.runSync,
   connect: accountActions.connect,
+  refreshSession: accountActions.refreshSession,
   saveKeyBundle: accountActions.saveKeyBundle,
-  validateRemoteBundle: accountActions.validateRemoteBundle,
+  pendingKeys: accountActions.pendingKeys,
   connectKeys: accountActions.connectKeys,
   checkApproval: accountActions.checkApproval,
   verifyMaster: accountActions.verifyMaster,
@@ -155,4 +156,5 @@ export const {
 } = actions;
 runtime.lockChannel?.addEventListener("message", (event) => {
   if (event.data === "lock") actions.lockVault(false, false).catch(actions.report);
+  if (event.data === "session") actions.checkApproval().catch(actions.report);
 });

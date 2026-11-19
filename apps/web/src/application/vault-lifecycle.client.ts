@@ -8,9 +8,17 @@ import {
   encryptItem,
   decryptItem,
   itemKey,
+  decryptAttachment,
+  workspaceKeyBytes,
   rotateVault,
 } from "@veylo/crypto";
-import { requireValue, sessionSchema, keyVersionSchema } from "@veylo/shared";
+import {
+  requireValue,
+  keyVersionSchema,
+  type EncryptedItem,
+  type KeyBundle,
+  type Workspace,
+} from "@veylo/shared";
 import { createItem, itemSchema } from "@veylo/core";
 import { request, ApiError } from "@veylo/api-client";
 import { reauthenticate } from "./passkeys.client";
@@ -35,12 +43,12 @@ export class VaultLifecycle {
   initializeVault = async () => {
     this.runtime.retryInitialization = false;
     const bundle = await db.bundle();
-    if (useVault.getState().phase !== "open") set({ bundle, phase: bundle ? "locked" : "setup" });
+    const pendingKeys = await this.actions().pendingKeys();
+    if (useVault.getState().phase !== "open")
+      set({ bundle, pendingKeys, phase: bundle || pendingKeys ? "locked" : "setup" });
     try {
-      const me = sessionSchema.parse(await request("/me"));
-      if (bundle && bundle.id !== me.userId) throw new Error("アカウントと保管庫が一致しません");
-      set({ cloud: true, approved: me.approved, deviceId: me.deviceId });
-      if (me.approved) {
+      const session = await this.actions().refreshSession();
+      if (session?.approved) {
         await this.actions().syncNow();
       }
     } catch (error) {
@@ -49,7 +57,7 @@ export class VaultLifecycle {
         return;
       }
       if (error instanceof ApiError) this.actions().clearCloudSession();
-      else this.runtime.retryInitialization = !useVault.getState().cloud;
+      else this.runtime.retryInitialization = !useVault.getState().session;
     }
   };
   createVault = async (password: string) => {
@@ -85,6 +93,8 @@ export class VaultLifecycle {
       ); // Commit keys and initial content together before exposing an editable vault.
       this.actions().assertNotLocked(epoch);
       await db.transaction("rw", [db.meta, db.items, db.queue, db.revisions], async () => {
+        if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
+          throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
         await db.meta.put({ key: "bundle", value: result.bundle });
         await db.save(encrypted);
       });
@@ -109,37 +119,30 @@ export class VaultLifecycle {
       throw error;
     }
   };
-  openVault = async (password: string, recovery = false) => {
+  openVault = async (password: string, recovery = false, localOnly = false) => {
     const epoch = this.runtime.lockGeneration;
-    const bundle = await db.bundle();
+    const pending = localOnly ? undefined : await this.actions().pendingKeys();
+    const bundle = pending ? pending.bundle : await db.bundle();
     if (!bundle) return;
     const opened = await unlock(bundle, password, recovery);
     try {
-      this.runtime.crdt = await import("./page-crdt.client");
       await this.actions().acquireEditor(epoch);
+      this.runtime.crdt = await import("./page-crdt.client");
+      if (pending) {
+        await verifyLocalKeys(bundle, opened, await this.actions().cachedWorkspaces());
+        this.actions().assertNotLocked(epoch);
+        await this.actions().saveKeyBundle(bundle, pending.version, pending);
+      }
       this.actions().assertNotLocked(epoch);
       this.runtime.keys = opened;
       this.runtime.generation++;
-      set({ bundle, phase: "open", error: "" });
-      await this.actions().loadWorkspaces();
-      this.actions().assertNotLocked(epoch);
-      try {
-        await this.actions().refresh();
-      } catch (error) {
-        this.actions().assertNotLocked(epoch);
-        const personalId = requireValue(this.actions().personalVault()).id;
-        if (useVault.getState().workspaceId === personalId) throw error;
-        this.runtime.generation++;
-        this.actions().clearPages();
-        set({ workspaceId: personalId, items: [], selected: null });
-        await this.actions().refresh();
-        await db.meta.put({ key: "workspaceId", value: personalId });
-        set({
-          error:
-            "共有ワークスペースを開けなかったため、個人ワークスペースに戻りました。共有メモは削除していません。所有者に確認してください",
-        });
-      }
-      this.actions().assertNotLocked(epoch);
+      set({
+        bundle,
+        phase: "open",
+        error: "",
+        syncStatus: localOnly ? "クラウドの鍵で解除すると同期できます" : "この端末に保存",
+      });
+      await this.openLocalPages(epoch);
     } catch (e) {
       opened.clear();
       if (epoch !== this.runtime.lockGeneration) throw e;
@@ -147,10 +150,39 @@ export class VaultLifecycle {
       this.actions().clearPages();
       this.runtime.generation++;
       this.actions().releaseEditor();
-      set({ phase: "locked", items: [], selected: null, workspaces: [], workspaceId: null });
+      set({
+        bundle: await db.bundle(),
+        phase: "locked",
+        items: [],
+        selected: null,
+        workspaces: [],
+        workspaceId: null,
+      });
       throw e;
     }
   };
+  private async openLocalPages(epoch: number) {
+    await this.actions().loadWorkspaces();
+    this.actions().assertNotLocked(epoch);
+    try {
+      await this.actions().refresh();
+    } catch (error) {
+      this.actions().assertNotLocked(epoch);
+      const personalId = requireValue(this.actions().personalVault()).id;
+      if (useVault.getState().workspaceId === personalId) throw error;
+      this.runtime.generation++;
+      this.actions().clearPages();
+      set({ workspaceId: personalId, items: [], selected: null });
+      await this.actions().refresh();
+      this.actions().assertNotLocked(epoch);
+      await db.meta.put({ key: "workspaceId", value: personalId });
+      set({
+        error:
+          "共有ワークスペースを開けなかったため、個人ワークスペースを開きました。共有メモを開くには所有者に確認してください",
+      });
+    }
+    this.actions().assertNotLocked(epoch);
+  }
   lockVault = async (keepEditor = false, broadcast = true) => {
     this.runtime.lockGeneration++;
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
@@ -166,7 +198,7 @@ export class VaultLifecycle {
     this.actions().clearPages();
     if (!keepEditor) this.actions().releaseEditor();
     set({
-      phase: useVault.getState().bundle ? "locked" : "setup",
+      phase: useVault.getState().bundle || useVault.getState().pendingKeys ? "locked" : "setup",
       items: [],
       selected: null,
       workspaces: [],
@@ -248,6 +280,44 @@ export class VaultLifecycle {
       throw error;
     }
   };
+}
+async function verifyLocalKeys(bundle: KeyBundle, keys: Unlocked, workspaces: Workspace[]) {
+  const personalVaults = new Set(bundle.vaults.map((vault) => vault.id));
+  const samples = new Map<string, EncryptedItem>();
+  const collect = (item: EncryptedItem) => {
+    const id = `${item.vaultId}:${item.keyVersion}`;
+    if (personalVaults.has(item.vaultId) && !samples.has(id)) samples.set(id, item);
+  };
+  await db.items.each(({ item }) => collect(item));
+  await db.revisions.each(({ item }) => collect(item));
+  await db.queue.each(({ item }) => collect(item));
+  await db.conflicts.each(({ local, remote }) => {
+    collect(local);
+    collect(remote);
+  });
+  for (const item of samples.values()) await decryptItem(itemKey(keys, item), item);
+  const verified = new Set(samples.keys());
+  for (const workspace of workspaces) {
+    if (!workspace.access) continue;
+    const id = `${workspace.access.vaultId}:${workspace.access.keyVersion}`;
+    if (verified.has(id)) continue;
+    (await workspaceKeyBytes(keys, bundle, workspace)).fill(0);
+    verified.add(id);
+  }
+  await verifyAttachmentKeys(personalVaults, keys, verified);
+}
+async function verifyAttachmentKeys(
+  personalVaults: Set<string>,
+  keys: Unlocked,
+  verified: Set<string>,
+) {
+  const samples = new Map<string, Parameters<typeof decryptAttachment>[1]>();
+  await db.attachments.each(({ asset }) => {
+    const id = `${asset.vaultId}:${asset.keyVersion}`;
+    if (personalVaults.has(asset.vaultId) && !verified.has(id) && !samples.has(id))
+      samples.set(id, asset);
+  });
+  for (const asset of samples.values()) (await decryptAttachment(keys, asset)).fill(0);
 }
 function createWelcomePage() {
   const welcome = createItem();

@@ -1,3 +1,4 @@
+import { testSession } from "../../../../tests/fixtures/session";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -43,7 +44,7 @@ const device = (status: "pending" | "approved" | "revoked") => ({
 it("requests no device data before login and device approval", async () => {
   mount();
   await expect.element(page.getByRole("button", { name: "パスキーを登録して同期" })).toBeVisible();
-  flushSync(() => useVault.setState({ cloud: true }));
+  flushSync(() => useVault.setState({ session: testSession(false) }));
   await expect.element(page.getByRole("button", { name: "承認状態を確認" })).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -52,7 +53,7 @@ it.each(["gate", "settings"])(
   "shows the pending browser's full approval ID in %s",
   async (screen) => {
     const id = crypto.randomUUID();
-    useVault.setState({ cloud: true, approved: false, deviceId: id });
+    useVault.setState({ session: testSession(false, id) });
     flushSync(() =>
       root.render(
         screen === "gate"
@@ -69,7 +70,7 @@ it.each(["gate", "settings"])(
 
 it("copies only the pending device ID as a same-origin approval link", async () => {
   const id = crypto.randomUUID();
-  useVault.setState({ cloud: true, deviceId: id });
+  useVault.setState({ session: testSession(false, id) });
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   mount();
   await page.getByRole("button", { name: "承認リンクをコピー" }).click();
@@ -82,7 +83,7 @@ it.each(["approved", "revoked", "unmatched"] as const)(
   "offers no approval for a link to an %s device",
   async (status) => {
     const row = device(status === "unmatched" ? "pending" : status);
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     fetch.mockResolvedValueOnce(Response.json([row]));
     flushSync(() =>
       root.render(
@@ -138,7 +139,7 @@ it("uses an approval link only to select the exact pending device before confirm
       .element(page.getByText("このアカウントの承認済み端末でログインしてください。"))
       .toBeVisible();
     expect(fetch).not.toHaveBeenCalled();
-    flushSync(() => useVault.setState({ cloud: true, approved: true }));
+    flushSync(() => useVault.setState({ session: testSession() }));
     await expect.element(page.getByLabelText("承認対象の端末ID")).toHaveValue(target.id);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
     await page.getByRole("button", { name: "この端末を承認" }).click();
@@ -162,7 +163,7 @@ it.each(["/#approve-device=invalid", "/?device=invalid#approve-device=invalid"])
   "discards a malformed approval link without contacting the API: %s",
   (path) => {
     const originalUrl = location.href;
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     window.history.replaceState(window.history.state, "", path);
     try {
       flushSync(() => root.render(createElement(DialogFromLocation)));
@@ -179,7 +180,7 @@ it("still opens workspace invitations in the workspace confirmation dialog", asy
   const originalUrl = location.href;
   const invitation = `${crypto.randomUUID()}.${"a".repeat(43)}.${"b".repeat(43)}`;
   window.history.replaceState(window.history.state, "", `/#invite=${invitation}`);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   try {
     flushSync(() => root.render(createElement(DialogFromLocation)));
     expect(location.hash).toBe("");
@@ -196,7 +197,7 @@ it("approves only the pending browser whose full ID was entered, even when names
   const first = { ...device("pending"), id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001" };
   const second = { ...first, id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002" };
   const current = device("approved");
-  useVault.setState({ cloud: true, approved: true, deviceId: current.id });
+  useVault.setState({ session: testSession(true, current.id) });
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, first, second]);
     if (url === "/api/sessions") return Response.json([{}]);
@@ -239,7 +240,7 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
       Response.json([device("approved"), device("pending"), device("revoked")]),
     )
     .mockResolvedValueOnce(Response.json([{}, {}]));
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   mount();
   await expect.element(page.getByText("2個の有効なセッション")).toBeVisible();
   await expect.element(page.getByText("approved device", { exact: true })).toBeVisible();
@@ -252,20 +253,20 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
 });
 
 it("lets a pending device leave its session and return to the login choices", async () => {
-  useVault.setState({ cloud: true, approved: false });
+  useVault.setState({ session: testSession(false) });
   fetch.mockResolvedValue(Response.json({ ok: true }));
   mount();
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
   await expect
     .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
     .toBeVisible();
-  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false });
+  expect(useVault.getState()).toMatchObject({ session: null });
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/logout"]);
 });
 
 it("ends the current browser's revoked session without refetching protected data or reporting an error", async () => {
   const current = device("approved");
-  useVault.setState({ cloud: true, approved: true, deviceId: current.id });
+  useVault.setState({ session: testSession(true, current.id) });
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, device("approved")]);
     if (url === "/api/sessions") return Response.json([{}]);
@@ -278,10 +279,8 @@ it("ends the current browser's revoked session without refetching protected data
     .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
     .toBeVisible();
   expect(useVault.getState()).toMatchObject({
-    cloud: false,
-    approved: false,
+    session: null,
     error: "",
-    deviceId: undefined,
   });
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     "/api/devices",
@@ -311,10 +310,10 @@ it.each(["unmount", "unapproved"])(
         );
       });
     });
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     mount();
     if (reason === "unmount") flushSync(() => root.render(null));
-    else flushSync(() => useVault.setState({ approved: false }));
+    else flushSync(() => useVault.setState({ session: testSession(false) }));
     expect(signal?.aborted).toBe(true);
     expect(cancelled).toBe(true);
     // Let the rejected request and its error handler finish before inspecting shared state.
@@ -326,7 +325,7 @@ it.each(["unmount", "unapproved"])(
 
 it("reports a failed device request without requesting sessions or showing partial data", async () => {
   fetch.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 500 }));
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   mount();
   await vi.waitFor(() => expect(useVault.getState().error).toContain("500"));
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -334,7 +333,7 @@ it("reports a failed device request without requesting sessions or showing parti
 
 it("does not report synchronization success while offline", async () => {
   fetch.mockImplementation(async () => Response.json([]));
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   mount();
   await page.getByRole("button", { name: "今すぐ同期", exact: true }).click();

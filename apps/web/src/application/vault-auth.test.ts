@@ -1,3 +1,4 @@
+import { testSession } from "../../../../tests/fixtures/session";
 import { vi, expect, it } from "vitest";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("./passkey-mock");
@@ -73,7 +74,7 @@ it.each([false, true])(
       return syncPullResponse(path, events);
     });
     vi.stubGlobal("fetch", fetch);
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     if (lostResponse) await expect(stopSharing()).rejects.toThrow("response lost");
     else await stopSharing();
     await syncNow();
@@ -119,8 +120,7 @@ it.each(["register", "login"] as const)(
     vi.stubGlobal("fetch", fetch);
     await connect(mode);
     expect(useVault.getState()).toMatchObject({
-      cloud: true,
-      approved: true,
+      session: { approved: true },
       phase: "open",
       syncStatus: "同期済み",
     });
@@ -154,11 +154,11 @@ it("keeps a new pending device from reading keys or synchronizing", async () => 
     );
   vi.stubGlobal("fetch", fetch);
   await connect("login");
-  expect(useVault.getState()).toMatchObject({ cloud: true, approved: false });
+  expect(useVault.getState()).toMatchObject({ session: { approved: false } });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 it("returns to login after a revoked session is detected, preserves local keys, and reconnects", async () => {
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await db.meta.put({ key: "userId", value: initial.bundle.id });
   const fetch = vi
     .fn(async (path: string) => {
@@ -182,23 +182,22 @@ it("returns to login after a revoked session is detected, preserves local keys, 
     .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
   vi.stubGlobal("fetch", fetch);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });
-  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
+  expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
   expect(await db.bundle()).toEqual(initial.bundle);
   await connect("login");
   expect(useVault.getState()).toMatchObject({
-    cloud: true,
-    approved: true,
+    session: { approved: true },
     syncStatus: "同期済み",
     error: "",
   });
 });
 it("lets an unapproved browser log out and retry without losing its local account binding", async () => {
-  useVault.setState({ cloud: true, approved: false });
+  useVault.setState({ session: testSession(false) });
   await db.meta.put({ key: "userId", value: initial.bundle.id });
   const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
   vi.stubGlobal("fetch", fetch);
   await disconnect();
-  expect(useVault.getState()).toMatchObject({ cloud: false, approved: false, phase: "open" });
+  expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
   expect((await db.meta.get("userId"))?.value).toBe(initial.bundle.id);
   expect(await db.bundle()).toEqual(initial.bundle);
 });

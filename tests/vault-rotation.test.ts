@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { type SyncEvent, mutationSchema } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
@@ -63,7 +64,7 @@ it.each([false, true])(
       return syncPullResponse(path, events);
     });
     vi.stubGlobal("fetch", fetch);
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     await syncNow();
     expect(useVault.getState().phase).toBe("locked");
     expect((await db.queue.toArray())[0].item.keyVersion).toBe(1);
@@ -121,7 +122,7 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
     });
   });
   vi.stubGlobal("fetch", fetch);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   await openVault(initial.recoveryKey, true);
   await syncNow();
@@ -133,7 +134,7 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
 });
 it("disconnects the cloud session while keeping local data", async () => {
   await save(createItem());
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const fetch = mockApi(() => ({ ok: true }));
   await disconnect();
   expect(fetch).toHaveBeenCalledWith(
@@ -141,8 +142,7 @@ it("disconnects the cloud session while keeping local data", async () => {
     expect.objectContaining({ method: "POST" }) as unknown,
   );
   expect(useVault.getState()).toMatchObject({
-    cloud: false,
-    approved: false,
+    session: null,
     syncStatus: "この端末に保存",
   });
   expect(await db.items.count()).toBe(1);

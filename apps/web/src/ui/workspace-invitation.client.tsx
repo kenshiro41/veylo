@@ -4,7 +4,7 @@ import { Modal } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
 
 function useInvitationConfirmation(invitation: string, close: () => void) {
-  const connected = useVault((state) => state.cloud && state.approved);
+  const connected = useVault((state) => state.session?.approved);
   const { busy, perform } = useAsyncAction();
   const accept = () => perform(() => joinWorkspace(invitation), "", close);
   return { connected, busy, accept };

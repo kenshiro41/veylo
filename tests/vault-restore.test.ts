@@ -39,7 +39,8 @@ it("restores missing pages and attachments into an empty store and queues them f
   const item = createItem();
   await save(item);
   await uploadAttachment(new File(["bytes"], "file"), item);
-  const text = await backup(password);
+  await expect(backup("invalid-recovery-key", true)).rejects.toThrow("復旧キー");
+  const text = await backup(initial.recoveryKey, true);
   await lockVault();
   await db.delete();
   await db.open();
@@ -49,6 +50,15 @@ it("restores missing pages and attachments into an empty store and queues them f
   expect(await db.bundle()).toEqual(initial.bundle);
   expect(await db.revisions.count()).toBe(1);
   expect((await db.attachments.toArray())[0].uploaded).toBe(0);
+});
+it("rejects a different account's backup even before the bound device receives its key bundle", async () => {
+  const text = await backup(initial.recoveryKey, true);
+  await lockVault();
+  await db.meta.delete("bundle");
+  await db.meta.put({ key: "userId", value: crypto.randomUUID() });
+  await expect(restore(text, initial.recoveryKey, true)).rejects.toThrow("別のアカウント");
+  expect(await db.bundle()).toBeUndefined();
+  expect(await db.queue.count()).toBe(0);
 });
 it("rejects backups with payload identity mismatches before importing data", async () => {
   const v = initial.bundle.vaults[0];

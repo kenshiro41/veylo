@@ -205,16 +205,14 @@ function SidebarTags({
     </>
   );
 }
-function useCloudStatusModel() {
-  const cloud = useVault((state) => state.cloud);
-  return { cloud };
-}
 function CloudStatus() {
-  const { cloud } = useCloudStatusModel();
+  const approved = useVault((state) => state.session?.approved);
+  const label =
+    approved === undefined ? "この端末に保存" : approved ? "クラウド接続中" : "端末の承認待ち";
   return (
     <span>
       <i />
-      {cloud ? "クラウド接続中" : "この端末に保存"}
+      {label}
     </span>
   );
 }

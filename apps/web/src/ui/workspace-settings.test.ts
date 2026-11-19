@@ -1,3 +1,4 @@
+import { testSession } from "../../../../tests/fixtures/session";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -26,7 +27,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   useVault.setState(
-    { ...useVault.getInitialState(), bundle, workspaceId, cloud: true, approved: true },
+    { ...useVault.getInitialState(), bundle, workspaceId, session: testSession() },
     true,
   );
 });
@@ -73,4 +74,18 @@ it("shows a viewer's own account ID and hides owner actions", async () => {
     .element(page.getByRole("button", { name: "招待リンクを発行" }))
     .not.toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
+});
+it("keeps the workspace name entered while checking server-side device approval", async () => {
+  const session = { ...testSession(false), userId: bundle.id };
+  const fetch = vi.fn(async () => Response.json(session));
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: null });
+  mount();
+  await expect.element(page.getByRole("button", { name: "パスキーでログイン" })).toBeVisible();
+  await page.getByLabelText("新しいワークスペース名").fill("Upcoming team");
+  flushSync(() => useVault.setState({ session }));
+  await page.getByRole("button", { name: "承認状態を確認" }).click();
+  expect(fetch).toHaveBeenCalledOnce();
+  await expect.element(page.getByLabelText("新しいワークスペース名")).toHaveValue("Upcoming team");
+  await expect.element(page.getByRole("button", { name: "ワークスペースを作成" })).toBeDisabled();
 });

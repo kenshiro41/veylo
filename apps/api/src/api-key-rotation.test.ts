@@ -26,6 +26,7 @@ import {
   cookies,
 } from "./api.fixture";
 import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import { tokenHash } from "@veylo/auth";
 registerFixtureHooks();
 it("rejects an invitation created with a retired workspace key", async () => {
   const id = crypto.randomUUID();
@@ -188,7 +189,9 @@ it.each([
       },
     });
     const response = await call("/auth/register/verify", { response: {}, bundle }, "POST", {
-      Cookie: "veylo_challenge=x",
+      Cookie: userAgent
+        ? "veylo_challenge=x; veylo_session=older-registration-session"
+        : "veylo_challenge=x",
       "User-Agent": userAgent,
     });
     expect(await result(response.clone())).toEqual({
@@ -208,6 +211,9 @@ it.each([
         },
         deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
         sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
+        ...(userAgent
+          ? { previousSessionHash: await tokenHash("older-registration-session") }
+          : {}),
       }) as unknown,
     );
     expect(webauthn.verifyRegistrationResponse).toHaveBeenCalledWith(

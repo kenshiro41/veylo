@@ -1,3 +1,4 @@
+import { testSession } from "../../../../tests/fixtures/session";
 import { vi, expect, it } from "vitest";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("./passkey-mock");
@@ -38,7 +39,7 @@ it("submits reauthentication responses to the bound session endpoint", async () 
 it.each(["password", "recovery", "rotation"] as const)(
   "rejects a registered vault's %s change after logout and can still reconnect",
   async (operation) => {
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     await db.meta.put({ key: "userId", value: initial.bundle.id });
     await db.meta.put({ key: "keyVersion", value: 7 });
     const fetch = vi.fn(async (path: string) => {
@@ -77,8 +78,7 @@ it.each(["password", "recovery", "rotation"] as const)(
     expect(useVault.getState()).toMatchObject({ phase: "open", bundle: initial.bundle });
     await connect("login");
     expect(useVault.getState()).toMatchObject({
-      cloud: true,
-      approved: true,
+      session: { approved: true },
       syncStatus: "同期済み",
     });
   },
@@ -87,7 +87,9 @@ it.each(["offline", "unapproved", "version-only"] as const)(
   "rejects password changes for a registered vault that is %s",
   async (condition) => {
     await db.meta.put({ key: "keyVersion", value: 7 });
-    useVault.setState({ cloud: condition !== "version-only", approved: condition === "offline" });
+    useVault.setState({
+      session: condition === "version-only" ? null : testSession(condition === "offline"),
+    });
     if (condition === "offline") vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
@@ -123,7 +125,7 @@ it.each(["password", "rotation"] as const)(
   },
 );
 it("preserves the old master and local key version after a failed cloud key CAS", async () => {
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await db.meta.put({ key: "keyVersion", value: 7 });
   const fetch = vi
     .fn<typeof globalThis.fetch>()
@@ -147,7 +149,7 @@ it("preserves the old master and local key version after a failed cloud key CAS"
   expect(jsonBody(fetch.mock.calls[2][1]).baseVersion).toBe(7);
 });
 it("persists a successfully reauthenticated password change and its cloud version", async () => {
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await db.meta.put({ key: "keyVersion", value: 7 });
   const fetch = vi
     .fn<typeof globalThis.fetch>()

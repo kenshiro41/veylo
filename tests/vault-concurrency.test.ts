@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 const failure = () => {
   throw new Error("storage unavailable");
 };
@@ -42,7 +43,7 @@ it("keeps pages created while a synchronization refresh reads older stored rows"
       return rows;
     }),
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const syncing = syncNow();
   await expect.poll(() => read.mock.calls.length).toBe(1);
   const added = { ...createItem(), title: "Created during refresh" };
@@ -244,7 +245,7 @@ it("presents a deterministic editable tree after concurrent moves create a CRDT 
       more: false,
     };
   });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items.find((item) => item.id === a.id)?.parentId).toBeNull();
   expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);

@@ -38,7 +38,7 @@ export async function writeBackup(
   }
   for (const id of ids) await loadAttachment(id);
   const assets = (await db.attachments.toArray()).map((r) => r.asset);
-  for (const asset of assets) await decryptAttachment(keys, asset);
+  for (const asset of assets) (await decryptAttachment(keys, asset)).fill(0);
   const text = JSON.stringify(
     await createBackup(
       bundle,
@@ -65,15 +65,27 @@ export async function readBackup(
     password,
     recovery,
   );
+  try {
+    assertCompatible(existing, data.bundle);
+    await validateBackupPages(data, restoredKeys);
+    return { backup: data, keys: restoredKeys };
+  } catch (error) {
+    restoredKeys.clear();
+    throw error;
+  }
+}
+function isBackupPage(data: Backup, vaultId: string) {
+  return (
+    data.bundle.vaults.some((v) => v.id === vaultId && v.kind === "notes") ||
+    !!data.workspaces?.some((w) => w.id === vaultId && w.access)
+  );
+}
+async function validateBackupPages(data: Backup, keys: Unlocked) {
   const crdt = await import("./page-crdt.client");
-  assertCompatible(existing, data.bundle);
   for (const item of data.items) {
-    const shared = data.workspaces?.some((w) => w.id === item.vaultId && w.access);
-    if (!shared && data.bundle.vaults.find((v) => v.id === item.vaultId)?.kind !== "notes")
-      continue;
-    const raw = await decryptItem(itemKey(restoredKeys, item), item);
-    const value = itemSchema.parse(raw);
-    if (value.id !== item.id) throw new Error("バックアップの識別情報が不正です");
+    if (!isBackupPage(data, item.vaultId)) continue;
+    const raw = await decryptItem(itemKey(keys, item), item);
+    if (itemSchema.parse(raw).id !== item.id) throw new Error("バックアップの識別情報が不正です");
     const document = crdt.loadPage(raw, item.revisionId, item.deleted);
     try {
       if (crdt.pageDeleted(document) !== item.deleted)
@@ -82,7 +94,6 @@ export async function readBackup(
       document.doc.destroy();
     }
   }
-  return { backup: data, keys: restoredKeys };
 }
 async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
   if (!workspaces) return;
@@ -98,16 +109,18 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
     [db.meta, db.items, db.queue, db.revisions, db.attachments],
     async () => {
       const existing = await db.bundle();
+      const userId = (await db.meta.get("userId"))?.value;
+      if (userId && userId !== data.bundle.id)
+        throw new Error(
+          "このバックアップは別のアカウントのものです。新しいブラウザプロファイルで復元してください",
+        );
       assertCompatible(existing, data.bundle);
       if (!existing) await db.meta.put({ key: "bundle", value: data.bundle });
       await restoreWorkspaces(db, data.workspaces);
       for (const item of data.items)
         if (!(await db.items.get(item.id))) {
           await db.items.put({ id: item.id, item, version: 0 });
-          if (
-            data.bundle.vaults.find((v) => v.id === item.vaultId)?.kind === "notes" ||
-            data.workspaces?.some((w) => w.id === item.vaultId && w.access)
-          )
+          if (isBackupPage(data, item.vaultId))
             await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
           await db.revisions.put({ id: item.revisionId, itemId: item.id, item });
         }

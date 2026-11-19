@@ -1,3 +1,4 @@
+import { testSession } from "../../../../tests/fixtures/session";
 import { registerFixtureHooks, initial, workspace } from "./ui.fixture";
 import { flushSync } from "react-dom";
 import { page } from "vitest/browser";
@@ -6,7 +7,7 @@ import { db, openVault, save, useVault } from "../application/vault.client";
 registerFixtureHooks();
 it("fetches device data only when device settings are opened", async () => {
   await workspace();
-  flushSync(() => useVault.setState({ selected: null, cloud: true, approved: true }));
+  flushSync(() => useVault.setState({ selected: null, session: testSession() }));
   const requests = vi.fn(async (path: string) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
     if (path === "/api/sync?cursor=0") return Response.json({ events: [], cursor: 0, more: false });
@@ -41,6 +42,9 @@ it("isolates password and rotation inputs and discards secrets when leaving a se
   await page.getByLabelText("復旧キーで変更する").click();
   await page.getByRole("button", { name: "保管庫", exact: true }).click();
   await expect.element(page.getByLabelText("マスターパスワードで確認")).toHaveValue("");
+  await page.getByLabelText("マスターパスワードで確認").fill("password input");
+  await page.getByLabelText("復旧キーを使う").click();
+  await expect.element(page.getByLabelText("復旧キーで確認")).toHaveValue("");
   await page.getByRole("button", { name: "鍵と復旧", exact: true }).click();
   await expect.element(page.getByLabelText("復旧キーで変更する")).not.toBeChecked();
   for (const input of document.querySelectorAll<HTMLInputElement>('dialog input[type="password"]'))

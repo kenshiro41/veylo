@@ -2,7 +2,7 @@ import { type BrowserContext, type TestInfo, type Page, test, expect } from "@pl
 export const master = "my very private master password";
 const beforeEachFixture1 = async ({ context }: { context: BrowserContext }, info: TestInfo) => {
   // Each scenario represents a different client, so its auth attempts have an independent limit.
-  await context.route("http://localhost:4317/api/**", (route) =>
+  await context.route(`${info.project.use.baseURL}/api/**`, (route) =>
     route.continue({
       headers: { ...route.request().headers(), "CF-Connecting-IP": `test-${info.testId}` },
     }),

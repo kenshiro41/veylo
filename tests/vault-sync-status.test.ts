@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 import { expect, it, vi } from "vitest";
 import {
   db,
@@ -56,7 +57,7 @@ async function cloud(workspaces = [personalWorkspace()]) {
     { key: "keyVersion", value: 1 },
     { key: "workspaces", value: workspaces },
   ]);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
 }
 
 it("pulls durable history for changes missed by notifications and ignores older or duplicate hints", async () => {

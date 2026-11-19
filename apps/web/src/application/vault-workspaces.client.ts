@@ -188,19 +188,22 @@ export class VaultWorkspaces {
   requireWorkspaceCloud = () => {
     const state = useVault.getState();
     if (state.phase !== "open") throw new Error("保管庫を解除してください");
-    if (!state.cloud || !state.approved || !navigator.onLine)
-      throw new Error(
-        "端末管理でパスキーを登録・ログインし、端末を承認してオンラインで操作してください",
-      );
+    if (!navigator.onLine) throw new Error("オンラインに戻ってから操作してください");
+    if (!state.session) throw new Error("パスキーでログインしてください");
+    if (!state.session.approved) throw new Error("別の承認済み端末でこの端末を承認してください");
+    if (state.pendingKeys) throw new Error("クラウドの鍵で保管庫を解除してから操作してください");
   };
   createWorkspace = async (name: string) => {
     this.requireWorkspaceCloud();
     await this.updateWorkspaces(async () => {
+      this.requireWorkspaceCloud();
+      const epoch = this.runtime.lockGeneration;
       const workspace = await newWorkspace(
         requireValue(useVault.getState().bundle),
         this.runtime.keys,
         workspaceNameSchema.parse(name),
       );
+      this.actions().assertNotLocked(epoch);
       await request("/workspaces", workspace);
       await db.meta.put({
         key: "workspaces",
@@ -224,7 +227,7 @@ export class VaultWorkspaces {
           name,
         ),
       };
-      if (state.cloud && state.approved && navigator.onLine)
+      if (state.session?.approved && !state.pendingKeys && navigator.onLine)
         await request(`/workspaces/${workspace.id}`, { metadata: encrypted.metadata }, "PUT");
       else await db.meta.put({ key: "workspaceNamePending", value: encrypted });
       const list = await this.cachedWorkspaces();

@@ -13,6 +13,8 @@ import {
   verifyBackup,
   encryptAttachment,
   decryptAttachment,
+  derive,
+  seal,
 } from "./index";
 registerFixtureHooks();
 it("authenticates ciphertext, AAD and tombstones", async () => {
@@ -40,6 +42,25 @@ it("rejects a wrong password and KDF downgrade", async () => {
   await expect(
     unlock({ ...initial.bundle, kdf: { ...initial.bundle.kdf, memory: 1024 } }, password),
   ).rejects.toThrow();
+});
+it("checks recovery key length and accepts whitespace surrounding a pasted key", async () => {
+  await expect(unlock(initial.bundle, "short-recovery-key", true)).rejects.toThrow("復旧キー");
+  await expect(unlock(initial.bundle, ` ${initial.recoveryKey}\n`, true)).resolves.toBeInstanceOf(
+    Map,
+  );
+});
+it.each([16, 32])("rejects a mismatched %d-byte master wrap before rotation", async (length) => {
+  const bundle = structuredClone(initial.bundle);
+  const vault = bundle.vaults[0];
+  const kek = await derive(password, bundle.kdf);
+  vault.master = await seal(
+    kek,
+    crypto.getRandomValues(new Uint8Array(length)),
+    JSON.stringify(["veylo", 1, "vmk", bundle.id, vault.id, vault.keyVersion, "master"]),
+  );
+  await expect(rotateVault(bundle, vault.id, password, initial.recoveryKey)).rejects.toThrow(
+    length === 16 ? "鍵の長さ" : "鍵が一致しません",
+  );
 });
 it("rewraps keys on master change and recovers with an independent key", async () => {
   const changed = await changePassword(initial.bundle, password, "a new and strong password");

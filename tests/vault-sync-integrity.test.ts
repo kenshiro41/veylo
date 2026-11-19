@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 import { registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 import { recordSchema, type EncryptedItem, mutationSchema } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
@@ -39,7 +40,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
   let version = 1;
   const events = [{ item: remote, mutationId: remote.revisionId, version, cursor: 1 }];
   await save({ ...item, title: "local title" });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
@@ -97,7 +98,7 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
         ? { bundle: initial.bundle, version: 1 }
         : { events: [event], cursor: event.cursor, more: false },
     );
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     if (change === "vault" || change === "key-generation") {
       await expect(syncNow()).rejects.toThrow();
       expect(await db.meta.get("cursor")).toBeUndefined();
@@ -167,7 +168,7 @@ it.each([
         return syncPullResponse(path, events);
       }),
     );
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     const stop = channel === "realtime" ? requireValue(watchVault()) : () => {};
     try {
       if (channel === "realtime") {
@@ -218,7 +219,7 @@ it("isolates an unauthentic conflict without trusting its version or losing the 
       return syncPullResponse(path, [syncEvent(remote, 999)]);
     }),
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   expect(await db.conflicts.count()).toBe(0);
   expect(await db.items.toArray()).toEqual(before);
@@ -258,7 +259,7 @@ it.each([false, true])(
         more: remaining.length > candidatePage.length,
       };
     });
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     await syncNow();
     expect((await db.items.get(first.id))?.item).toEqual(first);
     expect((await db.items.get(first.id))?.version).toBe(1);

@@ -12,7 +12,7 @@ import {
   vaults,
   workspaceInvitations,
 } from "./schema";
-export type ChallengePurpose = "register" | "login" | "reauth";
+export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
 function canChangeDevice(status: string, action: "approve" | "revoke") {
   return status !== "revoked" && (action !== "approve" || status === "pending");
 }
@@ -20,11 +20,35 @@ export class D1AccountRepository extends D1VaultRepository {
   passkey(id: string) {
     return this.db.select().from(passkeys).where(eq(passkeys.id, id)).get();
   }
+  passkeyIds(userId: string) {
+    return this.db
+      .select({ id: passkeys.id })
+      .from(passkeys)
+      .where(eq(passkeys.userId, userId))
+      .all();
+  }
+  async addPasskey(
+    userId: string,
+    credential: Pick<typeof passkeys.$inferInsert, "id" | "publicKey" | "counter" | "transports">,
+  ) {
+    const result = await this.db
+      .insert(passkeys)
+      .select(sql`select ${credential.id}, ${userId}, ${credential.publicKey},
+        ${credential.counter}, ${JSON.stringify(credential.transports)}, ${Date.now()}
+        where ${this.authorized(userId)}`)
+      .onConflictDoNothing()
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
+    return result.meta.changes === 1;
+  }
   session(hash: string) {
     return this.db
       .select({ session: sessions, device: devices })
       .from(sessions)
-      .innerJoin(devices, eq(sessions.deviceId, devices.id))
+      .innerJoin(
+        devices,
+        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
+      )
       .where(and(eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())))
       .get();
   }
@@ -92,6 +116,7 @@ export class D1AccountRepository extends D1VaultRepository {
     deviceHash: string;
     name: string;
     sessionHash: string;
+    previousSessionHash?: string;
     expiresAt: number;
     credential: { id: string; publicKey: string; counter: number; transports: string[] };
   }) {
@@ -112,40 +137,37 @@ export class D1AccountRepository extends D1VaultRepository {
       keyInserts.push(this.db.insert(vaultKeys).values(keys.slice(offset, offset + 10)));
     await this.db.batch([
       this.db.insert(users).values({ id: bundle.id, bundle, createdAt: now }),
-      this.db
-        .insert(devices)
-        .values({
-          id: input.deviceId,
-          userId: bundle.id,
-          tokenHash: input.deviceHash,
-          name: input.name,
-          status: "approved",
-          createdAt: now,
-          lastSeenAt: now,
-        }),
+      this.db.insert(devices).values({
+        id: input.deviceId,
+        userId: bundle.id,
+        tokenHash: input.deviceHash,
+        name: input.name,
+        status: "approved",
+        createdAt: now,
+        lastSeenAt: now,
+      }),
       this.db.insert(passkeys).values({ ...credential, userId: bundle.id, createdAt: now }),
-      this.db
-        .insert(sessions)
-        .values({
-          id: input.sessionHash,
+      this.db.insert(sessions).values({
+        id: input.sessionHash,
+        userId: bundle.id,
+        deviceId: input.deviceId,
+        expiresAt: input.expiresAt,
+        reauthAt: now,
+        createdAt: now,
+      }),
+      this.db.insert(vaults).values(
+        bundle.vaults.map((v) => ({
+          id: v.id,
           userId: bundle.id,
-          deviceId: input.deviceId,
-          expiresAt: input.expiresAt,
-          reauthAt: now,
-          createdAt: now,
-        }),
-      this.db
-        .insert(vaults)
-        .values(
-          bundle.vaults.map((v) => ({
-            id: v.id,
-            userId: bundle.id,
-            kind: v.kind,
-            keyVersion: v.keyVersion,
-            updatedAt: now,
-          })),
-        ),
+          kind: v.kind,
+          keyVersion: v.keyVersion,
+          updatedAt: now,
+        })),
+      ),
       ...keyInserts,
+      ...(input.previousSessionHash
+        ? [this.db.delete(sessions).where(eq(sessions.id, input.previousSessionHash))]
+        : []),
     ]);
   }
   async advanceCounter(id: string, old: number, next: number) {

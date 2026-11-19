@@ -11,7 +11,7 @@ test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ 
   expect((await api(page, "/keys")).status).toBe(401);
   const bad = await page.request.post("/api/auth/register/options", {
     headers: {
-      Origin: "http://localhost:4317",
+      Origin: new URL(page.url()).origin,
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
     },

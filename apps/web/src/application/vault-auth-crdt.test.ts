@@ -1,3 +1,4 @@
+import { testSession } from "../../../../tests/fixtures/session";
 import { vi, expect, it } from "vitest";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("./passkey-mock");
@@ -33,7 +34,7 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
     }),
   );
   const getMap = vi.spyOn(Y.Doc.prototype, "getMap");
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   const live = pageDocument(item.id).doc;
   const documents = new Set(getMap.mock.contexts);

@@ -30,6 +30,54 @@ import {
 } from "./api.fixture";
 import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
+it("binds spare credential registration to a recent approved passkey session", async () => {
+  const existing = [{ id: "existing" }];
+  accounts.passkeyIds.mockResolvedValue(existing);
+  webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "new-credential" });
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: 0 },
+    device: { status: "approved" },
+  });
+  expect((await call("/auth/passkeys/options", {})).status).toBe(403);
+  expect(accounts.addChallenge).not.toHaveBeenCalled();
+  expect((await call("/auth/passkeys/options", {})).status).toBe(200);
+  expect(webauthn.generateRegistrationOptions).toHaveBeenCalledWith(
+    expect.objectContaining({ excludeCredentials: existing }) as unknown,
+  );
+  expect(accounts.addChallenge).toHaveBeenCalledWith(
+    expect.objectContaining({ purpose: "add-passkey", userId, sessionId: session.id }) as unknown,
+  );
+});
+it("adds a spare credential only when the registration challenge belongs to this account and session", async () => {
+  const path = "/auth/passkeys/verify";
+  accounts.consumeChallenge
+    .mockResolvedValueOnce({ userId, sessionId: "somewhere else" })
+    .mockResolvedValueOnce({ userId: crypto.randomUUID(), sessionId: session.id })
+    .mockResolvedValue({ userId, sessionId: session.id, challenge: "new-credential" });
+  expect((await call(path, {}, "POST", authHeaders)).status).toBe(400);
+  expect((await call(path, {}, "POST", authHeaders)).status).toBe(400);
+  expect(webauthn.verifyRegistrationResponse).not.toHaveBeenCalled();
+  webauthn.verifyRegistrationResponse.mockResolvedValue({
+    verified: true,
+    registrationInfo: {
+      credential: { id: "spare", publicKey: new Uint8Array([251, 255]), counter: 0 },
+    },
+  });
+  accounts.addPasskey.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect((await call(path, {}, "POST", authHeaders)).status).toBe(201);
+  expect(accounts.addPasskey).toHaveBeenCalledExactlyOnceWith(userId, {
+    id: "spare",
+    publicKey: "-_8",
+    counter: 0,
+    transports: [],
+  });
+  expect(await result(await call(path, {}, "POST", authHeaders))).toEqual({
+    status: 409,
+    body: { error: "PASSKEY_EXISTS" },
+  });
+  expect(accounts.register).not.toHaveBeenCalled();
+  expect(accounts.startSession).not.toHaveBeenCalled();
+});
 it("binds reauthentication challenges to both the current account and session", async () => {
   webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
   expect((await call("/auth/reauth/options", {})).status).toBe(200);

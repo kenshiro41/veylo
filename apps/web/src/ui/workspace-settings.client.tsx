@@ -16,6 +16,8 @@ import { useShallow } from "zustand/react/shallow";
 import { Button } from "@astryxdesign/core/Button";
 import {
   useVault,
+  checkApproval,
+  connect,
   createWorkspace,
   renameWorkspace,
   inviteToWorkspace,
@@ -32,8 +34,8 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
       workspaces: candidateState.workspaces,
       workspaceId: candidateState.workspaceId,
       bundle: candidateState.bundle,
-      cloud: candidateState.cloud,
-      approved: candidateState.approved,
+      session: candidateState.session,
+      pendingKeys: !!candidateState.pendingKeys,
     })),
   );
   const current = state.workspaces.find((w) => w.id === state.workspaceId);
@@ -42,7 +44,7 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const [code, setCode] = useState("");
   const { busy, message, perform } = useAsyncAction();
   const owner = current?.ownerId === state.bundle?.id;
-  const connected = state.cloud && state.approved;
+  const connected = !!state.session?.approved && !state.pendingKeys;
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return perform(async () => {
@@ -105,12 +107,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
         busy={busy}
         perform={perform}
       />
-      {!connected && (
-        <div className="notice">
-          <p>作成・招待・参加には、パスキーでのログインと端末の承認が必要です。</p>
-          <Button label="端末管理を開く" onClick={devices} />
-        </div>
-      )}
+      {!connected && <WorkspaceConnection devices={devices} busy={busy} perform={perform} />}
       <h3 className="settings-heading">ワークスペースを作成</h3>
       <p>ワークスペースごとにメモを分けられます。作成後に他の人を招待できます。</p>
       <form onSubmit={handleSubmit}>
@@ -162,6 +159,43 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
       </form>
       {message && <output className="success">{message}</output>}
     </>
+  );
+}
+function useWorkspaceConnection(perform: ReturnType<typeof useAsyncAction>["perform"]) {
+  const session = useVault((state) => state.session);
+  const loginOrCheck = () =>
+    perform(async () => {
+      if (session) await checkApproval();
+      else await connect("login");
+    });
+  return { session, loginOrCheck };
+}
+function WorkspaceConnection({
+  devices,
+  busy,
+  perform,
+}: {
+  devices: () => void;
+  busy: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const { session, loginOrCheck } = useWorkspaceConnection(perform);
+  if (session?.approved)
+    return <p className="notice">クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。</p>;
+  return (
+    <div className="notice">
+      <p>
+        {session
+          ? "別の承認済み端末でこの端末を承認してください。"
+          : "作成・招待・参加には、パスキーでログインしてください。"}
+      </p>
+      <Button
+        label={session ? "承認状態を確認" : "パスキーでログイン"}
+        isLoading={busy}
+        onClick={loginOrCheck}
+      />
+      <Button label="端末管理を開く" onClick={devices} />
+    </div>
   );
 }
 function useWorkspaceNameModel({

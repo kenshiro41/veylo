@@ -70,11 +70,15 @@ test("不正・存在しない・権限のないページURLは別のメモを�
   await expect(page).toHaveURL(original.href);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
-test("Turnstileの安全確認なしでは認証・同期APIを実行できない", async ({ page, context }) => {
+test("Turnstileの安全確認なしでは認証・同期APIを実行できない", async ({
+  page,
+  context,
+  baseURL,
+}) => {
   for (const path of ["/auth/login/options", "/auth/register/verify", "/sync"]) {
     const response = await page.request.post(`/api${path}`, {
       data: {},
-      headers: { Origin: "http://localhost:4317", "X-Veylo-Request": "1" },
+      headers: { Origin: new URL("/", baseURL).origin, "X-Veylo-Request": "1" },
     });
     expect(response.status()).toBe(403);
     expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });

@@ -74,12 +74,13 @@ export default function SettingsPanel({
 }
 function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
   const [password, setPassword] = useState("");
+  const [recovery, setRecovery] = useState(false);
   const { busy, message, perform } = useAsyncAction();
   const handleClick2 = () => open("import");
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return perform(
-      () => backup(password),
+      () => backup(password, recovery),
       "暗号化バックアップを保存しました",
       (text) => {
         const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -94,18 +95,32 @@ function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
   };
   const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setPassword(e.target.value);
+  const changeRecovery: NonNullable<ComponentProps<"input">["onChange"]> = (e) => {
+    setRecovery(e.target.checked);
+    setPassword("");
+  };
   return {
     handleClick2: handleClick2,
     handleSubmit: handleSubmit,
     password,
+    recovery,
+    changeRecovery,
     handleChange: handleChange,
     busy,
     message,
   };
 }
 function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
-  const { handleClick2, handleSubmit, password, handleChange, busy, message } =
-    useGeneralSettingsModel({ open });
+  const {
+    handleClick2,
+    handleSubmit,
+    password,
+    handleChange,
+    recovery,
+    changeRecovery,
+    busy,
+    message,
+  } = useGeneralSettingsModel({ open });
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <>
@@ -121,9 +136,20 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
       <h3 className="settings-heading">暗号化バックアップ</h3>
       <p>定期的に書き出して、安全な場所に保管してください。</p>
       <form onSubmit={handleSubmit}>
-        <Field label="マスターパスワードで確認">
-          <input type="password" required value={password} onChange={handleChange} />
+        <Field label={recovery ? "復旧キーで確認" : "マスターパスワードで確認"}>
+          <input
+            type="password"
+            autoComplete={recovery ? "off" : "current-password"}
+            required
+            value={password}
+            onChange={handleChange}
+            disabled={busy}
+          />
         </Field>
+        <label className="checkbox">
+          <input type="checkbox" checked={recovery} onChange={changeRecovery} disabled={busy} />
+          復旧キーを使う
+        </label>
         <Button
           label="バックアップを書き出す"
           icon={<Icon name="download" />}

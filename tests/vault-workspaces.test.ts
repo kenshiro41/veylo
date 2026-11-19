@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { workspaceSchema } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
@@ -49,7 +50,7 @@ it("downloads the confirmed version after a downgrade while preserving the unsen
     return Response.json({ events: [event], cursor: 2, more: false });
   });
   vi.stubGlobal("fetch", fetch);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items[0]?.title).toBe("Latest remote");
   expect(await db.queue.toArray()).toEqual(queued);
@@ -88,7 +89,7 @@ it.each([false, true])(
       items: [item],
       selected: item.id,
     });
-    expect(useVault.getState().error).toContain("個人ワークスペースに戻りました");
+    expect(useVault.getState().error).toContain("個人ワークスペースを開きました");
     expect(useVault.getState().workspaces.find((w) => w.id === broken.id)?.name).toBe(
       "Broken team",
     );
@@ -219,7 +220,7 @@ it("keeps authenticated cached names through bad cloud metadata and accepts repa
       ),
     ),
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)).toMatchObject({
     name: "Last good name",
@@ -274,7 +275,7 @@ it("does not replace cached workspace names with unverified cloud metadata while
       ),
     ),
   );
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await syncNow();
   expect(requireValue(await db.meta.get("workspaces")).value).toEqual([workspace]);
   await openVault(initial.recoveryKey, true);
@@ -285,7 +286,7 @@ it("does not replace cached workspace names with unverified cloud metadata while
 it("rejects pasted invitation links outside the invitation URL format before sending a request", async () => {
   const code = `${crypto.randomUUID()}.${"a".repeat(43)}.${"b".repeat(43)}`;
   const fetch = mockApi(() => ({}));
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const invalid = [
     `https://example.invalid/#invite=${code}`,
     `${location.origin}/?invite=${code}`,
@@ -310,7 +311,7 @@ it("does not consume an invitation when its workspace metadata cannot be authent
     metadata: initial.bundle.vaults[0].master,
     encryptedKey,
   }));
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await expect(
     joinWorkspace(`${location.origin}/#invite=${id}.${token}.${secret}`),
   ).rejects.toThrow();

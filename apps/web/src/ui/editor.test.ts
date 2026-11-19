@@ -18,8 +18,7 @@ const lifecycle = vi.hoisted(() => ({
 vi.mock("../application/vault.client", () => ({
   pageDocument: lifecycle.page,
   useVault: Object.assign(
-    (select: (state: { cloud: boolean; approved: boolean }) => boolean) =>
-      select({ cloud: false, approved: false }),
+    (select: (state: { session: null }) => boolean) => select({ session: null }),
     { getState: () => ({ phase: "open" }) },
   ),
 }));

@@ -44,7 +44,7 @@ VMK と KEK は非 extractable な CryptoKey としてメモリに持ちます�
 
 WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分、有効な purpose とユーザー / セッションに束縛してサーバーに保持。verify の前に DELETE RETURNING で一度だけ消費します。署名、RP ID、正確な Origin、user verification、credential counter を SimpleWebAuthn で検証。counter 更新も CAS で競合を検出します。
 
-セッションと端末 Cookie は独立した256bit乱数です。DB には SHA-256 ハッシュだけを保存。HTTPS では `__Host-`、Secure、HttpOnly、SameSite=Strict、Path=/。セッションは7日、端末認識は1年です。localhost の HTTP 開発時だけ Secure / __Host 制約を外します。重要な鍵更新 / 端末操作は5分以内の Passkey 再認証を要求し、UI は実行時に再認証します。バックアップにはマスター確認も必要です。
+セッションと端末 Cookie は独立した256bit乱数です。DB には SHA-256 ハッシュだけを保存。HTTPS では `__Host-`、Secure、HttpOnly、SameSite=Strict、Path=/。セッションは7日、端末認識は1年です。localhost の HTTP 開発時だけ Secure / __Host 制約を外します。重要な鍵更新、端末操作、予備のパスキー登録は5分以内の Passkey 再認証を要求し、UI は実行時に再認証します。バックアップの書き出しと復元にはマスターパスワードまたは復旧キーが必要です。[認証・保管庫・復旧](AUTHENTICATION.md)
 
 新しいブラウザは Passkey 認証後も pending。既存の approved 端末が承認するまで鍵束 / 同期 / 添付にアクセスできません。承認後に共有するのは KEK と復旧鍵でラップ済みの VMK で、秘密鍵の平文配布はありません。新端末のマスターパスワードで復号します。端末の HttpOnly 乱数 Cookie を持たないブラウザが公開の端末IDだけで approved にならないようにしています。
 

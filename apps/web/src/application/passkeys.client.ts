@@ -7,23 +7,34 @@ import {
 import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
 import { request } from "@veylo/api-client";
 export async function authenticate(mode: "register" | "login", bundle?: KeyBundle) {
-  let session: { approved: boolean; userId: string; deviceId: string };
   if (mode === "register") {
     if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
     const options = registrationOptionsSchema.parse(
       await request("/auth/register/options", { bundleId: bundle.id }),
     );
     const response = await startRegistration({ optionsJSON: options });
-    session = sessionSchema.parse(await request("/auth/register/verify", { response, bundle }));
-  } else {
-    const options = authenticationOptionsSchema.parse(await request("/auth/login/options", {}));
-    session = sessionSchema.parse(
-      await request("/auth/login/verify", await startAuthentication({ optionsJSON: options })),
-    );
+    return sessionSchema.parse(await request("/auth/register/verify", { response, bundle }));
   }
-  return session;
+  const options = authenticationOptionsSchema.parse(await request("/auth/login/options", {}));
+  return sessionSchema.parse(
+    await request("/auth/login/verify", await startAuthentication({ optionsJSON: options })),
+  );
 }
-export async function reauthenticate() {
+export function withSessionChange<T>(action: () => Promise<T>) {
+  const browser: Partial<Pick<Navigator, "locks">> = navigator;
+  return browser.locks ? browser.locks.request("veylo-session", action) : action();
+}
+export function reauthenticate() {
+  return withSessionChange(assertPasskey);
+}
+async function assertPasskey() {
   const options = authenticationOptionsSchema.parse(await request("/auth/reauth/options", {}));
   await request("/auth/reauth/verify", await startAuthentication({ optionsJSON: options }));
+}
+export function addPasskey() {
+  return withSessionChange(async () => {
+    await assertPasskey();
+    const options = registrationOptionsSchema.parse(await request("/auth/passkeys/options", {}));
+    await request("/auth/passkeys/verify", await startRegistration({ optionsJSON: options }));
+  });
 }

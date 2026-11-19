@@ -1,3 +1,4 @@
+import { testSession } from "./fixtures/session";
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { z } from "zod";
 import {
@@ -105,7 +106,7 @@ it.each(["personal", "shared"])(
       if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
       return { events: [], cursor: 0, more: false };
     });
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     await syncNow();
     expect(await db.queue.count()).toBe(0);
     expect(useVault.getState()).toMatchObject({
@@ -143,7 +144,7 @@ it("retains pending shared edits after a background upload fails and retries wit
     }
     return { events: [], cursor: 0, more: false };
   });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("offline");
   expect(await db.queue.count()).toBe(1);
   expect(useVault.getState()).toMatchObject({ pending: 1, syncStatus: "同期を再試行します" });
@@ -171,7 +172,7 @@ it.each(["removed", "conflicted"])(
       return Response.json({ events: [], cursor: 0, more: false });
     });
     vi.stubGlobal("fetch", fetch);
-    useVault.setState({ cloud: true, approved: true });
+    useVault.setState({ session: testSession() });
     await syncNow();
     expect(await db.queue.toArray()).toEqual([queued]);
     expect(useVault.getState()).toMatchObject({ pending: 1, workspaceId: personal, items: [] });
@@ -199,7 +200,7 @@ it("rejects a workspace key generation rollback without replacing cached keys", 
     Response.json(path === "/api/keys" ? { bundle: initial.bundle, version: 1 } : [shared]),
   );
   vi.stubGlobal("fetch", fetch);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("鍵バージョンの巻き戻し");
   expect(useVault.getState().workspaces.find((w) => w.id === shared.id)?.keyVersion).toBe(2);
   expect((await db.meta.get("workspaces"))?.value).toContainEqual(next);
@@ -208,7 +209,7 @@ it("requires a connected approved account to create or join a workspace", async 
   await expect(createWorkspace("Team")).rejects.toThrow("パスキー");
   await expect(joinWorkspace("invalid")).rejects.toThrow("パスキー");
   await expect(inviteToWorkspace()).rejects.toThrow("パスキー");
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await expect(joinWorkspace("invalid")).rejects.toThrow("招待リンクまたはコードが不正です");
   await expect(inviteToWorkspace()).rejects.toThrow("所有者");
 });
@@ -263,7 +264,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
       return { ...created, encryptedKey: requireValue(invitation).encryptedKey };
     return {};
   });
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   const personalId = useVault.getState().workspaceId;
   await createWorkspace("Team");
   await syncNow();
@@ -293,7 +294,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   await db.meta.put({ key: "bundle", value: member.bundle });
   useVault.setState(useVault.getInitialState(), true);
   await openVault(member.recoveryKey, true);
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await joinWorkspace(code);
   await syncNow();
   expect(useVault.getState()).toMatchObject({ workspaceId: sharedId });
@@ -310,7 +311,7 @@ it.each([
   `${crypto.randomUUID()}.${"A".repeat(43)}.invalid`,
 ])("rejects a malformed invitation before sending it: %s", async (code) => {
   const fetch = mockApi(() => ({}));
-  useVault.setState({ cloud: true, approved: true });
+  useVault.setState({ session: testSession() });
   await expect(joinWorkspace(code)).rejects.toThrow("招待リンクまたはコードが不正です");
   expect(fetch).not.toHaveBeenCalled();
 });

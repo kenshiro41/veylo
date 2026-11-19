@@ -2,6 +2,7 @@ import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { ApiError } from "@veylo/api-client";
 import { VaultSocket } from "./page-socket.client";
+import { isRecord } from "@veylo/shared";
 const set = useVault.setState;
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
@@ -10,6 +11,25 @@ const apiErrorMessages = new Map<unknown, string>([
   ["INVITATION_EXPIRED", unavailableInvitation],
   ["INVITATION_UNAVAILABLE", unavailableInvitation],
   ["WORKSPACE_READ_ONLY", "このワークスペースは閲覧のみです"],
+  ["DEVICE_APPROVAL_REQUIRED", "別の承認済み端末でこの端末を承認してください"],
+  ["REAUTH_REQUIRED", "パスキーで認証し直してから操作を再試行してください"],
+  [
+    "PASSKEY_INVALID",
+    "パスキーを確認できませんでした。このアカウントのパスキーで再試行してください",
+  ],
+  ["CHALLENGE_MISSING", "パスキーの確認を開始し直してください"],
+  ["CHALLENGE_EXPIRED", "パスキーの確認時間が過ぎました。もう一度操作してください"],
+  ["AUTH_RETRY", "別のパスキー操作が実行されました。もう一度操作してください"],
+  ["PASSKEY_EXISTS", "登録済みのパスキーです。別の認証器を選んでください"],
+  ["ACCOUNT_EXISTS", "この保管庫は登録済みです。パスキーでログインしてください"],
+  ["KEY_CONFLICT", "別の端末で鍵が更新されました。同期してから再試行してください"],
+]);
+const browserErrorMessages = new Map([
+  ["NotAllowedError", "パスキーの確認が完了しませんでした。パスキーを選び直して再試行してください"],
+  [
+    "OperationError",
+    "暗号化データを開けませんでした。パスワード、復旧キー、またはバックアップファイルを確認してください",
+  ],
 ]);
 export class VaultCore {
   constructor(
@@ -53,7 +73,13 @@ export class VaultCore {
   };
   watchVault = () => {
     const state = useVault.getState();
-    if (!state.cloud || !state.approved || state.phase !== "open" || !state.workspaceId) return;
+    if (
+      !state.session?.approved ||
+      state.pendingKeys ||
+      state.phase !== "open" ||
+      !state.workspaceId
+    )
+      return;
     const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
     const connection = new VaultSocket(
       {
@@ -137,12 +163,10 @@ export class VaultCore {
     set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
+    if (error instanceof DOMException) return browserErrorMessages.get(error.name) ?? error.message;
     if (!(error instanceof ApiError))
       return error instanceof Error ? error.message : "処理に失敗しました";
-    const code =
-      error.data && typeof error.data === "object" && "error" in error.data
-        ? error.data.error
-        : undefined;
+    const code = isRecord(error.data) ? error.data.error : undefined;
     const message = apiErrorMessages.get(code);
     if (message) return message;
     if (error.status === 401) return "同期にはパスキーでログインしてください";
