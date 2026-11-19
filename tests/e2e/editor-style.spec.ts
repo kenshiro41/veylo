@@ -1,5 +1,5 @@
 import { registerFixtureHooks, openSample } from "./editor-style.fixture";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 registerFixtureHooks();
 test("PC のブロックメニューは本文の上下中央に揃い、狭い画面では非表示になる", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -41,7 +41,9 @@ test.describe("スマートフォンのブロック追加", () => {
 
   test("ツールバーから添付を追加でき、パネルがダークテーマと画面幅に合う", async ({ page }) => {
     await openSample(page);
+    await page.getByRole("button", { name: "メニュー", exact: true }).tap();
     await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
+    await page.getByRole("button", { name: "メニューを閉じる", exact: true }).tap();
     const last = page.getByText("最後の段落", { exact: true });
     await last.tap();
     await page.keyboard.press("End");
@@ -91,6 +93,42 @@ test.describe("スマートフォンのブロック追加", () => {
     await expect(replacement.locator(".editor-attachment-picker")).toBeVisible();
   });
 });
+
+test.describe("スマートフォンのキーボード表示", () => {
+  test.use({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("キーボード表示後もキャレットがツールバーに隠れず、続けて編集できる", async ({ page }) => {
+    await openSample(page);
+    const last = page.getByText("最後の段落", { exact: true });
+    await last.tap();
+    await expect(page.getByLabel("ページ本文")).toBeFocused();
+    await page.keyboard.press("End");
+    await last.evaluate((paragraph) => {
+      window.scrollBy(0, paragraph.getBoundingClientRect().bottom - 400);
+    });
+    await page.setViewportSize({ width: 320, height: 420 });
+    const toolbar = page.locator(".bn-mobile-formatting-toolbar");
+    await expect(toolbar).toBeInViewport();
+    await expect(page.locator(".topbar")).toHaveCSS("position", "static");
+    await expect.poll(() => activeLineIsAboveToolbar(last)).toBe(true);
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("続けて編集");
+    const typed = page.getByText("続けて編集", { exact: true });
+    await expect.poll(() => activeLineIsAboveToolbar(typed)).toBe(true);
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expect(toolbar).toBeHidden();
+  });
+});
+
+function activeLineIsAboveToolbar(line: Locator) {
+  return line.evaluate((element) => {
+    const selection = window.getSelection();
+    const toolbar = document.querySelector(".bn-mobile-formatting-toolbar");
+    if (!selection?.isCollapsed || !element.contains(selection.focusNode) || !toolbar) return false;
+    const bounds = element.getBoundingClientRect();
+    return bounds.top >= 0 && bounds.bottom <= toolbar.getBoundingClientRect().top;
+  });
+}
 
 test("ツールバーと色メニューに不要なスクロールバーを出さず、テーマを継承する", async ({ page }) => {
   await openSample(page);

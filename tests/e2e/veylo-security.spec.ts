@@ -111,10 +111,10 @@ test("マスターパスワード変更と復旧キーによる解除", async ({
 test("狭い画面とダークモード", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await createVault(page);
+  await page.getByRole("button", { name: "メニュー", exact: true }).click();
   await page.getByRole("button", { name: "テーマ切り替え" }).click();
   await expect(page.locator(".app")).toHaveClass(/dark/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByRole("button", { name: "メニュー", exact: true }).click();
   await expect(page.getByRole("button", { name: "設定とセキュリティ", exact: true })).toBeVisible();
 });
 test("5分間の無操作で保管庫をロックする", async ({ page }) => {

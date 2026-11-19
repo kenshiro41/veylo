@@ -14,10 +14,9 @@ for (const touch of [false, true]) {
         await expect(page.getByRole("tooltip")).toHaveText("エンドツーエンド暗号化");
       }
       await createVault(page);
+      await expect(page.locator(".document-meta")).toHaveCount(0);
       for (const [region, label] of [
         [".breadcrumbs", "プライベート"],
-        [".document-meta", "プライベート"],
-        [".document-meta", "エンドツーエンド暗号化"],
         ...(!touch ? ([[".sidebar-section-title", "プライベート"]] as const) : []),
       ] as const) {
         const icon = page.locator(region).getByRole("button", { name: label, exact: true });

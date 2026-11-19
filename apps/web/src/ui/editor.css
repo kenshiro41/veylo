@@ -26,6 +26,11 @@
   line-height: 1.8;
 }
 
+.document .bn-editor:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .document .bn-editor .bn-block-outer {
   padding-block: 1px;
   line-height: inherit;
@@ -362,7 +367,12 @@
 }
 
 .veylo-editor :is(.bn-color-picker-dropdown, .bn-suggestion-menu) {
-  max-height: min(420px, 60dvh, var(--popover-available-height, 60dvh));
+  max-height: min(
+    420px,
+    60dvh,
+    calc(var(--bn-vv-height, 100dvh) * 0.6),
+    var(--popover-available-height, 60dvh)
+  );
   overflow: auto;
 }
 
@@ -373,4 +383,21 @@
 .veylo-editor .bn-ak-group-label,
 .veylo-editor .bn-suggestion-menu-item-subtitle {
   color: var(--bn-colors-side-menu);
+}
+
+.veylo-editor .bn-mobile-formatting-toolbar {
+  width: min(100vw, calc(var(--bn-vv-width, 100vw) * var(--bn-vv-scale, 1)));
+  padding-inline: var(--space-1);
+}
+
+@media (pointer: coarse) {
+  .veylo-editor .bn-toolbar .bn-ak-button {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .veylo-editor .bn-panel .bn-text-input,
+  .veylo-editor .bn-form input {
+    font-size: 1rem;
+  }
 }

@@ -747,7 +747,12 @@ textarea::placeholder {
   padding-top: 12px;
   flex-shrink: 0;
 }
-.sidebar-bottom > button {
+.sidebar-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sidebar-footer-action {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -758,11 +763,11 @@ textarea::placeholder {
   text-align: left;
   border-radius: 5px;
 }
-.sidebar-bottom > button:hover {
+.sidebar-footer-action:hover {
   background: var(--hover);
   color: var(--accent);
 }
-.sidebar-bottom > button svg {
+.sidebar-footer-action svg {
   width: 16px;
 }
 .sidebar-foot {
@@ -805,7 +810,6 @@ textarea::placeholder {
   border-bottom: 1px solid var(--line);
   padding: var(--space-3) var(--space-5);
   gap: var(--space-4);
-  flex-wrap: wrap;
 }
 .breadcrumbs {
   display: flex;
@@ -822,14 +826,11 @@ textarea::placeholder {
   color: var(--ink);
   max-width: min(30vw, 320px);
 }
-.topbar-actions {
-  margin-left: auto;
-  max-width: 100%;
-  flex-wrap: wrap;
+.desktop-sync-status {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  gap: var(--space-2);
+  min-width: 0;
 }
 .sync-button {
   display: flex;
@@ -844,18 +845,19 @@ textarea::placeholder {
 .sync-button svg {
   color: var(--accent);
 }
-.topbar-divider {
-  height: 15px;
-  width: 1px;
-  background: var(--line);
-  margin: 0 6px;
+.sync-status-trigger svg {
+  color: var(--accent);
 }
-.topbar-actions .icon-button {
-  width: 36px;
-  height: 36px;
+.sync-status-details {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
-.topbar-actions .icon-button svg {
-  width: 15px;
+.sync-status-details button {
+  min-height: 44px;
 }
 .document {
   width: min(100%, 960px);
@@ -898,21 +900,9 @@ textarea::placeholder {
   line-height: 1.6;
   font-weight: 500;
   border: 0;
-  outline: 0 !important;
   background: transparent;
   color: var(--ink);
   border-radius: 0;
-}
-.document-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
-  color: var(--muted);
-  margin: var(--space-2) 0 var(--space-5);
-}
-.document-meta svg {
-  color: var(--accent);
 }
 .document-properties {
   display: grid;
@@ -989,9 +979,6 @@ textarea::placeholder {
   font-size: var(--text-sm);
   color: var(--muted);
   margin: 0 0 10px;
-}
-.mobile-menu {
-  display: none;
 }
 .modal {
   background: var(--paper) !important;
@@ -1279,8 +1266,23 @@ textarea::placeholder {
     background: #0f172a66;
     z-index: 50;
   }
-  .mobile-menu {
-    display: inline-flex;
+  .topbar {
+    min-height: 52px;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-3);
+  }
+  .workspace:has(.page-title:focus, .bn-editor:focus) .topbar {
+    position: static;
+  }
+  .breadcrumbs {
+    flex: 1;
+    gap: var(--space-1);
+  }
+  .breadcrumbs > svg {
+    flex-shrink: 0;
+  }
+  .breadcrumb-current {
+    max-width: none;
   }
   .gate {
     grid-template-columns: 1fr;
@@ -1313,35 +1315,18 @@ textarea::placeholder {
   }
 }
 @media (max-width: 600px) {
-  .topbar {
-    padding: var(--space-2) var(--space-3);
-    gap: var(--space-1) var(--space-3);
-  }
-  .breadcrumbs {
-    width: 100%;
-    gap: var(--space-1);
-  }
-  .breadcrumb-current {
-    max-width: none;
-    flex: 1;
-  }
-  .topbar-actions {
-    width: 100%;
-    gap: var(--space-1);
-  }
-  .sync-button {
-    flex: 1;
-  }
   .document {
-    padding-top: var(--space-5);
+    padding-top: var(--space-3);
     padding-inline: var(--space-3);
   }
-  .property-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
+  .document-icon {
+    margin-bottom: var(--space-1);
   }
   .document-properties {
-    gap: var(--space-4);
+    gap: var(--space-1);
+  }
+  .document-rule {
+    margin-block: var(--space-3);
   }
   .tags-select,
   .parent-select {
@@ -1412,14 +1397,13 @@ textarea::placeholder {
   }
   .icon-button,
   .sidebar-section-title .icon-button,
-  .topbar-actions .icon-button,
   .document-topline .icon-button {
     width: 44px;
     height: 44px;
   }
   .vault-nav button,
   .page-tree .page-link,
-  .sidebar-bottom > button,
+  .sidebar-footer-action,
   .new-page,
   .text-button,
   .sidebar-tags button {

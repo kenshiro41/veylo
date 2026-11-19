@@ -13,6 +13,7 @@ const paths: Record<string, string> = {
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1 1 M18 18l1 1 M5 19l1-1 M18 6l1-1",
   moon: "M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11",
   check: "m5 12 4 4L19 6",
+  alert: "M12 8v4m0 4h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
   shield: "m12 2 9 4v6c0 6-9 10-9 10S3 18 3 12V6z m-4 10 3 3 5-6",
   history: "M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l3 2",
   trash: "M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",

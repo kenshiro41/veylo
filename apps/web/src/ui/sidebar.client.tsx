@@ -3,7 +3,7 @@ const createPage = () => run(() => add());
 const changeWorkspace: NonNullable<ComponentProps<typeof Selector>["onChange"]> = (value: string) =>
   run(() => switchWorkspace(value));
 import { PageTree } from "./page-tree.client";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { type Panel } from "./panel";
 import { type Item } from "@veylo/core";
 import { useShallow } from "zustand/react/shallow";
@@ -69,17 +69,16 @@ function useSidebarModel({
     handleClick7: handleClick7,
   };
 }
-function Sidebar({
-  pages,
-  tags,
-  choose,
-  panel,
-}: {
+type SidebarProps = {
   pages: Item[];
   tags: string[];
   choose: (item: Item) => void;
   panel: (panel: Panel) => void;
-}) {
+  dark: boolean;
+  toggleDark: () => void;
+  children: ReactNode;
+};
+function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: SidebarProps) {
   const {
     shared,
     currentWorkspace,
@@ -107,7 +106,9 @@ function Sidebar({
         handleClick={handleClick}
         query={query}
         handleChange2={handleChange2}
-      />
+      >
+        {children}
+      </SidebarHeader>
       <div className="sidebar-scroll">
         <nav className="vault-nav" aria-label="保管庫">
           <button type="button" className={!favorites ? "selected" : ""} onClick={handleClick2}>
@@ -141,7 +142,7 @@ function Sidebar({
         </button>
       </div>
       <SidebarTags tags={tags} tag={tag} setTag={setTag} />
-      <SidebarFooter handleClick7={handleClick7} handleClick8={lock} />
+      <SidebarFooter openSettings={handleClick7} dark={dark} toggleDark={toggleDark} />
     </>
   );
 }
@@ -213,6 +214,7 @@ function SidebarHeader({
   handleClick,
   query,
   handleChange2,
+  children,
 }: {
   shared: ReturnType<typeof useSidebarModel>["shared"];
   currentWorkspace: ReturnType<typeof useSidebarModel>["currentWorkspace"];
@@ -222,12 +224,13 @@ function SidebarHeader({
   handleClick: ReturnType<typeof useSidebarModel>["handleClick"];
   query: ReturnType<typeof useSidebarModel>["query"];
   handleChange2: ReturnType<typeof useSidebarModel>["handleChange2"];
+  children: ReactNode;
 }) {
   return (
     <div className="sidebar-header">
       <div className="sidebar-brand">
         <Brand />
-        <span className="personal-label">{shared ? "SHARED" : "PERSONAL"}</span>
+        {children ?? <span className="personal-label">{shared ? "SHARED" : "PERSONAL"}</span>}
       </div>
       <div className="profile">
         <span className="avatar">{currentWorkspace?.name.slice(0, 1)}</span>
@@ -260,22 +263,27 @@ function SidebarHeader({
   );
 }
 function SidebarFooter({
-  handleClick7,
-  handleClick8,
+  openSettings,
+  dark,
+  toggleDark,
 }: {
-  handleClick7: ReturnType<typeof useSidebarModel>["handleClick7"];
-  handleClick8: typeof lock;
+  openSettings: () => void;
+  dark: boolean;
+  toggleDark: () => void;
 }) {
   return (
     <div className="sidebar-bottom">
-      <button type="button" onClick={handleClick7}>
+      <button type="button" className="sidebar-footer-action" onClick={openSettings}>
         <Icon name="settings" />
         設定とセキュリティ
       </button>
-      <button type="button" onClick={handleClick8}>
-        <Icon name="lock" />
-        保管庫をロック
-      </button>
+      <div className="sidebar-footer-actions">
+        <button type="button" className="sidebar-footer-action" onClick={lock}>
+          <Icon name="lock" />
+          ロック
+        </button>
+        <IconButton name={dark ? "sun" : "moon"} label="テーマ切り替え" onClick={toggleDark} />
+      </div>
       <div className="sidebar-foot">
         <CloudStatus />
         <small>Veylo {appVersion}</small>

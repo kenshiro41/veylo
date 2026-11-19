@@ -61,13 +61,13 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       }
       await expect(page.locator(".sidebar")).toBeVisible();
       await checkSettingsInShortViewport(page, width);
+      if (width <= 960) await page.getByRole("button", { name: "メニュー", exact: true }).click();
       await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
       await expect(page.locator(".app")).toHaveClass(/dark/);
       await expectContentFits(page.locator(".main"));
       if (width <= 960) {
         // The drawer remains usable even when fixed sections cannot fit vertically.
-        await page.getByRole("button", { name: "メニュー", exact: true }).click();
-        await page.getByRole("button", { name: "保管庫をロック", exact: true }).click();
+        await page.getByRole("button", { name: "ロック", exact: true }).click();
         await expect(
           page.getByRole("heading", { name: "保管庫を解除", exact: true }),
         ).toBeVisible();
@@ -81,6 +81,35 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
     });
   });
 }
+
+test.describe("スマートフォンのヘッダー", () => {
+  test.use({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("同期ラベルをタップで開き、メニューをキーボードで閉じられる", async ({ page, context }) => {
+    await createVault(page);
+    const topbar = page.locator(".topbar");
+    const sync = topbar.getByRole("button", { name: /^同期ステータス/ });
+    const menu = topbar.getByRole("button", { name: "メニュー", exact: true });
+    const syncBounds = requireValue(await sync.boundingBox());
+    expect(syncBounds.y).toBeCloseTo(requireValue(await menu.boundingBox()).y, 0);
+    expect(syncBounds.width).toBeGreaterThanOrEqual(44);
+    expect(syncBounds.x + syncBounds.width).toBeGreaterThan(300);
+    await expect(sync).toHaveText("");
+    await context.setOffline(true);
+    await expect(sync).toHaveAccessibleName("同期ステータス（オフライン）");
+    await sync.tap();
+    const status = page.getByRole("dialog", { name: "同期ステータス" });
+    await expect(status.getByText("オフライン", { exact: true })).toBeVisible();
+    await page.getByLabel("ページタイトル").tap();
+    await expect(status).toBeHidden();
+    await menu.press("Enter");
+    await expect(page.getByRole("button", { name: "メニューを閉じる" })).toBeFocused();
+    await expect(page.locator(".main")).toHaveAttribute("inert", "");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeFocused();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+  });
+});
 
 for (const hasTouch of [false, true]) {
   test.describe(hasTouch ? "ドロップダウン（タッチ）" : "ドロップダウン（マウス）", () => {

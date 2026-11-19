@@ -7,7 +7,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
 import { add, updatePage } from "../application/vault.client";
-import { IconButton, SecurityIcon } from "./components.client";
+import { IconButton } from "./components.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
 const Editor = lazy(() => import("./editor.client"));
@@ -30,7 +30,6 @@ export default function Document({
   missing = false,
   pages,
   tags,
-  shared,
   dark,
   panel,
 }: {
@@ -38,7 +37,6 @@ export default function Document({
   missing?: boolean;
   pages: Item[];
   tags: string[];
-  shared: boolean;
   dark: boolean;
   panel: (panel: Panel) => void;
 }) {
@@ -56,13 +54,6 @@ export default function Document({
         placeholder="無題のページ"
         onChange={changeTitle}
       />
-      <div className="document-meta">
-        <SecurityIcon
-          name="lock"
-          label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
-        />
-        <SecurityIcon name="shield" label="エンドツーエンド暗号化" />
-      </div>
       <PageProperties item={item} pages={pages} tags={tags} />
       <div className="document-rule" />
       <Suspense fallback={<p className="muted">エディタを開いています…</p>}>

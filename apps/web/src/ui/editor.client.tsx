@@ -5,13 +5,15 @@ import {
   BlockNoteViewRaw,
   type Components,
   ComponentsContext,
+  DesktopFormattingToolbarController,
   FormattingToolbar,
-  FormattingToolbarController,
   getFormattingToolbarItems,
+  MobileFormattingToolbarController,
   SideMenuController,
   useBlockNoteEditor,
   useCreateBlockNote,
   useExtension,
+  useVirtualKeyboard,
 } from "@blocknote/react";
 import { components } from "@blocknote/ariakit";
 import { createExtension } from "@blocknote/core";
@@ -42,6 +44,7 @@ function useEditorModel(item: Item) {
         user: { name: "この端末", color: "#2563eb" },
       },
       dictionary: ja,
+      domAttributes: { editor: { "aria-label": "ページ本文" } },
       extensions: [keepColorsOnEnter],
       uploadFile: (file) => uploadAttachment(file, item),
       resolveFileUrl: async (value) => {
@@ -98,6 +101,40 @@ function useEditorModel(item: Item) {
   }, [editor, item.id, resources]);
   return editor;
 }
+
+function useKeepMobileCaretVisible() {
+  const editor = useBlockNoteEditor();
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let frame = 0;
+    const revealCaret = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!editor.domElement || !editor.isFocused()) return;
+        const view = editor.prosemirrorView;
+        const { selection } = view.state;
+        if (!selection.empty || !selection.$from.parent.isTextblock) return;
+        const toolbar = document.querySelector<HTMLElement>(".bn-mobile-formatting-toolbar");
+        if (!toolbar) return;
+        const caret = view.coordsAtPos(selection.head);
+        const toolbarTop =
+          viewport.offsetTop + viewport.height - toolbar.offsetHeight / viewport.scale;
+        const overlap = caret.bottom - toolbarTop + 8;
+        if (overlap > 0) window.scrollBy({ top: overlap, behavior: "instant" });
+      });
+    };
+    viewport.addEventListener("resize", revealCaret);
+    document.addEventListener("selectionchange", revealCaret);
+    revealCaret();
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", revealCaret);
+      document.removeEventListener("selectionchange", revealCaret);
+    };
+  }, [editor]);
+}
+
 export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
   const editor = useEditorModel(item);
   const compact = useMediaQuery("(max-width: 960px)");
@@ -113,7 +150,7 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
           formattingToolbar={!compact}
         >
           {compact ? (
-            <FormattingToolbarController formattingToolbar={CompactFormattingToolbar} />
+            <CompactFormattingToolbarController />
           ) : (
             <SideMenuController floatingUIOptions={floatingUIOptions} />
           )}
@@ -121,6 +158,21 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
       </ComponentsContext.Provider>
     </>
   );
+}
+
+function CompactFormattingToolbarController() {
+  const touch = useMediaQuery("(any-pointer: coarse)");
+  const keyboardOpen = useVirtualKeyboard();
+  return touch && keyboardOpen ? (
+    <MobileFormattingToolbarController formattingToolbar={MobileCompactFormattingToolbar} />
+  ) : (
+    <DesktopFormattingToolbarController formattingToolbar={CompactFormattingToolbar} />
+  );
+}
+
+function MobileCompactFormattingToolbar() {
+  useKeepMobileCaretVisible();
+  return <CompactFormattingToolbar />;
 }
 
 function useOpenBlockMenu() {

@@ -130,7 +130,9 @@ for (const width of [320, 390, 768]) {
     test(`幅${width}pxでも表・画像・挿入メニューが画面を押し広げない`, async ({ page }) => {
       await openSample(page);
       await expectTextInsideBlocks(page);
+      await page.getByRole("button", { name: "メニュー", exact: true }).click();
       await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
+      await page.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
       await expectTextInsideBlocks(page);
       const bounds = await page.evaluate(() => ({
         width: innerWidth,
