@@ -1,4 +1,5 @@
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 import type { Workspace, Envelope, KeyBundle, EncryptedItem } from "@veylo/shared";
 
 export const users = sqliteTable("users", {
@@ -123,8 +124,15 @@ export const syncEvents = sqliteTable(
     ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
     createdAt: integer().notNull(),
     workspaceId: text(),
+    navigationChanged: integer({ mode: "boolean" }).notNull().default(true),
   },
-  (t) => [index("events_user_scope_cursor").on(t.userId, t.workspaceId, t.cursor)],
+  (t) => [
+    index("events_user_scope_cursor").on(t.userId, t.workspaceId, t.cursor),
+    index("events_navigation_cursor")
+      .on(t.userId, t.workspaceId, t.cursor)
+      .where(sql`navigation_changed = 1`),
+    index("events_item_version").on(t.itemId, t.version),
+  ],
 );
 export const challenges = sqliteTable("auth_challenges", {
   id: text().primaryKey(),

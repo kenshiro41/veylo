@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.80",
+  "version": "0.1.81",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -30,7 +30,7 @@
     "deploy:check": "bun scripts/run.ts deploy:check",
     "deploy": "bun scripts/deploy.ts",
     "test:deploy": "bun test scripts/deploy.test.ts",
-    "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/page-room.test.ts scripts/worker-runtime*.test.ts"
+    "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/worker-runtime*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",

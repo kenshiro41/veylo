@@ -31,12 +31,27 @@ import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import { REAUTH_LIFETIME } from "../../../packages/auth/src/index";
 import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
+it("serves scoped navigation and body history through the HTTP recovery endpoint", async () => {
+  const responsePage = { events: [], cursor: 0, more: false };
+  const pageId = crypto.randomUUID();
+  items.pullStream.mockResolvedValue(responsePage);
+  expect(await result(await call("/sync?stream=navigation"))).toEqual({
+    status: 200,
+    body: responsePage,
+  });
+  expect(items.pullStream).toHaveBeenLastCalledWith(userId, 0, undefined, undefined);
+  expect(await result(await call(`/sync?stream=${pageId}`))).toEqual({
+    status: 200,
+    body: responsePage,
+  });
+  expect(items.pullStream).toHaveBeenLastCalledWith(userId, 0, undefined, pageId);
+});
 it("accepts current keys and precise conflicts but rejects retired and unknown write keys", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   const mutation = { id: item.revisionId, baseVersion: 0, item };
   const event = syncEvent(item);
   items.push
-    .mockResolvedValueOnce({ ok: true, event })
+    .mockResolvedValueOnce({ ok: true, event, navigationPrevious: 0 })
     .mockResolvedValueOnce({ ok: false, item, version: 2 });
   expect(await result(await call("/sync", mutation))).toEqual({ status: 200, body: event });
   expect(items.push).toHaveBeenCalledWith(userId, mutation, userId);
@@ -59,6 +74,8 @@ it("accepts current keys and precise conflicts but rejects retired and unknown w
     itemId: item.id,
     humanExpiresAt: expect.any(Number) as unknown,
     cursor: event.cursor,
+    event,
+    previous: 0,
   });
   expect(pages.idFromName).toHaveBeenCalledWith(`personal:${userId}`);
 });

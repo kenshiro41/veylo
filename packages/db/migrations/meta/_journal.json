@@ -43,6 +43,13 @@
       "when": 1795079344100,
       "tag": "0005_bored_cerebro",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795112386026,
+      "tag": "0006_fuzzy_blacklash",
+      "breakpoints": true
     }
   ]
 }

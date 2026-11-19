@@ -5,7 +5,6 @@ import {
   type Unlocked,
   setup,
   unlock,
-  encryptItem,
   decryptItem,
   itemKey,
   decryptAttachment,
@@ -15,6 +14,7 @@ import {
   enablePasskeyAccess,
   generateRecoveryKey,
 } from "@veylo/crypto";
+import { encryptPage } from "./vault-stream.client";
 import {
   requireValue,
   keyVersionSchema,
@@ -135,11 +135,9 @@ export class VaultLifecycle {
       const welcome = createWelcomePage();
       page = requireValue(this.runtime.crdt).loadPage(welcome, welcome.id);
       const vault = result.bundle.vaults[0];
-      const encrypted = await encryptItem(
+      const encrypted = await encryptPage(
         requireValue(result.keys.get(vault.id)),
-        vault.id,
-        vault.keyVersion,
-        welcome.id,
+        { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
         requireValue(this.runtime.crdt).snapshotPage(page),
       ); // Commit keys and initial content together before exposing an editable vault.
       this.actions().assertNotLocked(epoch);
@@ -328,13 +326,10 @@ export class VaultLifecycle {
           const value = await decryptItem(itemKey(opened, row.item), row.item);
           itemSchema.parse(value);
           await db.save(
-            await encryptItem(
+            await encryptPage(
               requireValue(opened.get(vaultId)),
-              vaultId,
-              vault.keyVersion,
-              row.id,
+              { vaultId, keyVersion: vault.keyVersion, id: row.id, deleted: row.item.deleted },
               value,
-              row.item.deleted,
             ),
           );
         }

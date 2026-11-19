@@ -12,6 +12,7 @@ interface State {
   bundle?: KeyBundle;
   pendingKeys?: KeyResponse;
   items: Item[];
+  uncachedPages: Set<string>;
   selected: string | null;
   pending: number;
   unsaved: number;
@@ -28,6 +29,7 @@ export const db = new LocalStore();
 export const useVault = create<State>(() => ({
   phase: "loading",
   items: [],
+  uncachedPages: new Set(),
   selected: null,
   pending: 0,
   unsaved: 0,

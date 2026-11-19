@@ -3,7 +3,8 @@ import { type VaultActions } from "./vault-actions.client";
 import { type PageDocument } from "./page-crdt.client";
 import { type LocalItem, type Conflict } from "@veylo/storage";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { encryptItem, decryptItem, itemKey } from "@veylo/crypto";
+import { decryptItem, itemKey } from "@veylo/crypto";
+import { encryptPage } from "./vault-stream.client";
 import { itemSchema } from "@veylo/core";
 export class VaultHistory {
   constructor(
@@ -72,13 +73,15 @@ export class VaultHistory {
         copy = requireValue(this.runtime.crdt).loadPage(value, value.id);
       }
       const page = copy ?? local;
-      return await encryptItem(
+      return await encryptPage(
         key,
-        vault.id,
-        vault.keyVersion,
-        page.id,
+        {
+          vaultId: vault.id,
+          keyVersion: vault.keyVersion,
+          id: page.id,
+          deleted: requireValue(this.runtime.crdt).pageDeleted(page),
+        },
         requireValue(this.runtime.crdt).snapshotPage(page),
-        requireValue(this.runtime.crdt).pageDeleted(page),
       );
     } finally {
       copy?.doc.destroy();

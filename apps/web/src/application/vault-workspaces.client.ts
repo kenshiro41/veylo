@@ -35,7 +35,7 @@ export class VaultWorkspaces {
   cachedWorkspaces = async () => {
     return workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
   };
-  fetchWorkspaces = async (cached: Workspace[]) => {
+  fetchWorkspaces = async () => {
     const pending = workspaceSchema
       .optional()
       .parse((await db.meta.get("workspaceNamePending"))?.value);
@@ -43,23 +43,27 @@ export class VaultWorkspaces {
       await request(`/workspaces/${pending.id}`, { metadata: pending.metadata }, "PUT");
       await db.meta.delete("workspaceNamePending");
     }
-    const list = workspaceSchema.array().parse(await request("/workspaces"));
+    return workspaceSchema.array().parse(await request("/workspaces"));
+  };
+  private reconcileWorkspaces(list: Workspace[], cached: Workspace[]) {
     for (const workspace of list) {
       const previous = cached.find((w) => w.id === workspace.id);
       if ((workspace.keyVersion ?? 1) < (previous?.keyVersion ?? 1))
         throw new Error("鍵バージョンの巻き戻しを検出しました");
     }
     const active = new Set(list.map((w) => w.id));
-    list.push(
+    return [
+      ...list,
       ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
-    );
-    return list;
-  };
-  loadWorkspaces = async (remote = false) => {
+    ];
+  }
+  loadWorkspaces = async (remote = false, received?: Workspace[]) => {
     const bundle = useVault.getState().bundle;
     if (!bundle) return;
     const cached = await this.cachedWorkspaces();
-    const list = remote ? await this.fetchWorkspaces(cached) : cached;
+    const list = remote
+      ? this.reconcileWorkspaces(received ?? (await this.fetchWorkspaces()), cached)
+      : cached;
     if (useVault.getState().phase !== "open") return;
     const epoch = this.runtime.generation; // Pending imports must not repopulate the live key map after locking.
     const currentKeys = new Map(this.runtime.keys);

@@ -28,6 +28,7 @@ export function createItem(parentId: string | null = null): Item {
     blocks: [],
   };
 }
+export const pageMetadata = itemSchema.omit({ blocks: true });
 const compareOrder = (a: Item, b: Item) => a.order - b.order || a.id.localeCompare(b.id);
 export function pageHierarchy(items: Item[]) {
   const pages = new Map(items.map((item) => [item.id, item]));

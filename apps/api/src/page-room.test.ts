@@ -1,45 +1,63 @@
-import { type D1ItemRepository } from "../packages/db/src/index";
-import { workerEnv, unavailable } from "../tests/fixtures/cloudflare";
-import { requireValue } from "../tests/fixtures/required";
-import { pageSocketMessageSchema } from "../packages/shared/src/index";
-import { beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { encryptedItem, syncEvent } from "../tests/fixtures/encrypted";
-import legacy from "../tests/fixtures/legacy-backup.json";
-import { type Env } from "../apps/api/src/index";
+import { type D1ItemRepository } from "../../../packages/db/src/index";
+import { workerEnv, unavailable } from "../../../tests/fixtures/cloudflare";
+import { requireValue } from "../../../tests/fixtures/required";
+import { pageSocketMessageSchema, pageMetadataSchema } from "../../../packages/shared/src/index";
+import { beforeEach, expect, vi, test } from "vitest";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { type Env } from "./index";
 const userId = legacy.bundle.id;
 const pageId = crypto.randomUUID();
-const session = mock(async (id: string) => id === "approved");
+const session = vi.fn(async (id: string) => id === "approved");
 const notesVault = { ...legacy.bundle.vaults[0], userId, deleted: false };
-const roomMutationVault = mock(async (id: string) => ({
+const roomMutationVault = vi.fn(async (id: string) => ({
   approved: Number(id === "approved"),
   vault: notesVault,
 }));
-const approvedRoomRecipients = mock(
+const approvedRoomRecipients = vi.fn(
   async (_scope: { userId: string }, ids: string[], source?: string) => [
     ...(source === "approved" ? [{ id: null }] : []),
     ...ids.filter((id) => id !== "revoked").map((id) => ({ id })),
   ],
 );
-const push = mock(
+const push = vi.fn(
   async (
     _userId: string,
     mutation: { item: ReturnType<typeof encryptedItem> },
   ): ReturnType<D1ItemRepository["push"]> => ({
     ok: true as const,
     event: syncEvent(mutation.item),
+    navigationPrevious: null,
   }),
 );
-await mock.module("../packages/db/src/index.ts", () => ({
+const readHistory = vi.fn(
+  async (_user: string, cursor: number, _workspace?: string, _page?: string) => ({
+    events: [],
+    cursor,
+    more: false,
+  }),
+);
+const roomAccount = vi.fn(async (_session: string) => ({
+  bundle: legacy.bundle,
+  ownerId: userId,
+  bundleVersion: 1,
+}));
+const workspaces = [{ id: legacy.bundle.vaults[0].id, ownerId: userId, metadata: null }];
+vi.mock("@veylo/db", () => ({
   D1AccountRepository: class {
     approvedRoomSession = session;
     roomMutationVault = roomMutationVault;
     approvedRoomRecipients = approvedRoomRecipients;
+    roomAccount = roomAccount;
+    listWorkspaces = vi.fn(async () => workspaces);
   },
   D1ItemRepository: class {
     push = push;
+    pullStream = readHistory;
+    head = vi.fn(async () => 7);
   },
 }));
-const { PageRoom } = await import("../apps/api/src/page-room");
+const { PageRoom } = await import("./page-room");
 function parseMessage(message: string) {
   return pageSocketMessageSchema.parse(JSON.parse(message));
 }
@@ -52,16 +70,23 @@ function socket(
   sessionId = "approved",
   humanExpiresAt = Date.now() + 3600000,
   cursorNotifications = true,
+  scope?: { workspaceId?: string; subscribedPage?: string; selection?: number },
 ) {
+  let attachment: unknown = {
+    sessionId,
+    userId,
+    pageId: scope ? "scope" : pageId,
+    humanExpiresAt,
+    cursorNotifications,
+    selective: !!scope,
+    ...scope,
+  };
   return {
-    send: mock<(message: string) => void>(),
-    close: mock(),
-    deserializeAttachment: () => ({
-      sessionId,
-      userId,
-      pageId,
-      humanExpiresAt,
-      cursorNotifications,
+    send: vi.fn<(message: string) => void>(),
+    close: vi.fn(),
+    deserializeAttachment: () => attachment,
+    serializeAttachment: vi.fn((value: unknown) => {
+      attachment = value;
     }),
   };
 }
@@ -75,12 +100,13 @@ beforeEach(() => {
   roomMutationVault.mockClear();
   approvedRoomRecipients.mockClear();
   push.mockClear();
+  readHistory.mockClear();
   sender = socket();
   peer = socket();
   revoked = socket("revoked");
   env = workerEnv({
     PAGES: { get: unavailable, idFromName: (name: string) => name },
-    RATE_LIMITER: { limit: mock(async () => ({ success: true })) },
+    RATE_LIMITER: { limit: vi.fn(async () => ({ success: true })) },
   });
   room = new PageRoom(
     {
@@ -90,6 +116,94 @@ beforeEach(() => {
     },
     env,
   );
+});
+function scopedRoom(sockets: ReturnType<typeof socket>[]) {
+  return new PageRoom(
+    {
+      id: { equals: (name: string) => name === `personal:${userId}` },
+      getWebSockets: () => sockets,
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+}
+test("reads history, preserves the latest selection and stops broadcasting after unsubscribe", async () => {
+  const selective = socket("approved", Date.now() + 3600000, false, {});
+  room = scopedRoom([selective, sender]);
+  const read = (page: string | null, selection: number) =>
+    room.webSocketMessage(
+      selective,
+      JSON.stringify({ type: "read", id: crypto.randomUUID(), cursor: 0, pageId: page, selection }),
+    );
+  await read(pageId, 2);
+  expect(readHistory).toHaveBeenCalledWith(userId, 0, undefined, pageId);
+  await read(null, 3);
+  await read(pageId, 1);
+  const change = mutation();
+  await room.webSocketMessage(sender, JSON.stringify(change));
+  expect(selective.send.mock.calls.map(([data]) => parseMessage(data).type)).toEqual([
+    "history",
+    "history",
+    "history",
+  ]);
+  await room.webSocketMessage(
+    sender,
+    JSON.stringify({ type: "read", id: crypto.randomUUID(), cursor: 0 }),
+  );
+  expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(403);
+});
+test("a selective save acknowledges only the version and routes a title independently from the body", async () => {
+  const change = mutation();
+  change.item.navigation = pageMetadataSchema.parse(legacy.bundle.vaults[0].master);
+  const author = socket("approved", Date.now() + 3600000, false, {});
+  const same = socket("approved", Date.now() + 3600000, false, { subscribedPage: pageId });
+  const other = socket("other", Date.now() + 3600000, false, {});
+  room = scopedRoom([author, same, other]);
+  push.mockResolvedValueOnce({ ok: true, event: syncEvent(change.item), navigationPrevious: 0 });
+  await room.webSocketMessage(author, JSON.stringify(change));
+  expect(parseMessage(author.send.mock.calls[0][0])).toEqual({
+    type: "saved",
+    mutationId: change.id,
+    version: 1,
+    cursor: 1,
+    previous: 0,
+  });
+  expect(parseMessage(same.send.mock.calls[0][0])).toMatchObject({
+    type: "update",
+    event: { item: change.item },
+  });
+  expect(parseMessage(other.send.mock.calls[0][0])).toMatchObject({
+    type: "update",
+    event: { page: { id: pageId, navigation: change.item.navigation } },
+  });
+});
+test("encrypted workspace changes refresh an approved scope and ignore outdated sessions", async () => {
+  const selective = socket("approved", Date.now() + 3600000, false, { subscribedPage: pageId });
+  const expired = socket("approved", Date.now() - 1, false, {});
+  room = scopedRoom([selective, expired, peer]);
+  const notify = (sessionId: string) =>
+    room.fetch(
+      new Request("https://internal/scope", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "workspace",
+          sessionId,
+          userId,
+          pageId: "scope",
+          humanExpiresAt: Date.now() + 10000,
+        }),
+      }),
+    );
+  expect((await notify("revoked")).status).toBe(403);
+  expect((await notify("approved")).status).toBe(204);
+  expect(parseMessage(selective.send.mock.calls[0][0])).toMatchObject({
+    type: "status",
+    cursor: 7,
+    page: { id: pageId, version: 7 },
+    workspaceList: workspaces,
+  });
+  expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
+  expect(peer.send).not.toHaveBeenCalled();
 });
 const mutation = () => {
   const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
@@ -121,7 +235,7 @@ test("a sender disconnecting during ACK does not suppress delivery to approved p
   sender.send.mockImplementationOnce(() => {
     throw new Error("socket closed");
   });
-  const log = spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     await room.webSocketMessage(sender, JSON.stringify(change));
     expect(push).toHaveBeenCalledTimes(1);
@@ -236,7 +350,7 @@ test("revalidates idle sessions on ping and rate limits WebSocket frames", async
   await room.webSocketMessage(sender, "ping");
   expect(sender.send).toHaveBeenCalledWith("pong");
   expect(session).toHaveBeenCalledWith("approved", userId, undefined);
-  requireValue(env.RATE_LIMITER).limit = mock(async () => ({ success: false }));
+  requireValue(env.RATE_LIMITER).limit = vi.fn(async () => ({ success: false }));
   await room.webSocketMessage(sender, JSON.stringify(mutation()));
   expect(sender.close).toHaveBeenCalledWith(1008, "RATE_LIMITED");
   expect(push).not.toHaveBeenCalled();
@@ -277,7 +391,7 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
     `Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${pageId},${JSON.stringify(change.item)}`,
     { cause: new Error("private database diagnostic") },
   );
-  const logged = spyOn(console, "error").mockImplementation(() => {});
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     push.mockRejectedValueOnce(failure);
     await room.webSocketMessage(sender, JSON.stringify(change));

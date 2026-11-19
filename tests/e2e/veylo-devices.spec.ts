@@ -90,7 +90,7 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
     const server = route.connectToServer();
     server.onMessage(async (message) => {
       const frame = pageSocketMessageSchema.parse(JSON.parse(message.toString()));
-      if (armed && frame.type === "ack") {
+      if (armed && frame.type === "saved") {
         armed = false;
         dropped = frame.mutationId;
         await route.close({ code: 1012, reason: "Injected disconnect" });
@@ -247,6 +247,12 @@ async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) 
 }
 
 async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: BrowserContext) {
+  await Promise.all([
+    addParagraph(page, "Live from the first"),
+    addParagraph(newPage, "Live from the second"),
+  ]);
+  await expect(page.locator(".bn-editor")).toContainText("Live from the second");
+  await expect(newPage.locator(".bn-editor")).toContainText("Live from the first");
   await page.locator(".bn-editor").press("ControlOrMeta+End");
   await page.locator(".bn-editor").press("Enter");
   await page.keyboard.type("shared paragraph:");
@@ -295,6 +301,7 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
   expect(pullSchema.parse((await api(page, "/sync?cursor=0")).body).cursor).toBe(converged);
   await newPage.getByRole("button", { name: "ページを追加", exact: true }).click();
   await newPage.getByLabel("ページタイトル").fill("Another page");
+  await editsOnDifferentPages(page, newPage);
   const secondTitles = newPage.locator(".page-tree .page-link > span:nth-child(2)");
   const beforeMove = await secondTitles.allTextContents();
   await newPage
@@ -308,4 +315,32 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
   await expect(page.locator(".page-tree .page-link > span:nth-child(2)")).toHaveText(
     beforeMove.toReversed(),
   );
+}
+async function editsOnDifferentPages(first: Page, second: Page) {
+  const original = await first.getByLabel("ページタイトル").inputValue();
+  await expect(pageLink(first, "Another page")).toBeVisible();
+  const requests: string[] = [];
+  for (const device of [first, second])
+    device.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/sync") requests.push(request.method());
+    });
+  await Promise.all([
+    addParagraph(first, "First page only"),
+    addParagraph(second, "Second page only"),
+  ]);
+  await pageLink(first, "Another page").click();
+  await pageLink(second, original).click();
+  await expect(first.locator(".bn-editor")).toContainText("Second page only");
+  await expect(second.locator(".bn-editor")).toContainText("First page only");
+  expect(requests).toEqual([]);
+  await pageLink(second, "Another page").click();
+}
+function pageLink(device: Page, title: string) {
+  return device.locator(".page-tree .page-link").filter({ hasText: title });
+}
+async function addParagraph(device: Page, text: string) {
+  const editor = device.locator(".bn-editor");
+  await editor.press("Control+End");
+  await editor.press("Enter");
+  await device.keyboard.type(text);
 }

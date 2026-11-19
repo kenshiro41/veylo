@@ -64,7 +64,8 @@ WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分�
 - ビルドにはレビュー済みの `bun.lock` と `bun install --frozen-lockfile --ignore-scripts` を使います。固定バージョンと整合性ハッシュ、`bun audit` は既知の依存関係の確認に使い、依存パッケージ・ビルド環境・配信元の侵害に対する保証とは扱いません。これらの管理権限と配信内容のレビューも E2EE の信頼境界に含みます。
 - img / media / worker は self とローカル Blob 等に限定。外部ファイル URL の自動読込みを拒否。HTML / SVG 添付の実行を禁止。
 - 変更 API は正確な Origin、`X-Veylo-Request: 1`、JSON Content-Type を要求。CORS を開放しません。SameSite に加え、ヘッダー / Origin も検証します。
-- ページの WebSocket は正確な Origin と HttpOnly セッション Cookie・承認済み端末を接続時に検証します。部屋は所有者とページIDで分離し、送信・配信・25秒ごとの ping でも D1 のセッションと端末状態を再検証します。接続 attachment はセッションのハッシュだけを保持します。各フレームにサイズ制限とセッション単位の rate limit を適用し、別ページの mutation を拒否します。CRDT 状態も本文と同じ E2EE の内側で、サーバーへ平文・鍵・カーソル位置を送信しません。
+- Workspace の WebSocket は正確な Origin、HttpOnly セッション Cookie、承認済み端末、共有権限を照合します。履歴取得と CAS は認可を同じ D1 スナップショットで確認します。配信時は購読ページで絞った宛先を再認可し、60秒ごとの照合でもセッションと権限を確認します。Hibernation attachment にセッションのハッシュとページIDを保持します。各フレームにはサイズ制限とセッション単位の rate limit を適用します。
+- 一覧用暗号文の AES-GCM AAD は Vault・ページID・鍵世代・削除状態を含みます。本文側では従来の CRDT 検証に加え、復号した一覧と本文の属性の一致を検証します。隔離した暗号文とその受領位置は、利用可能な本文や確認済みリビジョンと区別して永続化します。
 - HSTS（HTTPS 本番）、nosniff、no-referrer、frame-ancestors none、object-src none、base-uri none。API は no-store。API / WebSocket の予期しないエラーは固定の障害コードだけを記録し、例外の message / stack / cause、SQL と引数、Cookie / token / ID / 暗号文はログに出しません。本番の Workers observability（ログ・トレース）はデフォルト無効です。ローカル開発では有効にしています。
 - 認証系20件 / 分、その他 API 300件 / 分の Cloudflare rate limit。binding がない場合は fail closed。Cloudflare の実 IP ヘッダーをキーにします。
 - 全入力を Zod で検証し、Repository のクエリに所有者を含めます。R2 は所有者の名前空間に固定。Drizzle のバインドパラメータを使用します。

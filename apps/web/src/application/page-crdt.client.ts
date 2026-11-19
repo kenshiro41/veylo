@@ -9,6 +9,7 @@ export interface PageDocument {
   doc: Y.Doc;
   id: string;
   base: string;
+  storedRevision?: string;
 }
 let converter: BlockNoteEditor | undefined;
 const maxContentLength = requireValue(encryptedItemSchema.shape.content.shape.data.maxLength);

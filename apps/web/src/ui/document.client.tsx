@@ -41,7 +41,9 @@ export default function Document({
   panel: (panel: Panel) => void;
 }) {
   const changeTitle = usePageTitle(item);
-  const readOnly = useVault(isWorkspaceReadOnly);
+  const workspaceReadOnly = useVault(isWorkspaceReadOnly);
+  const loading = useVault((state) => !!item && state.uncachedPages.has(item.id));
+  const readOnly = workspaceReadOnly || loading;
   if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
   return (
     <article className="document">
@@ -58,9 +60,13 @@ export default function Document({
       />
       <PageProperties item={item} pages={pages} tags={tags} readOnly={readOnly} />
       <div className="document-rule" />
-      <Suspense fallback={<p className="muted">エディタを開いています…</p>}>
-        <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
-      </Suspense>
+      {loading ? (
+        <p className="muted">ページ本文の同期を待っています…</p>
+      ) : (
+        <Suspense fallback={<p className="muted">エディタを開いています…</p>}>
+          <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
+        </Suspense>
+      )}
       <div className="document-footer">
         <Icon name="lock" size={12} />
         <span>{readOnly ? "閲覧のみ" : "変更は暗号化して自動保存されます"}</span>

@@ -38,7 +38,7 @@ export const { accounts, items, webauthn } = {
     joinWorkspace: vi.fn(),
     stopSharing: vi.fn(),
   },
-  items: { pull: vi.fn(), push: vi.fn() },
+  items: { pull: vi.fn(), pullStream: vi.fn(), push: vi.fn() },
   webauthn: {
     generateAuthenticationOptions: vi.fn(),
     generateRegistrationOptions: vi.fn(),

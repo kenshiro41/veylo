@@ -2,7 +2,7 @@ import { type VaultRuntime, db, useVault, assertWorkspaceWritable } from "./vaul
 import { type VaultActions } from "./vault-actions.client";
 import { type NotionImport } from "./notion-import.client";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { encryptItem } from "@veylo/crypto";
+import { encryptPage } from "./vault-stream.client";
 import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
 import { persistNotionImport } from "./notion-import-storage.client";
 const set = useVault.setState;
@@ -17,6 +17,8 @@ export class VaultPages {
     let currentItem = item;
     currentItem = structuredClone(currentItem);
     const state = useVault.getState();
+    if (state.uncachedPages.has(currentItem.id))
+      return Promise.reject(new Error("ページ本文を読み込んでから編集してください"));
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
@@ -43,13 +45,16 @@ export class VaultPages {
           this.runtime.pageDocuments.set(currentItem.id, page);
         }
         requireValue(this.runtime.crdt).editPage(page, currentItem, previous, deleted);
-        const encrypted = await encryptItem(
+        const encrypted = await encryptPage(
           key,
-          vault.id,
-          vault.keyVersion,
-          currentItem.id,
+          {
+            vaultId: vault.id,
+            keyVersion: vault.keyVersion,
+            id: currentItem.id,
+            deleted: requireValue(this.runtime.crdt).pageDeleted(page),
+          },
           requireValue(this.runtime.crdt).snapshotPage(page),
-          requireValue(this.runtime.crdt).pageDeleted(page),
+          (await db.items.get(currentItem.id))?.item,
         );
         await db.save(encrypted);
         this.actions().savedPage(currentItem.id, sequence);
@@ -99,7 +104,7 @@ export class VaultPages {
     await this.save(item);
     set({ selected: item.id });
   };
-  movePage = (id: string, targetId: string, placement: "before" | "after") => {
+  movePage = (id: string, targetId: string, placement: "before" | "after"): Promise<void> => {
     assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
     const state = useVault.getState();
@@ -110,6 +115,10 @@ export class VaultPages {
       return Promise.reject(new Error("保管庫はロックされています"));
     const changes = reorderPages(state.items, id, targetId, placement);
     if (!changes.length) return Promise.resolve();
+    if (changes.some((page) => state.uncachedPages.has(page.id)))
+      return this.actions()
+        .hydratePages(changes.map((page) => page.id))
+        .then(() => this.movePage(id, targetId, placement));
     const sequences = changes.map((page) => this.actions().markPageDirty(page.id));
     set({
       items: state.items.map((page) => changes.find((change) => change.id === page.id) ?? page),
@@ -126,13 +135,16 @@ export class VaultPages {
             state.items.find((item) => item.id === page.id),
           );
           encrypted.push(
-            await encryptItem(
+            await encryptPage(
               key,
-              vault.id,
-              vault.keyVersion,
-              page.id,
+              {
+                vaultId: vault.id,
+                keyVersion: vault.keyVersion,
+                id: page.id,
+                deleted: requireValue(this.runtime.crdt).pageDeleted(document),
+              },
               requireValue(this.runtime.crdt).snapshotPage(document),
-              requireValue(this.runtime.crdt).pageDeleted(document),
+              (await db.items.get(page.id))?.item,
             ),
           );
         }
@@ -191,6 +203,13 @@ export class VaultPages {
   remove = async (item: Item) => {
     let currentItem2 = item;
     window.dispatchEvent(new Event("veylo:flush"));
+    await this.actions().hydratePages([
+      item.id,
+      ...useVault
+        .getState()
+        .items.filter((entry) => entry.parentId === item.id)
+        .map((entry) => entry.id),
+    ]);
     currentItem2 =
       useVault.getState().items.find((current) => current.id === currentItem2.id) ?? currentItem2;
     for (const child of useVault.getState().items.filter((i) => i.parentId === currentItem2.id))

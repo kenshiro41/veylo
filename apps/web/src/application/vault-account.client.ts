@@ -313,6 +313,7 @@ export class VaultAccount {
     await this.verifyMaster(password, recovery);
     await this.runtime.writes;
     this.actions().assertSaved();
+    await this.actions().syncForBackup();
     const bundle = await db.bundle();
     return writeBackup(db, requireValue(bundle), this.runtime.keys, this.actions().loadAttachment);
   };

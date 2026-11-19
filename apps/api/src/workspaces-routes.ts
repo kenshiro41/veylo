@@ -18,6 +18,10 @@ import {
 import { tokenHash } from "@veylo/auth";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
+import type { Request as WorkerRequest } from "@cloudflare/workers-types";
+import { roomName, scopeRoom } from "./page-room";
+import { logFailure } from "./log-failure";
+declare const Request: typeof WorkerRequest;
 export const workspacesRoutes = new Hono<AppEnv>();
 workspacesRoutes.get("/api/workspaces", async (c) =>
   c.json(await accounts(c).listWorkspaces(currentSession(c).userId)),
@@ -41,6 +45,7 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   const userId = await requireWorkspaceOwner(c, id);
   if (!(await accounts(c).changeWorkspaceRole(userId, id, memberId, role)))
     throw new HTTPException(404);
+  c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
 async function validAccess(c: Ctx, access: z.infer<typeof workspaceAccessSchema>) {
@@ -70,6 +75,7 @@ workspacesRoutes.put("/api/workspaces/:id", async (c) => {
   if (!vault || vault.userId !== userId || !["notes", "workspace"].includes(vault.kind))
     throw new HTTPException(403);
   await accounts(c).renameWorkspace(userId, id, metadata);
+  c.executionCtx.waitUntil(notifyWorkspace(c, vault.kind === "workspace" ? id : undefined));
   return c.json({ ok: true });
 });
 workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
@@ -95,8 +101,30 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
     ))
   )
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
+async function notifyWorkspace(c: Ctx, workspaceId?: string) {
+  const { userId, id: sessionId } = currentSession(c);
+  const target = { userId, workspaceId, pageId: scopeRoom };
+  try {
+    const rooms = c.env.PAGES;
+    const response = await rooms.get(rooms.idFromName(roomName(target))).fetch(
+      new Request(`https://page.internal/${scopeRoom}`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...target,
+          type: "workspace",
+          sessionId,
+          humanExpiresAt: c.get("turnstileExpiresAt"),
+        }),
+      }),
+    );
+    if (!response.ok) logFailure("SYNC_NOTIFICATION_FAILED");
+  } catch {
+    logFailure("SYNC_NOTIFICATION_FAILED");
+  }
+}
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = idSchema.parse(c.req.param("id"));
   const { id, token, encryptedKey, keyVersion, role } = invitationTokenSchema

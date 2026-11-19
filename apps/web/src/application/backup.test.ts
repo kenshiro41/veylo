@@ -27,6 +27,25 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.delete();
 });
+it("prevents an incomplete backup while an accessible page has only its navigation cached", async () => {
+  const item = data.items[0];
+  const page = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: item.keyVersion,
+    deleted: false,
+    navigation: item.wrappedKey,
+  };
+  await db.meta.put({
+    key: `navigation:${page.vaultId}:${page.id}`,
+    value: { page, cursor: 1, version: 1 },
+  });
+  const backup = () => writeBackup(db, initial.bundle, initial.keys, async () => fail());
+  await expect(backup()).rejects.toThrow("ページ本文を同期してから");
+  await db.items.put({ id: item.id, item, version: 1 });
+  const verified = await readBackup(await backup(), initial.recoveryKey, true);
+  expect(verified.backup.items).toEqual([item]);
+});
 it("authenticates backup content and adds only missing records on repeated restoration", async () => {
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey, true);
   await restoreMissing(db, verified.backup);

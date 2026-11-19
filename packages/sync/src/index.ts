@@ -229,6 +229,29 @@ async function applyValidatedEvents(db: LocalStore, pending: Map<string, Validat
   );
   pending.clear();
 }
+export async function applyReceivedEvent(
+  db: LocalStore,
+  event: SyncEvent,
+  validate: ValidateItem,
+  contiguous = true,
+) {
+  const validation = await validate(event.item);
+  const { id, vaultId } = event.item;
+  const receipt = `body-receipt:${vaultId}:${id}`;
+  await db.transaction(
+    "rw",
+    [db.items, db.queue, db.conflicts, db.revisions, db.meta],
+    async () => {
+      await storeValidatedEvent(db, event, validation);
+      if (validation === false || validation === "unauthenticated") {
+        if (contiguous) await db.meta.put({ key: receipt, value: event.version });
+        return;
+      }
+      await db.meta.delete(receipt);
+      await db.meta.delete(`unverified:${vaultId}:${id}`);
+    },
+  );
+}
 async function storeValidatedEvent(
   db: LocalStore,
   event: SyncEvent,

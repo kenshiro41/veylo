@@ -3,26 +3,35 @@ import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 declare const Request: typeof WorkerRequest;
 import { Hono } from "hono";
 import { D1ItemRepository } from "@veylo/db";
-import { attachmentSchema, idSchema, mutationSchema } from "@veylo/shared";
+import { attachmentSchema, idSchema, mutationSchema, type SyncEvent } from "@veylo/shared";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { pushPage, roomName, scopeRoom } from "./page-room";
 import { logFailure } from "./log-failure";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
-  const workspaceId = c.req.query("workspace");
+  const workspaceId = idSchema.optional().parse(c.req.query("workspace"));
   const { userId, id: sessionId } = currentSession(c);
-  return c.json(
-    await new D1ItemRepository(c.env.DB, sessionId).pull(
-      userId,
-      z.coerce
-        .number()
-        .int()
-        .nonnegative()
-        .parse(c.req.query("cursor") ?? "0"),
-      ...(workspaceId ? [idSchema.parse(workspaceId)] : []),
-    ),
-  );
+  const cursor = z.coerce
+    .number()
+    .int()
+    .nonnegative()
+    .parse(c.req.query("cursor") ?? "0");
+  const stream = z
+    .union([z.literal("navigation"), idSchema])
+    .optional()
+    .parse(c.req.query("stream"));
+  const items = new D1ItemRepository(c.env.DB, sessionId);
+  if (stream)
+    return c.json(
+      await items.pullStream(
+        userId,
+        cursor,
+        workspaceId,
+        stream === "navigation" ? undefined : stream,
+      ),
+    );
+  return c.json(await items.pull(userId, cursor, ...(workspaceId ? [workspaceId] : [])));
 });
 syncRoutes.post("/api/sync", async (c) => {
   const mutation = mutationSchema.parse(await c.req.json());
@@ -42,6 +51,8 @@ syncRoutes.post("/api/sync", async (c) => {
     workspaceId: vault.kind === "workspace" ? vault.id : undefined,
     humanExpiresAt: c.get("turnstileExpiresAt"),
     cursor: result.event.cursor,
+    event: result.event,
+    previous: result.navigationPrevious ?? undefined,
   };
   c.executionCtx.waitUntil(notifySaved(c.env, notification));
   return c.json(result.event);
@@ -53,6 +64,8 @@ async function notifySaved(
     sessionId: string;
     humanExpiresAt: number;
     cursor: number;
+    event: SyncEvent;
+    previous?: number;
   },
 ) {
   try {
@@ -88,7 +101,7 @@ async function upgradeSocket(c: Ctx, pageId: string) {
         "X-Veylo-User": session.userId,
         "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
         ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),
-        ...(c.req.query("notify") === "cursor" ? { "X-Veylo-Notify": "cursor" } : {}),
+        "X-Veylo-Notify": c.req.query("notify") ?? "",
       },
     }),
   ); // Binding responses have immutable headers; Hono's security middleware adds headers.

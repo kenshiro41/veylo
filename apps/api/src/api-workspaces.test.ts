@@ -30,6 +30,26 @@ import { requireValue } from "../../../tests/fixtures/required";
 import { app } from "./index";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
+it.each(["notes", "workspace"])(
+  "publishes a saved %s rename and tolerates notification failure",
+  async (kind) => {
+    const id = crypto.randomUUID();
+    const metadata = bundle.vaults[0].master;
+    accounts.vault.mockResolvedValue({ id, kind, userId, deleted: false });
+    notifyRoom.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect((await call(`/workspaces/${id}`, { metadata }, "PUT")).status).toBe(200);
+    expect(accounts.renameWorkspace).toHaveBeenCalledWith(userId, id, metadata);
+    expect(pages.idFromName).toHaveBeenCalledWith(
+      kind === "notes" ? `personal:${userId}` : `workspace:${id}`,
+    );
+    expect(await notifyRoom.mock.calls[0][0].json()).toMatchObject({
+      type: "workspace",
+      pageId: "scope",
+    });
+    notifyRoom.mockRejectedValueOnce(new Error("delivery interrupted"));
+    expect((await call(`/workspaces/${id}`, { metadata }, "PUT")).status).toBe(200);
+  },
+);
 it("uses the current approved passkey session for creation without requiring another assertion", async () => {
   const workspace = {
     id: crypto.randomUUID(),

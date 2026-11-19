@@ -2,15 +2,18 @@ import { testSession } from "./fixtures/session";
 import { expect, it, vi } from "vitest";
 import {
   db,
+  save,
   switchWorkspace,
   syncNow,
   useVault,
   watchVault,
 } from "../apps/web/src/application/vault.client";
-import { createItem } from "../packages/core/src/index";
-import { encryptItem, newWorkspace } from "../packages/crypto/src/index";
+import { createItem, pageMetadata } from "../packages/core/src/index";
+import { encryptItem, encryptPageMetadata, newWorkspace } from "../packages/crypto/src/index";
 import {
   keyBundleSchema,
+  navigationEvent,
+  streamRequestSchema,
   syncFingerprint,
   workspaceFingerprint,
   type Workspace,
@@ -34,11 +37,16 @@ async function status(cursor: number, workspaces: Workspace[], version = 1) {
   };
 }
 
-function watch() {
+function watch(onSend?: (data: string) => void) {
   let deliver: ((event: { data: string }) => void) | undefined;
   vi.stubGlobal(
     "WebSocket",
     class {
+      static OPEN = 1;
+      readyState = onSend ? 1 : 0;
+      send(data: string) {
+        onSend?.(data);
+      }
       addEventListener(type: string, handler: typeof deliver) {
         if (type === "message") deliver = handler;
       }
@@ -51,6 +59,70 @@ function watch() {
     send: (message: unknown) => requireValue(deliver)({ data: JSON.stringify(message) }),
   };
 }
+
+it("applies encrypted navigation, recovers reversed body updates and ignores duplicates over WS", async () => {
+  const local = createItem();
+  await save(local);
+  await db.queue.clear();
+  await cloud();
+  useVault.setState({ selected: local.id });
+  const vaultId = personalWorkspace().id;
+  const remote = { ...createItem(), title: "From another page" };
+  const key = requireValue(initial.keys.get(vaultId));
+  const ref = { id: remote.id, vaultId, keyVersion: 1, deleted: false };
+  const navigation = await encryptPageMetadata(key, ref, pageMetadata.parse(remote));
+  const events = await Promise.all(
+    [1, 2, 3].map(async (version) =>
+      syncEvent(
+        await encryptItem(
+          key,
+          vaultId,
+          1,
+          remote.id,
+          { ...remote, blocks: [{ type: "paragraph", content: String(version) }] },
+          false,
+          navigation,
+        ),
+        version,
+        version,
+      ),
+    ),
+  );
+  let remoteHead = 1;
+  const fetch = vi.fn(async () => Response.json({}, { status: 500 }));
+  vi.stubGlobal("fetch", fetch);
+  const socket = watch((message) => {
+    const read = streamRequestSchema.parse(JSON.parse(message));
+    const eventsForPage = read.pageId === remote.id ? events.slice(read.cursor, remoteHead) : [];
+    socket.send({
+      type: "history",
+      id: read.id,
+      history: {
+        events: eventsForPage,
+        cursor: eventsForPage.at(-1)?.version ?? read.cursor,
+        more: false,
+      },
+    });
+  });
+  try {
+    socket.send({ type: "update", event: navigationEvent(events[0]), previous: 0 });
+    await expect
+      .poll(() => useVault.getState().items.find((item) => item.id === remote.id)?.title)
+      .toBe(remote.title);
+    expect(useVault.getState().uncachedPages.has(remote.id)).toBe(true);
+    expect(await db.items.get(remote.id)).toBeUndefined();
+    useVault.setState({ selected: remote.id });
+    await expect.poll(async () => (await db.items.get(remote.id))?.version).toBe(1);
+    remoteHead = 3;
+    for (const event of [events[2], events[1], events[2]]) socket.send({ type: "update", event });
+    await expect.poll(async () => (await db.items.get(remote.id))?.version).toBe(3);
+    expect(await db.revisions.where("itemId").equals(remote.id).count()).toBe(3);
+    expect(useVault.getState().uncachedPages.has(remote.id)).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    socket.stop();
+  }
+});
 
 async function cloud(workspaces = [personalWorkspace()]) {
   await db.meta.bulkPut([

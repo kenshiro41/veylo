@@ -82,6 +82,7 @@ export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
     );
   });
 }
+export const pageMetadataSchema = envelopeSchema.extend({ data: b64.max(8192) });
 export const encryptedItemSchema = z.object({
   id: idSchema,
   vaultId: idSchema,
@@ -90,6 +91,7 @@ export const encryptedItemSchema = z.object({
   keyVersion: z.number().int().positive(),
   updatedAt: z.number().int().nonnegative(),
   deleted: z.boolean(),
+  navigation: pageMetadataSchema.optional(),
   wrappedKey: envelopeSchema,
   content: envelopeSchema.extend({
     data: b64.max(1_000_000, "ページが大きすぎます。複数のページに分けてください。"),
@@ -109,32 +111,37 @@ export const eventSchema = z
   })
   .refine((e) => e.mutationId === e.item.revisionId);
 export type SyncEvent = z.infer<typeof eventSchema>;
-export const syncStatusSchema = z.object({
-  type: z.literal("status"),
-  cursor: z.number().int().nonnegative(),
-  keys: z.string().regex(/^[0-9a-f]{64}$/u),
-  workspaces: z.string().regex(/^[0-9a-f]{64}$/u),
+export const navigationEventSchema = z.object({
+  cursor: z.number().int().positive(),
+  version: z.number().int().positive(),
+  page: encryptedItemSchema
+    .pick({ id: true, vaultId: true, keyVersion: true, deleted: true })
+    .extend({ navigation: pageMetadataSchema }),
 });
-export type SyncStatus = z.infer<typeof syncStatusSchema>;
-export const pageSocketMessageSchema = z.discriminatedUnion("type", [
-  syncStatusSchema,
-  z.object({ type: z.literal("event"), event: eventSchema }),
-  z.object({ type: z.literal("sync"), pageId: idSchema, cursor: z.number().int().positive() }),
-  z
-    .object({ type: z.literal("ack"), mutationId: idSchema, event: eventSchema })
-    .refine((ack) => ack.mutationId === ack.event.mutationId),
-  z.object({
-    type: z.literal("error"),
-    mutationId: idSchema.optional(),
-    status: z.number().int(),
-    data: z.unknown(),
-  }),
-]);
-export const pullSchema = z.object({
-  events: z.array(eventSchema),
+export type NavigationEvent = z.infer<typeof navigationEventSchema>;
+export const streamEventSchema = z.union([navigationEventSchema, eventSchema]);
+export const streamPageSchema = z.object({
+  events: z.array(streamEventSchema).max(100),
   cursor: z.number().int().nonnegative(),
   more: z.boolean(),
 });
+export const streamRequestSchema = z.object({
+  type: z.literal("read"),
+  id: idSchema,
+  cursor: z.number().int().nonnegative(),
+  pageId: idSchema.nullable().optional(),
+  selection: z.number().int().positive().optional(),
+});
+export type StreamRequest = z.infer<typeof streamRequestSchema>;
+export function navigationEvent(event: SyncEvent): NavigationEvent | SyncEvent {
+  const { id, vaultId, keyVersion, deleted, navigation } = event.item;
+  if (!navigation) return event;
+  return {
+    cursor: event.cursor,
+    version: event.version,
+    page: { id, vaultId, keyVersion, deleted, navigation },
+  };
+}
 export const attachmentSchema = z.object({
   id: idSchema,
   vaultId: idSchema,
@@ -165,6 +172,57 @@ export const workspaceSchema = z.object({
   role: workspaceRoleSchema.optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
+export const syncStatusSchema = z.object({
+  type: z.literal("status"),
+  selective: z.boolean().optional(),
+  cursor: z.number().int().nonnegative(),
+  keys: z.string().regex(/^[0-9a-f]{64}$/u),
+  workspaces: z.string().regex(/^[0-9a-f]{64}$/u),
+  workspaceList: workspaceSchema.array().optional(),
+  page: z.object({ id: idSchema, version: z.number().int().nonnegative() }).optional(),
+});
+export type SyncStatus = z.infer<typeof syncStatusSchema>;
+const savedSchema = z.object({
+  type: z.literal("saved"),
+  mutationId: idSchema,
+  cursor: z.number().int().positive(),
+  version: z.number().int().positive(),
+  previous: z.number().int().nonnegative().optional(),
+});
+export type Saved = z.infer<typeof savedSchema>;
+export const pageSocketMessageSchema = z.discriminatedUnion("type", [
+  syncStatusSchema,
+  savedSchema,
+  z.object({ type: z.literal("event"), event: eventSchema }),
+  z.object({
+    type: z.literal("update"),
+    event: streamEventSchema,
+    previous: z.number().int().nonnegative().optional(),
+  }),
+  z.object({ type: z.literal("history"), id: idSchema, history: streamPageSchema }),
+  z.object({ type: z.literal("sync"), pageId: idSchema, cursor: z.number().int().positive() }),
+  z
+    .object({
+      type: z.literal("ack"),
+      mutationId: idSchema,
+      event: eventSchema,
+      previous: z.number().int().nonnegative().optional(),
+    })
+    .refine((ack) => ack.mutationId === ack.event.mutationId),
+  z.object({
+    type: z.literal("error"),
+    mutationId: idSchema.optional(),
+    readId: idSchema.optional(),
+    status: z.number().int(),
+    data: z.unknown(),
+  }),
+]);
+export const pullSchema = z.object({
+  events: z.array(eventSchema),
+  cursor: z.number().int().nonnegative(),
+  more: z.boolean(),
+});
+export type StreamUpdate = Extract<z.infer<typeof pageSocketMessageSchema>, { type: "update" }>;
 export async function syncFingerprint(value: unknown) {
   const digest = await crypto.subtle.digest(
     "SHA-256",

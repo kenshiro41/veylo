@@ -4,6 +4,7 @@ import {
   type Attachment,
   keyBundleSchema,
   workspaceSchema,
+  navigationEventSchema,
 } from "@veylo/shared";
 import {
   type Unlocked,
@@ -13,7 +14,7 @@ import {
   decryptAttachment,
   itemKey,
 } from "@veylo/crypto";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore, type LocalItem } from "@veylo/storage";
 import { itemSchema } from "@veylo/core";
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)
@@ -23,6 +24,16 @@ function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
       "既存の鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
     );
 }
+async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: Set<string>) {
+  const versions = new Map(rows.map(({ id, version }) => [id, version]));
+  const navigation = await db.meta.where("key").startsWith("navigation:").toArray();
+  for (const { value } of navigation) {
+    const { page, version } = navigationEventSchema.parse(value);
+    if (!vaultIds.has(page.vaultId)) continue;
+    if ((versions.get(page.id) ?? 0) < version)
+      throw new Error("ページ本文を同期してからバックアップを作成してください");
+  }
+}
 export async function writeBackup(
   db: LocalStore,
   bundle: KeyBundle,
@@ -30,6 +41,12 @@ export async function writeBackup(
   loadAttachment: (id: string) => Promise<Attachment>,
 ) {
   const rows = await db.items.toArray();
+  const workspaces = workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
+  const vaultIds = new Set([
+    ...bundle.vaults.map(({ id }) => id),
+    ...workspaces.filter(({ revoked }) => !revoked).map(({ id }) => id),
+  ]);
+  await assertBackupBodies(db, rows, vaultIds);
   const ids = new Set<string>();
   for (const row of rows) {
     const content = JSON.stringify(await decryptItem(itemKey(keys, row.item), row.item));
@@ -45,7 +62,7 @@ export async function writeBackup(
       keys,
       rows.map((r) => r.item),
       assets,
-      workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []),
+      workspaces,
     ),
     null,
     2,

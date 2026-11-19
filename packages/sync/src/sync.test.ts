@@ -5,8 +5,26 @@ import { registerFixtureHooks, vaultId, encrypted, server, store } from "./sync.
 import { type EncryptedItem } from "@veylo/shared";
 import { expect, it } from "vitest";
 import { ApiError } from "@veylo/api-client";
-import { synchronize } from "./index";
+import { applyReceivedEvent, synchronize } from "./index";
 registerFixtureHooks();
+it("records a receipt without replacing verified content and clears it after a valid repair", async () => {
+  const db = store();
+  const transport = server();
+  const item = encrypted();
+  const rejected = await transport.push({ id: item.revisionId, item, baseVersion: 0 });
+  const key = `body-receipt:${vaultId}:${item.id}`;
+  await applyReceivedEvent(db, rejected, async () => "unauthenticated", false);
+  expect(await db.meta.get(key)).toBeUndefined();
+  await applyReceivedEvent(db, rejected, async () => "unauthenticated");
+  expect((await db.meta.get(key))?.value).toBe(1);
+  expect(await db.items.get(item.id)).toBeUndefined();
+  const next = encrypted(item.id);
+  const repaired = await transport.push({ id: next.revisionId, item: next, baseVersion: 1 });
+  await applyReceivedEvent(db, repaired, async () => true);
+  expect(await db.meta.get(key)).toBeUndefined();
+  expect(await db.meta.get(`unverified:${vaultId}:${item.id}`)).toBeUndefined();
+  expect(await db.items.get(item.id)).toMatchObject({ item: next, version: 2 });
+});
 it("never rebases pending edits or trusted heads from unauthenticated events and accepts a valid repair", async () => {
   const db = store();
   const transport = server();

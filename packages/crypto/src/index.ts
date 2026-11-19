@@ -328,14 +328,29 @@ const itemAAD = (
     e.updatedAt,
     e.deleted,
   ]);
+type PageMetadataRef = Pick<EncryptedItem, "id" | "vaultId" | "keyVersion" | "deleted">;
+const pageMetadataAAD = (e: PageMetadataRef) =>
+  JSON.stringify(["veylo", 1, "page-navigation", e.vaultId, e.id, e.keyVersion, e.deleted]);
+export function encryptPageMetadata(key: CryptoKey, ref: PageMetadataRef, value: unknown) {
+  return seal(key, encoder.encode(JSON.stringify(value)), pageMetadataAAD(ref));
+}
+export async function decryptPageMetadata(
+  key: CryptoKey,
+  ref: PageMetadataRef & { navigation: Envelope },
+): Promise<unknown> {
+  return JSON.parse(
+    new TextDecoder().decode(await open(key, ref.navigation, pageMetadataAAD(ref))),
+  );
+}
 export async function encryptItem(
   vmk: CryptoKey,
-  ...[vaultId, keyVersion, id, value, deleted = false]: [
+  ...[vaultId, keyVersion, id, value, deleted = false, navigation]: [
     vaultId: string,
     keyVersion: number,
     id: string,
     value: unknown,
     deleted?: boolean,
+    navigation?: Envelope,
   ]
 ): Promise<EncryptedItem> {
   const meta = {
@@ -352,6 +367,7 @@ export async function encryptItem(
     const key = await aes(raw);
     return encryptedItemSchema.parse({
       ...meta,
+      ...(navigation ? { navigation } : {}),
       wrappedKey: await seal(vmk, raw, itemAAD(meta, "item-key")),
       content: await seal(key, encoder.encode(JSON.stringify(value)), itemAAD(meta, "content")),
     });

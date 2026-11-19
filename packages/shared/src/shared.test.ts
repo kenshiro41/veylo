@@ -11,6 +11,7 @@ import {
   kdfSchema,
   keyBundleSchema,
   mutationSchema,
+  navigationEvent,
   pullSchema,
   preservesPasskeyAccess,
   requireValue,
@@ -18,6 +19,23 @@ import {
 } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+it("projects independently encrypted navigation and preserves the legacy wire shape", () => {
+  const item = encryptedItem();
+  const legacyEvent = syncEvent(item);
+  expect(navigationEvent(legacyEvent)).toEqual(legacyEvent);
+  const event = syncEvent({ ...item, navigation: item.wrappedKey });
+  expect(navigationEvent(event)).toEqual({
+    cursor: event.cursor,
+    version: event.version,
+    page: {
+      id: item.id,
+      vaultId: item.vaultId,
+      keyVersion: item.keyVersion,
+      deleted: item.deleted,
+      navigation: item.wrappedKey,
+    },
+  });
+});
 it.each([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-00000000000g"])(
   "rejects invalid UUID %j",
   (value) => expect(idSchema.safeParse(value).success).toBe(false),

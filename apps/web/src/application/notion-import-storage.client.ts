@@ -2,7 +2,8 @@ import { type NotionImport } from "./notion-import.client";
 import { type Attachment, type EncryptedItem } from "@veylo/shared";
 import { type Item, assertParent, itemSchema } from "@veylo/core";
 import { type LocalStore } from "@veylo/storage";
-import { encryptAttachment, encryptItem } from "@veylo/crypto";
+import { encryptAttachment } from "@veylo/crypto";
+import { encryptPage } from "./vault-stream.client";
 export async function persistNotionImport(
   db: LocalStore,
   data: NotionImport,
@@ -53,7 +54,11 @@ export async function persistNotionImport(
     const document = crdt.loadPage(page, page.id);
     try {
       encrypted.push(
-        await encryptItem(key, vault.id, vault.keyVersion, page.id, crdt.snapshotPage(document)),
+        await encryptPage(
+          key,
+          { id: page.id, vaultId: vault.id, keyVersion: vault.keyVersion, deleted: false },
+          crdt.snapshotPage(document),
+        ),
       );
     } finally {
       document.doc.destroy();

@@ -1,7 +1,13 @@
-import { type Mutation, type SyncEvent } from "@veylo/shared";
+import {
+  type Mutation,
+  type SyncEvent,
+  type NavigationEvent,
+  encryptedItemSchema,
+  navigationEventSchema,
+} from "@veylo/shared";
 import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
-import { and, eq, gte, asc, desc, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, asc, desc, isNull, sql, type SQL } from "drizzle-orm";
 import { type ItemRepository } from "@veylo/core";
 import { sessionCondition, vaultAccessCondition } from "./authorization";
 import { D1AccountRepository } from "./accounts";
@@ -13,6 +19,47 @@ function assertReplay(event: SyncEvent, mutation: Mutation) {
 }
 const pageEventLimit = 100;
 const pageByteLimit = 1_000_000;
+type HistoryFilter = "navigation" | { pageId: string };
+type HistoryEvent<Item> = Omit<SyncEvent, "item"> & { item: Item };
+const historyItem = sql`${schema.syncEvents.ciphertext}`.mapWith(schema.syncEvents.ciphertext);
+const navigationItem = sql`case when json_type(ciphertext, '$.navigation') = 'object' then
+  json_object('id', item_id, 'vaultId', json_extract(ciphertext, '$.vaultId'),
+    'keyVersion', json_extract(ciphertext, '$.keyVersion'), 'deleted',
+    json(case when json_extract(ciphertext, '$.deleted') then 'true' else 'false' end),
+    'navigation', json_extract(ciphertext, '$.navigation'))
+  else ciphertext end`.mapWith((value: string) => {
+  const data: unknown = JSON.parse(value);
+  const compact = navigationEventSchema.shape.page.safeParse(data);
+  return compact.success ? compact.data : encryptedItemSchema.parse(data);
+});
+function assertHistoryAccess(
+  state: { approved: unknown; ownerId: unknown; checkpoint: number | null } | undefined,
+  cursor: number,
+  filter?: HistoryFilter,
+) {
+  if (state?.approved !== 1) throw new Error("SESSION_EXPIRED");
+  if (state.ownerId === null) throw new Error("ITEM_NOT_FOUND");
+  if (cursor === 0) return;
+  if (state.checkpoint === null || (filter && state.checkpoint !== cursor))
+    throw new Error("SYNC_ROLLBACK");
+}
+function historyResult<Item>(
+  rows: {
+    approved: unknown;
+    ownerId: unknown;
+    checkpoint: number | null;
+    event: HistoryEvent<Item> | null;
+  }[],
+  cursor: number,
+  filter?: HistoryFilter,
+) {
+  assertHistoryAccess(rows.at(0), cursor, filter);
+  const events = rows.flatMap(({ event }) => (event ? [event] : []));
+  const latest = events.at(-1);
+  if (!latest) return { events, cursor, more: false };
+  const last = typeof filter === "object" ? latest.version : latest.cursor;
+  return { events, cursor: last, more: Number(rows.at(-1)?.checkpoint) > last };
+}
 export const database = (binding: D1Database) => drizzle(binding, { schema, casing: "snake_case" });
 export class D1ItemRepository implements ItemRepository {
   private db;
@@ -24,7 +71,18 @@ export class D1ItemRepository implements ItemRepository {
   }
   private event(userId: string, mutationId: string, authorized: ReturnType<typeof sql>) {
     return this.db
-      .select()
+      .select({
+        cursor: schema.syncEvents.cursor,
+        mutationId: schema.syncEvents.mutationId,
+        version: schema.syncEvents.version,
+        ciphertext: schema.syncEvents.ciphertext,
+        navigationPrevious: sql<number | null>`case when navigation_changed = 1 then coalesce((
+          select prev.cursor from sync_events prev
+          where prev.user_id = sync_events.user_id and prev.workspace_id is sync_events.workspace_id
+            and prev.navigation_changed = 1 and prev.cursor < sync_events.cursor
+          order by prev.cursor desc limit 1
+        ), 0) end`,
+      })
       .from(schema.syncEvents)
       .where(
         and(
@@ -87,7 +145,7 @@ export class D1ItemRepository implements ItemRepository {
       };
       if (event.item.vaultId !== e.vaultId) throw new Error("ITEM_NOT_FOUND");
       assertReplay(event, mutation);
-      return { ok: true as const, event };
+      return { ok: true as const, event, navigationPrevious: saved.navigationPrevious };
     }
     return this.readConflict(userId, actorId, e);
   }
@@ -131,18 +189,25 @@ export class D1ItemRepository implements ItemRepository {
     if (!row.current) throw new Error("ITEM_NOT_FOUND");
     return { ok: false as const, ...row.current };
   }
-  private historyScope(userId: string | ReturnType<typeof sql>, vaultId?: string) {
+  private historyScope(
+    userId: string | ReturnType<typeof sql>,
+    vaultId?: string,
+    filter?: HistoryFilter,
+  ) {
     return and(
       eq(schema.syncEvents.userId, userId),
       vaultId ? eq(schema.syncEvents.workspaceId, vaultId) : isNull(schema.syncEvents.workspaceId),
+      filter === "navigation" ? sql`navigation_changed = 1` : undefined,
+      typeof filter === "object" ? eq(schema.syncEvents.itemId, filter.pageId) : undefined,
     );
   }
-  async head(userId: string, vaultId?: string) {
+  async head(userId: string, vaultId?: string, filter?: HistoryFilter) {
+    const key = typeof filter === "object" ? schema.syncEvents.version : schema.syncEvents.cursor;
     const row = await this.db
-      .select({ cursor: schema.syncEvents.cursor })
+      .select({ cursor: key })
       .from(schema.syncEvents)
-      .where(this.historyScope(userId, vaultId))
-      .orderBy(desc(schema.syncEvents.cursor))
+      .where(this.historyScope(userId, vaultId, filter))
+      .orderBy(desc(key))
       .limit(1)
       .get();
     return row?.cursor ?? 0;
@@ -161,31 +226,69 @@ export class D1ItemRepository implements ItemRepository {
         .from(sql`(select 1)`),
     );
   }
-  async pull(userId: string, cursor: number, vaultId?: string) {
+  async pullStream(
+    userId: string,
+    cursor: number,
+    vaultId?: string,
+    pageId?: string | null,
+  ): Promise<{ events: (SyncEvent | NavigationEvent)[]; cursor: number; more: boolean }> {
+    if (pageId)
+      return this.pullHistory(userId, cursor, vaultId, {
+        filter: { pageId },
+        item: historyItem,
+      });
+    const page = await this.pullHistory(userId, cursor, vaultId, {
+      filter: "navigation",
+      item: navigationItem,
+    });
+    const events = page.events.map(({ item, version, cursor: position, mutationId }) =>
+      "content" in item
+        ? { item, version, cursor: position, mutationId }
+        : { page: item, version, cursor: position },
+    );
+    return { ...page, events };
+  }
+  pull(userId: string, cursor: number, vaultId?: string) {
+    return this.pullHistory(userId, cursor, vaultId, { item: historyItem });
+  }
+  private async pullHistory<Item>(
+    userId: string,
+    cursor: number,
+    vaultId: string | undefined,
+    { filter, item }: { filter?: HistoryFilter; item: SQL<Item> },
+  ) {
     const access = this.historyAccess(userId, vaultId);
+    const key = typeof filter === "object" ? schema.syncEvents.version : schema.syncEvents.cursor;
     const candidates = this.db
       .select({
         cursor: schema.syncEvents.cursor,
-        size: sql<number>`case when ${schema.syncEvents.cursor} = ${cursor} then 0
-          else length(cast(${schema.syncEvents.ciphertext} as blob)) end`.as("size"),
+        checkpoint: sql<number>`${key}`.as("checkpoint"),
+        size: sql<number>`case when ${key} = ${cursor} then 0
+          else length(cast(${item} as blob)) end`.as("size"),
       })
       .from(schema.syncEvents)
       .where(
         and(
-          this.historyScope(sql`(select owner_id from ${access} where approved = 1)`, vaultId),
-          gte(schema.syncEvents.cursor, cursor),
+          this.historyScope(
+            sql`(select owner_id from ${access} where approved = 1)`,
+            vaultId,
+            filter,
+          ),
+          gte(key, cursor),
         ),
       )
-      .orderBy(asc(schema.syncEvents.cursor))
+      .orderBy(asc(key))
       .limit(pageEventLimit + 2) // Allow the previous cursor and one event beyond the page.
       .as("candidates");
-    const ordered = sql`(order by ${candidates.cursor} rows unbounded preceding)`;
+    const ordered = sql`(order by ${candidates.checkpoint} rows unbounded preceding)`;
     const page = this.db
       .select({
         cursor: candidates.cursor,
-        position: sql<number>`count(nullif(${candidates.cursor}, ${cursor})) over ${ordered}`.as(
-          "position",
-        ),
+        checkpoint: candidates.checkpoint,
+        position:
+          sql<number>`count(nullif(${candidates.checkpoint}, ${cursor})) over ${ordered}`.as(
+            "position",
+          ),
         bytes: sql<number>`sum(${candidates.size}) over ${ordered}`.as("page_bytes"),
       })
       .from(candidates)
@@ -197,12 +300,12 @@ export class D1ItemRepository implements ItemRepository {
       .select({
         approved: access.approved,
         ownerId: access.ownerId,
-        cursor: page.cursor,
+        checkpoint: page.checkpoint,
         event: {
           cursor: schema.syncEvents.cursor,
           mutationId: schema.syncEvents.mutationId,
           version: schema.syncEvents.version,
-          item: schema.syncEvents.ciphertext,
+          item,
         },
       })
       .from(access)
@@ -217,14 +320,8 @@ export class D1ItemRepository implements ItemRepository {
           then ${page.cursor} end`,
         ),
       )
-      .orderBy(asc(page.cursor));
-    const state = rows.at(0);
-    if (state?.approved !== 1) throw new Error("SESSION_EXPIRED");
-    if (state.ownerId === null) throw new Error("ITEM_NOT_FOUND");
-    if (cursor > 0 && state.cursor === null) throw new Error("SYNC_ROLLBACK");
-    const events = rows.flatMap(({ event }) => (event ? [event] : []));
-    const last = events.at(-1)?.cursor ?? cursor;
-    return { events, cursor: last, more: (rows.at(-1)?.cursor ?? last) > last };
+      .orderBy(asc(page.checkpoint));
+    return historyResult(rows, cursor, filter);
   }
 }
 export { schema, eq, and, sql };

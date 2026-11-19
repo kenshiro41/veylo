@@ -4,6 +4,36 @@ import { requireValue } from "../../../tests/fixtures/required";
 import { expect, it } from "vitest";
 import { d1 } from "../../../tests/fixtures/d1";
 registerFixtureHooks();
+it("indexes body versions separately from workspace navigation and preserves legacy snapshots", async () => {
+  const { bundle } = await register();
+  const vault = bundle.vaults[0];
+  const legacy = mutation(vault.id);
+  const first = mutation(vault.id);
+  first.item.navigation = vault.master;
+  const body = mutation(vault.id, first.item.id, 1);
+  body.item.navigation = vault.master;
+  const renamed = mutation(vault.id, first.item.id, 2);
+  renamed.item.navigation = vault.recovery;
+  for (const entry of [legacy, first, body, renamed]) {
+    expect(await items.push(bundle.id, entry)).toMatchObject({ ok: true });
+  }
+  const list = await items.pullStream(bundle.id, 0);
+  expect(list.events.map((event) => ("page" in event ? event.page.id : event.item.id))).toEqual([
+    legacy.item.id,
+    first.item.id,
+    first.item.id,
+  ]);
+  expect(list.events[0]).toMatchObject({ item: legacy.item });
+  expect(list.events[1]).not.toHaveProperty("item");
+  expect(await items.head(bundle.id, undefined, "navigation")).toBe(list.cursor);
+  const history = await items.pullStream(bundle.id, 1, undefined, first.item.id);
+  expect(history.events.map(({ version }) => version)).toEqual([2, 3]);
+  expect(await items.head(bundle.id, undefined, { pageId: first.item.id })).toBe(3);
+  await expect(items.pullStream(bundle.id, 99, undefined, first.item.id)).rejects.toThrow(
+    "SYNC_ROLLBACK",
+  );
+  await expect(items.pullStream(bundle.id, list.cursor - 1)).rejects.toThrow("SYNC_ROLLBACK");
+});
 it("assigns the invitation role at join and gates storage writes on the current role", async () => {
   const owner = (await register()).bundle;
   const member = (await register()).bundle;

@@ -166,8 +166,8 @@ function fixturePage(
   return requireValue(pages[mode === "history" ? 0 : 1]);
 }
 
-export async function seed(db: D1Database, devices: number) {
-  await applyMigrations(db);
+export async function seed(db: D1Database, devices: number, migrations?: URL) {
+  await applyMigrations(db, migrations);
   const { bundle, keys } = await setup(password);
   const vault = requireValue(bundle.vaults[0]);
   const key = itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion });

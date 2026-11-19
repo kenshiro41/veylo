@@ -92,14 +92,18 @@ export class VaultCore {
     )
       return;
     const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
+    const vaultId = state.workspaceId;
     const connection = new VaultSocket(
       {
         changed: (cursor) => {
           this.actions().syncHint(cursor, workspaceId).catch(this.actions().reportSyncFailure);
         },
         status: (status) => {
-          this.actions().syncStatus(status, workspaceId).catch(this.actions().reportSyncFailure);
+          this.actions()
+            .syncStatus(status, vaultId, workspaceId)
+            .catch(this.actions().reportSyncFailure);
         },
+        update: (update) => this.actions().syncUpdate(update, vaultId),
         failed: this.report,
         accessChanged: () =>
           this.actions().syncInBackground({ work: { workspaces: true, pull: true } }),
@@ -107,11 +111,20 @@ export class VaultCore {
       workspaceId,
     );
     this.runtime.socket = connection;
+    const unwatch = useVault.subscribe((next, previous) => {
+      if (
+        next.workspaceId === vaultId &&
+        next.selected !== previous.selected &&
+        this.runtime.socket === connection
+      )
+        this.actions().syncSelection();
+    });
     const fallback = setTimeout(() => {
       if (this.runtime.socket === connection && navigator.onLine) this.actions().pollSync();
     }, 2000);
     return () => {
       clearTimeout(fallback);
+      unwatch();
       connection.close();
       if (this.runtime.socket === connection) this.runtime.socket = undefined;
     };
@@ -126,7 +139,7 @@ export class VaultCore {
     for (const url of this.runtime.attachmentUrls) URL.revokeObjectURL(url);
     this.runtime.attachmentUrls.clear();
     this.runtime.dirtyPages.clear();
-    set({ unsaved: 0, saveFailed: false });
+    set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };
   acquireEditor = async (epoch = this.runtime.lockGeneration) => {
     this.assertNotLocked(epoch);

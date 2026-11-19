@@ -176,6 +176,7 @@ test.each(
         humanExpiresAt: Date.now() + 600000,
       }),
       send: (message: string) => messages.push(message),
+      serializeAttachment: () => {},
       close: () => {},
     };
     const sessionHash = await tokenHash(user.token);

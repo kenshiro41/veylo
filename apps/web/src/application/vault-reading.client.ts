@@ -3,8 +3,9 @@ import { type VaultActions } from "./vault-actions.client";
 import { type PageDocument } from "./page-crdt.client";
 import { type LocalItem } from "@veylo/storage";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
-import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { itemSchema, pageHierarchy } from "@veylo/core";
+import { type EncryptedItem, requireValue, navigationEventSchema } from "@veylo/shared";
+import { itemSchema, pageHierarchy, pageMetadata, type Item } from "@veylo/core";
+import { navigationPrefix, openNavigation } from "./vault-stream.client";
 const set = useVault.setState;
 export class VaultReading {
   constructor(
@@ -74,6 +75,7 @@ export class VaultReading {
       return;
     const candidate = await this.incomingCandidate(item.id);
     try {
+      await this.validateNavigation(item, decrypted.value);
       this.actions().assertOpenGeneration(epoch);
       this.validateCandidatePage(decrypted.value, item, candidate);
     } catch (error) {
@@ -88,6 +90,15 @@ export class VaultReading {
       candidate?.doc.destroy();
     }
   };
+  private async validateNavigation(item: EncryptedItem, value: unknown) {
+    if (!item.navigation) return;
+    const metadata = await openNavigation(this.runtime.keys, {
+      ...item,
+      navigation: item.navigation,
+    });
+    if (JSON.stringify(metadata) !== JSON.stringify(pageMetadata.parse(value)))
+      throw new Error("ページ一覧と本文が一致しません");
+  }
   assertKnownVault = (item: EncryptedItem, currentKeys: Unlocked) => {
     const vault = useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId);
     const shared = useVault.getState().workspaces.some((w) => w.id === item.vaultId && w.access);
@@ -97,6 +108,7 @@ export class VaultReading {
   refreshPage = async (row: LocalItem, epoch: number, currentKeys: Unlocked) => {
     this.assertKnownVault(row.item, currentKeys);
     if (row.item.vaultId !== this.actions().notesVault()?.id) return;
+    if (this.runtime.pageDocuments.get(row.id)?.storedRevision === row.item.revisionId) return;
     const key = itemKey(currentKeys, row.item);
     const value = await decryptItem(key, row.item);
     const incoming = requireValue(this.runtime.crdt).loadPage(
@@ -114,17 +126,19 @@ export class VaultReading {
       incoming.doc.destroy();
       return;
     }
-    const current = this.runtime.pageDocuments.get(row.id);
-    if (current && requireValue(this.runtime.crdt).mergePage(current, incoming))
-      incoming.doc.destroy();
-    else {
-      current?.doc.destroy();
-      this.runtime.pageDocuments.set(row.id, incoming);
-    }
-    const page = requireValue(this.runtime.pageDocuments.get(row.id));
-    const item = requireValue(this.runtime.crdt).readPage(page);
-    if (item.id !== row.id) throw new Error("アイテムの識別情報が不正です");
+    const page = this.mergeStoredPage(incoming);
+    page.storedRevision = row.item.revisionId;
   };
+  private mergeStoredPage(incoming: PageDocument) {
+    const current = this.runtime.pageDocuments.get(incoming.id);
+    if (current && requireValue(this.runtime.crdt).mergePage(current, incoming)) {
+      incoming.doc.destroy();
+      return current;
+    }
+    current?.doc.destroy();
+    this.runtime.pageDocuments.set(incoming.id, incoming);
+    return incoming;
+  }
   refresh = async () => {
     const epoch = this.runtime.generation;
     const currentKeys = this.runtime.keys;
@@ -150,14 +164,53 @@ export class VaultReading {
         ? [requireValue(this.runtime.crdt).readPage(page)]
         : [];
     });
+    const displayed = await this.projectNavigation(items, rows, currentKeys);
+    if (epoch !== this.runtime.generation) return;
     const selected = useVault.getState().selected;
     set({
-      items: pageHierarchy(items),
-      selected: selected ?? items.at(0)?.id ?? null,
+      items: pageHierarchy(displayed.items),
+      uncachedPages: displayed.uncachedPages,
+      selected: selected ?? displayed.items.at(0)?.id ?? null,
       pending,
       conflicts: candidateConflicts,
     });
   };
+  private async projectNavigation(items: Item[], rows: LocalItem[], keys: Unlocked) {
+    const uncachedPages = new Set<string>();
+    const vault = this.actions().notesVault();
+    if (!vault) return { items, uncachedPages };
+    const updates = await this.navigationAhead(vault.id, rows);
+    const displayed = new Map(items.map((item) => [item.id, item]));
+    for (const { page } of updates) {
+      const metadata = await openNavigation(keys, page);
+      if (page.deleted) {
+        displayed.delete(page.id);
+        continue;
+      }
+      const cached = displayed.get(page.id);
+      if (!cached) uncachedPages.add(page.id);
+      displayed.set(page.id, { ...metadata, blocks: cached?.blocks ?? [] });
+    }
+    return { items: [...displayed.values()], uncachedPages };
+  }
+  private async navigationAhead(vaultId: string, rows: LocalItem[]) {
+    const updates = await db.meta.where("key").startsWith(navigationPrefix(vaultId)).toArray();
+    if (!updates.length) return [];
+    const versions = new Map(rows.map((row) => [row.id, row.version]));
+    const pending = isWorkspaceReadOnly(useVault.getState())
+      ? new Set<string>()
+      : new Set((await db.queue.toArray()).map(({ item }) => item.id));
+    return updates
+      .map((row) => navigationEventSchema.parse(row.value))
+      .filter(({ page, version }) => {
+        if (page.vaultId !== vaultId) throw new Error("不正な保管庫のページ一覧です");
+        return (
+          !pending.has(page.id) &&
+          !this.runtime.dirtyPages.has(page.id) &&
+          (versions.get(page.id) ?? 0) < version
+        );
+      });
+  }
   private async visibleRows(): Promise<LocalItem[]> {
     const state = useVault.getState();
     const rows = await db.items.toArray();

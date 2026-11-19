@@ -64,6 +64,7 @@ function useEditorModel(item: Item, readOnly: boolean) {
   useEffect(() => {
     const flush = () => {
       clearTimeout(timer.current);
+      timer.current = undefined;
       if (!dirty.current || useVault.getState().phase !== "open") return;
       dirty.current = false;
       try {
@@ -81,8 +82,7 @@ function useEditorModel(item: Item, readOnly: boolean) {
       : editor.onChange(() => {
           dirty.current = true;
           markPageDirty(item.id);
-          clearTimeout(timer.current);
-          timer.current = setTimeout(flush, 450);
+          timer.current ??= setTimeout(flush, 450);
         }, false);
     const visibility = () => {
       if (document.hidden) flush();

@@ -180,13 +180,14 @@ function observeSocket(socket: RoomSocket): RoomSocket {
   if (observed) return observed;
   const wrapper = {
     send(message: string) {
-      row(/^\{"type":"(?:event|sync)"/u.test(message) ? "wsDelivery" : "wsSent", {
+      row(/^\{"type":"(?:event|sync|update)"/u.test(message) ? "wsDelivery" : "wsSent", {
         bytes: encoder.encode(message).byteLength,
       });
       socket.send(message);
     },
     close: socket.close.bind(socket),
     deserializeAttachment: socket.deserializeAttachment.bind(socket),
+    serializeAttachment: socket.serializeAttachment.bind(socket),
   };
   observedSockets.set(socket, wrapper);
   return wrapper;
