@@ -10,6 +10,7 @@ import {
   joinWorkspace,
   stopSharing,
 } from "../application/vault.client";
+import { invitationHashPrefix } from "../application/workspace-invitation.client";
 import { Field } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
@@ -119,8 +120,17 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
       )}
       <h3 className="settings-heading">ワークスペースに参加</h3>
       <form onSubmit={handleSubmit2}>
-        <Field label="受け取った招待コード">
-          <textarea value={code} onChange={handleChange2} required rows={3} disabled={busy} />
+        <Field label="受け取った招待リンクまたはコード">
+          <textarea
+            value={code}
+            onChange={handleChange2}
+            required
+            rows={3}
+            disabled={busy}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
         </Field>
         <Button
           label="ワークスペースに参加"
@@ -209,13 +219,13 @@ function useWorkspaceSharingModel({
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
   const [invitation, setInvitation] = useState("");
-  const handleClick = () =>
-    perform(async () => {
-      setInvitation(await inviteToWorkspace());
-    }, "招待コードを発行しました");
-  const handleClick2 = () =>
-    perform(() => navigator.clipboard.writeText(invitation), "招待コードをコピーしました");
-  const handleClick3 = () =>
+  const issue = () =>
+    perform(inviteToWorkspace, "招待リンクを発行しました", (code) => {
+      setInvitation(`${location.origin}/${invitationHashPrefix}${code}`);
+    });
+  const copy = () =>
+    perform(() => navigator.clipboard.writeText(invitation), "招待リンクをコピーしました");
+  const revoke = () =>
     perform(async () => {
       await stopSharing();
       setInvitation("");
@@ -223,10 +233,10 @@ function useWorkspaceSharingModel({
   return {
     busy,
     connected,
-    handleClick: handleClick,
+    issue,
     invitation,
-    handleClick2: handleClick2,
-    handleClick3: handleClick3,
+    copy,
+    revoke,
   };
 }
 function WorkspaceSharing({
@@ -238,7 +248,7 @@ function WorkspaceSharing({
   busy: boolean;
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
-  const { handleClick, invitation, handleClick2, handleClick3 } = useWorkspaceSharingModel({
+  const { issue, invitation, copy, revoke } = useWorkspaceSharingModel({
     connected,
     busy,
     perform,
@@ -247,33 +257,28 @@ function WorkspaceSharing({
     <>
       <h3 className="settings-heading">メンバーを招待</h3>
       <p>
-        参加者はこのワークスペースのすべてのメモを閲覧・編集できます。招待コードは7日間有効で、1回だけ使えます。
+        参加者はこのワークスペースのすべてのメモを閲覧・編集できます。招待リンクは7日間有効で、1回だけ使えます。
       </p>
-      <Button
-        label="招待コードを発行"
-        isLoading={busy}
-        isDisabled={!connected}
-        onClick={handleClick}
-      />
+      <Button label="招待リンクを発行" isLoading={busy} isDisabled={!connected} onClick={issue} />
       {invitation && (
         <>
-          <Field label="招待コード">
-            <textarea value={invitation} readOnly rows={3} />
+          <Field label="招待リンク">
+            <textarea value={invitation} readOnly rows={3} spellCheck={false} />
           </Field>
-          <Button label="招待コードをコピー" onClick={handleClick2} />
-          <p className="muted">参加してほしい相手に、このコードを安全な方法で伝えてください。</p>
+          <Button label="招待リンクをコピー" onClick={copy} />
+          <p className="muted">招待リンクは、参加してほしい相手だけに送ってください。</p>
         </>
       )}
       <h3 className="settings-heading">共有を停止</h3>
       <p>
-        自分以外の全員と未使用の招待コードを失効し、今後の編集に使う鍵を更新します。
-        必要な人は新しいコードで再招待してください。取得済みの平文や過去の鍵は回収できません。
+        自分以外の全員と未使用の招待を失効し、今後の編集に使う鍵を更新します。
+        必要な人は新しいリンクで再招待してください。取得済みの平文や過去の鍵は回収できません。
       </p>
       <Button
         label="全員への共有を停止して鍵を更新"
         isLoading={busy}
         isDisabled={!connected}
-        onClick={handleClick3}
+        onClick={revoke}
       />
     </>
   );

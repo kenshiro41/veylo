@@ -3,6 +3,13 @@ import { type VaultActions } from "./vault-actions.client";
 import { ApiError } from "@veylo/api-client";
 import { VaultSocket } from "./page-socket.client";
 const set = useVault.setState;
+const unavailableInvitation =
+  "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
+const apiErrorMessages = new Map<unknown, string>([
+  ["LAST_APPROVED_DEVICE", "最後の承認済み端末は失効できません。先に別の端末を承認してください"],
+  ["INVITATION_EXPIRED", unavailableInvitation],
+  ["INVITATION_UNAVAILABLE", unavailableInvitation],
+]);
 export class VaultCore {
   constructor(
     private runtime: VaultRuntime,
@@ -135,8 +142,8 @@ export class VaultCore {
       error.data && typeof error.data === "object" && "error" in error.data
         ? error.data.error
         : undefined;
-    if (code === "LAST_APPROVED_DEVICE")
-      return "最後の承認済み端末は失効できません。先に別の端末を承認してください";
+    const message = apiErrorMessages.get(code);
+    if (message) return message;
     if (error.status === 401) return "同期にはパスキーでログインしてください";
     if (error.status === 403) return "端末承認またはパスキーでの再認証が必要です";
     return `サーバーとの処理に失敗しました (${error.status})`;

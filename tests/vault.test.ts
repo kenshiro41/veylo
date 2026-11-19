@@ -209,7 +209,7 @@ it("requires a connected approved account to create or join a workspace", async 
   await expect(joinWorkspace("invalid")).rejects.toThrow("パスキー");
   await expect(inviteToWorkspace()).rejects.toThrow("パスキー");
   useVault.setState({ cloud: true, approved: true });
-  await expect(joinWorkspace("invalid")).rejects.toThrow("招待コード");
+  await expect(joinWorkspace("invalid")).rejects.toThrow("招待リンクまたはコードが不正です");
   await expect(inviteToWorkspace()).rejects.toThrow("所有者");
 });
 it("refuses workspace operations while locked without sending a request", async () => {
@@ -311,6 +311,6 @@ it.each([
 ])("rejects a malformed invitation before sending it: %s", async (code) => {
   const fetch = mockApi(() => ({}));
   useVault.setState({ cloud: true, approved: true });
-  await expect(joinWorkspace(code)).rejects.toThrow("招待コードが不正");
+  await expect(joinWorkspace(code)).rejects.toThrow("招待リンクまたはコードが不正です");
   expect(fetch).not.toHaveBeenCalled();
 });

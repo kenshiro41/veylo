@@ -20,11 +20,11 @@ import {
   workspaceSchema,
   workspaceNameSchema,
   envelopeSchema,
-  idSchema,
   type Workspace,
 } from "@veylo/shared";
 import { request } from "@veylo/api-client";
 import { reauthenticate } from "./passkeys.client";
+import { parseWorkspaceInvitation } from "./workspace-invitation.client";
 const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(
@@ -254,16 +254,11 @@ export class VaultWorkspaces {
   };
   joinWorkspace = async (code: string) => {
     this.requireWorkspaceCloud();
-    const parts = code.trim().split(".");
-    const [id, token, secret] = parts;
-    if (
-      parts.length !== 3 ||
-      !idSchema.safeParse(id).success ||
-      !/^[A-Za-z0-9_-]{43}$/.test(token) ||
-      !/^[A-Za-z0-9_-]{43}$/.test(secret)
-    )
-      throw new Error("招待コードが不正です");
+    const invitation = parseWorkspaceInvitation(code);
+    if (!invitation) throw new Error("招待リンクまたはコードが不正です");
+    const { id, token, secret } = invitation;
     await this.updateWorkspaces(async () => {
+      const epoch = this.runtime.lockGeneration;
       const preview = workspaceSchema
         .extend({ encryptedKey: envelopeSchema })
         .parse(await request("/workspaces/invitations/preview", { id, token }));
@@ -289,6 +284,7 @@ export class VaultWorkspaces {
           candidate,
         ]);
         await decryptWorkspaceName(requireValue(candidateKeys.get(workspace.id)), candidate);
+        this.actions().assertNotLocked(epoch);
         await request("/workspaces/join", { id, token, access });
         await db.meta.put({
           key: "workspaces",

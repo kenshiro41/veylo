@@ -248,6 +248,21 @@ it("does not replace cached workspace names with unverified cloud metadata while
     "Last good name",
   );
 });
+it("rejects pasted invitation links outside the invitation URL format before sending a request", async () => {
+  const code = `${crypto.randomUUID()}.${"a".repeat(43)}.${"b".repeat(43)}`;
+  const fetch = mockApi(() => ({}));
+  useVault.setState({ cloud: true, approved: true });
+  const invalid = [
+    `https://example.invalid/#invite=${code}`,
+    `${location.origin}/?invite=${code}`,
+    `${location.origin}/pages/#invite=${code}`,
+    `${location.origin}/#invite=${code}.extra`,
+  ];
+  for (const link of invalid)
+    await expect(joinWorkspace(link)).rejects.toThrow("招待リンクまたはコードが不正です");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("does not consume an invitation when its workspace metadata cannot be authenticated", async () => {
   const workspace = await newWorkspace(initial.bundle, initial.keys, "Invited team");
   const raw = await workspaceKeyBytes(initial.keys, initial.bundle, workspace);
@@ -262,7 +277,9 @@ it("does not consume an invitation when its workspace metadata cannot be authent
     encryptedKey,
   }));
   useVault.setState({ cloud: true, approved: true });
-  await expect(joinWorkspace(`${id}.${token}.${secret}`)).rejects.toThrow();
+  await expect(
+    joinWorkspace(`${location.origin}/#invite=${id}.${token}.${secret}`),
+  ).rejects.toThrow();
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces/invitations/preview"]);
   expect(useVault.getState().workspaces).toHaveLength(1);
 });

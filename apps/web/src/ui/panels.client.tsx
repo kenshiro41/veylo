@@ -38,7 +38,7 @@ export default function Panels({
   if (panel === "conflicts") return <ConflictsDialog close={close} />;
   return (
     <SettingsPanel
-      initialSection={panel === "workspaces" ? "workspaces" : "general"}
+      initialSection={panel === "settings" ? "general" : panel}
       close={close}
       open={open}
     />

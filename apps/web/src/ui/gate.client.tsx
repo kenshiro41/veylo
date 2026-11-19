@@ -195,8 +195,14 @@ function useGateModel({
     setRecovering(!recovering);
     setPassword("");
   };
+  const description = creating
+    ? "12文字以上で、複数の無関係な単語を組み合わせるか、パスワード生成機能を使って設定してください。"
+    : recovering
+      ? "復旧キーを入力してください。"
+      : "マスターパスワードを入力してください。";
   return {
     creating,
+    description,
     recovering,
     handleSubmit,
     password,
@@ -213,12 +219,15 @@ function useGateModel({
 export default function Gate({
   onCreated,
   onRestore,
+  invited = false,
 }: {
   onCreated: (key: string) => void;
   onRestore: () => void;
+  invited?: boolean;
 }) {
   const {
     creating,
+    description,
     recovering,
     handleSubmit,
     password,
@@ -239,13 +248,10 @@ export default function Gate({
             <Icon name={creating ? "plus" : "lock"} size={25} />
           </span>
           <h2>{creating ? "保管庫を作成" : "保管庫を解除"}</h2>
-          <p>
-            {creating
-              ? "12文字以上で、複数の無関係な単語を組み合わせるか、パスワード生成機能を使って設定してください。"
-              : recovering
-                ? "復旧キーを入力してください。"
-                : "マスターパスワードを入力してください。"}
-          </p>
+          {invited && (
+            <p className="notice">保管庫を開くとワークスペースへの参加を確認できます。</p>
+          )}
+          <p>{description}</p>
           <form onSubmit={handleSubmit}>
             <PasswordFields
               creating={creating}

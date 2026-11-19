@@ -12,6 +12,7 @@ import Gate from "./gate.client";
 import Workspace from "./workspace.client";
 import Panels from "./panels.client";
 import TurnstileChallenge from "./turnstile.client";
+import { useWorkspaceInvitation, WorkspaceInvitationDialog } from "./workspace-invitation.client";
 export function RoutedApp() {
   usePageNavigation();
   return <App />;
@@ -24,11 +25,13 @@ function VaultScreen({
   toggleDark,
   onCreated,
   panel,
+  invited,
 }: {
   dark: boolean;
   toggleDark: () => void;
   onCreated: (key: string) => void;
   panel: (panel: Panel) => void;
+  invited: boolean;
 }) {
   const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
@@ -40,7 +43,8 @@ function VaultScreen({
         <span>保管庫を準備しています…</span>
       </div>
     );
-  if (phase !== "open") return <Gate onCreated={onCreated} onRestore={handleRestore} />;
+  if (phase !== "open")
+    return <Gate onCreated={onCreated} onRestore={handleRestore} invited={invited} />;
   return <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />;
 }
 function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () => void }) {
@@ -60,6 +64,7 @@ function useAppModel() {
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
   const [recovery, setRecovery] = useState("");
+  const { invitation, dismiss } = useWorkspaceInvitation();
   const { dark, toggleDark } = useTheme();
   useEffect(
     () =>
@@ -72,9 +77,13 @@ function useAppModel() {
   const onLocked = () => {
     setPanel(null);
     setRecovery("");
+    dismiss();
   };
   useAppLifecycle(onLocked);
   const showRecovery = Boolean(recovery) && phase === "open";
+  const activeInvitation = phase === "open" && !panel && !showRecovery ? invitation : null;
+  const showError = !panel && !showRecovery && !activeInvitation;
+  const openDevices = () => setPanel("devices");
   const close = () => setRecovery("");
   const handleClick = () => setRecovery("");
   const close2 = () => setPanel(null);
@@ -91,6 +100,11 @@ function useAppModel() {
     panel,
     workspaceId,
     closeDialog2: close2,
+    invitation,
+    activeInvitation,
+    dismissInvitation: dismiss,
+    showError,
+    openDevices,
   };
 }
 export default function App() {
@@ -107,12 +121,23 @@ export default function App() {
     panel,
     workspaceId,
     closeDialog2,
+    invitation,
+    activeInvitation,
+    dismissInvitation,
+    showError,
+    openDevices,
   } = useAppModel();
   return (
     <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
       <div className={`app ${dark ? "dark" : ""}`}>
         <TurnstileChallenge />
-        <VaultScreen dark={dark} toggleDark={toggleDark} onCreated={setRecovery} panel={setPanel} />
+        <VaultScreen
+          dark={dark}
+          toggleDark={toggleDark}
+          onCreated={setRecovery}
+          panel={setPanel}
+          invited={Boolean(invitation)}
+        />
         {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
         {showRecovery && (
           <Modal title="復旧キーを保管してください" close={closeDialog}>
@@ -132,7 +157,14 @@ export default function App() {
             open={setPanel}
           />
         )}
-        {!panel && !showRecovery && <ErrorNotice />}
+        {activeInvitation && (
+          <WorkspaceInvitationDialog
+            invitation={activeInvitation}
+            close={dismissInvitation}
+            devices={openDevices}
+          />
+        )}
+        {showError && <ErrorNotice />}
       </div>
     </Theme>
   );
