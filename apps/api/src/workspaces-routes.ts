@@ -12,6 +12,7 @@ import {
   idSchema,
   workspaceSchema,
   workspaceAccessSchema,
+  workspaceRoleSchema,
   envelopeSchema,
 } from "@veylo/shared";
 import { tokenHash } from "@veylo/auth";
@@ -21,6 +22,27 @@ export const workspacesRoutes = new Hono<AppEnv>();
 workspacesRoutes.get("/api/workspaces", async (c) =>
   c.json(await accounts(c).listWorkspaces(currentSession(c).userId)),
 );
+async function requireWorkspaceOwner(c: Ctx, id: string) {
+  const userId = currentSession(c).userId;
+  const vault = await accounts(c).vault(userId, id);
+  if (vault?.kind !== "workspace" || vault.userId !== userId || vault.deleted)
+    throw new HTTPException(403);
+  return userId;
+}
+workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
+  const id = idSchema.parse(c.req.param("id"));
+  const userId = await requireWorkspaceOwner(c, id);
+  return c.json(await accounts(c).listWorkspaceMembers(userId, id));
+});
+workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
+  const id = idSchema.parse(c.req.param("id"));
+  const memberId = idSchema.parse(c.req.param("memberId"));
+  const { role } = z.object({ role: workspaceRoleSchema }).parse(await c.req.json());
+  const userId = await requireWorkspaceOwner(c, id);
+  if (!(await accounts(c).changeWorkspaceRole(userId, id, memberId, role)))
+    throw new HTTPException(404);
+  return c.json({ ok: true });
+});
 async function validAccess(c: Ctx, access: z.infer<typeof workspaceAccessSchema>) {
   const account = await accounts(c).account(currentSession(c).userId);
   const vault = requireValue(account).bundle.vaults.find(
@@ -31,6 +53,7 @@ async function validAccess(c: Ctx, access: z.infer<typeof workspaceAccessSchema>
 }
 workspacesRoutes.post("/api/workspaces", async (c) => {
   const workspace = workspaceSchema
+    .omit({ role: true })
     .extend({ access: workspaceAccessSchema, metadata: envelopeSchema })
     .parse(await c.req.json());
   const userId = currentSession(c).userId;
@@ -76,17 +99,19 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
 });
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = idSchema.parse(c.req.param("id"));
-  const { id, token, encryptedKey, keyVersion } = invitationTokenSchema
-    .extend({ encryptedKey: envelopeSchema, keyVersion: z.number().int().positive().default(1) })
+  const { id, token, encryptedKey, keyVersion, role } = invitationTokenSchema
+    .extend({
+      encryptedKey: envelopeSchema,
+      keyVersion: z.number().int().positive().default(1),
+      role: workspaceRoleSchema.default("editor"),
+    })
     .parse(await c.req.json());
-  const vault = await accounts(c).vault(currentSession(c).userId, workspaceId);
-  if (!vault || vault.userId !== currentSession(c).userId || vault.kind !== "workspace")
-    throw new HTTPException(403);
+  const userId = await requireWorkspaceOwner(c, workspaceId);
   const expiresAt = Date.now() + 7 * 86400000;
   const result = await accounts(c).addInvitation(
-    { id, workspaceId, tokenHash: await tokenHash(token), encryptedKey, expiresAt },
+    { id, workspaceId, tokenHash: await tokenHash(token), encryptedKey, expiresAt, role },
     keyVersion,
-    currentSession(c).userId,
+    userId,
   );
   if (result.meta.changes !== 1) throw new HTTPException(409, { message: "KEY_CONFLICT" });
   return c.json({ expiresAt }, 201);

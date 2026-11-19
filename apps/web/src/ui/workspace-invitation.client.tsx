@@ -24,9 +24,7 @@ export function WorkspaceInvitationDialog({
     <Modal title="ワークスペースへの招待" close={close}>
       {connected ? (
         <>
-          <p>
-            参加すると共有メモを閲覧・編集できます。信頼できる相手からの招待だけを承認してください。
-          </p>
+          <p>参加すると共有メモを閲覧できます。編集できる範囲は所有者が設定した権限に従います。</p>
           <Button
             label="ワークスペースに参加"
             variant="primary"

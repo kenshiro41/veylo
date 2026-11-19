@@ -13,7 +13,12 @@ import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizabl
 import { pixel } from "@astryxdesign/core/Resizable/utils";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Popover } from "@astryxdesign/core/Popover";
-import { useVault, syncNow, retryLocalSaves } from "../application/vault.client";
+import {
+  useVault,
+  syncNow,
+  retryLocalSaves,
+  isWorkspaceReadOnly,
+} from "../application/vault.client";
 import { SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
@@ -236,7 +241,7 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
       pending: candidateState.pending,
       unsaved: candidateState.unsaved,
       saveFailed: candidateState.saveFailed,
-      conflicts: candidateState.conflicts,
+      conflicts: isWorkspaceReadOnly(candidateState) ? 0 : candidateState.conflicts,
       syncStatus: candidateState.syncStatus,
     })),
   );

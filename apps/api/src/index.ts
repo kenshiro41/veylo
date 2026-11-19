@@ -60,6 +60,7 @@ app.onError((error, c) => {
   if (error.message === "SESSION_EXPIRED") return c.json({ error: error.message }, 401);
   if (error.message === "REAUTH_REQUIRED") return c.json({ error: error.message }, 403);
   if (error.message === "ITEM_NOT_FOUND") return c.json({ error: "NOT_FOUND" }, 404);
+  if (error.message === "WORKSPACE_READ_ONLY") return c.json({ error: error.message }, 403);
   if (error.message === "KEY_REFRESH_REQUIRED") return c.json({ error: error.message }, 422);
   if (["SYNC_ROLLBACK", "MUTATION_REUSE", "LAST_APPROVED_DEVICE"].includes(error.message))
     return c.json({ error: error.message }, 409);

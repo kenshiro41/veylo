@@ -39,6 +39,14 @@ export const useVault = create<State>(() => ({
   workspaces: [],
   workspaceId: null,
 }));
+export function isWorkspaceReadOnly(state: Pick<State, "workspaceId" | "workspaces">) {
+  return state.workspaces.some(
+    (workspace) => workspace.id === state.workspaceId && workspace.role === "viewer",
+  );
+}
+export function assertWorkspaceWritable() {
+  if (isWorkspaceReadOnly(useVault.getState())) throw new Error("このワークスペースは閲覧のみです");
+}
 export class VaultRuntime {
   keys: Unlocked = new Map();
   generation = 0;

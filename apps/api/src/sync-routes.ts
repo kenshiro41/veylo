@@ -151,6 +151,8 @@ async function uploadAttachment(
     );
     if (stored.meta.changes === 0) {
       await db.assertAuthorized(userId);
+      if ((await db.vault(userId, asset.vaultId))?.writable === false)
+        throw new HTTPException(403, { message: "WORKSPACE_READ_ONLY" });
       if (!(await db.attachment(id)))
         throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" }); // Another request may have registered the same immutable attachment first.
       await storeImmutableAttachment(c, id, objectKey, asset);
@@ -169,6 +171,7 @@ syncRoutes.put("/api/files/:id", async (c) => {
   const vault = await db.vault(userId, asset.vaultId);
   if (asset.id !== id || !vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
     throw new HTTPException(404);
+  if (!vault.writable) throw new HTTPException(403, { message: "WORKSPACE_READ_ONLY" });
   if (asset.keyVersion !== vault.keyVersion)
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
   const ownerId = vault.userId;

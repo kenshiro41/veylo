@@ -1,4 +1,4 @@
-import { type VaultRuntime, db, useVault } from "./vault-state.client";
+import { type VaultRuntime, db, useVault, isWorkspaceReadOnly } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { type PageDocument } from "./page-crdt.client";
 import { type LocalItem } from "@veylo/storage";
@@ -128,7 +128,7 @@ export class VaultReading {
   refresh = async () => {
     const epoch = this.runtime.generation;
     const currentKeys = this.runtime.keys;
-    const rows = await db.items.toArray();
+    const rows = await this.visibleRows();
     for (const row of rows) {
       if (epoch !== this.runtime.generation) return;
       await this.refreshPage(row, epoch, currentKeys);
@@ -158,4 +158,28 @@ export class VaultReading {
       conflicts: candidateConflicts,
     });
   };
+  private async visibleRows(): Promise<LocalItem[]> {
+    const state = useVault.getState();
+    const rows = await db.items.toArray();
+    if (!isWorkspaceReadOnly(state)) return rows;
+    const pending = new Set((await db.queue.toArray()).map(({ item }) => item.id));
+    const visible = await Promise.all(
+      rows.map(async (row) => {
+        if (row.item.vaultId !== state.workspaceId || !pending.has(row.id)) return row;
+        // Keep drafts in the outbox while presenting the latest confirmed snapshot to viewers.
+        const revisions = await db.revisions
+          .where("itemId")
+          .equals(row.id)
+          .filter(
+            (revision) =>
+              revision.version !== undefined && revision.item.vaultId === state.workspaceId,
+          )
+          .sortBy("version");
+        const confirmed = revisions.at(-1);
+        if (confirmed?.version !== undefined)
+          return { id: row.id, item: confirmed.item, version: confirmed.version };
+      }),
+    );
+    return visible.filter((row) => row !== undefined);
+  }
 }

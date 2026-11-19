@@ -26,6 +26,40 @@ import {
   encode,
 } from "../packages/crypto/src/index";
 registerFixtureHooks();
+it("downloads the confirmed version after a downgrade while preserving the unsent edit", async () => {
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "Team");
+  await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+  await db.meta.put({ key: "workspaces", value: [{ ...workspace, role: "editor" }] });
+  const page = { ...createItem(), title: "Confirmed" };
+  const key = requireValue(initial.keys.get(workspace.id));
+  const confirmed = await encryptItem(key, workspace.id, 1, page.id, page);
+  await db.apply({ item: confirmed, mutationId: confirmed.revisionId, version: 1, cursor: 1 });
+  await switchWorkspace(workspace.id);
+  await updatePage(page.id, { title: "Unsent edit" });
+  const queued = await db.queue.toArray();
+  expect(queued).toHaveLength(1);
+  const latest = await encryptItem(key, workspace.id, 1, page.id, {
+    ...page,
+    title: "Latest remote",
+  });
+  const event = { item: latest, mutationId: latest.revisionId, version: 2, cursor: 2 };
+  const fetch = vi.fn(async (input: string) => {
+    if (input === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (input === "/api/workspaces") return Response.json([{ ...workspace, role: "viewer" }]);
+    return Response.json({ events: [event], cursor: 2, more: false });
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ cloud: true, approved: true });
+  await syncNow();
+  expect(useVault.getState().items[0]?.title).toBe("Latest remote");
+  expect(await db.queue.toArray()).toEqual(queued);
+  expect(
+    fetch.mock.calls.some(([path]) => path === "/api/sync" || path.startsWith("/api/files/")),
+  ).toBe(false);
+  await expect(async () => updatePage(page.id, { title: "Another edit" })).rejects.toThrow(
+    "閲覧のみ",
+  );
+});
 it.each([false, true])(
   "returns to personal notes when the last shared workspace has an unreadable note (recovery=%s)",
   async (recovery) => {

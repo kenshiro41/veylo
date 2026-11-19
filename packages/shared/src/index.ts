@@ -104,6 +104,13 @@ export const workspaceAccessSchema = z.object({
   keyVersion: z.number().int().positive(),
   wrappedKey: envelopeSchema,
 });
+export const workspaceRoleSchema = z.enum(["viewer", "editor"]);
+export type WorkspaceRole = z.infer<typeof workspaceRoleSchema>;
+export const workspaceMemberSchema = z.object({
+  id: idSchema,
+  userId: idSchema,
+  role: workspaceRoleSchema,
+});
 export const workspaceSchema = z.object({
   id: idSchema,
   ownerId: idSchema,
@@ -111,6 +118,7 @@ export const workspaceSchema = z.object({
   revoked: z.boolean().optional(),
   metadata: envelopeSchema.nullable(),
   access: workspaceAccessSchema.optional(),
+  role: workspaceRoleSchema.optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 export async function syncFingerprint(value: unknown) {

@@ -51,6 +51,7 @@ function useSidebarModel({
   const handleClick7 = () => panel("settings");
   return {
     shared,
+    readOnly: currentWorkspace?.role === "viewer",
     currentWorkspace,
     messages: messages,
     state,
@@ -80,6 +81,7 @@ type SidebarProps = {
 };
 function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: SidebarProps) {
   const {
+    readOnly,
     shared,
     currentWorkspace,
     messages,
@@ -130,16 +132,27 @@ function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: Sid
               label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
             />
           )}
-          <div className="sidebar-section-actions">
-            <IconButton name="download" label="Notionからインポート" onClick={handleClick4} />
-            <IconButton name="plus" label="ページを追加" onClick={createPage} />
-          </div>
+          {!readOnly && (
+            <div className="sidebar-section-actions">
+              <IconButton name="download" label="Notionからインポート" onClick={handleClick4} />
+              <IconButton name="plus" label="ページを追加" onClick={createPage} />
+            </div>
+          )}
         </div>
-        <PageTree pages={pages} query={query} favorites={favorites} tag={tag} choose={choose} />
-        <button type="button" className="new-page" onClick={createPage}>
-          <Icon name="plus" size={16} />
-          新しいページ
-        </button>
+        <PageTree
+          pages={pages}
+          query={query}
+          favorites={favorites}
+          tag={tag}
+          choose={choose}
+          readOnly={readOnly}
+        />
+        {!readOnly && (
+          <button type="button" className="new-page" onClick={createPage}>
+            <Icon name="plus" size={16} />
+            新しいページ
+          </button>
+        )}
       </div>
       <SidebarTags tags={tags} tag={tag} setTag={setTag} />
       <SidebarFooter openSettings={handleClick7} dark={dark} toggleDark={toggleDark} />

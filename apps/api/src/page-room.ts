@@ -21,12 +21,14 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod"; // These globals exist in workerd; importing their types leaves browser/Bun globals intact.
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
-type PageVault = Awaited<ReturnType<D1AccountRepository["vault"]>>;
+type PageVault = NonNullable<
+  Awaited<ReturnType<D1AccountRepository["roomMutationVault"]>>
+>["vault"];
 export async function pushPage(
   env: Env,
   mutation: Mutation,
   { userId, sessionId }: Pick<Connection, "userId" | "sessionId">,
-  vault: PageVault | null,
+  vault: PageVault | undefined,
 ) {
   if (!vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
     throw new HTTPException(404);
@@ -100,6 +102,7 @@ function connectionFromRequest(request: RoomRequest): Connection {
 const repositoryErrorStatus = new Map([
   ["SESSION_EXPIRED", 401],
   ["ITEM_NOT_FOUND", 404],
+  ["WORKSPACE_READ_ONLY", 403],
   ["KEY_REFRESH_REQUIRED", 422],
   ["MUTATION_REUSE", 409],
   ["SYNC_ROLLBACK", 409],
@@ -108,6 +111,11 @@ function syncErrorStatus(error: unknown) {
   if (error instanceof HTTPException) return error.status;
   if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
   return (error instanceof Error && repositoryErrorStatus.get(error.message)) || 500;
+}
+function syncErrorCode(error: unknown) {
+  return error instanceof Error && error.message === "WORKSPACE_READ_ONLY"
+    ? error.message
+    : "SYNC_FAILED";
 }
 export class PageRoom {
   constructor(
@@ -295,7 +303,12 @@ export class PageRoom {
     } catch (error) {
       const status = syncErrorStatus(error);
       if (status === 500) logFailure("WS_SYNC_FAILED");
-      this.reply(socket, { type: "error", mutationId, status, data: { error: "SYNC_FAILED" } });
+      this.reply(socket, {
+        type: "error",
+        mutationId,
+        status,
+        data: { error: syncErrorCode(error) },
+      });
     }
   }
   private reply(socket: RoomSocket, message: object) {

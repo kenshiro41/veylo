@@ -50,7 +50,7 @@ it("rejects old-generation file writes and fences metadata registration against 
     wrappedKey: item.wrappedKey,
     content: item.content,
   };
-  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], keyVersion: 2, userId });
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], keyVersion: 2, userId, writable: true });
   expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(422);
   expect(files.put).not.toHaveBeenCalled();
   accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });

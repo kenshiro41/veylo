@@ -246,13 +246,14 @@ async function storeValidatedEvent(
 }
 export async function synchronize(
   db: LocalStore,
-  transport: Pick<typeof api, "push"> & Partial<Pick<typeof api, "pull">> = api,
+  transport: Partial<typeof api> = api,
   vaultId?: string,
   validate?: ValidateItem,
 ) {
   const run = async () => {
     const bundle = await db.bundle();
-    await pushQueue(db, transport, { bundle, vaultId, validate });
+    if (transport.push)
+      await pushQueue(db, { push: transport.push }, { bundle, vaultId, validate });
     if (transport.pull) await pullChanges(db, transport.pull, { bundle, vaultId, validate });
   }; // A browser-wide lock also serializes sync across open tabs.
   const browser: { navigator?: Partial<Pick<Navigator, "locks">> } = globalThis;

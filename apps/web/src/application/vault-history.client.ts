@@ -1,4 +1,4 @@
-import { type VaultRuntime, db } from "./vault-state.client";
+import { type VaultRuntime, db, assertWorkspaceWritable } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { type PageDocument } from "./page-crdt.client";
 import { type LocalItem, type Conflict } from "@veylo/storage";
@@ -168,6 +168,7 @@ export class VaultHistory {
     }
   };
   resolve = async (id: string, choice: "local" | "remote" | "both") => {
+    assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
     const epoch = this.runtime.generation;
     const vault = this.actions().notesVault();

@@ -86,6 +86,48 @@ it("reports a key change racing with persistence as requiring a refresh", async 
     body: { error: "KEY_REFRESH_REQUIRED" },
   });
 });
+it("reports viewer write rejection and denies uploads before accessing R2", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  items.push.mockRejectedValueOnce(new Error("WORKSPACE_READ_ONLY"));
+  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+    status: 403,
+    body: { error: "WORKSPACE_READ_ONLY" },
+  });
+  const asset = {
+    id: crypto.randomUUID(),
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.content,
+    content: item.content,
+  };
+  accounts.vault.mockResolvedValue({ kind: "workspace", writable: false });
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+    status: 403,
+    body: { error: "WORKSPACE_READ_ONLY" },
+  });
+  expect(files.put).not.toHaveBeenCalled();
+});
+it("removes an unpublished attachment when edit permission is lost during upload", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = {
+    id: item.id,
+    vaultId: item.vaultId,
+    keyVersion: 1,
+    wrappedKey: item.wrappedKey,
+    content: item.content,
+  };
+  const vault = { kind: "workspace", userId, keyVersion: 1 };
+  accounts.vault
+    .mockResolvedValueOnce({ ...vault, writable: true })
+    .mockResolvedValueOnce({ ...vault, writable: false });
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+    status: 403,
+    body: { error: "WORKSPACE_READ_ONLY" },
+  });
+  expect(files.put).toHaveBeenCalledOnce();
+  expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
+});
 it.each([undefined, { deleted: true, kind: "notes" }, { deleted: false, kind: "passwords" }])(
   "denies sync into unavailable or retired vault %j",
   async (vault) => {

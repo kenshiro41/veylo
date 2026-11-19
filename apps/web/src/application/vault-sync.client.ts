@@ -9,6 +9,7 @@ import {
   pullSchema,
   syncFingerprint,
   workspaceFingerprint,
+  isRecord,
 } from "@veylo/shared";
 import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
@@ -27,6 +28,13 @@ import { api, request, ApiError } from "@veylo/api-client";
 const set = useVault.setState;
 type SyncWork = { keys?: boolean; workspaces?: boolean; pull?: boolean; cursor?: number };
 const fullSync = { keys: true, workspaces: true, pull: true };
+function shouldRefreshWorkspaceMetadata(error: unknown) {
+  if (!(error instanceof ApiError)) return false;
+  return (
+    [404, 422].includes(error.status) ||
+    (error.status === 403 && isRecord(error.data) && error.data.error === "WORKSPACE_READ_ONLY")
+  );
+}
 export class VaultSync {
   private requested: SyncWork = {};
   constructor(
@@ -331,37 +339,49 @@ export class VaultSync {
     workspaces: Workspace[],
     pull: boolean,
   ) => {
-    const shared = workspaces.some((w) => w.id === vaultId && w.access && !w.revoked);
+    const shared = workspaces.find((w) => w.id === vaultId && w.access && !w.revoked);
     if (vaultId !== requireValue(this.actions().personalVault()).id && !shared) return;
     const version = shared
-      ? (requireValue(workspaces.find((w) => w.id === vaultId)).keyVersion ?? 1)
+      ? (shared.keyVersion ?? 1)
       : requireValue(this.actions().personalVault()).keyVersion;
+    const writable = shared?.role !== "viewer";
+    if (writable) await this.prepareWrites(vaultId, version);
+    await synchronize(
+      db,
+      this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
+      vaultId,
+      this.validateSyncItem,
+    );
+    if (vaultId === currentVaultId) await this.refreshSyncedWorkspace(writable);
+  };
+  private async refreshSyncedWorkspace(writable: boolean) {
+    if (writable) await this.mergeConflicts();
+    await this.runtime.writes;
+    if (useVault.getState().phase === "open") await this.actions().refresh();
+  }
+  private async prepareWrites(vaultId: string, version: number) {
     await this.upgradeQueuedItems(vaultId, version);
     for (const row of await db.attachments
       .where("uploaded")
       .equals(0)
       .filter((r) => r.asset.vaultId === vaultId)
-      .toArray()) {
+      .toArray())
       await this.uploadPendingAttachment(row, vaultId, version);
-    }
-    await synchronize(
-      db,
-      {
-        pull: pull ? this.pullVault(shared ? vaultId : undefined) : undefined,
-        push: (mutation) =>
-          this.runtime.socket && vaultId === currentVaultId
-            ? this.runtime.socket.push(mutation)
-            : api.push(mutation),
-      },
-      vaultId,
-      this.validateSyncItem,
-    );
-    if (vaultId === currentVaultId) {
-      await this.mergeConflicts();
-      await this.runtime.writes;
-      if (useVault.getState().phase === "open") await this.actions().refresh();
-    }
-  };
+  }
+  private workspaceTransport(
+    workspaceId: string | undefined,
+    pull: boolean,
+    writable: boolean,
+    current: boolean,
+  ): NonNullable<Parameters<typeof synchronize>[1]> {
+    return {
+      pull: pull ? this.pullVault(workspaceId) : undefined,
+      push: writable
+        ? (mutation) =>
+            current && this.runtime.socket ? this.runtime.socket.push(mutation) : api.push(mutation)
+        : undefined,
+    };
+  }
   private pullVault(workspaceId?: string) {
     if (!workspaceId) return api.pull;
     return async (cursor: number) =>
@@ -390,7 +410,7 @@ export class VaultSync {
     try {
       return await this.syncIteration(work);
     } catch (error) {
-      if (!(error instanceof ApiError) || ![404, 422].includes(error.status)) throw error;
+      if (!shouldRefreshWorkspaceMetadata(error)) throw error;
       if (work.keys && work.workspaces) throw error;
       this.request(fullSync);
       const pending = this.requested;

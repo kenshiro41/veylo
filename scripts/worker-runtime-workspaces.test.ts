@@ -11,6 +11,8 @@ import {
   pullSchema,
   syncStatusSchema,
   pageSocketMessageSchema,
+  workspaceMemberSchema,
+  workspaceSchema,
 } from "../packages/shared/src/index";
 import { expect, test } from "bun:test";
 import { tokenHash } from "../packages/auth/src/index";
@@ -35,6 +37,12 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
   }
   const [owner, member] = sockets;
   try {
+    const memberPath = await confirmViewerAndGrantEdit(
+      workspaceId,
+      member,
+      memberHeaders,
+      envelope,
+    );
     const { item, asset } = await confirmSharedPageAndAttachment({
       sharedPage,
       workspaceId,
@@ -48,6 +56,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
     member.send("ping");
     const initialStatus = syncStatusSchema.parse(JSON.parse(await status));
     expect(initialStatus.cursor).toBeGreaterThan(0);
+    await confirmDowngrade(memberPath, { item, asset, member, memberHeaders });
     const unused = await rotateWorkspaceAfterRevocation({
       envelope,
       workspaceId,
@@ -151,7 +160,7 @@ async function provisionSharedWorkspace(
     (
       await request(`/workspaces/${workspaceId}/invitations`, {
         method: "POST",
-        body: JSON.stringify({ id, token, encryptedKey: envelope }),
+        body: JSON.stringify({ id, token, encryptedKey: envelope, role: "viewer" }),
       })
     ).status,
   ).toBe(201);
@@ -161,7 +170,7 @@ async function provisionSharedWorkspace(
       await request("/workspaces/join", {
         method: "POST",
         headers: memberHeaders,
-        body: JSON.stringify(join),
+        body: JSON.stringify({ ...join, role: "editor" }),
       })
     ).status,
   ).toBe(200);
@@ -184,6 +193,77 @@ async function provisionSharedWorkspace(
     ).status,
   ).toBe(403);
   return { workspaceId, envelope, access, join };
+}
+
+async function confirmViewerAndGrantEdit(
+  workspaceId: string,
+  member: Parameters<typeof receive>[0],
+  headers: { Cookie: string },
+  envelope: (typeof legacy.bundle.vaults)[number]["master"],
+) {
+  const workspaces = workspaceSchema
+    .array()
+    .parse(await (await request("/workspaces", { headers })).json());
+  expect(workspaces.find((w) => w.id === workspaceId)?.role).toBe("viewer");
+  const path = `/workspaces/${workspaceId}/members`;
+  const rows = workspaceMemberSchema.array().parse(await (await request(path)).json());
+  const memberPath = `${path}/${requireValue(rows[0]).id}`;
+  expect((await request(path, { headers })).status).toBe(403);
+  const update = { method: "PUT", body: JSON.stringify({ role: "editor" }) };
+  expect((await request(memberPath, { ...update, headers })).status).toBe(403);
+  const item = encryptedItem({ vaultId: workspaceId });
+  await assertViewerCannotWrite(member, headers, item);
+  const asset = {
+    id: crypto.randomUUID(),
+    vaultId: workspaceId,
+    keyVersion: 1,
+    wrappedKey: envelope,
+    content: envelope,
+  };
+  expect(
+    (await request(`/files/${asset.id}`, { method: "PUT", headers, body: JSON.stringify(asset) }))
+      .status,
+  ).toBe(403);
+  expect((await request(memberPath, update)).status).toBe(200);
+  return memberPath;
+}
+
+async function assertViewerCannotWrite(
+  member: Parameters<typeof receive>[0],
+  headers: { Cookie: string },
+  item: ReturnType<typeof encryptedItem>,
+) {
+  const body = JSON.stringify({ id: item.revisionId, baseVersion: 0, item });
+  const response = await request("/sync", { method: "POST", headers, body });
+  expect(response.status).toBe(403);
+  expect(await response.json()).toEqual({ error: "WORKSPACE_READ_ONLY" });
+  const reply = receive(member, "error");
+  member.send(body);
+  expect(errorMessage(await reply)).toMatchObject({
+    status: 403,
+    data: { error: "WORKSPACE_READ_ONLY" },
+  });
+}
+
+async function confirmDowngrade(
+  memberPath: string,
+  {
+    item,
+    asset,
+    member,
+    memberHeaders,
+  }: Pick<WorkspaceRotation, "item" | "asset" | "member" | "memberHeaders">,
+) {
+  expect(
+    (await request(memberPath, { method: "PUT", body: JSON.stringify({ role: "viewer" }) })).status,
+  ).toBe(200);
+  await assertViewerCannotWrite(member, memberHeaders, item);
+  expect(
+    (await request(`/sync?workspace=${item.vaultId}`, { headers: memberHeaders })).status,
+  ).toBe(200);
+  expect(await (await request(`/files/${asset.id}`, { headers: memberHeaders })).json()).toEqual(
+    asset,
+  );
 }
 
 async function confirmSharedPageAndAttachment({

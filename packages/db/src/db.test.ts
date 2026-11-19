@@ -4,6 +4,46 @@ import { requireValue } from "../../../tests/fixtures/required";
 import { expect, it } from "vitest";
 import { d1 } from "../../../tests/fixtures/d1";
 registerFixtureHooks();
+it("assigns the invitation role at join and gates storage writes on the current role", async () => {
+  const owner = (await register()).bundle;
+  const member = (await register()).bundle;
+  const metadata = owner.vaults[0].master;
+  const access = { vaultId: owner.vaults[0].id, keyVersion: 1, wrappedKey: metadata };
+  const id = crypto.randomUUID();
+  await accounts.createWorkspace(owner.id, { id, ownerId: owner.id, metadata, access });
+  const invite = {
+    id: crypto.randomUUID(),
+    workspaceId: id,
+    tokenHash: "hash",
+    encryptedKey: metadata,
+    expiresAt: Date.now() + 60000,
+    role: "viewer" as const,
+  };
+  await accounts.addInvitation(invite);
+  expect(
+    await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, {
+      ...access,
+      vaultId: member.vaults[0].id,
+    }),
+  ).toBe(true);
+  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([]);
+  const row = requireValue((await accounts.listWorkspaceMembers(owner.id, id))[0]);
+  expect(row).toMatchObject({ userId: member.id, role: "viewer" });
+  expect(await accounts.changeWorkspaceRole(member.id, id, row.id, "editor")).toBe(false);
+  const page = mutation(id);
+  await expect(items.push(owner.id, page, member.id)).rejects.toThrow("WORKSPACE_READ_ONLY");
+  const asset = {
+    id: crypto.randomUUID(),
+    objectKey: "object",
+    vaultId: id,
+    userId: owner.id,
+    createdAt: Date.now(),
+  };
+  expect((await accounts.addAttachment(asset, 1, member.id)).meta.changes).toBe(0);
+  expect(await accounts.changeWorkspaceRole(owner.id, id, row.id, "editor")).toBe(true);
+  expect(await items.push(owner.id, page, member.id)).toMatchObject({ ok: true });
+  expect((await accounts.addAttachment(asset, 1, member.id)).meta.changes).toBe(1);
+});
 it("isolates workspaces, grants membership once, and keeps account key rotation independent", async () => {
   const owner = await register();
   const member = await register();
@@ -48,6 +88,7 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
     ...workspace,
     keyVersion: 1,
     access: memberAccess,
+    role: "editor",
   });
   expect(await accounts.vault(member.bundle.id, workspace.id)).toMatchObject({
     userId: owner.bundle.id,

@@ -33,7 +33,7 @@ import { prepareBody } from "../application/page-crdt.client";
 import { Icon } from "./icon";
 import editorStyles from "./editor.css?url";
 
-function useEditorModel(item: Item) {
+function useEditorModel(item: Item, readOnly: boolean) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
   const page = pageDocument(item.id);
   useEffect(() => prepareBody(page), [page]);
@@ -76,12 +76,14 @@ function useEditorModel(item: Item) {
         report(e);
       }
     };
-    const unsubscribe = editor.onChange(() => {
-      dirty.current = true;
-      markPageDirty(item.id);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(flush, 450);
-    }, false);
+    const unsubscribe = readOnly
+      ? undefined
+      : editor.onChange(() => {
+          dirty.current = true;
+          markPageDirty(item.id);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(flush, 450);
+        }, false);
     const visibility = () => {
       if (document.hidden) flush();
     };
@@ -91,14 +93,14 @@ function useEditorModel(item: Item) {
     return () => {
       resources.generation++;
       flush();
-      unsubscribe();
+      unsubscribe?.();
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
       for (const url of resources.urls) URL.revokeObjectURL(url);
       resources.urls.clear();
     };
-  }, [editor, item.id, resources]);
+  }, [editor, item.id, resources, readOnly]);
   return editor;
 }
 
@@ -135,8 +137,16 @@ function useKeepMobileCaretVisible() {
   }, [editor]);
 }
 
-export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
-  const editor = useEditorModel(item);
+export default function Editor({
+  item,
+  dark,
+  readOnly,
+}: {
+  item: Item;
+  dark: boolean;
+  readOnly: boolean;
+}) {
+  const editor = useEditorModel(item, readOnly);
   const compact = useMediaQuery("(max-width: 960px)");
   return (
     <>
@@ -145,15 +155,17 @@ export default function Editor({ item, dark }: { item: Item; dark: boolean }) {
         <BlockNoteViewRaw
           className="bn-ariakit veylo-editor"
           editor={editor}
+          editable={!readOnly}
           theme={dark ? "dark" : "light"}
           sideMenu={false}
-          formattingToolbar={!compact}
+          formattingToolbar={!readOnly && !compact}
         >
-          {compact ? (
-            <CompactFormattingToolbarController />
-          ) : (
-            <SideMenuController floatingUIOptions={floatingUIOptions} />
-          )}
+          {!readOnly &&
+            (compact ? (
+              <CompactFormattingToolbarController />
+            ) : (
+              <SideMenuController floatingUIOptions={floatingUIOptions} />
+            ))}
         </BlockNoteViewRaw>
       </ComponentsContext.Provider>
     </>

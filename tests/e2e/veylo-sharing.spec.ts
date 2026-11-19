@@ -128,9 +128,13 @@ async function joinAndEditSharedWorkspace({
   await member.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(member.getByLabel("ページタイトル")).toHaveValue("共同メモ");
   await expect(member.locator(".bn-editor")).toContainText("Shared text");
+  await expect(member.getByLabel("ページタイトル")).toHaveAttribute("readonly", "");
+  await expect(member.locator(".bn-editor")).toHaveAttribute("contenteditable", "false");
+  await expect(member.getByRole("button", { name: "ページを追加", exact: true })).toHaveCount(0);
   await expect(member.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "所有者の個人メモ",
   );
+  await grantEditing(page, member);
   await member.getByLabel("ページタイトル").fill("メンバーによる編集");
   await expect(page.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
   const rows = workspaceSchema.array().parse((await api(member, "/workspaces")).body);
@@ -153,6 +157,16 @@ async function joinAndEditSharedWorkspace({
   await page.getByRole("option", { name: "個人ノート", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("所有者の個人メモ");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+}
+
+async function grantEditing(owner: Page, member: Page) {
+  await owner.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await owner.getByRole("combobox", { name: /^アカウント / }).selectOption("editor");
+  await expect(owner.getByText("メンバーの権限を変更しました", { exact: true })).toBeVisible();
+  await owner.getByRole("button", { name: "閉じる", exact: true }).click();
+  await member.locator(".sync-button").click();
+  await expect(member.getByLabel("ページタイトル")).toBeEditable();
+  await expect(member.locator(".bn-editor")).toHaveAttribute("contenteditable", "true");
 }
 
 async function revokeAndRenewWorkspaceInvitation({

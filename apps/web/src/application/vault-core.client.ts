@@ -9,6 +9,7 @@ const apiErrorMessages = new Map<unknown, string>([
   ["LAST_APPROVED_DEVICE", "最後の承認済み端末は失効できません。先に別の端末を承認してください"],
   ["INVITATION_EXPIRED", unavailableInvitation],
   ["INVITATION_UNAVAILABLE", unavailableInvitation],
+  ["WORKSPACE_READ_ONLY", "このワークスペースは閲覧のみです"],
 ]);
 export class VaultCore {
   constructor(

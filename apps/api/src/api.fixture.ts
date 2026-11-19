@@ -79,7 +79,7 @@ const beforeEachFixture2 = () => {
   accounts.account.mockResolvedValue({ id: userId, bundle, bundleVersion: 1 });
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
-  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId });
+  accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId, writable: true });
 };
 export async function call(
   path: string,

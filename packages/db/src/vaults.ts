@@ -1,8 +1,8 @@
-import { type Workspace, type Envelope, requireValue } from "@veylo/shared";
-import { type SQL, and, eq, exists, getTableColumns, gt, or, sql } from "drizzle-orm";
+import { type Workspace, type WorkspaceRole, type Envelope, requireValue } from "@veylo/shared";
+import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
 import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
-import { sessionCondition, sessionIdsCondition } from "./authorization";
+import { sessionCondition, sessionIdsCondition, vaultAccessCondition } from "./authorization";
 import {
   users,
   devices,
@@ -35,18 +35,17 @@ export class D1VaultRepository {
     return this.db.select().from(users).where(eq(users.id, userId)).get();
   }
   private vaultScope(userId: string, id: string) {
-    return and(
-      eq(vaults.id, id),
-      or(
-        eq(vaults.userId, userId),
-        sql`exists (
-        select 1 from workspace_members where workspace_id = ${id} and user_id = ${userId}
-      )`,
-      ),
-    );
+    return and(eq(vaults.id, id), vaultAccessCondition(sql`${vaults.userId}`, id, userId));
   }
   vault(userId: string, id: string) {
-    return this.db.select().from(vaults).where(this.vaultScope(userId, id)).get();
+    return this.db
+      .select({
+        ...getTableColumns(vaults),
+        writable: vaultAccessCondition(sql`${vaults.userId}`, id, userId, true).mapWith(Boolean),
+      })
+      .from(vaults)
+      .where(this.vaultScope(userId, id))
+      .get();
   }
   roomMutationVault(sessionId: string, userId: string, vaultId: string) {
     return this.db
@@ -100,8 +99,7 @@ export class D1VaultRepository {
       .select(sql`select ${input.id}, ${input.userId}, ${input.vaultId},
       ${input.objectKey}, ${input.createdAt} from vaults v where v.id = ${input.vaultId}
       and v.user_id = ${input.userId} and v.deleted = 0 and v.key_version = ${keyVersion}
-      and (v.user_id = ${actorId} or exists (select 1 from workspace_members m
-        where m.workspace_id = v.id and m.user_id = ${actorId})) and ${this.authorized(actorId)}`)
+      and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)} and ${this.authorized(actorId)}`)
       .onConflictDoNothing()
       .run();
   }
@@ -129,6 +127,7 @@ export class D1VaultRepository {
         keyVersion: vaults.keyVersion,
         metadata: workspaces.metadata,
         access: workspaceMembers.access,
+        role: workspaceMembers.role,
       })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
@@ -144,9 +143,58 @@ export class D1VaultRepository {
       this.db.insert(workspaces).select(sql`select ${workspace.id}, ${userId},
         ${JSON.stringify(workspace.metadata)} where changes() = 1`),
       this.db.insert(workspaceMembers).select(sql`select ${crypto.randomUUID()}, ${workspace.id},
-        ${userId}, ${JSON.stringify(workspace.access)} where changes() = 1`),
+        ${userId}, ${JSON.stringify(workspace.access)}, 'editor' where changes() = 1`),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
+  }
+  private ownedWorkspace(userId: string, id: string) {
+    return exists(
+      this.db
+        .select({ id: vaults.id })
+        .from(vaults)
+        .where(
+          and(
+            eq(vaults.id, id),
+            eq(vaults.userId, userId),
+            eq(vaults.kind, "workspace"),
+            eq(vaults.deleted, false),
+          ),
+        ),
+    );
+  }
+  listWorkspaceMembers(userId: string, id: string) {
+    return this.db
+      .select({
+        id: workspaceMembers.id,
+        userId: workspaceMembers.userId,
+        role: workspaceMembers.role,
+      })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, id),
+          ne(workspaceMembers.userId, userId),
+          this.ownedWorkspace(userId, id),
+          this.authorized(userId),
+        ),
+      );
+  }
+  async changeWorkspaceRole(userId: string, id: string, memberId: string, role: WorkspaceRole) {
+    const result = await this.db
+      .update(workspaceMembers)
+      .set({ role })
+      .where(
+        and(
+          eq(workspaceMembers.id, memberId),
+          eq(workspaceMembers.workspaceId, id),
+          ne(workspaceMembers.userId, userId),
+          this.ownedWorkspace(userId, id),
+          this.authorized(userId),
+        ),
+      )
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
+    return result.meta.changes === 1;
   }
   async renameWorkspace(userId: string, id: string, metadata: Envelope) {
     const result = await this.db
@@ -228,7 +276,7 @@ export class D1VaultRepository {
     const result = await this.db
       .insert(workspaceInvitations)
       .select(sql`select ${input.id}, ${input.workspaceId},
-      ${input.tokenHash}, ${JSON.stringify(input.encryptedKey)}, ${input.expiresAt}
+      ${input.tokenHash}, ${JSON.stringify(input.encryptedKey)}, ${input.expiresAt}, ${input.role ?? "editor"}
       from vaults where id = ${input.workspaceId} and deleted = 0 and key_version = ${keyVersion}
       and ${this.authorized(actorId ?? "")} ${actorId === undefined ? sql`` : sql`and user_id = ${actorId}`}`)
       .run();
@@ -244,6 +292,7 @@ export class D1VaultRepository {
         metadata: workspaces.metadata,
         encryptedKey: workspaceInvitations.encryptedKey,
         expiresAt: workspaceInvitations.expiresAt,
+        role: workspaceInvitations.role,
       })
       .from(workspaceInvitations)
       .innerJoin(workspaces, eq(workspaces.id, workspaceInvitations.workspaceId))
@@ -267,7 +316,7 @@ export class D1VaultRepository {
     const result = await this.db.batch([
       this.db
         .insert(workspaceMembers)
-        .select(sql`select ${memberId}, workspace_id, ${userId}, ${JSON.stringify(access)} from workspace_invitations
+        .select(sql`select ${memberId}, workspace_id, ${userId}, ${JSON.stringify(access)}, role from workspace_invitations
         where id = ${id} and token_hash = ${hash} and expires_at > ${Date.now()}
         and ${this.authorized(userId)}
         `)

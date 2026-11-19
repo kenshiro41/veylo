@@ -1,6 +1,6 @@
-const render = (dark: boolean) =>
+const render = (dark: boolean, readOnly = false) =>
   flushSync(() =>
-    root.render(createElement(StrictMode, null, createElement(Editor, { item, dark }))),
+    root.render(createElement(StrictMode, null, createElement(Editor, { item, dark, readOnly }))),
   );
 import { type PageDocument } from "../application/page-crdt.client";
 import { type Root, createRoot } from "react-dom/client";
@@ -12,6 +12,7 @@ import { createItem } from "@veylo/core";
 import Editor from "./editor.client";
 const lifecycle = vi.hoisted(() => ({
   page: vi.fn<() => PageDocument>(),
+  onChange: vi.fn(() => () => {}),
   suspend: false,
 }));
 vi.mock("../application/vault.client", () => ({
@@ -23,13 +24,14 @@ vi.mock("../application/vault.client", () => ({
   ),
 }));
 vi.mock("@blocknote/react", () => ({
-  BlockNoteViewRaw: () => null,
+  BlockNoteViewRaw: ({ editable }: { editable: boolean }) =>
+    createElement("div", { contentEditable: editable }),
   ComponentsContext: createContext(undefined),
   FormattingToolbarController: () => null,
   SideMenuController: () => null,
   useCreateBlockNote: () => {
     if (lifecycle.suspend) throw new Promise<void>(() => {});
-    return { onChange: () => () => {} };
+    return { onChange: lifecycle.onChange };
   },
 }));
 vi.mock("@blocknote/ariakit", () => ({ components: { FilePanel: {} } }));
@@ -41,6 +43,7 @@ beforeEach(() => {
   page = { doc: new Y.Doc(), id: item.id, base: item.id };
   lifecycle.page.mockReturnValue(page);
   lifecycle.suspend = false;
+  lifecycle.onChange.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -57,7 +60,7 @@ it("leaves the shared document unchanged when rendering suspends before commit",
       createElement(
         Suspense,
         { fallback: "Loading editor" },
-        createElement(Editor, { item, dark: false }),
+        createElement(Editor, { item, dark: false, readOnly: false }),
       ),
     ),
   );
@@ -73,4 +76,9 @@ it("prepares the document once across Strict Mode effects and theme renders", ()
   render(true);
   expect(updated).toHaveBeenCalledOnce();
   flushSync(() => root.render(null));
+});
+it("renders a viewer's document without installing an edit listener", () => {
+  render(false, true);
+  expect(container.querySelector('[contenteditable="false"]')).not.toBeNull();
+  expect(lifecycle.onChange).not.toHaveBeenCalled();
 });

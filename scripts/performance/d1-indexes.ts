@@ -41,7 +41,7 @@ async function seedAccounts(db: D1Database, memberships: number) {
       "INSERT INTO workspaces SELECT id, user_id, NULL FROM vaults WHERE kind = 'workspace'",
     ),
     db
-      .prepare(`INSERT INTO workspace_members SELECT id, id,
+      .prepare(`INSERT INTO workspace_members (id, workspace_id, user_id, access) SELECT id, id,
       CASE WHEN id <= '10000000-0000-4000-8000-000000000010' THEN ? ELSE 'other' END, '{}'
       FROM workspaces`)
       .bind(owner),
@@ -102,7 +102,9 @@ async function approvedSessions(db: D1Database, sessionId: string) {
 async function writeCosts(db: D1Database, owner: string, now: number) {
   const before = await db.prepare("SELECT 1").run();
   const insert = await db
-    .prepare("INSERT INTO workspace_members VALUES ('new', ?, 'other', '{}')")
+    .prepare(
+      "INSERT INTO workspace_members (id, workspace_id, user_id, access) VALUES ('new', ?, 'other', '{}')",
+    )
     .bind(workspace)
     .run();
   const remove = await db.prepare("DELETE FROM workspace_members WHERE id = 'new'").run();

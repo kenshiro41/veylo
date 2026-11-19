@@ -1,5 +1,17 @@
-import { type SubmitEvent, type ComponentProps, useState } from "react";
-import { type Workspace } from "@veylo/shared";
+import {
+  type SubmitEvent,
+  type ChangeEvent,
+  type ComponentProps,
+  useEffect,
+  useState,
+} from "react";
+import {
+  type Workspace,
+  type WorkspaceRole,
+  workspaceMemberSchema,
+  workspaceRoleSchema,
+} from "@veylo/shared";
+import { request } from "@veylo/api-client";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "@astryxdesign/core/Button";
 import {
@@ -9,6 +21,7 @@ import {
   inviteToWorkspace,
   joinWorkspace,
   stopSharing,
+  report,
 } from "../application/vault.client";
 import { invitationHashPrefix } from "../application/workspace-invitation.client";
 import { Field } from "./components.client";
@@ -51,6 +64,7 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   return {
     currentKey,
     current,
+    accountId: state.bundle?.id,
     owner,
     busy,
     perform,
@@ -69,6 +83,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
   const {
     currentKey,
     current,
+    accountId,
     owner,
     busy,
     perform,
@@ -113,10 +128,16 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
       {current?.access && owner && (
         <WorkspaceSharing
           key={`sharing:${currentKey}`}
+          workspaceId={current.id}
           connected={connected}
           busy={busy}
           perform={perform}
         />
+      )}
+      {current?.access && !owner && (
+        <Field label="自分のアカウントID">
+          <input readOnly value={accountId ?? ""} />
+        </Field>
       )}
       <h3 className="settings-heading">ワークスペースに参加</h3>
       <form onSubmit={handleSubmit2}>
@@ -187,7 +208,7 @@ function WorkspaceName({
         {current?.access
           ? owner
             ? "共有ワークスペース · 所有者"
-            : "共有ワークスペース · メンバー"
+            : `共有ワークスペース · ${current.role === "viewer" ? "閲覧のみ" : "編集可"}`
           : "個人ワークスペース · 自分専用"}
       </p>
       <form onSubmit={handleSubmit3}>
@@ -210,55 +231,115 @@ function WorkspaceName({
   );
 }
 function useWorkspaceSharingModel({
+  workspaceId,
   connected,
-  busy,
   perform,
 }: {
+  workspaceId: string;
   connected: boolean;
-  busy: boolean;
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
   const [invitation, setInvitation] = useState("");
+  const [role, setRole] = useState<WorkspaceRole>("viewer");
+  const [members, setMembers] = useState<ReturnType<typeof workspaceMemberSchema.parse>[]>([]);
+  useEffect(() => {
+    if (!connected) return;
+    const controller = new AbortController();
+    loadMembers(workspaceId, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setMembers(list);
+        return;
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) report(error);
+      });
+    return () => controller.abort();
+  }, [workspaceId, connected]);
+  const reload = () => perform(() => loadMembers(workspaceId), "", setMembers);
+  const changeInviteRole: NonNullable<ComponentProps<"select">["onChange"]> = (event) => {
+    setRole(workspaceRoleSchema.parse(event.target.value));
+    setInvitation("");
+  };
+  const rows = members.map((member) => {
+    const changeRole = (event: ChangeEvent<HTMLSelectElement>) => {
+      const next = workspaceRoleSchema.parse(event.target.value);
+      return perform(
+        () => request(`/workspaces/${workspaceId}/members/${member.id}`, { role: next }, "PUT"),
+        "メンバーの権限を変更しました",
+        () =>
+          setMembers((list) =>
+            list.map((row) => (row.id === member.id ? { ...row, role: next } : row)),
+          ),
+      );
+    };
+    return { ...member, changeRole };
+  });
   const issue = () =>
-    perform(inviteToWorkspace, "招待リンクを発行しました", (code) => {
-      setInvitation(`${location.origin}/${invitationHashPrefix}${code}`);
-    });
+    perform(
+      () => inviteToWorkspace(role),
+      "招待リンクを発行しました",
+      (code) => {
+        setInvitation(`${location.origin}/${invitationHashPrefix}${code}`);
+      },
+    );
   const copy = () =>
     perform(() => navigator.clipboard.writeText(invitation), "招待リンクをコピーしました");
   const revoke = () =>
     perform(async () => {
       await stopSharing();
       setInvitation("");
+      setMembers([]);
     }, "共有を停止して鍵を更新しました");
   return {
-    busy,
-    connected,
+    role,
+    changeInviteRole,
+    rows,
+    reload,
     issue,
     invitation,
     copy,
     revoke,
   };
 }
+async function loadMembers(workspaceId: string, signal?: AbortSignal) {
+  return workspaceMemberSchema
+    .array()
+    .parse(await request(`/workspaces/${workspaceId}/members`, undefined, "GET", signal));
+}
+function RoleOptions() {
+  return (
+    <>
+      <option value="viewer">閲覧のみ</option>
+      <option value="editor">編集可</option>
+    </>
+  );
+}
 function WorkspaceSharing({
+  workspaceId,
   connected,
   busy,
   perform,
 }: {
+  workspaceId: string;
   connected: boolean;
   busy: boolean;
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
-  const { issue, invitation, copy, revoke } = useWorkspaceSharingModel({
-    connected,
-    busy,
-    perform,
-  });
+  const { issue, invitation, copy, revoke, role, changeInviteRole, rows, reload } =
+    useWorkspaceSharingModel({
+      workspaceId,
+      connected,
+      perform,
+    });
   return (
     <>
       <h3 className="settings-heading">メンバーを招待</h3>
-      <p>
-        参加者はこのワークスペースのすべてのメモを閲覧・編集できます。招待リンクは7日間有効で、1回だけ使えます。
-      </p>
+      <p>招待リンクは7日間有効で、1回だけ使えます。</p>
+      <Field label="招待するメンバーの権限">
+        <select value={role} onChange={changeInviteRole} disabled={!connected || busy}>
+          <RoleOptions />
+        </select>
+      </Field>
       <Button label="招待リンクを発行" isLoading={busy} isDisabled={!connected} onClick={issue} />
       {invitation && (
         <>
@@ -269,6 +350,15 @@ function WorkspaceSharing({
           <p className="muted">招待リンクは、参加してほしい相手だけに送ってください。</p>
         </>
       )}
+      <h3 className="settings-heading">メンバーの権限</h3>
+      {rows.map((member) => (
+        <Field key={member.id} label={`アカウント ${member.userId}`}>
+          <select value={member.role} onChange={member.changeRole} disabled={!connected || busy}>
+            <RoleOptions />
+          </select>
+        </Field>
+      ))}
+      <Button label="メンバー一覧を更新" isDisabled={!connected || busy} onClick={reload} />
       <h3 className="settings-heading">共有を停止</h3>
       <p>
         自分以外の全員と未使用の招待を失効し、今後の編集に使う鍵を更新します。

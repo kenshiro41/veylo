@@ -1,6 +1,6 @@
 import { VaultRuntime } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
-export { db, useVault } from "./vault-state.client";
+export { db, useVault, isWorkspaceReadOnly } from "./vault-state.client";
 export { reauthenticate } from "./passkeys.client";
 import { VaultLifecycle } from "./vault-lifecycle.client";
 import { VaultWorkspaces } from "./vault-workspaces.client";

@@ -2,7 +2,13 @@ import { type SubmitEvent, type ComponentProps, useState } from "react";
 import { type Panel } from "./panel";
 import { Button } from "@astryxdesign/core/Button";
 import { version as appVersion } from "../../../../package.json";
-import { useVault, updatePassword, backup, rotate } from "../application/vault.client";
+import {
+  useVault,
+  updatePassword,
+  backup,
+  rotate,
+  isWorkspaceReadOnly,
+} from "../application/vault.client";
 import { Modal, Field } from "./components.client";
 import { Icon } from "./icon";
 import { useAsyncAction } from "./use-async-action";
@@ -100,6 +106,7 @@ function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
 function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
   const { handleClick2, handleSubmit, password, handleChange, busy, message } =
     useGeneralSettingsModel({ open });
+  const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <>
       <div className="settings-banner">
@@ -110,7 +117,7 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
         </div>
       </div>
       <h3 className="settings-heading">インポート</h3>
-      <Button label="Notionからインポート" onClick={handleClick2} />
+      <Button label="Notionからインポート" isDisabled={readOnly} onClick={handleClick2} />
       <h3 className="settings-heading">暗号化バックアップ</h3>
       <p>定期的に書き出して、安全な場所に保管してください。</p>
       <form onSubmit={handleSubmit}>

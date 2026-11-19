@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import {
   useVault,
+  isWorkspaceReadOnly,
   history,
   conflicts,
   save,
@@ -103,6 +104,7 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
 }
 function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => void }) {
   const { revisions, rows } = useHistoryDialogModel({ itemId, close });
+  const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <Modal title="変更履歴" close={close}>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>
@@ -113,7 +115,7 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
               <strong>{r.item.title}</strong>
               <small>{new Date(r.date).toLocaleString("ja-JP")}</small>
             </div>
-            <Button label="復元" size="sm" onClick={handleClick2} />
+            {!readOnly && <Button label="復元" size="sm" onClick={handleClick2} />}
           </div>
         ))}
         {!revisions.length && <p>履歴を読み込んでいます…</p>}

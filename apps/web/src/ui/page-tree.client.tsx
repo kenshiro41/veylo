@@ -34,6 +34,7 @@ function searchableText(value: unknown): string {
 }
 type Drop = { id: string; placement: "before" | "after" };
 type PageTreeProps = {
+  readOnly?: boolean;
   pages: Item[];
   query: string;
   favorites: boolean;
@@ -182,8 +183,8 @@ export function PageTree(props: PageTreeProps) {
               className={`page-link ${current ? "selected" : ""}`}
               aria-current={current ? "page" : undefined}
               value={item.id}
-              draggable
-              title={`${title} — ドラッグ、またはAlt＋↑↓で並べ替え`}
+              draggable={!props.readOnly}
+              title={props.readOnly ? title : `${title} — ドラッグ、またはAlt＋↑↓で並べ替え`}
               data-dragging={dragging}
               data-drop={placement}
               onDragStart={drag.start}
@@ -191,7 +192,7 @@ export function PageTree(props: PageTreeProps) {
               onDragLeave={drag.leave}
               onDrop={drag.finish}
               onDragEnd={drag.clear}
-              onKeyDown={move}
+              onKeyDown={props.readOnly ? undefined : move}
               onClick={navigate}
             >
               <span className="page-icon">{item.icon}</span>

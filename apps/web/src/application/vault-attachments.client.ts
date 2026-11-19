@@ -1,4 +1,4 @@
-import { type VaultRuntime, db } from "./vault-state.client";
+import { type VaultRuntime, db, assertWorkspaceWritable } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { requireValue, attachmentSchema } from "@veylo/shared";
 import { encryptAttachment, decryptAttachment } from "@veylo/crypto";
@@ -10,6 +10,8 @@ export class VaultAttachments {
     private actions: () => VaultActions,
   ) {}
   uploadAttachment = async (file: File, _item: Item) => {
+    assertWorkspaceWritable();
+    const epoch = this.runtime.generation;
     const vault = requireValue(this.actions().notesVault());
     const key = requireValue(this.runtime.keys.get(vault.id));
     const asset = await encryptAttachment(
@@ -18,6 +20,8 @@ export class VaultAttachments {
       vault.keyVersion,
       new Uint8Array(await file.arrayBuffer()),
     );
+    this.actions().assertOpenGeneration(epoch);
+    assertWorkspaceWritable();
     await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
     return `veylo-file:${asset.id}`;
   };

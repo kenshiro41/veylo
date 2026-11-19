@@ -1,4 +1,4 @@
-import { type VaultRuntime, db, useVault } from "./vault-state.client";
+import { type VaultRuntime, db, useVault, assertWorkspaceWritable } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { type NotionImport } from "./notion-import.client";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
@@ -13,6 +13,7 @@ export class VaultPages {
     private actions: () => VaultActions,
   ) {}
   save = (item: Item, deleted = false) => {
+    assertWorkspaceWritable();
     let currentItem = item;
     currentItem = structuredClone(currentItem);
     const state = useVault.getState();
@@ -99,6 +100,7 @@ export class VaultPages {
     set({ selected: item.id });
   };
   movePage = (id: string, targetId: string, placement: "before" | "after") => {
+    assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
     const state = useVault.getState();
     const vault = this.actions().notesVault();
@@ -148,11 +150,13 @@ export class VaultPages {
     return write;
   };
   importNotion = (data: NotionImport) => {
+    assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
     const epoch = this.runtime.generation;
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const assertOpen = () => {
+      assertWorkspaceWritable();
       if (!key || !this.actions().isOpenGeneration(epoch))
         throw new Error("保管庫はロックされています。解除してから取り込んでください");
     };

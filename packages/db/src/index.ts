@@ -3,7 +3,7 @@ import { type D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, gte, asc, desc, isNull, sql } from "drizzle-orm";
 import { type ItemRepository } from "@veylo/core";
-import { sessionCondition } from "./authorization";
+import { sessionCondition, vaultAccessCondition } from "./authorization";
 import { D1AccountRepository } from "./accounts";
 import * as schema from "./schema";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
@@ -50,8 +50,7 @@ export class D1ItemRepository implements ItemRepository {
     };
     const authorized = sql`exists (select 1 from vaults v where v.id = ${e.vaultId}
       and v.user_id = ${userId} and v.deleted = 0 and v.key_version = ${e.keyVersion}
-      and (v.user_id = ${actorId} or exists (select 1 from workspace_members m
-        where m.workspace_id = v.id and m.user_id = ${actorId})))
+      and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)})
       and ${sessionCondition(this.sessionId, actorId)}`;
     const fresh = sql`not exists (select 1 from sync_events
       where mutation_id = ${mutation.id} and user_id = ${userId})`;
@@ -96,6 +95,12 @@ export class D1ItemRepository implements ItemRepository {
     const row = await this.db
       .select({
         keyVersion: schema.vaults.keyVersion,
+        writable: vaultAccessCondition(
+          sql`${schema.vaults.userId}`,
+          e.vaultId,
+          actorId,
+          true,
+        ).mapWith(Boolean),
         current: { item: schema.items.ciphertext, version: schema.items.version },
       })
       .from(schema.vaults)
@@ -113,8 +118,7 @@ export class D1ItemRepository implements ItemRepository {
           eq(schema.vaults.userId, userId),
           eq(schema.vaults.deleted, false),
           sessionCondition(this.sessionId, actorId),
-          sql`(${schema.vaults.userId} = ${actorId} or exists (select 1 from workspace_members m
-        where m.workspace_id = ${e.vaultId} and m.user_id = ${actorId}))`,
+          vaultAccessCondition(sql`${schema.vaults.userId}`, e.vaultId, actorId),
         ),
       )
       .get();
@@ -122,6 +126,7 @@ export class D1ItemRepository implements ItemRepository {
       await new D1AccountRepository(this.db.$client, this.sessionId).assertAuthorized(actorId);
       throw new Error("ITEM_NOT_FOUND");
     }
+    if (!row.writable) throw new Error("WORKSPACE_READ_ONLY");
     if (row.keyVersion !== e.keyVersion) throw new Error("KEY_REFRESH_REQUIRED");
     if (!row.current) throw new Error("ITEM_NOT_FOUND");
     return { ok: false as const, ...row.current };

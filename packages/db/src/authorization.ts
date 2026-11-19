@@ -1,6 +1,17 @@
 import { inArray, sql, type SQL } from "drizzle-orm";
 import { sessions } from "./schema";
 
+export function vaultAccessCondition(
+  owner: SQL,
+  vaultId: string | SQL,
+  actor: string,
+  write = false,
+) {
+  return sql`(${owner} = ${actor} or exists (select 1 from workspace_members m
+    where m.workspace_id = ${vaultId} and m.user_id = ${actor}
+    ${write ? sql`and m.role = 'editor'` : sql``}))`;
+}
+
 export function sessionIdsCondition(ids: string[]) {
   // Keep the 64-character session hashes within D1's string and parameter limits.
   const idsPerParameter = 16_384;

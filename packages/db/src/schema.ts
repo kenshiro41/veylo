@@ -165,6 +165,9 @@ export const workspaceMembers = sqliteTable(
       .notNull()
       .references(() => users.id),
     access: text({ mode: "json" }).$type<Workspace["access"]>().notNull(),
+    role: text({ enum: ["viewer", "editor"] })
+      .notNull()
+      .default("editor"),
   },
   (t) => [
     uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId),
@@ -179,4 +182,7 @@ export const workspaceInvitations = sqliteTable("workspace_invitations", {
   tokenHash: text().notNull(),
   encryptedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
   expiresAt: integer().notNull(),
+  role: text({ enum: ["viewer", "editor"] })
+    .notNull()
+    .default("editor"),
 });

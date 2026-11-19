@@ -1,4 +1,4 @@
-import { type VaultRuntime, db, useVault } from "./vault-state.client";
+import { type VaultRuntime, db, useVault, isWorkspaceReadOnly } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import {
   type Unlocked,
@@ -21,6 +21,7 @@ import {
   workspaceNameSchema,
   envelopeSchema,
   type Workspace,
+  type WorkspaceRole,
 } from "@veylo/shared";
 import { request } from "@veylo/api-client";
 import { reauthenticate } from "./passkeys.client";
@@ -72,14 +73,36 @@ export class VaultWorkspaces {
           .parse([...state.workspaces, ...list.filter((w) => w.revoked)]),
       });
     if (!this.actions().isOpenGeneration(epoch)) return;
-    if (useVault.getState().workspaceId !== state.workspaceId) {
-      this.runtime.generation++;
-      this.actions().clearPages();
-      set({ items: [], selected: null });
-    }
+    await this.flushBeforeRoleChange(state);
+    if (!this.actions().isOpenGeneration(epoch)) return;
+    this.resetPagesForWorkspace(state);
     this.runtime.keys = currentKeys;
     set(state);
   };
+  private async flushBeforeRoleChange(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
+    const current = useVault.getState();
+    if (
+      current.workspaceId !== state.workspaceId ||
+      isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state)
+    )
+      return;
+    window.dispatchEvent(new Event("veylo:flush"));
+    await this.runtime.writes.catch(this.actions().report);
+  }
+  private resetPagesForWorkspace(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
+    const current = useVault.getState();
+    if (current.workspaceId !== state.workspaceId) {
+      this.runtime.generation++;
+      this.actions().clearPages();
+      set({ items: [], selected: null });
+      return;
+    }
+    if (isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state) || this.runtime.dirtyPages.size)
+      return;
+    this.runtime.generation++;
+    this.actions().clearPages(false);
+    set({ items: [] });
+  }
   workspaceState = async (
     bundle: KeyBundle,
     currentKeys: Unlocked,
@@ -211,7 +234,7 @@ export class VaultWorkspaces {
       });
     });
   };
-  inviteToWorkspace = async () => {
+  inviteToWorkspace = async (role: WorkspaceRole = "editor") => {
     this.requireWorkspaceCloud();
     const state = useVault.getState();
     const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
@@ -228,6 +251,7 @@ export class VaultWorkspaces {
         token,
         encryptedKey,
         keyVersion: workspace.keyVersion ?? 1,
+        role,
       });
       return `${id}.${token}.${secret}`;
     } finally {

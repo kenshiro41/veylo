@@ -6,7 +6,7 @@ import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
-import { add, updatePage } from "../application/vault.client";
+import { add, updatePage, useVault, isWorkspaceReadOnly } from "../application/vault.client";
 import { IconButton } from "./components.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
@@ -41,11 +41,12 @@ export default function Document({
   panel: (panel: Panel) => void;
 }) {
   const changeTitle = usePageTitle(item);
-  if (!item) return <EmptyDocument missing={missing} />;
+  const readOnly = useVault(isWorkspaceReadOnly);
+  if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
   return (
     <article className="document">
-      <DocumentActions item={item} panel={panel} />
-      <PageIcon item={item} />
+      <DocumentActions item={item} panel={panel} readOnly={readOnly} />
+      <PageIcon item={item} readOnly={readOnly} />
       <input
         className="page-title"
         aria-label="ページタイトル"
@@ -53,16 +54,17 @@ export default function Document({
         maxLength={300}
         placeholder="無題のページ"
         onChange={changeTitle}
+        readOnly={readOnly}
       />
-      <PageProperties item={item} pages={pages} tags={tags} />
+      <PageProperties item={item} pages={pages} tags={tags} readOnly={readOnly} />
       <div className="document-rule" />
       <Suspense fallback={<p className="muted">エディタを開いています…</p>}>
-        <Editor key={item.id} item={item} dark={dark} />
+        <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
       </Suspense>
       <div className="document-footer">
         <Icon name="lock" size={12} />
-        <span>変更は暗号化して自動保存されます</span>
-        <span className="footer-shortcut">/ でブロックを追加</span>
+        <span>{readOnly ? "閲覧のみ" : "変更は暗号化して自動保存されます"}</span>
+        {!readOnly && <span className="footer-shortcut">/ でブロックを追加</span>}
       </div>
     </article>
   );
@@ -74,19 +76,29 @@ function useDocumentActionsModel({ item, panel }: { item: Item; panel: (panel: P
   const remove = () => panel("delete");
   return { item, favorite, history, remove };
 }
-function DocumentActions({ item, panel }: { item: Item; panel: (panel: Panel) => void }) {
+function DocumentActions({
+  item,
+  panel,
+  readOnly,
+}: {
+  item: Item;
+  panel: (panel: Panel) => void;
+  readOnly: boolean;
+}) {
   const { favorite, history, remove } = useDocumentActionsModel({ item, panel });
   return (
     <div className="document-topline">
       <div>
-        <IconButton
-          name="star"
-          label="お気に入りに切り替え"
-          active={item.favorite}
-          onClick={favorite}
-        />
+        {!readOnly && (
+          <IconButton
+            name="star"
+            label="お気に入りに切り替え"
+            active={item.favorite}
+            onClick={favorite}
+          />
+        )}
         <IconButton name="history" label="変更履歴" onClick={history} />
-        <IconButton name="trash" label="削除" onClick={remove} />
+        {!readOnly && <IconButton name="trash" label="削除" onClick={remove} />}
       </div>
     </div>
   );
@@ -102,11 +114,16 @@ function usePageIconModel({ item }: { item: Item }) {
   };
   return { changeIcon, item };
 }
-function PageIcon({ item }: { item: Item }) {
+function PageIcon({ item, readOnly }: { item: Item; readOnly: boolean }) {
   const { changeIcon } = usePageIconModel({ item });
   return (
     <div className="document-icon">
-      <button type="button" aria-label="ページアイコンを変更" onClick={changeIcon}>
+      <button
+        type="button"
+        aria-label="ページアイコンを変更"
+        onClick={changeIcon}
+        disabled={readOnly}
+      >
         {item.icon}
       </button>
     </div>
@@ -149,7 +166,17 @@ function usePagePropertiesModel({
   ];
   return { item, tags, changeTags, parents, changeParent };
 }
-function PageProperties({ item, pages, tags }: { item: Item; pages: Item[]; tags: string[] }) {
+function PageProperties({
+  item,
+  pages,
+  tags,
+  readOnly,
+}: {
+  item: Item;
+  pages: Item[];
+  tags: string[];
+  readOnly: boolean;
+}) {
   const { changeTags, parents, changeParent } = usePagePropertiesModel({ item, pages, tags });
   return (
     <div className="document-properties">
@@ -164,6 +191,7 @@ function PageProperties({ item, pages, tags }: { item: Item; pages: Item[]; tags
             size="md"
             options={tags}
             value={item.tags}
+            isDisabled={readOnly}
             triggerDisplay="labels"
             placeholder="タグを選択・追加"
             hasSearch
@@ -188,6 +216,7 @@ function PageProperties({ item, pages, tags }: { item: Item; pages: Item[]; tags
             variant="ghost"
             options={parents}
             value={item.parentId ?? ""}
+            isDisabled={readOnly}
             hasSearch
             searchPlaceholder="親ページを検索"
             onChange={changeParent}
@@ -197,7 +226,7 @@ function PageProperties({ item, pages, tags }: { item: Item; pages: Item[]; tags
     </div>
   );
 }
-function EmptyDocument({ missing }: { missing: boolean }) {
+function EmptyDocument({ missing, readOnly }: { missing: boolean; readOnly: boolean }) {
   return (
     <div className="empty-state">
       <span>✳</span>
@@ -205,14 +234,18 @@ function EmptyDocument({ missing }: { missing: boolean }) {
       <p>
         {missing
           ? "ページが見つからないか、アクセス権限がありません。サイドバーからページを選択してください。"
-          : "ページを作成してメモを追加できます。"}
+          : readOnly
+            ? "このワークスペースは閲覧のみです。"
+            : "ページを作成してメモを追加できます。"}
       </p>
-      <Button
-        label="ページを作成"
-        variant="primary"
-        icon={<Icon name="plus" />}
-        onClick={createPage}
-      />
+      {!readOnly && (
+        <Button
+          label="ページを作成"
+          variant="primary"
+          icon={<Icon name="plus" />}
+          onClick={createPage}
+        />
+      )}
     </div>
   );
 }
