@@ -3,9 +3,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import DeviceSettings from "./devices.client";
+import DeviceSettings, { DeviceApprovalDialog } from "./devices.client";
 import Gate from "./gate.client";
 import { useVault } from "../application/vault.client";
+import { useAppLink } from "./use-app-link";
+import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({ id: "authentication-response" })),
@@ -60,9 +62,135 @@ it.each(["gate", "settings"])(
     );
     await expect.element(page.getByLabelText("この端末の承認ID")).toHaveValue(id);
     expect(page.getByLabelText("この端末の承認ID").element()).toHaveAttribute("readonly");
+    await expect.element(page.getByRole("button", { name: "承認リンクをコピー" })).toBeEnabled();
     expect(fetch).not.toHaveBeenCalled();
   },
 );
+
+it("copies only the pending device ID as a same-origin approval link", async () => {
+  const id = crypto.randomUUID();
+  useVault.setState({ cloud: true, deviceId: id });
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount();
+  await page.getByRole("button", { name: "承認リンクをコピー" }).click();
+  await expect.element(page.getByText("承認リンクをコピーしました", { exact: true })).toBeVisible();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(`${location.origin}/#approve-device=${id}`);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["approved", "revoked", "unmatched"] as const)(
+  "offers no approval for a link to an %s device",
+  async (status) => {
+    const row = device(status === "unmatched" ? "pending" : status);
+    useVault.setState({ cloud: true, approved: true });
+    fetch.mockResolvedValueOnce(Response.json([row]));
+    flushSync(() =>
+      root.render(
+        createElement(DeviceApprovalDialog, {
+          id: status === "unmatched" ? crypto.randomUUID() : row.id,
+          close: vi.fn(),
+          devices: vi.fn(),
+        }),
+      ),
+    );
+    await expect
+      .element(page.getByText("このアカウントに該当する承認待ちの端末がありません。"))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "この端末を承認" }))
+      .not.toBeInTheDocument();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+  },
+);
+
+function DialogFromLocation() {
+  const { link, dismiss } = useAppLink();
+  if (!link) return null;
+  if (link.kind === "workspace-invitation")
+    return createElement(WorkspaceInvitationDialog, {
+      invitation: link.code,
+      close: dismiss,
+      devices: dismiss,
+    });
+  return createElement(DeviceApprovalDialog, {
+    id: link.deviceId,
+    close: dismiss,
+    devices: dismiss,
+  });
+}
+
+it("uses an approval link only to select the exact pending device before confirmation", async () => {
+  const target = device("pending");
+  const originalUrl = location.href;
+  window.history.replaceState(window.history.state, "", "/#page=unrelated");
+  fetch.mockImplementation(async (url) =>
+    Response.json(
+      url === "/api/devices" ? [device("pending"), target] : { challenge: "challenge" },
+    ),
+  );
+  try {
+    flushSync(() => root.render(createElement(DialogFromLocation)));
+    expect(location.hash).toBe("#page=unrelated");
+    window.history.replaceState(window.history.state, "", `/#approve-device=${target.id}`);
+    flushSync(() => window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(location.hash).toBe("");
+    await expect
+      .element(page.getByText("このアカウントの承認済み端末でログインしてください。"))
+      .toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+    flushSync(() => useVault.setState({ cloud: true, approved: true }));
+    await expect.element(page.getByLabelText("承認対象の端末ID")).toHaveValue(target.id);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+    await page.getByRole("button", { name: "この端末を承認" }).click();
+    await expect.element(page.getByText("端末を承認しました", { exact: true })).toBeVisible();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/devices",
+      "/api/auth/reauth/options",
+      "/api/auth/reauth/verify",
+      `/api/devices/${target.id}/approve`,
+    ]);
+    await page.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect
+      .element(page.getByRole("dialog", { name: "新しい端末の承認" }))
+      .not.toBeInTheDocument();
+  } finally {
+    window.history.replaceState(window.history.state, "", originalUrl);
+  }
+});
+
+it.each(["/#approve-device=invalid", "/?device=invalid#approve-device=invalid"])(
+  "discards a malformed approval link without contacting the API: %s",
+  (path) => {
+    const originalUrl = location.href;
+    useVault.setState({ cloud: true, approved: true });
+    window.history.replaceState(window.history.state, "", path);
+    try {
+      flushSync(() => root.render(createElement(DialogFromLocation)));
+      expect(location.hash).toBe("");
+      expect(useVault.getState().error).toBe("端末の承認リンクが不正です");
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(window.history.state, "", originalUrl);
+    }
+  },
+);
+
+it("still opens workspace invitations in the workspace confirmation dialog", async () => {
+  const originalUrl = location.href;
+  const invitation = `${crypto.randomUUID()}.${"a".repeat(43)}.${"b".repeat(43)}`;
+  window.history.replaceState(window.history.state, "", `/#invite=${invitation}`);
+  useVault.setState({ cloud: true, approved: true });
+  try {
+    flushSync(() => root.render(createElement(DialogFromLocation)));
+    expect(location.hash).toBe("");
+    await expect
+      .element(page.getByRole("dialog", { name: "ワークスペースへの招待" }))
+      .toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState(window.history.state, "", originalUrl);
+  }
+});
 
 it("approves only the pending browser whose full ID was entered, even when names and prefixes match", async () => {
   const first = { ...device("pending"), id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001" };

@@ -12,7 +12,14 @@ import Gate from "./gate.client";
 import Workspace from "./workspace.client";
 import Panels from "./panels.client";
 import TurnstileChallenge from "./turnstile.client";
-import { useWorkspaceInvitation, WorkspaceInvitationDialog } from "./workspace-invitation.client";
+import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
+import { DeviceApprovalDialog } from "./devices.client";
+import { type AppLink, useAppLink } from "./use-app-link";
+
+const linkNotices = {
+  "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
+  "device-approval": "保管庫を開くと承認する端末を確認できます。",
+};
 export function RoutedApp() {
   usePageNavigation();
   return <App />;
@@ -25,13 +32,13 @@ function VaultScreen({
   toggleDark,
   onCreated,
   panel,
-  invited,
+  linkNotice,
 }: {
   dark: boolean;
   toggleDark: () => void;
   onCreated: (key: string) => void;
   panel: (panel: Panel) => void;
-  invited: boolean;
+  linkNotice?: string;
 }) {
   const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
@@ -44,7 +51,7 @@ function VaultScreen({
       </div>
     );
   if (phase !== "open")
-    return <Gate onCreated={onCreated} onRestore={handleRestore} invited={invited} />;
+    return <Gate onCreated={onCreated} onRestore={handleRestore} linkNotice={linkNotice} />;
   return <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />;
 }
 function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () => void }) {
@@ -64,7 +71,7 @@ function useAppModel() {
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
   const [recovery, setRecovery] = useState("");
-  const { invitation, dismiss } = useWorkspaceInvitation();
+  const { link, dismiss } = useAppLink();
   const { dark, toggleDark } = useTheme();
   useEffect(
     () =>
@@ -81,8 +88,9 @@ function useAppModel() {
   };
   useAppLifecycle(onLocked);
   const showRecovery = Boolean(recovery) && phase === "open";
-  const activeInvitation = phase === "open" && !panel && !showRecovery ? invitation : null;
-  const showError = !panel && !showRecovery && !activeInvitation;
+  const activeLink = phase === "open" && !panel && !showRecovery ? link : null;
+  const linkNotice = link ? linkNotices[link.kind] : undefined;
+  const showError = !panel && !showRecovery && !activeLink;
   const openDevices = () => setPanel("devices");
   const close = () => setRecovery("");
   const handleClick = () => setRecovery("");
@@ -100,9 +108,9 @@ function useAppModel() {
     panel,
     workspaceId,
     closeDialog2: close2,
-    invitation,
-    activeInvitation,
-    dismissInvitation: dismiss,
+    linkNotice,
+    activeLink,
+    dismissLink: dismiss,
     showError,
     openDevices,
   };
@@ -121,9 +129,9 @@ export default function App() {
     panel,
     workspaceId,
     closeDialog2,
-    invitation,
-    activeInvitation,
-    dismissInvitation,
+    linkNotice,
+    activeLink,
+    dismissLink,
     showError,
     openDevices,
   } = useAppModel();
@@ -136,7 +144,7 @@ export default function App() {
           toggleDark={toggleDark}
           onCreated={setRecovery}
           panel={setPanel}
-          invited={Boolean(invitation)}
+          linkNotice={linkNotice}
         />
         {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
         {showRecovery && (
@@ -157,15 +165,27 @@ export default function App() {
             open={setPanel}
           />
         )}
-        {activeInvitation && (
-          <WorkspaceInvitationDialog
-            invitation={activeInvitation}
-            close={dismissInvitation}
-            devices={openDevices}
-          />
+        {activeLink && (
+          <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
         )}
         {showError && <ErrorNotice />}
       </div>
     </Theme>
+  );
+}
+
+function AppLinkDialog({
+  link,
+  close,
+  devices,
+}: {
+  link: AppLink;
+  close: () => void;
+  devices: () => void;
+}) {
+  if (link.kind === "workspace-invitation")
+    return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
+  return (
+    <DeviceApprovalDialog key={link.deviceId} id={link.deviceId} close={close} devices={devices} />
   );
 }

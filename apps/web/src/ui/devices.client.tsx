@@ -12,13 +12,115 @@ import {
   report,
 } from "../application/vault.client";
 import { Icon } from "./icon";
-import { Field } from "./components.client";
+import { Field, Modal } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
+import { deviceApprovalHashPrefix } from "./use-app-link";
+
 async function loadDevices(signal?: AbortSignal) {
-  const devices = deviceSchema.array().parse(await request("/devices", undefined, "GET", signal));
+  return deviceSchema.array().parse(await request("/devices", undefined, "GET", signal));
+}
+
+async function loadDeviceSettings(signal?: AbortSignal) {
+  const devices = await loadDevices(signal);
   const sessions = sessionListSchema.parse(await request("/sessions", undefined, "GET", signal));
   return { devices, sessionCount: sessions.length };
 }
+
+async function changeDevice(id: string, action: "approve" | "revoke") {
+  await reauthenticate();
+  await request(`/devices/${id}/${action}`, {});
+}
+
+function usePendingDeviceApproval() {
+  const id = useVault((state) => state.deviceId);
+  const { busy, message, perform } = useAsyncAction();
+  const copy = () =>
+    perform(async () => {
+      if (id)
+        await navigator.clipboard.writeText(`${location.origin}/${deviceApprovalHashPrefix}${id}`);
+    }, "承認リンクをコピーしました");
+  return { id, busy, message, copy };
+}
+
+export function PendingDeviceApproval() {
+  const { id, busy, message, copy } = usePendingDeviceApproval();
+  return (
+    <>
+      <p className="notice">承認リンクをコピーし、ご自身の承認済み端末で開いてください。</p>
+      <Field label="この端末の承認ID">
+        <input readOnly value={id ?? ""} />
+      </Field>
+      <Button label="承認リンクをコピー" onClick={copy} isLoading={busy} isDisabled={!id} />
+      {message && <output className="success">{message}</output>}
+    </>
+  );
+}
+
+function useLinkedDeviceApproval(id: string) {
+  const connected = useVault((state) => state.cloud && state.approved);
+  const [target, setTarget] = useState<Device | null>();
+  const { busy, message, perform } = useAsyncAction();
+  useEffect(() => {
+    if (!connected) return;
+    const controller = new AbortController();
+    loadDevices(controller.signal)
+      .then((devices) => {
+        if (!controller.signal.aborted)
+          setTarget(
+            devices.find((device) => device.status === "pending" && device.id === id) ?? null,
+          );
+        return;
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) report(error);
+      });
+    return () => controller.abort();
+  }, [id, connected]);
+  const approve = () => perform(() => changeDevice(id, "approve"), "端末を承認しました");
+  return { connected, target, busy, message, approve };
+}
+
+export function DeviceApprovalDialog({
+  id,
+  close,
+  devices,
+}: {
+  id: string;
+  close: () => void;
+  devices: () => void;
+}) {
+  const { connected, target, busy, message, approve } = useLinkedDeviceApproval(id);
+  return (
+    <Modal title="新しい端末の承認" close={close}>
+      {!connected ? (
+        <>
+          <p>このアカウントの承認済み端末でログインしてください。</p>
+          <Button label="端末管理を開く" onClick={devices} />
+        </>
+      ) : message ? (
+        <output className="success">{message}</output>
+      ) : target ? (
+        <>
+          <p>ご自身の新しい端末に表示された承認IDと一致することを確認してください。</p>
+          <p>
+            <strong>{target.name}</strong>
+          </p>
+          <Field label="承認対象の端末ID">
+            <input readOnly value={target.id} />
+          </Field>
+          <Button label="この端末を承認" variant="primary" isLoading={busy} onClick={approve} />
+        </>
+      ) : (
+        <output>
+          {target === null
+            ? "このアカウントに該当する承認待ちの端末がありません。"
+            : "承認対象の端末を確認しています…"}
+        </output>
+      )}
+    </Modal>
+  );
+}
+
 function useDeviceSettingsModel({ close }: { close: () => void }) {
   const cloud = useVault((state) => state.cloud);
   const approved = useVault((state) => state.approved);
@@ -32,7 +134,7 @@ function useDeviceSettingsModel({ close }: { close: () => void }) {
   useEffect(() => {
     if (!cloud || !approved) return;
     const controller = new AbortController();
-    loadDevices(controller.signal)
+    loadDeviceSettings(controller.signal)
       .then((candidateData) => {
         if (!controller.signal.aborted) setData(candidateData);
         return;
@@ -54,14 +156,10 @@ function useDeviceSettingsModel({ close }: { close: () => void }) {
   const rows = data.devices.map((device) => {
     const handleClick8 = () =>
       perform(async () => {
-        await reauthenticate();
-        await request(
-          `/devices/${device.id}/${device.status === "pending" ? "approve" : "revoke"}`,
-          {},
-        );
+        await changeDevice(device.id, device.status === "pending" ? "approve" : "revoke");
         setApprovalId("");
         if (device.id === currentDeviceId) await disconnect();
-        else setData(await loadDevices());
+        else setData(await loadDeviceSettings());
       }, "端末を更新しました");
     return { device, handleClick8 };
   });
@@ -124,10 +222,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
         </div>
       ) : !approved ? (
         <>
-          <p className="notice">既存の端末からこのブラウザを承認してください。</p>
-          <Field label="この端末の承認ID">
-            <input readOnly value={currentDeviceId ?? ""} />
-          </Field>
+          <PendingDeviceApproval />
           <Button label="承認状態を確認" isLoading={busy} onClick={handleClick3} />
           <Button label="セッションを終了" isLoading={busy} onClick={handleClick4} />
         </>

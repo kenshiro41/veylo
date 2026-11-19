@@ -11,6 +11,7 @@ import {
 import { Brand, Field, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
 import { useAsyncAction } from "./use-async-action";
+import { PendingDeviceApproval } from "./devices.client";
 function useCloudLoginModel({
   busy,
   authenticating,
@@ -24,7 +25,6 @@ function useCloudLoginModel({
 }) {
   const cloud = useVault((state) => state.cloud);
   const approved = useVault((state) => state.approved);
-  const deviceId = useVault((state) => state.deviceId);
   const authenticate = () =>
     perform(async () => {
       if (cloud && !approved) await checkApproval();
@@ -38,7 +38,6 @@ function useCloudLoginModel({
     authenticating,
     authenticate,
     onRestore,
-    deviceId,
     endSession,
   };
 }
@@ -53,7 +52,7 @@ function CloudLogin({
   perform: ReturnType<typeof useAsyncAction>["perform"];
   onRestore: () => void;
 }) {
-  const { cloud, approved, authenticate, deviceId, endSession } = useCloudLoginModel({
+  const { cloud, approved, authenticate, endSession } = useCloudLoginModel({
     busy,
     authenticating,
     perform,
@@ -76,10 +75,7 @@ function CloudLogin({
       </button>
       {cloud && !approved && (
         <>
-          <p className="notice">既存端末の「設定 → 端末管理」で、この端末を承認してください。</p>
-          <Field label="この端末の承認ID">
-            <input readOnly value={deviceId ?? ""} />
-          </Field>
+          <PendingDeviceApproval />
           <Button label="セッションを終了" isLoading={authenticating} onClick={endSession} />
         </>
       )}
@@ -219,11 +215,11 @@ function useGateModel({
 export default function Gate({
   onCreated,
   onRestore,
-  invited = false,
+  linkNotice,
 }: {
   onCreated: (key: string) => void;
   onRestore: () => void;
-  invited?: boolean;
+  linkNotice?: string;
 }) {
   const {
     creating,
@@ -248,9 +244,7 @@ export default function Gate({
             <Icon name={creating ? "plus" : "lock"} size={25} />
           </span>
           <h2>{creating ? "保管庫を作成" : "保管庫を解除"}</h2>
-          {invited && (
-            <p className="notice">保管庫を開くとワークスペースへの参加を確認できます。</p>
-          )}
+          {linkNotice && <p className="notice">{linkNotice}</p>}
           <p>{description}</p>
           <form onSubmit={handleSubmit}>
             <PasswordFields

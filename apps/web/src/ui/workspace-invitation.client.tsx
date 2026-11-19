@@ -1,39 +1,7 @@
-import { useLayoutEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
-import { joinWorkspace, report, useVault } from "../application/vault.client";
-import {
-  invitationHashPrefix,
-  parseWorkspaceInvitation,
-} from "../application/workspace-invitation.client";
+import { joinWorkspace, useVault } from "../application/vault.client";
 import { Modal } from "./components.client";
 import { useAsyncAction } from "./use-async-action";
-
-export function useWorkspaceInvitation() {
-  const [invitation, setInvitation] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    const receive = () => {
-      if (location.pathname !== "/" || !location.hash.startsWith(invitationHashPrefix)) return;
-      const incoming = parseWorkspaceInvitation(location.href);
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${location.pathname}${location.search}`,
-      );
-      if (incoming) setInvitation(incoming.code);
-      else report(new Error("招待リンクが不正です"));
-    };
-    receive();
-    // Capture same-document links before the router updates the page URL.
-    window.addEventListener("popstate", receive, true);
-    window.addEventListener("hashchange", receive);
-    return () => {
-      window.removeEventListener("popstate", receive, true);
-      window.removeEventListener("hashchange", receive);
-    };
-  }, []);
-  const dismiss = () => setInvitation((current) => (current === invitation ? null : current));
-  return { invitation, dismiss };
-}
 
 function useInvitationConfirmation(invitation: string, close: () => void) {
   const connected = useVault((state) => state.cloud && state.approved);

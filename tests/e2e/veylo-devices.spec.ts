@@ -196,7 +196,7 @@ async function approveSecondDevice(
   await copyPasskey(auth, otherAuth);
   await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(
-    newPage.getByText("既存端末の「設定 → 端末管理」で、この端末を承認してください。"),
+    newPage.getByRole("button", { name: "承認リンクをコピー", exact: true }),
   ).toBeVisible();
   expect((await api(newPage, "/keys")).status).toBe(403);
   expect((await api(newPage, "/sync?cursor=0")).status).toBe(403);
@@ -206,16 +206,9 @@ async function approveSecondDevice(
   await expect(newPage.getByLabel("この端末の承認ID")).toHaveValue(pending.id);
   expect((await api(newPage, `/devices/${pending.id}/approve`, {})).status).toBe(403);
   await copyPasskey(otherAuth, auth);
-  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "端末管理", exact: true }).click();
-  const approve = page.getByRole("button", { name: "承認", exact: true });
-  await expect(approve).toBeDisabled();
-  await page.getByLabel("新しい端末の承認ID").fill(pending.id);
-  await approve.click();
-  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await approveFromLink(page, newPage, pending.id);
   await copyPasskey(auth, otherAuth);
   expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(404);
-  await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await newPage.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
   await expect(newPage.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
   await expect(newPage.getByLabel("ページタイトル")).not.toBeVisible();
@@ -227,6 +220,30 @@ async function approveSecondDevice(
   await expect(newPage.locator(".bn-editor")).toBeVisible();
   await expect.poll(() => pageSockets.includes("/api/sync/socket")).toBe(true);
   return { second, newPage, pending };
+}
+
+async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) {
+  const origin = new URL(pendingPage.url()).origin;
+  await pendingPage.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await pendingPage.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
+  await expect(pendingPage.getByText("承認リンクをコピーしました", { exact: true })).toBeVisible();
+  const link = await pendingPage.evaluate(() => navigator.clipboard.readText());
+  expect(link).toBe(`${origin}/#approve-device=${deviceId}`);
+  await page.goto(link);
+  await expect(page).toHaveURL(`${origin}/`);
+  await expect(page.getByText("保管庫を開くと承認する端末を確認できます。")).toBeVisible();
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
+  await expect(dialog.getByLabel("承認対象の端末ID")).toHaveValue(deviceId);
+  expect((await api(pendingPage, "/keys")).status).toBe(403);
+  const verification = page.waitForResponse((response) =>
+    response.url().endsWith("/api/auth/reauth/verify"),
+  );
+  await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
+  expect((await verification).ok()).toBe(true);
+  await expect(dialog.getByText("端末を承認しました", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
 }
 
 async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: BrowserContext) {
