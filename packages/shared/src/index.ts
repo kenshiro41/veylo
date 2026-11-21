@@ -125,6 +125,7 @@ export const streamPageSchema = z.object({
   cursor: z.number().int().nonnegative(),
   more: z.boolean(),
 });
+export type StreamPage = z.infer<typeof streamPageSchema>;
 export const streamRequestSchema = z.object({
   type: z.literal("read"),
   id: idSchema,
@@ -155,6 +156,7 @@ export const workspaceAccessSchema = z.object({
   keyVersion: z.number().int().positive(),
   wrappedKey: envelopeSchema,
 });
+export type WorkspaceAccess = z.infer<typeof workspaceAccessSchema>;
 export const workspaceRoleSchema = z.enum(["viewer", "editor"]);
 export type WorkspaceRole = z.infer<typeof workspaceRoleSchema>;
 export const workspaceMemberSchema = z.object({
@@ -162,6 +164,7 @@ export const workspaceMemberSchema = z.object({
   userId: idSchema,
   role: workspaceRoleSchema,
 });
+export type WorkspaceMember = z.infer<typeof workspaceMemberSchema>;
 export const workspaceSchema = z.object({
   id: idSchema,
   ownerId: idSchema,
@@ -172,6 +175,10 @@ export const workspaceSchema = z.object({
   role: workspaceRoleSchema.optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
+export const workspaceInvitationPreviewSchema = workspaceSchema.extend({
+  encryptedKey: envelopeSchema,
+});
+export type WorkspaceInvitationPreview = z.infer<typeof workspaceInvitationPreviewSchema>;
 export const syncStatusSchema = z.object({
   type: z.literal("status"),
   selective: z.boolean().optional(),
@@ -222,6 +229,7 @@ export const pullSchema = z.object({
   cursor: z.number().int().nonnegative(),
   more: z.boolean(),
 });
+export type PullPage = z.infer<typeof pullSchema>;
 export type StreamUpdate = Extract<z.infer<typeof pageSocketMessageSchema>, { type: "update" }>;
 export async function syncFingerprint(value: unknown) {
   const digest = await crypto.subtle.digest(
@@ -274,6 +282,17 @@ export const keyResponseSchema = z.object({
 });
 export type KeyResponse = z.infer<typeof keyResponseSchema>;
 export const keyVersionSchema = z.object({ version: z.number().int().positive() });
+export type KeyVersion = z.infer<typeof keyVersionSchema>;
+export const passkeySummarySchema = z.object({ id: credentialIdSchema, unlocks: z.boolean() });
+export const accountPasskeysSchema = z.array(passkeySummarySchema);
+export type PasskeySummary = z.infer<typeof passkeySummarySchema>;
+export type PasskeyResponse = {
+  id: string;
+  rawId: string;
+  type: string;
+  response: object;
+  clientExtensionResults: Record<string, unknown>;
+};
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

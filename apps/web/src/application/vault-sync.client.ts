@@ -6,7 +6,6 @@ import {
   type Attachment,
   requireValue,
   attachmentSchema,
-  pullSchema,
   syncFingerprint,
   workspaceFingerprint,
   isRecord,
@@ -24,7 +23,7 @@ import {
   decryptAttachment,
 } from "@veylo/crypto";
 import { synchronize } from "@veylo/sync";
-import { api, request, ApiError } from "@veylo/api-client";
+import { api, ApiError } from "@veylo/api-client";
 import { VaultStream, encryptPage, navigationCursor, pageVersion } from "./vault-stream.client";
 import type { VaultSocket } from "./page-socket.client";
 const set = useVault.setState;
@@ -410,7 +409,7 @@ export class VaultSync {
     if (asset.keyVersion !== version) {
       // A lost upload response may leave an immutable historical file on the server.
       try {
-        const existing = attachmentSchema.parse(await request(`/files/${row.id}`));
+        const existing = await api.v1.files.get(row.id);
         if (JSON.stringify(existing) !== JSON.stringify(attachmentSchema.parse(asset)))
           throw new Error("添付データの差し替えを検出しました");
         await db.attachments.update(row.id, { uploaded: 1 });
@@ -434,7 +433,7 @@ export class VaultSync {
       this.actions().assertOpenGeneration(epoch);
       await db.attachments.put({ ...row, asset });
     }
-    await request(`/files/${row.id}`, asset, "PUT");
+    await api.v1.files.put(row.id, asset);
     await db.attachments.update(row.id, { uploaded: 1 });
   };
   syncVault = async (
@@ -481,14 +480,15 @@ export class VaultSync {
       pull: pull ? this.pullVault(workspaceId) : undefined,
       push: writable
         ? (mutation) =>
-            current && this.runtime.socket ? this.runtime.socket.push(mutation) : api.push(mutation)
+            current && this.runtime.socket
+              ? this.runtime.socket.push(mutation)
+              : api.v1.sync.push(mutation)
         : undefined,
     };
   }
   private pullVault(workspaceId?: string) {
-    if (!workspaceId) return api.pull;
-    return async (cursor: number) =>
-      pullSchema.parse(await request(`/sync?workspace=${workspaceId}&cursor=${cursor}`));
+    if (!workspaceId) return api.v1.sync.pull;
+    return (cursor: number) => api.v1.sync.pull(cursor, workspaceId);
   }
   private validateSyncItem = (item: EncryptedItem) => {
     const { bundle, workspaces } = useVault.getState();

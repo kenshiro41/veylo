@@ -4,14 +4,15 @@ import {
   type SyncEvent,
   type SyncStatus,
   type Saved,
-  streamPageSchema,
+  type StreamPage,
+  type StreamUpdate,
   navigationEvent,
 } from "@veylo/shared";
-import { api, ApiError, request } from "@veylo/api-client";
-import { type z } from "zod";
+import { api, ApiError } from "@veylo/api-client";
 
-type History = z.infer<typeof streamPageSchema>;
-type Update = Extract<z.infer<typeof pageSocketMessageSchema>, { type: "update" }>;
+type SocketMessage = ReturnType<typeof pageSocketMessageSchema.parse>;
+type History = StreamPage;
+type Update = StreamUpdate;
 type Pending<T> = {
   resolve: (result: T) => void;
   reject: (error: unknown) => void;
@@ -84,9 +85,7 @@ export class VaultSocket {
         return this.invalidResponse();
     }
   }
-  private receiveHistory(
-    message: Extract<z.infer<typeof pageSocketMessageSchema>, { type: "history" }>,
-  ) {
+  private receiveHistory(message: Extract<SocketMessage, { type: "history" }>) {
     this.finish(this.reads, message.id)?.resolve(message.history);
   }
   private receiveStatus(status: SyncStatus) {
@@ -108,15 +107,13 @@ export class VaultSocket {
   private invalidResponse(): never {
     throw new Error("WebSocket の応答が不正です");
   }
-  private receiveError(
-    message: Extract<z.infer<typeof pageSocketMessageSchema>, { type: "error" }>,
-  ) {
+  private receiveError(message: Extract<SocketMessage, { type: "error" }>) {
     const error = new ApiError(message.status, message.data);
     if (message.mutationId) this.finish(this.pending, message.mutationId)?.reject(error);
     else if (message.readId) this.finish(this.reads, message.readId)?.reject(error);
     else throw error;
   }
-  private receiveAck(message: Extract<z.infer<typeof pageSocketMessageSchema>, { type: "ack" }>) {
+  private receiveAck(message: Extract<SocketMessage, { type: "ack" }>) {
     const pending = this.finish(this.pending, message.mutationId);
     if (!pending) return;
     pending.resolve(message.event);
@@ -182,7 +179,8 @@ export class VaultSocket {
     const delay = this.delay * (1 + Math.random() / 4);
     this.retry = setTimeout(() => {
       if (verify && navigator.onLine) {
-        request("/turnstile/status")
+        api.v1.turnstile
+          .status()
           .catch(this.callbacks.failed)
           .finally(() => {
             this.retry = undefined;
@@ -211,7 +209,7 @@ export class VaultSocket {
   }
   push = async (mutation: Mutation) => {
     const socket = this.socket;
-    if (socket?.readyState !== WebSocket.OPEN) return api.push(mutation);
+    if (socket?.readyState !== WebSocket.OPEN) return api.v1.sync.push(mutation);
     const reply = await this.send(socket, this.pending, mutation.id, mutation);
     if ("item" in reply) return reply;
     const { cursor, version, mutationId, previous } = reply;
@@ -224,9 +222,11 @@ export class VaultSocket {
     const socket = this.socket;
     if (socket?.readyState !== WebSocket.OPEN) {
       if (pageId === null) return { events: [], cursor, more: false };
-      const query = new URLSearchParams({ cursor: String(cursor), stream: pageId ?? "navigation" });
-      if (this.workspaceId) query.set("workspace", this.workspaceId);
-      return streamPageSchema.parse(await request(`/sync?${query}`));
+      return api.v1.sync.stream({
+        cursor,
+        stream: pageId ?? "navigation",
+        workspaceId: this.workspaceId,
+      });
     }
     const id = crypto.randomUUID();
     return this.send(socket, this.reads, id, {

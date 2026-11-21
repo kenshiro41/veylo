@@ -1,9 +1,9 @@
 import { type VaultRuntime, db, assertWorkspaceWritable } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
-import { requireValue, attachmentSchema } from "@veylo/shared";
+import { requireValue } from "@veylo/shared";
 import { encryptAttachment, decryptAttachment } from "@veylo/crypto";
 import { type Item } from "@veylo/core";
-import { request } from "@veylo/api-client";
+import { api } from "@veylo/api-client";
 export class VaultAttachments {
   constructor(
     private runtime: VaultRuntime,
@@ -57,7 +57,7 @@ export class VaultAttachments {
   loadAttachment = async (id: string) => {
     let asset = (await db.attachments.get(id))?.asset;
     if (!asset) {
-      asset = attachmentSchema.parse(await request(`/files/${id}`));
+      asset = await api.v1.files.get(id);
       if (asset.id !== id) throw new Error("添付IDが不正です");
       await db.attachments.put({ id, asset, uploaded: 1 });
     }

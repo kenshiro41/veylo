@@ -1,12 +1,7 @@
-import {
-  type KeyBundle,
-  authenticationOptionsSchema,
-  registrationOptionsSchema,
-  sessionSchema,
-} from "@veylo/shared";
+import { type KeyBundle, type KeyVersion, type PasskeyResponse } from "@veylo/shared";
 import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
 import { derivePasskeyKey, encode } from "@veylo/crypto";
-import { request } from "@veylo/api-client";
+import { api } from "@veylo/api-client";
 
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 type Registration = Awaited<ReturnType<typeof startRegistration>>;
@@ -15,7 +10,7 @@ export const missingPRF =
   "このパスキーでは解除用の応答を取得できません。別のパスキーか復旧キーを使ってください";
 const prf = { eval: { first: new TextEncoder().encode("veylo:vault-unlock:1") } };
 
-function serverResponse(credential: Assertion | Registration) {
+function serverResponse(credential: Assertion | Registration): PasskeyResponse {
   const { id, rawId, type, response } = credential;
   return { id, rawId, type, response, clientExtensionResults: {} };
 }
@@ -33,14 +28,10 @@ async function readPasskeyKey(assertion: Assertion): Promise<PasskeyKey | undefi
 }
 
 export async function loginWithPasskey(expectedUserId?: string) {
-  const options = authenticationOptionsSchema.parse(
-    await request("/auth/login/options", { expectedUserId }),
-  );
+  const options = await api.v1.auth.login.options({ expectedUserId });
   const assertion = await startAuthentication({ optionsJSON: { ...options, extensions: { prf } } });
   const key = await readPasskeyKey(assertion);
-  const session = sessionSchema.parse(
-    await request("/auth/login/verify", serverResponse(assertion)),
-  );
+  const session = await api.v1.auth.login.verify(serverResponse(assertion));
   return { session, key };
 }
 
@@ -49,21 +40,17 @@ export async function registerPasskey(
   activate?: (key: PasskeyKey) => Promise<KeyBundle>,
 ) {
   if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
-  const options = registrationOptionsSchema.parse(
-    await request("/auth/register/options", { bundleId: bundle.id }),
-  );
+  const options = await api.v1.auth.register.options({ bundleId: bundle.id });
   const response = await startRegistration({
     optionsJSON: { ...options, extensions: { prf: {} } },
   });
   const candidate = activate
     ? await activate(await testRegistration(response, options.rp.id))
     : bundle;
-  const session = sessionSchema.parse(
-    await request("/auth/register/verify", {
-      response: serverResponse(response),
-      bundle: candidate,
-    }),
-  );
+  const session = await api.v1.auth.register.verify({
+    response: serverResponse(response),
+    bundle: candidate,
+  });
   return { session, bundle: candidate };
 }
 
@@ -92,24 +79,28 @@ export function reauthenticate() {
 }
 
 export async function assertPasskey(withPRF: boolean) {
-  const options = authenticationOptionsSchema.parse(await request("/auth/reauth/options", {}));
+  const options = await api.v1.auth.reauth.options();
   const assertion = await startAuthentication({
     optionsJSON: withPRF ? { ...options, extensions: { prf } } : options,
   });
   const key = withPRF ? await readPasskeyKey(assertion) : undefined;
-  await request("/auth/reauth/verify", serverResponse(assertion));
+  await api.v1.auth.reauth.verify(serverResponse(assertion));
   return key;
 }
 
+export function registerSpare(): Promise<void>;
+export function registerSpare(
+  verify: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>,
+): Promise<KeyVersion>;
 export async function registerSpare(
   verify?: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>,
-) {
-  const options = registrationOptionsSchema.parse(await request("/auth/passkeys/options", {}));
+): Promise<KeyVersion | void> {
+  const options = await api.v1.auth.passkeys.options();
   const response = await startRegistration({
     optionsJSON: { ...options, extensions: { prf: {} } },
   });
   const registration = serverResponse(response);
-  if (!verify) return request("/auth/passkeys/verify", registration);
+  if (!verify) return api.v1.auth.passkeys.verify(registration);
   const candidate = await verify(await testRegistration(response, options.rp.id));
-  return request("/auth/passkeys/verify", { response: registration, ...candidate });
+  return api.v1.auth.passkeys.verifyUnlock({ response: registration, ...candidate });
 }

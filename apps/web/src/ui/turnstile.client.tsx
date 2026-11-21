@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { request, setTurnstileHandler } from "@veylo/api-client";
+import { api, setTurnstileHandler } from "@veylo/api-client";
 import { Modal } from "./components.client";
 interface Turnstile {
   render(
@@ -95,7 +95,7 @@ function useTurnstileWidgetModel({ challenge }: { challenge: Challenge }) {
           action: "api",
           language: "ja",
           callback: (token: string) => {
-            request("/turnstile/verify", { token }).then(challenge.resolve, fail);
+            api.v1.turnstile.verify({ token }).then(challenge.resolve, fail);
           },
           "error-callback": fail,
           "expired-callback": fail,

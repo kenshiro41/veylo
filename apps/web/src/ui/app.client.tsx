@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type Session } from "@veylo/shared";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { Button } from "@astryxdesign/core/Button";
@@ -8,6 +10,7 @@ import { Icon } from "./icon";
 import { useAppLifecycle, useTheme } from "./use-app-lifecycle";
 import { usePageNavigation } from "./use-page-navigation";
 import { type Panel } from "./panel";
+import { createQueryClient } from "./query-client";
 import Gate from "./gate.client";
 import Workspace from "./workspace.client";
 import Panels from "./panels.client";
@@ -26,6 +29,24 @@ export function RoutedApp() {
 }
 function useOpenRestore(panel: (panel: Panel) => void) {
   return () => panel("restore");
+}
+function shouldClearQueryCache(previous: Session | null, next: Session | null) {
+  if (!previous) return false;
+  return !next || next.userId !== previous.userId || (previous.approved && !next.approved);
+}
+function useVaultSubscriptions(
+  queryClient: QueryClient,
+  setPanel: Dispatch<SetStateAction<Panel>>,
+) {
+  useEffect(
+    () =>
+      useVault.subscribe((state, previous) => {
+        if (state.selected !== previous.selected)
+          setPanel((current) => (current === "delete" || current === "history" ? null : current));
+        if (shouldClearQueryCache(previous.session, state.session)) queryClient.clear();
+      }),
+    [queryClient, setPanel],
+  );
 }
 function VaultScreen({
   dark,
@@ -81,22 +102,16 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
     </button>
   );
 }
-function useAppModel() {
+function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
   const [recovery, setRecovery] = useState("");
   const { link, dismiss } = useAppLink();
   const { dark, toggleDark } = useTheme();
-  useEffect(
-    () =>
-      useVault.subscribe((state, previous) => {
-        if (state.selected !== previous.selected)
-          setPanel((current) => (current === "delete" || current === "history" ? null : current));
-      }),
-    [],
-  );
+  useVaultSubscriptions(queryClient, setPanel);
   const onLocked = () => {
+    queryClient.clear();
     setPanel(null);
     setRecovery("");
     dismiss();
@@ -133,7 +148,8 @@ function useAppModel() {
     openDevices,
   };
 }
-export default function App() {
+function AppShell() {
+  const queryClient = useQueryClient();
   const {
     dark,
     toggleDark,
@@ -152,7 +168,7 @@ export default function App() {
     dismissLink,
     showError,
     openDevices,
-  } = useAppModel();
+  } = useAppModel(queryClient);
   return (
     <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
       <div className={`app ${dark ? "dark" : ""}`}>
@@ -192,6 +208,15 @@ export default function App() {
         )}
       </div>
     </Theme>
+  );
+}
+export default function App() {
+  const [queryClient] = useState(createQueryClient);
+  useEffect(() => () => queryClient.clear(), [queryClient]);
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AppShell />
+    </QueryClientProvider>
   );
 }
 

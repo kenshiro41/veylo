@@ -19,11 +19,10 @@ import {
   requireValue,
   workspaceSchema,
   workspaceNameSchema,
-  envelopeSchema,
   type Workspace,
   type WorkspaceRole,
 } from "@veylo/shared";
-import { request } from "@veylo/api-client";
+import { api } from "@veylo/api-client";
 import { reauthenticate } from "./passkeys.client";
 import { parseWorkspaceInvitation } from "./workspace-invitation.client";
 const set = useVault.setState;
@@ -40,10 +39,10 @@ export class VaultWorkspaces {
       .optional()
       .parse((await db.meta.get("workspaceNamePending"))?.value);
     if (pending) {
-      await request(`/workspaces/${pending.id}`, { metadata: pending.metadata }, "PUT");
+      await api.v1.workspaces.update(pending.id, { metadata: pending.metadata });
       await db.meta.delete("workspaceNamePending");
     }
-    return workspaceSchema.array().parse(await request("/workspaces"));
+    return api.v1.workspaces.list();
   };
   private reconcileWorkspaces(list: Workspace[], cached: Workspace[]) {
     for (const workspace of list) {
@@ -208,7 +207,7 @@ export class VaultWorkspaces {
         workspaceNameSchema.parse(name),
       );
       this.actions().assertNotLocked(epoch);
-      await request("/workspaces", workspace);
+      await api.v1.workspaces.create(workspace);
       await db.meta.put({
         key: "workspaces",
         value: [...(await this.cachedWorkspaces()), workspace],
@@ -232,7 +231,7 @@ export class VaultWorkspaces {
         ),
       };
       if (state.session?.approved && !state.pendingKeys && navigator.onLine)
-        await request(`/workspaces/${workspace.id}`, { metadata: encrypted.metadata }, "PUT");
+        await api.v1.workspaces.update(workspace.id, { metadata: encrypted.metadata });
       else await db.meta.put({ key: "workspaceNamePending", value: encrypted });
       const list = await this.cachedWorkspaces();
       await db.meta.put({
@@ -253,7 +252,7 @@ export class VaultWorkspaces {
     const raw = await workspaceKeyBytes(this.runtime.keys, requireValue(state.bundle), workspace);
     try {
       const encryptedKey = await encryptWorkspaceInvitation(raw, workspace.id, id, secret);
-      await request(`/workspaces/${workspace.id}/invitations`, {
+      await api.v1.workspaces.invitations.create(workspace.id, {
         id,
         token,
         encryptedKey,
@@ -274,7 +273,7 @@ export class VaultWorkspaces {
         throw new Error("共有を停止できるのは所有者だけです");
       const next = await rotateWorkspace(requireValue(state.bundle), this.runtime.keys, workspace);
       await reauthenticate();
-      await request(`/workspaces/${workspace.id}/stop-sharing`, {
+      await api.v1.workspaces.stopSharing(workspace.id, {
         access: next.access,
         metadata: next.metadata,
         baseVersion: workspace.keyVersion ?? 1,
@@ -290,18 +289,11 @@ export class VaultWorkspaces {
     const { id, token, secret } = invitation;
     await this.updateWorkspaces(async () => {
       const epoch = this.runtime.lockGeneration;
-      const preview = workspaceSchema
-        .extend({ encryptedKey: envelopeSchema })
-        .parse(await request("/workspaces/invitations/preview", { id, token }));
+      const preview = await api.v1.workspaces.invitations.preview({ id, token });
       const workspace = workspaceSchema.parse(preview);
       if (useVault.getState().workspaces.some((w) => w.id === workspace.id))
         throw new Error("このワークスペースには既に参加しています");
-      const raw = await openWorkspaceInvitation(
-        envelopeSchema.parse(preview.encryptedKey),
-        workspace.id,
-        id,
-        secret,
-      );
+      const raw = await openWorkspaceInvitation(preview.encryptedKey, workspace.id, id, secret);
       try {
         const access = await wrapWorkspaceKey(
           requireValue(useVault.getState().bundle),
@@ -316,7 +308,7 @@ export class VaultWorkspaces {
         ]);
         await decryptWorkspaceName(requireValue(candidateKeys.get(workspace.id)), candidate);
         this.actions().assertNotLocked(epoch);
-        await request("/workspaces/join", { id, token, access });
+        await api.v1.workspaces.join({ id, token, access });
         await db.meta.put({
           key: "workspaces",
           value: [

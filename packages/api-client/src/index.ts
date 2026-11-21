@@ -1,64 +1,179 @@
-import { type Mutation, pullSchema, eventSchema } from "@veylo/shared";
-let turnstileHandler: ((sitekey: string) => Promise<void>) | undefined;
-export function setTurnstileHandler(handler: (sitekey: string) => Promise<void>) {
-  turnstileHandler = handler;
-  return () => {
-    if (turnstileHandler === handler) turnstileHandler = undefined;
-  };
-}
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public data: unknown,
-  ) {
-    super(`API: ${status}`);
-  }
-}
-function turnstileChallenge(
-  data: unknown,
-): data is { error: "TURNSTILE_REQUIRED"; sitekey: string } {
-  return (
-    !!data &&
-    typeof data === "object" &&
-    "error" in data &&
-    data.error === "TURNSTILE_REQUIRED" &&
-    "sitekey" in data &&
-    typeof data.sitekey === "string"
-  );
-}
-export async function request(
-  path: string,
-  body?: unknown,
-  method = body === undefined ? "GET" : "POST",
-  signal?: AbortSignal,
-): Promise<unknown> {
-  const init: RequestInit = {
-    method,
-    credentials: "same-origin",
-    headers:
-      body === undefined ? {} : { "Content-Type": "application/json", "X-Veylo-Request": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: "no-store",
-  };
-  const send = async () => {
-    const timeout = AbortSignal.timeout(30_000);
-    const response = await fetch(`/api${path}`, {
-      ...init,
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    const data: unknown = await response.json();
-    return { response, data };
-  };
-  let { response, data } = await send();
-  if (response.status === 403 && turnstileChallenge(data) && turnstileHandler) {
-    await turnstileHandler(data.sitekey);
-    signal?.throwIfAborted();
-    ({ response, data } = await send());
-  }
-  if (!response.ok) throw new ApiError(response.status, data);
-  return data;
-}
+import {
+  type Attachment,
+  type Envelope,
+  type KeyBundle,
+  type Mutation,
+  type PasskeyResponse,
+  type Workspace,
+  type WorkspaceAccess,
+  type WorkspaceRole,
+  accountPasskeysSchema,
+  attachmentSchema,
+  authenticationOptionsSchema,
+  deviceSchema,
+  eventSchema,
+  keyResponseSchema,
+  keyVersionSchema,
+  pullSchema,
+  registrationOptionsSchema,
+  sessionListSchema,
+  sessionSchema,
+  streamPageSchema,
+  workspaceInvitationPreviewSchema,
+  workspaceMemberSchema,
+  workspaceSchema,
+} from "@veylo/shared";
+import { ApiError, get, request, setTurnstileHandler } from "./transport";
+
+export { ApiError, setTurnstileHandler };
+
 export const api = {
-  pull: async (cursor: number) => pullSchema.parse(await request(`/sync?cursor=${cursor}`)),
-  push: async (mutation: Mutation) => eventSchema.parse(await request("/sync", mutation)),
+  v1: {
+    me: async (signal?: AbortSignal) => sessionSchema.parse(await get("/me", signal)),
+    logout: async () => {
+      await request("/logout", {});
+    },
+    turnstile: {
+      status: async (signal?: AbortSignal) => {
+        await get("/turnstile/status", signal);
+      },
+      verify: async (body: { token: string }) => {
+        await request("/turnstile/verify", body);
+      },
+    },
+    auth: {
+      login: {
+        options: async (body: { expectedUserId?: string }) =>
+          authenticationOptionsSchema.parse(await request("/auth/login/options", body)),
+        verify: async (body: PasskeyResponse) =>
+          sessionSchema.parse(await request("/auth/login/verify", body)),
+      },
+      register: {
+        options: async (body: { bundleId: string }) =>
+          registrationOptionsSchema.parse(await request("/auth/register/options", body)),
+        verify: async (body: { response: PasskeyResponse; bundle: KeyBundle }) =>
+          sessionSchema.parse(await request("/auth/register/verify", body)),
+      },
+      reauth: {
+        options: async () =>
+          authenticationOptionsSchema.parse(await request("/auth/reauth/options", {})),
+        verify: async (body: PasskeyResponse) => {
+          await request("/auth/reauth/verify", body);
+        },
+      },
+      passkeys: {
+        list: async (signal?: AbortSignal) =>
+          accountPasskeysSchema.parse(await get("/auth/passkeys", signal)),
+        options: async () =>
+          registrationOptionsSchema.parse(await request("/auth/passkeys/options", {})),
+        verify: async (body: PasskeyResponse) => {
+          await request("/auth/passkeys/verify", body);
+        },
+        verifyUnlock: async (body: {
+          response: PasskeyResponse;
+          bundle: KeyBundle;
+          baseVersion: number;
+        }) => keyVersionSchema.parse(await request("/auth/passkeys/verify", body)),
+        revoke: async (id: string) => {
+          await request(`/auth/passkeys/${encodeURIComponent(id)}/revoke`, {});
+        },
+      },
+    },
+    keys: {
+      get: async (signal?: AbortSignal) => keyResponseSchema.parse(await get("/keys", signal)),
+      update: async (body: { bundle: KeyBundle; baseVersion: number }) =>
+        keyVersionSchema.parse(await request("/keys", body)),
+    },
+    devices: {
+      list: async (signal?: AbortSignal) =>
+        deviceSchema.array().parse(await get("/devices", signal)),
+      approve: async (id: string) => {
+        await request(`/devices/${id}/approve`, {});
+      },
+      revoke: async (id: string) => {
+        await request(`/devices/${id}/revoke`, {});
+      },
+    },
+    sessions: {
+      list: async (signal?: AbortSignal) => sessionListSchema.parse(await get("/sessions", signal)),
+      revoke: async () => {
+        await request("/sessions/revoke", {});
+      },
+    },
+    sync: {
+      pull: async (cursor: number, workspaceId?: string) => {
+        const path = workspaceId
+          ? `/sync?workspace=${workspaceId}&cursor=${cursor}`
+          : `/sync?cursor=${cursor}`;
+        return pullSchema.parse(await request(path));
+      },
+      stream: async ({
+        cursor,
+        stream,
+        workspaceId,
+      }: {
+        cursor: number;
+        stream: string;
+        workspaceId?: string;
+      }) => {
+        const query = new URLSearchParams({ cursor: String(cursor), stream });
+        if (workspaceId) query.set("workspace", workspaceId);
+        return streamPageSchema.parse(await request(`/sync?${query}`));
+      },
+      push: async (mutation: Mutation) => eventSchema.parse(await request("/sync", mutation)),
+    },
+    files: {
+      get: async (id: string, signal?: AbortSignal) =>
+        attachmentSchema.parse(await get(`/files/${id}`, signal)),
+      put: async (id: string, asset: Attachment) => {
+        await request(`/files/${id}`, asset, "PUT");
+      },
+    },
+    workspaces: {
+      list: async (signal?: AbortSignal) =>
+        workspaceSchema.array().parse(await get("/workspaces", signal)),
+      create: async (workspace: Workspace) => {
+        await request("/workspaces", workspace);
+      },
+      update: async (id: string, body: { metadata: Envelope | null }) => {
+        await request(`/workspaces/${id}`, body, "PUT");
+      },
+      stopSharing: async (
+        id: string,
+        body: { access: WorkspaceAccess; metadata: Envelope; baseVersion: number },
+      ) => {
+        await request(`/workspaces/${id}/stop-sharing`, body);
+      },
+      join: async (body: { id: string; token: string; access: WorkspaceAccess }) => {
+        await request("/workspaces/join", body);
+      },
+      members: {
+        list: async (workspaceId: string, signal?: AbortSignal) =>
+          workspaceMemberSchema
+            .array()
+            .parse(await get(`/workspaces/${workspaceId}/members`, signal)),
+        update: async (workspaceId: string, memberId: string, body: { role: WorkspaceRole }) => {
+          await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
+        },
+      },
+      invitations: {
+        create: async (
+          workspaceId: string,
+          body: {
+            id: string;
+            token: string;
+            encryptedKey: Envelope;
+            keyVersion: number;
+            role: WorkspaceRole;
+          },
+        ) => {
+          await request(`/workspaces/${workspaceId}/invitations`, body);
+        },
+        preview: async (body: { id: string; token: string }) =>
+          workspaceInvitationPreviewSchema.parse(
+            await request("/workspaces/invitations/preview", body),
+          ),
+      },
+    },
+  },
 };

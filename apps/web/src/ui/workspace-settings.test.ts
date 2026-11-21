@@ -2,16 +2,19 @@ import { testSession } from "../../../../tests/fixtures/session";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { keyBundleSchema } from "@veylo/shared";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 import { jsonBody } from "../../../../tests/fixtures/http";
 import { useVault } from "../application/vault.client";
+import { createQueryClient } from "./query-client";
 import WorkspaceSettings from "./workspace-settings.client";
 
 let root: Root;
 let container: HTMLDivElement;
+let queryClient: QueryClient;
 const bundle = keyBundleSchema.parse(legacy.bundle);
 const workspaceId = crypto.randomUUID();
 const workspace = {
@@ -23,6 +26,7 @@ const workspace = {
 };
 
 beforeEach(() => {
+  queryClient = createQueryClient();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -33,12 +37,21 @@ beforeEach(() => {
 });
 afterEach(() => {
   flushSync(() => root.unmount());
+  queryClient.clear();
   container.remove();
   useVault.setState(useVault.getInitialState(), true);
   vi.unstubAllGlobals();
 });
 const mount = () =>
-  flushSync(() => root.render(createElement(WorkspaceSettings, { devices: vi.fn() })));
+  flushSync(() =>
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(WorkspaceSettings, { devices: vi.fn() }),
+      ),
+    ),
+  );
 
 it("allows only the owner to set member permissions in the workspace settings", async () => {
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
@@ -88,4 +101,55 @@ it("keeps the workspace name entered while checking server-side device approval"
   await expect.poll(() => fetch.mock.calls.length).toBe(1);
   await expect.element(page.getByLabelText("新しいワークスペース名")).toHaveValue("Upcoming team");
   await expect.element(page.getByRole("button", { name: "ワークスペースを作成" })).toBeDisabled();
+});
+
+it.each(["unmount", "unapproved"])(
+  "cancels pending member requests after %s without reporting an error",
+  async (reason) => {
+    let signal: AbortSignal | null | undefined;
+    let cancelled = false;
+    const fetch = vi.fn((_url: string, options?: RequestInit) => {
+      signal = options?.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener(
+          "abort",
+          () => {
+            cancelled = true;
+            reject(signal?.reason);
+          },
+          { once: true },
+        );
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ workspaces: [workspace] });
+    mount();
+    if (reason === "unmount") flushSync(() => root.render(null));
+    else flushSync(() => useVault.setState({ session: testSession(false) }));
+    expect(signal?.aborted).toBe(true);
+    expect(cancelled).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useVault.getState().error).toBe("");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("reports a failed member list request and allows refetching members", async () => {
+  const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
+  let attempt = 0;
+  const fetch = vi.fn(async () => {
+    attempt++;
+    if (attempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
+    return Response.json([member]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ workspaces: [workspace] });
+  mount();
+  await vi.waitFor(() => expect(useVault.getState().error).toContain("500"));
+  useVault.setState({ error: "" });
+  await page.getByRole("button", { name: "メンバー一覧を更新", exact: true }).click();
+  await expect
+    .element(page.getByRole("combobox", { name: `アカウント ${member.userId}` }))
+    .toHaveValue("viewer");
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

@@ -1,11 +1,13 @@
 import { testSession } from "../../../../tests/fixtures/session";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DeviceSettings, { DeviceApprovalDialog } from "./devices.client";
 import Gate from "./gate.client";
+import { createQueryClient } from "./query-client";
 import { useVault } from "../application/vault.client";
 import { useAppLink } from "./use-app-link";
 import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
@@ -19,9 +21,11 @@ vi.mock("@simplewebauthn/browser", () => ({
 
 let root: Root;
 let container: HTMLDivElement;
+let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
 beforeEach(() => {
   useVault.setState(useVault.getInitialState(), true);
+  queryClient = createQueryClient();
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
   container = document.createElement("div");
@@ -30,12 +34,17 @@ beforeEach(() => {
 });
 afterEach(() => {
   flushSync(() => root.unmount());
+  queryClient.clear();
   container.remove();
   useVault.setState(useVault.getInitialState(), true);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-const mount = () => flushSync(() => root.render(createElement(DeviceSettings, { close: vi.fn() })));
+const renderWithQuery = (element: ReactElement) =>
+  flushSync(() =>
+    root.render(createElement(QueryClientProvider, { client: queryClient }, element)),
+  );
+const mount = () => renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
 const device = (status: "pending" | "approved" | "revoked") => ({
   id: crypto.randomUUID(),
   name: `${status} device`,
@@ -57,12 +66,10 @@ it.each(["gate", "settings"])(
   async (screen) => {
     const id = crypto.randomUUID();
     useVault.setState({ session: testSession(false, id) });
-    flushSync(() =>
-      root.render(
-        screen === "gate"
-          ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true })
-          : createElement(DeviceSettings, { close: vi.fn() }),
-      ),
+    renderWithQuery(
+      screen === "gate"
+        ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true })
+        : createElement(DeviceSettings, { close: vi.fn() }),
     );
     await expect.element(page.getByLabelText("この端末の承認ID")).toHaveValue(id);
     expect(page.getByLabelText("この端末の承認ID").element()).toHaveAttribute("readonly");
@@ -88,14 +95,12 @@ it.each(["approved", "revoked", "unmatched"] as const)(
     const row = device(status === "unmatched" ? "pending" : status);
     useVault.setState({ session: testSession() });
     fetch.mockResolvedValueOnce(Response.json([row]));
-    flushSync(() =>
-      root.render(
-        createElement(DeviceApprovalDialog, {
-          id: status === "unmatched" ? crypto.randomUUID() : row.id,
-          close: vi.fn(),
-          devices: vi.fn(),
-        }),
-      ),
+    renderWithQuery(
+      createElement(DeviceApprovalDialog, {
+        id: status === "unmatched" ? crypto.randomUUID() : row.id,
+        close: vi.fn(),
+        devices: vi.fn(),
+      }),
     );
     await expect
       .element(page.getByText("このアカウントに該当する承認待ちの端末がありません。"))
@@ -133,7 +138,7 @@ it("uses an approval link only to select the exact pending device before confirm
     ),
   );
   try {
-    flushSync(() => root.render(createElement(DialogFromLocation)));
+    renderWithQuery(createElement(DialogFromLocation));
     expect(location.hash).toBe("#page=unrelated");
     window.history.replaceState(window.history.state, "", `/#approve-device=${target.id}`);
     flushSync(() => window.dispatchEvent(new PopStateEvent("popstate")));
@@ -169,7 +174,7 @@ it.each(["/#approve-device=invalid", "/?device=invalid#approve-device=invalid"])
     useVault.setState({ session: testSession() });
     window.history.replaceState(window.history.state, "", path);
     try {
-      flushSync(() => root.render(createElement(DialogFromLocation)));
+      renderWithQuery(createElement(DialogFromLocation));
       expect(location.hash).toBe("");
       expect(useVault.getState().error).toBe("端末の承認リンクが不正です");
       expect(fetch).not.toHaveBeenCalled();
@@ -185,7 +190,7 @@ it("still opens workspace invitations in the workspace confirmation dialog", asy
   window.history.replaceState(window.history.state, "", `/#invite=${invitation}`);
   useVault.setState({ session: testSession() });
   try {
-    flushSync(() => root.render(createElement(DialogFromLocation)));
+    renderWithQuery(createElement(DialogFromLocation));
     expect(location.hash).toBe("");
     await expect
       .element(page.getByRole("dialog", { name: "ワークスペースへの招待" }))
@@ -344,4 +349,33 @@ it("does not report synchronization success while offline", async () => {
   await expect
     .element(page.getByText("同期を実行しました", { exact: true }))
     .not.toBeInTheDocument();
+});
+
+it("loads registered passkeys on demand and retries after a failure", async () => {
+  const current = device("approved");
+  useVault.setState({ session: testSession(true, current.id) });
+  let passkeyAttempt = 0;
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/devices") return Response.json([current]);
+    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === "/api/auth/passkeys") {
+      passkeyAttempt++;
+      if (passkeyAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
+      return Response.json([
+        { id: "passkey-primary-1", unlocks: true },
+        { id: "passkey-spare-2", unlocks: false },
+      ]);
+    }
+    return Response.json({ ok: true });
+  });
+  mount();
+  await page.getByText("パスキーを管理", { exact: true }).click();
+  await page.getByRole("button", { name: "パスキーの一覧を表示", exact: true }).click();
+  await vi.waitFor(() => expect(useVault.getState().error).toContain("500"));
+  useVault.setState({ error: "" });
+  await page.getByRole("button", { name: "パスキーの一覧を表示", exact: true }).click();
+  await expect.element(page.getByText("rimary-1 · 保管庫を開けます")).toBeVisible();
+  await expect.element(page.getByText("-spare-2 · ログイン用")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(1)).toBeEnabled();
 });

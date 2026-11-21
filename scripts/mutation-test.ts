@@ -96,16 +96,19 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
-    "packages/api-client/src/index.ts",
+    "packages/api-client/src/transport.ts",
     "packages/api-client/src/api-client.test.ts",
     [
       ['credentials: "same-origin"', 'credentials: "omit"'],
       ['cache: "no-store"', 'cache: "default"'],
       ["if (!response.ok)", "if (false)"],
-      [
-        "pullSchema.parse(await request(`/sync?cursor=${cursor}`))",
-        "await request(`/sync?cursor=${cursor}`)",
-      ],
+    ],
+  ],
+  [
+    "packages/api-client/src/index.ts",
+    "packages/api-client/src/api-client.test.ts",
+    [
+      ["pullSchema.parse(await request(path))", "await request(path)"],
       ['eventSchema.parse(await request("/sync", mutation))', 'await request("/sync", mutation)'],
     ],
   ],

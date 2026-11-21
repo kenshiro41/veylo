@@ -17,14 +17,13 @@ import {
 import { encryptPage } from "./vault-stream.client";
 import {
   requireValue,
-  keyVersionSchema,
   type EncryptedItem,
   type KeyBundle,
   type Session,
   type Workspace,
 } from "@veylo/shared";
 import { createItem, itemSchema } from "@veylo/core";
-import { request, ApiError } from "@veylo/api-client";
+import { ApiError, api } from "@veylo/api-client";
 import {
   registerPasskey,
   reauthenticate,
@@ -307,9 +306,7 @@ export class VaultLifecycle {
       if (cloud) {
         await reauthenticate();
         const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
-        const result = keyVersionSchema.parse(
-          await request("/keys", { bundle: next, baseVersion }),
-        );
+        const result = await api.v1.keys.update({ bundle: next, baseVersion });
         version = result.version;
       }
       await this.actions().saveKeyBundle(next, version);

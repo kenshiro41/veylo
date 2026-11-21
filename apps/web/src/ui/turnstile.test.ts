@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { request } from "@veylo/api-client";
+import { api } from "@veylo/api-client";
 import TurnstileChallenge from "./turnstile.client";
 let root: Root;
 let container: HTMLDivElement;
@@ -43,11 +43,11 @@ it("shares one verification between concurrent cloud requests and removes the wi
       : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
   });
   vi.stubGlobal("fetch", fetch);
-  const pending = Promise.all([request("/keys"), request("/sync")]);
+  const pending = Promise.all([api.v1.turnstile.status(), api.v1.logout()]);
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   expect(callbacks).toMatchObject({ sitekey: "sitekey", action: "api", language: "ja" });
   callbacks.callback("token");
-  await expect(pending).resolves.toEqual([{ ok: true }, { ok: true }]);
+  await expect(pending).resolves.toEqual([undefined, undefined]);
   await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("widget"));
   expect(fetch).toHaveBeenCalledTimes(5);
 });
@@ -56,7 +56,7 @@ it("allows cancelling the verification without retrying the protected request", 
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
   );
   vi.stubGlobal("fetch", fetch);
-  const rejected = expect(request("/sync", {})).rejects.toThrow("中止");
+  const rejected = expect(api.v1.logout()).rejects.toThrow("中止");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await rejected;
@@ -70,7 +70,7 @@ it("rejects a widget initialization failure without running the protected operat
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
   );
   vi.stubGlobal("fetch", fetch);
-  await expect(request("/sync", {})).rejects.toThrow("安全確認に失敗");
+  await expect(api.v1.logout()).rejects.toThrow("安全確認に失敗");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("rejects widget errors and unsuccessful server validation", async () => {
@@ -83,11 +83,11 @@ it("rejects widget errors and unsuccessful server validation", async () => {
     ),
   );
   vi.stubGlobal("fetch", fetch);
-  const first = expect(request("/sync")).rejects.toThrow("失敗");
+  const first = expect(api.v1.turnstile.status()).rejects.toThrow("失敗");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   callbacks["error-callback"]();
   await first;
-  const second = expect(request("/sync")).rejects.toThrow("安全確認に失敗");
+  const second = expect(api.v1.turnstile.status()).rejects.toThrow("安全確認に失敗");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(2));
   callbacks.callback("invalid");
   await second;

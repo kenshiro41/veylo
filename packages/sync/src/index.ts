@@ -8,6 +8,7 @@ import {
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { api, ApiError } from "@veylo/api-client";
+type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push">;
 // Validation may inspect the current snapshot of this item before it is replaced.
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
 type ValidatedEvent = { event: SyncEvent; validation: Awaited<ReturnType<ValidateItem>> };
@@ -96,7 +97,7 @@ function assertQueuedVault(
 }
 async function pushQueue(
   db: LocalStore,
-  transport: Pick<typeof api, "push">,
+  transport: Pick<SyncTransport, "push">,
   {
     bundle,
     vaultId,
@@ -114,7 +115,7 @@ async function pushQueue(
 }
 async function pushMutation(
   db: LocalStore,
-  transport: Pick<typeof api, "push">,
+  transport: Pick<SyncTransport, "push">,
   mutation: Mutation,
   validate?: ValidateItem,
 ) {
@@ -131,7 +132,7 @@ async function pushMutation(
 function inScope(bundle: KeyBundle | undefined, vaultId: string | undefined, id: string) {
   return vaultId ? id === vaultId : !bundle || bundle.vaults.some((v) => v.id === id);
 }
-function assertCursor(page: Awaited<ReturnType<typeof api.pull>>, cursor: number) {
+function assertCursor(page: Awaited<ReturnType<SyncTransport["pull"]>>, cursor: number) {
   if (page.cursor < cursor || (page.more && page.cursor === cursor))
     throw new Error("同期カーソルの巻き戻しを検出しました");
   if (page.cursor !== (page.events.at(-1)?.cursor ?? cursor))
@@ -154,7 +155,7 @@ async function assertHistoryHead(
 }
 async function pullChanges(
   db: LocalStore,
-  pull: typeof api.pull,
+  pull: SyncTransport["pull"],
   {
     bundle,
     vaultId,
@@ -183,7 +184,7 @@ async function pullChanges(
 }
 async function applyEvents(
   db: LocalStore,
-  page: Awaited<ReturnType<typeof api.pull>>,
+  page: Awaited<ReturnType<SyncTransport["pull"]>>,
   {
     cursor,
     bundle,
@@ -269,7 +270,7 @@ async function storeValidatedEvent(
 }
 export async function synchronize(
   db: LocalStore,
-  transport: Partial<typeof api> = api,
+  transport: Partial<SyncTransport> = api.v1.sync,
   vaultId?: string,
   validate?: ValidateItem,
 ) {

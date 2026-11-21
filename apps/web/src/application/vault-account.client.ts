@@ -7,12 +7,10 @@ import {
   type Session,
   requireValue,
   idSchema,
-  sessionSchema,
   keyResponseSchema,
-  keyVersionSchema,
   preservesRecoveryKeys,
 } from "@veylo/shared";
-import { ApiError, request } from "@veylo/api-client";
+import { ApiError, api } from "@veylo/api-client";
 import { writeBackup, readBackup, restoreMissing } from "./backup.client";
 import {
   loginWithPasskey,
@@ -44,7 +42,7 @@ export class VaultAccount {
       const { session, key, bundle } = await this.authenticateVault(mode, recoveryKey, epoch);
       if (!(await this.acceptSession(session))) {
         this.clearCloudSession();
-        await request("/logout", {});
+        await api.v1.logout();
         this.runtime.lockChannel?.postMessage("session");
         throw new Error("このローカル保管庫は別のアカウントに接続されています");
       }
@@ -131,9 +129,7 @@ export class VaultAccount {
       if (bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id)) return;
       const next = await this.preparePasskeyBundle(bundle, recoveryKey, credential, epoch);
       const baseVersion = await this.keyBaseVersion(bundle);
-      const { version } = keyVersionSchema.parse(
-        await request("/keys", { bundle: next, baseVersion }),
-      );
+      const { version } = await api.v1.keys.update({ bundle: next, baseVersion });
       await this.commitPasskeyBundle(next, version);
     });
   };
@@ -150,10 +146,7 @@ export class VaultAccount {
         candidate = await this.preparePasskeyBundle(bundle, recoveryKey, credential, epoch);
         return { bundle: candidate, baseVersion: await this.keyBaseVersion(bundle) };
       });
-      await this.commitPasskeyBundle(
-        requireValue(candidate),
-        keyVersionSchema.parse(result).version,
-      );
+      await this.commitPasskeyBundle(requireValue(candidate), result.version);
     });
   };
   private async keyBaseVersion(previous: KeyBundle) {
@@ -171,7 +164,7 @@ export class VaultAccount {
   revokePasskey = (id: string) =>
     withSessionChange(async () => {
       await assertPasskey(false);
-      await request(`/auth/passkeys/${encodeURIComponent(id)}/revoke`, {});
+      await api.v1.auth.passkeys.revoke(id);
       this.clearCloudSession();
       this.runtime.lockChannel?.postMessage("session");
       await this.actions().lockVault();
@@ -189,7 +182,7 @@ export class VaultAccount {
   refreshSession = async () => {
     return withSessionChange(async () => {
       try {
-        const session = sessionSchema.parse(await request("/me"));
+        const session = await api.v1.me();
         if (!(await this.acceptSession(session))) {
           this.clearCloudSession();
           throw new Error("このローカル保管庫は別のアカウントに接続されています");
@@ -242,7 +235,7 @@ export class VaultAccount {
     keyResponseSchema.optional().parse((await db.meta.get("pendingKeys"))?.value);
   connectKeys = async () => {
     const session = useVault.getState().session;
-    const remote = keyResponseSchema.parse(await request("/keys"));
+    const remote = await api.v1.keys.get();
     if (useVault.getState().session !== session) return;
     const pending = await db.transaction("rw", db.meta, async () => {
       const bound = session?.userId ?? (await db.meta.get("userId"))?.value;
@@ -302,7 +295,7 @@ export class VaultAccount {
     if (cloud) {
       await reauthenticate();
       const baseVersion = Number((await db.meta.get("keyVersion"))?.value ?? 0);
-      const result = keyVersionSchema.parse(await request("/keys", { bundle: next, baseVersion }));
+      const result = await api.v1.keys.update({ bundle: next, baseVersion });
       version = result.version;
     }
     await this.saveKeyBundle(next, version);
@@ -362,7 +355,7 @@ export class VaultAccount {
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
     if (all) await reauthenticate();
     await withSessionChange(async () => {
-      await request(all ? "/sessions/revoke" : "/logout", {});
+      await (all ? api.v1.sessions.revoke() : api.v1.logout());
       this.clearCloudSession();
       this.runtime.lockChannel?.postMessage("session");
       await db.transaction("rw", db.meta, async () => {

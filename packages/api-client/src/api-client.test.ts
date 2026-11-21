@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, ApiError, request, setTurnstileHandler } from "./index";
+import { api, ApiError, setTurnstileHandler } from "./index";
+import { request } from "./transport";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -255,21 +256,41 @@ it("propagates network failures and malformed JSON without pretending success", 
 it("validates push and pull responses and retains complete sync events", async () => {
   const item = encryptedItem();
   const event = syncEvent(item);
+  const workspaceId = crypto.randomUUID();
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(Response.json(event))
     .mockResolvedValueOnce(Response.json({ events: [event], cursor: 1, more: false }))
+    .mockResolvedValueOnce(Response.json({ events: [], cursor: 1, more: false }))
+    .mockResolvedValueOnce(Response.json({ events: [event], cursor: 1, more: false }))
+    .mockResolvedValueOnce(Response.json({ events: [], cursor: 0, more: false }))
     .mockResolvedValueOnce(Response.json({ ...event, mutationId: crypto.randomUUID() }))
     .mockResolvedValueOnce(Response.json({ events: [], cursor: -1, more: false }));
   vi.stubGlobal("fetch", fetch);
   const mutation = { id: item.revisionId, baseVersion: 0, item };
-  expect(await api.push(mutation)).toEqual(event);
-  expect(await api.pull(0)).toEqual({ events: [event], cursor: 1, more: false });
+  expect(await api.v1.sync.push(mutation)).toEqual(event);
+  expect(await api.v1.sync.pull(0)).toEqual({ events: [event], cursor: 1, more: false });
+  expect(await api.v1.sync.pull(1, workspaceId)).toEqual({ events: [], cursor: 1, more: false });
+  expect(await api.v1.sync.stream({ cursor: 0, stream: "navigation" })).toEqual({
+    events: [event],
+    cursor: 1,
+    more: false,
+  });
+  expect(await api.v1.sync.stream({ cursor: 0, stream: item.id, workspaceId })).toEqual({
+    events: [],
+    cursor: 0,
+    more: false,
+  });
   expect(fetch.mock.calls[0]).toEqual([
     "/api/sync",
     expect.objectContaining({ body: JSON.stringify(mutation) }) as unknown,
   ]);
   expect(fetch.mock.calls[1][0]).toBe("/api/sync?cursor=0");
-  await expect(api.push(mutation)).rejects.toThrow();
-  await expect(api.pull(1)).rejects.toThrow();
+  expect(fetch.mock.calls[2][0]).toBe(`/api/sync?workspace=${workspaceId}&cursor=1`);
+  expect(fetch.mock.calls[3][0]).toBe("/api/sync?cursor=0&stream=navigation");
+  expect(fetch.mock.calls[4][0]).toBe(
+    `/api/sync?cursor=0&stream=${item.id}&workspace=${workspaceId}`,
+  );
+  await expect(api.v1.sync.push(mutation)).rejects.toThrow();
+  await expect(api.v1.sync.pull(1)).rejects.toThrow();
 });

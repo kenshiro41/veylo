@@ -1,17 +1,12 @@
-import {
-  type SubmitEvent,
-  type ChangeEvent,
-  type ComponentProps,
-  useEffect,
-  useState,
-} from "react";
+import { type SubmitEvent, type ChangeEvent, type ComponentProps, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type Workspace,
+  type WorkspaceMember,
   type WorkspaceRole,
-  workspaceMemberSchema,
   workspaceRoleSchema,
 } from "@veylo/shared";
-import { request } from "@veylo/api-client";
+import { api } from "@veylo/api-client";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "@astryxdesign/core/Button";
 import {
@@ -23,10 +18,10 @@ import {
   inviteToWorkspace,
   joinWorkspace,
   stopSharing,
-  report,
 } from "../application/vault.client";
 import { invitationHashPrefix } from "../application/workspace-invitation.client";
 import { Field } from "./components.client";
+import { queryKeys } from "./query-client";
 import { useAsyncAction } from "./use-async-action";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
@@ -72,12 +67,12 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
     perform,
     connected,
     devices,
-    handleSubmit: handleSubmit,
+    handleSubmit,
     newName,
-    handleChange: handleChange,
-    handleSubmit2: handleSubmit2,
+    handleChange,
+    handleSubmit2,
     code,
-    handleChange2: handleChange2,
+    handleChange2,
     message,
   };
 }
@@ -216,7 +211,7 @@ function useWorkspaceNameModel({
   };
   const handleChange3: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setName(e.target.value);
-  return { current, owner, handleSubmit3: handleSubmit3, name, handleChange3: handleChange3, busy };
+  return { current, owner, handleSubmit3, name, handleChange3, busy };
 }
 function WorkspaceName({
   current,
@@ -273,23 +268,30 @@ function useWorkspaceSharingModel({
   connected: boolean;
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
+  const userId = useVault((state) => state.session?.userId);
+  const queryClient = useQueryClient();
   const [invitation, setInvitation] = useState("");
   const [role, setRole] = useState<WorkspaceRole>("viewer");
-  const [members, setMembers] = useState<ReturnType<typeof workspaceMemberSchema.parse>[]>([]);
-  useEffect(() => {
-    if (!connected) return;
-    const controller = new AbortController();
-    loadMembers(workspaceId, controller.signal)
-      .then((list) => {
-        if (!controller.signal.aborted) setMembers(list);
-        return;
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) report(error);
-      });
-    return () => controller.abort();
-  }, [workspaceId, connected]);
-  const reload = () => perform(() => loadMembers(workspaceId), "", setMembers);
+  const membersQueryKey = queryKeys.workspaceMembers(userId, workspaceId);
+  const membersQuery = useQuery({
+    queryKey: connected ? membersQueryKey : queryKeys.disabledWorkspaceMembers(workspaceId),
+    queryFn: ({ signal }) => api.v1.workspaces.members.list(workspaceId, signal),
+    enabled: connected,
+  });
+  const updateRoleMutation = useMutation({
+    mutationFn: ({ memberId, role: next }: { memberId: string; role: WorkspaceRole }) =>
+      api.v1.workspaces.members.update(workspaceId, memberId, { role: next }),
+    onSuccess: (_data, { memberId, role: next }) => {
+      queryClient.setQueryData<WorkspaceMember[]>(membersQueryKey, (list) =>
+        list?.map((row) => (row.id === memberId ? { ...row, role: next } : row)),
+      );
+    },
+  });
+  const members = connected ? (membersQuery.data ?? []) : [];
+  const reload = () =>
+    perform(async () => {
+      await membersQuery.refetch();
+    });
   const changeInviteRole: NonNullable<ComponentProps<"select">["onChange"]> = (event) => {
     setRole(workspaceRoleSchema.parse(event.target.value));
     setInvitation("");
@@ -298,12 +300,8 @@ function useWorkspaceSharingModel({
     const changeRole = (event: ChangeEvent<HTMLSelectElement>) => {
       const next = workspaceRoleSchema.parse(event.target.value);
       return perform(
-        () => request(`/workspaces/${workspaceId}/members/${member.id}`, { role: next }, "PUT"),
+        () => updateRoleMutation.mutateAsync({ memberId: member.id, role: next }),
         "メンバーの権限を変更しました",
-        () =>
-          setMembers((list) =>
-            list.map((row) => (row.id === member.id ? { ...row, role: next } : row)),
-          ),
       );
     };
     return { ...member, changeRole };
@@ -322,7 +320,7 @@ function useWorkspaceSharingModel({
     perform(async () => {
       await stopSharing();
       setInvitation("");
-      setMembers([]);
+      queryClient.setQueryData<WorkspaceMember[]>(membersQueryKey, []);
     }, "共有を停止して鍵を更新しました");
   return {
     role,
@@ -334,11 +332,6 @@ function useWorkspaceSharingModel({
     copy,
     revoke,
   };
-}
-async function loadMembers(workspaceId: string, signal?: AbortSignal) {
-  return workspaceMemberSchema
-    .array()
-    .parse(await request(`/workspaces/${workspaceId}/members`, undefined, "GET", signal));
 }
 function RoleOptions() {
   return (

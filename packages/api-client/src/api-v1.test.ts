@@ -1,0 +1,199 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { backupSchema } from "@veylo/shared";
+import { api } from "./index";
+import legacyJson from "../../../tests/fixtures/legacy-backup.json";
+
+const legacy = backupSchema.parse(legacyJson);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function createEndpointFixtures() {
+  const userId = legacy.bundle.id;
+  const deviceId = crypto.randomUUID();
+  const workspaceId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  const invitationId = crypto.randomUUID();
+  const fileId = crypto.randomUUID();
+  const passkeyResponse = {
+    id: "cred-1",
+    rawId: "cred-1",
+    type: "public-key",
+    response: {},
+    clientExtensionResults: {},
+  };
+  const session = { userId, deviceId, approved: true };
+  const authOptions = { challenge: "challenge" };
+  const regOptions = {
+    challenge: "challenge",
+    rp: { name: "Veylo", id: "localhost" },
+    user: { id: userId, name: userId, displayName: userId },
+    pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],
+  };
+  const asset = {
+    id: fileId,
+    vaultId: legacy.bundle.vaults[0].id,
+    keyVersion: 1,
+    wrappedKey: legacy.manifest,
+    content: legacy.manifest,
+  };
+  const workspace = {
+    id: workspaceId,
+    ownerId: userId,
+    metadata: legacy.manifest,
+    access: {
+      vaultId: legacy.bundle.vaults[0].id,
+      keyVersion: 1,
+      wrappedKey: legacy.manifest,
+    },
+  };
+  const member = { id: memberId, userId, role: "editor" as const };
+  const device = {
+    id: deviceId,
+    name: "Browser",
+    status: "approved" as const,
+    createdAt: 0,
+    lastSeenAt: 0,
+  };
+  return {
+    userId,
+    deviceId,
+    workspaceId,
+    memberId,
+    invitationId,
+    fileId,
+    passkeyResponse,
+    session,
+    authOptions,
+    regOptions,
+    asset,
+    workspace,
+    member,
+    device,
+  };
+}
+
+function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
+  const routes = new Map<string, unknown>([
+    ["GET /api/me", f.session],
+    ["POST /api/logout", { ok: true }],
+    ["GET /api/turnstile/status", { ok: true }],
+    ["POST /api/turnstile/verify", { ok: true }],
+    ["POST /api/auth/login/options", f.authOptions],
+    ["POST /api/auth/login/verify", f.session],
+    ["POST /api/auth/register/options", f.regOptions],
+    ["POST /api/auth/register/verify", f.session],
+    ["POST /api/auth/reauth/options", f.authOptions],
+    ["POST /api/auth/reauth/verify", { ok: true }],
+    ["GET /api/auth/passkeys", [{ id: "cred-1", unlocks: true }]],
+    ["POST /api/auth/passkeys/options", f.regOptions],
+    ["POST /api/auth/passkeys/verify", { version: 2 }],
+    ["POST /api/auth/passkeys/cred%2F1/revoke", { ok: true }],
+    ["GET /api/keys", { bundle: legacy.bundle, version: 1 }],
+    ["POST /api/keys", { version: 2 }],
+    ["GET /api/devices", [f.device]],
+    [`POST /api/devices/${f.deviceId}/approve`, { ok: true }],
+    [`POST /api/devices/${f.deviceId}/revoke`, { ok: true }],
+    ["GET /api/sessions", [{ id: "session" }]],
+    ["POST /api/sessions/revoke", { ok: true }],
+    [`GET /api/files/${f.fileId}`, f.asset],
+    [`PUT /api/files/${f.fileId}`, { id: f.fileId }],
+    ["GET /api/workspaces", [f.workspace]],
+    ["POST /api/workspaces", f.workspace],
+    [`PUT /api/workspaces/${f.workspaceId}`, { ok: true }],
+    [`POST /api/workspaces/${f.workspaceId}/stop-sharing`, { ok: true }],
+    ["POST /api/workspaces/join", { ok: true }],
+    [`GET /api/workspaces/${f.workspaceId}/members`, [f.member]],
+    [`PUT /api/workspaces/${f.workspaceId}/members/${f.memberId}`, { ok: true }],
+    [`POST /api/workspaces/${f.workspaceId}/invitations`, { expiresAt: 1 }],
+    ["POST /api/workspaces/invitations/preview", { ...f.workspace, encryptedKey: legacy.manifest }],
+  ]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      init?.signal?.throwIfAborted();
+      return Response.json(routes.get(`${init?.method ?? "GET"} ${url}`));
+    }),
+  );
+}
+
+it("calls versioned auth, account, and device endpoints with validation", async () => {
+  const f = createEndpointFixtures();
+  const signal = new AbortController().signal;
+  stubApiRoutes(f);
+
+  expect(await api.v1.me(signal)).toEqual(f.session);
+  await api.v1.logout();
+  await api.v1.turnstile.status(signal);
+  await api.v1.turnstile.verify({ token: "tok" });
+  expect(await api.v1.auth.login.options({ expectedUserId: f.userId })).toEqual(f.authOptions);
+  expect(await api.v1.auth.login.verify(f.passkeyResponse)).toEqual(f.session);
+  expect(await api.v1.auth.register.options({ bundleId: f.userId })).toEqual(f.regOptions);
+  expect(
+    await api.v1.auth.register.verify({ response: f.passkeyResponse, bundle: legacy.bundle }),
+  ).toEqual(f.session);
+  expect(await api.v1.auth.reauth.options()).toEqual(f.authOptions);
+  await api.v1.auth.reauth.verify(f.passkeyResponse);
+  expect(await api.v1.auth.passkeys.list(signal)).toEqual([{ id: "cred-1", unlocks: true }]);
+  expect(await api.v1.auth.passkeys.options()).toEqual(f.regOptions);
+  await api.v1.auth.passkeys.verify(f.passkeyResponse);
+  expect(
+    await api.v1.auth.passkeys.verifyUnlock({
+      response: f.passkeyResponse,
+      bundle: legacy.bundle,
+      baseVersion: 1,
+    }),
+  ).toEqual({ version: 2 });
+  await api.v1.auth.passkeys.revoke("cred/1");
+  expect(await api.v1.keys.get(signal)).toEqual({ bundle: legacy.bundle, version: 1 });
+  expect(await api.v1.keys.update({ bundle: legacy.bundle, baseVersion: 1 })).toEqual({
+    version: 2,
+  });
+  expect(await api.v1.devices.list(signal)).toEqual([f.device]);
+  await api.v1.devices.approve(f.deviceId);
+  await api.v1.devices.revoke(f.deviceId);
+  expect(await api.v1.sessions.list(signal)).toEqual([{ id: "session" }]);
+  await api.v1.sessions.revoke();
+});
+
+it("calls versioned file and workspace endpoints and rejects invalid payloads or aborted signals", async () => {
+  const f = createEndpointFixtures();
+  const signal = new AbortController().signal;
+  stubApiRoutes(f);
+
+  expect(await api.v1.files.get(f.fileId, signal)).toEqual(f.asset);
+  await api.v1.files.put(f.fileId, f.asset);
+  expect(await api.v1.workspaces.list(signal)).toEqual([f.workspace]);
+  await api.v1.workspaces.create(f.workspace);
+  await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest });
+  await api.v1.workspaces.stopSharing(f.workspaceId, {
+    access: f.workspace.access,
+    metadata: legacy.manifest,
+    baseVersion: 1,
+  });
+  await api.v1.workspaces.join({
+    id: f.invitationId,
+    token: "t".repeat(43),
+    access: f.workspace.access,
+  });
+  expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toEqual([f.member]);
+  await api.v1.workspaces.members.update(f.workspaceId, f.memberId, { role: "viewer" });
+  await api.v1.workspaces.invitations.create(f.workspaceId, {
+    id: f.invitationId,
+    token: "t".repeat(43),
+    encryptedKey: legacy.manifest,
+    keyVersion: 1,
+    role: "editor",
+  });
+  expect(
+    await api.v1.workspaces.invitations.preview({ id: f.invitationId, token: "t".repeat(43) }),
+  ).toEqual({ ...f.workspace, encryptedKey: legacy.manifest });
+
+  const aborted = AbortSignal.abort();
+  await expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
+  await expect(api.v1.devices.list(aborted)).rejects.toMatchObject({ name: "AbortError" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ invalid: true })));
+  await expect(api.v1.me()).rejects.toThrow();
+});
