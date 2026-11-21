@@ -1,6 +1,6 @@
 ---
 name: issue-implement
-description: 指定されたGitHub Issueの本文・コメント・完了条件を取得し、現行コードを調査して、対応・検証・Issue更新まで進める。例: /issue-implement 1
+description: "指定されたGitHub Issueの本文・コメント・完了条件を取得し、現行コードを調査して、対応・検証・Issue更新まで進める。例: /issue-implement 1"
 ---
 
 # GitHub Issueを対応する
