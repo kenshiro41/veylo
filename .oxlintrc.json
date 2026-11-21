@@ -13,7 +13,17 @@
     "correctness": "error",
     "suspicious": "error"
   },
-  "ignorePatterns": ["**/dist/**", "**/routeTree.gen.ts", "coverage/**", "mutation-results/**"],
+  "ignorePatterns": [
+    "**/coverage/**",
+    "**/mutation-results/**",
+    "**/scripts/**",
+    "**/node_modules/**",
+    "**/build/**",
+    "**/public/**",
+    "**/generated/**",
+    "**/dist/**",
+    "**/routeTree.gen.ts"
+  ],
   "rules": {
     "complexity": [
       "error",
