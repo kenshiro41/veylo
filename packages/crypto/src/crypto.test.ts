@@ -1,6 +1,6 @@
 import { registerFixtureHooks, initial, password } from "./crypto.fixture";
 import { requireValue } from "../../../tests/fixtures/required";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import {
   setup,

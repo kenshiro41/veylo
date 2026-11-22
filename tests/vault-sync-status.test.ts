@@ -1,5 +1,5 @@
 import { testSession } from "./fixtures/session";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import {
   db,
   save,

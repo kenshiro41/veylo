@@ -1,4 +1,4 @@
-import { beforeAll } from "vitest";
+import { beforeAll } from "vite-plus/test";
 import { setup } from "./index";
 export let initial: Awaited<ReturnType<typeof setup>>;
 export const password = "my very private master password";

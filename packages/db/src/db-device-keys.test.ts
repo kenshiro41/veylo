@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { type DeviceKeyGrant, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
 import { D1AccountRepository, database, eq, schema } from "./index";
@@ -11,7 +11,11 @@ const pub = "A".repeat(64);
 const fp = "B".repeat(43);
 const sig = "C".repeat(86);
 
-function makeGrant(targetDeviceId: string, approverDeviceId: string, accessKeyVersion = 1): DeviceKeyGrant {
+function makeGrant(
+  targetDeviceId: string,
+  approverDeviceId: string,
+  accessKeyVersion = 1,
+): DeviceKeyGrant {
   return {
     id: crypto.randomUUID(),
     targetDeviceId,
@@ -29,8 +33,20 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
   const user = await register();
   const db = new D1AccountRepository(d1, user.sessionHash, 300_000);
   expect(await db.deviceByTokenHash(user.deviceHash)).toMatchObject({ id: user.deviceId });
-  expect(await db.enrollDeviceKey(user.bundle.id, user.deviceId, { signPublicKey: pub, encryptPublicKey: pub, keyFingerprint: fp })).toBe(true);
-  expect(await db.enrollDeviceKey(user.bundle.id, user.deviceId, { signPublicKey: pub, encryptPublicKey: pub, keyFingerprint: fp })).toBe(false);
+  expect(
+    await db.enrollDeviceKey(user.bundle.id, user.deviceId, {
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: fp,
+    }),
+  ).toBe(true);
+  expect(
+    await db.enrollDeviceKey(user.bundle.id, user.deviceId, {
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: fp,
+    }),
+  ).toBe(false);
 
   const pendingId = crypto.randomUUID();
   const pendingFp = "D".repeat(43);
@@ -210,8 +226,8 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
     }),
   ).toMatchObject({ accessKeyVersion: 2, bundleVersion: 2 });
   expect((await recDb.getDeviceGrant(user.bundle.id, recDevice))?.grant.accessKeyVersion).toBe(2);
-  expect((await recDb.listDevices(user.bundle.id)).find((d) => d.id === recDevice)?.sessionCount).toBe(
-    1,
-  );
+  expect(
+    (await recDb.listDevices(user.bundle.id)).find((d) => d.id === recDevice)?.sessionCount,
+  ).toBe(1);
   expect(await recDb.listPasskeys(user.bundle.id)).toHaveLength(1);
 });

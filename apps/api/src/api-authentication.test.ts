@@ -1,4 +1,4 @@
-import { vi, expect, it } from "vitest";
+import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {
@@ -148,7 +148,12 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
   webauthn.verifyAuthenticationResponse.mockRejectedValueOnce(new Error("signature"));
   expect(
     await result(
-      await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders),
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
     ),
   ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   webauthn.verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false });
@@ -159,7 +164,12 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
   accounts.advanceCounter.mockImplementationOnce(async () => {});
   expect(
     await result(
-      await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders),
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
     ),
   ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
@@ -174,8 +184,14 @@ it("refuses reauthentication with another account or session and updates only th
     challenge: "challenge",
   });
   expect(
-    (await call("/auth/reauth/verify", { response: authResponse, deviceProof }, "POST", authHeaders))
-      .status,
+    (
+      await call(
+        "/auth/reauth/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      )
+    ).status,
   ).toBe(400);
   accounts.consumeChallenge.mockResolvedValueOnce({
     userId,
@@ -184,8 +200,14 @@ it("refuses reauthentication with another account or session and updates only th
     challenge: "challenge",
   });
   expect(
-    (await call("/auth/reauth/verify", { response: authResponse, deviceProof }, "POST", authHeaders))
-      .status,
+    (
+      await call(
+        "/auth/reauth/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      )
+    ).status,
   ).toBe(400);
   expect(
     await result(
@@ -213,7 +235,12 @@ it("replaces the previous session for known approved devices and enrolls legacy 
   });
   expect(
     await result(
-      await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders),
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
     ),
   ).toEqual({ status: 200, body: { userId, deviceId, approved: true } });
   expect(accounts.enrollDeviceKey).toHaveBeenCalledWith(userId, deviceId, {
@@ -257,7 +284,12 @@ it("rejects a valid passkey for another account before replacing browser authori
   });
   expect(
     await result(
-      await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders),
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
     ),
   ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
   expect(accounts.addDevice).not.toHaveBeenCalled();
@@ -286,7 +318,12 @@ it("allows a revoked browser to log in as a new pending device without restoring
   accounts.addDevice.mockResolvedValue({ id: replacement, status: "pending" });
   expect(
     await result(
-      await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders),
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
     ),
   ).toEqual({ status: 200, body: { userId, deviceId: replacement, approved: false } });
   expect(accounts.addDevice).toHaveBeenCalledWith(
@@ -305,10 +342,15 @@ it("creates pending devices when no cookie is present and fails if persistence c
   accounts.addDevice
     .mockResolvedValueOnce({ id: deviceId, status: "pending" })
     .mockImplementationOnce(async () => {});
-  const response = await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", {
-    Cookie: "veylo_challenge=x",
-    "User-Agent": chromeUserAgent,
-  });
+  const response = await call(
+    "/auth/login/verify",
+    { response: authResponse, deviceProof },
+    "POST",
+    {
+      Cookie: "veylo_challenge=x",
+      "User-Agent": chromeUserAgent,
+    },
+  );
   expect(await result(response.clone())).toEqual({
     status: 200,
     body: { userId, deviceId, approved: false },
@@ -396,7 +438,12 @@ it("binds the initial PRF wrap to the credential that was verified and allows PR
   verifyRegistration("first");
   const { deviceProof } = await makeDeviceProof("register", "new");
   const register = (candidate: ReturnType<typeof accountWithPasskeys>) =>
-    call("/auth/register/verify", { response: {}, bundle: candidate, deviceProof }, "POST", authHeaders);
+    call(
+      "/auth/register/verify",
+      { response: {}, bundle: candidate, deviceProof },
+      "POST",
+      authHeaders,
+    );
   expect((await register(accountWithPasskeys("other"))).status).toBe(400);
   expect((await register(accountWithPasskeys("first", "other"))).status).toBe(400);
   expect(accounts.register).not.toHaveBeenCalled();
@@ -430,14 +477,44 @@ it("lists login-only credentials separately, keeps unrelated sessions on revoke,
     bundleVersion: 2,
   });
   accounts.listPasskeys.mockResolvedValue([
-    { id: "first", name: "MacBook", deviceType: "multiDevice", backedUp: true, createdAt: 10, lastUsedAt: 20 },
-    { id: "login-only", name: "Phone", deviceType: "singleDevice", backedUp: false, createdAt: 11, lastUsedAt: null },
+    {
+      id: "first",
+      name: "MacBook",
+      deviceType: "multiDevice",
+      backedUp: true,
+      createdAt: 10,
+      lastUsedAt: 20,
+    },
+    {
+      id: "login-only",
+      name: "Phone",
+      deviceType: "singleDevice",
+      backedUp: false,
+      createdAt: 11,
+      lastUsedAt: null,
+    },
   ]);
   expect(await result(await call("/auth/passkeys"))).toEqual({
     status: 200,
     body: [
-      { id: "first", unlocks: true, name: "MacBook", deviceType: "multiDevice", backedUp: true, createdAt: 10, lastUsedAt: 20 },
-      { id: "login-only", unlocks: false, name: "Phone", deviceType: "singleDevice", backedUp: false, createdAt: 11, lastUsedAt: null },
+      {
+        id: "first",
+        unlocks: true,
+        name: "MacBook",
+        deviceType: "multiDevice",
+        backedUp: true,
+        createdAt: 10,
+        lastUsedAt: 20,
+      },
+      {
+        id: "login-only",
+        unlocks: false,
+        name: "Phone",
+        deviceType: "singleDevice",
+        backedUp: false,
+        createdAt: 11,
+        lastUsedAt: null,
+      },
     ],
   });
   accounts.session.mockResolvedValueOnce({

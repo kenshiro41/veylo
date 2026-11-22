@@ -1,7 +1,7 @@
 import { registerFixtureHooks, container, initial, mount } from "./ui.fixture";
 import { requireValue } from "../../../../tests/fixtures/required";
-import { page } from "vitest/browser";
-import { expect, it, vi } from "vitest";
+import { page } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
 import { db, openVault, save, useVault } from "../application/vault.client";
 import { createItem } from "@veylo/core";
 import { encryptItem } from "@veylo/crypto";

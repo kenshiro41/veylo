@@ -5,7 +5,7 @@ const failure = () => {
 import { registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 import { requireValue } from "./fixtures/required";
 import { syncEvent } from "./fixtures/encrypted";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import {
   switchWorkspace,
   db,

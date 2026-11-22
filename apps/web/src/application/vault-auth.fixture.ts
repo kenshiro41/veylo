@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
 import { setup } from "@veylo/crypto";
 import { db, lockVault, openVault, useVault } from "./vault.client";
 import { passkey } from "./passkey-mock";

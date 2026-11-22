@@ -6,7 +6,7 @@ import { type PageDocument } from "../application/page-crdt.client";
 import { type Root, createRoot } from "react-dom/client";
 import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import * as Y from "yjs";
 import { createItem } from "@veylo/core";
 import Editor from "./editor.client";

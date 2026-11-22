@@ -2,7 +2,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { requireValue } from "../../../../tests/fixtures/required";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { createItem, type Item } from "@veylo/core";
 import { usePageLinks } from "./use-page-links";
 const vault = vi.hoisted(() => ({

@@ -1,8 +1,8 @@
 import { testSession } from "../../../../tests/fixtures/session";
 import { registerFixtureHooks, initial, workspace } from "./ui.fixture";
 import { flushSync } from "react-dom";
-import { page } from "vitest/browser";
-import { expect, it, vi } from "vitest";
+import { page } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
 import { db, openVault, save, useVault } from "../application/vault.client";
 registerFixtureHooks();
 it("fetches device data only when device settings are opened", async () => {

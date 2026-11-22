@@ -2,7 +2,7 @@ import { type D1ItemRepository } from "../../../packages/db/src/index";
 import { workerEnv, unavailable } from "../../../tests/fixtures/cloudflare";
 import { requireValue } from "../../../tests/fixtures/required";
 import { pageSocketMessageSchema, pageMetadataSchema } from "../../../packages/shared/src/index";
-import { beforeEach, expect, vi, test } from "vitest";
+import { beforeEach, expect, vi, test } from "vite-plus/test";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { type Env } from "./index";

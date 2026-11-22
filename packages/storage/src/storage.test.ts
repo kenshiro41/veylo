@@ -3,7 +3,7 @@ const fail = () => {
 };
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { keyBundleSchema } from "@veylo/shared";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { LocalStore } from "./index";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 let db: LocalStore;

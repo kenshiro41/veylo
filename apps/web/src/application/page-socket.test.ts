@@ -1,5 +1,5 @@
 import { requireValue } from "../../../../tests/fixtures/required";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { VaultSocket } from "./page-socket.client";
 import { syncEvent } from "../../../../tests/fixtures/encrypted";
 class Socket extends EventTarget {

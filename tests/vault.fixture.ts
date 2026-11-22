@@ -1,6 +1,6 @@
 import { type SyncEvent, eventSchema, pullSchema } from "../packages/shared/src/index";
 import { jsonBody, requestPath } from "./fixtures/http";
-import { afterEach, beforeAll, beforeEach, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
 import { db, lockVault, openVault, useVault } from "../apps/web/src/application/vault.client";
 import { setup } from "../packages/crypto/src/index";
 export const password = "vault behavior test master password";

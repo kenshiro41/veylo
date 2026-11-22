@@ -6,7 +6,7 @@ import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixtur
 import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
 import { syncEvent } from "./fixtures/encrypted";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import {
   add,
   checkApproval,

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api, ApiError, setTurnstileHandler } from "./index";
 import { request } from "./transport";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";

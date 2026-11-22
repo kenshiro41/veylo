@@ -2,7 +2,7 @@ import { type Item, createItem } from "@veylo/core";
 import { type Root, createRoot } from "react-dom/client";
 import { type ComponentProps, createElement, Profiler } from "react";
 import { flushSync } from "react-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { Selector } from "@astryxdesign/core/Selector";
 import type * as Selectors from "@astryxdesign/core/Selector";
 import { useVault } from "../application/vault.client";

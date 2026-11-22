@@ -1,6 +1,6 @@
 import { registerFixtureHooks, initial, workspace } from "./ui.fixture";
-import { page } from "vitest/browser";
-import { expect, it } from "vitest";
+import { page } from "vite-plus/test/browser";
+import { expect, it } from "vite-plus/test";
 import { db, openVault, save, useVault } from "../application/vault.client";
 registerFixtureHooks();
 it("accepts a corrected 40-character tag at the 20-tag limit and persists it", async () => {

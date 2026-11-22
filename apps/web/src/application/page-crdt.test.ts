@@ -9,7 +9,7 @@ import {
   snapshotPage,
 } from "./page-crdt.client";
 import { requireValue } from "../../../../tests/fixtures/required";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it } from "vite-plus/test";
 import * as Y from "yjs";
 import { createItem } from "@veylo/core";
 import { decode, encode, decryptItem, encryptItem } from "@veylo/crypto";

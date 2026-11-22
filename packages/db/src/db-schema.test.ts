@@ -1,7 +1,7 @@
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 import { type Workspace } from "@veylo/shared";
 import { requireValue } from "../../../tests/fixtures/required";
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
 import { getTableConfig } from "drizzle-orm/sqlite-core";

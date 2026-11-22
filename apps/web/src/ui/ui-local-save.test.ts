@@ -1,7 +1,7 @@
 import { registerFixtureHooks, initial, workspace } from "./ui.fixture";
 import { requireValue } from "../../../../tests/fixtures/required";
-import { page, userEvent } from "vitest/browser";
-import { expect, it, vi } from "vitest";
+import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
 import { version as appVersion } from "../../../../package.json";
 import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
 import { encryptAttachment } from "@veylo/crypto";

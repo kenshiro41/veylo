@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { keyBundleSchema, type KeyBundle } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
 import { D1AccountRepository } from "./index";

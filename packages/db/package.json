@@ -10,5 +10,9 @@
     "@veylo/core": "workspace:*",
     "@veylo/shared": "workspace:*",
     "drizzle-orm": "0.45.4"
+  },
+  "devDependencies": {
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

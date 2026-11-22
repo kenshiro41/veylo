@@ -1,4 +1,4 @@
-import { vi, expect, it } from "vitest";
+import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {
@@ -67,7 +67,12 @@ it("rejects invalid deviceProof on login and reauth before touching credential c
   const wrongKey = await makeDeviceProof("login", "challenge", deviceId, attacker);
   expect(
     await result(
-      await call("/auth/login/verify", { response: authResponse, ...wrongKey }, "POST", authHeaders),
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, ...wrongKey },
+        "POST",
+        authHeaders,
+      ),
     ),
   ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   const wrongPurpose = await makeDeviceProof("reauth", "challenge", deviceId, enrolled);
@@ -124,7 +129,12 @@ it("handles wiped local keys and revoked-race safely in login/options and login/
   });
   expect(
     await result(
-      await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders),
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
     ),
   ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.advanceCounter).not.toHaveBeenCalled();
@@ -134,8 +144,14 @@ it("enrolls legacy approved device once on reauth", async () => {
   authentication();
   const { pair, deviceProof } = await makeDeviceProof("reauth", "challenge", deviceId);
   expect(
-    (await call("/auth/reauth/verify", { response: authResponse, deviceProof }, "POST", authHeaders))
-      .status,
+    (
+      await call(
+        "/auth/reauth/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      )
+    ).status,
   ).toBe(200);
   expect(accounts.enrollDeviceKey).toHaveBeenCalledWith(userId, deviceId, {
     signPublicKey: pair.signPublicKey,
@@ -208,11 +224,19 @@ it("verifies verification code and signed ECDH grant when approving a pending de
     grant,
   });
   accounts.approveDevice.mockResolvedValueOnce(true);
-  expect((await call(`/devices/${pendingId}/approve`, { targetKeyFingerprint: pending.fingerprint })).status).toBe(200);
+  expect(
+    (await call(`/devices/${pendingId}/approve`, { targetKeyFingerprint: pending.fingerprint }))
+      .status,
+  ).toBe(200);
   const syncedBundle = {
     ...bundle,
     kdf: null,
-    passkeyAccess: { v: 1 as const, keyVersion: 1, recovery: bundle.vaults[0].recovery, credentials: [] },
+    passkeyAccess: {
+      v: 1 as const,
+      keyVersion: 1,
+      recovery: bundle.vaults[0].recovery,
+      credentials: [],
+    },
   };
   accounts.account.mockResolvedValueOnce({
     id: userId,
@@ -221,7 +245,10 @@ it("verifies verification code and signed ECDH grant when approving a pending de
     recoveryPublicKey: null,
     accessKeyVersion: 1,
   });
-  expect((await call(`/devices/${pendingId}/approve`, { targetKeyFingerprint: pending.fingerprint })).status).toBe(400);
+  expect(
+    (await call(`/devices/${pendingId}/approve`, { targetKeyFingerprint: pending.fingerprint }))
+      .status,
+  ).toBe(400);
 });
 
 it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", async () => {
@@ -263,7 +290,10 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
     (await call("/devices/grant/claim", { deviceProof: attacker.deviceProof }, "POST", authHeaders))
       .status,
   ).toBe(403);
-  accounts.getDeviceGrant.mockResolvedValueOnce({ grant, approverSignPublicKey: pair.signPublicKey });
+  accounts.getDeviceGrant.mockResolvedValueOnce({
+    grant,
+    approverSignPublicKey: pair.signPublicKey,
+  });
   expect(
     await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
   ).toEqual({
@@ -541,7 +571,10 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
     await result(
       await call(
         "/auth/passkeys/verify",
-        { response: { ...bareResponse, id: "cred-named", rawId: "cred-named" }, passkeyName: "My Key" },
+        {
+          response: { ...bareResponse, id: "cred-named", rawId: "cred-named" },
+          passkeyName: "My Key",
+        },
         "POST",
         authHeaders,
       ),

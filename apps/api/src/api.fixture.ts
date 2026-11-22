@@ -1,6 +1,6 @@
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { unusedDatabase } from "../../../tests/fixtures/cloudflare";
-import { type MockInstance, afterEach, beforeEach, vi } from "vitest";
+import { type MockInstance, afterEach, beforeEach, vi } from "vite-plus/test";
 import { app, type Env } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.

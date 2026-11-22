@@ -1,7 +1,7 @@
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 import { D1ItemRepository } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 registerFixtureHooks();
 it("authorizes each history page against the current session and membership", async () => {
   const owner = await register();

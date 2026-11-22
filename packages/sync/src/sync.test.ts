@@ -3,7 +3,7 @@ const fail = (key: string) => {
 };
 import { registerFixtureHooks, vaultId, encrypted, server, store } from "./sync.fixture";
 import { type EncryptedItem } from "@veylo/shared";
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
 import { applyReceivedEvent, synchronize } from "./index";
 registerFixtureHooks();

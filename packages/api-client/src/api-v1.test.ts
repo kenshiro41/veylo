@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { backupSchema } from "@veylo/shared";
 import { api } from "./index";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
@@ -48,7 +48,12 @@ function createEndpointFixtures() {
     hasRecoveryKey: true,
     keyFingerprint: fp,
   };
-  const authOptions = { challenge: "challenge", deviceId, newDevice: false, enrollDeviceKey: false };
+  const authOptions = {
+    challenge: "challenge",
+    deviceId,
+    newDevice: false,
+    enrollDeviceKey: false,
+  };
   const regOptions = {
     challenge: "challenge",
     rp: { name: "Veylo", id: "localhost" },
@@ -118,7 +123,10 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/auth/register/verify", f.session],
     ["POST /api/auth/reauth/options", f.authOptions],
     ["POST /api/auth/reauth/verify", { ok: true }],
-    ["GET /api/auth/passkeys", [{ id: "cred-1", unlocks: true, deviceType: "multiDevice", backedUp: true }]],
+    [
+      "GET /api/auth/passkeys",
+      [{ id: "cred-1", unlocks: true, deviceType: "multiDevice", backedUp: true }],
+    ],
     ["POST /api/auth/passkeys/options", f.regOptions],
     ["POST /api/auth/passkeys/verify", { version: 2 }],
     ["POST /api/auth/passkeys/cred%2F1/revoke", { ok: true, sessionEnded: false }],
@@ -209,7 +217,10 @@ it("calls versioned auth, account, and device endpoints with validation", async 
     }),
   ).toEqual({ version: 2 });
   expect(await api.v1.auth.passkeys.revoke("cred/1")).toEqual({ ok: true, sessionEnded: false });
-  expect(await api.v1.account.recoveryKey.options()).toEqual({ challenge: "c", deviceId: f.deviceId });
+  expect(await api.v1.account.recoveryKey.options()).toEqual({
+    challenge: "c",
+    deviceId: f.deviceId,
+  });
   await api.v1.account.recoveryKey.verify({
     recoveryPublicKey: f.fp,
     deviceProof: f.deviceProof,

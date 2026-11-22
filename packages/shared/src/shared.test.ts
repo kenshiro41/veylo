@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import {
   attachmentSchema,
   backupSchema,
@@ -228,7 +228,12 @@ it("formats verification codes without ambiguous characters and validates device
   const pub = "A".repeat(64);
   const sig = "B".repeat(86);
   expect(
-    deviceProofSchema.parse({ deviceId, signPublicKey: pub, encryptPublicKey: pub, signature: sig }),
+    deviceProofSchema.parse({
+      deviceId,
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      signature: sig,
+    }),
   ).toBeTruthy();
   const grant = deviceKeyGrantSchema.parse({
     id: crypto.randomUUID(),
@@ -288,7 +293,15 @@ it("formats verification codes without ambiguous characters and validates device
     reauthOptionsResponseSchema.parse({ challenge: "c", deviceId, enrollDeviceKey: true })
       .enrollDeviceKey,
   ).toBe(true);
-  expect(deviceProofTranscript({ purpose: "login", challenge: "c", deviceId, signPublicKey: pub, encryptPublicKey: pub })).toContain('"login"');
+  expect(
+    deviceProofTranscript({
+      purpose: "login",
+      challenge: "c",
+      deviceId,
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+    }),
+  ).toContain('"login"');
   expect(
     deviceGrantAAD({
       grantId: grant.id,

@@ -2,7 +2,7 @@ import { testSession } from "./fixtures/session";
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { workspaceSchema } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import {
   add,
   switchWorkspace,

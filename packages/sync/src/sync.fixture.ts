@@ -1,6 +1,6 @@
 import { type Mutation, type SyncEvent } from "@veylo/shared";
 import { requireValue } from "../../../tests/fixtures/required";
-import { afterEach, vi } from "vitest";
+import { afterEach, vi } from "vite-plus/test";
 import { LocalStore } from "@veylo/storage";
 import { ApiError } from "@veylo/api-client";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";

@@ -20,7 +20,7 @@ import {
 } from "../apps/web/src/application/vault.client";
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { requireValue } from "./fixtures/required";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace } from "../packages/crypto/src/index";
 registerFixtureHooks();

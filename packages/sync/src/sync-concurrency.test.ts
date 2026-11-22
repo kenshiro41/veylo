@@ -1,7 +1,7 @@
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 import { type Mutation, encryptedItemSchema } from "@veylo/shared";
 import { requireValue } from "../../../tests/fixtures/required";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { synchronize } from "./index";
 import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";

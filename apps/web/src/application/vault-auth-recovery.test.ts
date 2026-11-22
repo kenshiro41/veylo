@@ -1,5 +1,5 @@
 import { testSession } from "../../../../tests/fixtures/session";
-import { vi, expect, it } from "vitest";
+import { vi, expect, it } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("./passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };

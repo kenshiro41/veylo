@@ -10,7 +10,7 @@ import {
 } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
 import { requestPath } from "./fixtures/http";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import {
   backup,
   createWorkspace,

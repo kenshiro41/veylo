@@ -1,5 +1,5 @@
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
 import { synchronize } from "./index";
 registerFixtureHooks();

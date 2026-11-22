@@ -3,7 +3,7 @@ const fail = () => {
 };
 import { type Backup } from "@veylo/shared";
 import { requireValue } from "../../../../tests/fixtures/required";
-import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import { LocalStore } from "@veylo/storage";
 import { createItem } from "@veylo/core";
 import { setup, encryptItem, encryptAttachment, createBackup } from "@veylo/crypto";

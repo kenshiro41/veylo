@@ -4,7 +4,7 @@ import { recordSchema, type EncryptedItem, mutationSchema } from "../packages/sh
 import { requireValue } from "./fixtures/required";
 import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import {
   switchWorkspace,
   db,

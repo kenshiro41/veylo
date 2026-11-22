@@ -3,7 +3,7 @@ const fail = () => {
 };
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { requireValue } from "./fixtures/required";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import {
   attachmentUrl,
   backup,

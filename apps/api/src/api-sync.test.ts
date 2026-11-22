@@ -1,4 +1,4 @@
-import { vi, expect, it } from "vitest";
+import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {

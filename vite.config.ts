@@ -1,8 +1,10 @@
 import { defineConfig } from "vite-plus";
-import { playwright } from "@vitest/browser-playwright";
+import { playwright } from "vite-plus/test/browser-playwright";
+import oxlintConfig from "./.oxlintrc.json";
 import { d1Command } from "./tests/fixtures/d1-command";
+
 export default defineConfig({
-  fmt: { printWidth: 100 },
+  fmt: { printWidth: 100, ignorePatterns: oxlintConfig.ignorePatterns },
   server: { preTransformRequests: false },
   optimizeDeps: {
     entries: ["apps/web/src/ui/*.tsx"],

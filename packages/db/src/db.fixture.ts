@@ -1,6 +1,6 @@
 import { type Mutation, keyBundleSchema } from "@veylo/shared";
-import { afterAll, beforeAll, vi } from "vitest";
-import { commands } from "vitest/browser";
+import { afterAll, beforeAll, vi } from "vite-plus/test";
+import { commands } from "vite-plus/test/browser";
 import { D1AccountRepository, D1ItemRepository } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
 import legacy from "../../../tests/fixtures/legacy-backup.json";

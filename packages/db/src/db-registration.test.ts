@@ -1,6 +1,6 @@
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 import { requireValue } from "../../../tests/fixtures/required";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { database, eq, schema, D1AccountRepository } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
 registerFixtureHooks();

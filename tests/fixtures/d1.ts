@@ -1,5 +1,5 @@
 import { type D1PreparedStatement, type D1Result } from "@cloudflare/workers-types";
-import { commands } from "vitest/browser";
+import { commands } from "vite-plus/test/browser";
 import { type Statement } from "./d1-command";
 import { requireValue } from "./required";
 import { unavailable } from "./cloudflare";

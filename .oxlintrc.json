@@ -22,7 +22,9 @@
     "**/public/**",
     "**/generated/**",
     "**/dist/**",
-    "**/routeTree.gen.ts"
+    "**/routeTree.gen.ts",
+    "**/.serena/**",
+    "**/.cache/**"
   ],
   "rules": {
     "complexity": [

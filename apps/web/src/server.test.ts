@@ -1,5 +1,5 @@
 import { workerEnv } from "../../../tests/fixtures/cloudflare";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import server from "./server";
 const handlers = vi.hoisted(() => ({
   html: vi.fn<(request: Request, options: { context: { nonce: string } }) => Promise<Response>>(),

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { deviceRecoveryTranscript, recoveryRegistrationTranscript } from "@veylo/shared";
 import {
   addPasskeyWrapWithAccessKey,
@@ -34,11 +34,15 @@ it("generates non-extractable device keys, proves possession, and detects tamper
   const device = await generateDeviceKeyPair(deviceId);
   expect(device.signPrivateKey.extractable).toBe(false);
   expect(device.encryptPrivateKey.extractable).toBe(false);
-  expect(await computeDeviceFingerprint(deviceId, device.signPublicKey, device.encryptPublicKey)).toBe(
-    device.fingerprint,
-  );
   expect(
-    await computeDeviceFingerprint(crypto.randomUUID(), device.signPublicKey, device.encryptPublicKey),
+    await computeDeviceFingerprint(deviceId, device.signPublicKey, device.encryptPublicKey),
+  ).toBe(device.fingerprint);
+  expect(
+    await computeDeviceFingerprint(
+      crypto.randomUUID(),
+      device.signPublicKey,
+      device.encryptPublicKey,
+    ),
   ).not.toBe(device.fingerprint);
 
   const challenge = "test-challenge-123";
@@ -127,9 +131,15 @@ it("wraps and unwraps VAK across devices with ECDH+HKDF+AES-GCM and rejects tamp
   expect(unwrapped).toEqual(created.vakBytes);
 
   const vault = created.bundle.vaults[0];
-  const note = await encryptItem(itemKey(created.keys, { vaultId: vault.id, keyVersion: 1 }), vault.id, 1, crypto.randomUUID(), {
-    title: "synced",
-  });
+  const note = await encryptItem(
+    itemKey(created.keys, { vaultId: vault.id, keyVersion: 1 }),
+    vault.id,
+    1,
+    crypto.randomUUID(),
+    {
+      title: "synced",
+    },
+  );
   const targetKeys = await unlockWithAccessKey(created.bundle, unwrapped);
   expect(await decryptItem(itemKey(targetKeys, note), note)).toEqual({ title: "synced" });
 
@@ -238,7 +248,9 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
   const migrated = await enableDeviceKeyAccess(legacy.bundle, legacy.recoveryKey, legacy.keys);
   expect(migrated.bundle.kdf).toBeNull();
   expect(migrated.bundle.passkeyAccess?.credentials).toEqual([]);
-  await expect(unlock(migrated.bundle, "a long legacy master password")).rejects.toThrow("パスキー");
+  await expect(unlock(migrated.bundle, "a long legacy master password")).rejects.toThrow(
+    "パスキー",
+  );
 
   const opened = await unlockWithAccessKey(migrated.bundle, migrated.vakBytes);
   expect(await decryptItem(itemKey(opened, oldNote), oldNote)).toEqual({ title: "legacy" });
