@@ -171,6 +171,10 @@ export async function wrapVaultAccessKeyForDevice(params: {
   const grantId = params.grantId ?? crypto.randomUUID();
   const createdAt = params.createdAt ?? Date.now();
   const approverKind = params.approverKind ?? "device";
+  const approverSignPublicKey =
+    approverKind === "recovery"
+      ? recoveryPublicKeySchema.parse(params.approverSignPublicKey)
+      : devicePublicKeySchema.parse(params.approverSignPublicKey);
   const ephemeral = await crypto.subtle.generateKey(ECDH_ALGO, false, ["deriveBits"]);
   const ephemeralPublicKey = devicePublicKeySchema.parse(
     encode(new Uint8Array(await crypto.subtle.exportKey("spki", ephemeral.publicKey))),
@@ -179,6 +183,8 @@ export async function wrapVaultAccessKeyForDevice(params: {
     grantId,
     userId: params.userId,
     approverDeviceId: params.approverDeviceId,
+    approverKind,
+    approverSignPublicKey,
     targetDeviceId: params.targetDeviceId,
     ephemeralPublicKey,
     targetSignPublicKey: params.targetSignPublicKey,
@@ -191,7 +197,8 @@ export async function wrapVaultAccessKeyForDevice(params: {
     grantId,
     userId: params.userId,
     approverDeviceId: params.approverDeviceId,
-    approverSignPublicKey: params.approverSignPublicKey,
+    approverKind,
+    approverSignPublicKey,
     targetDeviceId: params.targetDeviceId,
     targetSignPublicKey: params.targetSignPublicKey,
     targetEncryptPublicKey: params.targetEncryptPublicKey,
@@ -232,6 +239,7 @@ export async function verifyDeviceGrantSignature(params: {
     grantId: grant.id,
     userId,
     approverDeviceId: grant.approverDeviceId,
+    approverKind: grant.approverKind,
     approverSignPublicKey: approverPublicKey,
     targetDeviceId: grant.targetDeviceId,
     targetSignPublicKey,
@@ -251,10 +259,16 @@ export async function unwrapVaultAccessKeyForDevice(params: {
   userId: string;
   approverPublicKey: string;
   targetDevice: DeviceKeyPair;
+  expectedAccessKeyVersion?: number;
 }): Promise<Uint8Array> {
   const { grant, userId, approverPublicKey, targetDevice } = params;
   if (grant.targetDeviceId !== targetDevice.deviceId)
     throw new Error("この端末向けの鍵共有データではありません");
+  if (
+    params.expectedAccessKeyVersion !== undefined &&
+    grant.accessKeyVersion !== params.expectedAccessKeyVersion
+  )
+    throw new Error("端末の鍵共有世代が一致しません");
   const verified = await verifyDeviceGrantSignature({
     grant,
     userId,
@@ -267,6 +281,8 @@ export async function unwrapVaultAccessKeyForDevice(params: {
     grantId: grant.id,
     userId,
     approverDeviceId: grant.approverDeviceId,
+    approverKind: grant.approverKind,
+    approverSignPublicKey: approverPublicKey,
     targetDeviceId: grant.targetDeviceId,
     ephemeralPublicKey: grant.ephemeralPublicKey,
     targetSignPublicKey: targetDevice.signPublicKey,

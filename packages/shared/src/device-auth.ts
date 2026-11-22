@@ -140,6 +140,8 @@ export function deviceGrantAAD(input: {
   grantId: string;
   userId: string;
   approverDeviceId: string;
+  approverKind: "device" | "recovery";
+  approverSignPublicKey: string;
   targetDeviceId: string;
   ephemeralPublicKey: string;
   targetSignPublicKey: string;
@@ -153,6 +155,8 @@ export function deviceGrantAAD(input: {
     input.grantId,
     input.userId,
     input.approverDeviceId,
+    input.approverKind,
+    input.approverSignPublicKey,
     input.targetDeviceId,
     input.ephemeralPublicKey,
     input.targetSignPublicKey,
@@ -165,6 +169,7 @@ export function deviceGrantSignTranscript(input: {
   grantId: string;
   userId: string;
   approverDeviceId: string;
+  approverKind: "device" | "recovery";
   approverSignPublicKey: string;
   targetDeviceId: string;
   targetSignPublicKey: string;
@@ -181,6 +186,7 @@ export function deviceGrantSignTranscript(input: {
     input.grantId,
     input.userId,
     input.approverDeviceId,
+    input.approverKind,
     input.approverSignPublicKey,
     input.targetDeviceId,
     input.targetSignPublicKey,

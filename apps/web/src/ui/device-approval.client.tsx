@@ -134,7 +134,11 @@ function useLinkedDeviceApproval(id: string, linkFingerprint?: string) {
   const approveMutation = useMutation({
     mutationFn: () => {
       if (!target) throw new Error("承認対象の端末が見つかりません");
-      return approveDevice(target, target.keyFingerprint ? effectiveCode : undefined);
+      return approveDevice(
+        target,
+        target.keyFingerprint ? effectiveCode : undefined,
+        !code ? linkFingerprint : undefined,
+      );
     },
     onSuccess: invalidate,
   });

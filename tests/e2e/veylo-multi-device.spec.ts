@@ -1,7 +1,11 @@
 import { type Browser, type CDPSession, expect, type Page, test } from "@playwright/test";
 import { api, passkey, registerFixtureHooks } from "./veylo.fixture";
 import { humanCookie } from "../fixtures/human";
-import { deviceSchema, sessionSchema } from "../../packages/shared/src/index";
+import {
+  deviceGrantClaimResponseSchema,
+  deviceSchema,
+  sessionSchema,
+} from "../../packages/shared/src/index";
 
 registerFixtureHooks();
 
@@ -258,5 +262,87 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await userB.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
   await expect(userB.locator(".workspace-select button")).toHaveText("チーム共有");
   await userBCtx.close();
+  await device2.ctx.close();
+});
+
+test("rejects approver-side key substitution and tampered DeviceKeyGrant claim end-to-end", async ({
+  page,
+  browser,
+}) => {
+  const { auth: initialAuth } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("鍵共有負例テスト");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  const device2 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device2.auth, initialAuth);
+
+  const decoySpki = Buffer.from(
+    await crypto.subtle.exportKey(
+      "spki",
+      (
+        await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+          "deriveBits",
+        ])
+      ).publicKey,
+    ),
+  ).toString("base64url");
+
+  let approvePosts = 0;
+  await page.route(`**/api/devices/${device2.deviceId}/approve`, (route) => {
+    approvePosts++;
+    return route.continue();
+  });
+  await page.route("**/api/devices", async (route) => {
+    const response = await route.fetch();
+    const list = deviceSchema.array().parse(await response.json());
+    const tampered = list.map((d) =>
+      d.id === device2.deviceId ? { ...d, encryptPublicKey: decoySpki } : d,
+    );
+    await route.fulfill({ response, json: tampered });
+  });
+
+  await openDeviceSettings(page);
+  await page.getByLabel("新しい端末の確認コード").fill(device2.code);
+  await page
+    .locator(".device-row")
+    .filter({ hasText: device2.deviceId.slice(0, 8) })
+    .getByRole("button", { name: "承認", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText("公開鍵とフィンガープリントが一致しません");
+  expect(approvePosts).toBe(0);
+  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+
+  // Register /claim tamper before approval because device2 polls approval every 5s.
+  let tamperClaim = true;
+  let claimAttempts = 0;
+  await device2.page.route("**/api/devices/grant/claim", async (route) => {
+    claimAttempts++;
+    const response = await route.fetch();
+    if (!tamperClaim) {
+      await route.fulfill({ response });
+      return;
+    }
+    const payload = deviceGrantClaimResponseSchema.parse(await response.json());
+    const tamperedPayload = {
+      ...payload,
+      grant: { ...payload.grant, signature: "A".repeat(86) },
+    };
+    await route.fulfill({ response, json: tamperedPayload });
+  });
+
+  await page.unroute("**/api/devices");
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  expect(approvePosts).toBe(1);
+  await copyCredentials(initialAuth, device2.auth);
+
+  await expect(device2.page.getByRole("alert")).toContainText("署名を検証できませんでした");
+  expect(claimAttempts).toBeGreaterThanOrEqual(1);
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveCount(0);
+  await device2.page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+
+  tamperClaim = false;
+  await device2.page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("鍵共有負例テスト");
   await device2.ctx.close();
 });

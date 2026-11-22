@@ -484,10 +484,20 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
     targetEncryptPublicKey: dev2.encryptPublicKey,
     accessKeyVersion: 2,
   });
+  const nextSyncedBundle = {
+    ...bundle,
+    kdf: null,
+    passkeyAccess: {
+      v: 1 as const,
+      keyVersion: 2,
+      recovery: bundle.vaults[0].recovery,
+      credentials: [],
+    },
+  };
   expect(
     (
       await call("/keys", {
-        bundle,
+        bundle: nextSyncedBundle,
         baseVersion: 1,
         nextAccessKeyVersion: 2,
         grants: [g1],
@@ -498,7 +508,7 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
   expect(
     await result(
       await call("/keys", {
-        bundle,
+        bundle: nextSyncedBundle,
         baseVersion: 1,
         nextAccessKeyVersion: 2,
         grants: [g1, g2],
@@ -584,4 +594,293 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
     userId,
     expect.objectContaining({ id: "cred-named", name: "My Key", deviceType: "multiDevice" }),
   );
+});
+
+it("rejects forged, replayed, cross-device/user, and unauthorized device key grants at API routes", async () => {
+  const approver = await generateDeviceKeyPair(deviceId);
+  const pendingId = crypto.randomUUID();
+  const pending = await generateDeviceKeyPair(pendingId);
+  const otherId = crypto.randomUUID();
+  const other = await generateDeviceKeyPair(otherId);
+  const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
+
+  accounts.deviceById.mockImplementation(async (_u: string, id: string) => {
+    if (id === pendingId)
+      return {
+        id: pendingId,
+        userId,
+        status: "pending",
+        signPublicKey: pending.signPublicKey,
+        encryptPublicKey: pending.encryptPublicKey,
+        keyFingerprint: pending.fingerprint,
+      };
+    if (id === deviceId)
+      return {
+        id: deviceId,
+        userId,
+        status: "approved",
+        signPublicKey: approver.signPublicKey,
+        encryptPublicKey: approver.encryptPublicKey,
+        keyFingerprint: approver.fingerprint,
+      };
+    return undefined;
+  });
+
+  const validApproveGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: vak,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: pendingId,
+    targetSignPublicKey: pending.signPublicKey,
+    targetEncryptPublicKey: pending.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  const badGrants = [
+    { ...validApproveGrant, approverDeviceId: otherId },
+    { ...validApproveGrant, targetDeviceId: otherId },
+    { ...validApproveGrant, approverKind: "recovery" as const },
+    { ...validApproveGrant, accessKeyVersion: 2 },
+    { ...validApproveGrant, signature: "A".repeat(86) },
+    await wrapVaultAccessKeyForDevice({
+      vakBytes: vak,
+      userId: crypto.randomUUID(),
+      approverDeviceId: deviceId,
+      approverSignKey: approver.signPrivateKey,
+      approverSignPublicKey: approver.signPublicKey,
+      targetDeviceId: pendingId,
+      targetSignPublicKey: pending.signPublicKey,
+      targetEncryptPublicKey: pending.encryptPublicKey,
+      accessKeyVersion: 1,
+    }),
+  ];
+  for (const grant of badGrants) {
+    expect(
+      (
+        await call(`/devices/${pendingId}/approve`, {
+          targetKeyFingerprint: pending.fingerprint,
+          expectedAccessKeyVersion: 1,
+          grant,
+        })
+      ).status,
+    ).toBe(403);
+  }
+  accounts.approveDevice.mockResolvedValueOnce(false);
+  expect(
+    (
+      await call(`/devices/${pendingId}/approve`, {
+        targetKeyFingerprint: pending.fingerprint,
+        expectedAccessKeyVersion: 1,
+        grant: validApproveGrant,
+      })
+    ).status,
+  ).toBe(409);
+
+  // /devices/grant/self negative cases
+  const selfGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: vak,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: approver.signPublicKey,
+    targetEncryptPublicKey: approver.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  expect(
+    (await call("/devices/grant/self", { grant: { ...selfGrant, accessKeyVersion: 2 } })).status,
+  ).toBe(409);
+  expect(
+    (await call("/devices/grant/self", { grant: { ...selfGrant, approverDeviceId: otherId } }))
+      .status,
+  ).toBe(403);
+  expect(
+    (await call("/devices/grant/self", { grant: { ...selfGrant, targetDeviceId: otherId } }))
+      .status,
+  ).toBe(403);
+  expect(
+    (
+      await call("/devices/grant/self", {
+        grant: await wrapVaultAccessKeyForDevice({
+          vakBytes: vak,
+          userId: crypto.randomUUID(),
+          approverDeviceId: deviceId,
+          approverSignKey: approver.signPrivateKey,
+          approverSignPublicKey: approver.signPublicKey,
+          targetDeviceId: deviceId,
+          targetSignPublicKey: approver.signPublicKey,
+          targetEncryptPublicKey: approver.encryptPublicKey,
+          accessKeyVersion: 1,
+        }),
+      })
+    ).status,
+  ).toBe(403);
+  const recoveryGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: vak,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: recoveryAuth.privateKey,
+    approverSignPublicKey: recoveryAuth.publicKey,
+    approverKind: "recovery",
+    targetDeviceId: deviceId,
+    targetSignPublicKey: approver.signPublicKey,
+    targetEncryptPublicKey: approver.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  expect((await call("/devices/grant/self", { grant: recoveryGrant })).status).toBe(409);
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle,
+    bundleVersion: 1,
+    recoveryPublicKey: recoveryAuth.publicKey,
+    accessKeyVersion: 1,
+  });
+  expect(
+    (await call("/devices/grant/self", { grant: { ...recoveryGrant, signature: "A".repeat(86) } }))
+      .status,
+  ).toBe(403);
+
+  // /devices/grant/claim negative cases
+  const claimProof = await makeDeviceProof("device-grant", "claim-ch", deviceId, approver);
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    userId,
+    sessionId: "other-session",
+    deviceId,
+    challenge: "claim-ch",
+  });
+  expect(
+    (
+      await call(
+        "/devices/grant/claim",
+        { deviceProof: claimProof.deviceProof },
+        "POST",
+        authHeaders,
+      )
+    ).status,
+  ).toBe(400);
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    userId,
+    sessionId: session.id,
+    deviceId,
+    challenge: "claim-ch",
+  });
+  const wrongPurposeProof = await makeDeviceProof("login", "claim-ch", deviceId, approver);
+  expect(
+    (
+      await call(
+        "/devices/grant/claim",
+        { deviceProof: wrongPurposeProof.deviceProof },
+        "POST",
+        authHeaders,
+      )
+    ).status,
+  ).toBe(403);
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    userId,
+    sessionId: session.id,
+    deviceId,
+    challenge: "claim-ch",
+  });
+  accounts.getDeviceGrant.mockResolvedValueOnce(undefined);
+  expect(
+    (
+      await call(
+        "/devices/grant/claim",
+        { deviceProof: claimProof.deviceProof },
+        "POST",
+        authHeaders,
+      )
+    ).status,
+  ).toBe(404);
+
+  // /keys accessKeyVersion and grant validation negative cases
+  const syncedV2 = {
+    ...bundle,
+    kdf: null,
+    passkeyAccess: {
+      v: 1 as const,
+      keyVersion: 2,
+      recovery: bundle.vaults[0].recovery,
+      credentials: [],
+    },
+  };
+  expect((await call("/keys", { bundle: syncedV2, baseVersion: 1 })).status).toBe(400);
+  expect(
+    (
+      await call("/keys", {
+        bundle,
+        baseVersion: 1,
+        nextAccessKeyVersion: 2,
+        grants: [selfGrant],
+      })
+    ).status,
+  ).toBe(400);
+  accounts.approvedDevicesWithKeys.mockResolvedValue([
+    {
+      id: deviceId,
+      signPublicKey: approver.signPublicKey,
+      encryptPublicKey: approver.encryptPublicKey,
+      keyFingerprint: approver.fingerprint,
+    },
+    {
+      id: otherId,
+      signPublicKey: other.signPublicKey,
+      encryptPublicKey: other.encryptPublicKey,
+      keyFingerprint: other.fingerprint,
+    },
+  ]);
+  const gSelfV2 = await wrapVaultAccessKeyForDevice({
+    vakBytes: vak,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: approver.signPublicKey,
+    targetEncryptPublicKey: approver.encryptPublicKey,
+    accessKeyVersion: 2,
+  });
+  const gUnknownV2 = await wrapVaultAccessKeyForDevice({
+    vakBytes: vak,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: crypto.randomUUID(),
+    targetSignPublicKey: other.signPublicKey,
+    targetEncryptPublicKey: other.encryptPublicKey,
+    accessKeyVersion: 2,
+  });
+  expect(
+    (
+      await call("/keys", {
+        bundle: syncedV2,
+        baseVersion: 1,
+        nextAccessKeyVersion: 2,
+        grants: [gSelfV2, gSelfV2],
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await call("/keys", {
+        bundle: syncedV2,
+        baseVersion: 1,
+        nextAccessKeyVersion: 2,
+        grants: [gSelfV2, gUnknownV2],
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await call("/keys", {
+        bundle: syncedV2,
+        baseVersion: 1,
+        nextAccessKeyVersion: 2,
+        grants: [selfGrant],
+      })
+    ).status,
+  ).toBe(403);
 });

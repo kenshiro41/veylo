@@ -302,33 +302,37 @@ it("formats verification codes without ambiguous characters and validates device
       encryptPublicKey: pub,
     }),
   ).toContain('"login"');
-  expect(
-    deviceGrantAAD({
-      grantId: grant.id,
-      userId: deviceId,
-      approverDeviceId: deviceId,
-      targetDeviceId: deviceId,
-      ephemeralPublicKey: pub,
-      targetSignPublicKey: pub,
-      targetEncryptPublicKey: pub,
-      accessKeyVersion: 1,
-    }),
-  ).toContain("device-grant-aad");
-  expect(
-    deviceGrantSignTranscript({
-      grantId: grant.id,
-      userId: deviceId,
-      approverDeviceId: deviceId,
-      approverSignPublicKey: pub,
-      targetDeviceId: deviceId,
-      targetSignPublicKey: pub,
-      targetEncryptPublicKey: pub,
-      ephemeralPublicKey: pub,
-      wrappedKey: envelopeSchema.parse(legacy.manifest),
-      accessKeyVersion: 1,
-      createdAt: 1,
-    }),
-  ).toContain("device-grant-sig");
+  const aad = deviceGrantAAD({
+    grantId: grant.id,
+    userId: deviceId,
+    approverDeviceId: deviceId,
+    approverKind: "device",
+    approverSignPublicKey: pub,
+    targetDeviceId: deviceId,
+    ephemeralPublicKey: pub,
+    targetSignPublicKey: pub,
+    targetEncryptPublicKey: pub,
+    accessKeyVersion: 1,
+  });
+  expect(aad).toContain("device-grant-aad");
+  expect(aad).toContain('"device"');
+  expect(aad).toContain(pub);
+  const sigTranscript = deviceGrantSignTranscript({
+    grantId: grant.id,
+    userId: deviceId,
+    approverDeviceId: deviceId,
+    approverKind: "device",
+    approverSignPublicKey: pub,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pub,
+    targetEncryptPublicKey: pub,
+    ephemeralPublicKey: pub,
+    wrappedKey: envelopeSchema.parse(legacy.manifest),
+    accessKeyVersion: 1,
+    createdAt: 1,
+  });
+  expect(sigTranscript).toContain("device-grant-sig");
+  expect(sigTranscript).toContain('"device"');
   expect(
     deviceRecoveryTranscript({
       challenge: "c",

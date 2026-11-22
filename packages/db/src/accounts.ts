@@ -93,6 +93,34 @@ function keyUpdateSet(
       : {}),
   };
 }
+function grantUpdateConditions(
+  userId: string,
+  options?: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
+) {
+  const conditions = [];
+  if (options?.nextAccessKeyVersion !== undefined)
+    conditions.push(eq(users.accessKeyVersion, options.nextAccessKeyVersion - 1));
+  if (!options?.grants) return conditions;
+  const targetIds = JSON.stringify(options.grants.map((g) => g.targetDeviceId));
+  conditions.push(
+    sql`not exists (
+      select 1 from json_each(${targetIds}) as entry
+      where not exists (select 1 from devices d
+        where d.id = entry.value and d.user_id = ${userId} and d.status = 'approved')
+    )`,
+  );
+  if (options.nextAccessKeyVersion !== undefined)
+    conditions.push(
+      sql`not exists (
+        select 1 from devices d
+        where d.user_id = ${userId} and d.status = 'approved'
+          and d.sign_public_key is not null and d.encrypt_public_key is not null
+          and not exists (select 1 from json_each(${targetIds}) as entry where entry.value = d.id)
+      )`,
+    );
+  return conditions;
+}
+
 export class D1AccountRepository extends D1DeviceRepository {
   passkey(id: string) {
     return this.db.select().from(passkeys).where(eq(passkeys.id, id)).get();
@@ -411,6 +439,7 @@ export class D1AccountRepository extends D1DeviceRepository {
       eq(users.id, userId),
       eq(users.bundleVersion, baseVersion),
       this.authorized(userId),
+      ...grantUpdateConditions(userId, options),
       sql`not exists (
         select 1 from json_each(${JSON.stringify(bundle.passkeyAccess?.credentials ?? [])}) as entry
         where not exists (select 1 from passkeys
@@ -484,6 +513,28 @@ export class D1AccountRepository extends D1DeviceRepository {
       .from(devices)
       .where(eq(devices.userId, userId));
   }
+  private revokeCleanupStatements(userId: string, id: string) {
+    const revokedGuard = sql`exists (select 1 from devices d where d.id = ${id} and d.user_id = ${userId} and d.status = 'revoked')`;
+    return [
+      this.db
+        .delete(sessions)
+        .where(and(eq(sessions.deviceId, id), eq(sessions.userId, userId), revokedGuard)),
+      this.db
+        .delete(deviceKeyGrants)
+        .where(
+          and(
+            eq(deviceKeyGrants.targetDeviceId, id),
+            eq(deviceKeyGrants.userId, userId),
+            revokedGuard,
+          ),
+        ),
+    ];
+  }
+  private async handleDeviceChangeMiss(userId: string, revokingApproved: boolean): Promise<false> {
+    await this.assertAuthorized(userId);
+    if (revokingApproved) throw new Error("LAST_APPROVED_DEVICE");
+    return false;
+  }
   async changeDevice(userId: string, id: string, action: "approve" | "revoke") {
     const current = await this.db
       .select()
@@ -492,37 +543,25 @@ export class D1AccountRepository extends D1DeviceRepository {
       .get();
     if (!current || !canChangeDevice(current.status, action)) return false;
     const revokingApproved = action === "revoke" && current.status === "approved";
-    const changed = (
-      await this.db
-        .update(devices)
-        .set({ status: action === "approve" ? "approved" : "revoked" })
-        .where(
-          and(
-            eq(devices.id, id),
-            eq(devices.userId, userId),
-            eq(devices.status, current.status),
-            this.authorized(userId), // Check in the UPDATE so concurrent revocations cannot remove every approved device.
-            revokingApproved
-              ? sql`exists (select 1 from devices as other where other.user_id = ${userId}
+    const updateStmt = this.db
+      .update(devices)
+      .set({ status: action === "approve" ? "approved" : "revoked" })
+      .where(
+        and(
+          eq(devices.id, id),
+          eq(devices.userId, userId),
+          eq(devices.status, current.status),
+          this.authorized(userId), // Check in the UPDATE so concurrent revocations cannot remove every approved device.
+          revokingApproved
+            ? sql`exists (select 1 from devices as other where other.user_id = ${userId}
                 and other.id <> ${id} and other.status = 'approved')`
-              : undefined,
-          ),
-        )
-        .returning()
-        .all()
-    ).at(0);
-    if (!changed) {
-      await this.assertAuthorized(userId);
-      if (revokingApproved) throw new Error("LAST_APPROVED_DEVICE");
-      return false;
-    }
-    if (action === "revoke")
-      await this.db.batch([
-        this.db.delete(sessions).where(and(eq(sessions.deviceId, id), eq(sessions.userId, userId))),
-        this.db
-          .delete(deviceKeyGrants)
-          .where(and(eq(deviceKeyGrants.targetDeviceId, id), eq(deviceKeyGrants.userId, userId))),
-      ]);
+            : undefined,
+        ),
+      );
+    const cleanup = [];
+    if (action === "revoke") cleanup.push(...this.revokeCleanupStatements(userId, id));
+    const [updated] = await this.db.batch([updateStmt, ...cleanup]);
+    if (updated.meta.changes === 0) return this.handleDeviceChangeMiss(userId, revokingApproved);
     return true;
   }
   listSessions(userId: string) {

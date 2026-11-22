@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { deviceRecoveryTranscript, recoveryRegistrationTranscript } from "@veylo/shared";
+import {
+  deviceGrantSignTranscript,
+  deviceRecoveryTranscript,
+  recoveryRegistrationTranscript,
+} from "@veylo/shared";
 import {
   addPasskeyWrapWithAccessKey,
   computeDeviceFingerprint,
@@ -9,6 +13,8 @@ import {
   deriveRecoveryPublicKey,
   enableDeviceKeyAccess,
   encryptItem,
+  encode,
+  decode,
   generateDeviceKeyPair,
   generateRecoveryKey,
   itemKey,
@@ -293,4 +299,125 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
   expect(await decryptItem(itemKey(afterRotate, newNote), newNote)).toEqual({
     title: "after rotate",
   });
+});
+
+function flipBase64Byte(value: string) {
+  const bytes = decode(value);
+  bytes[0] ^= 0xff;
+  return encode(bytes);
+}
+
+it("rejects tampered grant fields, re-signed key substitutions, cross-target diversions, and stale versions", async () => {
+  const recoveryKey = generateRecoveryKey();
+  const created = await setupSyncedVault(recoveryKey);
+  const userId = created.bundle.id;
+  const approverId = crypto.randomUUID();
+  const targetId = crypto.randomUUID();
+  const approver = await generateDeviceKeyPair(approverId);
+  const target = await generateDeviceKeyPair(targetId);
+  const attacker = await generateDeviceKeyPair(approverId);
+  const otherTarget = await generateDeviceKeyPair(crypto.randomUUID());
+
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: created.vakBytes,
+    userId,
+    approverDeviceId: approverId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: targetId,
+    targetSignPublicKey: target.signPublicKey,
+    targetEncryptPublicKey: target.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+
+  const tamperedGrants = [
+    { ...grant, id: crypto.randomUUID() },
+    { ...grant, approverDeviceId: crypto.randomUUID() },
+    { ...grant, approverKind: "recovery" as const },
+    { ...grant, ephemeralPublicKey: attacker.encryptPublicKey },
+    { ...grant, wrappedKey: { ...grant.wrappedKey, iv: flipBase64Byte(grant.wrappedKey.iv) } },
+    { ...grant, wrappedKey: { ...grant.wrappedKey, data: flipBase64Byte(grant.wrappedKey.data) } },
+    { ...grant, signature: flipBase64Byte(grant.signature) },
+    { ...grant, createdAt: grant.createdAt + 1 },
+  ];
+  for (const mutated of tamperedGrants) {
+    await expect(
+      unwrapVaultAccessKeyForDevice({
+        grant: mutated,
+        userId,
+        approverPublicKey: approver.signPublicKey,
+        targetDevice: target,
+      }),
+    ).rejects.toThrow();
+  }
+
+  // Re-sign the same wrappedKey + ephemeralPublicKey under attacker's key without knowing VAK.
+  const forgedTranscript = deviceGrantSignTranscript({
+    grantId: grant.id,
+    userId,
+    approverDeviceId: grant.approverDeviceId,
+    approverKind: grant.approverKind,
+    approverSignPublicKey: attacker.signPublicKey,
+    targetDeviceId: grant.targetDeviceId,
+    targetSignPublicKey: target.signPublicKey,
+    targetEncryptPublicKey: target.encryptPublicKey,
+    ephemeralPublicKey: grant.ephemeralPublicKey,
+    wrappedKey: grant.wrappedKey,
+    accessKeyVersion: grant.accessKeyVersion,
+    createdAt: grant.createdAt,
+  });
+  const forgedSig = encode(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" },
+        attacker.signPrivateKey,
+        new TextEncoder().encode(forgedTranscript),
+      ),
+    ),
+  );
+  const resignedGrant = { ...grant, signature: forgedSig };
+  expect(
+    await verifyDeviceGrantSignature({
+      grant: resignedGrant,
+      userId,
+      approverPublicKey: attacker.signPublicKey,
+      targetSignPublicKey: target.signPublicKey,
+      targetEncryptPublicKey: target.encryptPublicKey,
+    }),
+  ).toBe(true);
+  await expect(
+    unwrapVaultAccessKeyForDevice({
+      grant: resignedGrant,
+      userId,
+      approverPublicKey: attacker.signPublicKey,
+      targetDevice: target,
+    }),
+  ).rejects.toThrow();
+
+  await expect(
+    unwrapVaultAccessKeyForDevice({
+      grant,
+      userId,
+      approverPublicKey: attacker.signPublicKey,
+      targetDevice: target,
+    }),
+  ).rejects.toThrow("署名");
+  await expect(
+    unwrapVaultAccessKeyForDevice({
+      grant,
+      userId,
+      approverPublicKey: approver.signPublicKey,
+      targetDevice: otherTarget,
+    }),
+  ).rejects.toThrow("この端末向け");
+  await expect(
+    unwrapVaultAccessKeyForDevice({
+      grant,
+      userId,
+      approverPublicKey: approver.signPublicKey,
+      targetDevice: target,
+      expectedAccessKeyVersion: 2,
+    }),
+  ).rejects.toThrow("世代");
+  created.vakBytes.fill(0);
 });

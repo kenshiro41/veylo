@@ -1,4 +1,5 @@
 import {
+  computeDeviceFingerprint,
   deriveRecoveryPublicKey,
   signRecoveryChallenge,
   unwrapAccessKeyWithRecovery,
@@ -33,32 +34,58 @@ export class VaultDevices {
   approveDevice = async (
     target: Pick<Device, "id" | "signPublicKey" | "encryptPublicKey" | "keyFingerprint">,
     verificationCode?: string,
+    expectedFingerprint?: string,
   ) => {
     const session = requireValue(useVault.getState().session);
     if (!session.approved) throw new Error("この端末はまだ承認されていません");
-    await reauthenticate();
     if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey) {
+      await reauthenticate();
       await api.v1.devices.approve(target.id, {});
       return;
     }
-    this.assertVerificationCode(target.keyFingerprint, verificationCode);
+    const verifiedTarget = await this.verifyEnrolledTarget(
+      {
+        id: target.id,
+        signPublicKey: target.signPublicKey,
+        encryptPublicKey: target.encryptPublicKey,
+        keyFingerprint: target.keyFingerprint,
+      },
+      verificationCode,
+      expectedFingerprint,
+    );
     const bundle = useVault.getState().bundle;
     if (!bundle || useVault.getState().phase !== "open")
       throw new Error("新しい端末を承認するには保管庫を開いてください");
+    await reauthenticate();
     if (!bundle.passkeyAccess) {
       await api.v1.devices.approve(target.id, {
-        targetKeyFingerprint: target.keyFingerprint,
+        targetKeyFingerprint: verifiedTarget.keyFingerprint,
         expectedAccessKeyVersion: 1,
       });
       return;
     }
-    await this.sendSignedApproval(session, {
-      id: target.id,
-      signPublicKey: target.signPublicKey,
-      encryptPublicKey: target.encryptPublicKey,
-      keyFingerprint: target.keyFingerprint,
-    });
+    await this.sendSignedApproval(session, verifiedTarget);
   };
+
+  private async verifyEnrolledTarget(
+    target: { id: string; signPublicKey: string; encryptPublicKey: string; keyFingerprint: string },
+    verificationCode: string | undefined,
+    expectedFingerprint: string | undefined,
+  ) {
+    const computedFingerprint = await computeDeviceFingerprint(
+      target.id,
+      target.signPublicKey,
+      target.encryptPublicKey,
+    );
+    if (computedFingerprint !== target.keyFingerprint)
+      throw new Error("承認対象端末の公開鍵とフィンガープリントが一致しません");
+    if (expectedFingerprint && computedFingerprint !== expectedFingerprint)
+      throw new Error(
+        "確認コードが一致しません。新しい端末に表示されているコードを確認してください",
+      );
+    this.assertVerificationCode(computedFingerprint, verificationCode);
+    return { ...target, keyFingerprint: computedFingerprint };
+  }
 
   private assertVerificationCode(fingerprint: string, input: string | undefined) {
     const expectedCode = formatVerificationCode(fingerprint);

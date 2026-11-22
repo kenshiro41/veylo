@@ -48,9 +48,23 @@ WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分�
 
 新しいブラウザは Passkey 認証後も `pending` となり、既存の `approved` 端末による承認または2要素復旧を完了するまで鍵束 / 同期 / 添付などの保護 API にアクセスできません。承認前にサーバーから受け取られる秘密は存在せず、クライアントは端末ごとの IndexedDB (`db.meta`) に生成した **非 extractable** な P-256 ECDSA（署名）+ ECDH（鍵交換）ペアを保持し、登録・ログイン・再認証・鍵共有取得・2要素復旧のたびにワンタイム challenge へ署名した `deviceProof` を検証します。
 
-承認待ちの画面は端末鍵フィンガープリントの80bitから変換した16文字の確認コード（`XXXX-XXXX-XXXX-XXXX`）、端末 ID 全体、および `#approve-device=<deviceId>.<fingerprint>` の承認リンクを提供します。承認済み端末側では Passkey 再認証と保管庫の解除に加えて確認コード（またはリンク内フィンガープリント）の一致を確認し、一時 ECDH + HKDF-SHA-256（`"veylo:device-grant:1"`、送信先/承認者 ID・公開鍵・`accessKeyVersion` を含む AAD）で 256bit Vault Access Key（`VAK`）を AES-GCM ラップし、承認者端末の ECDSA 秘密鍵で署名した `device_key_grants` をアップロードします。従来のマスターパスワード方式（`kdf !== null`）に限り `VAK` が存在しないため、コード / フィンガープリント照合のみで承認し新端末側でマスターパスワードにより復号します。サーバーは状態遷移（`pending -> approved` または `rejected`）と `targetKeyFingerprint`・承認者署名を原子的 D1 バッチで検証し、確認後の `device_key_grants` 取得も新端末の `deviceProof` で制限します。
+承認待ちの画面は端末鍵フィンガープリントの80bitから変換した16文字の確認コード（`XXXX-XXXX-XXXX-XXXX`）、端末 ID 全体、および `#approve-device=<deviceId>.<fingerprint>` の承認リンクを提供します。承認済み端末側では確認コード（またはリンク内フィンガープリント）の一致を確認する前に、受信した公開鍵ペア `(targetId, signPublicKey, encryptPublicKey)` から `deviceBindingTranscript` の SHA-256 フィンガープリントを再計算してサーバー提示の `keyFingerprint`（およびリンク内 `fingerprint`）との一致を検証します。そのうえで保管庫の解除と Passkey 再認証を行い、一時 ECDH + HKDF-SHA-256（salt: `"veylo:device-grant:1"`、info/AAD である `deviceGrantAAD` に grant ID・ユーザーID・承認者種別・承認者公開鍵・双方の端末ID・送信先公開鍵・`accessKeyVersion` を固定）で 256bit Vault Access Key（`VAK`）を AES-GCM ラップし、承認側端末の ECDSA 秘密鍵で `deviceGrantSignTranscript`（同じく `approverKind` を含む全属性を網羅）に署名して `device_key_grants` をアップロードします。従来のマスターパスワード方式（`kdf !== null`）に限り `VAK` が存在しないため、コード / フィンガープリント照合のみで承認し新端末側でマスターパスワードにより復号します。サーバーは状態遷移（`pending -> approved` または `rejected`）、承認者セッションと端末一致、`targetKeyFingerprint`・承認者署名を原子的 D1 バッチで検証し、確認後の `device_key_grants` 取得も承認済みセッション・承認済み対象端末・新端末の `deviceProof` で制限します。
 
-この端末間 ECDH + ECDSA 鍵共有と Ed25519 復旧認証により、承認者・新端末双方の公開鍵や鍵共有内容を改ざん・すり替えしようとするサーバーや中間者は確認コード照合および署名検証で検出されます（アプリの JavaScript 配信元自体が侵害された場合は上記「脅威モデル」の範囲外です）。
+### DeviceKeyGrant の信頼連鎖とサーバー侵害時の保証範囲
+
+この端末間 ECDH + ECDSA 鍵共有と Ed25519 復旧認証（正常な JavaScript 配信が前提、配信元の侵害自体は上記「脅威モデル」の対象外）について、侵害されたサーバー / 中間者に対する保証範囲は次のとおりです。
+
+| 対象                                                     | API / D1 侵害時の扱い | 根拠と境界                                                                                                                                                                                            |
+| -------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 承認操作中の既存 `VAK` の機密性                          | **保護される**        | 承認者は `deviceBindingTranscript` で公開鍵からフィンガープリントを再計算し、新端末に表示された確認コード / リンク内フィンガープリントと照合してからラップするため、鍵すり替えで平文 `VAK` を奪えない |
+| 正当な `DeviceKeyGrant` の改ざん・再署名・転用・リプレイ | **検出される**        | `deviceGrantAAD` が `approverKind`・`approverSignPublicKey`・双方の端末 ID / 公開鍵・`userId`・`accessKeyVersion` を束縛し、受取側は `expectedAccessKeyVersion` と自己署名鍵のピン留めを検証する      |
+| 自己 `DeviceKeyGrant`（PRF / 復旧後の再ログイン）        | **検出される**        | `approverDeviceId === pair.deviceId` の自己 Grant では `approverSignPublicKey` をローカルの `pair.signPublicKey` と照合するため、サーバーによる偽鍵差し替えを拒否できる                               |
+| 初期化済み端末（`db.bundle` 保存済み）での鍵束更新       | **保護される**        | `validateRemoteBundle` と `verifyLocalKeys` により、既存の保管庫 ID・復旧経路・暗号文復号と整合しない偽の `KeyBundle` への差し替えを拒否する                                                          |
+| 初回ログイン直後の未初期化新端末への偽保管庫提示         | **保証対象外**        | 確認コード照合は「新端末 → 承認端末」の一方向であり、未初期化の新端末には承認者公開鍵の帯域外トラストアンカーがないため、サーバーが別の偽保管庫・別鍵ペア一式を提示する攻撃は検出できない             |
+| VAK ローテーション時の承認済み端末一覧の真偽             | **保証対象外**        | `createGrantsForDevices` は一覧内の鍵とフィンガープリントの自己整合性と自端末鍵は検証するが、サーバーが承認済みとして一覧へ混入させた未見端末の真正性までは検証しない                                 |
+| 可用性（承認拒否、Grant 隠蔽、DoS）                      | **保証対象外**        | サーバーは Grant の削除・未返却・端末失効を任意に起こせる。全端末や承認経路を失った場合は手元の復旧キーによるオフライン解除と暗号化バックアップを利用する                                             |
+
+また、旧形式（`approverKind` / `approverSignPublicKey` を AAD に含まない既存の `device_key_grants` 行）は受取側の検証でフェイルクローズとなるため、更新後は該当端末を Passkey PRF または復旧キーで1度解除して自己 Grant を再保存してください。
 
 全端末喪失などで承認済み端末が使えない場合、利用者は直近5分以内の Passkey 再認証を伴う `pending` セッション・新端末の `deviceProof`・および256bit復旧キーから HKDF 導出した Ed25519 秘密鍵による署名（`recoveryPublicKey` で検証）のすべてを提示して `/api/devices/recover/verify` により2要素復旧できます。復旧時には希望に応じて他端末・他セッション・他鍵共有を同一トランザクションで一括失効し、秘密の復旧キーや VAK の平文をサーバーへ送信することはありません。
 

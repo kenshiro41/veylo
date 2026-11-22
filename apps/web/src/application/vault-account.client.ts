@@ -164,11 +164,11 @@ export class VaultAccount {
     this.runtime.pendingPasskey = undefined;
   };
 
-  private async tryClaimGrant(session: Session) {
+  private async tryClaimGrant(session: Session, expectedAccessKeyVersion?: number) {
     const identity = await loadDeviceIdentity();
     if (!identity || identity.deviceId !== session.deviceId) return;
     try {
-      return await claimDeviceAccessKey(identity, session.userId);
+      return await claimDeviceAccessKey(identity, session.userId, expectedAccessKeyVersion);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return;
       throw error;
@@ -189,13 +189,14 @@ export class VaultAccount {
   }
 
   private async unwrapWithPrfOrGrant(target: KeyBundle, credential: PasskeyKey, session: Session) {
+    const expectedVersion = target.passkeyAccess?.keyVersion ?? 1;
     try {
       const vakBytes = await unwrapAccessKeyWithPasskey(target, credential);
-      await this.maybeUploadSelfGrant(session, vakBytes, target.passkeyAccess?.keyVersion ?? 1);
+      await this.maybeUploadSelfGrant(session, vakBytes, expectedVersion);
       return vakBytes;
     } catch (error) {
       if (session.hasGrant) {
-        const claimed = await this.tryClaimGrant(session);
+        const claimed = await this.tryClaimGrant(session, expectedVersion);
         if (claimed) return claimed;
       }
       throw error;
@@ -208,7 +209,7 @@ export class VaultAccount {
     session: Session,
   ) {
     if (proof.credential) return this.unwrapWithPrfOrGrant(target, proof.credential, session);
-    return this.tryClaimGrant(session);
+    return this.tryClaimGrant(session, target.passkeyAccess?.keyVersion ?? 1);
   }
 
   private async continuePasskeyOpen(explicit = false) {

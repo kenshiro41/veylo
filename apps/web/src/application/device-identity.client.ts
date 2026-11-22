@@ -1,5 +1,6 @@
 import {
   type DeviceKeyPair,
+  computeDeviceFingerprint,
   generateDeviceKeyPair,
   open,
   seal,
@@ -9,6 +10,7 @@ import {
 } from "@veylo/crypto";
 import {
   type Device,
+  type DeviceGrantClaimResponse,
   type DeviceKeyGrant,
   type DeviceProof,
   type DeviceProofPurpose,
@@ -83,20 +85,48 @@ export async function openRuntimeVak(sealed: SealedVak): Promise<Uint8Array> {
   return open(sealed.key, sealed.envelope, RUNTIME_VAK_AAD);
 }
 
-export async function claimDeviceAccessKey(pair: DeviceKeyPair, userId: string) {
+function resolveClaimApproverPublicKey(claimed: DeviceGrantClaimResponse, pair: DeviceKeyPair) {
+  if (claimed.grant.approverKind === "recovery") {
+    if (claimed.grant.approverDeviceId !== pair.deviceId)
+      throw new Error("承認元端末の情報が不正です");
+    if (!claimed.recoveryPublicKey) throw new Error("承認元端末の公開鍵を確認できませんでした");
+    return claimed.recoveryPublicKey;
+  }
+  if (claimed.grant.approverDeviceId === pair.deviceId) {
+    if (claimed.approverSignPublicKey !== pair.signPublicKey)
+      throw new Error("承認元端末の公開鍵が一致しません");
+    return pair.signPublicKey;
+  }
+  if (!claimed.approverSignPublicKey) throw new Error("承認元端末の公開鍵を確認できませんでした");
+  return claimed.approverSignPublicKey;
+}
+
+export async function claimDeviceAccessKey(
+  pair: DeviceKeyPair,
+  userId: string,
+  expectedAccessKeyVersion?: number,
+) {
   const opts = await api.v1.devices.grant.options();
+  if (opts.deviceId !== pair.deviceId) throw new Error("この端末向けの鍵共有データではありません");
   const deviceProof = await buildDeviceProof(pair, "device-grant", opts.challenge);
   const claimed = await api.v1.devices.grant.claim({ deviceProof });
-  const approverPublicKey =
-    claimed.grant.approverKind === "recovery"
-      ? claimed.recoveryPublicKey
-      : claimed.approverSignPublicKey;
-  if (!approverPublicKey) throw new Error("承認元端末の公開鍵を確認できませんでした");
+  if (
+    claimed.targetSignPublicKey !== pair.signPublicKey ||
+    claimed.targetEncryptPublicKey !== pair.encryptPublicKey
+  )
+    throw new Error("端末の鍵共有先が一致しません");
+  if (
+    expectedAccessKeyVersion !== undefined &&
+    claimed.grant.accessKeyVersion !== expectedAccessKeyVersion
+  )
+    throw new Error("端末の鍵共有世代が一致しません");
+  const approverPublicKey = resolveClaimApproverPublicKey(claimed, pair);
   return unwrapVaultAccessKeyForDevice({
     grant: claimed.grant,
     userId,
     approverPublicKey,
     targetDevice: pair,
+    expectedAccessKeyVersion,
   });
 }
 
@@ -129,16 +159,54 @@ export async function storeSelfDeviceGrant(
   await api.v1.devices.grant.storeSelf({ grant });
 }
 
+async function assertRotationTargetKeys(
+  target: {
+    id: string;
+    signPublicKey: string;
+    encryptPublicKey: string;
+    keyFingerprint?: string | null;
+  },
+  approver: DeviceKeyPair,
+) {
+  if (
+    target.id === approver.deviceId &&
+    (target.signPublicKey !== approver.signPublicKey ||
+      target.encryptPublicKey !== approver.encryptPublicKey ||
+      (target.keyFingerprint && target.keyFingerprint !== approver.fingerprint))
+  )
+    throw new Error("この端末の公開鍵情報が一致しません");
+  if (!target.keyFingerprint) return;
+  const computed = await computeDeviceFingerprint(
+    target.id,
+    target.signPublicKey,
+    target.encryptPublicKey,
+  );
+  if (computed !== target.keyFingerprint)
+    throw new Error("承認済み端末の公開鍵とフィンガープリントが一致しません");
+}
+
 export async function createGrantsForDevices(params: {
   vakBytes: Uint8Array;
   userId: string;
   approver: DeviceKeyPair;
-  targets: Pick<Device, "id" | "status" | "signPublicKey" | "encryptPublicKey">[];
+  targets: Pick<
+    Device,
+    "id" | "status" | "signPublicKey" | "encryptPublicKey" | "keyFingerprint"
+  >[];
   accessKeyVersion: number;
 }): Promise<DeviceKeyGrant[]> {
   const grants: DeviceKeyGrant[] = [];
   for (const target of params.targets) {
     if (target.status !== "approved" || !target.signPublicKey || !target.encryptPublicKey) continue;
+    await assertRotationTargetKeys(
+      {
+        id: target.id,
+        signPublicKey: target.signPublicKey,
+        encryptPublicKey: target.encryptPublicKey,
+        keyFingerprint: target.keyFingerprint,
+      },
+      params.approver,
+    );
     grants.push(
       await wrapVaultAccessKeyForDevice({
         vakBytes: params.vakBytes,

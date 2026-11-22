@@ -90,6 +90,27 @@ function assertRecoveryKeyUnchanged(
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
 }
 
+function validateNextAccessKeyUpdate(input: z.infer<typeof keysUpdateSchema>, currentAkv: number) {
+  const access = input.bundle.passkeyAccess;
+  const bundleAkv = access?.keyVersion ?? 1;
+  if (
+    !access ||
+    input.nextAccessKeyVersion !== currentAkv + 1 ||
+    bundleAkv !== input.nextAccessKeyVersion ||
+    !input.grants
+  )
+    throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+  return input.nextAccessKeyVersion;
+}
+
+function validateSameAccessKeyUpdate(input: z.infer<typeof keysUpdateSchema>, currentAkv: number) {
+  const access = input.bundle.passkeyAccess;
+  if (access && (access.keyVersion ?? 1) !== currentAkv)
+    throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+  if (input.grants && !access) throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+  return currentAkv;
+}
+
 async function validateKeyUpdateOptions(
   c: Ctx,
   params: {
@@ -102,26 +123,21 @@ async function validateKeyUpdateOptions(
   const currentAkv = current.accessKeyVersion ?? 1;
   assertRecoveryKeyUnchanged(current.recoveryPublicKey, input.recoveryPublicKey);
   if (input.nextAccessKeyVersion !== undefined) {
-    const bundleAkv = input.bundle.passkeyAccess?.keyVersion ?? input.nextAccessKeyVersion;
-    if (
-      input.nextAccessKeyVersion !== currentAkv + 1 ||
-      bundleAkv !== input.nextAccessKeyVersion ||
-      !input.grants
-    )
-      throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+    const expectedVersion = validateNextAccessKeyUpdate(input, currentAkv);
     await verifyRotationGrants(c, {
       userId,
-      grants: input.grants,
-      expectedVersion: input.nextAccessKeyVersion,
+      grants: requireValue(input.grants),
+      expectedVersion,
       requireAllApproved: true,
     });
     return;
   }
+  const expectedVersion = validateSameAccessKeyUpdate(input, currentAkv);
   if (input.grants)
     await verifyRotationGrants(c, {
       userId,
       grants: input.grants,
-      expectedVersion: currentAkv,
+      expectedVersion,
       requireAllApproved: false,
     });
 }

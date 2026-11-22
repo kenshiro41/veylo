@@ -9,6 +9,7 @@ import {
   generateRecoveryKey,
   setupSyncedVault,
   verifyDeviceGrantSignature,
+  wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
@@ -26,6 +27,7 @@ import { createItem } from "@veylo/core";
 import { syncPullResponse } from "../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../tests/fixtures/http";
 import { registerFixtureHooks, passkey } from "./vault-auth.fixture";
+import { claimDeviceAccessKey, createGrantsForDevices } from "./device-identity.client";
 import {
   addPasskey,
   approveDevice,
@@ -74,6 +76,7 @@ it("creates and reopens a synced vault completely without PRF using device grant
   let storedGrant: DeviceKeyGrant | undefined;
   let storedBundle!: KeyBundle;
   let approverSignPub = "";
+  let targetEncryptPub = "";
   let version = 1;
   const events: SyncEvent[] = [];
 
@@ -88,7 +91,7 @@ it("creates and reopens a synced vault completely without PRF using device grant
           approverSignPublicKey: approverSignPub,
           recoveryPublicKey: null,
           targetSignPublicKey: approverSignPub,
-          targetEncryptPublicKey: storedGrant?.ephemeralPublicKey,
+          targetEncryptPublicKey: targetEncryptPub,
         }),
     ],
   ]);
@@ -101,7 +104,9 @@ it("creates and reopens a synced vault completely without PRF using device grant
         const body = jsonBody(init);
         storedBundle = keyBundleSchema.parse(body.bundle);
         storedGrant = deviceKeyGrantSchema.parse(body.deviceGrant);
-        approverSignPub = deviceProofSchema.parse(body.deviceProof).signPublicKey;
+        const proof = deviceProofSchema.parse(body.deviceProof);
+        approverSignPub = proof.signPublicKey;
+        targetEncryptPub = proof.encryptPublicKey;
       }
       if (path.startsWith("/api/auth/") && path.endsWith("/verify"))
         return Response.json({
@@ -380,4 +385,184 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
   passkey.registration.mockResolvedValueOnce({ id: "spare-no-prf", clientExtensionResults: {} });
   expect(requireValue(grants.at(0)).accessKeyVersion).toBe(2);
   await addPasskey(undefined, "Hardware key");
+});
+
+it("rejects server-substituted target keys/fingerprints during device approval before calling /approve", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const approverId = crypto.randomUUID();
+  const pendingId = crypto.randomUUID();
+  const pendingPair = await generateDeviceKeyPair(pendingId);
+  const attackerPair = await generateDeviceKeyPair(pendingId);
+  const approveCalls: string[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
+      if (path === "/api/auth/register/verify") {
+        const regBundle = keyBundleSchema.parse(jsonBody(init).bundle);
+        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
+      }
+      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
+      if (path.endsWith("/approve")) approveCalls.push(path);
+      return Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+
+  await createSyncedVault(recovery);
+  const realCode = formatVerificationCode(pendingPair.fingerprint);
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: pendingPair.signPublicKey,
+        encryptPublicKey: attackerPair.encryptPublicKey,
+        keyFingerprint: pendingPair.fingerprint,
+      },
+      realCode,
+    ),
+  ).rejects.toThrow("公開鍵とフィンガープリントが一致しません");
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: attackerPair.signPublicKey,
+        encryptPublicKey: pendingPair.encryptPublicKey,
+        keyFingerprint: pendingPair.fingerprint,
+      },
+      realCode,
+    ),
+  ).rejects.toThrow("公開鍵とフィンガープリントが一致しません");
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: attackerPair.signPublicKey,
+        encryptPublicKey: attackerPair.encryptPublicKey,
+        keyFingerprint: attackerPair.fingerprint,
+      },
+      formatVerificationCode(attackerPair.fingerprint),
+      pendingPair.fingerprint,
+    ),
+  ).rejects.toThrow("確認コードが一致しません");
+  expect(approveCalls).toEqual([]);
+});
+
+it("pins self-grant approver keys, rejects version/target/recovery spoofing on claim, and verifies rotation targets", async () => {
+  const userId = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const peerId = crypto.randomUUID();
+  const pair = await generateDeviceKeyPair(deviceId);
+  const attacker = await generateDeviceKeyPair(deviceId);
+  const peer = await generateDeviceKeyPair(peerId);
+  const vakBytes = crypto.getRandomValues(new Uint8Array(32));
+
+  const validSelfGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  const forgedSelfGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: new Uint8Array(32).fill(9),
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: attacker.signPrivateKey,
+    approverSignPublicKey: attacker.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+
+  let claimResponse: Record<string, unknown> = {};
+  let optsDeviceId = deviceId;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/devices/grant/options")
+        return Response.json({ challenge: "ch-claim", deviceId: optsDeviceId });
+      if (path === "/api/devices/grant/claim") return Response.json(claimResponse);
+      throw new Error(`Unexpected path: ${path}`);
+    }),
+  );
+
+  // 1. Self-grant approver key substitution is rejected by local pinning.
+  claimResponse = {
+    grant: forgedSelfGrant,
+    approverSignPublicKey: attacker.signPublicKey,
+    recoveryPublicKey: null,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+  };
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("公開鍵が一致しません");
+
+  // 2. Stale version replay rejected.
+  claimResponse = {
+    grant: validSelfGrant,
+    approverSignPublicKey: pair.signPublicKey,
+    recoveryPublicKey: null,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+  };
+  await expect(claimDeviceAccessKey(pair, userId, 2)).rejects.toThrow("世代");
+
+  // 3. Mismatched target keys or spoofed recovery approverDeviceId rejected.
+  claimResponse = { ...claimResponse, targetEncryptPublicKey: attacker.encryptPublicKey };
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("鍵共有先が一致しません");
+  claimResponse = {
+    grant: { ...validSelfGrant, approverKind: "recovery", approverDeviceId: peerId },
+    approverSignPublicKey: null,
+    recoveryPublicKey: "R".repeat(43),
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+  };
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("承認元端末の情報");
+
+  // 4. Mismatched opts.deviceId rejected.
+  optsDeviceId = peerId;
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("この端末向け");
+
+  // 5. createGrantsForDevices rejects self-key substitution and peer fingerprint mismatch.
+  await expect(
+    createGrantsForDevices({
+      vakBytes,
+      userId,
+      approver: pair,
+      targets: [
+        {
+          id: deviceId,
+          status: "approved",
+          signPublicKey: pair.signPublicKey,
+          encryptPublicKey: attacker.encryptPublicKey,
+          keyFingerprint: pair.fingerprint,
+        },
+      ],
+      accessKeyVersion: 2,
+    }),
+  ).rejects.toThrow("この端末の公開鍵情報が一致しません");
+  await expect(
+    createGrantsForDevices({
+      vakBytes,
+      userId,
+      approver: pair,
+      targets: [
+        {
+          id: peerId,
+          status: "approved",
+          signPublicKey: peer.signPublicKey,
+          encryptPublicKey: attacker.encryptPublicKey,
+          keyFingerprint: peer.fingerprint,
+        },
+      ],
+      accessKeyVersion: 2,
+    }),
+  ).rejects.toThrow("公開鍵とフィンガープリントが一致しません");
+  vakBytes.fill(0);
 });

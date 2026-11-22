@@ -3,6 +3,29 @@ import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 import { D1VaultRepository } from "./vaults";
 
+function grantMatchesApproval(
+  grant: DeviceKeyGrant | undefined,
+  targetDeviceId: string,
+  approverDeviceId: string,
+  expectedAccessKeyVersion: number,
+) {
+  if (!grant) return true;
+  return (
+    grant.targetDeviceId === targetDeviceId &&
+    grant.approverDeviceId === approverDeviceId &&
+    grant.accessKeyVersion === expectedAccessKeyVersion
+  );
+}
+
+function recoverGrantMatches(grant: DeviceKeyGrant | undefined, deviceId: string) {
+  if (!grant) return true;
+  return (
+    grant.targetDeviceId === deviceId &&
+    grant.approverDeviceId === deviceId &&
+    grant.approverKind === "recovery"
+  );
+}
+
 export class D1DeviceRepository extends D1VaultRepository {
   deviceByTokenHash(hash: string) {
     return this.db.select().from(devices).where(eq(devices.tokenHash, hash)).get();
@@ -75,7 +98,20 @@ export class D1DeviceRepository extends D1VaultRepository {
       grant?: DeviceKeyGrant;
     },
   ) {
+    if (
+      !grantMatchesApproval(
+        input.grant,
+        targetDeviceId,
+        input.approverDeviceId,
+        input.expectedAccessKeyVersion,
+      )
+    )
+      return false;
     const now = Date.now();
+    const approverSessionGuard =
+      this.sessionId === undefined
+        ? undefined
+        : sql`exists (select 1 from sessions s where s.id = ${this.sessionId} and s.user_id = ${userId} and s.device_id = ${input.approverDeviceId})`;
     const updateStmt = this.db
       .update(devices)
       .set({
@@ -92,6 +128,8 @@ export class D1DeviceRepository extends D1VaultRepository {
             ? isNull(devices.keyFingerprint)
             : eq(devices.keyFingerprint, input.targetKeyFingerprint),
           this.authorized(userId),
+          sql`exists (select 1 from devices a where a.id = ${input.approverDeviceId} and a.user_id = ${userId} and a.status = 'approved')`,
+          approverSessionGuard,
           sql`exists (select 1 from users u where u.id = ${userId} and u.access_key_version = ${input.expectedAccessKeyVersion})`,
         ),
       );
@@ -109,6 +147,7 @@ export class D1DeviceRepository extends D1VaultRepository {
   }
 
   async rejectDevice(userId: string, targetDeviceId: string) {
+    const rejectedGuard = sql`exists (select 1 from devices d where d.id = ${targetDeviceId} and d.user_id = ${userId} and d.status = 'rejected')`;
     const [updated] = await this.db.batch([
       this.db
         .update(devices)
@@ -124,10 +163,15 @@ export class D1DeviceRepository extends D1VaultRepository {
       this.db
         .delete(sessions)
         .where(
+          and(eq(sessions.deviceId, targetDeviceId), eq(sessions.userId, userId), rejectedGuard),
+        ),
+      this.db
+        .delete(deviceKeyGrants)
+        .where(
           and(
-            eq(sessions.deviceId, targetDeviceId),
-            eq(sessions.userId, userId),
-            sql`changes() = 1`,
+            eq(deviceKeyGrants.targetDeviceId, targetDeviceId),
+            eq(deviceKeyGrants.userId, userId),
+            rejectedGuard,
           ),
         ),
     ]);
@@ -135,20 +179,49 @@ export class D1DeviceRepository extends D1VaultRepository {
       await this.assertAuthorized(userId);
       return false;
     }
-    await this.db
-      .delete(deviceKeyGrants)
-      .where(
-        and(eq(deviceKeyGrants.targetDeviceId, targetDeviceId), eq(deviceKeyGrants.userId, userId)),
-      )
-      .run();
     return true;
+  }
+
+  private revokeOtherDevicesOps(userId: string, deviceId: string, guard: ReturnType<typeof sql>) {
+    return [
+      this.db
+        .update(devices)
+        .set({ status: "revoked" })
+        .where(
+          and(
+            eq(devices.userId, userId),
+            ne(devices.id, deviceId),
+            ne(devices.status, "revoked"),
+            guard,
+          ),
+        ),
+      this.db
+        .delete(sessions)
+        .where(and(eq(sessions.userId, userId), ne(sessions.deviceId, deviceId), guard)),
+      this.db
+        .delete(deviceKeyGrants)
+        .where(
+          and(
+            eq(deviceKeyGrants.userId, userId),
+            ne(deviceKeyGrants.targetDeviceId, deviceId),
+            guard,
+          ),
+        ),
+    ] as const;
   }
 
   async recoverPendingDevice(
     userId: string,
     deviceId: string,
-    input: { sessionId: string; recentFor: number; revokeOtherDevices: boolean; now?: number },
+    input: {
+      sessionId: string;
+      recentFor: number;
+      revokeOtherDevices: boolean;
+      grant?: DeviceKeyGrant;
+      now?: number;
+    },
   ) {
+    if (!recoverGrantMatches(input.grant, deviceId)) return false;
     const now = input.now ?? Date.now();
     const pendingValid = sql`exists (
       select 1 from sessions s inner join devices d on d.id = s.device_id
@@ -156,6 +229,9 @@ export class D1DeviceRepository extends D1VaultRepository {
         and d.user_id = ${userId} and d.status = 'pending'
         and s.expires_at > ${now} and s.reauth_at >= ${now - input.recentFor}
     )`;
+    const recoverGuard = input.grant
+      ? sql`${pendingValid} and exists (select 1 from users u where u.id = ${userId} and u.access_key_version = ${input.grant.accessKeyVersion})`
+      : pendingValid;
     const approveStmt = this.db
       .update(devices)
       .set({ status: "approved", approvedAt: now, approvedByDeviceId: deviceId })
@@ -164,38 +240,21 @@ export class D1DeviceRepository extends D1VaultRepository {
           eq(devices.id, deviceId),
           eq(devices.userId, userId),
           eq(devices.status, "pending"),
-          pendingValid,
+          recoverGuard,
         ),
       );
+    const grantOps = input.grant
+      ? [this.grantInsertStatement(userId, input.grant, sql`changes() = 1`)]
+      : [];
     const results = input.revokeOtherDevices
       ? await this.db.batch([
-          this.db
-            .update(devices)
-            .set({ status: "revoked" })
-            .where(
-              and(
-                eq(devices.userId, userId),
-                ne(devices.id, deviceId),
-                ne(devices.status, "revoked"),
-                pendingValid,
-              ),
-            ),
-          this.db
-            .delete(sessions)
-            .where(and(eq(sessions.userId, userId), ne(sessions.deviceId, deviceId), pendingValid)),
-          this.db
-            .delete(deviceKeyGrants)
-            .where(
-              and(
-                eq(deviceKeyGrants.userId, userId),
-                ne(deviceKeyGrants.targetDeviceId, deviceId),
-                pendingValid,
-              ),
-            ),
+          ...this.revokeOtherDevicesOps(userId, deviceId, recoverGuard),
           approveStmt,
+          ...grantOps,
         ])
-      : await this.db.batch([approveStmt]);
-    return (results.at(-1)?.meta.changes ?? 0) === 1;
+      : await this.db.batch([approveStmt, ...grantOps]);
+    const approveIndex = input.revokeOtherDevices ? 3 : 0;
+    return (results[approveIndex]?.meta.changes ?? 0) === 1;
   }
 
   protected grantInsertStatement(
@@ -211,6 +270,7 @@ export class D1DeviceRepository extends D1VaultRepository {
         where ${guard}`)
       .onConflictDoUpdate({
         target: deviceKeyGrants.targetDeviceId,
+        setWhere: eq(deviceKeyGrants.userId, userId),
         set: {
           id: grant.id,
           approverDeviceId: grant.approverDeviceId,
@@ -251,7 +311,9 @@ export class D1DeviceRepository extends D1VaultRepository {
         targetEncryptPublicKey: devices.encryptPublicKey,
         approverSignPublicKey: sql<string | null>`(
           select a.sign_public_key from devices a
-          where a.id = device_key_grants.approver_device_id and a.user_id = ${userId}
+          where a.id = device_key_grants.approver_device_id
+            and a.user_id = ${userId}
+            and a.approved_at is not null
         )`,
         recoveryPublicKey: users.recoveryPublicKey,
       })
@@ -266,6 +328,8 @@ export class D1DeviceRepository extends D1VaultRepository {
           eq(deviceKeyGrants.userId, userId),
           eq(deviceKeyGrants.targetDeviceId, deviceId),
           eq(deviceKeyGrants.accessKeyVersion, users.accessKeyVersion),
+          eq(devices.status, "approved"),
+          this.authorized(userId),
         ),
       )
       .get();
@@ -283,12 +347,17 @@ export class D1DeviceRepository extends D1VaultRepository {
     const row = await this.db
       .select({ id: deviceKeyGrants.id })
       .from(deviceKeyGrants)
+      .innerJoin(
+        devices,
+        and(eq(devices.id, deviceKeyGrants.targetDeviceId), eq(devices.userId, userId)),
+      )
       .innerJoin(users, eq(users.id, deviceKeyGrants.userId))
       .where(
         and(
           eq(deviceKeyGrants.userId, userId),
           eq(deviceKeyGrants.targetDeviceId, deviceId),
           eq(deviceKeyGrants.accessKeyVersion, users.accessKeyVersion),
+          eq(devices.status, "approved"),
         ),
       )
       .get();

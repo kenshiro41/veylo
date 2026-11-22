@@ -196,14 +196,15 @@ deviceRoutes.post("/api/devices/recover/verify", async (c) => {
     });
   }
   const db = accounts(c);
-  if (!device.signPublicKey) await db.enrollDeviceKey(userId, deviceId, verified);
+  if (!device.signPublicKey && !(await db.enrollDeviceKey(userId, deviceId, verified)))
+    throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
   const recovered = await db.recoverPendingDevice(userId, deviceId, {
     sessionId,
     recentFor: REAUTH_LIFETIME,
     revokeOtherDevices: body.revokeOtherDevices,
+    grant: body.grant,
   });
   if (!recovered) throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
-  if (body.grant) await accounts(c, true).upsertSelfGrant(userId, deviceId, body.grant);
   return c.json({ approved: true, revokedOtherDevices: body.revokeOtherDevices });
 });
 
