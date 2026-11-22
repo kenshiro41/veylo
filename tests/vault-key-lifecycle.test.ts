@@ -233,7 +233,7 @@ it("does not retain shared keys when locking during a background key import", as
     await candidateBlocked4;
     return key;
   });
-  const syncing = expect(syncNow()).rejects.toThrow("鍵の更新");
+  const syncing = expect(syncNow()).rejects.toThrow("ロック");
   try {
     await expect.poll(() => importing.mock.calls.length).toBe(1);
     await lockVault();

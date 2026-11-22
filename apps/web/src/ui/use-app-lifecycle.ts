@@ -94,7 +94,9 @@ export function useAppLifecycle(onLocked: () => void) {
 function useVaultConnection() {
   useEffect(() => {
     const scope = (state: ReturnType<typeof useVault.getState>) =>
-      state.phase === "open" && state.session?.approved ? state.workspaceId : null;
+      state.phase === "open" && state.session?.approved && !state.pendingKeys && state.workspaceId
+        ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
+        : null;
     let close = watchVault();
     const unsubscribe = useVault.subscribe((state, previous) => {
       if (scope(state) === scope(previous)) return;

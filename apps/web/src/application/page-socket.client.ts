@@ -25,7 +25,10 @@ export class VaultSocket {
   private retry?: ReturnType<typeof setTimeout>;
   private heartbeat?: ReturnType<typeof setInterval>;
   private checkTimer?: ReturnType<typeof setTimeout>;
+  private fallbackTimer?: ReturnType<typeof setTimeout>;
   private delay = 1000;
+  private rateLimitedUntil = 0;
+  private upgradeFailures = 0;
   private checked = false;
   selective = false;
   private pending = new Map<string, Pending<SyncEvent | Saved>>();
@@ -38,10 +41,11 @@ export class VaultSocket {
       status: (state: SyncStatus) => void;
       failed: (error: unknown) => void;
       accessChanged: () => void;
+      fallback?: () => void;
     },
     private workspaceId?: string,
   ) {
-    window.addEventListener("online", this.connect);
+    window.addEventListener("online", this.onOnline);
     this.connect();
   }
   get ready() {
@@ -52,10 +56,61 @@ export class VaultSocket {
     if (socket?.readyState !== WebSocket.OPEN) return false;
     if (!this.checkTimer) {
       this.checkTimer = setTimeout(() => socket.close(), 10000);
-      socket.send("ping");
+      try {
+        socket.send("ping");
+      } catch {
+        clearTimeout(this.checkTimer);
+        this.checkTimer = undefined;
+        socket.close();
+        return false;
+      }
     }
     return true;
   };
+  resume = () => {
+    if (this.stopped || !navigator.onLine) return false;
+    const socket = this.socket;
+    if (socket) {
+      if (socket.readyState === WebSocket.OPEN) return this.check();
+      if (socket.readyState === 0) {
+        this.armFallback();
+        return true;
+      }
+      return false;
+    }
+    if (Date.now() < this.rateLimitedUntil) return true;
+    return this.reconnectNow();
+  };
+  private onOnline = () => {
+    if (!this.socket) this.reconnectNow();
+  };
+  private reconnectNow() {
+    if (this.stopped || !navigator.onLine || Date.now() < this.rateLimitedUntil) return false;
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    this.delay = 1000;
+    this.upgradeFailures = 0;
+    this.connect();
+    return Boolean(this.socket);
+  }
+  private armFallback() {
+    if (this.stopped || this.fallbackTimer || !this.callbacks.fallback) return;
+    this.fallbackTimer = setTimeout(() => {
+      this.fallbackTimer = undefined;
+      if (!this.stopped && !this.ready && navigator.onLine) this.callbacks.fallback?.();
+    }, 2000);
+  }
+  private clearFallback() {
+    clearTimeout(this.fallbackTimer);
+    this.fallbackTimer = undefined;
+  }
+  private clearSocketTimers() {
+    clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    clearTimeout(this.checkTimer);
+    this.checkTimer = undefined;
+    this.clearFallback();
+  }
   private receive(data: unknown) {
     if (typeof data !== "string") return this.invalidResponse();
     const message = pageSocketMessageSchema.parse(JSON.parse(data));
@@ -91,7 +146,9 @@ export class VaultSocket {
   private receiveStatus(status: SyncStatus) {
     clearTimeout(this.checkTimer);
     this.checkTimer = undefined;
+    this.clearFallback();
     this.checked = true;
+    this.upgradeFailures = 0;
     this.selective = status.selective === true;
     this.delay = 1000;
     this.callbacks.status(status);
@@ -131,18 +188,21 @@ export class VaultSocket {
     if (this.workspaceId) url.searchParams.set("workspace", this.workspaceId);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = (this.socket = new WebSocket(url));
+    this.armFallback();
     let opened = false;
     socket.addEventListener("open", () => {
-      if (this.stopped) {
+      if (this.stopped || this.socket !== socket) {
         socket.close();
         return;
       }
       opened = true;
+      this.upgradeFailures = 0;
+      clearInterval(this.heartbeat);
       this.check();
       this.heartbeat = setInterval(this.check, 60000);
     });
     socket.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
-      if (this.stopped) return;
+      if (this.stopped || this.socket !== socket) return;
       try {
         this.receive(data);
       } catch (error) {
@@ -150,43 +210,57 @@ export class VaultSocket {
         socket.close();
       }
     });
-    socket.addEventListener("close", (event) => this.disconnected(event, opened));
+    socket.addEventListener("close", (event) => this.disconnected(event, opened, socket));
     socket.addEventListener("error", () => socket.close());
   };
-  private disconnected({ code, reason }: CloseEvent, opened: boolean) {
-    this.socket = undefined;
-    this.checked = false;
-    clearInterval(this.heartbeat);
-    clearTimeout(this.checkTimer);
-    this.checkTimer = undefined;
-    this.rejectPending("WebSocket が切断されました");
-    if (this.stopped) return;
+  private handleTerminalClose(code: number, reason: string) {
     if (code === 1008 && reason === "SESSION_EXPIRED") {
       this.close();
       this.callbacks.failed(new ApiError(401, {}));
-      return;
+      return true;
     }
     if (code === 4004) {
       this.close();
       this.callbacks.accessChanged();
-      return;
+      return true;
     }
-    if (!navigator.onLine) return;
-    if (code === 1008 && reason === "RATE_LIMITED") this.delay = 60000;
+    return false;
+  }
+  private recordCloseBackoff(code: number, reason: string, opened: boolean) {
+    if (code === 1008 && reason === "RATE_LIMITED") {
+      this.delay = 60000;
+      this.rateLimitedUntil = Date.now() + 60000;
+    }
+    this.upgradeFailures = opened ? 0 : this.upgradeFailures + 1;
+    if (!opened && this.upgradeFailures >= 2) this.callbacks.fallback?.();
+  }
+  private disconnected({ code, reason }: CloseEvent, opened: boolean, socket: WebSocket) {
+    if (this.socket !== socket) return;
+    this.socket = undefined;
+    this.checked = false;
+    this.clearSocketTimers();
+    this.rejectPending("WebSocket が切断されました");
+    if (this.stopped || this.handleTerminalClose(code, reason) || !navigator.onLine) return;
+    this.recordCloseBackoff(code, reason, opened);
     this.scheduleRetry(!opened || code === 4003);
+  }
+  private async verifyAndReconnect() {
+    try {
+      await api.v1.turnstile.status();
+      this.retry = undefined;
+      if (!this.stopped) this.connect();
+    } catch (error) {
+      this.retry = undefined;
+      if (this.stopped) return;
+      this.callbacks.failed(error);
+      if (navigator.onLine) this.scheduleRetry(true);
+    }
   }
   private scheduleRetry(verify: boolean) {
     const delay = this.delay * (1 + Math.random() / 4);
     this.retry = setTimeout(() => {
       if (verify && navigator.onLine) {
-        api.v1.turnstile
-          .status()
-          .catch(this.callbacks.failed)
-          .finally(() => {
-            this.retry = undefined;
-            this.connect();
-          })
-          .catch(this.callbacks.failed);
+        this.verifyAndReconnect().catch(this.callbacks.failed);
         return;
       }
       this.retry = undefined;
@@ -219,12 +293,13 @@ export class VaultSocket {
     return event;
   };
   read = async (cursor: number, pageId?: string | null, subscribe = false) => {
+    const target = pageId === "" ? null : pageId;
     const socket = this.socket;
     if (socket?.readyState !== WebSocket.OPEN) {
-      if (pageId === null) return { events: [], cursor, more: false };
+      if (target === null) return { events: [], cursor, more: false };
       return api.v1.sync.stream({
         cursor,
-        stream: pageId ?? "navigation",
+        stream: target ?? "navigation",
         workspaceId: this.workspaceId,
       });
     }
@@ -233,7 +308,7 @@ export class VaultSocket {
       type: "read",
       id,
       cursor,
-      pageId,
+      pageId: target,
       selection: subscribe ? ++this.selection : undefined,
     });
   };
@@ -258,10 +333,10 @@ export class VaultSocket {
   }
   close() {
     this.stopped = true;
-    window.removeEventListener("online", this.connect);
+    window.removeEventListener("online", this.onOnline);
     clearTimeout(this.retry);
-    clearTimeout(this.checkTimer);
-    clearInterval(this.heartbeat);
+    this.retry = undefined;
+    this.clearSocketTimers();
     this.rejectPending("保管庫の接続を閉じました");
     this.socket?.close();
   }

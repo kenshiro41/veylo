@@ -208,3 +208,78 @@ it("rejects unexpected data frames and cancels reconnect when the vault closes",
   vi.advanceTimersByTime(60000);
   expect(Socket.instances).toHaveLength(1);
 });
+
+it("handles resume across CONNECTING, disconnected, and RATE_LIMITED states without duplicate sockets", async () => {
+  const fallback = vi.fn();
+  connection = new VaultSocket({ changed, status, failed, accessChanged, fallback });
+  await vi.advanceTimersByTimeAsync(0);
+  const first = requireValue(Socket.instances.at(0));
+
+  expect(connection.resume()).toBe(true);
+  expect(Socket.instances).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(fallback).toHaveBeenCalledTimes(1);
+
+  first.open();
+  first.close(1008, "RATE_LIMITED");
+  expect(connection.resume()).toBe(true);
+  expect(Socket.instances).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(Socket.instances).toHaveLength(2);
+  const second = Socket.instances[1];
+  second.open();
+  second.close(1006, "");
+  expect(connection.resume()).toBe(true);
+  expect(Socket.instances).toHaveLength(3);
+});
+
+it("skips doomed WebSocket upgrades when Turnstile verification fails and triggers fallback after repeated upgrade failures", async () => {
+  const fallback = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 }),
+    ),
+  );
+  connection = new VaultSocket({ changed, status, failed, accessChanged, fallback });
+  await vi.advanceTimersByTimeAsync(0);
+  Socket.instances[0].close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(Socket.instances).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(2));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(Socket.instances).toHaveLength(1);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ ok: true })),
+  );
+  await vi.advanceTimersByTimeAsync(4000);
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
+  Socket.instances[1].close(1006, "");
+  expect(fallback).toHaveBeenCalledTimes(1);
+});
+
+it("ignores stale close events and recovers synchronously if ping send throws", async () => {
+  const socket = await start();
+  socket.open();
+  socket.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
+  socket.send.mockImplementationOnce(() => {
+    throw new Error("broken pipe");
+  });
+  expect(requireValue(connection).check()).toBe(false);
+  expect(Socket.instances).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(Socket.instances).toHaveLength(2);
+  const second = Socket.instances[1];
+  second.open();
+  second.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
+  socket.dispatchEvent(new CloseEvent("close", { code: 1006, reason: "" }));
+  expect(requireValue(connection).check()).toBe(true);
+});

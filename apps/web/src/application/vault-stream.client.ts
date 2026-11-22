@@ -102,7 +102,9 @@ export class VaultStream {
       } else {
         await db.meta.put({ key: warning, value: event });
       }
-      await db.meta.put({ key: cursorKey(vaultId), value: event.cursor });
+      const currentCursor = Number((await db.meta.get(cursorKey(vaultId)))?.value ?? 0);
+      if (event.cursor > currentCursor)
+        await db.meta.put({ key: cursorKey(vaultId), value: event.cursor });
     });
   }
 
@@ -129,7 +131,11 @@ export class VaultStream {
     if (event.version > (await pageVersion(event.item.vaultId, event.item.id)))
       await this.applyBody(event, vaultId, epoch, false);
     this.assertScope(epoch);
-    await db.meta.put({ key: cursorKey(vaultId), value: event.cursor });
+    await db.transaction("rw", db.meta, async () => {
+      const currentCursor = Number((await db.meta.get(cursorKey(vaultId)))?.value ?? 0);
+      if (event.cursor > currentCursor)
+        await db.meta.put({ key: cursorKey(vaultId), value: event.cursor });
+    });
   }
 
   async live(updates: StreamUpdate[], vaultId: string, selected: string | null) {
@@ -163,19 +169,20 @@ export class VaultStream {
   }
 
   async catchUp(socket: VaultSocket, vaultId: string, pageId?: string | null, subscribe = false) {
-    let cursor = pageId ? await pageVersion(vaultId, pageId) : await navigationCursor(vaultId);
+    const target = pageId === "" ? null : pageId;
+    let cursor = target ? await pageVersion(vaultId, target) : await navigationCursor(vaultId);
     const epoch = this.runtime.generation;
     let more: boolean;
     let first = true;
     do {
       this.assertScope(epoch);
-      const history = await socket.read(cursor, pageId, subscribe && first);
+      const history = await socket.read(cursor, target, subscribe && first);
       this.assertScope(epoch);
-      await this.applyHistory(history, cursor, { vaultId, epoch, pageId });
+      await this.applyHistory(history, cursor, { vaultId, epoch, pageId: target });
       cursor = history.cursor;
       more = history.more;
       first = false;
-      if (pageId && subscribe && useVault.getState().selected !== pageId) return;
+      if (target && subscribe && useVault.getState().selected !== target) return;
     } while (more);
   }
 

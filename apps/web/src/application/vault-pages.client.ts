@@ -59,7 +59,8 @@ export class VaultPages {
         await db.save(encrypted);
         this.actions().savedPage(currentItem.id, sequence);
         set({ pending: await this.actions().pendingCount() });
-        if (this.runtime.socket && navigator.onLine) this.actions().syncInBackground({ work: {} });
+        if (this.runtime.socket && navigator.onLine)
+          this.actions().syncInBackground({ work: { push: true } });
         return;
       });
     this.runtime.writes = write;
@@ -154,7 +155,8 @@ export class VaultPages {
         });
         changes.forEach((page, index) => this.actions().savedPage(page.id, sequences[index]));
         set({ pending: await this.actions().pendingCount() });
-        if (this.runtime.socket && navigator.onLine) this.actions().syncInBackground({ work: {} });
+        if (this.runtime.socket && navigator.onLine)
+          this.actions().syncInBackground({ work: { push: true } });
         return;
       });
     this.runtime.writes = write;

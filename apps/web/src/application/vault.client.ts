@@ -73,6 +73,8 @@ const actions: VaultActions = {
   syncUpdate: syncActions.syncUpdate,
   hydratePages: syncActions.hydratePages,
   syncForBackup: syncActions.syncForBackup,
+  hasPendingSync: syncActions.hasPendingSync,
+  resetSyncQueue: syncActions.resetSyncQueue,
   pollSync: syncActions.pollSync,
   resumeSync: syncActions.resumeSync,
   shouldSyncAgain: syncActions.shouldSyncAgain,

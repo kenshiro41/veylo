@@ -2,7 +2,7 @@ import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { ApiError } from "@veylo/api-client";
 import { VaultSocket } from "./page-socket.client";
-import { isRecord } from "@veylo/shared";
+import { isRecord, idSchema } from "@veylo/shared";
 const set = useVault.setState;
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
@@ -100,7 +100,56 @@ export class VaultCore {
     if (!page) throw new Error("ページが見つかりません");
     return page;
   };
+  private createVaultSocket(vaultId: string, workspaceId?: string) {
+    const connection = new VaultSocket(
+      {
+        changed: (cursor) => {
+          if (this.runtime.socket !== connection) return;
+          this.actions().syncHint(cursor, workspaceId).catch(this.actions().reportSyncFailure);
+        },
+        status: (status) => {
+          if (this.runtime.socket !== connection) return;
+          this.actions()
+            .syncStatus(status, vaultId, workspaceId)
+            .catch(this.actions().reportSyncFailure);
+        },
+        update: (update) => {
+          if (this.runtime.socket === connection) this.actions().syncUpdate(update, vaultId);
+        },
+        failed: (error) => {
+          if (this.runtime.socket === connection) this.report(error);
+        },
+        accessChanged: () => {
+          if (this.runtime.socket === connection)
+            this.actions().syncInBackground({ work: { workspaces: true, pull: true } });
+        },
+        fallback: () => {
+          if (this.runtime.socket === connection && navigator.onLine) this.actions().pollSync();
+        },
+      },
+      workspaceId,
+    );
+    return connection;
+  }
+  private watchSelection(connection: VaultSocket, vaultId: string) {
+    return useVault.subscribe((next, previous) => {
+      const currentSelected =
+        next.selected && idSchema.safeParse(next.selected).success ? next.selected : null;
+      const prevSelected =
+        previous.selected && idSchema.safeParse(previous.selected).success
+          ? previous.selected
+          : null;
+      if (
+        next.workspaceId === vaultId &&
+        currentSelected !== prevSelected &&
+        this.runtime.socket === connection
+      )
+        this.actions().syncSelection();
+    });
+  }
   watchVault = () => {
+    this.runtime.stopWatching?.();
+    this.runtime.stopWatching = undefined;
     const state = useVault.getState();
     if (
       !state.session?.approved ||
@@ -111,44 +160,22 @@ export class VaultCore {
       return;
     const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
     const vaultId = state.workspaceId;
-    const connection = new VaultSocket(
-      {
-        changed: (cursor) => {
-          this.actions().syncHint(cursor, workspaceId).catch(this.actions().reportSyncFailure);
-        },
-        status: (status) => {
-          this.actions()
-            .syncStatus(status, vaultId, workspaceId)
-            .catch(this.actions().reportSyncFailure);
-        },
-        update: (update) => this.actions().syncUpdate(update, vaultId),
-        failed: this.report,
-        accessChanged: () =>
-          this.actions().syncInBackground({ work: { workspaces: true, pull: true } }),
-      },
-      workspaceId,
-    );
+    const connection = this.createVaultSocket(vaultId, workspaceId);
     this.runtime.socket = connection;
-    const unwatch = useVault.subscribe((next, previous) => {
-      if (
-        next.workspaceId === vaultId &&
-        next.selected !== previous.selected &&
-        this.runtime.socket === connection
-      )
-        this.actions().syncSelection();
-    });
-    const fallback = setTimeout(() => {
-      if (this.runtime.socket === connection && navigator.onLine) this.actions().pollSync();
-    }, 2000);
-    return () => {
-      clearTimeout(fallback);
+    const unwatch = this.watchSelection(connection, vaultId);
+    const stop = () => {
       unwatch();
       connection.close();
       if (this.runtime.socket === connection) this.runtime.socket = undefined;
+      if (this.runtime.stopWatching === stop) this.runtime.stopWatching = undefined;
     };
+    this.runtime.stopWatching = stop;
+    return stop;
   };
   clearPages = (closeConnection = true) => {
     if (closeConnection) {
+      this.runtime.stopWatching?.();
+      this.runtime.stopWatching = undefined;
       this.runtime.socket?.close();
       this.runtime.socket = undefined;
     }

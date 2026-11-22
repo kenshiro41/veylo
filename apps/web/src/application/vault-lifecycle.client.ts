@@ -373,6 +373,7 @@ export class VaultLifecycle {
     } while (pendingWrites !== this.runtime.writes);
     const unsaved = this.runtime.dirtyPages.size;
     this.runtime.generation++;
+    this.actions().resetSyncQueue();
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();

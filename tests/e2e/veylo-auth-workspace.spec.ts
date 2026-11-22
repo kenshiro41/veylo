@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { api, createVault, master, passkey, register, registerFixtureHooks } from "./veylo.fixture";
 import { humanCookie } from "../fixtures/human";
 import { recordSchema } from "../../packages/shared/src/index";
@@ -117,6 +117,115 @@ test("requires a valid authenticator assertion and can log in with a spare passk
   await login.click();
   await expect(page.getByRole("button", { name: "今すぐ同期", exact: true })).toBeVisible();
 });
+
+test("enforces multi-tab editor lock handoff and preserves sync continuity across Account A -> B -> A", async ({
+  page,
+  context,
+  browser,
+}) => {
+  await createVault(page);
+  const authA = await passkey(page);
+  await verifyHumanForLocalTest(page);
+  await register(page);
+  await page.getByLabel("ページタイトル").fill("Tab1 synced note");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  await verifyMultiTabLockHandoff(page, context);
+
+  const { ctxB, pageB, credB } = await createAccountB(browser);
+  await rejectAccountBCredentialOnAccountA(page, authA, credB);
+  await page.getByLabel("ページタイトル").fill("Account A after B");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  await pageB.locator(".sync-button").click();
+  await expect(pageB.getByLabel("ページタイトル")).toHaveValue("Account B private");
+  await ctxB.close();
+});
+
+async function verifyMultiTabLockHandoff(page: Page, context: BrowserContext) {
+  const tab2 = await context.newPage();
+  await tab2.goto("/");
+  await tab2.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await tab2.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(tab2.getByRole("alert")).toContainText("別のタブ");
+
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
+  await tab2.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await tab2.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(tab2.getByLabel("ページタイトル")).toHaveValue("Tab1 synced note");
+  await tab2.getByLabel("ページタイトル").fill("Tab2 continuation");
+  await expect(tab2.locator(".sync-button")).toHaveText("同期済み");
+  await tab2.close();
+
+  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("Tab2 continuation");
+}
+
+async function createAccountB(browser: Browser) {
+  const ctxB = await browser.newContext();
+  await ctxB.route("**/api/**", (route) =>
+    route.continue({
+      headers: {
+        ...route.request().headers(),
+        "CF-Connecting-IP": `acct-b-${crypto.randomUUID()}`,
+      },
+    }),
+  );
+  const pageB = await ctxB.newPage();
+  await createVault(pageB);
+  await pageB.getByLabel("ページタイトル").fill("Account B private");
+  const authB = await passkey(pageB);
+  await verifyHumanForLocalTest(pageB);
+  await register(pageB);
+  await expect(pageB.locator(".sync-button")).toHaveText("同期済み");
+  const {
+    credentials: [credB],
+  } = await authB.cdp.send("WebAuthn.getCredentials", { authenticatorId: authB.authenticatorId });
+  return { ctxB, pageB, credB };
+}
+
+async function rejectAccountBCredentialOnAccountA(
+  page: Page,
+  authA: Awaited<ReturnType<typeof passkey>>,
+  credB: Awaited<ReturnType<typeof createAccountB>>["credB"],
+) {
+  await openDeviceSettings(page);
+  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await verifyHumanForLocalTest(page);
+  await authA.cdp.send("WebAuthn.addCredential", {
+    authenticatorId: authA.authenticatorId,
+    credential: credB,
+  });
+  await page.evaluate((id) => {
+    const orig = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (options) =>
+      orig({
+        ...options,
+        publicKey: options?.publicKey && {
+          ...options.publicKey,
+          allowCredentials: [{ type: "public-key", id: Uint8Array.fromBase64(id) }],
+        },
+      });
+  }, credB.credentialId);
+  await openDeviceSettings(page);
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("別のアカウント");
+  expect((await api(page, "/me")).status).toBe(401);
+
+  await authA.cdp.send("WebAuthn.removeCredential", {
+    authenticatorId: authA.authenticatorId,
+    credentialId: credB.credentialId,
+  });
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator.credentials, "get");
+  });
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await expect(page.getByRole("button", { name: "今すぐ同期", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+}
 
 async function openDeviceSettings(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();

@@ -92,6 +92,7 @@ export class VaultRuntime {
   crdt?: typeof PageCrdt;
   pageDocuments = new Map<string, PageDocument>();
   socket: VaultSocket | undefined;
+  stopWatching?: () => void;
   dirtyPages = new Map<string, number>();
   editSequence = 0;
   releaseEditorLock: (() => void) | undefined;

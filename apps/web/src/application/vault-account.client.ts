@@ -57,39 +57,55 @@ export class VaultAccount {
       return;
     }
     const epoch = this.runtime.lockGeneration;
-    const connected = await withSessionChange(async () => {
-      this.clearPendingPasskey();
-      const { session, key, bundle, deviceFingerprint } = await this.authenticateVault(
-        mode,
-        recoveryKey,
-        passkeyName,
-        epoch,
-      );
-      if (!(await this.acceptSession(session))) {
-        this.clearCloudSession();
-        await api.v1.logout();
-        this.runtime.lockChannel?.postMessage("session");
-        throw new Error("このローカル保管庫は別のアカウントに接続されています");
-      }
-      if (bundle?.passkeyAccess) {
-        await this.saveKeyBundle(bundle, 1);
-        set({ bundle });
-      }
-      set({
-        session,
-        accountId: session.userId,
-        ...(deviceFingerprint ? { deviceFingerprint } : {}),
-        error: "",
-      });
-      if (mode === "login" && epoch === this.runtime.lockGeneration)
-        this.rememberPendingUnlock(session, epoch, key);
-      this.runtime.lockChannel?.postMessage("session");
-      return session;
-    });
+    const connected = await withSessionChange(() =>
+      this.establishCloudSession(mode, recoveryKey, passkeyName, epoch),
+    );
     if (!connected.approved) return;
     if (mode === "login") await this.finishLogin();
     else await this.actions().syncNow();
   };
+
+  private applyConnectedSession(session: Session, deviceFingerprint: string | undefined) {
+    const previous = useVault.getState().session;
+    if (previous && (previous.userId !== session.userId || previous.deviceId !== session.deviceId))
+      this.actions().resetSyncQueue();
+    set({
+      session,
+      accountId: session.userId,
+      ...(deviceFingerprint ? { deviceFingerprint } : {}),
+      error: "",
+    });
+  }
+
+  private async establishCloudSession(
+    mode: "register" | "login",
+    recoveryKey: string | undefined,
+    passkeyName: string | undefined,
+    epoch: number,
+  ) {
+    this.clearPendingPasskey();
+    const { session, key, bundle, deviceFingerprint } = await this.authenticateVault(
+      mode,
+      recoveryKey,
+      passkeyName,
+      epoch,
+    );
+    if (!(await this.acceptSession(session))) {
+      this.clearCloudSession();
+      await api.v1.logout();
+      this.runtime.lockChannel?.postMessage("session");
+      throw new Error("このローカル保管庫は別のアカウントに接続されています");
+    }
+    if (bundle?.passkeyAccess) {
+      await this.saveKeyBundle(bundle, 1);
+      set({ bundle });
+    }
+    this.applyConnectedSession(session, deviceFingerprint);
+    if (mode === "login" && epoch === this.runtime.lockGeneration)
+      this.rememberPendingUnlock(session, epoch, key);
+    this.runtime.lockChannel?.postMessage("session");
+    return session;
+  }
 
   private async authenticateVault(
     mode: "register" | "login",
@@ -389,6 +405,13 @@ export class VaultAccount {
 
   private syncSessionState(session: Session, fp: string | undefined) {
     const { session: previous, deviceFingerprint } = useVault.getState();
+    if (
+      previous &&
+      (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
+    ) {
+      this.clearPendingPasskey();
+      this.actions().resetSyncQueue();
+    }
     const updatedSession = sessionChanged(previous, session);
     if (!updatedSession && fp === deviceFingerprint) return;
     set({
@@ -607,9 +630,17 @@ export class VaultAccount {
 
   clearCloudSession = () => {
     this.clearPendingPasskey();
+    this.actions().resetSyncQueue();
+    this.runtime.stopWatching?.();
+    this.runtime.stopWatching = undefined;
     this.runtime.socket?.close();
     this.runtime.socket = undefined;
-    set({ session: null, syncStatus: "この端末に保存" });
+    const state = useVault.getState();
+    set({
+      session: null,
+      syncStatus: "この端末に保存",
+      ...(!state.bundle && !state.pendingKeys ? { accountId: undefined } : {}),
+    });
   };
 }
 

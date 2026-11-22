@@ -152,10 +152,35 @@ export class VaultWorkspaces {
         : {}),
     };
   };
+  private async activateWorkspace(id: string) {
+    if (!useVault.getState().workspaces.some((w) => w.id === id))
+      throw new Error("ワークスペースが見つかりません");
+    const switched = id !== useVault.getState().workspaceId;
+    if (switched) this.actions().resetSyncQueue();
+    this.runtime.generation++;
+    this.actions().clearPages(switched);
+    set({
+      workspaceId: id,
+      items: [],
+      selected: null,
+      error: "",
+      syncStatus: "この端末に保存",
+    });
+    await db.meta.put({ key: "workspaceId", value: id });
+    await this.actions().refresh();
+    return switched;
+  }
+  private syncAfterWorkspaceUpdate(switched: boolean, returnedId: string | undefined) {
+    if (!this.runtime.socket) this.actions().syncInBackground();
+    else if (this.actions().hasPendingSync()) this.actions().syncInBackground({ work: {} });
+    else if (returnedId && !switched) this.actions().syncInBackground({ work: { push: true } });
+  }
   updateWorkspaces = async (action: () => Promise<string | void>) => {
     if (this.runtime.changingWorkspace || useVault.getState().phase !== "open")
       throw new Error("ワークスペースの処理中です。保管庫を解除してから操作してください");
     this.runtime.changingWorkspace = true;
+    let switched = false;
+    let returnedId: string | undefined;
     try {
       window.dispatchEvent(new Event("veylo:flush"));
       await this.runtime.writes;
@@ -166,24 +191,13 @@ export class VaultWorkspaces {
       await this.runtime.writes;
       this.actions().assertSaved();
       if (id) {
-        if (!useVault.getState().workspaces.some((w) => w.id === id))
-          throw new Error("ワークスペースが見つかりません");
-        this.runtime.generation++;
-        this.actions().clearPages(id !== useVault.getState().workspaceId);
-        set({
-          workspaceId: id,
-          items: [],
-          selected: null,
-          error: "",
-          syncStatus: "この端末に保存",
-        });
-        await db.meta.put({ key: "workspaceId", value: id });
-        await this.actions().refresh();
+        returnedId = id;
+        switched = await this.activateWorkspace(id);
       }
     } finally {
       this.runtime.changingWorkspace = false;
     }
-    this.actions().syncInBackground();
+    this.syncAfterWorkspaceUpdate(switched, returnedId);
   };
   switchWorkspace = async (id: string) => {
     await this.updateWorkspaces(async () => id);

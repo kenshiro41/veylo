@@ -1,0 +1,415 @@
+import { testSession } from "./fixtures/session";
+import { registerFixtureHooks, initial } from "./vault.fixture";
+import { expect, it, vi } from "vite-plus/test";
+import {
+  db,
+  lockVault,
+  openVault,
+  remove,
+  save,
+  switchWorkspace,
+  syncNow,
+  updatePage,
+  useVault,
+} from "../apps/web/src/application/vault.client";
+import { createItem, pageMetadata } from "../packages/core/src/index";
+import { encryptItem, encryptPageMetadata, newWorkspace } from "../packages/crypto/src/index";
+import {
+  mutationSchema,
+  navigationEvent,
+  streamRequestSchema,
+  type EncryptedItem,
+  type SyncEvent,
+  type Workspace,
+} from "../packages/shared/src/index";
+import { requireValue } from "./fixtures/required";
+import { requestPath } from "./fixtures/http";
+import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import {
+  FakeSocket,
+  mountScopeWatcher,
+  parseWsFrame,
+  personalWorkspace,
+  statusFrame,
+} from "./fixtures/socket";
+import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/page-crdt.client";
+
+registerFixtureHooks();
+
+function stubSelectiveSocket(
+  workspaces: Workspace[],
+  events: SyncEvent[],
+  options: { asyncOpen?: boolean } = {},
+) {
+  FakeSocket.instances = [];
+  const handle = (sock: FakeSocket, data: string) => {
+    if (data === "ping") {
+      const selected = useVault.getState().selected;
+      const version = events.filter((e) => e.item.id === selected).at(-1)?.version ?? 0;
+      const page = selected ? { id: selected, version } : undefined;
+      statusFrame(events.length, workspaces, page)
+        .then((st) => sock.deliver(st))
+        .catch(() => {});
+      return;
+    }
+    const parsed = parseWsFrame(data);
+    if (parsed.type === "read") {
+      const req = streamRequestSchema.parse(parsed);
+      const list = req.pageId
+        ? events.filter((e) => e.item.id === req.pageId && e.version > req.cursor)
+        : events.filter((e) => e.cursor > req.cursor).map((e) => navigationEvent(e));
+      sock.deliver({
+        type: "history",
+        id: req.id,
+        history: { events: list, cursor: list.at(-1)?.version ?? req.cursor, more: false },
+      });
+      return;
+    }
+    const mutation = mutationSchema.parse(parsed);
+    const ev = syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);
+    events.push(ev);
+    sock.deliver({
+      type: "saved",
+      mutationId: mutation.id,
+      cursor: ev.cursor,
+      version: ev.version,
+      previous: events.length - 1,
+    });
+  };
+  vi.stubGlobal(
+    "WebSocket",
+    class extends FakeSocket {
+      constructor(url: URL) {
+        super(url, handle);
+        if (options.asyncOpen) setTimeout(() => this.open(), 15);
+      }
+    },
+  );
+  return () => requireValue(FakeSocket.instances.at(-1));
+}
+
+it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 iteration per edit", async () => {
+  const w1 = personalWorkspace();
+  await db.meta.bulkPut([
+    { key: "keyVersion", value: 1 },
+    { key: "workspaces", value: [w1] },
+    { key: `navigation-cursor:${w1.id}`, value: 0 },
+  ]);
+  const events: SyncEvent[] = [];
+  const httpPaths: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request) => {
+      const path = requestPath(input);
+      httpPaths.push(path);
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([w1]);
+      return syncPullResponse(path, events);
+    }),
+  );
+  const latestSocket = stubSelectiveSocket([w1], events, { asyncOpen: true });
+  const item = { ...createItem(), title: "Existing" };
+  await save(item);
+  const firstMutationId = (await db.queue.toArray())[0].id;
+  useVault.setState({ session: testSession(), selected: item.id });
+  const stop = mountScopeWatcher();
+  try {
+    await expect.poll(() => useVault.getState().pending).toBe(0);
+    expect(events[0].mutationId).toBe(firstMutationId);
+
+    const conflictsSpy = vi.spyOn(db.conflicts, "toArray");
+    httpPaths.length = 0;
+    await updatePage(item.id, { title: "Edited once" });
+    await expect.poll(() => useVault.getState().pending).toBe(0);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(httpPaths).toEqual([]);
+    expect(conflictsSpy.mock.calls.length).toBe(1);
+
+    let online = false;
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    latestSocket().close(1006, "");
+    await updatePage(item.id, { title: "Offline edit" });
+    const offlineMutationId = (await db.queue.toArray())[0].id;
+    httpPaths.length = 0;
+    conflictsSpy.mockClear();
+    online = true;
+    window.dispatchEvent(new Event("online"));
+    await expect.poll(() => useVault.getState().pending).toBe(0);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(httpPaths).toEqual([]);
+    expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
+    expect(conflictsSpy.mock.calls.length).toBe(1);
+    onlineSpy.mockRestore();
+  } finally {
+    stop();
+  }
+});
+
+it("avoids redundant HTTP sync on workspace switch and ignores empty selected pageId", async () => {
+  const w1 = personalWorkspace();
+  const w2 = await newWorkspace(initial.bundle, initial.keys, "Team");
+  const workspaces = [w1, w2];
+  await db.meta.bulkPut([
+    { key: "keyVersion", value: 1 },
+    { key: "workspaces", value: workspaces },
+    { key: `navigation-cursor:${w1.id}`, value: 0 },
+    { key: `navigation-cursor:${w2.id}`, value: 0 },
+  ]);
+  const httpPaths: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request) => {
+      const path = requestPath(input);
+      httpPaths.push(path);
+      return Response.json(path === "/api/workspaces" ? workspaces : { events: [], cursor: 0 });
+    }),
+  );
+  const latestSocket = stubSelectiveSocket(workspaces, [], { asyncOpen: true });
+  useVault.setState({ session: testSession(), workspaceId: w1.id });
+  const stop = mountScopeWatcher();
+  try {
+    await expect.poll(() => latestSocket().readyState).toBe(1);
+    httpPaths.length = 0;
+    await switchWorkspace(w2.id);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(httpPaths).toEqual([]);
+
+    const sentBefore = latestSocket().sent.length;
+    useVault.setState({ selected: "" });
+    await new Promise((r) => setTimeout(r, 50));
+    const reads = latestSocket()
+      .sent.slice(sentBefore)
+      .filter((frame) => frame.includes('"type":"read"'));
+    expect(reads).toEqual([]);
+  } finally {
+    stop();
+  }
+});
+
+it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and merges WS 409 conflicts", async () => {
+  const w1 = personalWorkspace();
+  await db.meta.bulkPut([
+    { key: "keyVersion", value: 1 },
+    { key: "workspaces", value: [w1] },
+    { key: `navigation-cursor:${w1.id}`, value: 0 },
+  ]);
+  const key = requireValue(initial.keys.get(w1.id));
+  const item = { ...createItem(), title: "Base" };
+  const page = loadPage(item, item.id);
+  const baseEncrypted = await encryptItem(key, w1.id, 1, item.id, snapshotPage(page));
+  editPage(page, { ...item, favorite: true });
+  const remoteV2 = await encryptItem(key, w1.id, 1, item.id, snapshotPage(page));
+  page.doc.destroy();
+
+  const other = { ...createItem(), title: "Other" };
+  const otherNav = await encryptPageMetadata(
+    key,
+    { id: other.id, vaultId: w1.id, keyVersion: 1, deleted: false },
+    pageMetadata.parse(other),
+  );
+  const otherEv1 = await encryptItem(key, w1.id, 1, other.id, other, false, otherNav);
+  const navEvents = [
+    syncEvent(baseEncrypted, 1, 1),
+    syncEvent(otherEv1, 1, 2),
+    syncEvent({ ...otherEv1, revisionId: crypto.randomUUID() }, 2, 3),
+  ];
+  await db.apply(navEvents[0]);
+  useVault.setState({ selected: item.id });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ events: [], cursor: 0, more: false })),
+  );
+
+  let serverVersion = 2;
+  let currentRemote: EncryptedItem = remoteV2;
+  const getSocket = installConflictWs(w1, item.id, navEvents, {
+    getState: () => ({ serverVersion, currentRemote }),
+    advance: (next) => {
+      currentRemote = next;
+      serverVersion++;
+      return { cursor: 4, version: serverVersion };
+    },
+  });
+  useVault.setState({ session: testSession() });
+  const stop = mountScopeWatcher();
+  const sock = getSocket();
+  sock.open();
+  try {
+    await expect.poll(async () => (await db.items.get(item.id))?.version).toBe(2);
+    sock.deliver({ type: "update", event: navigationEvent(navEvents[2]), previous: 2 });
+    sock.deliver({ type: "update", event: navigationEvent(navEvents[1]), previous: 1 });
+    sock.deliver({ type: "update", event: navigationEvent(navEvents[1]), previous: 1 });
+    await expect.poll(async () => (await db.meta.get(`navigation-cursor:${w1.id}`))?.value).toBe(3);
+
+    const forged = { ...remoteV2, revisionId: crypto.randomUUID() };
+    sock.deliver({ type: "update", event: syncEvent(forged, 3, 4), previous: 3 });
+    await expect.poll(() => useVault.getState().error).toContain("隔離");
+    expect((await db.items.get(item.id))?.item).toEqual(remoteV2);
+
+    await updatePage(item.id, { title: "Merged local title" });
+    await expect.poll(() => useVault.getState().pending).toBe(0);
+    expect(useVault.getState().items.find((p) => p.id === item.id)).toMatchObject({
+      title: "Merged local title",
+      favorite: true,
+    });
+  } finally {
+    stop();
+  }
+});
+
+function installConflictWs(
+  w1: Workspace,
+  itemId: string,
+  navEvents: SyncEvent[],
+  state: {
+    getState: () => { serverVersion: number; currentRemote: EncryptedItem };
+    advance: (next: EncryptedItem) => { cursor: number; version: number };
+  },
+) {
+  FakeSocket.instances = [];
+  const handle = (sock: FakeSocket, data: string) => {
+    if (data === "ping") {
+      statusFrame(1, [w1], { id: itemId, version: 1 })
+        .then((st) => sock.deliver(st))
+        .catch(() => {});
+      return;
+    }
+    const parsed = parseWsFrame(data);
+    if (parsed.type === "read") {
+      const req = streamRequestSchema.parse(parsed);
+      const { serverVersion, currentRemote } = state.getState();
+      const events = req.pageId
+        ? [syncEvent(currentRemote, serverVersion, serverVersion)]
+        : navEvents.filter((e) => e.cursor > req.cursor).map((e) => navigationEvent(e));
+      const cursor = req.pageId ? serverVersion : (events.at(-1)?.cursor ?? req.cursor);
+      sock.deliver({ type: "history", id: req.id, history: { events, cursor, more: false } });
+      return;
+    }
+    const m = mutationSchema.parse(parsed);
+    const { serverVersion, currentRemote } = state.getState();
+    if (m.baseVersion !== serverVersion) {
+      sock.deliver({
+        type: "error",
+        mutationId: m.id,
+        status: 409,
+        data: { item: currentRemote, version: serverVersion },
+      });
+      return;
+    }
+    const next = state.advance(m.item);
+    sock.deliver({ type: "saved", mutationId: m.id, ...next, previous: 3 });
+  };
+  vi.stubGlobal(
+    "WebSocket",
+    class extends FakeSocket {
+      constructor(url: URL) {
+        super(url, handle);
+      }
+    },
+  );
+  return () => requireValue(FakeSocket.instances.at(-1));
+}
+
+it("recovers from 422 during hydratePages on remove and preserves outbox across 401/lock", async () => {
+  const w1 = personalWorkspace();
+  const key = requireValue(initial.keys.get(w1.id));
+  const uncached = { ...createItem(), title: "Uncached page" };
+  const nav = await encryptPageMetadata(
+    key,
+    { id: uncached.id, vaultId: w1.id, keyVersion: 1, deleted: false },
+    pageMetadata.parse(uncached),
+  );
+  const remoteItem = await encryptItem(key, w1.id, 1, uncached.id, uncached, false, nav);
+  await db.meta.bulkPut([
+    { key: "keyVersion", value: 1 },
+    { key: "workspaces", value: [w1] },
+    { key: `navigation-cursor:${w1.id}`, value: 1 },
+    {
+      key: `navigation:${w1.id}:${uncached.id}`,
+      value: navigationEvent(syncEvent(remoteItem, 1, 1)),
+    },
+  ]);
+  useVault.setState({
+    items: [uncached],
+    uncachedPages: new Set([uncached.id]),
+    session: testSession(),
+  });
+
+  let hydrateAttempts = 0;
+  let sessionExpired = false;
+  const httpPaths: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request) => {
+      const path = requestPath(input);
+      httpPaths.push(path);
+      if (sessionExpired) return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 2 });
+      if (path === "/api/workspaces") return Response.json([w1]);
+      return Response.json({ events: [], cursor: 1, more: false });
+    }),
+  );
+  FakeSocket.instances = [];
+  const handle = (sock: FakeSocket, data: string) => {
+    if (data === "ping") {
+      statusFrame(1, [w1])
+        .then((st) => sock.deliver(st))
+        .catch(() => {});
+      return;
+    }
+    const parsed = parseWsFrame(data);
+    if (parsed.type === "read") {
+      const req = streamRequestSchema.parse(parsed);
+      if (req.pageId === uncached.id && ++hydrateAttempts === 1) {
+        sock.deliver({
+          type: "error",
+          readId: req.id,
+          status: 422,
+          data: { error: "KEY_REFRESH_REQUIRED" },
+        });
+        return;
+      }
+      const events =
+        req.pageId === uncached.id && req.cursor === 0 ? [syncEvent(remoteItem, 1, 1)] : [];
+      sock.deliver({
+        type: "history",
+        id: req.id,
+        history: { events, cursor: events.length ? 1 : req.cursor, more: false },
+      });
+    }
+  };
+  vi.stubGlobal(
+    "WebSocket",
+    class extends FakeSocket {
+      constructor(url: URL) {
+        super(url, handle);
+      }
+    },
+  );
+  const stop = mountScopeWatcher();
+  const sock = requireValue(FakeSocket.instances.at(0));
+  sock.open();
+  try {
+    await remove(uncached);
+    expect(useVault.getState().uncachedPages.has(uncached.id)).toBe(false);
+    expect(httpPaths).toContain("/api/keys");
+    expect((await db.meta.get("keyVersion"))?.value).toBe(2);
+
+    const savedQueue = await db.queue.toArray();
+    sessionExpired = true;
+    sock.close(1008, "SESSION_EXPIRED");
+    await expect.poll(() => useVault.getState().session).toBeNull();
+    expect(useVault.getState().syncStatus).toBe("この端末に保存");
+    expect(await db.queue.toArray()).toEqual(savedQueue);
+
+    sessionExpired = false;
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect((await db.queue.toArray())[0].id).toBe(savedQueue[0].id);
+    await lockVault();
+    await openVault(initial.recoveryKey, true);
+    expect(await db.queue.count()).toBe(1);
+  } finally {
+    stop();
+  }
+});

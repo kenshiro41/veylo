@@ -17,6 +17,7 @@ import {
   runtime,
 } from "./worker-runtime.fixture";
 import { requireValue } from "../tests/fixtures/required";
+import { tokenHash } from "../packages/auth/src/index";
 
 registerFixtureHooks();
 type Socket = Awaited<ReturnType<typeof connect>>;
@@ -184,5 +185,71 @@ test("persists a workspace rename and pushes encrypted metadata to the open scop
     });
   } finally {
     peer.close(1000);
+  }
+});
+
+test("isolates Account A -> B -> A selective WS/HTTP streams and deduplicates interrupted WS push", async () => {
+  const userB = crypto.randomUUID();
+  const vaultB = crypto.randomUUID();
+  const deviceB = crypto.randomUUID();
+  const bundleB = {
+    ...legacy.bundle,
+    id: userB,
+    vaults: [{ ...legacy.bundle.vaults[0], id: vaultB }],
+  };
+  await db.batch([
+    db
+      .prepare("INSERT INTO users (id, bundle, created_at) VALUES (?, ?, ?)")
+      .bind(userB, JSON.stringify(bundleB), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
+      )
+      .bind(vaultB, userB, Date.now()),
+    db
+      .prepare(
+        "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at) VALUES (?, ?, ?, 'user-b', 'approved', ?, ?)",
+      )
+      .bind(deviceB, userB, deviceB, Date.now(), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(await tokenHash("user-b-token"), userB, deviceB, Date.now() + 600000, Date.now(), Date.now()),
+  ]);
+
+  const sockA = await connect("owner-token", path);
+  const sockB = await connect("user-b-token", path);
+  try {
+    const itemA = page();
+    const itemB = { ...encryptedItem({ vaultId: vaultB }), navigation: metadata };
+    await push(sockA, itemA, 0);
+    await push(sockB, itemB, 0);
+
+    const navB = await read(sockB, 0);
+    expect(navB.events.some((e) => "page" in e && e.page.id === itemA.id)).toBe(false);
+    expect(navB.events.some((e) => "page" in e && e.page.id === itemB.id)).toBe(true);
+
+    // Interrupted WS save retried over HTTP with the same mutationId records exactly once
+    const retryItem = page();
+    const mutation = { id: retryItem.revisionId, baseVersion: 0, item: retryItem };
+    sockA.send(JSON.stringify(mutation));
+    sockA.close(1000);
+    const httpRetry = await request("/sync", { method: "POST", body: JSON.stringify(mutation) });
+    expect(httpRetry.status).toBe(200);
+    expect(
+      await db
+        .prepare("SELECT count(*) AS count FROM sync_events WHERE mutation_id = ?")
+        .bind(retryItem.revisionId)
+        .first("count"),
+    ).toBe(1);
+    const navA = streamPageSchema.parse(
+      await (await request("/sync?stream=navigation&cursor=0")).json(),
+    );
+    expect(navA.events.some((e) => "page" in e && e.page.id === retryItem.id)).toBe(true);
+    expect(navA.events.some((e) => "page" in e && e.page.id === itemB.id)).toBe(false);
+  } finally {
+    if (sockA.readyState < 2) sockA.close(1000);
+    if (sockB.readyState < 2) sockB.close(1000);
   }
 });

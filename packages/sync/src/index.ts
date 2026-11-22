@@ -29,9 +29,14 @@ async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
     const head = Number((await db.meta.get(headKey))?.value ?? 0);
     if (event.cursor > head) await db.meta.put({ key: headKey, value: event.cursor });
     const latest = await db.items.get(queued.item.id);
-    if (latest) await db.items.put({ ...latest, version: event.version });
+    if (latest && event.version > latest.version)
+      await db.items.put({ ...latest, version: event.version });
     await db.queue.delete(queued.id);
-    await db.queue.where("item.id").equals(queued.item.id).modify({ baseVersion: event.version });
+    await db.queue
+      .where("item.id")
+      .equals(queued.item.id)
+      .filter((mutation) => event.version > mutation.baseVersion)
+      .modify({ baseVersion: event.version });
     const localOrder = (await db.revisions.get(event.item.revisionId))?.localOrder ?? 0; // Saves made during the push follow its version; legacy rows predate localOrder.
     await db.revisions
       .where("itemId")
@@ -268,6 +273,12 @@ async function storeValidatedEvent(
     await db.apply(event);
   }
 }
+export function withSyncLock<T>(run: () => Promise<T>): Promise<T> {
+  const browser: { navigator?: Partial<Pick<Navigator, "locks">> } = globalThis;
+  const locks = browser.navigator?.locks;
+  if (locks) return locks.request("veylo-sync", run);
+  return run();
+}
 export async function synchronize(
   db: LocalStore,
   transport: Partial<SyncTransport> = api.v1.sync,
@@ -280,8 +291,5 @@ export async function synchronize(
       await pushQueue(db, { push: transport.push }, { bundle, vaultId, validate });
     if (transport.pull) await pullChanges(db, transport.pull, { bundle, vaultId, validate });
   }; // A browser-wide lock also serializes sync across open tabs.
-  const browser: { navigator?: Partial<Pick<Navigator, "locks">> } = globalThis;
-  const locks = browser.navigator?.locks;
-  if (locks) return locks.request("veylo-sync", run);
-  return run();
+  return withSyncLock(run);
 }
