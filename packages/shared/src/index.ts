@@ -1,11 +1,5 @@
 import { z } from "zod";
-import {
-  b64,
-  credentialIdSchema,
-  type Envelope,
-  envelopeSchema,
-  idSchema,
-} from "./primitives";
+import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 import {
   devicePublicKeySchema,
   deviceStatusSchema,
@@ -13,13 +7,7 @@ import {
   passkeyDeviceTypeSchema,
 } from "./device-auth";
 import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
-export {
-  b64,
-  credentialIdSchema,
-  type Envelope,
-  envelopeSchema,
-  idSchema,
-} from "./primitives";
+export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = z.object({
   algorithm: z.literal("argon2id"),

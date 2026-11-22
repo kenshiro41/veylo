@@ -1,7 +1,7 @@
 import { type DeviceKeyGrant } from "@veylo/shared";
 import { and, eq, isNull, ne, sql } from "drizzle-orm";
-import { D1VaultRepository } from "./vaults";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
+import { D1VaultRepository } from "./vaults";
 
 export class D1DeviceRepository extends D1VaultRepository {
   deviceByTokenHash(hash: string) {
@@ -138,10 +138,7 @@ export class D1DeviceRepository extends D1VaultRepository {
     await this.db
       .delete(deviceKeyGrants)
       .where(
-        and(
-          eq(deviceKeyGrants.targetDeviceId, targetDeviceId),
-          eq(deviceKeyGrants.userId, userId),
-        ),
+        and(eq(deviceKeyGrants.targetDeviceId, targetDeviceId), eq(deviceKeyGrants.userId, userId)),
       )
       .run();
     return true;
@@ -185,13 +182,7 @@ export class D1DeviceRepository extends D1VaultRepository {
             ),
           this.db
             .delete(sessions)
-            .where(
-              and(
-                eq(sessions.userId, userId),
-                ne(sessions.deviceId, deviceId),
-                pendingValid,
-              ),
-            ),
+            .where(and(eq(sessions.userId, userId), ne(sessions.deviceId, deviceId), pendingValid)),
           this.db
             .delete(deviceKeyGrants)
             .where(
@@ -207,7 +198,11 @@ export class D1DeviceRepository extends D1VaultRepository {
     return (results.at(-1)?.meta.changes ?? 0) === 1;
   }
 
-  protected grantInsertStatement(userId: string, grant: DeviceKeyGrant, guard: ReturnType<typeof sql>) {
+  protected grantInsertStatement(
+    userId: string,
+    grant: DeviceKeyGrant,
+    guard: ReturnType<typeof sql>,
+  ) {
     return this.db
       .insert(deviceKeyGrants)
       .select(sql`select ${grant.id}, ${userId}, ${grant.targetDeviceId}, ${grant.approverDeviceId},

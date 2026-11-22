@@ -14,13 +14,18 @@ import {
   workspaceInvitations,
 } from "./schema";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
-type Credential = Pick<typeof passkeys.$inferInsert, "id" | "publicKey" | "counter" | "transports"> & {
+type Credential = Pick<
+  typeof passkeys.$inferInsert,
+  "id" | "publicKey" | "counter" | "transports"
+> & {
   name?: string;
   deviceType?: string | null;
   backedUp?: boolean;
 };
 function canChangeDevice(status: string, action: "approve" | "revoke") {
-  return status !== "revoked" && status !== "rejected" && (action !== "approve" || status === "pending");
+  return (
+    status !== "revoked" && status !== "rejected" && (action !== "approve" || status === "pending")
+  );
 }
 type RegisterInput = {
   bundle: KeyBundle;
@@ -429,7 +434,11 @@ export class D1AccountRepository extends D1DeviceRepository {
   ) {
     const grants = options.grants ?? [];
     const grantInserts = grants.map((grant, index) =>
-      this.grantInsertStatement(userId, grant, index === 0 ? sql`changes() = 1` : sql`changes() > 0`),
+      this.grantInsertStatement(
+        userId,
+        grant,
+        index === 0 ? sql`changes() = 1` : sql`changes() > 0`,
+      ),
     );
     const cleanup =
       options.nextAccessKeyVersion === undefined
@@ -509,9 +518,7 @@ export class D1AccountRepository extends D1DeviceRepository {
     }
     if (action === "revoke")
       await this.db.batch([
-        this.db
-          .delete(sessions)
-          .where(and(eq(sessions.deviceId, id), eq(sessions.userId, userId))),
+        this.db.delete(sessions).where(and(eq(sessions.deviceId, id), eq(sessions.userId, userId))),
         this.db
           .delete(deviceKeyGrants)
           .where(and(eq(deviceKeyGrants.targetDeviceId, id), eq(deviceKeyGrants.userId, userId))),

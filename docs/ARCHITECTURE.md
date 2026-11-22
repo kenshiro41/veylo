@@ -37,7 +37,7 @@ Presentation は `apps/web/src/ui`。フォームと BlockNote のイベント�
 | `ui/use-page-links`                                | ハッシュと内部リンク、添付ダウンロードとURLの寿命                                |
 | `ui/settings.client` / `workspace-settings.client` | 設定とワークスペース操作。それぞれのフォームが入力を所有                         |
 | `ui/panels.client` / `restore.client`              | ダイアログの切替と、履歴・競合・削除・復元ごとの状態・非同期取得                 |
-| `application/passkeys.client`                      | WebAuthn登録・ログイン・再認証、クライアント内のPRF鍵導出                                       |
+| `application/passkeys.client`                      | WebAuthn登録・ログイン・再認証、クライアント内のPRF鍵導出                        |
 | `application/backup.client`                        | バックアップ生成・検証・不足レコードの原子的な復元                               |
 | `application/notion-import-storage.client`         | 添付参照の置換、検証・暗号化、取込レコードの一括保存                             |
 
@@ -57,13 +57,13 @@ TanStack Start がルーティング、HTML シェル、アセットと Worker �
 
 IndexedDB の `veylo-v1`:
 
-| ストア      | 内容                                                           |
-| ----------- | -------------------------------------------------------------- |
-| items       | 暗号化アイテムと最後に確認したサーバーバージョン               |
-| queue       | 暗号化 mutation、baseVersion。未送信の同じアイテムは最新へ集約 |
-| revisions   | 暗号化リビジョン。確認済みの同期バージョンも保持               |
-| conflicts   | 競合したローカル / リモートの両暗号文                          |
-| attachments | 暗号化ファイルとアップロード状態                               |
+| ストア      | 内容                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------ |
+| items       | 暗号化アイテムと最後に確認したサーバーバージョン                                     |
+| queue       | 暗号化 mutation、baseVersion。未送信の同じアイテムは最新へ集約                       |
+| revisions   | 暗号化リビジョン。確認済みの同期バージョンも保持                                     |
+| conflicts   | 競合したローカル / リモートの両暗号文                                                |
+| attachments | 暗号化ファイルとアップロード状態                                                     |
 | meta        | ラップ済み鍵束と資格情報別のラップ、鍵束バージョンと候補、カーソル、接続アカウントID |
 
 ストアにタイトル、本文、タグ、親子関係、マスターパスワード、ファイル名を平文で保存しません。復号後の一覧と検索はメモリ上だけです。書込みはシリアル化し、IndexedDB トランザクションで items・queue・revisions を一緒に更新します。通信に失敗しても outbox は消しません。
@@ -79,7 +79,7 @@ D1 のテーブル:
 | sessions        | セッショントークンのハッシュ、有効期限、再認証日時、端末ID    |
 | devices         | 端末トークンのハッシュ、承認 / 失効状態、表示名               |
 | vaults          | 所有者、notes、暗号 / 鍵バージョン、更新日時、削除状態        |
-| vault_keys      | 各世代の KEK / 復旧鍵でラップした VMK                   |
+| vault_keys      | 各世代の KEK / 復旧鍵でラップした VMK                         |
 | items           | アイテムID、暗号文、バージョン、削除状態、鍵 / 暗号バージョン |
 | item_revisions  | 不変の暗号化スナップショット                                  |
 | sync_events     | 単調カーソル、冪等な mutation ID、暗号化スナップショット      |

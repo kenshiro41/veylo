@@ -1,10 +1,10 @@
 import { type ChallengePurpose } from "@veylo/db";
-import { computeDeviceFingerprint, verifyDeviceGrantSignature, verifyDeviceProof } from "@veylo/crypto";
 import {
-  type DeviceKeyGrant,
-  type DeviceProof,
-  type DeviceProofPurpose,
-} from "@veylo/shared";
+  computeDeviceFingerprint,
+  verifyDeviceGrantSignature,
+  verifyDeviceProof,
+} from "@veylo/crypto";
+import { type DeviceKeyGrant, type DeviceProof, type DeviceProofPurpose } from "@veylo/shared";
 import { randomToken, tokenHash } from "@veylo/auth";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";

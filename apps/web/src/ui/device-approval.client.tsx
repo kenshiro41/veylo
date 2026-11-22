@@ -3,12 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@veylo/api-client";
 import { formatVerificationCode } from "@veylo/shared";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
-import {
-  approveDevice,
-  recoverDevice,
-  rejectDevice,
-  useVault,
-} from "../application/vault.client";
+import { approveDevice, recoverDevice, rejectDevice, useVault } from "../application/vault.client";
 import { Field, Modal } from "./components.client";
 import { queryKeys } from "./query-client";
 import { deviceApprovalHashPrefix } from "./use-app-link";
@@ -26,15 +21,19 @@ function usePendingDeviceApproval() {
     perform(async () => {
       if (!id) return;
       const suffix = fingerprint ? `.${fingerprint}` : "";
-      await navigator.clipboard.writeText(`${location.origin}/${deviceApprovalHashPrefix}${id}${suffix}`);
+      await navigator.clipboard.writeText(
+        `${location.origin}/${deviceApprovalHashPrefix}${id}${suffix}`,
+      );
     }, "承認リンクをコピーしました");
   const changeRecoveryKey = (e: ChangeEvent<HTMLInputElement>) => setRecoveryKey(e.target.value);
   const changeRevokeOthers = (e: ChangeEvent<HTMLInputElement>) =>
     setRevokeOthers(e.target.checked);
   const submitRecovery = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    return perform(() => recoverDevice(recoveryKey, revokeOthers), "この端末を復旧しました", () =>
-      setRecoveryKey(""),
+    return perform(
+      () => recoverDevice(recoveryKey, revokeOthers),
+      "この端末を復旧しました",
+      () => setRecoveryKey(""),
     );
   };
   return {
@@ -129,8 +128,7 @@ function useLinkedDeviceApproval(id: string, linkFingerprint?: string) {
   const target = devicesQuery.data;
   const expectedCode = target?.keyFingerprint ? formatVerificationCode(target.keyFingerprint) : "";
   const effectiveCode =
-    code ||
-    (linkFingerprint && target?.keyFingerprint === linkFingerprint ? expectedCode : "");
+    code || (linkFingerprint && target?.keyFingerprint === linkFingerprint ? expectedCode : "");
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot, refetchType: "none" });
   const approveMutation = useMutation({

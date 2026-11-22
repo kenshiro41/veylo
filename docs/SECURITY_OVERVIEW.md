@@ -123,12 +123,12 @@ session Cookie は7日間、端末認識 Cookie は365日間有効です。い�
 4. **鍵束を同期してローカルで Vault を解除する。** 承認後の同期で新端末は暗号化された鍵束と暗号文を取得し、鍵束を IndexedDB に保存します。初めて鍵束を取得した端末はロック状態になるため、利用者がマスターパスワードまたは復旧キーを入力してローカルで VMK を復号します。パスワードや平文の VMK が端末間で送られるわけではありません。
 5. **その端末から通常の同期を行う。** 以降は各端末が同じアカウントに属する独立した session として同期します。ローカル保管庫が別アカウントに結び付いている場合、アカウント不一致として接続を中止します。別アカウントを使う場合は、別ブラウザープロファイルを利用してください。
 
-| ログイン時の状態 | サーバーの動作 | ログイン後 |
-| --- | --- | --- |
-| 同じブラウザーに有効な approved 端末 Cookie がある | 登録済み端末を再利用 | 追加承認なしで同期可能 |
-| 初めてのブラウザー、Cookie 消去、または端末 Cookie が一致しない | 新しい端末を `pending` で登録 | 承認されるまで鍵・同期データへアクセス不可 |
-| 端末が失効済み | 古い失効状態は戻さず、新しい `pending` 端末として登録 | 既存の承認済み端末から改めて承認が必要 |
-| Passkey 認証は成功したが端末が pending | session は作成するが、保護 API を拒否 | 承認後に鍵束を取得してローカル解除 |
+| ログイン時の状態                                                | サーバーの動作                                        | ログイン後                                 |
+| --------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------ |
+| 同じブラウザーに有効な approved 端末 Cookie がある              | 登録済み端末を再利用                                  | 追加承認なしで同期可能                     |
+| 初めてのブラウザー、Cookie 消去、または端末 Cookie が一致しない | 新しい端末を `pending` で登録                         | 承認されるまで鍵・同期データへアクセス不可 |
+| 端末が失効済み                                                  | 古い失効状態は戻さず、新しい `pending` 端末として登録 | 既存の承認済み端末から改めて承認が必要     |
+| Passkey 認証は成功したが端末が pending                          | session は作成するが、保護 API を拒否                 | 承認後に鍵束を取得してローカル解除         |
 
 既存端末側の承認 API も、同じアカウントの承認済み session、直近の Passkey 再認証、`pending` 状態からの遷移をサーバーで確認します。端末IDの一致入力は、OS名や表示名の取り違えを防ぐための UI 上の確認であり、認証そのものの代替ではありません。
 
@@ -142,14 +142,14 @@ session Cookie は7日間、端末認識 Cookie は365日間有効です。い�
 
 ## 何が隠れ、何が見えるか
 
-| データ | サーバーからの見え方 |
-| --- | --- |
-| メモ本文、タイトル、ページ内容 | 暗号文。通常の API 処理では平文として扱わない |
-| 添付ファイルの内容 | 暗号文 |
-| VMK | マスターパスワード由来の KEK または復旧キーでラップされた状態 |
-| Passkey | credential ID、公開鍵、カウンターなど。秘密鍵は認証器側 |
-| アカウント・アイテム・Vault の識別子 | 見える |
-| レコードのサイズ、更新時刻、削除状態、同期の発生 | 外側の転送・保存情報から見える場合がある |
+| データ                                           | サーバーからの見え方                                          |
+| ------------------------------------------------ | ------------------------------------------------------------- |
+| メモ本文、タイトル、ページ内容                   | 暗号文。通常の API 処理では平文として扱わない                 |
+| 添付ファイルの内容                               | 暗号文                                                        |
+| VMK                                              | マスターパスワード由来の KEK または復旧キーでラップされた状態 |
+| Passkey                                          | credential ID、公開鍵、カウンターなど。秘密鍵は認証器側       |
+| アカウント・アイテム・Vault の識別子             | 見える                                                        |
+| レコードのサイズ、更新時刻、削除状態、同期の発生 | 外側の転送・保存情報から見える場合がある                      |
 
 したがって E2EE は「サーバーに一切情報が見えない」という意味ではありません。サーバーは同期、認可、保存のためのメタデータを扱います。
 
@@ -157,13 +157,13 @@ session Cookie は7日間、端末認識 Cookie は365日間有効です。い�
 
 暗号化だけでなく、暗号文の取り違えや未承認アクセスを防ぐため、複数の防御を重ねています。
 
-| 層 | 主な仕組み |
-| --- | --- |
-| API リクエスト | JSON 入力をスキーマ検証し、変更要求では正確な Origin、専用ヘッダー、JSON Content-Type を確認 |
-| セッション / 端末 | 有効なセッション、端末の承認・失効状態、必要な場合は最近の再認証を確認 |
-| DB / 同期 | 所有者条件、鍵バージョン、CAS、リビジョンや mutation ID を検証。再送・競合・巻き戻しを検出 |
-| HTTP / ブラウザー | CSP、HSTS（本番）、`no-store`、`no-referrer`、フレーム禁止などのセキュリティヘッダー |
-| 運用 | サイズ上限、レート制限、秘密や入力内容を含めない固定エラー記録 |
+| 層                | 主な仕組み                                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| API リクエスト    | JSON 入力をスキーマ検証し、変更要求では正確な Origin、専用ヘッダー、JSON Content-Type を確認 |
+| セッション / 端末 | 有効なセッション、端末の承認・失効状態、必要な場合は最近の再認証を確認                       |
+| DB / 同期         | 所有者条件、鍵バージョン、CAS、リビジョンや mutation ID を検証。再送・競合・巻き戻しを検出   |
+| HTTP / ブラウザー | CSP、HSTS（本番）、`no-store`、`no-referrer`、フレーム禁止などのセキュリティヘッダー         |
+| 運用              | サイズ上限、レート制限、秘密や入力内容を含めない固定エラー記録                               |
 
 WebSocket によるページ同期も、接続時だけでなく送信・配信時に認証と端末状態を確認します。サーバーは暗号文を中継・保存し、本文を平文に戻す役割を持ちません。
 
@@ -177,15 +177,15 @@ WebSocket によるページ同期も、接続時だけでなく送信・配信�
 
 ## 実装を追う
 
-| 領域 | 主な実装 |
-| --- | --- |
-| 鍵導出、VMK、アイテム・添付の暗号化 | [`packages/crypto/src/index.ts`](../packages/crypto/src/index.ts)、[`primitives.ts`](../packages/crypto/src/primitives.ts) |
-| ブラウザーでの作成・解除・ロック | [`vault-lifecycle.client.ts`](../apps/web/src/application/vault-lifecycle.client.ts) |
-| Passkey のブラウザー通信 | [`passkeys.client.ts`](../apps/web/src/application/passkeys.client.ts) |
-| WebAuthn 検証、challenge、セッション | [`auth-routes.ts`](../apps/api/src/auth-routes.ts)、[`auth/index.ts`](../packages/auth/src/index.ts) |
-| Cookie、Origin、API ミドルウェア | [`context.ts`](../apps/api/src/context.ts)、[`apps/api/src/index.ts`](../apps/api/src/index.ts) |
-| 端末承認の画面 | [`devices.client.tsx`](../apps/web/src/ui/devices.client.tsx) |
+| 領域                                     | 主な実装                                                                                                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 鍵導出、VMK、アイテム・添付の暗号化      | [`packages/crypto/src/index.ts`](../packages/crypto/src/index.ts)、[`primitives.ts`](../packages/crypto/src/primitives.ts)                                   |
+| ブラウザーでの作成・解除・ロック         | [`vault-lifecycle.client.ts`](../apps/web/src/application/vault-lifecycle.client.ts)                                                                         |
+| Passkey のブラウザー通信                 | [`passkeys.client.ts`](../apps/web/src/application/passkeys.client.ts)                                                                                       |
+| WebAuthn 検証、challenge、セッション     | [`auth-routes.ts`](../apps/api/src/auth-routes.ts)、[`auth/index.ts`](../packages/auth/src/index.ts)                                                         |
+| Cookie、Origin、API ミドルウェア         | [`context.ts`](../apps/api/src/context.ts)、[`apps/api/src/index.ts`](../apps/api/src/index.ts)                                                              |
+| 端末承認の画面                           | [`devices.client.tsx`](../apps/web/src/ui/devices.client.tsx)                                                                                                |
 | 鍵束取得、アカウント照合、承認状態の反映 | [`vault-account.client.ts`](../apps/web/src/application/vault-account.client.ts)、[`vault-sync.client.ts`](../apps/web/src/application/vault-sync.client.ts) |
-| 端末・session の保存、承認、失効 | [`accounts.ts`](../packages/db/src/accounts.ts)、[`account-routes.ts`](../apps/api/src/account-routes.ts) |
-| 詳細な脅威モデル・暗号形式 | [`SECURITY.md`](./SECURITY.md) |
-| モジュール境界・保存と同期の構成 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) |
+| 端末・session の保存、承認、失効         | [`accounts.ts`](../packages/db/src/accounts.ts)、[`account-routes.ts`](../apps/api/src/account-routes.ts)                                                    |
+| 詳細な脅威モデル・暗号形式               | [`SECURITY.md`](./SECURITY.md)                                                                                                                               |
+| モジュール境界・保存と同期の構成         | [`ARCHITECTURE.md`](./ARCHITECTURE.md)                                                                                                                       |

@@ -315,9 +315,7 @@ export async function deriveRecoveryAuthKeyPair(
   pkcs8.set(PKCS8_ED25519_PREFIX);
   pkcs8.set(seed, PKCS8_ED25519_PREFIX.length);
   try {
-    const temp = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, [
-      "sign",
-    ]);
+    const temp = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", temp);
     const publicKey = recoveryPublicKeySchema.parse(jwk.x);
     const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, [
@@ -330,7 +328,10 @@ export async function deriveRecoveryAuthKeyPair(
   }
 }
 
-export async function deriveRecoveryPublicKey(recoveryKey: string, userId: string): Promise<string> {
+export async function deriveRecoveryPublicKey(
+  recoveryKey: string,
+  userId: string,
+): Promise<string> {
   const { publicKey } = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
   return publicKey;
 }

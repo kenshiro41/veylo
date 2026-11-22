@@ -164,7 +164,12 @@ async function verifyRecoveryInputs(
     }),
   );
   if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
-  return { device, verified, recoveryPublicKey: account.recoveryPublicKey, accessKeyVersion: account.accessKeyVersion };
+  return {
+    device,
+    verified,
+    recoveryPublicKey: account.recoveryPublicKey,
+    accessKeyVersion: account.accessKeyVersion,
+  };
 }
 
 deviceRoutes.post("/api/devices/recover/verify", async (c) => {

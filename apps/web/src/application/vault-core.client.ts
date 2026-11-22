@@ -29,12 +29,24 @@ const apiErrorMessages = new Map<unknown, string>([
   ],
   ["ACCOUNT_EXISTS", "この保管庫は登録済みです。パスキーでログインしてください"],
   ["KEY_CONFLICT", "別の端末で鍵が更新されました。同期してから再試行してください"],
-  ["DEVICE_KEY_MISMATCH", "端末の暗号鍵または確認コードを確認できませんでした。操作をやり直してください"],
+  [
+    "DEVICE_KEY_MISMATCH",
+    "端末の暗号鍵または確認コードを確認できませんでした。操作をやり直してください",
+  ],
   ["DEVICE_APPROVAL_CONFLICT", "この端末の承認状態が変更されました。最新の状態を確認してください"],
-  ["RECOVERY_NOT_CONFIGURED", "このアカウントは復旧用認証鍵が未登録です。承認済み端末で承認してください"],
+  [
+    "RECOVERY_NOT_CONFIGURED",
+    "このアカウントは復旧用認証鍵が未登録です。承認済み端末で承認してください",
+  ],
   ["RECOVERY_KEY_INVALID", "復旧キーが正しくありません。43文字の復旧キーを確認してください"],
-  ["GRANT_NOT_FOUND", "鍵共有データが見つかりません。承認済み端末で端末承認を行うか、復旧キーで解除してください"],
-  ["DEVICE_SWITCH_RETRY", "別アカウントへの切り替えを検出しました。もう一度パスキーを選択してください"],
+  [
+    "GRANT_NOT_FOUND",
+    "鍵共有データが見つかりません。承認済み端末で端末承認を行うか、復旧キーで解除してください",
+  ],
+  [
+    "DEVICE_SWITCH_RETRY",
+    "別アカウントへの切り替えを検出しました。もう一度パスキーを選択してください",
+  ],
 ]);
 const browserErrorMessages = new Map([
   ["NotAllowedError", "パスキーの確認が完了しませんでした。パスキーを選び直して再試行してください"],

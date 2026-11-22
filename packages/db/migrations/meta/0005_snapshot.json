@@ -49,12 +49,8 @@
           "name": "attachments_vault_id_vaults_id_fk",
           "tableFrom": "attachments",
           "tableTo": "vaults",
-          "columnsFrom": [
-            "vault_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["vault_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -178,16 +174,12 @@
       "indexes": {
         "devices_tokenHash_unique": {
           "name": "devices_tokenHash_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "isUnique": true
         },
         "devices_user": {
           "name": "devices_user",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false
         }
       },
@@ -196,12 +188,8 @@
           "name": "devices_user_id_users_id_fk",
           "tableFrom": "devices",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -259,9 +247,7 @@
       "indexes": {
         "revisions_item": {
           "name": "revisions_item",
-          "columns": [
-            "item_id"
-          ],
+          "columns": ["item_id"],
           "isUnique": false
         }
       },
@@ -270,12 +256,8 @@
           "name": "item_revisions_item_id_items_id_fk",
           "tableFrom": "item_revisions",
           "tableTo": "items",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -361,16 +343,12 @@
       "indexes": {
         "items_revisionId_unique": {
           "name": "items_revisionId_unique",
-          "columns": [
-            "revision_id"
-          ],
+          "columns": ["revision_id"],
           "isUnique": true
         },
         "items_vault": {
           "name": "items_vault",
-          "columns": [
-            "vault_id"
-          ],
+          "columns": ["vault_id"],
           "isUnique": false
         }
       },
@@ -379,12 +357,8 @@
           "name": "items_user_id_users_id_fk",
           "tableFrom": "items",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -392,12 +366,8 @@
           "name": "items_vault_id_vaults_id_fk",
           "tableFrom": "items",
           "tableTo": "vaults",
-          "columnsFrom": [
-            "vault_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["vault_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -458,12 +428,8 @@
           "name": "passkeys_user_id_users_id_fk",
           "tableFrom": "passkeys",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -521,10 +487,7 @@
       "indexes": {
         "sessions_user_expires": {
           "name": "sessions_user_expires",
-          "columns": [
-            "user_id",
-            "expires_at"
-          ],
+          "columns": ["user_id", "expires_at"],
           "isUnique": false
         }
       },
@@ -533,12 +496,8 @@
           "name": "sessions_user_id_users_id_fk",
           "tableFrom": "sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -546,12 +505,8 @@
           "name": "sessions_device_id_devices_id_fk",
           "tableFrom": "sessions",
           "tableTo": "devices",
-          "columnsFrom": [
-            "device_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["device_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -623,18 +578,12 @@
       "indexes": {
         "sync_events_mutationId_unique": {
           "name": "sync_events_mutationId_unique",
-          "columns": [
-            "mutation_id"
-          ],
+          "columns": ["mutation_id"],
           "isUnique": true
         },
         "events_user_scope_cursor": {
           "name": "events_user_scope_cursor",
-          "columns": [
-            "user_id",
-            "workspace_id",
-            "cursor"
-          ],
+          "columns": ["user_id", "workspace_id", "cursor"],
           "isUnique": false
         }
       },
@@ -739,10 +688,7 @@
       "indexes": {
         "vault_keys_version": {
           "name": "vault_keys_version",
-          "columns": [
-            "vault_id",
-            "key_version"
-          ],
+          "columns": ["vault_id", "key_version"],
           "isUnique": true
         }
       },
@@ -751,12 +697,8 @@
           "name": "vault_keys_vault_id_vaults_id_fk",
           "tableFrom": "vault_keys",
           "tableTo": "vaults",
-          "columnsFrom": [
-            "vault_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["vault_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -823,10 +765,7 @@
       "indexes": {
         "vaults_user_kind": {
           "name": "vaults_user_kind",
-          "columns": [
-            "user_id",
-            "kind"
-          ],
+          "columns": ["user_id", "kind"],
           "isUnique": false
         }
       },
@@ -835,12 +774,8 @@
           "name": "vaults_user_id_users_id_fk",
           "tableFrom": "vaults",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -902,12 +837,8 @@
           "name": "workspace_invitations_workspace_id_workspaces_id_fk",
           "tableFrom": "workspace_invitations",
           "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -959,17 +890,12 @@
       "indexes": {
         "workspace_members_user": {
           "name": "workspace_members_user",
-          "columns": [
-            "workspace_id",
-            "user_id"
-          ],
+          "columns": ["workspace_id", "user_id"],
           "isUnique": true
         },
         "workspace_members_by_user": {
           "name": "workspace_members_by_user",
-          "columns": [
-            "user_id"
-          ],
+          "columns": ["user_id"],
           "isUnique": false
         }
       },
@@ -978,12 +904,8 @@
           "name": "workspace_members_workspace_id_workspaces_id_fk",
           "tableFrom": "workspace_members",
           "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -991,12 +913,8 @@
           "name": "workspace_members_user_id_users_id_fk",
           "tableFrom": "workspace_members",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1036,12 +954,8 @@
           "name": "workspaces_id_vaults_id_fk",
           "tableFrom": "workspaces",
           "tableTo": "vaults",
-          "columnsFrom": [
-            "id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1049,12 +963,8 @@
           "name": "workspaces_owner_id_users_id_fk",
           "tableFrom": "workspaces",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }

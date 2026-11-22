@@ -75,7 +75,10 @@ app.onError((error, c) => {
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
   const status = ERROR_STATUS[error.message];
   if (status)
-    return c.json({ error: error.message === "ITEM_NOT_FOUND" ? "NOT_FOUND" : error.message }, status);
+    return c.json(
+      { error: error.message === "ITEM_NOT_FOUND" ? "NOT_FOUND" : error.message },
+      status,
+    );
   if (error instanceof z.ZodError || error instanceof SyntaxError)
     return c.json({ error: "INVALID_REQUEST" }, 400);
   logFailure("API_REQUEST_FAILED");

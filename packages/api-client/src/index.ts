@@ -69,7 +69,8 @@ export const api = {
         }) => sessionSchema.parse(await request("/auth/register/verify", body)),
       },
       reauth: {
-        options: async () => reauthOptionsResponseSchema.parse(await request("/auth/reauth/options", {})),
+        options: async () =>
+          reauthOptionsResponseSchema.parse(await request("/auth/reauth/options", {})),
         verify: async (body: { response: PasskeyResponse; deviceProof: DeviceProof }) => {
           await request("/auth/reauth/verify", body);
         },
@@ -79,7 +80,9 @@ export const api = {
           accountPasskeysSchema.parse(await get("/auth/passkeys", signal)),
         options: async () =>
           registrationOptionsSchema.parse(await request("/auth/passkeys/options", {})),
-        verify: async (body: PasskeyResponse | { response: PasskeyResponse; passkeyName?: string }) => {
+        verify: async (
+          body: PasskeyResponse | { response: PasskeyResponse; passkeyName?: string },
+        ) => {
           await request("/auth/passkeys/verify", body);
         },
         verifyUnlock: async (body: {

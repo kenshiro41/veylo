@@ -18,28 +18,28 @@
 
 ## 1. 全体優先度一覧（横断）
 
-| ID | 優先 | 領域 | タスク | 確認状況 | 主な期待効果 |
-|---|---|---|---|---|---|
-| PERF-01 | **P0** | 計測 | 操作別のWorkers・D1・DO・WS・IndexedDB計測と負荷試験 | 要計測 | 最適化判断の根拠 |
-| PERF-02 | **P0** | D1 | `sync_events`同期取得クエリ・既存インデックスの実行計画最適化 | 実装確認済み | rows read・同期遅延削減 |
-| PERF-03 | **P0** | D1 | `workspace_members`逆方向JOIN用インデックスの検証 | 実装確認済み | 共有空間一覧/承認済みセッション取得の改善 |
-| PERF-04 | **P0** | DO/D1 | WSメッセージごとの認証DBアクセスとbroadcast時のD1取得を最適化 | 実装確認済み | D1リクエスト・行読取削減 |
-| PERF-05 | **P0** | Workers/DO | HTTP同期成功ごとのDO通知・認可確認の呼び出し数削減 | 実装確認済み | DO起動/呼出・D1処理削減 |
-| PERF-06 | **P0** | 同期 | `pull()`の3段階処理・不要な空同期・ページ分割の計測と改善 | 実装確認済み | API/DB呼び出し・初回同期短縮 |
-| PERF-07 | **P1** | 同期/IndexedDB | 受信イベントを検証後に**安全に**バッチ適用 | 実装確認済み | IndexedDBトランザクション数削減 |
-| PERF-08 | **P1** | 同期/Workers | 送信キューの逐次HTTP POSTを計測、バッチ/集約を検討 | 実装確認済み | Workersリクエスト・RTT削減 |
-| PERF-09 | **P1** | IndexedDB | `LocalStore.save()`の履歴件数カウント・書き込みを改善 | 実装確認済み | メモ保存遅延削減 |
-| PERF-10 | **P1** | CRDT/WS | Yjs更新の生成・保存・暗号化・送信頻度を最適化 | 要計測 | 入力遅延・メッセージ数削減 |
-| PERF-11 | **P1** | D1 | `sessions`のセッション一覧/失効処理に適した複合インデックス検証 | 実装確認済み | 認証・無効化・broadcast効率 |
-| PERF-12 | **P1** | D1 | `push()`の複数回DBアクセス・重複検証を測定して統合 | 実装確認済み | 1保存あたりD1操作数削減 |
-| PERF-13 | **P1** | DO | 不要なWS ping/イベント・再接続ループとHibernation阻害を確認 | Hibernation利用は確認済み | DO duration・通信削減 |
-| PERF-14 | **P1** | フロント | BlockNoteの遅延読み込みと初期バンドル分割 | 依存関係確認済み | 初回表示・操作可能時間改善 |
-| PERF-15 | **P2** | React | Zustand購読範囲・不要なエディタ再生成・一覧の仮想化 | 要計測 | 再描画・メモリ削減 |
-| PERF-16 | **P2** | E2EE | アイテム復号の並列数制御・表示優先・短命メモリキャッシュ | 処理実装確認済み | 大量データ表示時間短縮 |
-| PERF-17 | **P2** | D1 | 履歴・期限切れデータの保持/削除方針、補助インデックス | 一部実装確認済み | ストレージ・長期運用改善 |
-| PERF-18 | **P2** | HTTP/PWA | 画面遷移・重複fetch・静的アセットのキャッシュ/圧縮確認 | 要計測 | 転送量・画面遷移改善 |
-| PERF-19 | **P2** | Workers | Rate Limiter呼出・CPU・サブリクエスト数のプロファイル | 実装確認済み | CPU・内部サービス呼出削減 |
-| PERF-20 | **P3** | データモデル | ワークスペース単位の同期イベント参照の再設計 | 要設計 | 大規模共有同期の効率 |
+| ID      | 優先   | 領域           | タスク                                                          | 確認状況                  | 主な期待効果                              |
+| ------- | ------ | -------------- | --------------------------------------------------------------- | ------------------------- | ----------------------------------------- |
+| PERF-01 | **P0** | 計測           | 操作別のWorkers・D1・DO・WS・IndexedDB計測と負荷試験            | 要計測                    | 最適化判断の根拠                          |
+| PERF-02 | **P0** | D1             | `sync_events`同期取得クエリ・既存インデックスの実行計画最適化   | 実装確認済み              | rows read・同期遅延削減                   |
+| PERF-03 | **P0** | D1             | `workspace_members`逆方向JOIN用インデックスの検証               | 実装確認済み              | 共有空間一覧/承認済みセッション取得の改善 |
+| PERF-04 | **P0** | DO/D1          | WSメッセージごとの認証DBアクセスとbroadcast時のD1取得を最適化   | 実装確認済み              | D1リクエスト・行読取削減                  |
+| PERF-05 | **P0** | Workers/DO     | HTTP同期成功ごとのDO通知・認可確認の呼び出し数削減              | 実装確認済み              | DO起動/呼出・D1処理削減                   |
+| PERF-06 | **P0** | 同期           | `pull()`の3段階処理・不要な空同期・ページ分割の計測と改善       | 実装確認済み              | API/DB呼び出し・初回同期短縮              |
+| PERF-07 | **P1** | 同期/IndexedDB | 受信イベントを検証後に**安全に**バッチ適用                      | 実装確認済み              | IndexedDBトランザクション数削減           |
+| PERF-08 | **P1** | 同期/Workers   | 送信キューの逐次HTTP POSTを計測、バッチ/集約を検討              | 実装確認済み              | Workersリクエスト・RTT削減                |
+| PERF-09 | **P1** | IndexedDB      | `LocalStore.save()`の履歴件数カウント・書き込みを改善           | 実装確認済み              | メモ保存遅延削減                          |
+| PERF-10 | **P1** | CRDT/WS        | Yjs更新の生成・保存・暗号化・送信頻度を最適化                   | 要計測                    | 入力遅延・メッセージ数削減                |
+| PERF-11 | **P1** | D1             | `sessions`のセッション一覧/失効処理に適した複合インデックス検証 | 実装確認済み              | 認証・無効化・broadcast効率               |
+| PERF-12 | **P1** | D1             | `push()`の複数回DBアクセス・重複検証を測定して統合              | 実装確認済み              | 1保存あたりD1操作数削減                   |
+| PERF-13 | **P1** | DO             | 不要なWS ping/イベント・再接続ループとHibernation阻害を確認     | Hibernation利用は確認済み | DO duration・通信削減                     |
+| PERF-14 | **P1** | フロント       | BlockNoteの遅延読み込みと初期バンドル分割                       | 依存関係確認済み          | 初回表示・操作可能時間改善                |
+| PERF-15 | **P2** | React          | Zustand購読範囲・不要なエディタ再生成・一覧の仮想化             | 要計測                    | 再描画・メモリ削減                        |
+| PERF-16 | **P2** | E2EE           | アイテム復号の並列数制御・表示優先・短命メモリキャッシュ        | 処理実装確認済み          | 大量データ表示時間短縮                    |
+| PERF-17 | **P2** | D1             | 履歴・期限切れデータの保持/削除方針、補助インデックス           | 一部実装確認済み          | ストレージ・長期運用改善                  |
+| PERF-18 | **P2** | HTTP/PWA       | 画面遷移・重複fetch・静的アセットのキャッシュ/圧縮確認          | 要計測                    | 転送量・画面遷移改善                      |
+| PERF-19 | **P2** | Workers        | Rate Limiter呼出・CPU・サブリクエスト数のプロファイル           | 実装確認済み              | CPU・内部サービス呼出削減                 |
+| PERF-20 | **P3** | データモデル   | ワークスペース単位の同期イベント参照の再設計                    | 要設計                    | 大規模共有同期の効率                      |
 
 ---
 
@@ -100,7 +100,7 @@ Drizzleのスキーマ候補（**まずEXPLAINで検証**）:
 (t) => [
   uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId),
   index("workspace_members_by_user_workspace").on(t.userId, t.workspaceId),
-]
+];
 ```
 
 **完了条件:** `listWorkspaces` の実測クエリプラン改善。INSERT/DELETE時の追加インデックス書込コストも比較。
@@ -202,11 +202,11 @@ Drizzleのスキーマ候補（**まずEXPLAINで検証**）:
 
 **候補（EXPLAIN確認後）:**
 
-| 候補 | 対象パターン | 備考 |
-|---|---|---|
-| `sessions(user_id, expires_at)` | `WHERE user_id = ? AND expires_at > ?` | `sessions_user`との重複/置換可能性を評価 |
-| `sessions(device_id, user_id)` | revoke時 `DELETE WHERE device_id = ? AND user_id = ?` | session数/デバイス数次第 |
-| `sessions(expires_at)` | 期限切れ一括削除 | 削除頻度と書き込みコストを比較、P2でも可 |
+| 候補                            | 対象パターン                                          | 備考                                     |
+| ------------------------------- | ----------------------------------------------------- | ---------------------------------------- |
+| `sessions(user_id, expires_at)` | `WHERE user_id = ? AND expires_at > ?`                | `sessions_user`との重複/置換可能性を評価 |
+| `sessions(device_id, user_id)`  | revoke時 `DELETE WHERE device_id = ? AND user_id = ?` | session数/デバイス数次第                 |
+| `sessions(expires_at)`          | 期限切れ一括削除                                      | 削除頻度と書き込みコストを比較、P2でも可 |
 
 **Drizzle候補:**
 
@@ -215,7 +215,7 @@ Drizzleのスキーマ候補（**まずEXPLAINで検証**）:
   index("sessions_user").on(t.userId), // 既存。複合索引採用時は重複を比較する
   index("sessions_user_expires").on(t.userId, t.expiresAt),
   index("sessions_device_user").on(t.deviceId, t.userId),
-]
+];
 ```
 
 **完了条件:** DB rows read/書込み件数/p95を総合比較。重複インデックスは整理しマイグレーションする。
@@ -299,20 +299,20 @@ Drizzleのスキーマ候補（**まずEXPLAINで検証**）:
 
 ## 6. D1インデックス監査（既存と追加候補を区別）
 
-| テーブル | **確認した既存索引** | 追加/置換候補 | 優先 | 採用条件 |
-|---|---|---|---|---|
-| `sync_events` | PK `cursor`、UNIQUE `mutation_id`、`events_user_cursor(user_id,cursor)` | `(item_id,cursor)`、P3で`vault_id`を含む索引 | P0/P3 | 既存索引ではrows readが多いと判明 |
-| `workspace_members` | UNIQUE `(workspace_id,user_id)` | `(user_id,workspace_id)` | **P0** | userId起点の一覧がボトルネック |
-| `sessions` | PK `id`、`sessions_user(user_id)` | `(user_id,expires_at)`、`(device_id,user_id)`、`(expires_at)` | P1/P2 | 一覧・revoke・期限削除の実測 |
-| `devices` | PK `id`、UNIQUE `token_hash`、`devices_user(user_id)` | `(user_id,status)` | P2 | 承認済み検索で追加効果あり |
-| `items` | PK `id`、UNIQUE `revision_id`、`items_vault(vault_id)` | `(vault_id,updated_at)`など | P2 | 実際のORDER BY/フィルタが一致 |
-| `item_revisions` | PK `id`、`revisions_item(item_id)` | `(item_id,version)` | P2 | 履歴取得で順序索引が有効 |
-| `auth_challenges` | PK `id` | `(expires_at)` | P2 | 期限削除時のスキャンが大きい |
-| `workspace_invitations` | PK `id` | `(expires_at)` | P2 | 期限削除時のスキャンが大きい |
-| `vaults` | PK `id`、`vaults_user_kind(user_id,kind)` | 状況次第で条件付き索引 | P3 | 既存索引で不足すると確認 |
-| `vault_keys` | PK `id`、UNIQUE `(vault_id,key_version)` | 原則追加不要 | — | 実クエリで例外を確認 |
-| `passkeys` | PK `id` | 原則追加不要 | — | 実クエリで例外を確認 |
-| `attachments` | PK `id` | `(vault_id)`等 | P2 | vaultId起点の走査が実在 |
+| テーブル                | **確認した既存索引**                                                    | 追加/置換候補                                                 | 優先   | 採用条件                          |
+| ----------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------ | --------------------------------- |
+| `sync_events`           | PK `cursor`、UNIQUE `mutation_id`、`events_user_cursor(user_id,cursor)` | `(item_id,cursor)`、P3で`vault_id`を含む索引                  | P0/P3  | 既存索引ではrows readが多いと判明 |
+| `workspace_members`     | UNIQUE `(workspace_id,user_id)`                                         | `(user_id,workspace_id)`                                      | **P0** | userId起点の一覧がボトルネック    |
+| `sessions`              | PK `id`、`sessions_user(user_id)`                                       | `(user_id,expires_at)`、`(device_id,user_id)`、`(expires_at)` | P1/P2  | 一覧・revoke・期限削除の実測      |
+| `devices`               | PK `id`、UNIQUE `token_hash`、`devices_user(user_id)`                   | `(user_id,status)`                                            | P2     | 承認済み検索で追加効果あり        |
+| `items`                 | PK `id`、UNIQUE `revision_id`、`items_vault(vault_id)`                  | `(vault_id,updated_at)`など                                   | P2     | 実際のORDER BY/フィルタが一致     |
+| `item_revisions`        | PK `id`、`revisions_item(item_id)`                                      | `(item_id,version)`                                           | P2     | 履歴取得で順序索引が有効          |
+| `auth_challenges`       | PK `id`                                                                 | `(expires_at)`                                                | P2     | 期限削除時のスキャンが大きい      |
+| `workspace_invitations` | PK `id`                                                                 | `(expires_at)`                                                | P2     | 期限削除時のスキャンが大きい      |
+| `vaults`                | PK `id`、`vaults_user_kind(user_id,kind)`                               | 状況次第で条件付き索引                                        | P3     | 既存索引で不足すると確認          |
+| `vault_keys`            | PK `id`、UNIQUE `(vault_id,key_version)`                                | 原則追加不要                                                  | —      | 実クエリで例外を確認              |
+| `passkeys`              | PK `id`                                                                 | 原則追加不要                                                  | —      | 実クエリで例外を確認              |
+| `attachments`           | PK `id`                                                                 | `(vault_id)`等                                                | P2     | vaultId起点の走査が実在           |
 
 **索引追加の原則:** D1/SQLiteの複合インデックスは**左端列**が重要。`WHERE`だけでなくJOIN/ORDER BYの組合せ、テーブル規模、実行計画を確認する。索引はreadsを減らしうる一方、**writes・ディスク使用量・マイグレーションコストを増やす**。
 
@@ -347,17 +347,17 @@ WHERE user_id = 'sample-user';
 
 ## 7. 性能試験・完了判定（必須）
 
-| シナリオ | 計測値 | 安全性/機能の確認 |
-|---|---|---|
-| 1メモ保存 | HTTP回数、DO呼出、D1クエリ数、保存p95 | データ消失・重複なし、保存直後に離脱可 |
-| 100件オフライン編集→復帰 | push数、ACK数、復帰時間 | 部分失敗・再送・競合の正確性 |
-| 1,000件初回同期 | pullページ数、D1 rows read、IndexedDB時間 | 受信漏れ・cursor整合性 |
-| 2端末同時編集 | 配信遅延p95、WSメッセージ数 | CRDT収束、暗号整合性 |
-| 共有メンバー削除 | 認証D1クエリ数 | 失効済み端末に通知・読取・更新を許さない |
-| WebSocketの切断・再接続 | 再接続回数、復旧時間 | 更新欠落と二重適用なし |
-| アイドル1時間 | WS ping数、DO requests/duration | 復帰後に正常同期 |
-| 大量メモ一覧/エディタ操作 | 読込JS、React commit、INP相当 | オフライン・低速端末動作 |
-| 長期履歴（1/100/1,000） | rows read、IndexedDB保存p95、DB容量 | revision順序、ロールバック検知 |
+| シナリオ                  | 計測値                                    | 安全性/機能の確認                        |
+| ------------------------- | ----------------------------------------- | ---------------------------------------- |
+| 1メモ保存                 | HTTP回数、DO呼出、D1クエリ数、保存p95     | データ消失・重複なし、保存直後に離脱可   |
+| 100件オフライン編集→復帰  | push数、ACK数、復帰時間                   | 部分失敗・再送・競合の正確性             |
+| 1,000件初回同期           | pullページ数、D1 rows read、IndexedDB時間 | 受信漏れ・cursor整合性                   |
+| 2端末同時編集             | 配信遅延p95、WSメッセージ数               | CRDT収束、暗号整合性                     |
+| 共有メンバー削除          | 認証D1クエリ数                            | 失効済み端末に通知・読取・更新を許さない |
+| WebSocketの切断・再接続   | 再接続回数、復旧時間                      | 更新欠落と二重適用なし                   |
+| アイドル1時間             | WS ping数、DO requests/duration           | 復帰後に正常同期                         |
+| 大量メモ一覧/エディタ操作 | 読込JS、React commit、INP相当             | オフライン・低速端末動作                 |
+| 長期履歴（1/100/1,000）   | rows read、IndexedDB保存p95、DB容量       | revision順序、ロールバック検知           |
 
 **ゲート（目標値は実測後に設定）:**
 

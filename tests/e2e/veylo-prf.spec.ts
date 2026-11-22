@@ -79,9 +79,7 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
 
-test("an authenticator without PRF enables synced vault via device key grant", async ({
-  page,
-}) => {
+test("an authenticator without PRF enables synced vault via device key grant", async ({ page }) => {
   await page.goto("/");
   await human(page);
   await passkey(page);

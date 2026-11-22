@@ -47,7 +47,8 @@ async function verifyRotationGrants(
   const byId = new Map(approvedDevices.map((d) => [d.id, d]));
   const seen = new Set<string>();
   for (const grant of grants) {
-    if (seen.has(grant.targetDeviceId)) throw new HTTPException(400, { message: "INVALID_REQUEST" });
+    if (seen.has(grant.targetDeviceId))
+      throw new HTTPException(400, { message: "INVALID_REQUEST" });
     seen.add(grant.targetDeviceId);
     const target = byId.get(grant.targetDeviceId);
     if (!target?.signPublicKey || !target.encryptPublicKey)

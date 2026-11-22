@@ -63,7 +63,9 @@ export class VaultDevices {
   private assertVerificationCode(fingerprint: string, input: string | undefined) {
     const expectedCode = formatVerificationCode(fingerprint);
     if (!input || normalizeVerificationCode(input) !== normalizeVerificationCode(expectedCode))
-      throw new Error("確認コードが一致しません。新しい端末に表示されているコードを確認してください");
+      throw new Error(
+        "確認コードが一致しません。新しい端末に表示されているコードを確認してください",
+      );
   }
 
   private async sendSignedApproval(
@@ -197,7 +199,12 @@ export class VaultDevices {
         recoverySignature,
       });
       if (!session.hasGrant) {
-        await storeSelfDeviceGrant(pair, session.userId, vakBytes, bundle.passkeyAccess?.keyVersion ?? 1);
+        await storeSelfDeviceGrant(
+          pair,
+          session.userId,
+          vakBytes,
+          bundle.passkeyAccess?.keyVersion ?? 1,
+        );
       }
       await this.actions().refreshSession();
     } finally {

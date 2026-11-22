@@ -92,9 +92,7 @@ export async function registerPasskey(
     optionsJSON: { ...options, extensions: { prf: {} } },
   });
   const pair = await prepareDeviceIdentity(options.deviceId);
-  const credential = prepare
-    ? await optionalRegistrationPrf(response, options.rp.id)
-    : undefined;
+  const credential = prepare ? await optionalRegistrationPrf(response, options.rp.id) : undefined;
   const prepared = prepare ? await prepare(credential, pair) : { bundle };
   const deviceProof = await buildDeviceProof(pair, "register", options.challenge);
   const session = await api.v1.auth.register.verify({
@@ -158,9 +156,7 @@ export async function assertPasskey(withPRF: boolean) {
 
 export async function registerSpare(options?: {
   passkeyName?: string;
-  prepareUnlock?: (
-    key: PasskeyKey,
-  ) => Promise<{ bundle: KeyBundle; baseVersion: number }>;
+  prepareUnlock?: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>;
 }): Promise<KeyVersion | void> {
   const regOptions = await api.v1.auth.passkeys.options();
   const response = await startRegistration({

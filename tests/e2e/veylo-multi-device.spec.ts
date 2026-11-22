@@ -63,7 +63,9 @@ async function openNewDeviceContext(
   const auth = await passkey(page, hasPrf);
   await copyCredentials(sourceAuth, auth);
   await page.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "この端末を承認する", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
   const code = await page.getByLabel("確認コード").inputValue();
   const session = sessionSchema.parse((await api(page, "/me")).body);
   expect(session.approved).toBe(false);
@@ -220,7 +222,9 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await page.reload();
   await human(page);
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "この端末を承認する", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
   await copyCredentials(auth1, device2.auth);
 
   await device2.page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();

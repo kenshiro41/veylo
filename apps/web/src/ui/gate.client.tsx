@@ -65,7 +65,8 @@ function useGateModel() {
     action,
     back,
     signIn,
-    alternateSignIn: !session && step !== "passkey" && step !== "new" && online ? signIn : undefined,
+    alternateSignIn:
+      !session && step !== "passkey" && step !== "new" && online ? signIn : undefined,
     choose,
     chooseLocal,
     chooseSync,

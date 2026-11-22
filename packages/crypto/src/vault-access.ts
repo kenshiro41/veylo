@@ -30,7 +30,12 @@ export async function setupSyncedVault(recoveryKey: string, credential?: Passkey
       recovery: await seal(rk, vmk, wrapAAD(id, vid, 1, "recovery")),
     };
     const credentials = credential
-      ? [{ id: credential.id, key: await seal(credential.key, vak, accessAAD(id, credential.id, 1)) }]
+      ? [
+          {
+            id: credential.id,
+            key: await seal(credential.key, vak, accessAAD(id, credential.id, 1)),
+          },
+        ]
       : [];
     const bundle = keyBundleSchema.parse({
       v: 1,
@@ -112,7 +117,10 @@ export async function addPasskeyWrapWithAccessKey(
   } finally {
     candidate.clear();
   }
-  const prfOpened = await unlockWithAccessKey(next, await unwrapAccessKeyWithPasskey(next, credential));
+  const prfOpened = await unlockWithAccessKey(
+    next,
+    await unwrapAccessKeyWithPasskey(next, credential),
+  );
   try {
     await verifyKeysMatch(next, prfOpened, current, itemKey);
   } finally {
@@ -141,7 +149,12 @@ export async function enableDeviceKeyAccess(
     const credentials = [
       ...(access?.credentials.filter(({ id }) => id !== credential?.id) ?? []),
       ...(credential
-        ? [{ id: credential.id, key: await seal(credential.key, raw, accessAAD(bundle.id, credential.id, version)) }]
+        ? [
+            {
+              id: credential.id,
+              key: await seal(credential.key, raw, accessAAD(bundle.id, credential.id, version)),
+            },
+          ]
         : []),
     ];
     const next = keyBundleSchema.parse({
@@ -151,7 +164,8 @@ export async function enableDeviceKeyAccess(
       passkeyAccess: {
         v: 1,
         keyVersion: version,
-        recovery: access?.recovery ?? (await seal(recovery, raw, accessAAD(bundle.id, null, version))),
+        recovery:
+          access?.recovery ?? (await seal(recovery, raw, accessAAD(bundle.id, null, version))),
         credentials,
       },
     });

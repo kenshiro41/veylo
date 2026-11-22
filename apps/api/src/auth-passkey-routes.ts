@@ -13,7 +13,16 @@ import {
 } from "@simplewebauthn/server";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { type AppEnv, type Ctx, accounts, base64, cookie, currentSession, object, recent } from "./context";
+import {
+  type AppEnv,
+  type Ctx,
+  accounts,
+  base64,
+  cookie,
+  currentSession,
+  object,
+  recent,
+} from "./context";
 import { consumeChallenge, issueChallenge } from "./device-proof";
 
 export const authPasskeyRoutes = new Hono<AppEnv>();
@@ -142,7 +151,9 @@ authPasskeyRoutes.post("/api/auth/passkeys/verify", async (c) => {
           .parse(body)
       : { response: body, passkeyName: undefined };
   const credential = await verifiedCredential(c, parsed.response, ch.challenge);
-  if (!(await accounts(c, true).addPasskey(userId, { ...credential, name: parsed.passkeyName ?? "" })))
+  if (
+    !(await accounts(c, true).addPasskey(userId, { ...credential, name: parsed.passkeyName ?? "" }))
+  )
     throw new HTTPException(409, { message: "PASSKEY_EXISTS" });
   return c.json({ ok: true }, 201);
 });

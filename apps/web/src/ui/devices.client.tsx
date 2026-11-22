@@ -180,7 +180,10 @@ function useApprovedDevicesModel({
         setApprovalInput("");
         if (device.id === currentDeviceId) await disconnect();
         else {
-          await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot, refetchType: "none" });
+          await queryClient.invalidateQueries({
+            queryKey: queryKeys.devicesRoot,
+            refetchType: "none",
+          });
           await settingsQuery.refetch({ throwOnError: true });
         }
       }, "端末を更新しました"),
@@ -243,9 +246,7 @@ function DeviceRow({
             isDisabled={device.status === "pending" && !canApprove}
             onClick={changeStatus}
           />
-          {device.status === "pending" && (
-            <Button label="拒否" size="sm" onClick={rejectPending} />
-          )}
+          {device.status === "pending" && <Button label="拒否" size="sm" onClick={rejectPending} />}
         </div>
       )}
     </div>

@@ -138,7 +138,11 @@ export class VaultAccount {
         : undefined,
       passkeyName,
     );
-    return { session: res.session, bundle: res.bundle, deviceFingerprint: res.devicePair.fingerprint };
+    return {
+      session: res.session,
+      bundle: res.bundle,
+      deviceFingerprint: res.devicePair.fingerprint,
+    };
   }
 
   private async finishLogin() {
@@ -179,14 +183,12 @@ export class VaultAccount {
     if (session.hasGrant) return;
     const identity = await loadDeviceIdentity();
     if (!identity || identity.deviceId !== session.deviceId) return;
-    await storeSelfDeviceGrant(identity, session.userId, vakBytes, accessKeyVersion).catch(() => {});
+    await storeSelfDeviceGrant(identity, session.userId, vakBytes, accessKeyVersion).catch(
+      () => {},
+    );
   }
 
-  private async unwrapWithPrfOrGrant(
-    target: KeyBundle,
-    credential: PasskeyKey,
-    session: Session,
-  ) {
+  private async unwrapWithPrfOrGrant(target: KeyBundle, credential: PasskeyKey, session: Session) {
     try {
       const vakBytes = await unwrapAccessKeyWithPasskey(target, credential);
       await this.maybeUploadSelfGrant(session, vakBytes, target.passkeyAccess?.keyVersion ?? 1);
@@ -235,7 +237,11 @@ export class VaultAccount {
   ) {
     if (state.phase !== "locked" || !state.session?.approved || !proof) return;
     if (!currentPasskeyAccess(state.bundle, state.pendingKeys)) return;
-    return this.matchAutoOpenTarget(proof, state.session, state.pendingKeys?.bundle ?? state.bundle);
+    return this.matchAutoOpenTarget(
+      proof,
+      state.session,
+      state.pendingKeys?.bundle ?? state.bundle,
+    );
   }
 
   private matchAutoOpenTarget(
@@ -243,7 +249,11 @@ export class VaultAccount {
     session: Session,
     target: KeyBundle | undefined,
   ) {
-    if (!target || proof.session.deviceId !== session.deviceId || proof.session.userId !== session.userId)
+    if (
+      !target ||
+      proof.session.deviceId !== session.deviceId ||
+      proof.session.userId !== session.userId
+    )
       return;
     return { proof, session, target };
   }
@@ -286,12 +296,11 @@ export class VaultAccount {
       const credential = await assertPasskey(true);
       if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id))
         return;
-      const { bundle: next, vakBytes, recoveryPublicKey } = await enableDeviceKeyAccess(
-        bundle,
-        recoveryKey,
-        this.runtime.keys,
-        credential,
-      );
+      const {
+        bundle: next,
+        vakBytes,
+        recoveryPublicKey,
+      } = await enableDeviceKeyAccess(bundle, recoveryKey, this.runtime.keys, credential);
       try {
         this.actions().assertNotLocked(epoch);
         await this.publishMigratedPasskeyBundle(bundle, next, vakBytes, recoveryPublicKey);
@@ -397,7 +406,10 @@ export class VaultAccount {
           throw new Error("このローカル保管庫は別のアカウントに接続されています");
         }
         const identity = await loadDeviceIdentity();
-        this.syncSessionState(session, identity?.fingerprint ?? session.keyFingerprint ?? undefined);
+        this.syncSessionState(
+          session,
+          identity?.fingerprint ?? session.keyFingerprint ?? undefined,
+        );
         return session;
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) throw error;
