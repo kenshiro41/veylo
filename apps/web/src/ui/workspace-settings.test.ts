@@ -33,7 +33,12 @@ beforeEach(async () => {
   document.body.appendChild(container);
   root = createRoot(container);
   useVault.setState(
-    { ...useVault.getInitialState(), bundle, workspaceId, session: testSession() },
+    {
+      ...useVault.getInitialState(),
+      bundle,
+      workspaceId,
+      session: { ...testSession(), userId: bundle.id },
+    },
     true,
   );
 });
@@ -140,23 +145,39 @@ it.each(["unmount", "unapproved"])(
 );
 
 it("reports a failed member list request and allows refetching members", async () => {
+  const pendingSession = { ...testSession(false), userId: bundle.id };
+  const pendingApproval = Promise.withResolvers<Response>();
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
-  let attempt = 0;
-  const fetch = vi.fn(async () => {
-    attempt++;
-    if (attempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
+  let memberAttempt = 0;
+  const fetch = vi.fn(async (url: string) => {
+    if (url === "/api/me") return pendingApproval.promise;
+    memberAttempt++;
+    if (memberAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
     return Response.json([member]);
   });
   vi.stubGlobal("fetch", fetch);
-  useVault.setState({ workspaces: [workspace] });
+  useVault.setState({ session: pendingSession });
   mount();
+  await page.getByRole("button", { name: "承認状態を確認" }).click();
+  await expect.poll(() => fetch.mock.calls.length).toBe(1);
+
+  flushSync(() => root.unmount());
+  root = createRoot(container);
+  useVault.setState({
+    session: { ...testSession(), userId: bundle.id },
+    workspaces: [workspace],
+  });
+  mount();
+  pendingApproval.resolve(Response.json(pendingSession));
   await vi.waitFor(() => expect(useVault.getState().error).toContain("500"));
   useVault.setState({ error: "" });
-  await page.getByRole("button", { name: "メンバー一覧を更新", exact: true }).click();
+  const reloadButton = page.getByRole("button", { name: "メンバー一覧を更新", exact: true });
+  await expect.element(reloadButton).toBeEnabled();
+  await reloadButton.click();
   await expect
     .element(page.getByRole("combobox", { name: `アカウント ${member.userId}` }))
     .toHaveValue("viewer");
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(memberAttempt).toBe(2);
 });
 
 it("preserves members query and invitation link across workspace renames without duplicate fetches", async () => {

@@ -67,11 +67,11 @@ export class VaultAccount {
 
   private applyConnectedSession(session: Session, deviceFingerprint: string | undefined) {
     const previous = useVault.getState().session;
+    this.runtime.sessionGeneration++;
     if (
       previous &&
       (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
     ) {
-      this.runtime.sessionGeneration++;
       this.actions().resetSyncQueue();
     }
     set({
@@ -426,26 +426,36 @@ export class VaultAccount {
     });
   }
 
+  private isStaleSessionRefresh(sessionEpoch: number, expectedSession: Session | null) {
+    return (
+      sessionEpoch !== this.runtime.sessionGeneration ||
+      useVault.getState().session !== expectedSession
+    );
+  }
+
+  private async resolveDeviceFingerprint(session: Session) {
+    const identity = await loadDeviceIdentity();
+    return identity?.fingerprint ?? session.keyFingerprint ?? undefined;
+  }
+
   refreshSession = async () => {
     return withSessionChange(async () => {
       const sessionEpoch = this.runtime.sessionGeneration;
+      const expectedSession = useVault.getState().session;
       try {
         const session = await api.v1.me();
-        if (sessionEpoch !== this.runtime.sessionGeneration) return useVault.getState().session;
+        if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return null;
         if (!(await this.acceptSession(session))) {
-          this.clearCloudSession();
+          if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
           throw new Error("このローカル保管庫は別のアカウントに接続されています");
         }
-        const identity = await loadDeviceIdentity();
-        if (sessionEpoch !== this.runtime.sessionGeneration) return useVault.getState().session;
-        this.syncSessionState(
-          session,
-          identity?.fingerprint ?? session.keyFingerprint ?? undefined,
-        );
+        const fingerprint = await this.resolveDeviceFingerprint(session);
+        if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return null;
+        this.syncSessionState(session, fingerprint);
         return session;
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) throw error;
-        this.clearCloudSession();
+        if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
         return null;
       }
     });
