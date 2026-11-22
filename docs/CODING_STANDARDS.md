@@ -116,4 +116,10 @@ TypeScript、React Hooks、Promise、importと既定correctnessルールを有�
 
 導入確認: [complexity](https://oxc.rs/docs/guide/usage/linter/rules/eslint/complexity.html)、[max-depth](https://oxc.rs/docs/guide/usage/linter/rules/eslint/max-depth.html)、[型情報とtsgolint](https://oxc.rs/docs/guide/usage/linter/type-aware.html)、[Vite+の設定選択](https://viteplus.dev/guide/lint)。導入済み版で実行して確認する。
 
-最終レビューでは、要求外の変更、不要な抽象化や依存、検証の弱化、形式や公開動作の変更、エラーや後始末の欠落がないか確認する。残す課題は優先度・影響・次の改善条件を監査記録へ記載する。
+最終レビューでは、要求外の変更、不要な抽象化や依存、検証の弱化、形式や公開動作の変更、エラーや後始末の欠落がないか確認する。残す課題は既存Issueとの重複を調べ、再現条件・根拠・影響範囲・優先度・完了条件をGitHub Issueへ登録する。進捗や未対応TODOの正本はIssueとし、仕様書・ADRには実装済みの契約と採用判断を記録する。
+
+## ドキュメントの更新
+
+`ARCHITECTURE.md`、`AUTHENTICATION.md`、`SECURITY.md`、`STATE_OWNERSHIP.md`、`SYNC_STATE_MACHINE.md` は現行実装の契約を記載する。設計上の重要な選択は理由・代替案・トレードオフをADRとして残す。計測結果は条件・コミット・対象環境を明記し、過去値を現在の保証と区別する。
+
+調査で発見した残件はGitHub Issueへ移し、解消済みの監査ログや一時ロードマップを現行仕様の情報源にしない。過去の監査証拠はGit履歴の固定コミットで参照できる。ファイルを統合・削除するときはREADMEや他の文書からの相対リンクを更新する。

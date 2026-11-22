@@ -127,6 +127,12 @@ NotionのMarkdown & CSVエクスポートは信頼しない入力としてブラ
 
 初めて使う端末やローカルDBを消去した端末には信頼済みの履歴チェックポイントがありません。確認位置は取得履歴の末尾の巻き戻しを検知するもので、履歴全体の完全性を証明しません。カーソルは他の利用者・保管庫と共通のサーバー採番であり、数値の飛びだけでは欠落と判断できません。悪意あるサーバーが未見の更新や途中のイベントを隠すこと、確認位置以上の古い暗号文を整合したメタデータで提示すること、将来のバージョンやカーソルを偽装することは完全には検証できません。外部の署名付きチェックポイント / 透明性ログ / 端末間直接照合は未実装です。独立した暗号化バックアップを保持してください。
 
+## 過去のセキュリティ監査と未解決事項の管理
+
+2026-11-17時点の監査結果（SA-01〜SA-05）は[旧監査報告（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/SECURITY_AUDIT.md)に保存されています。これは**当時のコード・検証条件に対する報告**であり、現行版に未修正の欠陥がすべて残るという意味ではありません。SA-01（認可失効競合）、SA-02（不正GCM同期復旧）、SA-03（userHandle照合）には現在のコードに回帰テスト・検証経路があります。最新の成否はテストを再実行して判定します。
+
+現行の未完了作業はGitHub Issuesを正本とします。特に[SA-05：添付キャッシュ復旧 #16](https://github.com/kenshiro41/veylo/issues/16)、[SA-04：保存・回収予算 #17](https://github.com/kenshiro41/veylo/issues/17)、[初回端末の履歴鮮度 #21](https://github.com/kenshiro41/veylo/issues/21)を参照してください。本番/実機/災害復旧の検証は[#18](https://github.com/kenshiro41/veylo/issues/18)、入力fuzzは[#19](https://github.com/kenshiro41/veylo/issues/19)、XSS境界は[#9](https://github.com/kenshiro41/veylo/issues/9)、承認者の信頼アンカーは[#12](https://github.com/kenshiro41/veylo/issues/12)で管理します。これらは自動的に本番の安全性を保証するものではありません。
+
 ## 検証と運用
 
 Web Crypto / Argon2id / ラップ / master change / recovery / rotation / 改ざん / backup を Vitest + Chromium で実行。実 IndexedDB を使った同期、応答消失後の再試行、送信中の編集、競合、カーソルと revision replay を検証します。Playwright は仮想認証器を使用して端末承認 / 失効・認可・CSRF・UI と、本番 PWA のオフライン再読み込みを検証します。

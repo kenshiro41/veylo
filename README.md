@@ -92,7 +92,7 @@ bun audit
 
 合成データを使った同期・編集・復帰のベースラインは `bun run perf` で取得できます。[PERF-01 計測手順](docs/PERFORMANCE_BASELINE.md)
 
-Vite+ と Cloudflare の Bun 互換処理は [scripts/bun-compat.ts](scripts/bun-compat.ts) に限定しています。Bun 内蔵 undici shim が Miniflare の dispatcher を無視する既知問題を、Miniflare の依存から読み込んだ実 undici で置換します。undici を直接依存として追加せず、Miniflare と同じ実装を使います。アプリの本番コードには含めません。[互換性の調査](docs/COMPATIBILITY.md)
+Vite+ と Cloudflare の Bun 互換処理は [scripts/bun-compat.ts](scripts/bun-compat.ts) に限定しています。Bun 内蔵 undici shim が Miniflare の dispatcher を無視する既知問題を、Miniflare の依存から読み込んだ実 undici で置換します。undici を直接依存として追加せず、Miniflare と同じ実装を使います。アプリの本番コードには含めません。
 
 ## バージョンと修正リリース
 
@@ -200,8 +200,12 @@ packages/db       Drizzle スキーマ、D1 Repositories、SQL マイグレー�
 packages/shared   暗号 / 同期 / API のバージョン付き Zod スキーマ
 ```
 
-[コーディング規約](docs/CODING_STANDARDS.md) · [全体監査・改善結果](docs/REFACTORING_AUDIT.md) · [アーキテクチャ](docs/ARCHITECTURE.md) · [状態所有・キャッシュ境界](docs/STATE_OWNERSHIP.md) · [CRDT 同期戦略 ADR](docs/ADR_CRDT_SYNC_STRATEGY.md) · [同期状態遷移と責務設計](docs/SYNC_STATE_MACHINE.md) · [監視と障害追跡](docs/OBSERVABILITY.md) · [セキュリティ設計と限界](docs/SECURITY.md) · [公式ドキュメントと互換性](docs/COMPATIBILITY.md) · [検証結果](docs/VERIFICATION.md) · [実装計画](docs/PLAN.md)
+## 設計・検証ドキュメント
 
-[0.1.15 敵対的レビュー・修正結果](docs/ADVERSARIAL_REVIEW.md)
+- [アーキテクチャ](docs/ARCHITECTURE.md)、[認証・保管庫・復旧](docs/AUTHENTICATION.md)、[セキュリティ設計](docs/SECURITY.md)、[コーディング規約](docs/CODING_STANDARDS.md)
+- [同期状態遷移](docs/SYNC_STATE_MACHINE.md)、[状態所有とキャッシュ境界](docs/STATE_OWNERSHIP.md)、[CRDT同期戦略ADR](docs/ADR_CRDT_SYNC_STRATEGY.md)
+- [監視と障害追跡](docs/OBSERVABILITY.md)、[性能計測と過去の比較](docs/PERFORMANCE_BASELINE.md)、[品質検証](docs/VERIFICATION.md)
+
+未完了の改善・不具合は [GitHub Issues](https://github.com/kenshiro41/veylo/issues) で管理します。完了済みの設計判断は現行の仕様書とADRに残し、過去の監査報告・計画・数値の詳細はGit履歴から参照できます。
 
 ブラウザや拡張機能自体の侵害、解除中の端末へのアクセス、既に復号済みの端末からの情報回収は E2EE で防げません。端末失効は以後のサーバーアクセスを止めるもので、オフライン端末から既存データを遠隔消去しません。初回端末での悪意あるサーバーによる完全な履歴巻き戻しを検証する外部チェックポイントはありません。実運用前には独立した暗号 / WebAuthn / 運用のレビューを実施してください。
