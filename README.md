@@ -200,7 +200,7 @@ packages/db       Drizzle スキーマ、D1 Repositories、SQL マイグレー�
 packages/shared   暗号 / 同期 / API のバージョン付き Zod スキーマ
 ```
 
-[コーディング規約](docs/CODING_STANDARDS.md) · [全体監査・改善結果](docs/REFACTORING_AUDIT.md) · [アーキテクチャ](docs/ARCHITECTURE.md) · [状態所有・キャッシュ境界](docs/STATE_OWNERSHIP.md) · [CRDT 同期戦略 ADR](docs/ADR_CRDT_SYNC_STRATEGY.md) · [同期状態遷移と責務設計](docs/SYNC_STATE_MACHINE.md) · [セキュリティ設計と限界](docs/SECURITY.md) · [公式ドキュメントと互換性](docs/COMPATIBILITY.md) · [検証結果](docs/VERIFICATION.md) · [実装計画](docs/PLAN.md)
+[コーディング規約](docs/CODING_STANDARDS.md) · [全体監査・改善結果](docs/REFACTORING_AUDIT.md) · [アーキテクチャ](docs/ARCHITECTURE.md) · [状態所有・キャッシュ境界](docs/STATE_OWNERSHIP.md) · [CRDT 同期戦略 ADR](docs/ADR_CRDT_SYNC_STRATEGY.md) · [同期状態遷移と責務設計](docs/SYNC_STATE_MACHINE.md) · [監視と障害追跡](docs/OBSERVABILITY.md) · [セキュリティ設計と限界](docs/SECURITY.md) · [公式ドキュメントと互換性](docs/COMPATIBILITY.md) · [検証結果](docs/VERIFICATION.md) · [実装計画](docs/PLAN.md)
 
 [0.1.15 敵対的レビュー・修正結果](docs/ADVERSARIAL_REVIEW.md)
 

@@ -10,7 +10,7 @@ import {
   cookie,
   assertRequestOrigin,
 } from "./context";
-import { logFailure } from "./log-failure";
+import { correlationId, logFailure, logOperation, operationForPath } from "./log-failure";
 import { type Next, Hono } from "hono";
 import { D1AccountRepository } from "@veylo/db";
 import { type ScheduledController } from "@cloudflare/workers-types";
@@ -57,6 +57,10 @@ function isAuthRateLimitedPath(path: string) {
 }
 
 app.use("*", async (c: Ctx, next: Next) => {
+  const correlation = correlationId();
+  c.set("correlationId", correlation);
+  c.set("startedAt", Date.now());
+  c.header("X-Correlation-Id", correlation);
   c.header("Cache-Control", "no-store");
   c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
   assertRequestOrigin(c);
@@ -72,16 +76,30 @@ app.use("*", async (c: Ctx, next: Next) => {
   await next();
 });
 app.onError((error, c) => {
-  if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
+  const context = {
+    operation: operationForPath(c.req.path, c.req.method),
+    appOrigin: c.env.APP_ORIGIN,
+    correlationId: c.get("correlationId"),
+    durationMs: Date.now() - c.get("startedAt"),
+  };
+  if (error instanceof HTTPException) {
+    logOperation(context.operation, error.message || "HTTP_EXCEPTION", {
+      ...context,
+      status: error.status,
+    });
+    return c.json({ error: error.message }, error.status);
+  }
   const status = ERROR_STATUS[error.message];
-  if (status)
-    return c.json(
-      { error: error.message === "ITEM_NOT_FOUND" ? "NOT_FOUND" : error.message },
-      status,
-    );
-  if (error instanceof z.ZodError || error instanceof SyntaxError)
+  if (status) {
+    const code = error.message === "ITEM_NOT_FOUND" ? "NOT_FOUND" : error.message;
+    logOperation(context.operation, code, { ...context, status });
+    return c.json({ error: code }, status);
+  }
+  if (error instanceof z.ZodError || error instanceof SyntaxError) {
+    logOperation(context.operation, "INVALID_REQUEST", { ...context, status: 400 });
     return c.json({ error: "INVALID_REQUEST" }, 400);
-  logFailure("API_REQUEST_FAILED");
+  }
+  logFailure("API_REQUEST_FAILED", { ...context, status: 500 });
   return c.json({ error: "REQUEST_FAILED" }, 500);
 });
 app.get("/api/health", (c) => c.json({ ok: true }));
@@ -143,8 +161,15 @@ app.use("/api/*", async (c: Ctx, next: Next) => {
     throw new HTTPException(503, { message: "TURNSTILE_NOT_CONFIGURED" });
   const clearance = await getSignedCookie(c, c.env.TURNSTILE_SECRET_KEY, cookieName(c, "human"));
   const expiresAt = typeof clearance === "string" ? Number(clearance) : 0;
-  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now())
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    logOperation(operationForPath(c.req.path, c.req.method), "TURNSTILE_REQUIRED", {
+      appOrigin: c.env.APP_ORIGIN,
+      correlationId: c.get("correlationId"),
+      status: 403,
+      durationMs: Date.now() - c.get("startedAt"),
+    });
     return c.json({ error: "TURNSTILE_REQUIRED", sitekey: c.env.TURNSTILE_SITE_KEY }, 403);
+  }
   c.set("turnstileExpiresAt", expiresAt);
   await next();
 });

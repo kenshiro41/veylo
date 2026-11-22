@@ -7,7 +7,7 @@ import { attachmentSchema, idSchema, mutationSchema, type SyncEvent } from "@vey
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { pushPage, roomName, scopeRoom } from "./page-room";
-import { logFailure } from "./log-failure";
+import { logFailure, logOperation, type ObservabilityLogContext } from "./log-failure";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
   const workspaceId = idSchema.optional().parse(c.req.query("workspace"));
@@ -22,16 +22,27 @@ syncRoutes.get("/api/sync", async (c) => {
     .optional()
     .parse(c.req.query("stream"));
   const items = new D1ItemRepository(c.env.DB, sessionId);
-  if (stream)
-    return c.json(
-      await items.pullStream(
-        userId,
-        cursor,
-        workspaceId,
-        stream === "navigation" ? undefined : stream,
-      ),
+  const logPull = () =>
+    logOperation("sync_pull", null, {
+      appOrigin: c.env.APP_ORIGIN,
+      correlationId: c.get("correlationId"),
+      status: 200,
+      durationMs: Date.now() - c.get("startedAt"),
+      d1Writes: 0,
+    });
+  if (stream) {
+    const page = await items.pullStream(
+      userId,
+      cursor,
+      workspaceId,
+      stream === "navigation" ? undefined : stream,
     );
-  return c.json(await items.pull(userId, cursor, ...(workspaceId ? [workspaceId] : [])));
+    logPull();
+    return c.json(page);
+  }
+  const page = await items.pull(userId, cursor, ...(workspaceId ? [workspaceId] : []));
+  logPull();
+  return c.json(page);
 });
 syncRoutes.post("/api/sync", async (c) => {
   const mutation = mutationSchema.parse(await c.req.json());
@@ -42,7 +53,16 @@ syncRoutes.post("/api/sync", async (c) => {
     { userId, sessionId },
     await accounts(c).vault(userId, mutation.item.vaultId),
   );
-  if (!result.ok) return c.json({ item: result.item, version: result.version }, 409);
+  const logContext = {
+    appOrigin: c.env.APP_ORIGIN,
+    correlationId: c.get("correlationId"),
+    durationMs: Date.now() - c.get("startedAt"),
+  };
+  if (!result.ok) {
+    logOperation("sync_push", "SYNC_CONFLICT", { ...logContext, status: 409, d1Writes: 0 });
+    return c.json({ item: result.item, version: result.version }, 409);
+  }
+  logOperation("sync_push", null, { ...logContext, status: 200, d1Writes: 1 });
   const notification = {
     userId,
     sessionId,
@@ -54,7 +74,7 @@ syncRoutes.post("/api/sync", async (c) => {
     event: result.event,
     previous: result.navigationPrevious ?? undefined,
   };
-  c.executionCtx.waitUntil(notifySaved(c.env, notification));
+  c.executionCtx.waitUntil(notifySaved(c.env, notification, logContext));
   return c.json(result.event);
 });
 async function notifySaved(
@@ -67,6 +87,7 @@ async function notifySaved(
     event: SyncEvent;
     previous?: number;
   },
+  context: ObservabilityLogContext,
 ) {
   try {
     const response = await env.PAGES.get(env.PAGES.idFromName(roomName(notification))).fetch(
@@ -75,9 +96,9 @@ async function notifySaved(
         body: JSON.stringify(notification),
       }),
     );
-    if (!response.ok && response.status !== 403) logFailure("SYNC_NOTIFICATION_FAILED");
+    if (!response.ok && response.status !== 403) logFailure("SYNC_NOTIFICATION_FAILED", context);
   } catch {
-    logFailure("SYNC_NOTIFICATION_FAILED");
+    logFailure("SYNC_NOTIFICATION_FAILED", context);
   }
 }
 async function upgradeSocket(c: Ctx, pageId: string) {
@@ -105,6 +126,13 @@ async function upgradeSocket(c: Ctx, pageId: string) {
       },
     }),
   ); // Binding responses have immutable headers; Hono's security middleware adds headers.
+  logOperation("ws_connect", null, {
+    appOrigin: c.env.APP_ORIGIN,
+    correlationId: c.get("correlationId"),
+    status: response.status,
+    durationMs: Date.now() - c.get("startedAt"),
+    reconnect: c.req.query("reconnect") === "1",
+  });
   const init = {
     status: response.status,
     headers: response.headers,

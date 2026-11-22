@@ -104,7 +104,7 @@ WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分�
 - 変更 API は正確な Origin、`X-Veylo-Request: 1`、JSON Content-Type を要求。CORS を開放しません。SameSite に加え、ヘッダー / Origin も検証します。
 - Workspace の WebSocket は正確な Origin、HttpOnly セッション Cookie、承認済み端末、共有権限を照合します。履歴取得と CAS は認可を同じ D1 スナップショットで確認します。配信時は購読ページで絞った宛先を再認可し、60秒ごとの照合でもセッションと権限を確認します。Hibernation attachment にセッションのハッシュとページIDを保持します。各フレームにはサイズ制限とセッション単位の rate limit を適用します。
 - 一覧用暗号文の AES-GCM AAD は Vault・ページID・鍵世代・削除状態を含みます。本文側では従来の CRDT 検証に加え、復号した一覧と本文の属性の一致を検証します。隔離した暗号文とその受領位置は、利用可能な本文や確認済みリビジョンと区別して永続化します。
-- HSTS（HTTPS 本番）、nosniff、no-referrer、frame-ancestors none、object-src none、base-uri none。API は no-store。API / WebSocket の予期しないエラーは固定の障害コードだけを記録し、例外の message / stack / cause、SQL と引数、Cookie / token / ID / 暗号文はログに出しません。本番の Workers observability（ログ・トレース）はデフォルト無効です。ローカル開発では有効にしています。
+- HSTS（HTTPS 本番）、nosniff、no-referrer、frame-ancestors none、object-src none、base-uri none。API は no-store。API / WebSocket のエラー・同期ログおよびフロントエンドの PostHog 例外監視は、固定の許可リストコード・操作名・アプリバージョン・環境・ランダムな相関ID・安全なバンドル内スタック位置情報だけを記録し、任意の `error.message` / 生スタック / `cause`、SQL と引数、Cookie / token / ユーザー・ページ・セッションID / 暗号文 / 平文メモは送信・出力しません。Wrangler の `observability.redact_query_string: true` によりトレース・ログから URL クエリも除去します。フロントエンド例外監視では Session Replay・Autocapture・Person Profile・永続ストレージを無効化します。[監視と障害追跡](OBSERVABILITY.md)
 - 認証系20件 / 分、その他 API 300件 / 分の Cloudflare rate limit。binding がない場合は fail closed。Cloudflare の実 IP ヘッダーをキーにします。
 - 全入力を Zod で検証し、Repository のクエリに所有者を含めます。R2 は所有者の名前空間に固定。Drizzle のバインドパラメータを使用します。
 - 本番は事前生成した公開シェルを静的配信します。開発時 / 事前生成時の SSR も公開シェルだけ。CSP nonce を除き秘密情報を router context / hydration payload に含めません。暗号ライブラリの KDF / 復号はクライアントモジュールに限定。Server Functions で平文を扱いません。

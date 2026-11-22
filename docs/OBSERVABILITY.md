@@ -1,0 +1,111 @@
+# 監視と障害追跡（Cloudflare Observability / PostHog Error Tracking）
+
+Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知と原因調査を行うため、バックエンドに **Cloudflare Observability**、フロントエンドに **PostHog Error Tracking** を使用します。
+
+## 1. セキュリティ・プライバシー境界（ゼロ知識不変条件）
+
+1. **送信対象外のデータ**:
+   - メモのタイトル・本文・タグ・階層順序、復号済みデータ、マスターパスワード、復旧キー、VMK / VAK / KEK / 端末秘密鍵、セッショントークン、WebAuthn / Turnstile 応答、同期暗号文ペイロード、IndexedDB の保存内容は一切送信しません。
+2. **許可リスト方式のサニタイズ**:
+   - 任意の `error.message`、生スタックトレース文字列、URL（パス内のワークスペースID・ページID、クエリ文字列、フラグメント `#invite=...` / `#approve-device=...` / `#page=...` / `#file=...`）、`console` 出力、DOM 要素や入力値は機密混入を前提として送信対象から除外します。
+   - バックエンド・フロントエンドともに**固定の許可リストに登録された `operation`・`error_code`・`category`・`screen`** のみを記録します。
+   - フロントエンドのスタックトレースは `sanitizeStackFrames` と `before_send`（`sanitizePostHogEvent`）により、拡張機能（`chrome-extension://` 等）・クエリ・フラグメント・UUID を除去し、同一オリジンのビルド済みバンドルファイル名（`/assets/<chunk>.js` 等）、関数識別子、行番号・列番号（`lineno` / `colno`）のみを残します。ソース行本文（`context_line`）やローカル変数（`vars`）は送信しません。
+3. **行動追跡・リプレイの無効化**:
+   - PostHog は**フロントエンドの例外監視（`$exception` イベント）に限定**しています。
+   - `autocapture: false`、`capture_pageview: false`、`capture_pageleave: false`、`disable_session_recording: true`、`disable_surveys: true`、`disable_persistence: true`、`disable_external_dependency_loading: true`、`person_profiles: "never"`、`$process_person_profile: false`、`$geoip_disable: true`（`?ip=0`）、`credentials: "omit"` を強制します。
+   - 外部スクリプトの動的読込みは行わず、`Content-Security-Policy` の `script-src` は変更しません。PostHog 有効時は送信先オリジン（`https://us.i.posthog.com` 等）のみを `connect-src` に追加します。
+   - Cookie・`localStorage`・`sessionStorage` への識別子保存を行わず、タブ内のメモリ上の一時 UUID のみを使用するため、ユーザー行動追跡用の同意バナーは不要です。
+
+## 2. バックエンド：Cloudflare Observability
+
+### 設定（Wrangler）
+
+- 開発環境（[apps/web/wrangler.dev.jsonc](../apps/web/wrangler.dev.jsonc)）:
+  - `observability.enabled: true`、`redact_query_string: true`、`logs.head_sampling_rate: 1`、`traces.head_sampling_rate: 1`
+- 本番環境（[apps/web/wrangler.prod.jsonc](../apps/web/wrangler.prod.jsonc)）:
+  - `observability.enabled: true`、`redact_query_string: true`
+  - `logs`: `{ "enabled": true, "head_sampling_rate": 1, "invocation_logs": true }`
+  - `traces`: `{ "enabled": true, "head_sampling_rate": 0.1 }`
+
+`redact_query_string: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
+
+### 構造化ログのフィールドと分類
+
+[apps/api/src/log-failure.ts](../apps/api/src/log-failure.ts) から JSON 形式で出力します。
+
+| フィールド       | 内容                                                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `level`          | `"error"`（サーバー障害・500）、`"warn"`（同期競合・ロールバック・認証失敗・レート制限等の拒否）、`"info"`（サンプリングされた正常系）                                   |
+| `operation`      | `api_request` / `auth_verify` / `turnstile_verify` / `sync_pull` / `sync_push` / `sync_notify` / `ws_connect` / `ws_push` / `ws_read` / `ws_broadcast` / `ws_connection` |
+| `error_code`     | 固定の障害・拒否コード（`API_REQUEST_FAILED`、`WS_SYNC_FAILED`、`SYNC_CONFLICT`、`SYNC_ROLLBACK`、`KEY_REFRESH_REQUIRED`、`PASSKEY_INVALID` 等）または `null`            |
+| `app_version`    | ルート `package.json` の `version`                                                                                                                                       |
+| `environment`    | `"production"`（HTTPS 本番オリジン）または `"development"`                                                                                                               |
+| `correlation_id` | リクエスト / WebSocket メッセージ単位でサーバーが新規生成するランダム UUID（ユーザーID・ページID・セッションIDとは無関係。応答ヘッダー `X-Correlation-Id` にも付与）     |
+| `status`         | HTTP または WebSocket 処理のステータスコード（200, 401, 403, 409, 422, 429, 500 等）                                                                                     |
+| `duration_ms`    | 同期 ACK 遅延・リクエスト処理時間（ミリ秒）                                                                                                                              |
+| `d1_writes`      | 同期変更の D1 書き込み回数（保存確定時 `1`、競合・読取り時 `0`）                                                                                                         |
+| `reconnect`      | WebSocket 接続が再接続（`true`）か初回接続（`false`）か                                                                                                                  |
+
+### サンプリング
+
+- **エラー（`level: "error"`）および拒否・競合（`level: "warn"`）**: サンプリング率 **100%（全件記録）**。
+- **高頻度の正常系（`level: "info"` の `sync_pull` / `sync_push` / `ws_connect` / `ws_push` / `ws_read`）**: アプリケーション層のサンプリング率 **5%（`0.05`）** で記録し、同期 ACK 遅延（`duration_ms`）や D1 書き込み回数（`d1_writes`）の分布を把握しつつログ量を抑えます。
+- **トレース（`traces`）**: 本番 `head_sampling_rate: 0.1`（10%）。
+
+## 3. フロントエンド：PostHog Error Tracking
+
+### 環境変数
+
+ビルド時（Cloudflare Workers Builds または `.env`）に以下を設定します。未設定または非本番ビルド（`import.meta.env.PROD === false`）では自動的に無効化され、通信は一切発生しません。
+
+| 変数名                     | 必須 | 既定値                     | 説明                                                                                          |
+| -------------------------- | ---- | -------------------------- | --------------------------------------------------------------------------------------------- |
+| `VITE_POSTHOG_KEY`         | 任意 | なし（未設定時は無効）     | PostHog Project API Key（`phc_` で始まる書込み専用トークン。`phx_` 個人キーは拒否）           |
+| `VITE_POSTHOG_HOST`        | 任意 | `https://us.i.posthog.com` | PostHog Ingestion ホスト（HTTPS のみ許可。EU リージョンは `https://eu.i.posthog.com`）        |
+| `VITE_POSTHOG_SAMPLE_RATE` | 任意 | `1`                        | フロントエンド例外のサンプリング率（`0` 〜 `1`）                                              |
+| `POSTHOG_HOST`             | 任意 | なし                       | 動的 SSR シェル応答の CSP `connect-src` にカスタム PostHog ホストを追加する場合の Worker 変数 |
+
+### 捕捉対象と分類コード
+
+[apps/web/src/application/error-tracking.client.ts](../apps/web/src/application/error-tracking.client.ts) および [apps/web/src/ui/error-boundary.client.tsx](../apps/web/src/ui/error-boundary.client.tsx) で以下を捕捉します。
+
+| `category`       | `operation` 例                                        | 主な `error_code`                                                                                                                                                                                                            |
+| ---------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime`        | `uncaught_error` / `unhandled_rejection`              | `UNCAUGHT_EXCEPTION`、`UNHANDLED_REJECTION`                                                                                                                                                                                  |
+| `react_boundary` | `react_render`                                        | `REACT_ERROR_BOUNDARY`                                                                                                                                                                                                       |
+| `indexeddb`      | `idb_save` / `backup_export` / `backup_restore`       | `IDB_QUOTA_EXCEEDED`、`IDB_TRANSACTION_FAILED`、`IDB_STORAGE_FAILED`、`BACKUP_EXPORT_FAILED`、`BACKUP_RESTORE_FAILED`                                                                                                        |
+| `crypto`         | `crypto_decrypt` / `crypto_verify`                    | `CRYPTO_OPERATION_FAILED`、`CRYPTO_UNAUTHENTICATED_ITEM`、`CRYPTO_INVALID_PAGE_PAYLOAD`、`CRYPTO_UNAUTHENTICATED_NAVIGATION`、`CRYPTO_KEY_ROLLBACK_DETECTED`、`CRYPTO_KEY_TAMPER_DETECTED`                                   |
+| `service_worker` | `sw_register` / `sw_update`                           | `SW_REGISTER_FAILED`、`SW_UPDATE_FAILED`                                                                                                                                                                                     |
+| `sync`           | `sync_pull` / `sync_push` / `sync_stream` / `sync_ws` | `SYNC_HTTP_5XX`、`SYNC_CONFLICT`、`SYNC_ROLLBACK`、`SYNC_MUTATION_REUSE`、`SYNC_KEY_REFRESH_REQUIRED`、`SYNC_CURSOR_MISMATCH`、`SYNC_WS_PROTOCOL_ERROR`、`SYNC_WS_TIMEOUT`、`SYNC_ATTACHMENT_TAMPER_DETECTED`、`SYNC_FAILED` |
+
+すべてのイベントに `app_version`（および `$release`）、`environment`（`"production"`）、`screen`（`"loading"` / `"setup"` / `"locked"` / `"workspace"` 等）を付与するため、PostHog の Error Tracking 画面でリリースバージョンや環境ごとに障害・回帰を絞り込めます。
+
+### クライアント側レート制限・重複抑止
+
+- **同一 Error インスタンスの重複防止**: `WeakSet` により、下位層と上位 UI 通知の両方で同じ例外オブジェクトを通過しても 1 回だけ記録します。
+- **同一フィンガープリントのクールダウン**: `${category}:${operation}:${error_code}` が同一の例外は **10秒間（`dedupeWindowMs: 10000`）** 重複送信を抑止します。
+- **スライディングウィンドウ上限**: 1セッションあたり **1分間につき最大20件（`maxEventsPerWindow: 20`、`windowMs: 60000`）** に制限し、無限ループ等によるイベント急増を防ぎます。
+
+## 4. 無料枠・保持期間・超過課金防止の運用手順
+
+### Cloudflare Observability
+
+- **無料枠**:
+  - Workers Free: **200,000 テレメトリイベント / 日**（超過時は翌日まで新規イベント収集が停止し、自動課金は発生しません）。
+  - Workers Paid: **20,000,000 イベント / 月**が含まれ、超過分は $0.60 / 100万イベント。
+- **保持期間**:
+  - Workers Free: **7日間**
+  - Workers Paid: **30日間**
+- **監視・課金管理**:
+  - Cloudflare ダッシュボードの **Workers & Pages → Observability** で `error_code != null`、`operation`、`app_version`、`duration_ms` をクエリして障害と同期遅延を確認します。
+  - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `wrangler.prod.jsonc` の `traces.head_sampling_rate`（現在 `0.1`）または `logs.invocation_logs: false` に調整します。
+
+### PostHog Error Tracking
+
+- **無料枠**:
+  - Error Tracking: **100,000 `$exception` イベント / 月**まで無料。
+- **保持期間**:
+  - PostHog Cloud 無料枠のイベント保持期間は **1年間**（プロジェクト設定の Data Retention に従う）。
+- **監視・超過課金防止**:
+  - PostHog ダッシュボードの **Organization Settings → Billing → Billing limits** で Error Tracking の月次上限（または無料枠内のハードキャップ）と 80% 到達時のメール通知を設定します。
+  - PostHog の **Project Settings → Error Tracking** で Autocapture / Session Replay / Console log capture のリモート設定も無効のまま維持し、**Data Management** で不要な GeoIP / Person Profile 作成が無効であることを確認します。

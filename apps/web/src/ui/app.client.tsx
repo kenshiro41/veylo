@@ -18,6 +18,8 @@ import TurnstileChallenge from "./turnstile.client";
 import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
 import { DeviceApprovalDialog } from "./devices.client";
 import { type AppLink, useAppLink } from "./use-app-link";
+import { AppErrorBoundary } from "./error-boundary.client";
+import { initPostHogErrorTracking } from "../application/error-tracking.client";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
@@ -243,11 +245,14 @@ function AppShell() {
 }
 export default function App() {
   const [queryClient] = useState(createQueryClient);
+  useEffect(() => initPostHogErrorTracking(), []);
   useEffect(() => () => queryClient.clear(), [queryClient]);
   return (
-    <QueryClientProvider client={queryClient}>
-      <AppShell />
-    </QueryClientProvider>
+    <AppErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <AppShell />
+      </QueryClientProvider>
+    </AppErrorBoundary>
   );
 }
 

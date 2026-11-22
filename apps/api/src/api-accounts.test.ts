@@ -196,7 +196,16 @@ it("defaults a missing cursor to zero and preserves repository error semantics",
       body: { error: message },
     });
   }
-  expect(logged).toHaveBeenCalledExactlyOnceWith("API_REQUEST_FAILED");
+  expect(logged).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(logged.mock.calls[0]?.[0]))).toMatchObject({
+    level: "error",
+    operation: "sync_pull",
+    error_code: "API_REQUEST_FAILED",
+    app_version: expect.stringMatching(/^\d+\.\d+\.\d+$/) as unknown,
+    environment: "development",
+    correlation_id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+    status: 500,
+  });
 });
 it("logs only a fixed failure code when a database write error contains private parameters", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -211,5 +220,17 @@ it("logs only a fixed failure code when a database write error contains private 
     status: 500,
     body: { error: "REQUEST_FAILED" },
   });
-  expect(logged).toHaveBeenCalledExactlyOnceWith("API_REQUEST_FAILED");
+  expect(logged).toHaveBeenCalledOnce();
+  const rawLog = String(logged.mock.calls[0]?.[0]);
+  expect(JSON.parse(rawLog)).toMatchObject({
+    level: "error",
+    operation: "sync_push",
+    error_code: "API_REQUEST_FAILED",
+    app_version: expect.stringMatching(/^\d+\.\d+\.\d+$/) as unknown,
+    environment: "development",
+    correlation_id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+    status: 500,
+  });
+  for (const secret of [userId, item.id, item.content.data, "private database diagnostic"])
+    expect(rawLog).not.toContain(secret);
 });

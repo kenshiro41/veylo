@@ -1,7 +1,7 @@
 import { requireValue } from "../tests/fixtures/required";
 import { Buffer } from "node:buffer";
 import { expect, test } from "bun:test";
-import { prerenderHeaders } from "../apps/web/pwa";
+import { posthogConnectOrigin, prerenderHeaders } from "../apps/web/pwa";
 test("static CSP authorizes the exact inline scripts, including whitespace and Unicode", async () => {
   const scripts = ["\nwindow.ready = '準備完了';\n", "window.second = true;"];
   const html = scripts.map((script) => `<script nonce="build-nonce">${script}</script>`).join("");
@@ -30,4 +30,16 @@ test("external scripts and empty script tags need no inline hash", () => {
   expect(headers).not.toContain("sha256-");
   expect(headers).toContain("script-src 'self'");
   expect(headers).toContain("/sw.js\n  Cache-Control: no-cache");
+});
+test("static CSP permits only valid HTTPS PostHog ingestion origins in connect-src without changing script-src", () => {
+  const headers = prerenderHeaders(
+    '<script src="/assets/app.js"></script>',
+    "https://vault.example.org",
+    "https://us.i.posthog.com/i/v0/e/",
+  );
+  expect(headers).toContain("connect-src 'self' wss://vault.example.org https://us.i.posthog.com;");
+  const scriptPolicy = requireValue(headers.split(";").find((part) => part.includes("script-src")));
+  expect(scriptPolicy).not.toContain("posthog.com");
+  expect(posthogConnectOrigin("http://insecure.example.org")).toBe("");
+  expect(posthogConnectOrigin("://invalid")).toBe("");
 });

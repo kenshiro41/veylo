@@ -139,7 +139,13 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect(await Bun.file(`${root}/apps/web/wrangler.dev.jsonc`).text()).toBe(devSource);
   expect(generated.name).toBe("veylo");
   expect(generated.triggers).toEqual({ crons: ["0 * * * *"] });
-  expect(generated.observability).toMatchObject({ enabled: false, traces: { enabled: false } });
+  expect(generated.observability).toMatchObject({
+    enabled: true,
+    head_sampling_rate: 1,
+    redact_query_string: true,
+    logs: { enabled: true, head_sampling_rate: 1, invocation_logs: true },
+    traces: { enabled: true, head_sampling_rate: 0.1 },
+  });
   expect(generated.workers_dev).toBe(false);
   expect(generated.routes).toEqual([{ pattern: "veylo.ken41.com", custom_domain: true }]);
   expect(generated.r2_buckets[0].bucket_name).toBe("veylo-files");

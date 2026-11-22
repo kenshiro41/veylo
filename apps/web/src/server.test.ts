@@ -51,6 +51,17 @@ it("sets production security headers and a fresh nonce matching the rendering co
   expect(a.headers.get("Content-Security-Policy")).toContain(
     "connect-src 'self' wss://vault.example.org;",
   );
+  const withPostHog = await server.fetch(
+    new Request(bindings.APP_ORIGIN),
+    { ...bindings, POSTHOG_HOST: "https://us.i.posthog.com" },
+    context,
+  );
+  expect(withPostHog.headers.get("Content-Security-Policy")).toContain(
+    "connect-src 'self' wss://vault.example.org https://us.i.posthog.com;",
+  );
+  expect(withPostHog.headers.get("Content-Security-Policy")).not.toContain(
+    "script-src 'self' https://us.i.posthog.com",
+  );
   expect(a.headers.get("Strict-Transport-Security")).toBe("max-age=31536000; includeSubDomains");
   expect(a.headers.get("Cache-Control")).toBe("no-store");
   expect(a.headers.get("X-Content-Type-Options")).toBe("nosniff");

@@ -107,6 +107,10 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
 async function notifyWorkspace(c: Ctx, workspaceId?: string) {
   const { userId, id: sessionId } = currentSession(c);
   const target = { userId, workspaceId, pageId: scopeRoom };
+  const context = {
+    appOrigin: c.env.APP_ORIGIN,
+    correlationId: c.get("correlationId"),
+  };
   try {
     const rooms = c.env.PAGES;
     const response = await rooms.get(rooms.idFromName(roomName(target))).fetch(
@@ -120,9 +124,9 @@ async function notifyWorkspace(c: Ctx, workspaceId?: string) {
         }),
       }),
     );
-    if (!response.ok) logFailure("SYNC_NOTIFICATION_FAILED");
+    if (!response.ok) logFailure("SYNC_NOTIFICATION_FAILED", context);
   } catch {
-    logFailure("SYNC_NOTIFICATION_FAILED");
+    logFailure("SYNC_NOTIFICATION_FAILED", context);
   }
 }
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {

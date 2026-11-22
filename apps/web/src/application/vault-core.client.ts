@@ -3,6 +3,7 @@ import { type VaultActions } from "./vault-actions.client";
 import { ApiError } from "@veylo/api-client";
 import { VaultSocket } from "./page-socket.client";
 import { isRecord, idSchema } from "@veylo/shared";
+import { reportFrontendException } from "./error-tracking.client";
 const set = useVault.setState;
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
@@ -89,6 +90,10 @@ export class VaultCore {
   };
   failedSave = (error: unknown) => {
     set({ saveFailed: true });
+    reportFrontendException(error, {
+      category: "indexeddb",
+      operation: "idb_save",
+    });
     this.report(error);
   };
   assertSaved = () => {
@@ -229,6 +234,7 @@ export class VaultCore {
     db.conflicts.filter((c) => c.local.vaultId === this.notesVault()?.id).count();
   report = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
+    reportFrontendException(e);
     set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {

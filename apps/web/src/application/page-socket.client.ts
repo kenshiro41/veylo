@@ -30,6 +30,7 @@ export class VaultSocket {
   private rateLimitedUntil = 0;
   private upgradeFailures = 0;
   private checked = false;
+  private hasConnected = false;
   selective = false;
   private pending = new Map<string, Pending<SyncEvent | Saved>>();
   private reads = new Map<string, Pending<History>>();
@@ -186,6 +187,8 @@ export class VaultSocket {
     const url = new URL("/api/sync/socket", location.origin);
     url.searchParams.set("notify", "selective");
     if (this.workspaceId) url.searchParams.set("workspace", this.workspaceId);
+    if (this.hasConnected) url.searchParams.set("reconnect", "1");
+    this.hasConnected = true;
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = (this.socket = new WebSocket(url));
     this.armFallback();

@@ -28,6 +28,7 @@ import { synchronize, withSyncLock } from "@veylo/sync";
 import { api, ApiError } from "@veylo/api-client";
 import { VaultStream, encryptPage, navigationCursor, pageVersion } from "./vault-stream.client";
 import type { VaultSocket } from "./page-socket.client";
+import { reportFrontendException } from "./error-tracking.client";
 const set = useVault.setState;
 type SyncWork = {
   keys?: boolean;
@@ -166,7 +167,10 @@ export class VaultSync {
   };
   reportSyncFailure = (error: unknown) => {
     if (useVault.getState().session) set({ syncStatus: "同期を再試行します" }); // Network failures keep the outbox and use the retry indicator; other failures need a notice.
-    if (!(error instanceof TypeError)) this.actions().report(error);
+    if (!(error instanceof TypeError)) {
+      reportFrontendException(error, { category: "sync", operation: "sync_pull" });
+      this.actions().report(error);
+    }
   };
   syncInBackground = ({
     ifIdle = false,

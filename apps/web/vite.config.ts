@@ -20,12 +20,16 @@ export default defineConfig({
         prerender: {
           outputPath: "/index",
           onSuccess: ({ html }) => {
+            const posthogHost = process.env.VITE_POSTHOG_KEY
+              ? (process.env.VITE_POSTHOG_HOST ?? "https://us.i.posthog.com")
+              : process.env.VITE_POSTHOG_HOST;
             writeFileSync(
               new URL("./dist/client/_headers", import.meta.url),
               prerenderHeaders(
                 html,
                 deploymentConfigSchema.parse(Bun.JSONC.parse(readFileSync(configPath, "utf8"))).vars
                   .APP_ORIGIN,
+                posthogHost,
               ),
             );
           },

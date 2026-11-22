@@ -14,7 +14,7 @@ import {
   type StreamRequest,
   isRecord,
 } from "@veylo/shared";
-import { logFailure } from "./log-failure";
+import { correlationId, logFailure, logOperation } from "./log-failure";
 import { type Env } from "./index";
 import {
   type Response as WorkerResponse,
@@ -267,7 +267,7 @@ export class PageRoom {
         payloads.set(message, payload);
         this.sendBroadcast(socket, connection, message.type, payload);
       } catch {
-        logFailure("WS_BROADCAST_FAILED");
+        logFailure("WS_BROADCAST_FAILED", { appOrigin: this.env.APP_ORIGIN });
         socket.close(1011, "CONNECTION_FAILED");
       }
     }
@@ -345,9 +345,45 @@ export class PageRoom {
     }
     return message;
   }
+  private logSocketSave(ok: boolean, correlation: string, startedAt: number) {
+    logOperation("ws_push", ok ? null : "SYNC_CONFLICT", {
+      appOrigin: this.env.APP_ORIGIN,
+      correlationId: correlation,
+      status: ok ? 200 : 409,
+      durationMs: Date.now() - startedAt,
+      d1Writes: ok ? 1 : 0,
+    });
+  }
+  private handleSocketError(
+    socket: RoomSocket,
+    error: unknown,
+    meta: { mutationId?: string; readId?: string; correlation: string; startedAt: number },
+  ) {
+    const status = syncErrorStatus(error);
+    const operation = meta.readId ? ("ws_read" as const) : ("ws_push" as const);
+    const context = {
+      operation,
+      appOrigin: this.env.APP_ORIGIN,
+      correlationId: meta.correlation,
+      status,
+      durationMs: Date.now() - meta.startedAt,
+    };
+    const code = syncErrorCode(error);
+    if (status === 500) logFailure("WS_SYNC_FAILED", context);
+    else logOperation(operation, code, context);
+    this.reply(socket, {
+      type: "error",
+      mutationId: meta.mutationId,
+      readId: meta.readId,
+      status,
+      data: { error: code },
+    });
+  }
   async webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
     let mutationId: string | undefined;
     let readId: string | undefined;
+    const startedAt = Date.now();
+    const correlation = correlationId();
     try {
       const connection = connectionSchema.parse(socket.deserializeAttachment());
       const accepted = await this.acceptMessage(socket, connection, message);
@@ -357,7 +393,15 @@ export class PageRoom {
       if (isRecord(payload) && payload.type === "read") {
         const read = streamRequestSchema.parse(payload);
         readId = read.id;
-        return await this.readStream(socket, connection, read);
+        await this.readStream(socket, connection, read);
+        logOperation("ws_read", null, {
+          appOrigin: this.env.APP_ORIGIN,
+          correlationId: correlation,
+          status: 200,
+          durationMs: Date.now() - startedAt,
+          d1Writes: 0,
+        });
+        return;
       }
       const mutation = mutationSchema.parse(payload);
       mutationId = mutation.id;
@@ -365,16 +409,9 @@ export class PageRoom {
       const result = await this.saveMutation(socket, connection, mutation);
       if (!result) return;
       await this.deliverMutation(socket, connection, mutationId, result);
+      this.logSocketSave(result.ok, correlation, startedAt);
     } catch (error) {
-      const status = syncErrorStatus(error);
-      if (status === 500) logFailure("WS_SYNC_FAILED");
-      this.reply(socket, {
-        type: "error",
-        mutationId,
-        readId,
-        status,
-        data: { error: syncErrorCode(error) },
-      });
+      this.handleSocketError(socket, error, { mutationId, readId, correlation, startedAt });
     }
   }
   private async deliverMutation(
@@ -427,7 +464,7 @@ export class PageRoom {
       socket.send(JSON.stringify(message));
     } catch {
       // A sender can disconnect after persistence while authorized peers still need the hint.
-      logFailure("WS_CONNECTION_FAILED");
+      logFailure("WS_CONNECTION_FAILED", { appOrigin: this.env.APP_ORIGIN });
     }
   }
   private async ping(socket: RoomSocket, connection: Connection) {
@@ -455,7 +492,7 @@ export class PageRoom {
     socket.close(code, reason);
   }
   webSocketError(socket: RoomSocket, _error: unknown) {
-    logFailure("WS_CONNECTION_FAILED");
+    logFailure("WS_CONNECTION_FAILED", { appOrigin: this.env.APP_ORIGIN });
     socket.close(1011, "CONNECTION_FAILED");
   }
 }

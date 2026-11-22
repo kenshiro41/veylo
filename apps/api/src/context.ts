@@ -36,6 +36,7 @@ export interface Env {
   RP_ID: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY: string;
+  POSTHOG_HOST?: string;
   RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   AUTH_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
@@ -50,6 +51,8 @@ export type AppEnv = {
     device: SessionDevice | undefined;
     approved: boolean;
     turnstileExpiresAt: number;
+    correlationId: string;
+    startedAt: number;
   };
 };
 export type Ctx = Context<AppEnv>;

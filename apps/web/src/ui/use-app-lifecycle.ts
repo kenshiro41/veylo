@@ -8,12 +8,23 @@ import {
   useVault,
   watchVault,
 } from "../application/vault.client";
+import { reportFrontendException } from "../application/error-tracking.client";
 import { run } from "./use-async-action";
+export function registerServiceWorker(onError: (cause: unknown) => void) {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").catch((cause: unknown) => {
+    reportFrontendException(cause, {
+      category: "service_worker",
+      operation: "sw_register",
+      errorCode: "SW_REGISTER_FAILED",
+    });
+    onError(cause);
+  });
+}
 export function useAppLifecycle(onLocked: () => void) {
   useEffect(() => {
     run(initialize);
-    if (import.meta.env.PROD && "serviceWorker" in navigator)
-      navigator.serviceWorker.register("/sw.js").catch(report);
+    if (import.meta.env.PROD) registerServiceWorker(report);
   }, []);
   useVaultConnection();
   useEffect(() => {

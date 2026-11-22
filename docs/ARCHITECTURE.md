@@ -43,6 +43,7 @@ Presentation は `apps/web/src/ui`。フォームと BlockNote のイベント�
 | `application/vault-sync.client`                    | 同期スケジューリング・合流、`push`/`pull`/`catchUp` 調整、CRDT 自動統合、公開状態 |
 | `application/page-socket.client`                   | WebSocket の再接続・バックオフ・429 抑止・Turnstile/401 検証・HTTP フォールバック |
 | `application/vault-stream.client`                  | 選択購読ストリームの差分適用・欠落追いつき・単調 `navigation-cursor` 管理         |
+| `application/error-tracking.client`                | 本番限定の PostHog 例外分類・許可リスト方式のサニタイズ・レート制限               |
 | `packages/sync`                                    | `withSyncLock` による直列化、outbox 集約・ACK 照合・単調版管理・pull 適用         |
 
 画面間で使う表示部品は `ui/components.client`、パネルの型は `ui/panel` に置き、機能からアプリ本体への逆向きのimportを避けます。Notionの保存モジュールは開始時から読み込める軽量な依存に保ち、CRDTは解除時に読み込まれた同じモジュールを利用します。機能の分割によりオフライン操作に新たなコード取得を要求しません。

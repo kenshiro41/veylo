@@ -407,11 +407,42 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
     expect(peer.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
     room.webSocketError(sender, failure);
     expect(sender.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
-    expect(logged.mock.calls).toEqual([
-      ["WS_SYNC_FAILED"],
-      ["WS_BROADCAST_FAILED"],
-      ["WS_CONNECTION_FAILED"],
+    expect(logged.mock.calls.map(([entry]): unknown => JSON.parse(String(entry)))).toEqual([
+      expect.objectContaining({
+        level: "error",
+        operation: "ws_push",
+        error_code: "WS_SYNC_FAILED",
+        app_version: expect.stringMatching(/^\d+\.\d+\.\d+$/) as unknown,
+        environment: "development",
+        correlation_id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+        status: 500,
+      }),
+      expect.objectContaining({
+        level: "error",
+        operation: "ws_broadcast",
+        error_code: "WS_BROADCAST_FAILED",
+        app_version: expect.stringMatching(/^\d+\.\d+\.\d+$/) as unknown,
+        environment: "development",
+        correlation_id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+      }),
+      expect.objectContaining({
+        level: "error",
+        operation: "ws_connection",
+        error_code: "WS_CONNECTION_FAILED",
+        app_version: expect.stringMatching(/^\d+\.\d+\.\d+$/) as unknown,
+        environment: "development",
+        correlation_id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
+      }),
     ]);
+    const combinedLogs = logged.mock.calls.map(([entry]) => String(entry)).join("\n");
+    for (const secret of [
+      failure.message,
+      "private database diagnostic",
+      userId,
+      pageId,
+      change.item.content.data,
+    ])
+      expect(combinedLogs).not.toContain(secret);
   } finally {
     logged.mockRestore();
   }
