@@ -145,10 +145,14 @@ async function seedSessions(db: D1Database, userId: string, devices: number, now
     const token = crypto.randomUUID();
     await db.batch([
       db
-        .prepare("INSERT INTO devices VALUES (?, ?, ?, 'performance', 'approved', ?, ?)")
+        .prepare(
+          "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at) VALUES (?, ?, ?, 'performance', 'approved', ?, ?)",
+        )
         .bind(deviceId, userId, deviceId, now, now),
       db
-        .prepare("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)")
+        .prepare(
+          "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
         .bind(await tokenHash(token), userId, deviceId, now + 3_600_000, now, now),
     ]);
     tokens.push(token);

@@ -1,10 +1,17 @@
 import { prosemirrorToYXmlFragment } from "y-prosemirror";
-import { recordSchema, requireValue, encryptedItemSchema, idSchema } from "@veylo/shared";
+import { recordSchema, requireValue, encryptedItemSchema, idSchema, isRecord } from "@veylo/shared";
 import * as Y from "yjs";
 import { BlockNoteEditor } from "@blocknote/core";
 import { _blocksToProsemirrorNode, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
 import { itemSchema, type Item } from "@veylo/core";
-import { decode, encode } from "@veylo/crypto";
+import {
+  compressBytes,
+  decode,
+  decompressBytes,
+  encode,
+  encodeItemPayload,
+  MAX_ITEM_PLAINTEXT_BYTES,
+} from "@veylo/crypto";
 export interface PageDocument {
   doc: Y.Doc;
   id: string;
@@ -35,6 +42,12 @@ function writeBody(page: PageDocument, blocks: unknown[]) {
   if (!isDocumentNode(parsed)) throw new Error("ページ本文の形式が不正です");
   prosemirrorToYXmlFragment(parsed, page.doc.getXmlFragment("body"));
 }
+function readPageBlocks(page: PageDocument) {
+  const fields = page.doc.getMap("page");
+  if (fields.get("richText"))
+    return yXmlFragmentToBlocks(editor(), page.doc.getXmlFragment("body"));
+  return fields.get("blocks");
+}
 export function readPage(page: PageDocument): Item {
   const fields = page.doc.getMap("page").toJSON();
   if (fields.richText)
@@ -45,22 +58,29 @@ export function readPage(page: PageDocument): Item {
 }
 function assertSnapshotState(
   state: unknown,
-): asserts state is { v: 1; base: string; state: string } {
-  if (
-    !state ||
-    typeof state !== "object" ||
-    !("v" in state) ||
-    !("base" in state) ||
-    !("state" in state)
-  )
-    throw new Error("CRDT の形式が不正です");
-  if (state.v !== 1 || !idSchema.safeParse(state.base).success || !validSnapshotBytes(state.state))
+): asserts state is { v: 1 | 2; base: string; state: string } {
+  if (!isRecord(state)) throw new Error("CRDT の形式が不正です");
+  const { v, base, state: bytes } = state;
+  if ((v !== 1 && v !== 2) || !idSchema.safeParse(base).success || !validSnapshotBytes(bytes))
     throw new Error("CRDT の形式が不正です");
 }
 function validSnapshotBytes(state: unknown): state is string {
   return (
     typeof state === "string" && state.length <= maxContentLength && /^[A-Za-z0-9_-]+$/.test(state)
   );
+}
+function applySnapshotState(doc: Y.Doc, state: { v: 1 | 2; state: string }) {
+  const bytes = decode(state.state);
+  if (state.v === 1) {
+    Y.applyUpdate(doc, bytes, "remote");
+    return;
+  }
+  const raw = decompressBytes(bytes, MAX_ITEM_PLAINTEXT_BYTES);
+  try {
+    Y.applyUpdateV2(doc, raw, "remote");
+  } finally {
+    raw.fill(0);
+  }
 }
 export function loadPage(value: unknown, revisionId: string, deleted = false): PageDocument {
   const item = itemSchema.parse(value);
@@ -71,7 +91,7 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
     if (state !== undefined) {
       assertSnapshotState(state);
       base = state.base;
-      Y.applyUpdate(doc, decode(state.state), "remote"); // Wire values are full snapshots; unresolved operations could poison a later merge.
+      applySnapshotState(doc, state); // Wire values are full snapshots; unresolved operations could poison a later merge.
       if (doc.store.pendingStructs || doc.store.pendingDs)
         throw new Error("CRDT の依存する履歴が欠落しています");
     } else {
@@ -101,12 +121,30 @@ export function pageDeleted(page: PageDocument) {
 export function snapshotPage(page: PageDocument) {
   return {
     ...readPage(page),
-    crdt: { v: 1, base: page.base, state: encode(Y.encodeStateAsUpdate(page.doc)) },
+    crdt: {
+      v: 2 as const,
+      base: page.base,
+      state: encode(compressBytes(Y.encodeStateAsUpdateV2(page.doc))),
+    },
   };
 }
+export function clonePage(page: PageDocument): PageDocument {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(page.doc), "remote");
+    return { doc, id: page.id, base: page.base };
+  } catch (error) {
+    doc.destroy();
+    throw error;
+  }
+}
 export function prepareBody(page: PageDocument) {
-  if (page.doc.getMap("page").get("richText")) return;
-  page.doc.getMap("page").set("richText", true);
+  const fields = page.doc.getMap("page");
+  if (fields.get("richText") && !fields.has("blocks")) return;
+  page.doc.transact(() => {
+    fields.set("richText", true);
+    if (fields.has("blocks")) fields.delete("blocks");
+  });
 }
 export function editPage(page: PageDocument, item: Item, previous?: Item, deleted = false) {
   page.doc.transact(() => {
@@ -114,27 +152,33 @@ export function editPage(page: PageDocument, item: Item, previous?: Item, delete
     for (const key of itemFields) {
       const value = item[key];
       if (previous && equal(previous[key], value)) continue;
-      if (key === "blocks" && !equal(readPage(page).blocks, value)) writeBody(page, item.blocks);
+      if (key === "blocks" && !equal(readPageBlocks(page), value)) writeBody(page, item.blocks);
       if ((key !== "blocks" || !fields.get("richText")) && !equal(fields.get(key), value))
         fields.set(key, value);
     } // Deleting a page must not be undone by an offline content edit.
     if (deleted) fields.set("deleted", true);
   });
 }
+function assertSnapshotFits(page: PageDocument) {
+  const payload = encodeItemPayload(snapshotPage(page));
+  try {
+    // AES-GCM adds a 16-byte tag before the payload is base64url encoded.
+    if (payload.byteLength + 16 > (maxContentLength * 3) / 4)
+      throw new Error("CRDT のページが大きすぎます。複数のページに分けてください");
+  } finally {
+    payload.fill(0);
+  }
+}
 export function mergePage(local: PageDocument, remote: PageDocument) {
   if (local.id !== remote.id || local.base !== remote.base) return false;
-  const update = Y.encodeStateAsUpdate(remote.doc);
-  const candidate = loadPage(snapshotPage(local), local.base);
+  const update = Y.encodeStateAsUpdateV2(remote.doc);
+  const candidate = clonePage(local);
   try {
-    Y.applyUpdate(candidate.doc, update, "remote"); // AES-GCM adds a 16-byte tag before the full JSON snapshot is base64 encoded.
-    if (
-      new TextEncoder().encode(JSON.stringify(snapshotPage(candidate))).length + 16 >
-      (maxContentLength * 3) / 4
-    )
-      throw new Error("CRDT のページが大きすぎます。複数のページに分けてください");
+    Y.applyUpdateV2(candidate.doc, update, "remote");
+    assertSnapshotFits(candidate);
   } finally {
     candidate.doc.destroy();
   }
-  Y.applyUpdate(local.doc, update, "remote");
+  Y.applyUpdateV2(local.doc, update, "remote");
   return true;
 }

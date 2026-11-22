@@ -1,6 +1,11 @@
 import { type Browser, type Page, chromium, expect } from "@playwright/test";
 import { z } from "zod";
-import { pullSchema, requireValue } from "../../packages/shared/src/index";
+import {
+  pageSocketMessageSchema,
+  pullSchema,
+  requireValue,
+  streamPageSchema,
+} from "../../packages/shared/src/index";
 import {
   authorizeBrowser,
   clientMetrics,
@@ -58,7 +63,15 @@ function socketPath(fixture: Setup) {
   return config.legacySocket ? `/api/pages/${fixture.hotPageId}/socket` : "/api/sync/socket";
 }
 
-function observeHttp(page: Page, http: Promise<HttpSample>[]) {
+function observeHttp(page: Page, http: Promise<HttpSample>[], pulledCursors: Set<number>) {
+  page.on("websocket", (socket) => {
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const parsed = pageSocketMessageSchema.safeParse(JSON.parse(payload));
+      if (!parsed.success || parsed.data.type !== "history") return;
+      for (const event of parsed.data.history.events) pulledCursors.add(event.cursor);
+    });
+  });
   page.on("requestfinished", (request) => {
     const url = new URL(request.url());
     if (url.origin !== origin || !url.pathname.startsWith("/api/")) return;
@@ -75,8 +88,12 @@ function observeHttp(page: Page, http: Promise<HttpSample>[]) {
           const sizes = await request.sizes();
           sample.bytes = sizes.requestBodySize + sizes.responseBodySize;
         }
-        if (request.method() === "GET" && url.pathname === "/api/sync" && response.ok())
-          sample.events = pullSchema.parse(await response.json()).events.length;
+        if (request.method() === "GET" && url.pathname === "/api/sync" && response.ok()) {
+          const schema = url.searchParams.has("stream") ? streamPageSchema : pullSchema;
+          const pulled = schema.parse(await response.json());
+          sample.events = pulled.events.length;
+          for (const event of pulled.events) pulledCursors.add(event.cursor);
+        }
         return sample;
       })(),
     );
@@ -93,10 +110,15 @@ function observeHttp(page: Page, http: Promise<HttpSample>[]) {
   });
 }
 
-function createMeasure(metrics: Metric[], http: Promise<HttpSample>[]) {
+function createMeasure(
+  metrics: Metric[],
+  http: Promise<HttpSample>[],
+  pulledCursors: Set<number>,
+) {
   return async (operation: string, pages: Page[], action: () => Promise<unknown>) => {
     metrics.length = 0;
     http.length = 0;
+    pulledCursors.clear();
     const start = Date.now();
     const clock = performance.now();
     try {
@@ -119,7 +141,7 @@ type Setup = Awaited<ReturnType<typeof seed>>;
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
 type Measure = ReturnType<typeof createMeasure>;
 const initial = (page: Page) =>
-  page.getByRole("heading", { name: "保管庫を作成", exact: true }).waitFor();
+  page.getByRole("heading", { name: "Veylo を使い始める", exact: true }).waitFor();
 
 async function loadDevice(page: Page, fixture: Setup, index: number) {
   await authorizeBrowser(
@@ -130,11 +152,16 @@ async function loadDevice(page: Page, fixture: Setup, index: number) {
   );
 }
 
-async function afterPull(page: Page, action: () => Promise<unknown>) {
-  const pulled = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === "/api/sync", {
-    timeout: 120_000,
-  });
-  await Promise.all([pulled, action()]);
+async function afterPull(
+  page: Page,
+  pulledCursors: Set<number>,
+  action: () => Promise<unknown>,
+) {
+  const before = pulledCursors.size;
+  await action();
+  await expect
+    .poll(() => pulledCursors.size, { timeout: 120_000, intervals: [25, 50, 100] })
+    .toBeGreaterThan(before);
   await synced(page);
 }
 
@@ -147,13 +174,17 @@ async function afterSave(page: Page, fixture: Setup, action: () => Promise<unkno
   await synced(page);
 }
 
-function assertPulled(result: Result, expected: number) {
-  const events = result.http.reduce((count, request) => count + (request.events ?? 0), 0);
-  if (events !== expected)
-    throw new Error(`PERF unexpected sync event count for ${result.operation}: ${events}`);
+function assertPulled(operation: string, pulledCount: number, expected: number) {
+  if (pulledCount !== expected)
+    throw new Error(`PERF unexpected sync event count for ${operation}: ${pulledCount}`);
 }
 
-async function loadAndEdit(page: Page, fixture: Setup, measure: Measure) {
+async function loadAndEdit(
+  page: Page,
+  fixture: Setup,
+  measure: Measure,
+  pulledCursors: Set<number>,
+) {
   const results: Result[] = [];
   results.push(
     await measure("firstStartup", [page], async () => {
@@ -177,12 +208,12 @@ async function loadAndEdit(page: Page, fixture: Setup, measure: Measure) {
       await expect(menu(page).getByText("Performance note", { exact: true })).toBeVisible();
     }),
   );
-  assertPulled(requireValue(results.at(-1)), config.items + config.history - 1);
+  assertPulled("initialSync", pulledCursors.size, config.items + config.history - 1);
   await fixture.insert(100, "delta");
   const delta = await measure("deltaSync100", [page], () =>
-    afterPull(page, () => page.locator(".sync-button").click()),
+    afterPull(page, pulledCursors, () => page.locator(".sync-button").click()),
   );
-  assertPulled(delta, 100);
+  assertPulled("deltaSync100", pulledCursors.size, 100);
   results.push(delta);
   results.push(
     await measure("memoList", [page], async () => {
@@ -292,7 +323,13 @@ async function realtime(page: Page, fixture: Setup, runtime: Runtime, measure: M
   return results;
 }
 
-async function collaboration(page: Page, peer: Page, fixture: Setup, measure: Measure) {
+async function collaboration(
+  page: Page,
+  peer: Page,
+  fixture: Setup,
+  measure: Measure,
+  pulledCursors: Set<number>,
+) {
   await peer.goto(origin);
   await initial(peer);
   await loadDevice(peer, fixture, 1);
@@ -305,7 +342,10 @@ async function collaboration(page: Page, peer: Page, fixture: Setup, measure: Me
   return measure("concurrentEdit", [page, peer], async () => {
     await Promise.all(
       config.legacySocket
-        ? [afterPull(page, () => edit(page, left)), afterPull(peer, () => edit(peer, right))]
+        ? [
+            afterPull(page, pulledCursors, () => edit(page, left)),
+            afterPull(peer, pulledCursors, () => edit(peer, right)),
+          ]
         : [edit(page, left), edit(peer, right)],
     );
     for (const browser of [page, peer]) {
@@ -316,13 +356,18 @@ async function collaboration(page: Page, peer: Page, fixture: Setup, measure: Me
   });
 }
 
-async function secondTab(page: Page, http: Promise<HttpSample>[], measure: Measure) {
+async function secondTab(
+  page: Page,
+  http: Promise<HttpSample>[],
+  pulledCursors: Set<number>,
+  measure: Measure,
+) {
   const tab = await page.context().newPage();
-  observeHttp(tab, http);
+  observeHttp(tab, http, pulledCursors);
   try {
     return await measure("secondTab", [page, tab], async () => {
       await tab.goto(origin);
-      await expect(tab.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+      await expect(tab.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
       await tab.getByLabel("マスターパスワード", { exact: true }).fill(password);
       await tab.getByRole("button", { name: "保管庫を解除", exact: true }).click();
       await expect(tab.getByRole("alert")).toContainText("別のタブ");
@@ -341,7 +386,7 @@ async function longIdle(page: Page, measure: Measure) {
       await page.clock.fastForward(25000);
       await Bun.sleep(200);
     }
-    await expect(page.getByRole("heading", { name: "保管庫を解除", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
     await page.clock.fastForward(25 * 60000);
   });
   const second = await measure("idleNext30Minutes", [page], () =>
@@ -353,6 +398,7 @@ async function longIdle(page: Page, measure: Measure) {
 async function run(browser: Browser, worker: string) {
   const workerMetrics: Metric[] = [];
   const http: Promise<HttpSample>[] = [];
+  const pulledCursors = new Set<number>();
   const details = config.mode === "profile";
   const runtime = await createRuntime(worker, details, workerMetrics);
   const pages: Page[] = [];
@@ -364,17 +410,17 @@ async function run(browser: Browser, worker: string) {
     const page = await openBrowser(browser, details, config.latency);
     pages.push(page);
     if (config.longIdle) await page.clock.install();
-    observeHttp(page, http);
-    const measure = createMeasure(workerMetrics, http);
-    const results = await loadAndEdit(page, fixture, measure);
+    observeHttp(page, http, pulledCursors);
+    const measure = createMeasure(workerMetrics, http, pulledCursors);
+    const results = await loadAndEdit(page, fixture, measure, pulledCursors);
     results.push(...(await realtime(page, fixture, runtime, measure)));
     if (config.devices > 1) {
       const peer = await openBrowser(browser, details, config.latency);
       pages.push(peer);
-      observeHttp(peer, http);
-      results.push(await collaboration(page, peer, fixture, measure));
+      observeHttp(peer, http, pulledCursors);
+      results.push(await collaboration(page, peer, fixture, measure, pulledCursors));
     }
-    results.push(await secondTab(page, http, measure));
+    results.push(await secondTab(page, http, pulledCursors, measure));
     if (config.longIdle) results.push(...(await longIdle(page, measure)));
     return results;
   } finally {
@@ -418,9 +464,10 @@ const main = async () => {
   }
 };
 
-await main().catch(() => {
+await main().catch((error: unknown) => {
   console.error(
     "PERF-01 failed. Check the last completed operation and the local test prerequisites.",
+    error instanceof Error ? error.message : String(error),
   );
   process.exitCode = 1;
 });

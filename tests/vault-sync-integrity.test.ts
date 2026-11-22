@@ -66,7 +66,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
   expect(await decryptItem(key, remote)).toMatchObject({
     title: "local title",
     favorite: true,
-    crdt: { v: 1 },
+    crdt: { v: 2 },
   });
   expect(JSON.stringify(await db.items.toArray())).not.toContain("local title");
 });

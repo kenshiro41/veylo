@@ -16,10 +16,7 @@ export class VaultReading {
     const current = this.runtime.pageDocuments.get(id);
     const row = !current && (await db.items.get(id));
     return current
-      ? requireValue(this.runtime.crdt).loadPage(
-          requireValue(this.runtime.crdt).snapshotPage(current),
-          current.base,
-        )
+      ? requireValue(this.runtime.crdt).clonePage(current)
       : row
         ? requireValue(this.runtime.crdt).loadPage(
             await decryptItem(itemKey(this.runtime.keys, row.item), row.item),

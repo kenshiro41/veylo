@@ -33,7 +33,15 @@ import {
   verifyKeysMatch,
   wrapAAD,
 } from "./vault-helpers";
+import {
+  compressBytes,
+  decodeItemPayload,
+  decompressBytes,
+  encodeItemPayload,
+  MAX_ITEM_PLAINTEXT_BYTES,
+} from "./payload";
 export { encode, decode, seal, open, derive, itemKey, type Unlocked } from "./primitives";
+export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";
 export * from "./device-keys";
 export * from "./vault-access";
@@ -281,25 +289,31 @@ export async function encryptItem(
     deleted,
   };
   const raw = random();
+  let payload: Uint8Array | undefined;
   try {
     const key = await aes(raw);
+    payload = encodeItemPayload(value);
     return encryptedItemSchema.parse({
       ...meta,
       ...(navigation ? { navigation } : {}),
       wrappedKey: await seal(vmk, raw, itemAAD(meta, "item-key")),
-      content: await seal(key, encoder.encode(JSON.stringify(value)), itemAAD(meta, "content")),
+      content: await seal(key, payload, itemAAD(meta, "content")),
     });
   } finally {
     raw.fill(0);
+    payload?.fill(0);
   }
 }
 export async function decryptItem(vmk: CryptoKey, input: unknown): Promise<unknown> {
   const e = encryptedItemSchema.parse(input);
   const raw = await open(vmk, e.wrappedKey, itemAAD(e, "item-key"));
   try {
-    return JSON.parse(
-      new TextDecoder().decode(await open(await aes(raw), e.content, itemAAD(e, "content"))),
-    );
+    const decrypted = await open(await aes(raw), e.content, itemAAD(e, "content"));
+    try {
+      return decodeItemPayload(decrypted);
+    } finally {
+      decrypted.fill(0);
+    }
   } finally {
     raw.fill(0);
   }
