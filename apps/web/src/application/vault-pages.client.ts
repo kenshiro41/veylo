@@ -7,12 +7,23 @@ import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@
 import { persistNotionImport } from "./notion-import-storage.client";
 const set = useVault.setState;
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
+function nextItemsList(items: Item[], item: Item, deleted: boolean) {
+  if (deleted) return items.filter((entry) => entry.id !== item.id);
+  const exists = items.some((entry) => entry.id === item.id);
+  return exists ? items.map((entry) => (entry.id === item.id ? item : entry)) : [...items, item];
+}
 export class VaultPages {
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
-  save = (item: Item, deleted = false) => {
+  private ensurePageDocument(item: Item, deleted: boolean) {
+    if (deleted || this.runtime.pageDocuments.has(item.id)) return false;
+    const page = requireValue(this.runtime.crdt).loadPage(item, item.id);
+    this.runtime.pageDocuments.set(item.id, page);
+    return true;
+  }
+  private saveItem = (item: Item, deleted: boolean, select: boolean) => {
     assertWorkspaceWritable();
     let currentItem = item;
     currentItem = structuredClone(currentItem);
@@ -30,10 +41,10 @@ export class VaultPages {
     if (!deleted) assertParent(currentItem, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
     const sequence = this.actions().markPageDirty(currentItem.id);
+    const created = this.ensurePageDocument(currentItem, deleted);
     set({
-      items: deleted
-        ? state.items.filter((i) => i.id !== currentItem.id)
-        : [...state.items.filter((i) => i.id !== currentItem.id), currentItem],
+      items: nextItemsList(state.items, currentItem, deleted),
+      ...(select ? { selected: currentItem.id } : {}),
     });
     const write = this.runtime.writes
       .catch(() => {})
@@ -44,7 +55,8 @@ export class VaultPages {
           page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
           this.runtime.pageDocuments.set(currentItem.id, page);
         }
-        requireValue(this.runtime.crdt).editPage(page, currentItem, previous, deleted);
+        if (!created)
+          requireValue(this.runtime.crdt).editPage(page, currentItem, previous, deleted);
         const encrypted = await encryptPage(
           key,
           {
@@ -67,6 +79,7 @@ export class VaultPages {
     write.catch(this.actions().failedSave);
     return write;
   };
+  save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
     const state = useVault.getState();
     if (state.phase !== "open") return Promise.reject(new Error("保管庫はロックされています"));
@@ -102,8 +115,7 @@ export class VaultPages {
           .items.filter((page) => page.parentId === parentId)
           .map((page) => page.order),
       ) + 1;
-    await this.save(item);
-    set({ selected: item.id });
+    await this.saveItem(item, false, true);
   };
   movePage = (id: string, targetId: string, placement: "before" | "after"): Promise<void> => {
     assertWorkspaceWritable();

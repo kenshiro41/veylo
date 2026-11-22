@@ -24,7 +24,7 @@ flowchart LR
 
 Presentation は `apps/web/src/ui`。フォームと BlockNote のイベントをユースケースへ渡し、鍵や Dexie を直接操作しません。Application は `apps/web/src/application` と `packages/sync`。Domain は `packages/core`。Infrastructure は `crypto`、`storage`、`api-client`、`db`、`auth` です。`shared` はバージョン付き転送形式の検証です。
 
-サーバー接続は `VaultAccount` が扱い、ローカル保管庫の解除と鍵の寿命は `VaultLifecycle` が扱います。受信した鍵束は候補として保存し、ブラウザーで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。同期状態遷移・再接続・競合復旧の単一責務境界は [同期状態遷移と責務設計](SYNC_STATE_MACHINE.md)、認証フローは [認証・保管庫・復旧](AUTHENTICATION.md) を参照してください。
+サーバー接続は `VaultAccount` が扱い、ローカル保管庫の解除と鍵の寿命は `VaultLifecycle` が扱います。受信した鍵束は候補として保存し、ブラウザーで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。状態所有・キャッシュ境界・ロック破棄の詳細は [フロントエンド状態所有とキャッシュ境界設計](STATE_OWNERSHIP.md)、同期状態遷移・再接続・競合復旧の単一責務境界は [同期状態遷移と責務設計](SYNC_STATE_MACHINE.md)、認証フローは [認証・保管庫・復旧](AUTHENTICATION.md) を参照してください。
 
 | モジュール                                         | 所有する責務                                                                      |
 | -------------------------------------------------- | --------------------------------------------------------------------------------- |

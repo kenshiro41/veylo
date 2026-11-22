@@ -9,17 +9,18 @@ export class VaultAttachments {
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
-  uploadAttachment = async (file: File, _item: Item) => {
+  uploadAttachment = async (file: File, _item?: Pick<Item, "id">) => {
     assertWorkspaceWritable();
     const epoch = this.runtime.generation;
     const vault = requireValue(this.actions().notesVault());
     const key = requireValue(this.runtime.keys.get(vault.id));
-    const asset = await encryptAttachment(
-      key,
-      vault.id,
-      vault.keyVersion,
-      new Uint8Array(await file.arrayBuffer()),
-    );
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let asset;
+    try {
+      asset = await encryptAttachment(key, vault.id, vault.keyVersion, bytes);
+    } finally {
+      bytes.fill(0);
+    }
     this.actions().assertOpenGeneration(epoch);
     assertWorkspaceWritable();
     await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
@@ -48,11 +49,15 @@ export class VaultAttachments {
       throw new Error("外部ファイルの自動読み込みは無効です");
     const asset = await this.loadAttachment(value.slice("veylo-file:".length));
     const bytes = await decryptAttachment(this.runtime.keys, asset);
-    this.actions().assertOpenGeneration(epoch);
-    const type = this.attachmentMimeType(bytes);
-    const url = URL.createObjectURL(new Blob([bytes], { type }));
-    this.runtime.attachmentUrls.add(url);
-    return url;
+    try {
+      this.actions().assertOpenGeneration(epoch);
+      const type = this.attachmentMimeType(bytes);
+      const url = URL.createObjectURL(new Blob([bytes], { type }));
+      this.runtime.attachmentUrls.add(url);
+      return url;
+    } finally {
+      bytes.fill(0);
+    }
   };
   loadAttachment = async (id: string) => {
     let asset = (await db.attachments.get(id))?.asset;

@@ -20,7 +20,7 @@ export interface SealedVak {
   keyVersion: number;
 }
 
-interface State {
+export interface VaultState {
   phase: "loading" | "setup" | "locked" | "open";
   bundle?: KeyBundle;
   pendingKeys?: KeyResponse;
@@ -41,7 +41,7 @@ interface State {
 }
 
 export const db = new LocalStore();
-export const useVault = create<State>(() => ({
+export const useVault = create<VaultState>(() => ({
   phase: "loading",
   items: [],
   uncachedPages: new Set(),
@@ -57,7 +57,7 @@ export const useVault = create<State>(() => ({
   workspaceId: null,
 }));
 
-export function isWorkspaceReadOnly(state: Pick<State, "workspaceId" | "workspaces">) {
+export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "workspaces">) {
   return state.workspaces.some(
     (workspace) => workspace.id === state.workspaceId && workspace.role === "viewer",
   );
@@ -78,6 +78,7 @@ export class VaultRuntime {
   };
   generation = 0;
   lockGeneration = 0;
+  sessionGeneration = 0;
   attachmentUrls = new Set<string>();
   lockChannel =
     typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"

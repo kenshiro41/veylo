@@ -1,0 +1,403 @@
+import { expect, it, vi } from "vite-plus/test";
+import { createItem } from "../packages/core/src/index";
+import { newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
+import { VaultAccount } from "../apps/web/src/application/vault-account.client";
+import { type VaultActions } from "../apps/web/src/application/vault-actions.client";
+import { VaultAttachments } from "../apps/web/src/application/vault-attachments.client";
+import { VaultCore } from "../apps/web/src/application/vault-core.client";
+import { sealRuntimeVak } from "../apps/web/src/application/device-identity.client";
+import { VaultDevices } from "../apps/web/src/application/vault-devices.client";
+import { VaultHistory } from "../apps/web/src/application/vault-history.client";
+import { VaultLifecycle } from "../apps/web/src/application/vault-lifecycle.client";
+import { VaultPages } from "../apps/web/src/application/vault-pages.client";
+import { VaultReading } from "../apps/web/src/application/vault-reading.client";
+import { VaultRuntime } from "../apps/web/src/application/vault-state.client";
+import { VaultSync } from "../apps/web/src/application/vault-sync.client";
+import { VaultWorkspaces } from "../apps/web/src/application/vault-workspaces.client";
+import {
+  add,
+  attachmentUrl,
+  checkApproval,
+  conflicts,
+  db,
+  history,
+  lockVault,
+  openVault,
+  pageDocument,
+  save,
+  updatePage,
+  uploadAttachment,
+  useVault,
+} from "../apps/web/src/application/vault.client";
+import { requestPath } from "./fixtures/http";
+import { testSession } from "./fixtures/session";
+import { requireValue } from "./fixtures/required";
+import { initial, password, registerFixtureHooks } from "./vault.fixture";
+
+registerFixtureHooks();
+
+function buildAccountGroup(
+  runtime: VaultRuntime,
+  workspaces: VaultWorkspaces,
+  getActions: () => VaultActions,
+) {
+  const lifecycle = new VaultLifecycle(runtime, getActions);
+  const account = new VaultAccount(runtime, getActions);
+  const devices = new VaultDevices(runtime, getActions);
+  return {
+    initialize: lifecycle.initialize,
+    isOfflineOrUnauthenticated: lifecycle.isOfflineOrUnauthenticated,
+    initializeVault: lifecycle.initializeVault,
+    createVault: lifecycle.createVault,
+    createSyncedVault: lifecycle.createSyncedVault,
+    openVault: lifecycle.openVault,
+    openWithPasskey: lifecycle.openWithPasskey,
+    openWithAccessKey: lifecycle.openWithAccessKey,
+    lockVault: lifecycle.lockVault,
+    rotate: lifecycle.rotate,
+    cachedWorkspaces: workspaces.cachedWorkspaces,
+    fetchWorkspaces: workspaces.fetchWorkspaces,
+    loadWorkspaces: workspaces.loadWorkspaces,
+    workspaceState: workspaces.workspaceState,
+    updateWorkspaces: workspaces.updateWorkspaces,
+    switchWorkspace: workspaces.switchWorkspace,
+    requireWorkspaceCloud: workspaces.requireWorkspaceCloud,
+    createWorkspace: workspaces.createWorkspace,
+    renameWorkspace: workspaces.renameWorkspace,
+    inviteToWorkspace: workspaces.inviteToWorkspace,
+    stopSharing: workspaces.stopSharing,
+    joinWorkspace: workspaces.joinWorkspace,
+    connect: account.connect,
+    approveDevice: devices.approveDevice,
+    rejectDevice: devices.rejectDevice,
+    revokeDevice: devices.revokeDevice,
+    recoverDevice: devices.recoverDevice,
+    registerRecoveryKey: devices.registerRecoveryKey,
+    migrateToPasskey: account.migrateToPasskey,
+    addPasskey: account.addPasskey,
+    revokePasskey: account.revokePasskey,
+    clearPendingPasskey: account.clearPendingPasskey,
+    refreshSession: account.refreshSession,
+    saveKeyBundle: account.saveKeyBundle,
+    pendingKeys: account.pendingKeys,
+    connectKeys: account.connectKeys,
+    checkApproval: account.checkApproval,
+    verifyMaster: account.verifyMaster,
+    requireKeyChangeCloud: account.requireKeyChangeCloud,
+    updatePassword: account.updatePassword,
+    backup: account.backup,
+    restore: account.restore,
+    disconnect: account.disconnect,
+    clearCloudSession: account.clearCloudSession,
+  };
+}
+
+function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions) {
+  const reading = new VaultReading(runtime, getActions);
+  const pages = new VaultPages(runtime, getActions);
+  const sync = new VaultSync(runtime, getActions);
+  const historyMod = new VaultHistory(runtime, getActions);
+  const attachments = new VaultAttachments(runtime, getActions);
+  const core = new VaultCore(runtime, getActions);
+  return {
+    incomingCandidate: reading.incomingCandidate,
+    assertPageIdentity: reading.assertPageIdentity,
+    validateCandidatePage: reading.validateCandidatePage,
+    validateIncomingItem: reading.validateIncomingItem,
+    assertKnownVault: reading.assertKnownVault,
+    refreshPage: reading.refreshPage,
+    refresh: reading.refresh,
+    save: pages.save,
+    updatePage: pages.updatePage,
+    retryLocalSaves: pages.retryLocalSaves,
+    add: pages.add,
+    movePage: pages.movePage,
+    importNotion: pages.importNotion,
+    remove: pages.remove,
+    mergeConflictPage: sync.mergeConflictPage,
+    mergeConflict: sync.mergeConflict,
+    mergeConflicts: sync.mergeConflicts,
+    reportSyncFailure: sync.reportSyncFailure,
+    syncInBackground: sync.syncInBackground,
+    syncNow: sync.syncNow,
+    syncHint: sync.syncHint,
+    syncStatus: sync.syncStatus,
+    syncSelection: sync.syncSelection,
+    syncUpdate: sync.syncUpdate,
+    hydratePages: sync.hydratePages,
+    syncForBackup: sync.syncForBackup,
+    hasPendingSync: sync.hasPendingSync,
+    resetSyncQueue: sync.resetSyncQueue,
+    pollSync: sync.pollSync,
+    resumeSync: sync.resumeSync,
+    shouldSyncAgain: sync.shouldSyncAgain,
+    syncIteration: sync.syncIteration,
+    upgradeQueuedItems: sync.upgradeQueuedItems,
+    uploadPendingAttachment: sync.uploadPendingAttachment,
+    syncVault: sync.syncVault,
+    runSync: sync.runSync,
+    history: historyMod.history,
+    conflicts: historyMod.conflicts,
+    encryptConflictChoice: historyMod.encryptConflictChoice,
+    commitConflict: historyMod.commitConflict,
+    resolveStoredConflict: historyMod.resolveStoredConflict,
+    resolve: historyMod.resolve,
+    uploadAttachment: attachments.uploadAttachment,
+    attachmentMimeType: attachments.attachmentMimeType,
+    attachmentUrl: attachments.attachmentUrl,
+    loadAttachment: attachments.loadAttachment,
+    assertNotLocked: core.assertNotLocked,
+    isOpenGeneration: core.isOpenGeneration,
+    assertOpenGeneration: core.assertOpenGeneration,
+    markPageDirty: core.markPageDirty,
+    savedPage: core.savedPage,
+    failedSave: core.failedSave,
+    assertSaved: core.assertSaved,
+    pageDocument: core.pageDocument,
+    watchVault: core.watchVault,
+    clearPages: core.clearPages,
+    acquireEditor: core.acquireEditor,
+    releaseEditor: core.releaseEditor,
+    personalVault: core.personalVault,
+    notesVault: core.notesVault,
+    pendingCount: core.pendingCount,
+    conflictCount: core.conflictCount,
+    report: core.report,
+    errorMessage: core.errorMessage,
+  };
+}
+
+function buildIsolatedActions() {
+  const runtime = new VaultRuntime();
+  let actions!: VaultActions;
+  const getActions = () => actions;
+  const workspaces = new VaultWorkspaces(runtime, getActions);
+  actions = {
+    ...buildAccountGroup(runtime, workspaces, getActions),
+    ...buildContentGroup(runtime, getActions),
+  };
+  return { runtime, actions, workspaces };
+}
+
+it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext on lock", async () => {
+  await lockVault();
+  const recovery = initial.recoveryKey;
+  const synced = await setupSyncedVault(recovery);
+  await db.meta.put({ key: "bundle", value: synced.bundle });
+  const { runtime, actions } = buildIsolatedActions();
+  const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
+  try {
+    await actions.openWithAccessKey(synced.vakBytes);
+    synced.vakBytes.fill(0);
+    const item = { ...createItem(), title: "Secret page" };
+    await actions.save(item);
+    const docDestroySpy = vi.spyOn(actions.pageDocument(item.id).doc, "destroy");
+    const ref = await actions.uploadAttachment(new File(["secret payload"], "secret.txt"), item);
+    const url = await actions.attachmentUrl(ref);
+    runtime.pendingPasskey = {
+      session: testSession(),
+      epoch: runtime.lockGeneration,
+      timer: setTimeout(() => {}, 60_000),
+    };
+    useVault.setState({ conflicts: 2 });
+    expect(runtime.keys.size).toBeGreaterThan(0);
+    expect(runtime.sealedVak).toBeDefined();
+    expect(runtime.pageDocuments.size).toBe(1);
+    expect(runtime.attachmentUrls.has(url)).toBe(true);
+
+    await actions.lockVault();
+    expect(runtime.keys.size).toBe(0);
+    expect(runtime.sealedVak).toBeUndefined();
+    expect(runtime.pendingPasskey).toBeUndefined();
+    expect(runtime.pageDocuments.size).toBe(0);
+    expect(runtime.attachmentUrls.size).toBe(0);
+    expect(runtime.dirtyPages.size).toBe(0);
+    expect(runtime.socket).toBeUndefined();
+    expect(runtime.stopWatching).toBeUndefined();
+    expect(docDestroySpy).toHaveBeenCalled();
+    expect(revokeSpy).toHaveBeenCalledWith(url);
+    await expect(fetch(url)).rejects.toBeInstanceOf(TypeError);
+    expect(useVault.getState()).toMatchObject({
+      phase: "locked",
+      items: [],
+      workspaces: [],
+      selected: null,
+      workspaceId: null,
+      unsaved: 0,
+      saveFailed: false,
+      conflicts: 0,
+    });
+    expect(useVault.getState().uncachedPages.size).toBe(0);
+    expect(() => actions.pageDocument(item.id)).toThrow();
+  } finally {
+    await actions.lockVault();
+  }
+});
+
+it("blocks post-lock access to decrypted history, conflicts, saves, and attachments", async () => {
+  const item = { ...createItem(), title: "Locked item" };
+  await save(item);
+  const stored = requireValue(await db.items.get(item.id)).item;
+  await db.conflicts.put({ id: item.id, local: stored, remote: stored, version: 2 });
+  const ref = await uploadAttachment(new File(["private"], "a.txt"), item);
+  await lockVault();
+  expect(() => pageDocument(item.id)).toThrow();
+  await expect(history(item.id)).rejects.toThrow("鍵の更新");
+  await expect(conflicts()).rejects.toThrow("鍵の更新");
+  await expect(save(item)).rejects.toThrow("ロック");
+  await expect(updatePage(item.id, { title: "Tamper" })).rejects.toThrow("ロック");
+  await expect(attachmentUrl(ref)).rejects.toThrow("鍵の更新");
+});
+
+it("clears sealedVak on failed restore and clears uncommitted keys on interrupted loadWorkspaces", async () => {
+  await lockVault();
+  const { runtime, actions, workspaces } = buildIsolatedActions();
+  try {
+    await actions.openVault(initial.recoveryKey, true);
+    const item = createItem();
+    await actions.save(item);
+    const text = await actions.backup(password);
+    const synced = await setupSyncedVault(initial.recoveryKey);
+    await actions.lockVault();
+    runtime.sealedVak = await sealRuntimeVak(synced.vakBytes, 1);
+    synced.vakBytes.fill(0);
+    vi.spyOn(actions, "loadWorkspaces").mockRejectedValueOnce(new Error("boom"));
+    await expect(actions.restore(text, password)).rejects.toThrow("boom");
+    expect(runtime.keys.size).toBe(0);
+    expect(runtime.sealedVak).toBeUndefined();
+
+    const shared = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    await db.meta.put({ key: "workspaces", value: [shared] });
+    await actions.openVault(initial.recoveryKey, true);
+    const clearSpy = vi.spyOn(Map.prototype, "clear");
+    vi.spyOn(workspaces, "workspaceState").mockImplementationOnce(async (_b, currentKeys) => {
+      currentKeys.set("temp", requireValue(initial.keys.get(initial.bundle.vaults[0].id)));
+      await actions.lockVault();
+      return { workspaces: [], workspaceId: initial.bundle.vaults[0].id };
+    });
+    await actions.loadWorkspaces(false);
+    expect(clearSpy).toHaveBeenCalled();
+    expect(runtime.keys.size).toBe(0);
+  } finally {
+    await actions.lockVault();
+  }
+});
+
+it("zeroes decrypted attachment plaintext bytes even when locked mid-decryption", async () => {
+  const item = createItem();
+  const ref = await uploadAttachment(new File(["sensitive bytes"], "secret.bin"), item);
+  const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  let plaintextBuffer: ArrayBuffer | undefined;
+  let calls = 0;
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+    const buffer = await origDecrypt(...args);
+    calls++;
+    if (calls === 2) {
+      plaintextBuffer = buffer;
+      await lockVault();
+    }
+    return buffer;
+  });
+  await expect(attachmentUrl(ref)).rejects.toThrow("ロック");
+  expect(plaintextBuffer).toBeDefined();
+  if (plaintextBuffer) {
+    expect(Array.from(new Uint8Array(plaintextBuffer))).toEqual(
+      Array.from({ length: plaintextBuffer.byteLength }, () => 0),
+    );
+  }
+});
+
+it("prevents stale refreshSession responses from resurrecting a cleared cloud session", async () => {
+  const { actions } = buildIsolatedActions();
+  try {
+    const meResponse = Promise.withResolvers<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => meResponse.promise),
+    );
+    const refreshing = actions.refreshSession();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    actions.clearCloudSession();
+    meResponse.resolve(
+      Response.json({
+        userId: initial.bundle.id,
+        deviceId: crypto.randomUUID(),
+        approved: true,
+      }),
+    );
+    await refreshing;
+    expect(useVault.getState().session).toBeNull();
+  } finally {
+    await actions.lockVault();
+  }
+});
+
+it("keeps Account A local data and outbox intact when a foreign account is rejected", async () => {
+  const itemA = { ...createItem(), title: "Only Account A" };
+  let activeUser = initial.bundle.id;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request) => {
+      const path = requestPath(input);
+      if (path === "/api/me")
+        return Response.json({ userId: activeUser, deviceId: crypto.randomUUID(), approved: true });
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/logout") return Response.json({ ok: true });
+      return Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+  expect(await checkApproval()).toBe(true);
+  await save(itemA);
+  activeUser = crypto.randomUUID();
+  await expect(checkApproval()).rejects.toThrow("別のアカウント");
+  expect(useVault.getState().session).toBeNull();
+  expect(await db.queue.count()).toBe(1);
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items).toEqual([itemA]);
+});
+
+it("persists offline edits across lock and offline unlock", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const item = { ...createItem(), title: "Offline Note" };
+  await save(item);
+  await updatePage(item.id, { blocks: [{ type: "paragraph", content: "Offline draft" }] });
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items[0]).toMatchObject({
+    title: "Offline Note",
+    blocks: [{ content: "Offline draft" }],
+  });
+  expect(await db.queue.count()).toBe(1);
+});
+
+it("selects a newly added page immediately so rapid edits do not overwrite the previous page", async () => {
+  const first = { ...createItem(), title: "First Page" };
+  await save(first);
+  useVault.setState({ selected: first.id });
+
+  const adding = add();
+  const createdId = requireValue(useVault.getState().selected);
+  expect(createdId).not.toBe(first.id);
+  expect(() => pageDocument(createdId)).not.toThrow();
+
+  const renaming = updatePage(createdId, { title: "Second Page" });
+  await Promise.all([adding, renaming]);
+
+  expect(useVault.getState().items.find((entry) => entry.id === first.id)?.title).toBe(
+    "First Page",
+  );
+  expect(useVault.getState().items.find((entry) => entry.id === createdId)?.title).toBe(
+    "Second Page",
+  );
+
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().items.find((entry) => entry.id === first.id)?.title).toBe(
+    "First Page",
+  );
+  expect(useVault.getState().items.find((entry) => entry.id === createdId)?.title).toBe(
+    "Second Page",
+  );
+});

@@ -1,9 +1,10 @@
 import { useEffect, useState, type CSSProperties, type ComponentProps } from "react";
-import { type Item } from "@veylo/core";
+import { orderedPages, type Item } from "@veylo/core";
 import { isRecord } from "@veylo/shared";
 import { useVault, movePage } from "../application/vault.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
+import { sameTreeItems, useVaultSelector } from "./use-vault-selector";
 function isAttachmentType(type: unknown) {
   return type === "file" || type === "image" || type === "video" || type === "audio";
 }
@@ -35,7 +36,6 @@ function searchableText(value: unknown): string {
 type Drop = { id: string; placement: "before" | "after" };
 type PageTreeProps = {
   readOnly?: boolean;
-  pages: Item[];
   query: string;
   favorites: boolean;
   tag: string;
@@ -96,8 +96,13 @@ function usePageDrag(pageById: Map<string, Item>) {
   };
   return { dragged, drop, start, over, leave, finish, clear };
 }
-function usePageTree({ pages, query, favorites, tag, choose }: PageTreeProps) {
+function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const selected = useVault((state) => state.selected);
+  const treeItems = useVaultSelector(
+    (state) => state.items,
+    (previous, next) => sameTreeItems(previous, next, Boolean(query), Boolean(tag)),
+  );
+  const pages = orderedPages(treeItems);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const pageById = new Map(pages.map((page) => [page.id, page]));
   const parents = new Set(pages.map((page) => page.parentId));

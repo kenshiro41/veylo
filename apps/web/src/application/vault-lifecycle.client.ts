@@ -382,6 +382,7 @@ export class VaultLifecycle {
       phase: useVault.getState().bundle || useVault.getState().pendingKeys ? "locked" : "setup",
       items: [],
       selected: null,
+      conflicts: 0,
       workspaces: [],
       workspaceId: null,
       error: unsaved

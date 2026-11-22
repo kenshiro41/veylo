@@ -1,0 +1,287 @@
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { createItem } from "@veylo/core";
+import { keyBundleSchema } from "@veylo/shared";
+import { createElement, type ReactElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import legacy from "../../../../tests/fixtures/legacy-backup.json";
+import { requestPath } from "../../../../tests/fixtures/http";
+import { testSession } from "../../../../tests/fixtures/session";
+import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
+import { getRouter } from "../router";
+import { Route as WorkspaceRoute } from "../routes/_workspace";
+import App from "./app.client";
+import DeviceSettings from "./devices.client";
+import Panels from "./panels.client";
+import type * as QueryClientModule from "./query-client";
+import { createQueryClient } from "./query-client";
+import WorkspaceSettings from "./workspace-settings.client";
+
+const captured = vi.hoisted(() => ({
+  client: undefined as QueryClient | undefined,
+}));
+
+vi.mock("@simplewebauthn/browser", () => ({
+  startAuthentication: vi.fn(async () => ({
+    id: "authentication-response",
+    clientExtensionResults: {},
+  })),
+  startRegistration: vi.fn(async () => ({
+    id: "registration-response",
+    rawId: "registration-response",
+    type: "public-key",
+    response: {},
+    clientExtensionResults: {},
+  })),
+}));
+
+vi.mock("@tanstack/react-start", () => ({
+  getGlobalStartContext: () => ({ nonce: "ssr-nonce-only" }),
+}));
+
+vi.mock("./query-client", async (importOriginal) => {
+  const original = await importOriginal<typeof QueryClientModule>();
+  return {
+    ...original,
+    createQueryClient: () => {
+      captured.client = original.createQueryClient();
+      return captured.client;
+    },
+  };
+});
+
+let root: Root;
+let container: HTMLDivElement;
+let queryClient: QueryClient;
+const bundle = keyBundleSchema.parse(legacy.bundle);
+
+beforeEach(async () => {
+  await db.open();
+  await db.meta.clear();
+  localStorage.clear();
+  useVault.setState(useVault.getInitialState(), true);
+  queryClient = createQueryClient();
+  captured.client = undefined;
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  flushSync(() => root.unmount());
+  queryClient.clear();
+  captured.client?.clear();
+  await lockVault();
+  await db.delete();
+  container.remove();
+  useVault.setState(useVault.getInitialState(), true);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const renderWithQuery = (element: ReactElement) =>
+  flushSync(() =>
+    root.render(createElement(QueryClientProvider, { client: queryClient }, element)),
+  );
+
+function stubAppFetch() {
+  return vi.fn(async (input: string | URL | Request) => {
+    const path = requestPath(input);
+    if (path === "/api/me") throw new TypeError("offline");
+    if (path === "/api/devices")
+      return Response.json([
+        {
+          id: crypto.randomUUID(),
+          name: "Secret Device Name",
+          status: "approved",
+          createdAt: 1,
+          lastSeenAt: 1,
+        },
+      ]);
+    if (path === "/api/sessions") return Response.json([{}]);
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/keys") return Response.json({ bundle, version: 1 });
+    if (path.includes("/members"))
+      return Response.json([
+        { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" },
+      ]);
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}
+
+it("clears QueryCache and DOM plaintext on lock and open->locked phase transitions", async () => {
+  vi.stubGlobal("fetch", stubAppFetch());
+  await db.meta.put({ key: "bundle", value: bundle });
+  await openVault("legacy test master password");
+  const item = { ...createItem(), title: "Confidential UI Title" };
+  await save(item);
+  useVault.setState({ selected: item.id, session: { ...testSession(), userId: bundle.id } });
+  flushSync(() => root.render(createElement(App)));
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
+  expect(captured.client?.getQueryCache().getAll().length).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect
+    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
+    .toBeVisible();
+  expect(captured.client?.getQueryCache().getAll()).toEqual([]);
+  expect(document.body.textContent).not.toContain("Confidential UI Title");
+  expect(document.body.textContent).not.toContain("Secret Device Name");
+
+  await openVault("legacy test master password");
+  useVault.setState({ session: { ...testSession(), userId: bundle.id } });
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
+  flushSync(() => useVault.setState({ phase: "locked", items: [], selected: null }));
+  expect(captured.client?.getQueryCache().getAll()).toEqual([]);
+});
+
+it.each(["account", "device", "approval", "expired"] as const)(
+  "clears QueryCache on %s scope transition",
+  async (transition) => {
+    vi.stubGlobal("fetch", stubAppFetch());
+    const userA = bundle.id;
+    const device1 = crypto.randomUUID();
+    useVault.setState({
+      phase: "open",
+      bundle,
+      accountId: userA,
+      session: { approved: true, userId: userA, deviceId: device1 },
+    });
+    flushSync(() => root.render(createElement(App)));
+    await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+    await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+    await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
+    expect(captured.client?.getQueryCache().getAll().length).toBeGreaterThan(0);
+
+    const clearSpy = captured.client ? vi.spyOn(captured.client, "clear") : undefined;
+    const next =
+      transition === "account"
+        ? { session: { approved: true, userId: crypto.randomUUID(), deviceId: device1 } }
+        : transition === "device"
+          ? { session: { approved: true, userId: userA, deviceId: crypto.randomUUID() } }
+          : transition === "approval"
+            ? { session: { approved: false, userId: userA, deviceId: device1 } }
+            : { session: null };
+    flushSync(() => useVault.setState(next));
+    expect(clearSpy).toHaveBeenCalled();
+    const queries = captured.client?.getQueryCache().getAll() ?? [];
+    if (transition === "account")
+      expect(queries.filter((q) => q.queryKey.includes(userA))).toEqual([]);
+    else if (transition === "device")
+      expect(queries.filter((q) => q.queryKey.includes(device1))).toEqual([]);
+    else expect(queries).toEqual([]);
+  },
+);
+
+it("evicts workspace member queries on workspace switch and gcTime: 0 dialog close", async () => {
+  const wsA = {
+    id: crypto.randomUUID(),
+    ownerId: bundle.id,
+    name: "WS A",
+    metadata: null,
+    access: { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: bundle.vaults[0].master },
+  };
+  const wsB = { ...wsA, id: crypto.randomUUID(), name: "WS B" };
+  vi.stubGlobal("fetch", stubAppFetch());
+  useVault.setState({
+    phase: "open",
+    bundle,
+    workspaces: [wsA, wsB],
+    workspaceId: wsA.id,
+    session: { ...testSession(), userId: bundle.id },
+  });
+  flushSync(() => root.render(createElement(App)));
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "メンバー一覧を更新" })).toBeVisible();
+  await expect.poll(() => captured.client?.getQueryCache().getAll().length).toBe(1);
+
+  flushSync(() => useVault.setState({ workspaceId: wsB.id }));
+  expect(
+    captured.client?.getQueryCache().findAll({ queryKey: ["workspaces", wsA.id] }),
+  ).toHaveLength(0);
+
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect.poll(() => captured.client?.getQueryCache().getAll().length).toBe(0);
+});
+
+it("does not refetch passkeys on spare registration when passkey list is collapsed or unmounted", async () => {
+  const deviceId = crypto.randomUUID();
+  let passkeyListCalls = 0;
+  await db.meta.put({ key: "bundle", value: bundle });
+  useVault.setState({
+    phase: "open",
+    bundle,
+    session: { approved: true, userId: bundle.id, deviceId },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request) => {
+      const url = requestPath(input);
+      if (url === "/api/devices")
+        return Response.json([
+          { id: deviceId, name: "D1", status: "approved", createdAt: 1, lastSeenAt: 1 },
+        ]);
+      if (url === "/api/sessions") return Response.json([{}]);
+      if (url === "/api/auth/passkeys") {
+        passkeyListCalls++;
+        return Response.json([{ id: "pk-1", unlocks: false }]);
+      }
+      if (url === "/api/auth/reauth/options") return Response.json({ challenge: "c", deviceId });
+      if (url === "/api/auth/passkeys/options")
+        return Response.json({
+          challenge: "c",
+          rp: { name: "Veylo", id: "localhost" },
+          user: { id: "u", name: "u", displayName: "u" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        });
+      return Response.json({ ok: true });
+    }),
+  );
+  renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
+  await page.getByText("パスキーを管理", { exact: true }).click();
+  await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
+  await expect.element(page.getByText("予備のパスキーを登録しました")).toBeVisible();
+  expect(passkeyListCalls).toBe(0);
+
+  renderWithQuery(createElement(WorkspaceSettings, { devices: vi.fn() }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(queryClient.getQueryCache().getAll()).toEqual([]);
+});
+
+it("ignores post-unmount conflict resolution updates when ConflictsDialog closes mid-request", async () => {
+  const item = createItem();
+  await db.meta.put({ key: "bundle", value: bundle });
+  await openVault("legacy test master password");
+  await save(item);
+  const stored = (await db.items.get(item.id))?.item;
+  if (!stored) throw new Error("Missing item");
+  await db.conflicts.put({ id: item.id, local: stored, remote: stored, version: 2 });
+  const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  const gate = Promise.withResolvers<void>();
+  const encryptSpy = vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return origEncrypt(...args);
+  });
+  renderWithQuery(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() }));
+  await expect.element(page.getByRole("button", { name: "この端末を残す" })).toBeVisible();
+  await page.getByRole("button", { name: "この端末を残す" }).click();
+  await vi.waitFor(() => expect(encryptSpy).toHaveBeenCalledOnce());
+  flushSync(() => root.render(null));
+  gate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(useVault.getState().error).toBe("");
+  await expect.poll(() => db.conflicts.count()).toBe(0);
+});
+
+it("keeps workspace route non-SSR and passes only nonce through router SSR context", () => {
+  expect(WorkspaceRoute.options.ssr).toBe(false);
+  expect(getRouter().options.ssr).toEqual({ nonce: "ssr-nonce-only" });
+});

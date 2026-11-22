@@ -67,8 +67,13 @@ export class VaultAccount {
 
   private applyConnectedSession(session: Session, deviceFingerprint: string | undefined) {
     const previous = useVault.getState().session;
-    if (previous && (previous.userId !== session.userId || previous.deviceId !== session.deviceId))
+    if (
+      previous &&
+      (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
+    ) {
+      this.runtime.sessionGeneration++;
       this.actions().resetSyncQueue();
+    }
     set({
       session,
       accountId: session.userId,
@@ -423,13 +428,16 @@ export class VaultAccount {
 
   refreshSession = async () => {
     return withSessionChange(async () => {
+      const sessionEpoch = this.runtime.sessionGeneration;
       try {
         const session = await api.v1.me();
+        if (sessionEpoch !== this.runtime.sessionGeneration) return useVault.getState().session;
         if (!(await this.acceptSession(session))) {
           this.clearCloudSession();
           throw new Error("このローカル保管庫は別のアカウントに接続されています");
         }
         const identity = await loadDeviceIdentity();
+        if (sessionEpoch !== this.runtime.sessionGeneration) return useVault.getState().session;
         this.syncSessionState(
           session,
           identity?.fingerprint ?? session.keyFingerprint ?? undefined,
@@ -585,6 +593,8 @@ export class VaultAccount {
       await this.actions().acquireEditor(epoch);
       await restoreMissing(db, data);
       this.actions().assertNotLocked(epoch);
+      this.runtime.keys.clear();
+      this.runtime.sealedVak = undefined;
       this.runtime.keys = restoredKeys;
       this.runtime.generation++;
       set({ bundle: existing ?? data.bundle, phase: "open" });
@@ -595,6 +605,7 @@ export class VaultAccount {
       restoredKeys.clear();
       if (epoch !== this.runtime.lockGeneration) throw error;
       this.runtime.keys.clear();
+      this.runtime.sealedVak = undefined;
       this.actions().clearPages();
       this.runtime.generation++;
       this.actions().releaseEditor();
@@ -629,6 +640,7 @@ export class VaultAccount {
   };
 
   clearCloudSession = () => {
+    this.runtime.sessionGeneration++;
     this.clearPendingPasskey();
     this.actions().resetSyncQueue();
     this.runtime.stopWatching?.();

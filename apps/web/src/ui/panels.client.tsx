@@ -151,10 +151,14 @@ function useConflictChoices() {
       choice,
       label,
       select: () =>
-        perform(async () => {
-          await resolve(conflict.id, choice);
-          setConflicts(await conflicts());
-        }),
+        perform(
+          async () => {
+            await resolve(conflict.id, choice);
+            return conflicts();
+          },
+          "",
+          setConflicts,
+        ),
     })),
   }));
   return rows;

@@ -11,33 +11,32 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
 import { version as appVersion } from "../../../../package.json";
-import { useVault, add, switchWorkspace, lockVault } from "../application/vault.client";
+import {
+  useVault,
+  add,
+  switchWorkspace,
+  lockVault,
+  isWorkspaceReadOnly,
+} from "../application/vault.client";
 import { Brand, IconButton, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
+import { sortedTags } from "./use-vault-selector";
+const messages = { "ja-JP": jaJP };
 function useSidebarModel({
-  pages,
-  tags,
   choose,
   panel,
 }: {
-  pages: Item[];
-  tags: string[];
   choose: (item: Item) => void;
   panel: (panel: Panel) => void;
 }) {
-  const state = useVault(
-    useShallow((candidateState) => ({
-      workspaces: candidateState.workspaces,
-      workspaceId: candidateState.workspaceId,
-    })),
+  const readOnly = useVault(isWorkspaceReadOnly);
+  const shared = useVault((state) =>
+    Boolean(state.workspaces.find((w) => w.id === state.workspaceId)?.access),
   );
-  const currentWorkspace = state.workspaces.find((w) => w.id === state.workspaceId);
-  const shared = Boolean(currentWorkspace?.access);
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState(false);
   const [tag, setTag] = useState("");
-  const messages = { "ja-JP": jaJP };
   const handleClick = () => panel("workspaces");
   const handleChange2: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setQuery(e.target.value);
@@ -51,41 +50,35 @@ function useSidebarModel({
   const handleClick7 = () => panel("settings");
   return {
     shared,
-    readOnly: currentWorkspace?.role === "viewer",
-    currentWorkspace,
-    messages: messages,
-    state,
-    handleClick: handleClick,
+    readOnly,
+    handleClick,
     query,
-    handleChange2: handleChange2,
+    handleChange2,
     favorites,
-    handleClick2: handleClick2,
-    pages,
-    handleClick3: handleClick3,
-    handleClick4: handleClick4,
+    handleClick2,
+    handleClick3,
+    handleClick4,
     tag,
     choose,
-    tags,
     setTag,
-    handleClick7: handleClick7,
+    handleClick7,
   };
 }
 type SidebarProps = {
-  pages: Item[];
-  tags: string[];
   choose: (item: Item) => void;
   panel: (panel: Panel) => void;
   dark: boolean;
   toggleDark: () => void;
   children: ReactNode;
 };
-function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: SidebarProps) {
+function PageCount() {
+  const count = useVault((state) => state.items.length);
+  return <small>{count}</small>;
+}
+function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
   const {
     readOnly,
     shared,
-    currentWorkspace,
-    messages,
-    state,
     handleClick,
     query,
     handleChange2,
@@ -96,15 +89,11 @@ function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: Sid
     tag,
     setTag,
     handleClick7,
-  } = useSidebarModel({ pages, tags, choose, panel });
+  } = useSidebarModel({ choose, panel });
   return (
     <>
       <SidebarHeader
         shared={shared}
-        currentWorkspace={currentWorkspace}
-        messages={messages}
-        state={state}
-        handleChange={changeWorkspace}
         handleClick={handleClick}
         query={query}
         handleChange2={handleChange2}
@@ -116,7 +105,7 @@ function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: Sid
           <button type="button" className={!favorites ? "selected" : ""} onClick={handleClick2}>
             <Icon name="note" />
             <span>すべてのメモ</span>
-            <small>{pages.length}</small>
+            <PageCount />
           </button>
           <button type="button" className={favorites ? "selected" : ""} onClick={handleClick3}>
             <Icon name="star" />
@@ -140,7 +129,6 @@ function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: Sid
           )}
         </div>
         <PageTree
-          pages={pages}
           query={query}
           favorites={favorites}
           tag={tag}
@@ -154,7 +142,7 @@ function Sidebar({ pages, tags, choose, panel, dark, toggleDark, children }: Sid
           </button>
         )}
       </div>
-      <SidebarTags tags={tags} tag={tag} setTag={setTag} />
+      <SidebarTags tag={tag} setTag={setTag} />
       <SidebarFooter openSettings={handleClick7} dark={dark} toggleDark={toggleDark} />
     </>
   );
@@ -167,15 +155,8 @@ function useTagSelection(tag: string, setTag: (tag: string) => void) {
   };
   return select;
 }
-function SidebarTags({
-  tags,
-  tag,
-  setTag,
-}: {
-  tags: string[];
-  tag: string;
-  setTag: (tag: string) => void;
-}) {
+function SidebarTags({ tag, setTag }: { tag: string; setTag: (tag: string) => void }) {
+  const tags = useVault(useShallow((state) => sortedTags(state.items)));
   const select = useTagSelection(tag, setTag);
   if (!tags.length) return null;
   return (
@@ -216,25 +197,46 @@ function CloudStatus() {
     </span>
   );
 }
+function WorkspacePicker({ handleClick }: { handleClick: () => void }) {
+  const state = useVault(
+    useShallow((candidateState) => ({
+      workspaces: candidateState.workspaces,
+      workspaceId: candidateState.workspaceId,
+    })),
+  );
+  const currentWorkspace = state.workspaces.find((w) => w.id === state.workspaceId);
+  return (
+    <div className="profile">
+      <span className="avatar">{currentWorkspace?.name.slice(0, 1)}</span>
+      <InternationalizationProvider locale="ja-JP" messages={messages}>
+        <Selector
+          label="ワークスペースを切り替え"
+          isLabelHidden
+          containerClassName="workspace-select"
+          size="md"
+          variant="ghost"
+          options={state.workspaces.map((w) => ({ value: w.id, label: w.name }))}
+          value={state.workspaceId ?? ""}
+          hasSearch
+          searchPlaceholder="ワークスペースを検索"
+          onChange={changeWorkspace}
+        />
+      </InternationalizationProvider>
+      <IconButton name="settings" label="ワークスペースの設定" onClick={handleClick} />
+    </div>
+  );
+}
 function SidebarHeader({
   shared,
-  currentWorkspace,
-  messages,
-  state,
-  handleChange,
   handleClick,
   query,
   handleChange2,
   children,
 }: {
-  shared: ReturnType<typeof useSidebarModel>["shared"];
-  currentWorkspace: ReturnType<typeof useSidebarModel>["currentWorkspace"];
-  messages: ReturnType<typeof useSidebarModel>["messages"];
-  state: ReturnType<typeof useSidebarModel>["state"];
-  handleChange: typeof changeWorkspace;
-  handleClick: ReturnType<typeof useSidebarModel>["handleClick"];
-  query: ReturnType<typeof useSidebarModel>["query"];
-  handleChange2: ReturnType<typeof useSidebarModel>["handleChange2"];
+  shared: boolean;
+  handleClick: () => void;
+  query: string;
+  handleChange2: NonNullable<ComponentProps<"input">["onChange"]>;
   children: ReactNode;
 }) {
   return (
@@ -243,24 +245,7 @@ function SidebarHeader({
         <Brand />
         {children ?? <span className="personal-label">{shared ? "SHARED" : "PERSONAL"}</span>}
       </div>
-      <div className="profile">
-        <span className="avatar">{currentWorkspace?.name.slice(0, 1)}</span>
-        <InternationalizationProvider locale="ja-JP" messages={messages}>
-          <Selector
-            label="ワークスペースを切り替え"
-            isLabelHidden
-            containerClassName="workspace-select"
-            size="md"
-            variant="ghost"
-            options={state.workspaces.map((w) => ({ value: w.id, label: w.name }))}
-            value={state.workspaceId ?? ""}
-            hasSearch
-            searchPlaceholder="ワークスペースを検索"
-            onChange={handleChange}
-          />
-        </InternationalizationProvider>
-        <IconButton name="settings" label="ワークスペースの設定" onClick={handleClick} />
-      </div>
+      <WorkspacePicker handleClick={handleClick} />
       <label className="sidebar-search">
         <Icon name="search" size={17} />
         <input

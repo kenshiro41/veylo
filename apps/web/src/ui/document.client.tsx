@@ -1,6 +1,7 @@
 import { type ComponentProps, lazy, Suspense } from "react";
 import { type Panel } from "./panel";
-import { type Item } from "@veylo/core";
+import { orderedPages, type Item } from "@veylo/core";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@astryxdesign/core/Button";
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -10,8 +11,11 @@ import { add, updatePage, useVault, isWorkspaceReadOnly } from "../application/v
 import { IconButton } from "./components.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
+import { sameParentItems, sortedTags, useVaultSelector } from "./use-vault-selector";
 const Editor = lazy(() => import("./editor.client"));
 const messages = { "ja-JP": jaJP };
+const emptyTags: string[] = [];
+export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
 const overrides = {
   "ja-JP": {
     "@astryx.multiSelector.searchOptions": "タグを検索",
@@ -20,7 +24,7 @@ const overrides = {
   },
 };
 const createPage = () => run(() => add());
-function usePageTitle(item: Item | undefined): ComponentProps<"input">["onChange"] {
+function usePageTitle(item: DocumentItem | undefined): ComponentProps<"input">["onChange"] {
   return (event) => {
     if (item) run(() => updatePage(item.id, { title: event.target.value }));
   };
@@ -28,15 +32,11 @@ function usePageTitle(item: Item | undefined): ComponentProps<"input">["onChange
 export default function Document({
   item,
   missing = false,
-  pages,
-  tags,
   dark,
   panel,
 }: {
-  item: Item | undefined;
+  item: DocumentItem | undefined;
   missing?: boolean;
-  pages: Item[];
-  tags: string[];
   dark: boolean;
   panel: (panel: Panel) => void;
 }) {
@@ -58,7 +58,7 @@ export default function Document({
         onChange={changeTitle}
         readOnly={readOnly}
       />
-      <PageProperties item={item} pages={pages} tags={tags} readOnly={readOnly} />
+      <PageProperties item={item} readOnly={readOnly} />
       <div className="document-rule" />
       {loading ? (
         <p className="muted">ページ本文の同期を待っています…</p>
@@ -75,7 +75,13 @@ export default function Document({
     </article>
   );
 }
-function useDocumentActionsModel({ item, panel }: { item: Item; panel: (panel: Panel) => void }) {
+function useDocumentActionsModel({
+  item,
+  panel,
+}: {
+  item: DocumentItem;
+  panel: (panel: Panel) => void;
+}) {
   const favorite = () =>
     run(() => updatePage(item.id, (current) => ({ favorite: !current.favorite })));
   const history = () => panel("history");
@@ -87,7 +93,7 @@ function DocumentActions({
   panel,
   readOnly,
 }: {
-  item: Item;
+  item: DocumentItem;
   panel: (panel: Panel) => void;
   readOnly: boolean;
 }) {
@@ -109,7 +115,7 @@ function DocumentActions({
     </div>
   );
 }
-function usePageIconModel({ item }: { item: Item }) {
+function usePageIconModel({ item }: { item: DocumentItem }) {
   const changeIcon = () => {
     const icons = ["📄", "🌿", "💡", "📚", "☕", "✦"];
     run(() =>
@@ -120,7 +126,7 @@ function usePageIconModel({ item }: { item: Item }) {
   };
   return { changeIcon, item };
 }
-function PageIcon({ item, readOnly }: { item: Item; readOnly: boolean }) {
+function PageIcon({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
   const { changeIcon } = usePageIconModel({ item });
   return (
     <div className="document-icon">
@@ -135,18 +141,14 @@ function PageIcon({ item, readOnly }: { item: Item; readOnly: boolean }) {
     </div>
   );
 }
-function usePagePropertiesModel({
-  item,
-  pages,
-  tags,
-}: {
-  item: Item;
-  pages: Item[];
-  tags: string[];
-}) {
+function usePageTagsModel(itemId: string) {
+  const tags = useVault(useShallow((state) => sortedTags(state.items)));
+  const selectedTags = useVault(
+    useShallow((state) => state.items.find((entry) => entry.id === itemId)?.tags ?? emptyTags),
+  );
   const changeTags: ComponentProps<typeof MultiSelector>["onChange"] = (values, change) => {
     run(() =>
-      updatePage(item.id, (current) => ({
+      updatePage(itemId, (current) => ({
         tags:
           change?.type === "create"
             ? Array.from(
@@ -162,73 +164,87 @@ function usePagePropertiesModel({
       })),
     );
   };
+  return { tags, selectedTags, changeTags };
+}
+function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
+  const { tags, selectedTags, changeTags } = usePageTagsModel(itemId);
+  return (
+    <div className="property-row">
+      <span className="property-label">＃ タグ</span>
+      <InternationalizationProvider locale="ja-JP" messages={messages} overrides={overrides}>
+        <MultiSelector
+          key={itemId}
+          label="タグ"
+          isLabelHidden
+          containerClassName="tags-select"
+          size="md"
+          options={tags}
+          value={selectedTags}
+          isDisabled={readOnly}
+          triggerDisplay="labels"
+          placeholder="タグを選択・追加"
+          hasSearch
+          hasCreate
+          searchPlaceholder="検索・新規追加（カンマ区切り可）"
+          onChange={changeTags}
+        />
+      </InternationalizationProvider>
+    </div>
+  );
+}
+function usePageParentModel(itemId: string) {
+  const items = useVaultSelector((state) => state.items, sameParentItems);
+  const pages = orderedPages(items);
   const changeParent: ComponentProps<typeof Selector>["onChange"] = (value: string) =>
-    run(() => updatePage(item.id, { parentId: value || null }));
+    run(() => updatePage(itemId, { parentId: value || null }));
   const parents = [
     { value: "", label: "親ページなし" },
     ...pages
-      .filter((page) => page.id !== item.id)
+      .filter((page) => page.id !== itemId)
       .map((page) => ({ value: page.id, label: page.title || "無題" })),
   ];
-  return { item, tags, changeTags, parents, changeParent };
+  return { parents, changeParent };
 }
-function PageProperties({
-  item,
-  pages,
-  tags,
+function PageParent({
+  itemId,
+  parentId,
   readOnly,
 }: {
-  item: Item;
-  pages: Item[];
-  tags: string[];
+  itemId: string;
+  parentId: string | null;
   readOnly: boolean;
 }) {
-  const { changeTags, parents, changeParent } = usePagePropertiesModel({ item, pages, tags });
+  const { parents, changeParent } = usePageParentModel(itemId);
+  return (
+    <div className="property-row">
+      <span className="property-label">
+        <Icon name="note" size={13} />
+        親ページ
+      </span>
+      <InternationalizationProvider locale="ja-JP" messages={messages}>
+        <Selector
+          key={itemId}
+          label="親ページ"
+          isLabelHidden
+          containerClassName="parent-select"
+          size="md"
+          variant="ghost"
+          options={parents}
+          value={parentId ?? ""}
+          isDisabled={readOnly}
+          hasSearch
+          searchPlaceholder="親ページを検索"
+          onChange={changeParent}
+        />
+      </InternationalizationProvider>
+    </div>
+  );
+}
+function PageProperties({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
   return (
     <div className="document-properties">
-      <div className="property-row">
-        <span className="property-label">＃ タグ</span>
-        <InternationalizationProvider locale="ja-JP" messages={messages} overrides={overrides}>
-          <MultiSelector
-            key={item.id}
-            label="タグ"
-            isLabelHidden
-            containerClassName="tags-select"
-            size="md"
-            options={tags}
-            value={item.tags}
-            isDisabled={readOnly}
-            triggerDisplay="labels"
-            placeholder="タグを選択・追加"
-            hasSearch
-            hasCreate
-            searchPlaceholder="検索・新規追加（カンマ区切り可）"
-            onChange={changeTags}
-          />
-        </InternationalizationProvider>
-      </div>
-      <div className="property-row">
-        <span className="property-label">
-          <Icon name="note" size={13} />
-          親ページ
-        </span>
-        <InternationalizationProvider locale="ja-JP" messages={messages}>
-          <Selector
-            key={item.id}
-            label="親ページ"
-            isLabelHidden
-            containerClassName="parent-select"
-            size="md"
-            variant="ghost"
-            options={parents}
-            value={item.parentId ?? ""}
-            isDisabled={readOnly}
-            hasSearch
-            searchPlaceholder="親ページを検索"
-            onChange={changeParent}
-          />
-        </InternationalizationProvider>
-      </div>
+      <PageTags itemId={item.id} readOnly={readOnly} />
+      <PageParent itemId={item.id} parentId={item.parentId} readOnly={readOnly} />
     </div>
   );
 }

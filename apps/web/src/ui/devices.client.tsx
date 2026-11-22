@@ -145,7 +145,7 @@ function useApprovedDevicesModel({
   const queryClient = useQueryClient();
   const [approvalInput, setApprovalInput] = useState("");
   const settingsQuery = useQuery({
-    queryKey: queryKeys.deviceSettings(userId),
+    queryKey: queryKeys.deviceSettings(userId, currentDeviceId),
     queryFn: ({ signal }) => loadDeviceSettings(signal),
   });
   const approveMutation = useMutation({
@@ -161,38 +161,48 @@ function useApprovedDevicesModel({
     perform(async () => {
       await addPasskey();
       await queryClient.invalidateQueries({
-        queryKey: queryKeys.passkeys(userId),
-        refetchType: "all",
+        queryKey: queryKeys.passkeys(userId, currentDeviceId),
       });
     }, "予備のパスキーを登録しました");
   const changeApprovalInput: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setApprovalInput(e.target.value);
+  const clearApprovalInput = () => setApprovalInput("");
   const pendingDevices = data.devices.filter((d) => d.status === "pending");
   const hasLegacyPending = pendingDevices.some((d) => !d.keyFingerprint);
   const rows = data.devices.map((device) => ({
     device,
     canApprove: device.status === "pending" && approvalMatches(device, approvalInput),
     changeStatus: () =>
-      perform(async () => {
-        if (device.status === "pending")
-          await approveMutation.mutateAsync({ device, code: approvalInput });
-        else await revokeMutation.mutateAsync(device.id);
-        setApprovalInput("");
-        if (device.id === currentDeviceId) await disconnect();
-        else {
+      perform(
+        async () => {
+          if (device.status === "pending")
+            await approveMutation.mutateAsync({ device, code: approvalInput });
+          else await revokeMutation.mutateAsync(device.id);
+          if (device.id === currentDeviceId) await disconnect();
+          else {
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.devicesRoot,
+              refetchType: "none",
+            });
+            await settingsQuery.refetch({ throwOnError: true });
+          }
+        },
+        "端末を更新しました",
+        clearApprovalInput,
+      ),
+    rejectPending: () =>
+      perform(
+        async () => {
+          await rejectMutation.mutateAsync(device.id);
           await queryClient.invalidateQueries({
             queryKey: queryKeys.devicesRoot,
             refetchType: "none",
           });
           await settingsQuery.refetch({ throwOnError: true });
-        }
-      }, "端末を更新しました"),
-    rejectPending: () =>
-      perform(async () => {
-        await rejectMutation.mutateAsync(device.id);
-        setApprovalInput("");
-        await settingsQuery.refetch({ throwOnError: true });
-      }, "端末の承認を拒否しました"),
+        },
+        "端末の承認を拒否しました",
+        clearApprovalInput,
+      ),
   }));
   return {
     currentDeviceId,

@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type Panel } from "./panel";
-import { type Item, orderedPages } from "@veylo/core";
+import { type Item } from "@veylo/core";
 import { useShallow } from "zustand/react/shallow";
 import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
@@ -57,9 +57,6 @@ function useSidebarMenu() {
 }
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
-  const items = useVault((state) => state.items);
-  const pages = orderedPages(items);
-  const tags = Array.from(new Set(items.flatMap((page) => page.tags))).toSorted();
   const menu = useSidebarMenu();
   const sidebar = useResizable({
     defaultSize: 272,
@@ -80,11 +77,10 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   const style: CSSProperties & { "--sidebar-width": string } = {
     "--sidebar-width": `${sidebar.size}px`,
   };
-  return { sidebar, menu, pages, tags, choose, openPanel, followLink, style };
+  return { sidebar, menu, choose, openPanel, followLink, style };
 }
 export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
-  const { sidebar, menu, pages, tags, choose, openPanel, followLink, style } =
-    useWorkspaceLayout(panel);
+  const { sidebar, menu, choose, openPanel, followLink, style } = useWorkspaceLayout(panel);
   const { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu } = menu;
   const menuTrigger = compact && (
     <button
@@ -102,14 +98,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
   return (
     <div className="workspace" style={style}>
       <aside id="workspace-sidebar" className={`sidebar ${menuOpen ? "shown" : ""}`}>
-        <Sidebar
-          pages={pages}
-          tags={tags}
-          choose={choose}
-          panel={openPanel}
-          dark={dark}
-          toggleDark={toggleDark}
-        >
+        <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
           {menuOpen ? (
             <button
               ref={closeButton}
@@ -141,33 +130,28 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
         />
       )}
       <main className="main" inert={menuOpen} onClickCapture={followLink}>
-        <WorkspaceDocument
-          compact={compact}
-          menuTrigger={menuTrigger}
-          panel={panel}
-          dark={dark}
-          pages={pages}
-          tags={tags}
-        />
+        <WorkspaceDocument compact={compact} menuTrigger={menuTrigger} panel={panel} dark={dark} />
       </main>
     </div>
   );
+}
+function selectDocumentItem(state: ReturnType<typeof useVault.getState>) {
+  const selected = state.items.find((item) => item.id === state.selected);
+  if (!selected) return undefined;
+  const { id, title, icon, favorite, parentId } = selected;
+  return { id, title, icon, favorite, parentId };
 }
 function WorkspaceDocument({
   compact,
   menuTrigger,
   panel,
   dark,
-  pages,
-  tags,
 }: Omit<WorkspaceProps, "toggleDark"> & {
   compact: boolean;
   menuTrigger: ReactNode;
-  pages: Item[];
-  tags: string[];
 }) {
   const selectedId = useVault((state) => state.selected);
-  const selected = useVault((state) => state.items.find((item) => item.id === state.selected));
+  const selected = useVault(useShallow(selectDocumentItem));
   const shared = useVault((state) =>
     Boolean(state.workspaces.find((workspace) => workspace.id === state.workspaceId)?.access),
   );
@@ -185,14 +169,7 @@ function WorkspaceDocument({
         </div>
         <SyncStatus panel={panel} compact={compact} />
       </header>
-      <Document
-        item={selected}
-        missing={selectedId !== null}
-        pages={pages}
-        tags={tags}
-        dark={dark}
-        panel={panel}
-      />
+      <Document item={selected} missing={selectedId !== null} dark={dark} panel={panel} />
     </>
   );
 }

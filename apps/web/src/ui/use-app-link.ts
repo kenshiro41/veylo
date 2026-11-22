@@ -57,5 +57,6 @@ export function useAppLink() {
     };
   }, []);
   const dismiss = () => setLink((current) => (current === link ? null : current));
-  return { link, dismiss };
+  const clear = () => setLink(null);
+  return { link, dismiss, clear };
 }

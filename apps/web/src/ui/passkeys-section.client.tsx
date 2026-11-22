@@ -77,10 +77,11 @@ function formatPasskeyLabel(entry: PasskeySummary) {
 
 function useRegisteredPasskeys() {
   const userId = useVault((state) => state.session?.userId);
+  const deviceId = useVault((state) => state.session?.deviceId);
   const { busy: actionBusy, perform } = useAsyncAction();
   const [opened, setOpened] = useState(false);
   const passkeysQuery = useQuery({
-    queryKey: queryKeys.passkeys(userId),
+    queryKey: queryKeys.passkeys(userId, deviceId),
     queryFn: ({ signal }) => api.v1.auth.passkeys.list(signal),
     enabled: opened,
   });
@@ -128,6 +129,7 @@ function RegisteredPasskeys() {
 
 function useSparePasskeyForm() {
   const userId = useVault((state) => state.session?.userId);
+  const deviceId = useVault((state) => state.session?.deviceId);
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const { busy, message, perform } = useAsyncAction();
@@ -138,8 +140,7 @@ function useSparePasskeyForm() {
       async () => {
         await addPasskey(undefined, name.trim() || undefined);
         await queryClient.invalidateQueries({
-          queryKey: queryKeys.passkeys(userId),
-          refetchType: "all",
+          queryKey: queryKeys.passkeys(userId, deviceId),
         });
       },
       "予備のパスキーを登録しました",

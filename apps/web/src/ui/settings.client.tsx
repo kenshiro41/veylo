@@ -200,13 +200,17 @@ function usePasswordSettingsModel({
   const [password, setPassword] = useState("");
   const [next, setNext] = useState("");
   const [recovery, setRecovery] = useState(false);
+  const clearInputs = () => {
+    setPassword("");
+    setNext("");
+  };
   const handleSubmit2 = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    return perform(async () => {
-      await updatePassword(password, next, recovery);
-      setPassword("");
-      setNext("");
-    }, "パスワードを変更しました");
+    return perform(
+      () => updatePassword(password, next, recovery),
+      "パスワードを変更しました",
+      clearInputs,
+    );
   };
   const handleChange2: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setPassword(e.target.value);
@@ -272,16 +276,16 @@ function useRotationSettingsModel({
     setPassword(e.target.value);
   const handleChange6: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setRecoveryKey(e.target.value);
+  const clearInputs = () => {
+    setPassword("");
+    setRecoveryKey("");
+  };
   const rotations = bundle?.vaults
     .filter((vault) => vault.kind === "notes")
     .map((vault) => ({
       id: vault.id,
       submit: () =>
-        perform(async () => {
-          await rotate(vault.id, password, recoveryKey);
-          setPassword("");
-          setRecoveryKey("");
-        }, "鍵を更新しました"),
+        perform(() => rotate(vault.id, password, recoveryKey), "鍵を更新しました", clearInputs),
     }));
   return {
     rotations,

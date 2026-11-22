@@ -56,31 +56,42 @@ export class VaultWorkspaces {
       ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
     ];
   }
+  private async persistRemoteWorkspaces(
+    workspaces: (Workspace & { name: string })[],
+    list: Workspace[],
+  ) {
+    await db.meta.put({
+      key: "workspaces",
+      value: workspaceSchema.array().parse([...workspaces, ...list.filter((w) => w.revoked)]),
+    });
+  }
+  private async resolveWorkspaceList(remote: boolean, cached: Workspace[], received?: Workspace[]) {
+    if (!remote) return cached;
+    return this.reconcileWorkspaces(received ?? (await this.fetchWorkspaces()), cached);
+  }
   loadWorkspaces = async (remote = false, received?: Workspace[]) => {
     const bundle = useVault.getState().bundle;
     if (!bundle) return;
     const cached = await this.cachedWorkspaces();
-    const list = remote
-      ? this.reconcileWorkspaces(received ?? (await this.fetchWorkspaces()), cached)
-      : cached;
+    const list = await this.resolveWorkspaceList(remote, cached, received);
     if (useVault.getState().phase !== "open") return;
     const epoch = this.runtime.generation; // Pending imports must not repopulate the live key map after locking.
     const currentKeys = new Map(this.runtime.keys);
-    const state = await this.workspaceState(bundle, currentKeys, list, cached);
-    if (!this.actions().isOpenGeneration(epoch)) return;
-    if (remote)
-      await db.meta.put({
-        key: "workspaces",
-        value: workspaceSchema
-          .array()
-          .parse([...state.workspaces, ...list.filter((w) => w.revoked)]),
-      });
-    if (!this.actions().isOpenGeneration(epoch)) return;
-    await this.flushBeforeRoleChange(state);
-    if (!this.actions().isOpenGeneration(epoch)) return;
-    this.resetPagesForWorkspace(state);
-    this.runtime.keys = currentKeys;
-    set(state);
+    let committed = false;
+    try {
+      const state = await this.workspaceState(bundle, currentKeys, list, cached);
+      if (!this.actions().isOpenGeneration(epoch)) return;
+      if (remote) await this.persistRemoteWorkspaces(state.workspaces, list);
+      if (!this.actions().isOpenGeneration(epoch)) return;
+      await this.flushBeforeRoleChange(state);
+      if (!this.actions().isOpenGeneration(epoch)) return;
+      this.resetPagesForWorkspace(state);
+      this.runtime.keys = currentKeys;
+      committed = true;
+      set(state);
+    } finally {
+      if (!committed) currentKeys.clear();
+    }
   };
   private async flushBeforeRoleChange(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
     const current = useVault.getState();
@@ -321,10 +332,14 @@ export class VaultWorkspaces {
         );
         const candidate = { ...workspace, access };
         const candidateKeys = new Map(this.runtime.keys);
-        await unlockWorkspaces(candidateKeys, requireValue(useVault.getState().bundle), [
-          candidate,
-        ]);
-        await decryptWorkspaceName(requireValue(candidateKeys.get(workspace.id)), candidate);
+        try {
+          await unlockWorkspaces(candidateKeys, requireValue(useVault.getState().bundle), [
+            candidate,
+          ]);
+          await decryptWorkspaceName(requireValue(candidateKeys.get(workspace.id)), candidate);
+        } finally {
+          candidateKeys.clear();
+        }
         this.actions().assertNotLocked(epoch);
         await api.v1.workspaces.join({ id, token, access });
         await db.meta.put({

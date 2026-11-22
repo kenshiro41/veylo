@@ -1,12 +1,21 @@
-import { type Item, createItem } from "@veylo/core";
+import { createItem } from "@veylo/core";
 import { type Root, createRoot } from "react-dom/client";
 import { type ComponentProps, createElement, Profiler } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { Selector } from "@astryxdesign/core/Selector";
 import type * as Selectors from "@astryxdesign/core/Selector";
+import type * as DocumentModule from "./document.client";
+import type * as PageTreeModule from "./page-tree.client";
+import type * as SidebarModule from "./sidebar.client";
+import { page } from "vite-plus/test/browser";
 import { useVault } from "../application/vault.client";
 import Workspace from "./workspace.client";
+const counters = vi.hoisted(() => ({
+  document: 0,
+  pageTree: 0,
+  sidebar: 0,
+}));
 vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
   const original = await importOriginal<typeof Selectors>();
   return {
@@ -16,9 +25,34 @@ vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
     ),
   };
 });
-vi.mock("./document.client", () => ({
-  default: ({ item }: { item: Item | undefined }) => createElement("article", null, item?.title),
-}));
+vi.mock("./document.client", async (importOriginal) => {
+  const original = await importOriginal<typeof DocumentModule>();
+  return {
+    ...original,
+    default: ({ item }: { item: DocumentModule.DocumentItem | undefined }) => {
+      counters.document++;
+      return createElement("article", null, item?.title);
+    },
+  };
+});
+vi.mock("./page-tree.client", async (importOriginal) => {
+  const original = await importOriginal<typeof PageTreeModule>();
+  return {
+    PageTree: (props: ComponentProps<typeof original.PageTree>) => {
+      counters.pageTree++;
+      return createElement(original.PageTree, props);
+    },
+  };
+});
+vi.mock("./sidebar.client", async (importOriginal) => {
+  const original = await importOriginal<typeof SidebarModule>();
+  return {
+    default: (props: ComponentProps<typeof original.default>) => {
+      counters.sidebar++;
+      return createElement(original.default, props);
+    },
+  };
+});
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -53,6 +87,9 @@ function mountWorkspace() {
   );
   for (const item of items.slice(1, 4)) flushSync(() => useVault.setState({ selected: item.id }));
   vi.mocked(Selector).mockClear();
+  counters.document = 0;
+  counters.pageTree = 0;
+  counters.sidebar = 0;
   durations.length = 0;
   return { items, durations };
 }
@@ -104,4 +141,39 @@ it("avoids repeated drop indicator renders while preserving placement changes", 
   await hover(target.getBoundingClientRect().bottom);
   expect(target.dataset.drop).toBe("after");
   expect(durations.length).toBeGreaterThan(commits);
+});
+it("avoids re-rendering workspace selector, sidebar, page tree, and document on body-only updates", () => {
+  const { items, durations } = mountWorkspace();
+  for (let index = 0; index < 10; index++) {
+    const updated = items.map((entry, idx) =>
+      idx === 3
+        ? { ...entry, blocks: [{ type: "paragraph", content: `Autosave ${index}` }] }
+        : entry,
+    );
+    flushSync(() => useVault.setState({ items: updated }));
+  }
+  expect(vi.mocked(Selector).mock.calls.length).toBe(0);
+  expect(counters.sidebar).toBe(0);
+  expect(counters.pageTree).toBe(0);
+  expect(counters.document).toBe(0);
+  expect(durations.length).toBe(0);
+});
+it("keeps body search and sidebar tags reactive after body and tag updates", async () => {
+  const { items } = mountWorkspace();
+  const search = page.getByLabelText("ページを検索");
+  await search.fill("UniqueSearchToken");
+  await expect.element(page.getByText("見つかりませんでした")).toBeVisible();
+  const withBody = items.map((entry, idx) =>
+    idx === 0 ? { ...entry, blocks: [{ type: "paragraph", content: "UniqueSearchToken" }] } : entry,
+  );
+  flushSync(() => useVault.setState({ items: withBody }));
+  await expect.element(page.getByRole("button", { name: /Page 0/ })).toBeVisible();
+  await search.fill("");
+  const withTag = withBody.map((entry, idx) =>
+    idx === 0 ? { ...entry, tags: ["urgent-audit"] } : entry,
+  );
+  flushSync(() => useVault.setState({ items: withTag }));
+  await page.getByRole("button", { name: /urgent-audit/ }).click();
+  await expect.element(page.getByRole("button", { name: /Page 0/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Page 1/ })).not.toBeInTheDocument();
 });

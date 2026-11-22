@@ -33,7 +33,7 @@ import { prepareBody } from "../application/page-crdt.client";
 import { Icon } from "./icon";
 import editorStyles from "./editor.css?url";
 
-function useEditorModel(item: Item, readOnly: boolean) {
+function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
   const page = pageDocument(item.id);
   useEffect(() => prepareBody(page), [page]);
@@ -142,7 +142,7 @@ export default function Editor({
   dark,
   readOnly,
 }: {
-  item: Item;
+  item: Pick<Item, "id">;
   dark: boolean;
   readOnly: boolean;
 }) {

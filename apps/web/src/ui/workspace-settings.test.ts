@@ -8,7 +8,7 @@ import { page } from "vite-plus/test/browser";
 import { keyBundleSchema } from "@veylo/shared";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 import { jsonBody } from "../../../../tests/fixtures/http";
-import { useVault } from "../application/vault.client";
+import { useVault, db } from "../application/vault.client";
 import { createQueryClient } from "./query-client";
 import WorkspaceSettings from "./workspace-settings.client";
 
@@ -25,7 +25,9 @@ const workspace = {
   access: { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: bundle.vaults[0].master },
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await db.open();
+  await db.meta.clear();
   queryClient = createQueryClient();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -35,11 +37,13 @@ beforeEach(() => {
     true,
   );
 });
-afterEach(() => {
+afterEach(async () => {
   flushSync(() => root.unmount());
   queryClient.clear();
   container.remove();
   useVault.setState(useVault.getInitialState(), true);
+  await db.open();
+  await db.meta.clear();
   vi.unstubAllGlobals();
 });
 const mount = () =>
@@ -99,6 +103,7 @@ it("keeps the workspace name entered while checking server-side device approval"
   flushSync(() => useVault.setState({ session }));
   await page.getByRole("button", { name: "承認状態を確認" }).click();
   await expect.poll(() => fetch.mock.calls.length).toBe(1);
+  await expect.element(page.getByRole("button", { name: "承認状態を確認" })).toBeEnabled();
   await expect.element(page.getByLabelText("新しいワークスペース名")).toHaveValue("Upcoming team");
   await expect.element(page.getByRole("button", { name: "ワークスペースを作成" })).toBeDisabled();
 });
@@ -152,4 +157,21 @@ it("reports a failed member list request and allows refetching members", async (
     .element(page.getByRole("combobox", { name: `アカウント ${member.userId}` }))
     .toHaveValue("viewer");
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("preserves members query and invitation link across workspace renames without duplicate fetches", async () => {
+  const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
+  const membersPath = `/api/workspaces/${workspaceId}/members`;
+  const fetch = vi.fn(async (url: string) =>
+    Response.json(url === membersPath ? [member] : { ok: true }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ workspaces: [workspace] });
+  mount();
+  await expect
+    .element(page.getByRole("combobox", { name: `アカウント ${member.userId}` }))
+    .toHaveValue("viewer");
+  flushSync(() => useVault.setState({ workspaces: [{ ...workspace, name: "Renamed Team" }] }));
+  await expect.element(page.getByLabelText("ワークスペース名")).toHaveValue("Renamed Team");
+  expect(fetch.mock.calls.filter(([url]) => url === membersPath)).toHaveLength(1);
 });

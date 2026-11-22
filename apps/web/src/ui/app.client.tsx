@@ -10,7 +10,7 @@ import { Icon } from "./icon";
 import { useAppLifecycle, useTheme } from "./use-app-lifecycle";
 import { usePageNavigation } from "./use-page-navigation";
 import { type Panel } from "./panel";
-import { createQueryClient } from "./query-client";
+import { createQueryClient, queryKeys } from "./query-client";
 import Gate from "./gate.client";
 import Workspace from "./workspace.client";
 import Panels from "./panels.client";
@@ -30,9 +30,37 @@ export function RoutedApp() {
 function useOpenRestore(panel: (panel: Panel) => void) {
   return () => panel("restore");
 }
-function shouldClearQueryCache(previous: Session | null, next: Session | null) {
+type VaultSnapshot = ReturnType<typeof useVault.getState>;
+function sessionInvalidated(previous: Session | null, next: Session | null) {
   if (!previous) return false;
-  return !next || next.userId !== previous.userId || (previous.approved && !next.approved);
+  return (
+    !next ||
+    next.userId !== previous.userId ||
+    next.deviceId !== previous.deviceId ||
+    (previous.approved && !next.approved)
+  );
+}
+function visiblePanel(panel: Panel, phase: VaultSnapshot["phase"]): Panel {
+  return panel === "restore" || phase === "open" ? panel : null;
+}
+function shouldResetPanel(state: VaultSnapshot, previous: VaultSnapshot) {
+  return (
+    (previous.phase === "open" && state.phase !== "open") || state.selected !== previous.selected
+  );
+}
+function resetPanelOnChange(current: Panel, state: VaultSnapshot, previous: VaultSnapshot): Panel {
+  if (previous.phase === "open" && state.phase !== "open")
+    return current === "restore" ? current : null;
+  if (state.selected !== previous.selected && (current === "delete" || current === "history"))
+    return null;
+  return current;
+}
+function shouldClearQueryCache(previous: VaultSnapshot, next: VaultSnapshot) {
+  return (
+    (previous.phase === "open" && next.phase !== "open") ||
+    Boolean(previous.accountId && next.accountId !== previous.accountId) ||
+    sessionInvalidated(previous.session, next.session)
+  );
 }
 function useVaultSubscriptions(
   queryClient: QueryClient,
@@ -41,9 +69,11 @@ function useVaultSubscriptions(
   useEffect(
     () =>
       useVault.subscribe((state, previous) => {
-        if (state.selected !== previous.selected)
-          setPanel((current) => (current === "delete" || current === "history" ? null : current));
-        if (shouldClearQueryCache(previous.session, state.session)) queryClient.clear();
+        if (shouldResetPanel(state, previous))
+          setPanel((current) => resetPanelOnChange(current, state, previous));
+        if (shouldClearQueryCache(previous, state)) queryClient.clear();
+        else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+          queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
       }),
     [queryClient, setPanel],
   );
@@ -107,20 +137,21 @@ function useAppModel(queryClient: QueryClient) {
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
   const [recovery, setRecovery] = useState("");
-  const { link, dismiss } = useAppLink();
+  const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
   useVaultSubscriptions(queryClient, setPanel);
   const onLocked = () => {
     queryClient.clear();
     setPanel(null);
     setRecovery("");
-    dismiss();
+    clear();
   };
   useAppLifecycle(onLocked);
+  const currentPanel = visiblePanel(panel, phase);
   const showRecovery = Boolean(recovery) && phase === "open";
-  const activeLink = phase === "open" && !panel && !showRecovery ? link : null;
+  const activeLink = phase === "open" && !currentPanel && !showRecovery ? link : null;
   const linkNotice = link ? linkNotices[link.kind] : undefined;
-  const showError = !panel && !showRecovery && !activeLink;
+  const showError = !currentPanel && !showRecovery && !activeLink;
   const openDevices = () => setPanel("devices");
   const close = () => setRecovery("");
   const setUpSync = () => {
@@ -138,7 +169,7 @@ function useAppModel(queryClient: QueryClient) {
     closeDialog: close,
     recovery,
     setUpSync,
-    panel,
+    panel: currentPanel,
     workspaceId,
     closeDialog2: close2,
     linkNotice,

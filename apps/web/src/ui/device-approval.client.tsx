@@ -116,11 +116,12 @@ export function PendingDeviceApproval() {
 
 function useLinkedDeviceApproval(id: string, linkFingerprint?: string) {
   const userId = useVault((state) => state.session?.userId);
+  const deviceId = useVault((state) => state.session?.deviceId);
   const queryClient = useQueryClient();
   const [code, setCode] = useState("");
   const { busy, message, perform } = useAsyncAction();
   const devicesQuery = useQuery({
-    queryKey: queryKeys.devices(userId),
+    queryKey: queryKeys.devices(userId, deviceId),
     queryFn: ({ signal }) => api.v1.devices.list(signal),
     select: (devices) =>
       devices.find((device) => device.status === "pending" && device.id === id) ?? null,

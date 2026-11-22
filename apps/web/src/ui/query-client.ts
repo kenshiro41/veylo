@@ -3,11 +3,16 @@ import { report } from "../application/vault.client";
 
 export const queryKeys = {
   devicesRoot: ["devices"] as const,
-  devices: (userId?: string) => ["devices", "list", userId] as const,
-  deviceSettings: (userId?: string) => ["devices", "settings", userId] as const,
-  passkeys: (userId?: string) => ["auth", "passkeys", userId] as const,
-  workspaceMembers: (userId: string | undefined, workspaceId: string) =>
-    ["workspaces", workspaceId, "members", userId] as const,
+  workspacesRoot: ["workspaces"] as const,
+  devices: (userId?: string, deviceId?: string) => ["devices", "list", userId, deviceId] as const,
+  deviceSettings: (userId?: string, deviceId?: string) =>
+    ["devices", "settings", userId, deviceId] as const,
+  passkeys: (userId?: string, deviceId?: string) => ["auth", "passkeys", userId, deviceId] as const,
+  workspaceMembers: (
+    userId: string | undefined,
+    deviceId: string | undefined,
+    workspaceId: string,
+  ) => ["workspaces", workspaceId, "members", userId, deviceId] as const,
   disabledWorkspaceMembers: (workspaceId: string) =>
     ["workspaces", workspaceId, "members", "disabled"] as const,
 };
@@ -24,7 +29,7 @@ export function createQueryClient() {
         retry: false,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
-        gcTime: 60 * 60 * 1000, // 1 hour
+        gcTime: 0,
       },
       mutations: {
         retry: false,

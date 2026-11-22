@@ -42,19 +42,21 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const connected = !!state.session?.approved && !state.pendingKeys;
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    return perform(async () => {
-      await createWorkspace(newName);
-      setNewName("");
-    }, "ワークスペースを作成しました");
+    return perform(
+      () => createWorkspace(newName),
+      "ワークスペースを作成しました",
+      () => setNewName(""),
+    );
   };
   const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setNewName(e.target.value);
   const handleSubmit2 = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    return perform(async () => {
-      await joinWorkspace(code);
-      setCode("");
-    }, "ワークスペースに参加しました");
+    return perform(
+      () => joinWorkspace(code),
+      "ワークスペースに参加しました",
+      () => setCode(""),
+    );
   };
   const handleChange2: NonNullable<ComponentProps<"textarea">["onChange"]> = (e) =>
     setCode(e.target.value);
@@ -119,7 +121,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
       </form>
       {current?.access && owner && (
         <WorkspaceSharing
-          key={`sharing:${currentKey}`}
+          key={`sharing:${current.id}`}
           workspaceId={current.id}
           connected={connected}
           busy={busy}
@@ -269,10 +271,11 @@ function useWorkspaceSharingModel({
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
   const userId = useVault((state) => state.session?.userId);
+  const deviceId = useVault((state) => state.session?.deviceId);
   const queryClient = useQueryClient();
   const [invitation, setInvitation] = useState("");
   const [role, setRole] = useState<WorkspaceRole>("viewer");
-  const membersQueryKey = queryKeys.workspaceMembers(userId, workspaceId);
+  const membersQueryKey = queryKeys.workspaceMembers(userId, deviceId, workspaceId);
   const membersQuery = useQuery({
     queryKey: connected ? membersQueryKey : queryKeys.disabledWorkspaceMembers(workspaceId),
     queryFn: ({ signal }) => api.v1.workspaces.members.list(workspaceId, signal),
@@ -317,11 +320,14 @@ function useWorkspaceSharingModel({
   const copy = () =>
     perform(() => navigator.clipboard.writeText(invitation), "招待リンクをコピーしました");
   const revoke = () =>
-    perform(async () => {
-      await stopSharing();
-      setInvitation("");
-      queryClient.setQueryData<WorkspaceMember[]>(membersQueryKey, []);
-    }, "共有を停止して鍵を更新しました");
+    perform(
+      () => stopSharing(),
+      "共有を停止して鍵を更新しました",
+      () => {
+        setInvitation("");
+        queryClient.setQueryData<WorkspaceMember[]>(membersQueryKey, []);
+      },
+    );
   return {
     role,
     changeInviteRole,
