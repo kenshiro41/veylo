@@ -1,0 +1,258 @@
+import { type Browser, type CDPSession, expect, type Page, test } from "@playwright/test";
+import { api, passkey, registerFixtureHooks } from "./veylo.fixture";
+import { humanCookie } from "../fixtures/human";
+import { deviceSchema, sessionSchema } from "../../packages/shared/src/index";
+
+registerFixtureHooks();
+
+type AuthHandle = { cdp: CDPSession; authenticatorId: string };
+
+async function human(page: Page) {
+  const cookie = await humanCookie("1x0000000000000000000000000000000AA", false);
+  await page.context().addCookies([
+    {
+      name: "veylo_human",
+      value: cookie.slice(cookie.indexOf("=") + 1),
+      url: new URL("/", page.url()).href,
+      httpOnly: true,
+    },
+  ]);
+}
+
+async function createSyncedAccount(page: Page, hasPrf = true) {
+  await page.goto("/");
+  await human(page);
+  const auth = await passkey(page, hasPrf);
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+  const recovery = await page.locator(".recovery-key").innerText();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  return { auth, recovery };
+}
+
+async function copyCredentials(source: AuthHandle, destination: AuthHandle) {
+  const { credentials } = await source.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: source.authenticatorId,
+  });
+  await destination.cdp.send("WebAuthn.clearCredentials", {
+    authenticatorId: destination.authenticatorId,
+  });
+  for (const credential of credentials)
+    await destination.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: destination.authenticatorId,
+      credential,
+    });
+}
+
+async function openNewDeviceContext(
+  browser: Browser,
+  sourceAuth: AuthHandle,
+  hasPrf: boolean,
+  clientIp = `device-${crypto.randomUUID()}`,
+) {
+  const ctx = await browser.newContext();
+  await ctx.route("**/api/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "CF-Connecting-IP": clientIp },
+    }),
+  );
+  const page = await ctx.newPage();
+  await page.goto("/");
+  await human(page);
+  const auth = await passkey(page, hasPrf);
+  await copyCredentials(sourceAuth, auth);
+  await page.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "この端末を承認する", exact: true })).toBeVisible();
+  const code = await page.getByLabel("確認コード").inputValue();
+  const session = sessionSchema.parse((await api(page, "/me")).body);
+  expect(session.approved).toBe(false);
+  expect((await api(page, "/keys")).status).toBe(403);
+  expect((await api(page, "/sync?cursor=0")).status).toBe(403);
+  return { ctx, page, auth, code, deviceId: session.deviceId };
+}
+
+async function openDeviceSettings(page: Page) {
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+}
+
+async function openPasskeyManager(page: Page) {
+  const summary = page.getByText("パスキーを管理", { exact: true });
+  const details = page.locator("details").filter({ has: summary });
+  if ((await details.getAttribute("open")) === null) await summary.click();
+}
+
+async function ensurePasskeyListVisible(page: Page) {
+  const button = page.getByRole("button", { name: "パスキーの一覧を表示", exact: true });
+  if (await button.isVisible()) await button.click();
+}
+
+async function rejectPendingDevice(page: Page, deviceId: string) {
+  await openDeviceSettings(page);
+  await page
+    .locator(".device-row")
+    .filter({ hasText: deviceId.slice(0, 8) })
+    .getByRole("button", { name: "拒否", exact: true })
+    .click();
+  await expect(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+}
+
+async function approveDeviceByCode(page: Page, code: string, deviceId: string) {
+  await openDeviceSettings(page);
+  await page.getByLabel("新しい端末の確認コード").fill(code);
+  await page
+    .locator(".device-row")
+    .filter({ hasText: deviceId.slice(0, 8) })
+    .getByRole("button", { name: "承認", exact: true })
+    .click();
+  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+}
+
+async function addLocalPasskey(page: Page, auth: AuthHandle, name: string, hasPrf = false) {
+  let saved = await auth.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: auth.authenticatorId,
+  });
+  let currentAuth = auth;
+  await page.route(
+    "**/api/auth/passkeys/options",
+    async (route) => {
+      saved = await currentAuth.cdp.send("WebAuthn.getCredentials", {
+        authenticatorId: currentAuth.authenticatorId,
+      });
+      await currentAuth.cdp.send("WebAuthn.removeVirtualAuthenticator", {
+        authenticatorId: currentAuth.authenticatorId,
+      });
+      currentAuth = await passkey(page, hasPrf);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await openDeviceSettings(page);
+  await openPasskeyManager(page);
+  await page.getByLabel("パスキー名（任意）").fill(name);
+  await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
+  await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
+  await ensurePasskeyListVisible(page);
+  await expect(page.getByRole("listitem").filter({ hasText: name })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await currentAuth.cdp.send("WebAuthn.removeVirtualAuthenticator", {
+    authenticatorId: currentAuth.authenticatorId,
+  });
+  const restored = await passkey(page, true);
+  for (const credential of saved.credentials)
+    await restored.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: restored.authenticatorId,
+      credential,
+    });
+  return restored;
+}
+
+test("synced passkey multi-device login, rejection, code approval, per-device passkey and realtime sync", async ({
+  page,
+  browser,
+}) => {
+  const { auth: initialAuth } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("既存暗号化メモ");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  const rejected = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(rejected.auth, initialAuth);
+  await rejectPendingDevice(page, rejected.deviceId);
+  expect((await api(rejected.page, "/me")).status).toBe(401);
+  await rejected.ctx.close();
+
+  const device2 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device2.auth, initialAuth);
+  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  await copyCredentials(initialAuth, device2.auth);
+
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("既存暗号化メモ");
+  device2.auth = await addLocalPasskey(device2.page, device2.auth, "端末固有キー", false);
+
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type("端末1リアルタイム ");
+  await expect(device2.page.locator(".bn-editor")).toContainText("端末1リアルタイム");
+  await device2.page.locator(".bn-editor").click();
+  await device2.page.keyboard.type("端末2リアルタイム");
+  await expect(page.locator(".bn-editor")).toContainText("端末2リアルタイム");
+
+  expect(
+    deviceSchema
+      .array()
+      .parse((await api(page, "/devices")).body)
+      .some((d) => d.id === rejected.deviceId && d.status === "rejected"),
+  ).toBe(true);
+  await device2.ctx.close();
+});
+
+test("independent passkey revocation, 2FA recovery on device loss, revoked reconnect and invite separation", async ({
+  page,
+  browser,
+}) => {
+  const { auth: initialAuth, recovery } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("全端末喪失テストメモ");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  const auth1 = await addLocalPasskey(page, initialAuth, "予備キー", false);
+
+  await openDeviceSettings(page);
+  await openPasskeyManager(page);
+  await ensurePasskeyListVisible(page);
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "予備キー" })
+    .getByRole("button", { name: "パスキーを失効", exact: true })
+    .click();
+  await expect(page.getByRole("listitem").filter({ hasText: "予備キー" })).toHaveCount(0);
+  expect((await api(page, "/me")).status).toBe(200);
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+
+  const device2 = await openNewDeviceContext(browser, auth1, true);
+  await device2.page.getByText("承認済み端末が使えない場合", { exact: true }).click();
+  await device2.page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await device2.page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("全端末喪失テストメモ");
+  expect((await api(page, "/me")).status).toBe(401);
+
+  await copyCredentials(device2.auth, auth1);
+  await page.reload();
+  await human(page);
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "この端末を承認する", exact: true })).toBeVisible();
+  await copyCredentials(auth1, device2.auth);
+
+  await device2.page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await device2.page.getByLabel("新しいワークスペース名").fill("チーム共有");
+  await device2.page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+  await expect(device2.page.locator(".workspace-select button")).toHaveText("チーム共有");
+  await device2.page.getByRole("button", { name: "招待リンクを発行", exact: true }).click();
+  const inviteUrl = await device2.page
+    .getByRole("textbox", { name: "招待リンク", exact: true })
+    .inputValue();
+  await device2.page.getByRole("button", { name: "閉じる", exact: true }).click();
+
+  await device2.page.goto(inviteUrl);
+  await device2.page.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
+  await expect(device2.page.getByRole("alert")).toContainText("所有するワークスペース");
+  await device2.page
+    .getByRole("dialog", { name: "ワークスペースへの招待" })
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
+
+  const userBCtx = await browser.newContext();
+  await userBCtx.route("**/api/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "CF-Connecting-IP": `userb-${crypto.randomUUID()}` },
+    }),
+  );
+  const userB = await userBCtx.newPage();
+  await createSyncedAccount(userB, true);
+  await userB.goto(inviteUrl);
+  await userB.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await userB.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
+  await expect(userB.locator(".workspace-select button")).toHaveText("チーム共有");
+  await userBCtx.close();
+  await device2.ctx.close();
+});

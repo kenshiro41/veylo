@@ -1,4 +1,9 @@
-import { authenticationOptionsSchema, pageSocketMessageSchema } from "../packages/shared/src/index";
+import {
+  loginOptionsResponseSchema,
+  pageSocketMessageSchema,
+  reauthOptionsResponseSchema,
+} from "../packages/shared/src/index";
+import { generateDeviceKeyPair, signDeviceProof } from "../packages/crypto/src/index";
 import {
   registerFixtureHooks,
   db,
@@ -36,17 +41,37 @@ test.each(
     { kind: "signature", details: {} },
     { kind: "no-handle", details: {} },
     { kind: "counter-zero", details: { counter: 0 } },
-  ].flatMap((control) => ["login", "reauth"].map((purpose) => ({ ...control, purpose }))),
+  ].flatMap((control) => (["login", "reauth"] as const).map((purpose) => ({ ...control, purpose }))),
 )("WebAuthn real-signature control: $purpose / $kind", async ({ kind, details, purpose }) => {
   const { pair, user } = await authenticator();
   const session = await accounts.session(await tokenHash(user.token));
   const options = await app.request(
-    await request(`/auth/${purpose}/options`, user.token, {}),
+    await request(
+      `/auth/${purpose}/options`,
+      user.token,
+      {},
+      `__Host-veylo_device=${user.deviceToken}`,
+    ),
     undefined,
     env,
   );
   const challengeCookie = requireValue(options.headers.get("Set-Cookie")).split(";")[0];
-  const optionsBody = authenticationOptionsSchema.parse(await options.json());
+  const optionsBody = (
+    purpose === "login" ? loginOptionsResponseSchema : reauthOptionsResponseSchema
+  ).parse(await options.json());
+  const devicePair = await generateDeviceKeyPair(optionsBody.deviceId);
+  const deviceProof = {
+    deviceId: devicePair.deviceId,
+    signPublicKey: devicePair.signPublicKey,
+    encryptPublicKey: devicePair.encryptPublicKey,
+    signature: await signDeviceProof(devicePair.signPrivateKey, {
+      purpose,
+      challenge: optionsBody.challenge,
+      deviceId: devicePair.deviceId,
+      signPublicKey: devicePair.signPublicKey,
+      encryptPublicKey: devicePair.encryptPublicKey,
+    }),
+  };
   const assertion = await signedAssertion(
     pair,
     user.credentialId,
@@ -66,7 +91,7 @@ test.each(
     await request(
       `/auth/${purpose}/verify`,
       user.token,
-      assertion,
+      { response: assertion, deviceProof },
       `${challengeCookie}; __Host-veylo_device=${user.deviceToken}`,
     ),
     undefined,

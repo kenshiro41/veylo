@@ -134,7 +134,9 @@ it("uses an approval link only to select the exact pending device before confirm
   window.history.replaceState(window.history.state, "", "/#page=unrelated");
   fetch.mockImplementation(async (url) =>
     Response.json(
-      url === "/api/devices" ? [device("pending"), target] : { challenge: "challenge" },
+      url === "/api/devices"
+        ? [device("pending"), target]
+        : { challenge: "challenge", deviceId: crypto.randomUUID() },
     ),
   );
   try {
@@ -210,7 +212,7 @@ it("approves only the pending browser whose full ID was entered, even when names
     if (url === "/api/devices") return Response.json([current, first, second]);
     if (url === "/api/sessions") return Response.json([{}]);
     if (url === `/api/devices/${second.id}/approve`) second.status = "approved";
-    return Response.json({ challenge: "challenge", ok: true });
+    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
   });
   mount();
   const approveFirst = page.getByRole("button", { name: "承認", exact: true }).nth(0);
@@ -278,7 +280,7 @@ it("ends the current browser's revoked session without refetching protected data
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, device("approved")]);
     if (url === "/api/sessions") return Response.json([{}]);
-    return Response.json({ challenge: "challenge", ok: true });
+    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
   });
   mount();
   await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
@@ -374,8 +376,10 @@ it("loads registered passkeys on demand and retries after a failure", async () =
   await vi.waitFor(() => expect(useVault.getState().error).toContain("500"));
   useVault.setState({ error: "" });
   await page.getByRole("button", { name: "パスキーの一覧を表示", exact: true }).click();
-  await expect.element(page.getByText("rimary-1 · 保管庫を開けます")).toBeVisible();
-  await expect.element(page.getByText("-spare-2 · ログイン用")).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeDisabled();
+  await expect
+    .element(page.getByText("rimary-1 · 保管庫を開けます", { exact: false }))
+    .toBeVisible();
+  await expect.element(page.getByText("-spare-2 · ログイン用", { exact: false })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeEnabled();
   await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(1)).toBeEnabled();
 });

@@ -17,6 +17,9 @@ function createEndpointFixtures() {
   const memberId = crypto.randomUUID();
   const invitationId = crypto.randomUUID();
   const fileId = crypto.randomUUID();
+  const pub = "A".repeat(88);
+  const fp = "B".repeat(43);
+  const sig = "C".repeat(86);
   const passkeyResponse = {
     id: "cred-1",
     rawId: "cred-1",
@@ -24,13 +27,34 @@ function createEndpointFixtures() {
     response: {},
     clientExtensionResults: {},
   };
-  const session = { userId, deviceId, approved: true };
-  const authOptions = { challenge: "challenge" };
+  const deviceProof = { deviceId, signPublicKey: pub, encryptPublicKey: pub, signature: sig };
+  const grant = {
+    id: crypto.randomUUID(),
+    targetDeviceId: deviceId,
+    approverDeviceId: deviceId,
+    approverKind: "device" as const,
+    accessKeyVersion: 1,
+    ephemeralPublicKey: pub,
+    wrappedKey: legacy.manifest,
+    signature: sig,
+    createdAt: 100,
+  };
+  const session = {
+    userId,
+    deviceId,
+    approved: true,
+    deviceKeyEnrolled: true,
+    hasGrant: true,
+    hasRecoveryKey: true,
+    keyFingerprint: fp,
+  };
+  const authOptions = { challenge: "challenge", deviceId, newDevice: false, enrollDeviceKey: false };
   const regOptions = {
     challenge: "challenge",
     rp: { name: "Veylo", id: "localhost" },
     user: { id: userId, name: userId, displayName: userId },
     pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],
+    deviceId,
   };
   const asset = {
     id: fileId,
@@ -56,6 +80,8 @@ function createEndpointFixtures() {
     status: "approved" as const,
     createdAt: 0,
     lastSeenAt: 0,
+    keyFingerprint: fp,
+    sessionCount: 1,
   };
   return {
     userId,
@@ -64,7 +90,12 @@ function createEndpointFixtures() {
     memberId,
     invitationId,
     fileId,
+    pub,
+    fp,
+    sig,
     passkeyResponse,
+    deviceProof,
+    grant,
     session,
     authOptions,
     regOptions,
@@ -87,15 +118,32 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/auth/register/verify", f.session],
     ["POST /api/auth/reauth/options", f.authOptions],
     ["POST /api/auth/reauth/verify", { ok: true }],
-    ["GET /api/auth/passkeys", [{ id: "cred-1", unlocks: true }]],
+    ["GET /api/auth/passkeys", [{ id: "cred-1", unlocks: true, deviceType: "multiDevice", backedUp: true }]],
     ["POST /api/auth/passkeys/options", f.regOptions],
     ["POST /api/auth/passkeys/verify", { version: 2 }],
-    ["POST /api/auth/passkeys/cred%2F1/revoke", { ok: true }],
+    ["POST /api/auth/passkeys/cred%2F1/revoke", { ok: true, sessionEnded: false }],
+    ["POST /api/account/recovery-key/options", { challenge: "c", deviceId: f.deviceId }],
+    ["POST /api/account/recovery-key/verify", { ok: true }],
     ["GET /api/keys", { bundle: legacy.bundle, version: 1 }],
     ["POST /api/keys", { version: 2 }],
     ["GET /api/devices", [f.device]],
     [`POST /api/devices/${f.deviceId}/approve`, { ok: true }],
+    [`POST /api/devices/${f.deviceId}/reject`, { ok: true }],
     [`POST /api/devices/${f.deviceId}/revoke`, { ok: true }],
+    ["POST /api/devices/grant/options", { challenge: "g", deviceId: f.deviceId }],
+    [
+      "POST /api/devices/grant/claim",
+      {
+        grant: f.grant,
+        approverSignPublicKey: f.pub,
+        recoveryPublicKey: f.fp,
+        targetSignPublicKey: f.pub,
+        targetEncryptPublicKey: f.pub,
+      },
+    ],
+    ["POST /api/devices/grant/self", { ok: true }],
+    ["POST /api/devices/recover/options", { challenge: "r", deviceId: f.deviceId }],
+    ["POST /api/devices/recover/verify", { approved: true, revokedOtherDevices: true }],
     ["GET /api/sessions", [{ id: "session" }]],
     ["POST /api/sessions/revoke", { ok: true }],
     [`GET /api/files/${f.fileId}`, f.asset],
@@ -128,32 +176,73 @@ it("calls versioned auth, account, and device endpoints with validation", async 
   await api.v1.logout();
   await api.v1.turnstile.status(signal);
   await api.v1.turnstile.verify({ token: "tok" });
-  expect(await api.v1.auth.login.options({ expectedUserId: f.userId })).toEqual(f.authOptions);
-  expect(await api.v1.auth.login.verify(f.passkeyResponse)).toEqual(f.session);
+  expect(
+    await api.v1.auth.login.options({ expectedUserId: f.userId, knownDeviceId: f.deviceId }),
+  ).toEqual(f.authOptions);
+  expect(
+    await api.v1.auth.login.verify({ response: f.passkeyResponse, deviceProof: f.deviceProof }),
+  ).toEqual(f.session);
   expect(await api.v1.auth.register.options({ bundleId: f.userId })).toEqual(f.regOptions);
   expect(
-    await api.v1.auth.register.verify({ response: f.passkeyResponse, bundle: legacy.bundle }),
+    await api.v1.auth.register.verify({
+      response: f.passkeyResponse,
+      bundle: legacy.bundle,
+      deviceProof: f.deviceProof,
+      recoveryPublicKey: f.fp,
+      passkeyName: "MacBook",
+      deviceGrant: f.grant,
+    }),
   ).toEqual(f.session);
   expect(await api.v1.auth.reauth.options()).toEqual(f.authOptions);
-  await api.v1.auth.reauth.verify(f.passkeyResponse);
-  expect(await api.v1.auth.passkeys.list(signal)).toEqual([{ id: "cred-1", unlocks: true }]);
+  await api.v1.auth.reauth.verify({ response: f.passkeyResponse, deviceProof: f.deviceProof });
+  expect(await api.v1.auth.passkeys.list(signal)).toEqual([
+    { id: "cred-1", unlocks: true, deviceType: "multiDevice", backedUp: true },
+  ]);
   expect(await api.v1.auth.passkeys.options()).toEqual(f.regOptions);
-  await api.v1.auth.passkeys.verify(f.passkeyResponse);
+  await api.v1.auth.passkeys.verify({ response: f.passkeyResponse, passkeyName: "Phone" });
   expect(
     await api.v1.auth.passkeys.verifyUnlock({
       response: f.passkeyResponse,
       bundle: legacy.bundle,
       baseVersion: 1,
+      passkeyName: "Key",
     }),
   ).toEqual({ version: 2 });
-  await api.v1.auth.passkeys.revoke("cred/1");
-  expect(await api.v1.keys.get(signal)).toEqual({ bundle: legacy.bundle, version: 1 });
-  expect(await api.v1.keys.update({ bundle: legacy.bundle, baseVersion: 1 })).toEqual({
-    version: 2,
+  expect(await api.v1.auth.passkeys.revoke("cred/1")).toEqual({ ok: true, sessionEnded: false });
+  expect(await api.v1.account.recoveryKey.options()).toEqual({ challenge: "c", deviceId: f.deviceId });
+  await api.v1.account.recoveryKey.verify({
+    recoveryPublicKey: f.fp,
+    deviceProof: f.deviceProof,
+    recoverySignature: f.sig,
   });
+  expect(await api.v1.keys.get(signal)).toEqual({ bundle: legacy.bundle, version: 1 });
+  expect(
+    await api.v1.keys.update({
+      bundle: legacy.bundle,
+      baseVersion: 1,
+      recoveryPublicKey: f.fp,
+      nextAccessKeyVersion: 2,
+      grants: [f.grant],
+    }),
+  ).toEqual({ version: 2 });
   expect(await api.v1.devices.list(signal)).toEqual([f.device]);
-  await api.v1.devices.approve(f.deviceId);
+  await api.v1.devices.approve(f.deviceId, { targetKeyFingerprint: f.fp, grant: f.grant });
+  await api.v1.devices.reject(f.deviceId);
   await api.v1.devices.revoke(f.deviceId);
+  expect(await api.v1.devices.grant.options()).toEqual({ challenge: "g", deviceId: f.deviceId });
+  expect(await api.v1.devices.grant.claim({ deviceProof: f.deviceProof })).toMatchObject({
+    grant: f.grant,
+  });
+  await api.v1.devices.grant.storeSelf({ grant: f.grant });
+  expect(await api.v1.devices.recover.options()).toEqual({ challenge: "r", deviceId: f.deviceId });
+  expect(
+    await api.v1.devices.recover.verify({
+      deviceProof: f.deviceProof,
+      recoverySignature: f.sig,
+      revokeOtherDevices: true,
+      grant: f.grant,
+    }),
+  ).toEqual({ approved: true, revokedOtherDevices: true });
   expect(await api.v1.sessions.list(signal)).toEqual([{ id: "session" }]);
   await api.v1.sessions.revoke();
 });

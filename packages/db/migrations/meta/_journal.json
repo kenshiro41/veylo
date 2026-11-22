@@ -50,6 +50,13 @@
       "when": 1795112386026,
       "tag": "0006_fuzzy_blacklash",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795291420911,
+      "tag": "0007_sweet_tattoo",
+      "breakpoints": true
     }
   ]
 }

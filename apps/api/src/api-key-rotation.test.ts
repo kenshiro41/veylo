@@ -24,6 +24,7 @@ import {
   call,
   result,
   cookies,
+  makeDeviceProof,
 } from "./api.fixture";
 import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { tokenHash } from "@veylo/auth";
@@ -152,7 +153,8 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
     challenge: "challenge",
     deviceId,
   });
-  const body = { response: {}, bundle, name: "browser" };
+  const { deviceProof } = await makeDeviceProof("register", "challenge");
+  const body = { response: {}, bundle, deviceProof, name: "browser" };
   expect((await call("/auth/register/verify", body, "POST", headers)).status).toBe(400);
   accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
   for (const response of [null, [], "", false])
@@ -188,12 +190,18 @@ it.each([
         },
       },
     });
-    const response = await call("/auth/register/verify", { response: {}, bundle }, "POST", {
-      Cookie: userAgent
-        ? "veylo_challenge=x; veylo_session=older-registration-session"
-        : "veylo_challenge=x",
-      "User-Agent": userAgent,
-    });
+    const { pair, deviceProof } = await makeDeviceProof("register", "challenge");
+    const response = await call(
+      "/auth/register/verify",
+      { response: {}, bundle, deviceProof },
+      "POST",
+      {
+        Cookie: userAgent
+          ? "veylo_challenge=x; veylo_session=older-registration-session"
+          : "veylo_challenge=x",
+        "User-Agent": userAgent,
+      },
+    );
     expect(await result(response.clone())).toEqual({
       status: 200,
       body: { userId, deviceId, approved: true },
@@ -203,11 +211,17 @@ it.each([
         bundle,
         deviceId,
         name: userAgent ? "Windows · Chrome 142.0.0.0" : "OS不明 · ブラウザ不明",
+        signPublicKey: pair.signPublicKey,
+        encryptPublicKey: pair.encryptPublicKey,
+        keyFingerprint: pair.fingerprint,
         credential: {
           id: "credential-id",
           publicKey: "-_8",
           counter: 0,
           transports: transports ?? [],
+          deviceType: null,
+          backedUp: false,
+          name: "",
         },
         deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
         sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,

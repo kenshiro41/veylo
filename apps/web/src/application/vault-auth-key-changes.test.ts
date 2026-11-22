@@ -19,13 +19,15 @@ import {
   useVault,
 } from "./vault.client";
 registerFixtureHooks();
-it("submits reauthentication responses to the bound session endpoint", async () => {
+it("submits reauthentication responses and signed deviceProof to the bound session endpoint", async () => {
+  const reauthDeviceId = crypto.randomUUID();
   const fetch = vi.fn(async (_path: string, _init?: RequestInit) =>
     Response.json({
       challenge: "challenge",
       rp: { name: "Veylo" },
       user: { id: "user", name: "user", displayName: "user" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      deviceId: reauthDeviceId,
     }),
   );
   vi.stubGlobal("fetch", fetch);
@@ -33,10 +35,12 @@ it("submits reauthentication responses to the bound session endpoint", async () 
   expect(fetch.mock.calls[0][0]).toBe("/api/auth/reauth/options");
   expect(fetch).toHaveBeenLastCalledWith(
     "/api/auth/reauth/verify",
-    expect.objectContaining({
-      body: JSON.stringify({ id: "authentication-response", clientExtensionResults: {} }),
-    }) as unknown,
+    expect.objectContaining({ method: "POST" }) as unknown,
   );
+  expect(jsonBody(fetch.mock.calls[1]?.[1])).toMatchObject({
+    response: { id: "authentication-response", clientExtensionResults: {} },
+    deviceProof: { deviceId: reauthDeviceId },
+  });
 });
 it.each(["password", "recovery", "rotation"] as const)(
   "rejects a registered vault's %s change after logout and can still reconnect",
@@ -51,6 +55,7 @@ it.each(["password", "recovery", "rotation"] as const)(
           rp: { name: "Veylo" },
           user: { id: "user", name: "user", displayName: "user" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          deviceId: crypto.randomUUID(),
         });
       if (path.endsWith("/verify"))
         return Response.json({
@@ -137,6 +142,7 @@ it("preserves the old master and local key version after a failed cloud key CAS"
         rp: { name: "Veylo" },
         user: { id: "user", name: "user", displayName: "user" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId: crypto.randomUUID(),
       }),
     )
     .mockResolvedValueOnce(Response.json({ ok: true }))
@@ -161,6 +167,7 @@ it("persists a successfully reauthenticated password change and its cloud versio
         rp: { name: "Veylo" },
         user: { id: "user", name: "user", displayName: "user" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId: crypto.randomUUID(),
       }),
     )
     .mockResolvedValueOnce(Response.json({ ok: true }))

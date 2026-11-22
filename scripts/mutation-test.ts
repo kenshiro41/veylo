@@ -25,14 +25,20 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
+    "packages/shared/src/primitives.ts",
+    "packages/crypto/src/crypto",
+    [
+      ["v: z.literal(1),", "v: z.number(),"],
+      ["iv: b64.length(16)", "iv: b64"],
+    ],
+  ],
+  [
     "packages/shared/src/index.ts",
     "packages/crypto/src/crypto",
     [
       ["memory: z.literal(65536)", "memory: z.number()"],
       ["iterations: z.literal(3)", "iterations: z.number()"],
       ["parallelism: z.literal(1)", "parallelism: z.number()"],
-      ["v: z.literal(1), iv:", "v: z.number(), iv:"],
-      ["iv: b64.length(16)", "iv: b64"],
     ],
   ],
   [
@@ -129,21 +135,38 @@ const groups: [string, string, [string, string][]][] = [
     "apps/api/src/account-routes.ts",
     "apps/api/src/api",
     [
-      ["current.bundleVersion !== baseVersion", "false"],
-      ["bundle.id === userId", "true"],
+      ["current.bundleVersion !== input.baseVersion", "false"],
+      ["next.id === userId", "true"],
       ["n.id === v.id", "true"],
-      ["n.previous.length >= v.previous.length", "true"],
+      ["n.keyVersion <= v.keyVersion + 1", "true"],
     ],
   ],
   [
     "apps/api/src/auth-routes.ts",
     "apps/api/src/api",
     [
-      ["ch.sessionId !== currentSession(c).id", "false"],
-      ["credential.userId !== ch.userId", "false"],
+      ["ch.sessionId !== sessionId", "false"],
+      ["credentialUserId !== ch.userId", "false"],
       ["if (!result.verified)", "if (false)"],
       ["if (!updated)", "if (false)"],
-      ['if (!device || device.status === "revoked")', "if (!device)"],
+      ['if (!device || device.status === "revoked" || device.status === "rejected")', "if (!device)"],
+    ],
+  ],
+  [
+    "apps/api/src/device-proof.ts",
+    "apps/api/src/api",
+    [
+      ["proof.deviceId !== params.expectedDeviceId", "false"],
+      ["if (!valid) throw new HTTPException", "if (false) throw new HTTPException"],
+      ["grant.accessKeyVersion !== params.expectedAccessKeyVersion", "false"],
+    ],
+  ],
+  [
+    "apps/api/src/device-routes.ts",
+    "apps/api/src/api",
+    [
+      ["body.targetKeyFingerprint !== target.keyFingerprint", "false"],
+      ["if (!ok) throw new HTTPException", "if (false) throw new HTTPException"],
     ],
   ],
   [
@@ -177,8 +200,8 @@ const groups: [string, string, [string, string][]][] = [
       ["mutation.baseVersion + 1", "mutation.baseVersion + 2"],
       ["eq(schema.items.version, mutation.baseVersion)", "sql`1 = 1`"],
       ["eq(schema.items.userId, userId)", "sql`1 = 1`"],
-      ["sizes.length > count", "sizes.length >= count"],
-      ["cursor > 0 && candidates.length === 0", "false"],
+      ["Number(rows.at(-1)?.checkpoint) > last", "Number(rows.at(-1)?.checkpoint) >= last"],
+      ["state.checkpoint === null || (filter && state.checkpoint !== cursor)", "false"],
       ["JSON.stringify(event.item) !== JSON.stringify(mutation.item)", "false"],
     ],
   ],
@@ -224,7 +247,7 @@ const groups: [string, string, [string, string][]][] = [
     [
       ["bound !== session.userId", "false"],
       ["bundle.id !== session.userId", "false"],
-      ["if (!session.approved) return", "if (false) return"],
+      ["if (!connected.approved) return;", "if (false) return;"],
     ],
   ],
   [
@@ -250,7 +273,7 @@ const equivalentReason = (file: string, from: string) => {
     return "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID.";
   if (
     file === "apps/web/src/application/vault-account.client.ts" &&
-    from === "if (!session.approved) return"
+    from === "if (!connected.approved) return;"
   )
     return "connect stores session.approved in state before calling syncNow, which independently refuses to sync an unapproved device.";
   if (file === "packages/db/src/index.ts" && from === "eq(schema.items.userId, userId)")

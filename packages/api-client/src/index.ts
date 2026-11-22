@@ -1,5 +1,7 @@
 import {
   type Attachment,
+  type DeviceKeyGrant,
+  type DeviceProof,
   type Envelope,
   type KeyBundle,
   type Mutation,
@@ -9,12 +11,18 @@ import {
   type WorkspaceRole,
   accountPasskeysSchema,
   attachmentSchema,
-  authenticationOptionsSchema,
+  deviceChallengeSchema,
+  deviceGrantClaimResponseSchema,
+  deviceRecoverResponseSchema,
   deviceSchema,
   eventSchema,
   keyResponseSchema,
   keyVersionSchema,
+  loginOptionsResponseSchema,
+  passkeyRevokeResponseSchema,
   pullSchema,
+  reauthOptionsResponseSchema,
+  registerOptionsResponseSchema,
   registrationOptionsSchema,
   sessionListSchema,
   sessionSchema,
@@ -43,21 +51,26 @@ export const api = {
     },
     auth: {
       login: {
-        options: async (body: { expectedUserId?: string }) =>
-          authenticationOptionsSchema.parse(await request("/auth/login/options", body)),
-        verify: async (body: PasskeyResponse) =>
+        options: async (body: { expectedUserId?: string; knownDeviceId?: string | null }) =>
+          loginOptionsResponseSchema.parse(await request("/auth/login/options", body)),
+        verify: async (body: { response: PasskeyResponse; deviceProof: DeviceProof }) =>
           sessionSchema.parse(await request("/auth/login/verify", body)),
       },
       register: {
         options: async (body: { bundleId: string }) =>
-          registrationOptionsSchema.parse(await request("/auth/register/options", body)),
-        verify: async (body: { response: PasskeyResponse; bundle: KeyBundle }) =>
-          sessionSchema.parse(await request("/auth/register/verify", body)),
+          registerOptionsResponseSchema.parse(await request("/auth/register/options", body)),
+        verify: async (body: {
+          response: PasskeyResponse;
+          bundle: KeyBundle;
+          deviceProof: DeviceProof;
+          recoveryPublicKey?: string;
+          passkeyName?: string;
+          deviceGrant?: DeviceKeyGrant;
+        }) => sessionSchema.parse(await request("/auth/register/verify", body)),
       },
       reauth: {
-        options: async () =>
-          authenticationOptionsSchema.parse(await request("/auth/reauth/options", {})),
-        verify: async (body: PasskeyResponse) => {
+        options: async () => reauthOptionsResponseSchema.parse(await request("/auth/reauth/options", {})),
+        verify: async (body: { response: PasskeyResponse; deviceProof: DeviceProof }) => {
           await request("/auth/reauth/verify", body);
         },
       },
@@ -66,32 +79,81 @@ export const api = {
           accountPasskeysSchema.parse(await get("/auth/passkeys", signal)),
         options: async () =>
           registrationOptionsSchema.parse(await request("/auth/passkeys/options", {})),
-        verify: async (body: PasskeyResponse) => {
+        verify: async (body: PasskeyResponse | { response: PasskeyResponse; passkeyName?: string }) => {
           await request("/auth/passkeys/verify", body);
         },
         verifyUnlock: async (body: {
           response: PasskeyResponse;
           bundle: KeyBundle;
           baseVersion: number;
+          passkeyName?: string;
         }) => keyVersionSchema.parse(await request("/auth/passkeys/verify", body)),
-        revoke: async (id: string) => {
-          await request(`/auth/passkeys/${encodeURIComponent(id)}/revoke`, {});
+        revoke: async (id: string) =>
+          passkeyRevokeResponseSchema.parse(
+            await request(`/auth/passkeys/${encodeURIComponent(id)}/revoke`, {}),
+          ),
+      },
+    },
+    account: {
+      recoveryKey: {
+        options: async () =>
+          deviceChallengeSchema.parse(await request("/account/recovery-key/options", {})),
+        verify: async (body: {
+          recoveryPublicKey: string;
+          deviceProof: DeviceProof;
+          recoverySignature: string;
+        }) => {
+          await request("/account/recovery-key/verify", body);
         },
       },
     },
     keys: {
       get: async (signal?: AbortSignal) => keyResponseSchema.parse(await get("/keys", signal)),
-      update: async (body: { bundle: KeyBundle; baseVersion: number }) =>
-        keyVersionSchema.parse(await request("/keys", body)),
+      update: async (body: {
+        bundle: KeyBundle;
+        baseVersion: number;
+        recoveryPublicKey?: string;
+        nextAccessKeyVersion?: number;
+        grants?: DeviceKeyGrant[];
+      }) => keyVersionSchema.parse(await request("/keys", body)),
     },
     devices: {
       list: async (signal?: AbortSignal) =>
         deviceSchema.array().parse(await get("/devices", signal)),
-      approve: async (id: string) => {
-        await request(`/devices/${id}/approve`, {});
+      approve: async (
+        id: string,
+        body: {
+          targetKeyFingerprint?: string;
+          expectedAccessKeyVersion?: number;
+          grant?: DeviceKeyGrant;
+        } = {},
+      ) => {
+        await request(`/devices/${id}/approve`, body);
+      },
+      reject: async (id: string) => {
+        await request(`/devices/${id}/reject`, {});
       },
       revoke: async (id: string) => {
         await request(`/devices/${id}/revoke`, {});
+      },
+      grant: {
+        options: async () =>
+          deviceChallengeSchema.parse(await request("/devices/grant/options", {})),
+        claim: async (body: { deviceProof: DeviceProof }) =>
+          deviceGrantClaimResponseSchema.parse(await request("/devices/grant/claim", body)),
+        storeSelf: async (body: { grant: DeviceKeyGrant }) => {
+          await request("/devices/grant/self", body);
+        },
+      },
+      recover: {
+        options: async () =>
+          deviceChallengeSchema.parse(await request("/devices/recover/options", {})),
+        verify: async (body: {
+          deviceProof: DeviceProof;
+          recoverySignature: string;
+          revokeOtherDevices?: boolean;
+          grant?: DeviceKeyGrant;
+        }) => deviceRecoverResponseSchema.parse(await request("/devices/recover/verify", body)),
       },
     },
     sessions: {

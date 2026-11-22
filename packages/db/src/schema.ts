@@ -7,6 +7,8 @@ export const users = sqliteTable("users", {
   bundle: text({ mode: "json" }).$type<KeyBundle>().notNull(),
   bundleVersion: integer().notNull().default(1),
   createdAt: integer().notNull(),
+  recoveryPublicKey: text(),
+  accessKeyVersion: integer().notNull().default(1),
 });
 export const devices = sqliteTable(
   "devices",
@@ -17,9 +19,14 @@ export const devices = sqliteTable(
       .references(() => users.id),
     tokenHash: text().notNull().unique(),
     name: text().notNull(),
-    status: text({ enum: ["pending", "approved", "revoked"] }).notNull(),
+    status: text({ enum: ["pending", "approved", "revoked", "rejected"] }).notNull(),
     createdAt: integer().notNull(),
     lastSeenAt: integer().notNull(),
+    signPublicKey: text(),
+    encryptPublicKey: text(),
+    keyFingerprint: text(),
+    approvedAt: integer(),
+    approvedByDeviceId: text(),
   },
   (t) => [index("devices_user").on(t.userId)],
 );
@@ -32,6 +39,10 @@ export const passkeys = sqliteTable("passkeys", {
   counter: integer().notNull(),
   transports: text({ mode: "json" }).$type<string[]>().notNull(),
   createdAt: integer().notNull(),
+  name: text().notNull().default(""),
+  deviceType: text(),
+  backedUp: integer({ mode: "boolean" }).notNull().default(false),
+  lastUsedAt: integer(),
 });
 export const sessions = sqliteTable(
   "sessions",
@@ -46,6 +57,7 @@ export const sessions = sqliteTable(
     expiresAt: integer().notNull(),
     reauthAt: integer().notNull(),
     createdAt: integer().notNull(),
+    credentialId: text(),
   },
   (t) => [index("sessions_user_expires").on(t.userId, t.expiresAt)],
 );
@@ -137,12 +149,48 @@ export const syncEvents = sqliteTable(
 export const challenges = sqliteTable("auth_challenges", {
   id: text().primaryKey(),
   challenge: text().notNull(),
-  purpose: text({ enum: ["register", "login", "reauth", "add-passkey"] }).notNull(),
+  purpose: text({
+    enum: [
+      "register",
+      "login",
+      "reauth",
+      "add-passkey",
+      "device-grant",
+      "device-recover",
+      "device-enroll",
+      "register-recovery",
+    ],
+  }).notNull(),
   userId: text(),
   sessionId: text(),
   deviceId: text().notNull(),
   expiresAt: integer().notNull(),
 });
+export const deviceKeyGrants = sqliteTable(
+  "device_key_grants",
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    targetDeviceId: text()
+      .notNull()
+      .references(() => devices.id),
+    approverDeviceId: text()
+      .notNull()
+      .references(() => devices.id),
+    approverKind: text({ enum: ["device", "recovery"] }).notNull(),
+    accessKeyVersion: integer().notNull(),
+    ephemeralPublicKey: text().notNull(),
+    wrappedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
+    signature: text().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [
+    uniqueIndex("device_key_grants_target").on(t.targetDeviceId),
+    index("device_key_grants_user").on(t.userId),
+  ],
+);
 export const attachments = sqliteTable("attachments", {
   id: text().primaryKey(),
   userId: text().notNull(),

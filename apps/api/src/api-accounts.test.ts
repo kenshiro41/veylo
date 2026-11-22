@@ -62,20 +62,47 @@ it("requires recent authentication for key and device changes at the exact expir
     clock.mockRestore();
   }
 });
-it.each(["approve", "revoke"])(
-  "applies %s only to an owned device and returns 404 when unavailable",
-  async (action) => {
-    accounts.changeDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    expect(await result(await call(`/devices/${deviceId}/${action}`, {}))).toEqual({
-      status: 200,
-      body: { ok: true },
-    });
-    expect(accounts.changeDevice).toHaveBeenCalledWith(userId, deviceId, action);
-    expect((await call(`/devices/${deviceId}/${action}`, {})).status).toBe(404);
-    expect((await call(`/devices/invalid/${action}`, {})).status).toBe(400);
-    expect((await call(`/devices/${deviceId}/other`, {})).status).toBe(400);
-  },
-);
+it("applies approve, reject, and revoke only to owned devices and validates parameters", async () => {
+  accounts.changeDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toEqual({
+    status: 200,
+    body: { ok: true },
+  });
+  expect(accounts.changeDevice).toHaveBeenCalledWith(userId, deviceId, "revoke");
+  expect((await call(`/devices/${deviceId}/revoke`, {})).status).toBe(404);
+
+  accounts.rejectDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await result(await call(`/devices/${deviceId}/reject`, {}))).toEqual({
+    status: 200,
+    body: { ok: true },
+  });
+  expect(accounts.rejectDevice).toHaveBeenCalledWith(userId, deviceId);
+  expect((await call(`/devices/${deviceId}/reject`, {})).status).toBe(404);
+
+  accounts.deviceById
+    .mockResolvedValueOnce({
+      id: deviceId,
+      userId,
+      status: "pending",
+      signPublicKey: null,
+      encryptPublicKey: null,
+      keyFingerprint: null,
+    })
+    .mockResolvedValueOnce(undefined);
+  accounts.approveDevice.mockResolvedValueOnce(true);
+  expect(await result(await call(`/devices/${deviceId}/approve`, {}))).toEqual({
+    status: 200,
+    body: { ok: true },
+  });
+  expect(accounts.approveDevice).toHaveBeenCalledWith(userId, deviceId, {
+    approverDeviceId: deviceId,
+    targetKeyFingerprint: null,
+    expectedAccessKeyVersion: 1,
+  });
+  expect((await call(`/devices/${deviceId}/approve`, {})).status).toBe(404);
+  expect((await call("/devices/invalid/revoke", {})).status).toBe(400);
+  expect((await call(`/devices/${deviceId}/other`, {})).status).toBe(400);
+});
 it("accepts compatible key updates and a single-version rotation, rejecting stale compare-and-swap", async () => {
   accounts.updateKeys
     .mockResolvedValueOnce({ bundleVersion: 2 })

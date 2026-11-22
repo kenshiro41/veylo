@@ -25,6 +25,7 @@ export type { Env } from "./context";
 import { authRoutes } from "./auth-routes";
 import { workspacesRoutes } from "./workspaces-routes";
 import { accountRoutes } from "./account-routes";
+import { deviceRoutes } from "./device-routes";
 import { syncRoutes } from "./sync-routes";
 export { PageRoom } from "./page-room";
 export const app = new Hono<AppEnv>();
@@ -32,38 +33,49 @@ app.use("*", secureHeaders());
 app.use("*", (c: Ctx, next: Next) =>
   bodyLimit({ maxSize: c.req.path.startsWith("/api/files/") ? 7_100_000 : 1_100_000 })(c, next),
 );
+const ERROR_STATUS: Partial<Record<string, 400 | 401 | 403 | 404 | 409 | 422>> = {
+  SESSION_EXPIRED: 401,
+  REAUTH_REQUIRED: 403,
+  DEVICE_KEY_MISMATCH: 403,
+  WORKSPACE_READ_ONLY: 403,
+  ITEM_NOT_FOUND: 404,
+  RECOVERY_KEY_INVALID: 400,
+  KEY_REFRESH_REQUIRED: 422,
+  SYNC_ROLLBACK: 409,
+  MUTATION_REUSE: 409,
+  LAST_APPROVED_DEVICE: 409,
+  DEVICE_APPROVAL_CONFLICT: 409,
+  RECOVERY_NOT_CONFIGURED: 409,
+};
+
+function isAuthRateLimitedPath(path: string) {
+  return (
+    path.startsWith("/api/auth/") ||
+    path === "/api/turnstile/verify" ||
+    path.startsWith("/api/devices/recover/")
+  );
+}
+
 app.use("*", async (c: Ctx, next: Next) => {
   c.header("Cache-Control", "no-store");
   c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
   assertRequestOrigin(c);
   if (!c.env.RATE_LIMITER) throw new HTTPException(503, { message: "RATE_LIMITER_REQUIRED" });
-  const auth = c.req.path.startsWith("/api/auth/") || c.req.path === "/api/turnstile/verify";
-  if (
-    auth &&
-    (!c.env.AUTH_LIMITER ||
-      !(await c.env.AUTH_LIMITER.limit({ key: c.req.header("CF-Connecting-IP") ?? "local" }))
-        .success)
-  )
-    throw new HTTPException(429, { message: "RATE_LIMITED" });
-  if (
-    !(
-      await c.env.RATE_LIMITER.limit({
-        key: `${auth ? "auth" : "api"}:${c.req.header("CF-Connecting-IP") ?? "local"}`,
-      })
-    ).success
-  )
+  const ip = c.req.header("CF-Connecting-IP") ?? "local";
+  const auth = isAuthRateLimitedPath(c.req.path);
+  if (auth) {
+    const authOk = c.env.AUTH_LIMITER && (await c.env.AUTH_LIMITER.limit({ key: ip })).success;
+    if (!authOk) throw new HTTPException(429, { message: "RATE_LIMITED" });
+  }
+  if (!(await c.env.RATE_LIMITER.limit({ key: `${auth ? "auth" : "api"}:${ip}` })).success)
     throw new HTTPException(429, { message: "RATE_LIMITED" });
   await next();
 });
 app.onError((error, c) => {
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
-  if (error.message === "SESSION_EXPIRED") return c.json({ error: error.message }, 401);
-  if (error.message === "REAUTH_REQUIRED") return c.json({ error: error.message }, 403);
-  if (error.message === "ITEM_NOT_FOUND") return c.json({ error: "NOT_FOUND" }, 404);
-  if (error.message === "WORKSPACE_READ_ONLY") return c.json({ error: error.message }, 403);
-  if (error.message === "KEY_REFRESH_REQUIRED") return c.json({ error: error.message }, 422);
-  if (["SYNC_ROLLBACK", "MUTATION_REUSE", "LAST_APPROVED_DEVICE"].includes(error.message))
-    return c.json({ error: error.message }, 409);
+  const status = ERROR_STATUS[error.message];
+  if (status)
+    return c.json({ error: error.message === "ITEM_NOT_FOUND" ? "NOT_FOUND" : error.message }, status);
   if (error instanceof z.ZodError || error instanceof SyntaxError)
     return c.json({ error: "INVALID_REQUEST" }, 400);
   logFailure("API_REQUEST_FAILED");
@@ -139,29 +151,49 @@ app.use("/api/*", async (c: Ctx, next: Next) => {
   const value = getCookie(c, cookieName(c, "session"));
   if (!value) throw new HTTPException(401, { message: "AUTH_REQUIRED" });
   const row = await accounts(c).session(await tokenHash(value));
-  if (!row || row.device.status === "revoked")
+  if (!row || row.device.status === "revoked" || row.device.status === "rejected")
     throw new HTTPException(401, { message: "SESSION_EXPIRED" });
   c.set("session", row.session);
+  c.set("device", row.device);
   const name = deviceName(c.req.header("User-Agent"));
   if (name && name !== row.device.name)
     await accounts(c).updateDeviceName(row.session.userId, row.device.id, name);
   c.set("approved", row.device.status === "approved");
-  if (row.device.status !== "approved" && !["/api/me", "/api/logout"].includes(c.req.path))
+  const pendingAllowed = [
+    "/api/me",
+    "/api/logout",
+    "/api/devices/recover/options",
+    "/api/devices/recover/verify",
+  ];
+  if (row.device.status !== "approved" && !pendingAllowed.includes(c.req.path))
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
   await next();
 });
-app.get("/api/me", (c) =>
-  c.json({
-    userId: currentSession(c).userId,
-    deviceId: currentSession(c).deviceId,
-    approved: c.get("approved"),
-  }),
-);
+app.get("/api/me", async (c) => {
+  const session = currentSession(c);
+  const device = c.get("device");
+  const approved = c.get("approved");
+  const db = accounts(c);
+  const [account, hasGrant] = await Promise.all([
+    db.account(session.userId),
+    approved ? db.hasDeviceGrant(session.userId, session.deviceId) : Promise.resolve(false),
+  ]);
+  return c.json({
+    userId: session.userId,
+    deviceId: session.deviceId,
+    approved,
+    deviceKeyEnrolled: Boolean(device?.signPublicKey),
+    hasGrant,
+    hasRecoveryKey: Boolean(account?.recoveryPublicKey),
+    keyFingerprint: device?.keyFingerprint ?? null,
+  });
+});
 export async function scheduled(_controller: ScheduledController, env: Env) {
   await new D1AccountRepository(env.DB).removeExpiredAuthData();
 }
 app.route("/", authRoutes);
 app.route("/", workspacesRoutes);
 app.route("/", accountRoutes);
+app.route("/", deviceRoutes);
 app.route("/", syncRoutes);
 export default { fetch: app.fetch };

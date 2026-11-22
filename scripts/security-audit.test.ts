@@ -1,4 +1,8 @@
-import { authenticationOptionsSchema, pullSchema } from "../packages/shared/src/index";
+import {
+  loginOptionsResponseSchema,
+  pullSchema,
+  reauthOptionsResponseSchema,
+} from "../packages/shared/src/index";
 import {
   registerFixtureHooks,
   origin,
@@ -20,7 +24,13 @@ import { expect, spyOn, test } from "bun:test";
 import { app } from "../apps/api/src/index";
 import { D1AccountRepository } from "../packages/db/src/index";
 import { tokenHash } from "../packages/auth/src/index";
-import { encode, encryptItem, decryptItem } from "../packages/crypto/src/index";
+import {
+  encode,
+  encryptItem,
+  decryptItem,
+  generateDeviceKeyPair,
+  signDeviceProof,
+} from "../packages/crypto/src/index";
 import { encryptedItem } from "../tests/fixtures/encrypted"; // Unfixed findings remain characterizations; SA-01 asserts rejection without persisted effects.
 registerFixtureHooks();
 test.each(["revoke", "logout-all", "expire", "reauth"])(
@@ -31,15 +41,15 @@ test.each(["revoke", "logout-all", "expire", "reauth"])(
     const pending = await addDevice(user.bundle.id, "pending");
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
-    const gate = spyOn(D1AccountRepository.prototype, "changeDevice");
-    const changeDevice = gate.getMockImplementation();
-    if (!changeDevice) throw new Error("Missing device implementation"); // Schedule the race at the persistence boundary; execute every real authorization query.
-    gate.mockImplementation(async function (this: D1AccountRepository, userId, id, action) {
-      if (id === pending && action === "approve") {
+    const gate = spyOn(D1AccountRepository.prototype, "approveDevice");
+    const approveDevice = gate.getMockImplementation();
+    if (!approveDevice) throw new Error("Missing device implementation"); // Schedule the race at the persistence boundary; execute every real authorization query.
+    gate.mockImplementation(async function (this: D1AccountRepository, userId, id, input) {
+      if (id === pending) {
         entered.resolve();
         await resume.promise;
       }
-      return changeDevice.call(this, userId, id, action);
+      return approveDevice.call(this, userId, id, input);
     });
     const response = app.request(
       await request(`/devices/${pending}/approve`, user.token, {}),
@@ -182,7 +192,7 @@ test("SA-02: an approved workspace member can persist an invalid GCM event befor
   const forged = { ...valid, revisionId: crypto.randomUUID() };
   const push = (item: typeof valid, baseVersion: number) =>
     request("/sync", member.token, { id: item.revisionId, baseVersion, item }).then((req) =>
-      app.request(req, undefined, env),
+      app.fetch(req, env, { waitUntil() {}, passThroughOnException() {}, props: {} }),
     );
   expect((await push(forged, 0)).status).toBe(200);
   expect((await push(valid, 1)).status).toBe(200);
@@ -199,7 +209,7 @@ test("SA-02: an approved workspace member can persist an invalid GCM event befor
   expect(failure).toBeInstanceOf(DOMException);
   expect(await decryptItem(key, history.events[1].item)).toEqual({ audit: "valid repair" });
 });
-test.each(["login", "reauth"])(
+test.each(["login", "reauth"] as const)(
   "SA-03: %s rejects a signed assertion with another account's userHandle",
   async (purpose) => {
     const { pair, user } = await authenticator();
@@ -207,12 +217,32 @@ test.each(["login", "reauth"])(
     const sessions = await accounts.listSessions(user.bundle.id);
     const session = await accounts.session(await tokenHash(user.token));
     const options = await app.request(
-      await request(`/auth/${purpose}/options`, user.token, {}),
+      await request(
+        `/auth/${purpose}/options`,
+        user.token,
+        {},
+        `__Host-veylo_device=${user.deviceToken}`,
+      ),
       undefined,
       env,
     );
     const challengeCookie = requireValue(options.headers.get("Set-Cookie")).split(";")[0];
-    const optionsBody = authenticationOptionsSchema.parse(await options.json());
+    const optionsBody = (
+      purpose === "login" ? loginOptionsResponseSchema : reauthOptionsResponseSchema
+    ).parse(await options.json());
+    const devicePair = await generateDeviceKeyPair(optionsBody.deviceId);
+    const deviceProof = {
+      deviceId: devicePair.deviceId,
+      signPublicKey: devicePair.signPublicKey,
+      encryptPublicKey: devicePair.encryptPublicKey,
+      signature: await signDeviceProof(devicePair.signPrivateKey, {
+        purpose,
+        challenge: optionsBody.challenge,
+        deviceId: devicePair.deviceId,
+        signPublicKey: devicePair.signPublicKey,
+        encryptPublicKey: devicePair.encryptPublicKey,
+      }),
+    };
     const assertion = await signedAssertion(pair, user.credentialId, optionsBody.challenge, {
       userHandle: encode(new TextEncoder().encode(other.bundle.id)),
     });
@@ -220,7 +250,7 @@ test.each(["login", "reauth"])(
       await request(
         `/auth/${purpose}/verify`,
         user.token,
-        assertion,
+        { response: assertion, deviceProof },
         `${challengeCookie}; __Host-veylo_device=${user.deviceToken}`,
       ),
       undefined,

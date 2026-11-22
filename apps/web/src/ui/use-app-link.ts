@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { idSchema } from "@veylo/shared";
+import { fingerprintSchema, idSchema } from "@veylo/shared";
 import { report } from "../application/vault.client";
 import {
   invitationHashPrefix,
@@ -10,16 +10,26 @@ export const deviceApprovalHashPrefix = "#approve-device=";
 
 export type AppLink =
   | { kind: "workspace-invitation"; code: string }
-  | { kind: "device-approval"; deviceId: string };
+  | { kind: "device-approval"; deviceId: string; fingerprint?: string };
+
+function readDeviceApprovalLink(raw: string): AppLink | undefined {
+  const parts = raw.split(".");
+  if (parts.length > 2) return;
+  const id = idSchema.safeParse(parts[0]);
+  if (!id.success) return;
+  if (parts.length === 1) return { kind: "device-approval", deviceId: id.data };
+  const fp = fingerprintSchema.safeParse(parts[1]);
+  if (!fp.success) return;
+  return { kind: "device-approval", deviceId: id.data, fingerprint: fp.data };
+}
 
 function readAppLink(url: URL): AppLink | undefined {
   if (url.hash.startsWith(invitationHashPrefix)) {
     const invitation = parseWorkspaceInvitation(url.href);
     if (invitation) return { kind: "workspace-invitation", code: invitation.code };
-  } else if (!url.search) {
-    const id = idSchema.safeParse(url.hash.slice(deviceApprovalHashPrefix.length));
-    if (id.success) return { kind: "device-approval", deviceId: id.data };
+    return;
   }
+  if (!url.search) return readDeviceApprovalLink(url.hash.slice(deviceApprovalHashPrefix.length));
 }
 
 export function useAppLink() {
@@ -39,7 +49,6 @@ export function useAppLink() {
       else report(new Error(invitation ? "招待リンクが不正です" : "端末の承認リンクが不正です"));
     };
     receive();
-    // Capture same-document links before the router updates the page URL.
     window.addEventListener("popstate", receive, true);
     window.addEventListener("hashchange", receive);
     return () => {

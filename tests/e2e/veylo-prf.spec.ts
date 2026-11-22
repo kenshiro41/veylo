@@ -46,7 +46,8 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   let assertions = 0;
   await page.route("**/api/auth/login/verify", async (route) => {
     assertions++;
-    const body = recordSchema.parse(route.request().postDataJSON());
+    const payload = recordSchema.parse(route.request().postDataJSON());
+    const body = recordSchema.parse(payload.response);
     expect(body.clientExtensionResults).toEqual({});
     expect(Object.keys(body).toSorted()).toEqual([
       "clientExtensionResults",
@@ -54,6 +55,13 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
       "rawId",
       "response",
       "type",
+    ]);
+    const proof = recordSchema.parse(payload.deviceProof);
+    expect(Object.keys(proof).toSorted()).toEqual([
+      "deviceId",
+      "encryptPublicKey",
+      "signPublicKey",
+      "signature",
     ]);
     await route.continue();
   });
@@ -71,15 +79,25 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
 
-test("an authenticator without PRF cannot enable passwordless sync", async ({ page }) => {
+test("an authenticator without PRF enables synced vault via device key grant", async ({
+  page,
+}) => {
   await page.goto("/");
   await human(page);
   await passkey(page);
   await syncedSetup(page);
-  await expect(page.getByRole("alert")).toContainText("解除用の応答を取得できません");
-  expect((await api(page, "/me")).status).toBe(401);
-  await page.getByRole("button", { name: "閉じる", exact: true }).click();
-  await expect(page.getByRole("button", { name: "この端末だけで使う", exact: true })).toBeVisible();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  const response = keyResponseSchema.parse((await api(page, "/keys")).body);
+  expect(response.bundle.kdf).toBeNull();
+  expect(response.bundle.passkeyAccess?.credentials).toEqual([]);
+  expect(sessionSchema.parse((await api(page, "/me")).body)).toMatchObject({
+    approved: true,
+    hasGrant: true,
+    hasRecoveryKey: true,
+  });
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
 
 test("ending sessions keeps this browser approved for reopening a synced vault", async ({
@@ -201,50 +219,78 @@ test("migration removes the password path and stale clients cannot restore it", 
 
 test("a new browser identity waits for approval and finishes the original assertion", async ({
   page,
+  browser,
 }) => {
   await page.goto("/");
   await human(page);
-  await passkey(page, true);
+  const firstAuth = await passkey(page, true);
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 
-  const first = (await page.context().cookies())
-    .map(({ name, value }) => `${name}=${value}`)
-    .join("; ");
-  // Keep the authenticator, like moving a hardware security key, and discard the browser's authorization cookies.
-  await page.context().clearCookies({ name: /veylo_(session|device)$/u });
-  await page.reload();
-  const assertion = page.waitForResponse((response) =>
+  const { credentials } = await firstAuth.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: firstAuth.authenticatorId,
+  });
+  const second = await browser.newContext();
+  const secondPage = await second.newPage();
+  await secondPage.goto("/");
+  await human(secondPage);
+  const secondAuth = await passkey(secondPage, true);
+  for (const credential of credentials)
+    await secondAuth.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: secondAuth.authenticatorId,
+      credential,
+    });
+
+  const assertion = secondPage.waitForResponse((response) =>
     response.url().endsWith("/api/auth/login/verify"),
   );
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await secondPage.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
   expect((await assertion).status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "この端末を承認する" })).toBeVisible();
-  expect((await api(page, "/keys")).status).toBe(403);
-  expect((await api(page, "/sync?cursor=0")).status).toBe(403);
-  const pending = await page.getByLabel("この端末の承認ID").inputValue();
-  const approved = await page.request.post(`/api/devices/${pending}/approve`, {
-    headers: { Cookie: first, Origin: new URL(page.url()).origin, "X-Veylo-Request": "1" },
-    data: {},
+  await expect(secondPage.getByRole("heading", { name: "この端末を承認する" })).toBeVisible();
+  expect((await api(secondPage, "/keys")).status).toBe(403);
+  expect((await api(secondPage, "/sync?cursor=0")).status).toBe(403);
+  const code = await secondPage.getByLabel("確認コード").inputValue();
+
+  const updated = await secondAuth.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: secondAuth.authenticatorId,
   });
-  expect(approved.status()).toBe(200);
-  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await firstAuth.cdp.send("WebAuthn.clearCredentials", {
+    authenticatorId: firstAuth.authenticatorId,
+  });
+  for (const credential of updated.credentials)
+    await firstAuth.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: firstAuth.authenticatorId,
+      credential,
+    });
+  await settings(page);
+  await page.getByLabel("新しい端末の確認コード").fill(code);
+  await page.getByRole("button", { name: "承認", exact: true }).click();
+  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await expect(secondPage.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await second.close();
 });
 
-test("a valid login with missing PRF stays locked and offers recovery", async ({ page }) => {
+test("a valid login with missing grant and missing PRF stays locked and offers recovery", async ({
+  page,
+}) => {
   await page.goto("/");
   await human(page);
   await passkey(page, true);
   const recovery = await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.route(
+    "**/api/devices/grant/claim",
+    (route) => route.fulfill({ status: 404, json: { error: "GRANT_NOT_FOUND" } }),
+    { times: 1 },
+  );
   await page.evaluate(() => {
     Object.defineProperty(PublicKeyCredential.prototype, "getClientExtensionResults", {
       value: () => ({}),
     });
   });
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("解除用の応答を取得できません");
+  await expect(page.getByRole("alert")).toContainText("復旧キーで保管庫を開いてください");
   expect((await api(page, "/me")).status).toBe(200);
   await expect(page.getByLabel("ページタイトル")).toBeHidden();
   await expect(page.getByLabel("マスターパスワード", { exact: true })).toBeHidden();
@@ -259,7 +305,7 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   await page.goto("/");
   await human(page);
   const original = await passkey(page, true);
-  const recovery = await syncedSetup(page);
+  await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   const before = keyResponseSchema.parse((await api(page, "/keys")).body);
   const removedId = before.bundle.passkeyAccess?.credentials[0]?.id;
@@ -277,13 +323,7 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   );
   await settings(page);
   await page.getByText("パスキーを管理", { exact: true }).click();
-  const registerSpare = page.getByRole("button", { name: "予備のパスキーを登録" });
-  await page
-    .locator("form")
-    .filter({ has: registerSpare })
-    .getByLabel("復旧キー", { exact: true })
-    .fill(recovery);
-  await registerSpare.click();
+  await page.getByRole("button", { name: "予備のパスキーを登録" }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
   const added = keyResponseSchema.parse((await api(page, "/keys")).body);
   expect(added.bundle.passkeyAccess?.credentials).toHaveLength(2);

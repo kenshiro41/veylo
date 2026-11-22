@@ -3,7 +3,6 @@ import { requireValue } from "../tests/fixtures/required";
 import { afterAll, beforeAll, expect } from "bun:test";
 import { Miniflare } from "miniflare";
 import { app, type Env } from "../apps/api/src/index";
-import { unavailable } from "../tests/fixtures/cloudflare";
 import { D1AccountRepository } from "../packages/db/src/index";
 import { randomToken, tokenHash } from "../packages/auth/src/index";
 import { encode, decode, encryptAttachment } from "../packages/crypto/src/index";
@@ -53,7 +52,10 @@ const beforeAllFixture1 = async () => {
     TURNSTILE_SECRET_KEY: "audit-only-secret",
     RATE_LIMITER: { limit: async () => ({ success: true }) },
     AUTH_LIMITER: { limit: async () => ({ success: true }) },
-    PAGES: { idFromName: unavailable, get: unavailable },
+    PAGES: {
+      idFromName: (name: string) => name,
+      get: () => ({ fetch: async () => new Response(null, { status: 204 }) }),
+    },
   };
 };
 const afterAllFixture2 = async () => {

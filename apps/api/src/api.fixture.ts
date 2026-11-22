@@ -5,6 +5,15 @@ import { app, type Env } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { accounts, items, webauthn } from "./api-mocks";
+import {
+  deriveRecoveryAuthKeyPair,
+  type DeviceKeyPair,
+  generateDeviceKeyPair,
+  signDeviceProof,
+  signRecoveryChallenge,
+  wrapVaultAccessKeyForDevice,
+} from "@veylo/crypto";
+import { type DeviceProofPurpose } from "@veylo/shared";
 export const bundle = legacy.bundle;
 export const userId = bundle.id;
 export const deviceId = crypto.randomUUID();
@@ -76,7 +85,23 @@ const beforeEachFixture2 = () => {
     session: { ...session, reauthAt: Date.now() },
     device: { id: deviceId, status: "approved" },
   });
-  accounts.account.mockResolvedValue({ id: userId, bundle, bundleVersion: 1 });
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle,
+    bundleVersion: 1,
+    recoveryPublicKey: null,
+    accessKeyVersion: 1,
+  });
+  accounts.hasDeviceGrant.mockResolvedValue(false);
+  accounts.deviceById.mockResolvedValue({
+    id: deviceId,
+    userId,
+    status: "approved",
+    signPublicKey: null,
+    encryptPublicKey: null,
+    keyFingerprint: null,
+  });
+  accounts.listPasskeys.mockResolvedValue([]);
   accounts.startPasskeySession.mockResolvedValue(true);
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
@@ -163,4 +188,37 @@ export function registerFixtureHooks() {
   afterEach(afterEachFixture1);
   beforeEach(beforeEachFixture2);
 }
-export { accounts, items, webauthn };
+export async function makeDeviceProof(
+  purpose: DeviceProofPurpose,
+  challenge: string,
+  id = deviceId,
+  existing?: DeviceKeyPair,
+) {
+  const pair = existing ?? (await generateDeviceKeyPair(id));
+  const signature = await signDeviceProof(pair.signPrivateKey, {
+    purpose,
+    challenge,
+    deviceId: pair.deviceId,
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+  });
+  return {
+    pair,
+    deviceProof: {
+      deviceId: pair.deviceId,
+      signPublicKey: pair.signPublicKey,
+      encryptPublicKey: pair.encryptPublicKey,
+      signature,
+    },
+  };
+}
+
+export {
+  accounts,
+  items,
+  webauthn,
+  deriveRecoveryAuthKeyPair,
+  generateDeviceKeyPair,
+  signRecoveryChallenge,
+  wrapVaultAccessKeyForDevice,
+};

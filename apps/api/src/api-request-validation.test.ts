@@ -97,6 +97,8 @@ it("rejects missing, expired, and revoked sessions", async () => {
   });
   accounts.session.mockResolvedValueOnce({ session, device: { status: "revoked" } });
   expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(401);
+  accounts.session.mockResolvedValueOnce({ session, device: { status: "rejected" } });
+  expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(401);
   expect(accounts.updateDeviceName).not.toHaveBeenCalled();
 });
 it.each(["approved", "pending"])(
@@ -107,7 +109,15 @@ it.each(["approved", "pending"])(
     const response = await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });
     expect(await result(response)).toEqual({
       status: 200,
-      body: { userId, deviceId, approved: status === "approved" },
+      body: {
+        userId,
+        deviceId,
+        approved: status === "approved",
+        deviceKeyEnrolled: false,
+        hasGrant: false,
+        hasRecoveryKey: false,
+        keyFingerprint: null,
+      },
     });
     expect(accounts.updateDeviceName).toHaveBeenCalledExactlyOnceWith(
       userId,
@@ -122,11 +132,23 @@ it.each(["approved", "pending"])(
     expect(accounts.updateDeviceName).not.toHaveBeenCalled();
   },
 );
-it("allows pending devices to inspect identity and logout, but denies data access", async () => {
+it("allows pending devices to inspect identity, start recovery, and logout, while denying data access", async () => {
   accounts.session.mockResolvedValue({ session, device: { status: "pending" } });
   expect(await result(await call("/me"))).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: false },
+    body: {
+      userId,
+      deviceId,
+      approved: false,
+      deviceKeyEnrolled: false,
+      hasGrant: false,
+      hasRecoveryKey: false,
+      keyFingerprint: null,
+    },
+  });
+  expect(await result(await call("/devices/recover/options", {}))).toEqual({
+    status: 409,
+    body: { error: "RECOVERY_NOT_CONFIGURED" },
   });
   for (const path of ["/keys", "/devices", "/sessions", "/sync", `/files/${crypto.randomUUID()}`])
     expect(await result(await call(path))).toEqual({

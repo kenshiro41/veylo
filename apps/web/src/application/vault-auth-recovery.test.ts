@@ -42,6 +42,7 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
           rp: { name: "Veylo" },
           user: { id: "user", name: "user", displayName: "user" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          deviceId: crypto.randomUUID(),
         });
       if (path.endsWith("/verify")) return Response.json({ ok: true });
       if (path === "/api/keys" && init?.method === "POST") {
@@ -131,6 +132,7 @@ it("reauthenticates cloud rotation before publishing keys and synchronizing", as
         rp: { name: "Veylo" },
         user: { id: "user", name: "user", displayName: "user" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId: crypto.randomUUID(),
       });
     if (path.endsWith("/verify")) return Response.json({ ok: true });
     if (path === "/api/keys" && init?.method === "POST") {
@@ -173,6 +175,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
           rp: { name: "Veylo" },
           user: { id: "user", name: "user", displayName: "user" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          deviceId: crypto.randomUUID(),
         });
       if (path === "/api/keys" && init?.method === "POST") {
         published = keyBundleSchema.parse(jsonBody(init).bundle);

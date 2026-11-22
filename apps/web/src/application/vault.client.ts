@@ -11,6 +11,7 @@ import { VaultSync } from "./vault-sync.client";
 import { VaultAccount } from "./vault-account.client";
 import { VaultHistory } from "./vault-history.client";
 import { VaultAttachments } from "./vault-attachments.client";
+import { VaultDevices } from "./vault-devices.client";
 import { VaultCore } from "./vault-core.client";
 const runtime = new VaultRuntime();
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
@@ -19,6 +20,7 @@ const readingActions = new VaultReading(runtime, () => actions);
 const pagesActions = new VaultPages(runtime, () => actions);
 const syncActions = new VaultSync(runtime, () => actions);
 const accountActions = new VaultAccount(runtime, () => actions);
+const devicesActions = new VaultDevices(runtime, () => actions);
 const historyActions = new VaultHistory(runtime, () => actions);
 const attachmentsActions = new VaultAttachments(runtime, () => actions);
 const coreActions = new VaultCore(runtime, () => actions);
@@ -30,6 +32,7 @@ const actions: VaultActions = {
   createSyncedVault: lifecycleActions.createSyncedVault,
   openVault: lifecycleActions.openVault,
   openWithPasskey: lifecycleActions.openWithPasskey,
+  openWithAccessKey: lifecycleActions.openWithAccessKey,
   lockVault: lifecycleActions.lockVault,
   rotate: lifecycleActions.rotate,
   cachedWorkspaces: workspacesActions.cachedWorkspaces,
@@ -79,6 +82,11 @@ const actions: VaultActions = {
   syncVault: syncActions.syncVault,
   runSync: syncActions.runSync,
   connect: accountActions.connect,
+  approveDevice: devicesActions.approveDevice,
+  rejectDevice: devicesActions.rejectDevice,
+  revokeDevice: devicesActions.revokeDevice,
+  recoverDevice: devicesActions.recoverDevice,
+  registerRecoveryKey: devicesActions.registerRecoveryKey,
   migrateToPasskey: accountActions.migrateToPasskey,
   addPasskey: accountActions.addPasskey,
   revokePasskey: accountActions.revokePasskey,
@@ -152,6 +160,11 @@ export const {
   resumeSync,
   syncNow,
   connect,
+  approveDevice,
+  rejectDevice,
+  revokeDevice,
+  recoverDevice,
+  registerRecoveryKey,
   migrateToPasskey,
   addPasskey,
   revokePasskey,

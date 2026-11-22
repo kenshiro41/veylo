@@ -3,18 +3,33 @@ import {
   attachmentSchema,
   backupSchema,
   conflictSchema,
+  deviceGrantAAD,
+  deviceGrantClaimResponseSchema,
+  deviceGrantSignTranscript,
+  deviceKeyGrantSchema,
+  deviceProofSchema,
+  deviceProofTranscript,
+  deviceRecoveryTranscript,
   deviceSchema,
   encryptedItemSchema,
   envelopeSchema,
   eventSchema,
+  formatVerificationCode,
   idSchema,
   kdfSchema,
   keyBundleSchema,
+  loginOptionsResponseSchema,
   mutationSchema,
   navigationEvent,
+  normalizeVerificationCode,
+  passkeySummarySchema,
   pullSchema,
   preservesPasskeyAccess,
+  reauthOptionsResponseSchema,
+  recoveryRegistrationTranscript,
+  registerOptionsResponseSchema,
   requireValue,
+  sessionSchema,
   vaultKeySchema,
 } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
@@ -171,10 +186,154 @@ it("accepts backups with more than 1000 attachments and still validates each att
 });
 it("accepts all device states and rejects unrecognized states and oversized names", () => {
   const device = { id: crypto.randomUUID(), name: "", createdAt: 0, lastSeenAt: 0 };
-  for (const status of ["pending", "approved", "revoked"])
+  for (const status of ["pending", "approved", "revoked", "rejected"])
     expect(deviceSchema.parse({ ...device, status }).status).toBe(status);
   for (const change of [{ status: "unknown" }, { status: "approved", name: "A".repeat(101) }])
     expect(deviceSchema.safeParse({ ...device, ...change }).success).toBe(false);
+});
+
+it("supports PRF-optional passkeyAccess and single-step VAK rotation in preservesPasskeyAccess", () => {
+  const key = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
+  const noPrf = keyBundleSchema.parse({
+    ...legacy.bundle,
+    kdf: null,
+    passkeyAccess: { v: 1, keyVersion: 1, recovery: key, credentials: [] },
+  });
+  expect(noPrf.passkeyAccess?.credentials).toEqual([]);
+  const rotated = keyBundleSchema.parse({
+    ...noPrf,
+    passkeyAccess: {
+      v: 1,
+      keyVersion: 2,
+      recovery: { ...key, iv: "B".repeat(16) },
+      credentials: [],
+    },
+  });
+  const skipped = keyBundleSchema.parse({
+    ...noPrf,
+    passkeyAccess: { v: 1, keyVersion: 3, recovery: key, credentials: [] },
+  });
+  expect(preservesPasskeyAccess(noPrf, rotated)).toBe(true);
+  expect(preservesPasskeyAccess(noPrf, skipped)).toBe(false);
+});
+
+it("formats verification codes without ambiguous characters and validates device auth schemas", () => {
+  const fp = "A".repeat(43);
+  const code = formatVerificationCode(fp);
+  expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$/);
+  expect(normalizeVerificationCode(` ${code.toLowerCase()} `)).toBe(code.replaceAll("-", ""));
+  expect(() => formatVerificationCode("invalid")).toThrow();
+
+  const deviceId = crypto.randomUUID();
+  const pub = "A".repeat(64);
+  const sig = "B".repeat(86);
+  expect(
+    deviceProofSchema.parse({ deviceId, signPublicKey: pub, encryptPublicKey: pub, signature: sig }),
+  ).toBeTruthy();
+  const grant = deviceKeyGrantSchema.parse({
+    id: crypto.randomUUID(),
+    targetDeviceId: deviceId,
+    approverDeviceId: deviceId,
+    approverKind: "device",
+    accessKeyVersion: 1,
+    ephemeralPublicKey: pub,
+    wrappedKey: legacy.manifest,
+    signature: sig,
+    createdAt: 1,
+  });
+  expect(
+    deviceGrantClaimResponseSchema.parse({
+      grant,
+      approverSignPublicKey: pub,
+      recoveryPublicKey: null,
+      targetSignPublicKey: pub,
+      targetEncryptPublicKey: pub,
+    }).grant.id,
+  ).toBe(grant.id);
+  expect(
+    sessionSchema.parse({
+      approved: true,
+      userId: crypto.randomUUID(),
+      deviceId,
+      deviceKeyEnrolled: true,
+      hasGrant: false,
+      hasRecoveryKey: true,
+      keyFingerprint: fp,
+    }).hasRecoveryKey,
+  ).toBe(true);
+  expect(
+    passkeySummarySchema.parse({
+      id: "cred-1",
+      unlocks: false,
+      name: "MacBook",
+      deviceType: "multiDevice",
+      backedUp: true,
+      createdAt: 10,
+      lastUsedAt: null,
+    }).deviceType,
+  ).toBe("multiDevice");
+  expect(
+    loginOptionsResponseSchema.parse({ challenge: "c", deviceId, newDevice: true }).newDevice,
+  ).toBe(true);
+  expect(
+    registerOptionsResponseSchema.parse({
+      challenge: "c",
+      rp: { name: "Veylo" },
+      user: { id: "u", name: "u", displayName: "u" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      deviceId,
+    }).deviceId,
+  ).toBe(deviceId);
+  expect(
+    reauthOptionsResponseSchema.parse({ challenge: "c", deviceId, enrollDeviceKey: true })
+      .enrollDeviceKey,
+  ).toBe(true);
+  expect(deviceProofTranscript({ purpose: "login", challenge: "c", deviceId, signPublicKey: pub, encryptPublicKey: pub })).toContain('"login"');
+  expect(
+    deviceGrantAAD({
+      grantId: grant.id,
+      userId: deviceId,
+      approverDeviceId: deviceId,
+      targetDeviceId: deviceId,
+      ephemeralPublicKey: pub,
+      targetSignPublicKey: pub,
+      targetEncryptPublicKey: pub,
+      accessKeyVersion: 1,
+    }),
+  ).toContain("device-grant-aad");
+  expect(
+    deviceGrantSignTranscript({
+      grantId: grant.id,
+      userId: deviceId,
+      approverDeviceId: deviceId,
+      approverSignPublicKey: pub,
+      targetDeviceId: deviceId,
+      targetSignPublicKey: pub,
+      targetEncryptPublicKey: pub,
+      ephemeralPublicKey: pub,
+      wrappedKey: envelopeSchema.parse(legacy.manifest),
+      accessKeyVersion: 1,
+      createdAt: 1,
+    }),
+  ).toContain("device-grant-sig");
+  expect(
+    deviceRecoveryTranscript({
+      challenge: "c",
+      userId: deviceId,
+      deviceId,
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      revokeOtherDevices: true,
+    }),
+  ).toContain("device-recover");
+  expect(
+    recoveryRegistrationTranscript({
+      challenge: "c",
+      userId: deviceId,
+      deviceId,
+      recoveryPublicKey: fp,
+    }),
+  ).toContain("register-recovery");
 });
 
 it("requires a value without rejecting falsey data", () => {

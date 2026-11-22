@@ -1,12 +1,26 @@
 import { z } from "zod";
-export const idSchema = z.uuid();
-const b64 = z
-  .string()
-  .min(1)
-  .max(8_000_000)
-  .regex(/^[A-Za-z0-9_-]+$/);
-export const envelopeSchema = z.object({ v: z.literal(1), iv: b64.length(16), data: b64 });
-export type Envelope = z.infer<typeof envelopeSchema>;
+import {
+  b64,
+  credentialIdSchema,
+  type Envelope,
+  envelopeSchema,
+  idSchema,
+} from "./primitives";
+import {
+  devicePublicKeySchema,
+  deviceStatusSchema,
+  fingerprintSchema,
+  passkeyDeviceTypeSchema,
+} from "./device-auth";
+import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
+export {
+  b64,
+  credentialIdSchema,
+  type Envelope,
+  envelopeSchema,
+  idSchema,
+} from "./primitives";
+export * from "./device-auth";
 export const kdfSchema = z.object({
   algorithm: z.literal("argon2id"),
   salt: b64,
@@ -24,18 +38,14 @@ export const vaultKeySchema = wrappedVaultSchema.extend({
   kind: z.enum(["notes", "passwords"]),
   previous: z.array(wrappedVaultSchema).max(100).default([]),
 });
-export const credentialIdSchema = z
-  .string()
-  .min(1)
-  .max(1366)
-  .regex(/^[A-Za-z0-9_-]+$/);
 const keyEnvelopeSchema = envelopeSchema.extend({ data: b64.length(64) });
 const passkeyAccessSchema = z.object({
   v: z.literal(1),
+  keyVersion: z.number().int().positive().optional(),
   recovery: keyEnvelopeSchema,
   credentials: z
     .array(z.object({ id: credentialIdSchema, key: keyEnvelopeSchema }))
-    .min(1)
+    .min(0)
     .max(16)
     .refine((entries) => new Set(entries.map(({ id }) => id)).size === entries.length),
 });
@@ -62,7 +72,12 @@ export function preservesPasskeyAccess(previous: KeyBundle, next: KeyBundle) {
   const access = previous.passkeyAccess;
   if (!access) return true;
   const updated = next.passkeyAccess;
-  if (!updated || !sameRecoveryEnvelope(access.recovery, updated.recovery)) return false;
+  if (!updated) return false;
+  const prevVersion = access.keyVersion ?? 1;
+  const nextVersion = updated.keyVersion ?? 1;
+  if (nextVersion === prevVersion + 1) return true;
+  if (nextVersion !== prevVersion) return false;
+  if (!sameRecoveryEnvelope(access.recovery, updated.recovery)) return false;
   return access.credentials.every(({ id, key }) =>
     sameRecoveryEnvelope(key, updated.credentials.find((entry) => entry.id === id)?.key),
   );
@@ -265,15 +280,25 @@ export const conflictSchema = z.object({
 export const deviceSchema = z.object({
   id: idSchema,
   name: z.string().max(100),
-  status: z.enum(["pending", "approved", "revoked"]),
+  status: deviceStatusSchema,
   createdAt: z.number(),
   lastSeenAt: z.number(),
+  signPublicKey: devicePublicKeySchema.nullable().optional(),
+  encryptPublicKey: devicePublicKeySchema.nullable().optional(),
+  keyFingerprint: fingerprintSchema.nullable().optional(),
+  approvedAt: z.number().nullable().optional(),
+  approvedByDeviceId: idSchema.nullable().optional(),
+  sessionCount: z.number().int().nonnegative().optional(),
 });
 export type Device = z.infer<typeof deviceSchema>;
 export const sessionSchema = z.object({
   approved: z.boolean(),
   userId: idSchema,
   deviceId: idSchema,
+  deviceKeyEnrolled: z.boolean().optional(),
+  hasGrant: z.boolean().optional(),
+  hasRecoveryKey: z.boolean().optional(),
+  keyFingerprint: fingerprintSchema.nullable().optional(),
 });
 export type Session = z.infer<typeof sessionSchema>;
 export const keyResponseSchema = z.object({
@@ -283,7 +308,15 @@ export const keyResponseSchema = z.object({
 export type KeyResponse = z.infer<typeof keyResponseSchema>;
 export const keyVersionSchema = z.object({ version: z.number().int().positive() });
 export type KeyVersion = z.infer<typeof keyVersionSchema>;
-export const passkeySummarySchema = z.object({ id: credentialIdSchema, unlocks: z.boolean() });
+export const passkeySummarySchema = z.object({
+  id: credentialIdSchema,
+  unlocks: z.boolean(),
+  name: z.string().max(100).optional(),
+  deviceType: passkeyDeviceTypeSchema.optional(),
+  backedUp: z.boolean().optional(),
+  createdAt: z.number().optional(),
+  lastUsedAt: z.number().nullable().optional(),
+});
 export const accountPasskeysSchema = z.array(passkeySummarySchema);
 export type PasskeySummary = z.infer<typeof passkeySummarySchema>;
 export type PasskeyResponse = {
@@ -297,6 +330,21 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
+export const loginOptionsResponseSchema = authenticationOptionsSchema.extend({
+  deviceId: idSchema,
+  newDevice: z.boolean().optional(),
+  enrollDeviceKey: z.boolean().optional(),
+});
+export type LoginOptionsResponse = z.infer<typeof loginOptionsResponseSchema>;
+export const registerOptionsResponseSchema = registrationOptionsSchema.extend({
+  deviceId: idSchema,
+});
+export type RegisterOptionsResponse = z.infer<typeof registerOptionsResponseSchema>;
+export const reauthOptionsResponseSchema = authenticationOptionsSchema.extend({
+  deviceId: idSchema,
+  enrollDeviceKey: z.boolean().optional(),
+});
+export type ReauthOptionsResponse = z.infer<typeof reauthOptionsResponseSchema>;
 export const sessionListSchema = z.array(z.unknown());
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");

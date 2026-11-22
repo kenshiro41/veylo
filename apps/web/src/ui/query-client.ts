@@ -24,7 +24,7 @@ export function createQueryClient() {
         retry: false,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
-        gcTime: 0,
+        gcTime: 60 * 60 * 1000, // 1 hour
       },
       mutations: {
         retry: false,

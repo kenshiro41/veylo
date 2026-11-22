@@ -102,9 +102,12 @@ test("requires a valid authenticator assertion and can log in with a spare passk
   await page.route(
     "**/api/auth/login/verify",
     async (route) => {
-      const assertion = recordSchema.parse(route.request().postDataJSON());
-      const response = { ...recordSchema.parse(assertion.response), signature: "AAAA" };
-      await route.continue({ postData: JSON.stringify({ ...assertion, response }) });
+      const payload = recordSchema.parse(route.request().postDataJSON());
+      const outer = recordSchema.parse(payload.response);
+      const inner = { ...recordSchema.parse(outer.response), signature: "AAAA" };
+      await route.continue({
+        postData: JSON.stringify({ ...payload, response: { ...outer, response: inner } }),
+      });
     },
     { times: 1 },
   );

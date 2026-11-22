@@ -12,7 +12,9 @@ const beforeEachFixture2 = async () => {
   useVault.setState(useVault.getInitialState(), true);
   await db.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(initial.recoveryKey, true);
-  passkey.registration.mockReset().mockResolvedValue({ id: "registration-response" });
+  passkey.registration
+    .mockReset()
+    .mockResolvedValue({ id: "registration-response", clientExtensionResults: {} });
   passkey.authentication
     .mockReset()
     .mockResolvedValue({ id: "authentication-response", clientExtensionResults: {} });

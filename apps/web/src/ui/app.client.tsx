@@ -232,6 +232,12 @@ function AppLinkDialog({
   if (link.kind === "workspace-invitation")
     return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
   return (
-    <DeviceApprovalDialog key={link.deviceId} id={link.deviceId} close={close} devices={devices} />
+    <DeviceApprovalDialog
+      key={link.deviceId}
+      id={link.deviceId}
+      fingerprint={link.fingerprint}
+      close={close}
+      devices={devices}
+    />
   );
 }

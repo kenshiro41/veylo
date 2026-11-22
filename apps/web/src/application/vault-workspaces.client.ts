@@ -291,6 +291,10 @@ export class VaultWorkspaces {
       const epoch = this.runtime.lockGeneration;
       const preview = await api.v1.workspaces.invitations.preview({ id, token });
       const workspace = workspaceSchema.parse(preview);
+      if (workspace.ownerId === requireValue(useVault.getState().bundle).id)
+        throw new Error(
+          "これはあなたが所有するワークスペースの招待リンクです。別端末で開く場合は「既存アカウントでログイン」からログインしてください",
+        );
       if (useVault.getState().workspaces.some((w) => w.id === workspace.id))
         throw new Error("このワークスペースには既に参加しています");
       const raw = await openWorkspaceInvitation(preview.encryptedKey, workspace.id, id, secret);

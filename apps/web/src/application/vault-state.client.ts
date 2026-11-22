@@ -2,11 +2,24 @@ import type * as PageCrdt from "./page-crdt.client";
 import { type VaultSocket } from "./page-socket.client";
 import { type Item } from "@veylo/core";
 import { type Unlocked } from "@veylo/crypto";
-import { type KeyBundle, type KeyResponse, type Session, type Workspace } from "@veylo/shared";
+import {
+  type Envelope,
+  type KeyBundle,
+  type KeyResponse,
+  type Session,
+  type Workspace,
+} from "@veylo/shared";
 import { create } from "zustand";
 import { LocalStore } from "@veylo/storage";
 import { type PageDocument } from "./page-crdt.client";
 import { type PasskeyKey } from "./passkeys.client";
+
+export interface SealedVak {
+  key: CryptoKey;
+  envelope: Envelope;
+  keyVersion: number;
+}
+
 interface State {
   phase: "loading" | "setup" | "locked" | "open";
   bundle?: KeyBundle;
@@ -21,10 +34,12 @@ interface State {
   syncStatus: string;
   session: Session | null;
   accountId?: string;
+  deviceFingerprint?: string;
   error: string;
   workspaces: (Workspace & { name: string })[];
   workspaceId: string | null;
 }
+
 export const db = new LocalStore();
 export const useVault = create<State>(() => ({
   phase: "loading",
@@ -41,18 +56,22 @@ export const useVault = create<State>(() => ({
   workspaces: [],
   workspaceId: null,
 }));
+
 export function isWorkspaceReadOnly(state: Pick<State, "workspaceId" | "workspaces">) {
   return state.workspaces.some(
     (workspace) => workspace.id === state.workspaceId && workspace.role === "viewer",
   );
 }
+
 export function assertWorkspaceWritable() {
   if (isWorkspaceReadOnly(useVault.getState())) throw new Error("このワークスペースは閲覧のみです");
 }
+
 export class VaultRuntime {
   keys: Unlocked = new Map();
+  sealedVak?: SealedVak;
   pendingPasskey?: {
-    credential: PasskeyKey;
+    credential?: PasskeyKey;
     session: Session;
     epoch: number;
     timer: ReturnType<typeof setTimeout>;

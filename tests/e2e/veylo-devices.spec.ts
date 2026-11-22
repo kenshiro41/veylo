@@ -19,16 +19,47 @@ import {
   rotateVault,
 } from "../../packages/crypto/src/index";
 registerFixtureHooks();
+async function copyPasskey(
+  source: { cdp: CDPSession; authenticatorId: string },
+  destination: { cdp: CDPSession; authenticatorId: string },
+) {
+  const { credentials } = await source.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: source.authenticatorId,
+  });
+  await destination.cdp.send("WebAuthn.clearCredentials", {
+    authenticatorId: destination.authenticatorId,
+  });
+  for (const credential of credentials)
+    await destination.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: destination.authenticatorId,
+      credential,
+    });
+}
+async function approveReplacementViaCode(page: Page, newPage: Page, replacementId: string) {
+  const replacementCode = await newPage.getByLabel("確認コード").inputValue();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByLabel("新しい端末の確認コード").fill(replacementCode);
+  await page
+    .locator(".device-row")
+    .filter({ hasText: replacementId.slice(0, 8) })
+    .getByRole("button", { name: "承認", exact: true })
+    .click();
+  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+}
 test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({ page, browser }) => {
   const { recovery, auth, mutation, keyResponse, bundle, asset } = await publishEncryptedPage(page);
-  const { second, newPage, pending } = await approveSecondDevice(browser, auth, page);
+  const { second, newPage, pending, otherAuth } = await approveSecondDevice(browser, auth, page);
   await mergeAndReorderOnBothDevices(page, newPage, second);
+  await copyPasskey(otherAuth, auth);
   expect((await api(page, `/devices/${pending.id}/revoke`, {})).status).toBe(200);
   expect((await api(newPage, "/sync?cursor=0")).status).toBe(401);
   await newPage.locator(".sync-button").click();
   await expect(newPage.getByRole("alert")).toContainText("パスキーでログイン");
   await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await newPage.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await copyPasskey(auth, otherAuth);
   await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(newPage.getByRole("button", { name: "承認状態を確認", exact: true })).toBeVisible();
   const updatedDevices = deviceSchema.array().parse((await api(page, "/devices")).body);
@@ -36,7 +67,9 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   const replacement = requireValue(updatedDevices.find((d) => d.status === "pending"));
   expect(replacement.id).not.toBe(pending.id);
   expect((await api(newPage, "/keys")).status).toBe(403);
-  expect((await api(page, `/devices/${replacement.id}/approve`, {})).status).toBe(200);
+  await copyPasskey(otherAuth, auth);
+  await approveReplacementViaCode(page, newPage, replacement.id);
+  await copyPasskey(auth, otherAuth);
   await newPage.getByRole("button", { name: "承認状態を確認", exact: true }).click();
   await expect(newPage.getByText("2個の有効なセッション", { exact: true })).toBeVisible();
   await newPage.getByRole("button", { name: "閉じる", exact: true }).click();
@@ -180,22 +213,8 @@ async function approveSecondDevice(
   const newPage = await second.newPage();
   await newPage.goto("/");
   const otherAuth = await passkey(newPage); // The emulated security key moves between browsers; keep its signature counter in sync.
-  async function copyPasskey(source: typeof auth, destination: typeof auth) {
-    const { credentials } = await source.cdp.send("WebAuthn.getCredentials", {
-      authenticatorId: source.authenticatorId,
-    });
-    await destination.cdp.send("WebAuthn.clearCredentials", {
-      authenticatorId: destination.authenticatorId,
-    });
-    for (const credential of credentials)
-      await destination.cdp.send("WebAuthn.addCredential", {
-        authenticatorId: destination.authenticatorId,
-        credential,
-      });
-  }
   await copyPasskey(auth, otherAuth);
-  await newPage.getByText("別の方法を使用", { exact: true }).click();
-  await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await newPage.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
   await expect(
     newPage.getByRole("button", { name: "承認リンクをコピー", exact: true }),
   ).toBeVisible();
@@ -209,7 +228,7 @@ async function approveSecondDevice(
   await copyPasskey(otherAuth, auth);
   await approveFromLink(page, newPage, pending.id);
   await copyPasskey(auth, otherAuth);
-  expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(404);
+  expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(409);
   await expect(newPage.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
   await expect(newPage.getByLabel("ページタイトル")).not.toBeVisible();
   const pageSockets: string[] = [];
@@ -219,7 +238,7 @@ async function approveSecondDevice(
   await expect(newPage.getByLabel("ページタイトル")).toHaveValue("Cross-device secret");
   await expect(newPage.locator(".bn-editor")).toBeVisible();
   await expect.poll(() => pageSockets.includes("/api/sync/socket")).toBe(true);
-  return { second, newPage, pending };
+  return { second, newPage, pending, otherAuth };
 }
 
 async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) {
@@ -228,7 +247,7 @@ async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) 
   await pendingPage.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
   await expect(pendingPage.getByText("承認リンクをコピーしました", { exact: true })).toBeVisible();
   const link = await pendingPage.evaluate(() => navigator.clipboard.readText());
-  expect(link).toBe(`${origin}/#approve-device=${deviceId}`);
+  expect(link).toMatch(new RegExp(`^${origin}/#approve-device=${deviceId}\\.[A-Za-z0-9_-]{43}$`));
   await page.goto(link);
   await expect(page).toHaveURL(`${origin}/`);
   await expect(page.getByText("保管庫を開くと承認する端末を確認できます。")).toBeVisible();
@@ -236,6 +255,9 @@ async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) 
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
   await expect(dialog.getByLabel("承認対象の端末ID")).toHaveValue(deviceId);
+  await expect(dialog.getByLabel("確認コード")).toHaveValue(
+    /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/,
+  );
   expect((await api(pendingPage, "/keys")).status).toBe(403);
   const verification = page.waitForResponse((response) =>
     response.url().endsWith("/api/auth/reauth/verify"),

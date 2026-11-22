@@ -65,7 +65,7 @@ function useGateModel() {
     action,
     back,
     signIn,
-    alternateSignIn: !session && step !== "passkey" && online ? signIn : undefined,
+    alternateSignIn: !session && step !== "passkey" && step !== "new" && online ? signIn : undefined,
     choose,
     chooseLocal,
     chooseSync,
@@ -243,6 +243,14 @@ function GateContent({
           width="100%"
           onClick={choose}
           isDisabled={busy}
+        />
+        <Button
+          label="既存アカウントでログイン"
+          icon={<Icon name="key" />}
+          width="100%"
+          onClick={signIn}
+          isLoading={busy}
+          isDisabled={!online}
         />
       </>
     );

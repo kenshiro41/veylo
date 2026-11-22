@@ -42,9 +42,10 @@ const prf = (id = primary, bytes = 32) => ({
 });
 const options = {
   challenge: "challenge",
-  rp: { name: "Veylo", id: "localhost" },
+  rp: { name: "Veylo" },
   user: { id: "user", name: "user", displayName: "user" },
   pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+  deviceId: crypto.randomUUID(),
 };
 function server(initialSession: Session) {
   let state = initialSession;
@@ -141,7 +142,10 @@ it("keeps one verified PRF result during an interrupted keys download and never 
   expect(useVault.getState().phase).toBe("open");
   expect(passkey.authentication).toHaveBeenCalledOnce();
   const sent = cloud.fetch.mock.calls.find(([path]) => path === "/api/auth/login/verify");
-  expect(jsonBody(sent?.[1])).toEqual({ id: primary, clientExtensionResults: {} });
+  expect(jsonBody(sent?.[1])).toEqual({
+    response: { id: primary, clientExtensionResults: {} },
+    deviceProof: expect.objectContaining({ deviceId: options.deviceId }) as unknown,
+  });
 });
 
 it.each([false, true])(
@@ -168,7 +172,7 @@ it("leaves the active vault locked when a valid assertion returns an invalid PRF
   const assertion = prf(primary, 31);
   new Uint8Array(assertion.clientExtensionResults.prf.results.first).fill(4);
   passkey.authentication.mockResolvedValueOnce(assertion);
-  await expect(connect("login")).rejects.toThrow("解除用の応答を取得できません");
+  await expect(connect("login")).rejects.toThrow("鍵共有がまだありません");
   expect(useVault.getState()).toMatchObject({ phase: "locked", session: { approved: true } });
   expect(
     new Uint8Array(assertion.clientExtensionResults.prf.results.first).every((n) => n === 0),
@@ -178,24 +182,20 @@ it("leaves the active vault locked when a valid assertion returns an invalid PRF
   expect(useVault.getState().phase).toBe("open");
 });
 
-it("migrates, adds an independently tested credential, and discards keys on revocation", async () => {
+it("migrates with or without PRF, adds spare credentials seamlessly, and cleans up on revocation", async () => {
   const session = testSession();
   const cloud = server(session);
   useVault.setState({ session });
   await syncNow();
-  await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow(
-    "解除用の応答を取得できません",
-  );
-  expect((await db.bundle())?.kdf).toEqual(initial.bundle.kdf);
-  passkey.authentication.mockResolvedValueOnce(prf());
   await migrateToPasskey(initial.recoveryKey);
   expect((await db.bundle())?.kdf).toBeNull();
+  expect((await db.bundle())?.passkeyAccess?.credentials).toEqual([]);
   passkey.authentication.mockResolvedValueOnce(prf());
   await migrateToPasskey(initial.recoveryKey);
-  await expect(addPasskey()).rejects.toThrow("復旧キーを入力");
-  passkey.registration.mockResolvedValueOnce({ id: "spare" });
+  expect((await db.bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([primary]);
+  passkey.registration.mockResolvedValueOnce({ id: "spare", clientExtensionResults: {} });
   passkey.authentication.mockResolvedValueOnce(prf()).mockResolvedValueOnce(prf("spare"));
-  await addPasskey(initial.recoveryKey);
+  await addPasskey(undefined, "Backup");
   expect((await db.bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
     primary,
     "spare",

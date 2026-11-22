@@ -29,6 +29,15 @@ import {
   switchWorkspace,
 } from "./vault.client";
 registerFixtureHooks();
+const optionDeviceId = crypto.randomUUID();
+const authOpts = () => ({
+  challenge: "challenge",
+  rp: { name: "Veylo" },
+  user: { id: "user", name: "user", displayName: "user" },
+  pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+  deviceId: optionDeviceId,
+});
+
 it.each([false, true])(
   "recovers sharing-key publication after a lost response: %s",
   async (lostResponse) => {
@@ -44,13 +53,7 @@ it.each([false, true])(
     expect(await decryptItem(itemKey(previousKeys, before), before)).toMatchObject(item);
     const events: SyncEvent[] = [];
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options"))
-        return Response.json({
-          challenge: "challenge",
-          rp: { name: "Veylo" },
-          user: { id: "user", name: "user", displayName: "user" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        });
+      if (path.endsWith("/options")) return Response.json(authOpts());
       if (path.endsWith("/verify")) return Response.json({ ok: true });
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([remote]);
@@ -100,13 +103,7 @@ it.each(["register", "login"] as const)(
   "connects an approved %s session and validates the local account before syncing",
   async (mode) => {
     const fetch = vi.fn(async (path: string) => {
-      if (path.endsWith("/options"))
-        return Response.json({
-          challenge: "challenge",
-          rp: { name: "Veylo" },
-          user: { id: "user", name: "user", displayName: "user" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        });
+      if (path.endsWith("/options")) return Response.json(authOpts());
       if (path.endsWith("/verify"))
         return Response.json({
           userId: initial.bundle.id,
@@ -141,14 +138,7 @@ it.each(["register", "login"] as const)(
 it("keeps a new pending device from reading keys or synchronizing", async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(
-      Response.json({
-        challenge: "challenge",
-        rp: { name: "Veylo" },
-        user: { id: "user", name: "user", displayName: "user" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-      }),
-    )
+    .mockResolvedValueOnce(Response.json(authOpts()))
     .mockResolvedValueOnce(
       Response.json({ userId: initial.bundle.id, approved: false, deviceId: crypto.randomUUID() }),
     );
@@ -162,13 +152,7 @@ it("returns to login after a revoked session is detected, preserves local keys, 
   await db.meta.put({ key: "userId", value: initial.bundle.id });
   const fetch = vi
     .fn(async (path: string) => {
-      if (path.endsWith("/options"))
-        return Response.json({
-          challenge: "challenge",
-          rp: { name: "Veylo" },
-          user: { id: "user", name: "user", displayName: "user" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        });
+      if (path.endsWith("/options")) return Response.json(authOpts());
       if (path.endsWith("/verify"))
         return Response.json({
           userId: initial.bundle.id,

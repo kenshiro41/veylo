@@ -1,46 +1,61 @@
-import { type VaultRuntime, db, useVault } from "./vault-state.client";
+import { type SealedVak, type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { type PageDocument } from "./page-crdt.client";
 import {
-  type Unlocked,
-  setup,
-  unlock,
+  addPasskeyWrapWithAccessKey,
+  decryptAttachment,
   decryptItem,
   itemKey,
-  decryptAttachment,
-  workspaceKeyBytes,
   rotateVault,
-  unlockWithPasskey,
-  enablePasskeyAccess,
-  generateRecoveryKey,
+  rotateVaultWithNewAccessKey,
+  setup,
+  setupSyncedVault,
+  type Unlocked,
+  unlock,
+  unlockWithAccessKey,
+  unwrapAccessKeyWithPasskey,
+  unwrapAccessKeyWithRecovery,
+  workspaceKeyBytes,
 } from "@veylo/crypto";
 import { encryptPage } from "./vault-stream.client";
 import {
-  requireValue,
+  type DeviceKeyGrant,
   type EncryptedItem,
   type KeyBundle,
   type Session,
   type Workspace,
+  requireValue,
 } from "@veylo/shared";
 import { createItem, itemSchema } from "@veylo/core";
 import { ApiError, api } from "@veylo/api-client";
 import {
+  createGrantsForDevices,
+  createSelfDeviceGrant,
+  loadDeviceIdentity,
+  sealRuntimeVak,
+} from "./device-identity.client";
+import {
+  assertPasskey,
   registerPasskey,
   reauthenticate,
   withSessionChange,
   type PasskeyKey,
 } from "./passkeys.client";
+
 const set = useVault.setState;
+
 export class VaultLifecycle {
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
+
   initialize = () => {
     return (this.runtime.initializing ??= this.initializeVault().finally(() => {
       this.runtime.initializing = undefined;
     }));
   };
+
   isOfflineOrUnauthenticated = (error: unknown) => {
     return (
       error instanceof TypeError ||
@@ -48,6 +63,7 @@ export class VaultLifecycle {
       (error instanceof ApiError && error.status === 401)
     );
   };
+
   initializeVault = async () => {
     this.runtime.retryInitialization = false;
     await this.loadStoredVault();
@@ -65,48 +81,90 @@ export class VaultLifecycle {
       else this.runtime.retryInitialization = !useVault.getState().session;
     }
   };
+
   private async loadStoredVault() {
-    const bundle = await db.bundle();
-    const pendingKeys = await this.actions().pendingKeys();
-    const accountId = (await db.meta.get("userId"))?.value;
+    const [bundle, pendingKeys, userIdMeta, identity] = await Promise.all([
+      db.bundle(),
+      this.actions().pendingKeys(),
+      db.meta.get("userId"),
+      loadDeviceIdentity(),
+    ]);
+    const accountId = userIdMeta?.value;
     if (useVault.getState().phase === "open") return;
     set({
       bundle,
       pendingKeys,
       accountId: typeof accountId === "string" ? accountId : undefined,
+      ...(identity?.fingerprint ? { deviceFingerprint: identity.fingerprint } : {}),
       phase: bundle || pendingKeys ? "locked" : "setup",
     });
   }
+
   createVault = (password: string) => this.createInitialVault(() => setup(password));
-  createSyncedVault = async (recoveryKey: string) => {
+
+  createSyncedVault = async (recoveryKey: string, passkeyName?: string) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
     await withSessionChange(() =>
-      this.createInitialVault(() => this.registerNewVault(recoveryKey)),
+      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName)),
     );
     this.runtime.lockChannel?.postMessage("session");
     this.actions().syncInBackground();
   };
-  private async registerNewVault(recoveryKey: string) {
-    // The temporary password and its bundle live only in this setup ceremony.
-    const initial = await setup(generateRecoveryKey(), recoveryKey);
+
+  private async registerNewVault(recoveryKey: string, passkeyName?: string) {
+    const initial = await setupSyncedVault(recoveryKey);
     try {
-      const { session, bundle } = await registerPasskey(initial.bundle, (credential) =>
-        enablePasskeyAccess(initial.bundle, recoveryKey, credential, initial.keys),
+      const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
+      const { session, bundle, devicePair } = await registerPasskey(
+        initial.bundle,
+        async (credential, pair) => {
+          const finalBundle = credential
+            ? await addPasskeyWrapWithAccessKey(
+                initial.bundle,
+                initial.vakBytes,
+                credential,
+                initial.keys,
+              )
+            : initial.bundle;
+          const deviceGrant = await createSelfDeviceGrant(
+            pair,
+            initial.bundle.id,
+            initial.vakBytes,
+            1,
+          );
+          return {
+            bundle: finalBundle,
+            recoveryPublicKey: initial.recoveryPublicKey,
+            deviceGrant,
+          };
+        },
+        passkeyName,
       );
       if (session.userId !== initial.bundle.id || !session.approved)
         throw new Error("登録したアカウントを確認できませんでした");
-      return { ...initial, bundle, session };
+      return {
+        ...initial,
+        bundle,
+        session,
+        sealedVak,
+        deviceFingerprint: devicePair.fingerprint,
+      };
     } catch (error) {
       initial.keys.clear();
       throw error;
+    } finally {
+      initial.vakBytes.fill(0);
     }
   }
+
   private async createInitialVault(
     prepare: () => Promise<{
       bundle: KeyBundle;
       keys: Unlocked;
       recoveryKey: string;
       session?: Session;
+      sealedVak?: SealedVak;
+      deviceFingerprint?: string;
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
@@ -138,7 +196,7 @@ export class VaultLifecycle {
         requireValue(result.keys.get(vault.id)),
         { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
         requireValue(this.runtime.crdt).snapshotPage(page),
-      ); // Commit keys and initial content together before exposing an editable vault.
+      );
       this.actions().assertNotLocked(epoch);
       await db.transaction("rw", [db.meta, db.items, db.queue, db.revisions], async () => {
         if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
@@ -152,11 +210,13 @@ export class VaultLifecycle {
       });
       this.actions().assertNotLocked(epoch);
       this.runtime.keys = result.keys;
+      this.runtime.sealedVak = result.sealedVak;
       this.runtime.generation++;
       this.runtime.pageDocuments.set(welcome.id, page);
       set({
         bundle: result.bundle,
         ...(result.session ? { session: result.session, accountId: result.session.userId } : {}),
+        ...(result.deviceFingerprint ? { deviceFingerprint: result.deviceFingerprint } : {}),
         phase: "open",
         ...workspaces,
         items: [welcome],
@@ -172,11 +232,44 @@ export class VaultLifecycle {
       throw error;
     }
   }
+
   openVault = (password: string, recovery = false, localOnly = false) =>
-    this.openBundle((bundle) => unlock(bundle, password, recovery), localOnly);
+    this.openBundle(async (bundle) => {
+      if (recovery && bundle.passkeyAccess) {
+        const vakBytes = await unwrapAccessKeyWithRecovery(bundle, password);
+        try {
+          const opened = await unlockWithAccessKey(bundle, vakBytes);
+          const sealedVak = await sealRuntimeVak(vakBytes, bundle.passkeyAccess.keyVersion ?? 1);
+          return { opened, sealedVak };
+        } finally {
+          vakBytes.fill(0);
+        }
+      }
+      return { opened: await unlock(bundle, password, recovery) };
+    }, localOnly);
+
   openWithPasskey = (credential: PasskeyKey) =>
-    this.openBundle((bundle) => unlockWithPasskey(bundle, credential));
-  private async openBundle(open: (bundle: KeyBundle) => Promise<Unlocked>, localOnly = false) {
+    this.openBundle(async (bundle) => {
+      const vakBytes = await unwrapAccessKeyWithPasskey(bundle, credential);
+      try {
+        const opened = await unlockWithAccessKey(bundle, vakBytes);
+        const sealedVak = await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1);
+        return { opened, sealedVak };
+      } finally {
+        vakBytes.fill(0);
+      }
+    });
+
+  openWithAccessKey = (vakBytes: Uint8Array) =>
+    this.openBundle(async (bundle) => ({
+      opened: await unlockWithAccessKey(bundle, vakBytes),
+      sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
+    }));
+
+  private async openBundle(
+    open: (bundle: KeyBundle) => Promise<{ opened: Unlocked; sealedVak?: SealedVak }>,
+    localOnly = false,
+  ) {
     const epoch = this.runtime.lockGeneration;
     const remote = await this.actions().pendingKeys();
     if (localOnly && remote?.bundle.passkeyAccess)
@@ -184,9 +277,10 @@ export class VaultLifecycle {
     const pending = localOnly ? undefined : remote;
     const bundle = pending?.bundle ?? (await db.bundle());
     if (!bundle) return;
-    const opened = await open(bundle);
-    await this.activateVault(bundle, opened, { pending, epoch, localOnly });
+    const { opened, sealedVak } = await open(bundle);
+    await this.activateVault(bundle, opened, { pending, epoch, localOnly, sealedVak });
   }
+
   private async activateVault(
     bundle: KeyBundle,
     opened: Unlocked,
@@ -194,10 +288,12 @@ export class VaultLifecycle {
       pending,
       epoch,
       localOnly,
+      sealedVak,
     }: {
       pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
       epoch: number;
       localOnly: boolean;
+      sealedVak?: SealedVak;
     },
   ) {
     try {
@@ -211,6 +307,7 @@ export class VaultLifecycle {
       this.actions().assertNotLocked(epoch);
       this.actions().clearPendingPasskey();
       this.runtime.keys = opened;
+      this.runtime.sealedVak = sealedVak;
       this.runtime.generation++;
       set({
         bundle,
@@ -221,22 +318,27 @@ export class VaultLifecycle {
       await this.openLocalPages(epoch);
     } catch (e) {
       opened.clear();
-      if (epoch !== this.runtime.lockGeneration) throw e;
-      this.runtime.keys.clear();
-      this.actions().clearPages();
-      this.runtime.generation++;
-      this.actions().releaseEditor();
-      set({
-        bundle: await db.bundle(),
-        phase: "locked",
-        items: [],
-        selected: null,
-        workspaces: [],
-        workspaceId: null,
-      });
-      throw e;
+      this.handleActivationFailure(epoch, e);
     }
   }
+
+  private handleActivationFailure(epoch: number, error: unknown): never {
+    if (epoch !== this.runtime.lockGeneration) throw error;
+    this.runtime.keys.clear();
+    this.runtime.sealedVak = undefined;
+    this.actions().clearPages();
+    this.runtime.generation++;
+    this.actions().releaseEditor();
+    set({
+      phase: "locked",
+      items: [],
+      selected: null,
+      workspaces: [],
+      workspaceId: null,
+    });
+    throw error;
+  }
+
   private async openLocalPages(epoch: number) {
     await this.actions().loadWorkspaces();
     this.actions().assertNotLocked(epoch);
@@ -259,11 +361,12 @@ export class VaultLifecycle {
     }
     this.actions().assertNotLocked(epoch);
   }
+
   lockVault = async (keepEditor = false, broadcast = true) => {
     this.runtime.lockGeneration++;
     this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
-    window.dispatchEvent(new Event("veylo:flush")); // A failed save must never prevent clearing decrypted state and releasing the editor lock.
+    window.dispatchEvent(new Event("veylo:flush"));
     let pendingWrites: Promise<void>;
     do {
       pendingWrites = this.runtime.writes;
@@ -272,6 +375,7 @@ export class VaultLifecycle {
     const unsaved = this.runtime.dirtyPages.size;
     this.runtime.generation++;
     this.runtime.keys.clear();
+    this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     if (!keepEditor) this.actions().releaseEditor();
     set({
@@ -286,6 +390,48 @@ export class VaultLifecycle {
     });
     window.dispatchEvent(new Event("veylo:locked"));
   };
+
+  private async publishSyncedRotation(
+    bundle: KeyBundle,
+    vaultId: string,
+    recoveryKey: string,
+    cloud: boolean,
+  ) {
+    let prfKey: PasskeyKey | undefined;
+    if (cloud) prfKey = await assertPasskey(true);
+    const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
+    try {
+      let version: number | undefined;
+      if (cloud) {
+        const identity = await loadDeviceIdentity();
+        let grants: DeviceKeyGrant[] = [];
+        if (identity) {
+          const devices = await api.v1.devices.list();
+          grants = await createGrantsForDevices({
+            vakBytes: rotated.vakBytes,
+            userId: rotated.bundle.id,
+            approver: identity,
+            targets: devices,
+            accessKeyVersion: rotated.accessKeyVersion,
+          });
+        }
+        const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
+        const result = await api.v1.keys.update({
+          bundle: rotated.bundle,
+          baseVersion,
+          nextAccessKeyVersion: rotated.accessKeyVersion,
+          grants,
+        });
+        version = result.version;
+      }
+      const opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
+      return { next: rotated.bundle, version, opened, sealedVak };
+    } finally {
+      rotated.vakBytes.fill(0);
+    }
+  }
+
   rotate = async (vaultId: string, password: string, recoveryKey: string) => {
     let epoch = this.runtime.lockGeneration;
     const bundle = requireValue(useVault.getState().bundle);
@@ -300,22 +446,27 @@ export class VaultLifecycle {
     set({ phase: "loading" });
     let opened: Unlocked | undefined;
     try {
-      const next = await rotateVault(bundle, vaultId, password, recoveryKey);
-      this.actions().assertNotLocked(epoch);
+      let next: KeyBundle;
       let version: number | undefined;
-      if (cloud) {
-        await reauthenticate();
-        const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
-        const result = await api.v1.keys.update({ bundle: next, baseVersion });
-        version = result.version;
+      let sealedVak: SealedVak | undefined;
+      if (bundle.passkeyAccess) {
+        const res = await this.publishSyncedRotation(bundle, vaultId, recoveryKey, cloud);
+        next = res.next;
+        version = res.version;
+        opened = res.opened;
+        sealedVak = res.sealedVak;
+      } else {
+        next = await rotateVault(bundle, vaultId, password, recoveryKey);
+        this.actions().assertNotLocked(epoch);
+        if (cloud) {
+          await reauthenticate();
+          const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
+          version = (await api.v1.keys.update({ bundle: next, baseVersion })).version;
+        }
+        opened = await unlock(next, password, false);
       }
-      await this.actions().saveKeyBundle(next, version);
-      opened = await unlock(
-        next,
-        next.passkeyAccess ? recoveryKey : password,
-        !!next.passkeyAccess,
-      );
       this.actions().assertNotLocked(epoch);
+      await this.actions().saveKeyBundle(next, version);
       const vault = requireValue(next.vaults.find((v) => v.id === vaultId));
       for (const row of await db.items.toArray())
         if (row.item.vaultId === vaultId) {
@@ -332,6 +483,7 @@ export class VaultLifecycle {
         }
       this.actions().assertNotLocked(epoch);
       this.runtime.keys = opened;
+      this.runtime.sealedVak = sealedVak;
       this.runtime.generation++;
       set({ bundle: next, phase: "open" });
       await this.actions().loadWorkspaces();
@@ -342,6 +494,7 @@ export class VaultLifecycle {
       opened?.clear();
       if (epoch !== this.runtime.lockGeneration) throw error;
       this.runtime.keys.clear();
+      this.runtime.sealedVak = undefined;
       this.actions().clearPages();
       this.runtime.generation++;
       this.actions().releaseEditor();
@@ -357,6 +510,7 @@ export class VaultLifecycle {
     }
   };
 }
+
 async function verifyLocalKeys(bundle: KeyBundle, keys: Unlocked, workspaces: Workspace[]) {
   const personalVaults = new Set(bundle.vaults.map((vault) => vault.id));
   const samples = new Map<string, EncryptedItem>();
@@ -382,6 +536,7 @@ async function verifyLocalKeys(bundle: KeyBundle, keys: Unlocked, workspaces: Wo
   }
   await verifyAttachmentKeys(personalVaults, keys, verified);
 }
+
 async function verifyAttachmentKeys(
   personalVaults: Set<string>,
   keys: Unlocked,
@@ -395,6 +550,7 @@ async function verifyAttachmentKeys(
   });
   for (const asset of samples.values()) (await decryptAttachment(keys, asset)).fill(0);
 }
+
 function createWelcomePage() {
   const welcome = createItem();
   welcome.title = "使い方";

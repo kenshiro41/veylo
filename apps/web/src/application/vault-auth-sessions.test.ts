@@ -104,16 +104,16 @@ it.each(["retry", "logout"])(
     expect(await db.bundle()).toEqual(initial.bundle);
   },
 );
+const authOpts = {
+  challenge: "challenge",
+  rp: { name: "Veylo" },
+  user: { id: "user", name: "user", displayName: "user" },
+  pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+  deviceId: crypto.randomUUID(),
+};
 it("reauthenticates before ending all cloud sessions and retains local keys", async () => {
   useVault.setState({ session: testSession() });
-  const fetch = vi.fn(async (_path: string) =>
-    Response.json({
-      challenge: "challenge",
-      rp: { name: "Veylo" },
-      user: { id: "user", name: "user", displayName: "user" },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-    }),
-  );
+  const fetch = vi.fn(async (_path: string) => Response.json(authOpts));
   vi.stubGlobal("fetch", fetch);
   await disconnect(true);
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
@@ -127,14 +127,7 @@ it("reauthenticates before ending all cloud sessions and retains local keys", as
 it("keeps the current session when ending all sessions is cancelled", async () => {
   useVault.setState({ session: testSession() });
   passkey.authentication.mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"));
-  const fetch = vi.fn().mockResolvedValue(
-    Response.json({
-      challenge: "challenge",
-      rp: { name: "Veylo" },
-      user: { id: "user", name: "user", displayName: "user" },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-    }),
-  );
+  const fetch = vi.fn().mockResolvedValue(Response.json(authOpts));
   vi.stubGlobal("fetch", fetch);
   await expect(disconnect(true)).rejects.toMatchObject({ name: "NotAllowedError" });
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -210,13 +203,7 @@ it("waits for stale initialization to finish before starting a new login", async
       return new Promise<Response>((resolve) => {
         expire = resolve;
       });
-    if (path.endsWith("/options"))
-      return Response.json({
-        challenge: "challenge",
-        rp: { name: "Veylo" },
-        user: { id: "user", name: "user", displayName: "user" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-      });
+    if (path.endsWith("/options")) return Response.json(authOpts);
     if (path.endsWith("/verify"))
       return Response.json({
         userId: initial.bundle.id,
@@ -243,14 +230,7 @@ it.each(["bundle", "bound-user"])(
     if (kind === "bound-user") await db.meta.put({ key: "userId", value: foreign });
     const fetch = vi
       .fn()
-      .mockResolvedValueOnce(
-        Response.json({
-          challenge: "challenge",
-          rp: { name: "Veylo" },
-          user: { id: "user", name: "user", displayName: "user" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        }),
-      )
+      .mockResolvedValueOnce(Response.json(authOpts))
       .mockResolvedValueOnce(
         Response.json({
           userId: kind === "bundle" ? foreign : initial.bundle.id,
@@ -270,14 +250,7 @@ it.each(["bundle", "bound-user"])(
 it("propagates a cancelled passkey ceremony without creating a cloud session", async () => {
   const cancellation = new DOMException("cancelled", "NotAllowedError");
   passkey.authentication.mockRejectedValueOnce(cancellation);
-  const fetch = vi.fn().mockResolvedValue(
-    Response.json({
-      challenge: "challenge",
-      rp: { name: "Veylo" },
-      user: { id: "user", name: "user", displayName: "user" },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-    }),
-  );
+  const fetch = vi.fn().mockResolvedValue(Response.json(authOpts));
   vi.stubGlobal("fetch", fetch);
   await expect(connect("login")).rejects.toBe(cancellation);
   expect(fetch).toHaveBeenCalledTimes(1);

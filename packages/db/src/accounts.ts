@@ -1,5 +1,5 @@
-import { D1VaultRepository } from "./vaults";
-import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
+import { D1DeviceRepository } from "./device-accounts";
+import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { sessionIdsCondition } from "./authorization";
 import {
@@ -10,14 +10,85 @@ import {
   challenges,
   vaultKeys,
   vaults,
+  deviceKeyGrants,
   workspaceInvitations,
 } from "./schema";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
-type Credential = Pick<typeof passkeys.$inferInsert, "id" | "publicKey" | "counter" | "transports">;
+type Credential = Pick<typeof passkeys.$inferInsert, "id" | "publicKey" | "counter" | "transports"> & {
+  name?: string;
+  deviceType?: string | null;
+  backedUp?: boolean;
+};
 function canChangeDevice(status: string, action: "approve" | "revoke") {
-  return status !== "revoked" && (action !== "approve" || status === "pending");
+  return status !== "revoked" && status !== "rejected" && (action !== "approve" || status === "pending");
 }
-export class D1AccountRepository extends D1VaultRepository {
+type RegisterInput = {
+  bundle: KeyBundle;
+  deviceId: string;
+  deviceHash: string;
+  name: string;
+  signPublicKey?: string;
+  encryptPublicKey?: string;
+  keyFingerprint?: string;
+  recoveryPublicKey?: string;
+  accessKeyVersion?: number;
+  deviceGrant?: DeviceKeyGrant;
+  sessionHash: string;
+  previousSessionHash?: string;
+  expiresAt: number;
+  credential: Credential;
+};
+function registerUserRow(input: RegisterInput, now: number) {
+  return {
+    id: input.bundle.id,
+    bundle: input.bundle,
+    createdAt: now,
+    recoveryPublicKey: input.recoveryPublicKey ?? null,
+    accessKeyVersion: input.accessKeyVersion ?? 1,
+  };
+}
+function registerDeviceRow(input: RegisterInput, now: number) {
+  return {
+    id: input.deviceId,
+    userId: input.bundle.id,
+    tokenHash: input.deviceHash,
+    name: input.name,
+    status: "approved" as const,
+    createdAt: now,
+    lastSeenAt: now,
+    signPublicKey: input.signPublicKey ?? null,
+    encryptPublicKey: input.encryptPublicKey ?? null,
+    keyFingerprint: input.keyFingerprint ?? null,
+    approvedAt: now,
+    approvedByDeviceId: input.deviceId,
+  };
+}
+function registerPasskeyRow(input: RegisterInput, now: number) {
+  return {
+    ...input.credential,
+    name: input.credential.name ?? "",
+    deviceType: input.credential.deviceType ?? null,
+    backedUp: input.credential.backedUp ?? false,
+    lastUsedAt: now,
+    userId: input.bundle.id,
+    createdAt: now,
+  };
+}
+function keyUpdateSet(
+  bundle: KeyBundle,
+  baseVersion: number,
+  options?: { recoveryPublicKey?: string; nextAccessKeyVersion?: number },
+) {
+  return {
+    bundle,
+    bundleVersion: baseVersion + 1,
+    ...(options?.recoveryPublicKey ? { recoveryPublicKey: options.recoveryPublicKey } : {}),
+    ...(options?.nextAccessKeyVersion !== undefined
+      ? { accessKeyVersion: options.nextAccessKeyVersion }
+      : {}),
+  };
+}
+export class D1AccountRepository extends D1DeviceRepository {
   passkey(id: string) {
     return this.db.select().from(passkeys).where(eq(passkeys.id, id)).get();
   }
@@ -32,7 +103,9 @@ export class D1AccountRepository extends D1VaultRepository {
     const result = await this.db
       .insert(passkeys)
       .select(sql`select ${credential.id}, ${userId}, ${credential.publicKey},
-        ${credential.counter}, ${JSON.stringify(credential.transports)}, ${Date.now()}
+        ${credential.counter}, ${JSON.stringify(credential.transports)}, ${Date.now()},
+        ${credential.name ?? ""}, ${credential.deviceType ?? null},
+        ${Number(credential.backedUp ?? false)}, null
         where ${this.authorized(userId)}`)
       .onConflictDoNothing()
       .run();
@@ -60,7 +133,9 @@ export class D1AccountRepository extends D1VaultRepository {
         ),
       this.db.insert(passkeys)
         .select(sql`select ${credential.id}, ${userId}, ${credential.publicKey},
-        ${credential.counter}, ${JSON.stringify(credential.transports)}, ${Date.now()} where changes() = 1`),
+        ${credential.counter}, ${JSON.stringify(credential.transports)}, ${Date.now()},
+        ${credential.name ?? ""}, ${credential.deviceType ?? null},
+        ${Number(credential.backedUp ?? false)}, null where changes() = 1`),
     ]);
     if (inserted.meta.changes === 0) await this.assertAuthorized(userId);
     return inserted.meta.changes === 1;
@@ -73,7 +148,6 @@ export class D1AccountRepository extends D1VaultRepository {
     const { bundle, bundleVersion } = current;
     const access = bundle.passkeyAccess;
     const credentials = access?.credentials.filter((entry) => entry.id !== id);
-    if (credentials?.length === 0) return false;
     const next =
       access && credentials
         ? keyBundleSchema.parse({ ...bundle, passkeyAccess: { ...access, credentials } })
@@ -94,7 +168,15 @@ export class D1AccountRepository extends D1VaultRepository {
       this.db
         .delete(passkeys)
         .where(and(eq(passkeys.id, id), eq(passkeys.userId, userId), sql`changes() = 1`)),
-      this.db.delete(sessions).where(and(eq(sessions.userId, userId), sql`changes() = 1`)),
+      this.db
+        .delete(sessions)
+        .where(
+          and(
+            eq(sessions.userId, userId),
+            sql`(${sessions.credentialId} = ${id} or ${sessions.credentialId} is null)`,
+            sql`changes() = 1`,
+          ),
+        ),
     ]);
     if (removed.meta.changes === 0) await this.assertAuthorized(userId);
     return removed.meta.changes === 1;
@@ -168,16 +250,7 @@ export class D1AccountRepository extends D1VaultRepository {
         .all()
     ).at(0);
   }
-  async register(input: {
-    bundle: KeyBundle;
-    deviceId: string;
-    deviceHash: string;
-    name: string;
-    sessionHash: string;
-    previousSessionHash?: string;
-    expiresAt: number;
-    credential: { id: string; publicKey: string; counter: number; transports: string[] };
-  }) {
+  async register(input: RegisterInput) {
     const { bundle, credential } = input;
     const now = Date.now();
     const keys = bundle.vaults.flatMap((v) =>
@@ -194,17 +267,9 @@ export class D1AccountRepository extends D1VaultRepository {
     for (let offset = 0; offset < keys.length; offset += 10)
       keyInserts.push(this.db.insert(vaultKeys).values(keys.slice(offset, offset + 10)));
     await this.db.batch([
-      this.db.insert(users).values({ id: bundle.id, bundle, createdAt: now }),
-      this.db.insert(devices).values({
-        id: input.deviceId,
-        userId: bundle.id,
-        tokenHash: input.deviceHash,
-        name: input.name,
-        status: "approved",
-        createdAt: now,
-        lastSeenAt: now,
-      }),
-      this.db.insert(passkeys).values({ ...credential, userId: bundle.id, createdAt: now }),
+      this.db.insert(users).values(registerUserRow(input, now)),
+      this.db.insert(devices).values(registerDeviceRow(input, now)),
+      this.db.insert(passkeys).values(registerPasskeyRow(input, now)),
       this.db.insert(sessions).values({
         id: input.sessionHash,
         userId: bundle.id,
@@ -212,6 +277,7 @@ export class D1AccountRepository extends D1VaultRepository {
         expiresAt: input.expiresAt,
         reauthAt: now,
         createdAt: now,
+        credentialId: credential.id,
       }),
       this.db.insert(vaults).values(
         bundle.vaults.map((v) => ({
@@ -223,6 +289,9 @@ export class D1AccountRepository extends D1VaultRepository {
         })),
       ),
       ...keyInserts,
+      ...(input.deviceGrant
+        ? [this.db.insert(deviceKeyGrants).values({ ...input.deviceGrant, userId: bundle.id })]
+        : []),
       ...(input.previousSessionHash
         ? [this.db.delete(sessions).where(eq(sessions.id, input.previousSessionHash))]
         : []),
@@ -232,7 +301,7 @@ export class D1AccountRepository extends D1VaultRepository {
     return (
       await this.db
         .update(passkeys)
-        .set({ counter: next })
+        .set({ counter: next, lastUsedAt: Date.now() })
         .where(
           and(
             eq(passkeys.id, id),
@@ -317,35 +386,78 @@ export class D1AccountRepository extends D1VaultRepository {
     const [, inserted] = await this.db.batch([
       this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
       this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
-        ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}
+        ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}
         where exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
     ]);
     return inserted.meta.changes === 1;
   }
-  async updateKeys(userId: string, bundle: KeyBundle, baseVersion: number) {
-    const result = (
-      await this.db
-        .update(users)
-        .set({ bundle, bundleVersion: baseVersion + 1 })
-        .where(
-          and(
-            eq(users.id, userId),
-            eq(users.bundleVersion, baseVersion),
-            this.authorized(userId),
-            sql`not exists (
-              select 1 from json_each(${JSON.stringify(bundle.passkeyAccess?.credentials ?? [])}) as entry
-              where not exists (select 1 from passkeys
-                where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
-            )`,
-          ),
-        )
-        .returning()
-        .all()
-    ).at(0);
-    if (!result) await this.assertAuthorized(userId);
-    return result;
+  async updateKeys(
+    userId: string,
+    bundle: KeyBundle,
+    baseVersion: number,
+    options?: {
+      recoveryPublicKey?: string;
+      nextAccessKeyVersion?: number;
+      grants?: DeviceKeyGrant[];
+    },
+  ) {
+    const setValues = keyUpdateSet(bundle, baseVersion, options);
+    const whereClause = and(
+      eq(users.id, userId),
+      eq(users.bundleVersion, baseVersion),
+      this.authorized(userId),
+      sql`not exists (
+        select 1 from json_each(${JSON.stringify(bundle.passkeyAccess?.credentials ?? [])}) as entry
+        where not exists (select 1 from passkeys
+          where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
+      )`,
+    );
+    if (!options?.grants) {
+      const result = (
+        await this.db.update(users).set(setValues).where(whereClause).returning().all()
+      ).at(0);
+      if (!result) await this.assertAuthorized(userId);
+      return result;
+    }
+    return this.updateKeysWithGrants(userId, setValues, whereClause, options);
+  }
+  private async updateKeysWithGrants(
+    userId: string,
+    setValues: ReturnType<typeof keyUpdateSet>,
+    whereClause: ReturnType<typeof and>,
+    options: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
+  ) {
+    const grants = options.grants ?? [];
+    const grantInserts = grants.map((grant, index) =>
+      this.grantInsertStatement(userId, grant, index === 0 ? sql`changes() = 1` : sql`changes() > 0`),
+    );
+    const cleanup =
+      options.nextAccessKeyVersion === undefined
+        ? []
+        : [
+            this.db
+              .delete(deviceKeyGrants)
+              .where(
+                and(
+                  eq(deviceKeyGrants.userId, userId),
+                  sql`${deviceKeyGrants.accessKeyVersion} < ${options.nextAccessKeyVersion}`,
+                  grantInserts.length ? sql`changes() > 0` : sql`changes() = 1`,
+                ),
+              ),
+          ];
+    const [updated] = await this.db.batch([
+      this.db.update(users).set(setValues).where(whereClause),
+      ...grantInserts,
+      ...cleanup,
+    ]);
+    if (updated.meta.changes === 0) {
+      await this.assertAuthorized(userId);
+      return;
+    }
+    return this.account(userId);
   }
   listDevices(userId: string) {
+    const now = Date.now();
     return this.db
       .select({
         id: devices.id,
@@ -353,6 +465,12 @@ export class D1AccountRepository extends D1VaultRepository {
         status: devices.status,
         createdAt: devices.createdAt,
         lastSeenAt: devices.lastSeenAt,
+        signPublicKey: devices.signPublicKey,
+        encryptPublicKey: devices.encryptPublicKey,
+        keyFingerprint: devices.keyFingerprint,
+        approvedAt: devices.approvedAt,
+        approvedByDeviceId: devices.approvedByDeviceId,
+        sessionCount: sql<number>`(select count(*) from sessions s where s.device_id = devices.id and s.user_id = devices.user_id and s.expires_at > ${now})`,
       })
       .from(devices)
       .where(eq(devices.userId, userId));
@@ -390,9 +508,14 @@ export class D1AccountRepository extends D1VaultRepository {
       return false;
     }
     if (action === "revoke")
-      await this.db
-        .delete(sessions)
-        .where(and(eq(sessions.deviceId, id), eq(sessions.userId, userId)));
+      await this.db.batch([
+        this.db
+          .delete(sessions)
+          .where(and(eq(sessions.deviceId, id), eq(sessions.userId, userId))),
+        this.db
+          .delete(deviceKeyGrants)
+          .where(and(eq(deviceKeyGrants.targetDeviceId, id), eq(deviceKeyGrants.userId, userId))),
+      ]);
     return true;
   }
   listSessions(userId: string) {

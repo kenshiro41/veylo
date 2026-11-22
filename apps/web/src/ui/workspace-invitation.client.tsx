@@ -24,7 +24,9 @@ export function WorkspaceInvitationDialog({
     <Modal title="ワークスペースへの招待" close={close}>
       {connected ? (
         <>
-          <p>参加すると共有メモを閲覧できます。編集できる範囲は所有者が設定した権限に従います。</p>
+          <p>
+            別のユーザーが共有したワークスペースに参加します。編集範囲は所有者の設定に従います。ご自身の別端末で開く場合は「既存アカウントでログイン」からログインしてください。
+          </p>
           <Button
             label="ワークスペースに参加"
             variant="primary"
@@ -34,7 +36,9 @@ export function WorkspaceInvitationDialog({
         </>
       ) : (
         <>
-          <p>参加するには、パスキーでのログインまたは登録と端末の承認が必要です。</p>
+          <p>
+            他者の共有ワークスペースへ参加するにはパスキーでログインし、承認済み端末で承認してください。ご自身のアカウントを新しい端末で開く場合もまずログインします。
+          </p>
           <Button label="端末管理を開く" variant="primary" onClick={devices} />
         </>
       )}

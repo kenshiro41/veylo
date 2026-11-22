@@ -8,6 +8,7 @@
   "dependencies": {
     "@simplewebauthn/server": "14.1.0",
     "@veylo/auth": "workspace:*",
+    "@veylo/crypto": "workspace:*",
     "@veylo/db": "workspace:*",
     "@veylo/shared": "workspace:*",
     "hono": "4.13.18",
