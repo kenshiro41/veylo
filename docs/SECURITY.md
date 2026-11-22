@@ -22,6 +22,28 @@ VMK と KEK は非 extractable な CryptoKey としてメモリに持ちます�
 
 マスターパスワード変更は新 salt と新 KEK で現行 / 過去 VMK を再ラップし、本文を再暗号化しません。復旧キーでも同じ変更が可能です。VMK ローテーションでは新 VMK を生成し、現在のメモ Vault の全アイテムを再暗号化します。過去の VMK は暗号化履歴 / 既存添付 / オフライン端末のためにラップした状態で保持します。既に取得した過去データへのアクセスを消す操作ではありません。
 
+### 鍵ローテーションの実装経路とデータの鍵依存関係
+
+現行コードのローテーション経路は、方式と対象スコープごとに次のとおり分担しています。
+
+1. **同期保管庫（`passkeyAccess`）の VAK + 個人 `notes` VMK ローテーション**:
+   - **UI → クライアント**: `RotationSettings`（`apps/web/src/ui/settings.client.tsx`）→ `VaultLifecycle.rotate` / `publishSyncedRotation`（`apps/web/src/application/vault-lifecycle.client.ts`）→ `rotateVaultWithNewAccessKey` / `rewrapVaults`（`packages/crypto/src/vault-access.ts`、`vault-helpers.ts`）。実行前に進行中の `syncDone` と `writes` を待機し、`requireKeyChangeCloud`（`passkeyAccess` 保管庫はオフライン単独実行を拒否）と `assertPasskey(true)` で再認証します。`rotateVaultWithNewAccessKey` は新しい 256bit `VAK`（`passkeyAccess.keyVersion + 1`）と新しい個人 `notes` `VMK`（`vault.keyVersion + 1`）を同時に生成し、現行・`previous` を含む全 Vault の `master` ラップを新 `VAK` で再ラップ（`recovery` ラップは不変のまま `preservesRecoveryKeys` で保護）し、現在の認証器に PRF があればその 1 件だけを新 `credentials` へ残します。続いて `unlockWithAccessKey` で鍵束の復号可能性を事前検証した後、`createGrantsForDevices`（`apps/web/src/application/device-identity.client.ts`）で全 `approved` 端末向けの新世代署名付き `DeviceKeyGrant` を生成し、`POST /api/keys` へ送信します。
+   - **サーバー → D1**: `POST /api/keys`（`apps/api/src/account-routes.ts`）は `bundleVersion` CAS、`validKeyBundleTransition`（`preservesPasskeyAccess` / `preservesRecoveryKeys` / `n.keyVersion <= v.keyVersion + 1`）、`validateNextAccessKeyUpdate`（`nextAccessKeyVersion === currentAkv + 1`）、および全鍵登録済み `approved` 端末の署名付き Grant を検証し、`D1AccountRepository.updateKeys`（`packages/db/src/accounts.ts`）の単一 D1 バッチで `users.bundle` / `bundle_version` / `access_key_version` 更新・新 Grant の upsert・旧世代 Grant 削除を確定し、`users_key_projection` トリガー（`packages/db/migrations/0002_workspaces.sql`）で `vaults.key_version`（`kind != 'workspace'`）と `vault_keys` を同期更新します。なお API / D1 は `VAK` のみの更新（`n.keyVersion === v.keyVersion` かつ `nextAccessKeyVersion === currentAkv + 1`）も許容しますが、現行クライアントの `rotate` は常に `VAK` と個人 `notes` `VMK` を一括更新します（端末失効と連動した VAK/ワークスペース鍵ローテーション導線は Issue #11 対象）。
+2. **ローカル / 従来パスワード保管庫の VMK / KEK 変更**:
+   - `rotateVault`（`packages/crypto/src/index.ts`）が `vault.keyVersion + 1` の新 VMK のみを生成し、`changePassword` が Argon2id salt / KEK のみを更新して現行・過去 VMK を再ラップします。
+3. **共有ワークスペース鍵のローテーション**:
+   - `VaultWorkspaces.stopSharing`（`apps/web/src/application/vault-workspaces.client.ts`）→ `rotateWorkspace`（`packages/crypto/src/workspaces.ts`）→ `POST /api/workspaces/:id/stop-sharing`（`apps/api/src/workspaces-routes.ts`、`packages/db/src/vaults.ts`）。新鍵を既存連結配列へ追記して `workspace.keyVersion + 1` とし、所有者の現行個人 `notes` `VMK`（`wrapWorkspaceKey`）で再ラップします。
+
+| データ種別 | 暗号化・ラップ鍵（AAD束縛） | ローテーション時の扱いと整合性保証 |
+| --- | --- | --- |
+| 個人ノート現行本文・一覧（`db.items` / D1 `items`・`sync_events` / `navigation`） | 現行個人 `notes` `VMK`（`vaultId`, `keyVersion`） | `rotate()` 内で全対象行を復号・`itemSchema` 検証・新 `keyVersion` で再暗号化し `db.save` でキュー投入。別端末の旧 `keyVersion` 書込みは `D1ItemRepository.push` / `pushPage` が `422 KEY_REFRESH_REQUIRED` で拒否し、クライアントは `connectKeys` → 再解除後に `upgradeQueuedItems` で再暗号化して再送する |
+| 変更履歴・競合スナップショット（`db.revisions` / `item_revisions` / `db.conflicts`） | 作成当時の `VMK`（`vault.previous` で保持） | 再暗号化しない。`unlockWithKey` が `[...vault.previous, vault]` を `${vaultId}:${keyVersion}` で `Unlocked` Map へ展開し、`itemKey` が履歴・競合双方の世代を引く |
+| 未送信オフライン編集（`db.queue`） | 編集時点の `VMK` | ローテーション端末では `rotate()` の再暗号化で新世代へ置換。他端末・`saveKeyBundle` 失敗復帰時の旧世代キューは再解除後の `prepareWrites` → `upgradeQueuedItems` が `itemKey` で復号し現行世代へ再暗号化してから同期する |
+| 添付ファイル（`db.attachments` / D1 `attachments` / R2） | 作成・登録当時の `VMK`（`vaultId`, `keyVersion`） | 登録済み（`uploaded: 1`）は R2 上で不変のまま過去 `VMK` で復号可能。未登録（`uploaded: 0`）は `syncOpenVault` が添付のみの保管庫も走査し、`uploadPendingAttachment` がサーバー既存確認（404 時のみ現行 `VMK` へ再暗号化）のうえ `PUT /api/files/:id` を行う。旧世代での新規 `PUT` は API・D1 とも `422` / 0 行で拒否する |
+| 共有ワークスペース `access`・個人ワークスペースカスタム名（`workspaces`） | 作成・変更時点の個人 `notes` `VMK`（`access.keyVersion`）およびワークスペース鍵 | `workspace.access` はラップ時の個人 `keyVersion` を保持し、`workspaceKeyBytes` が `itemKey` で過去個人 `VMK` も引けるため再ラップ不要。個人ワークスペース名も `decryptWorkspaceName` が `vault.previous` を遡って復号する |
+| 暗号化バックアップ（`createBackup` / `verifyBackup`） | `bundle`（現行・過去 `VMK`）+ マニフェスト（現行個人 `notes` `VMK`） | 混合世代の `items`・`attachments`・共有 `workspaces` を含めて検証・復元可能。`verifyLocalKeys` が `items`/`revisions`/`queue`/`conflicts`/`attachments`/共有 `workspaces` の全世代鍵を事前検証する |
+| `passkeyAccess` / `device_key_grants` | 256bit `VAK`（`accessKeyVersion`）を復旧鍵 / PRF / ECDH Grant で保護 | 他端末が `connect("login")` で新 `passkeyAccess` から外れた PRF パスキーを使った場合も `unwrapWithPrfOrGrant` が `claimDeviceAccessKey` へフォールバックし、新 `accessKeyVersion` の署名付き Grant で開く。`validateRemoteBundle` / `assertRecoveryPaths` は `bundleVersion` と `passkeyAccess.keyVersion` 双方の巻き戻しを拒否し、`getDeviceGrant` / `unwrapVaultAccessKeyForDevice` は旧世代 Grant や失効端末を拒否する |
+
 新しいマスターパスワードは12文字以上に加え、端末内の zxcvbn-ts（共通・英語辞書、キーボード配列、サービス名 `veylo`）でスコア3以上を要求します。新規作成と通常 / 復旧キーでの変更に適用し、既存の保管庫やバックアップの解除には適用しません。強度検査は推測容易な値を減らすための推定で、総当たり耐性を保証するものではありません。パスワードやそのハッシュを外部の照合サービスへ送信しません。
 
 バックアップは鍵束、現行アイテム、添付のダイジェストを VMK で GCM 認証したマニフェスト付きです。個別暗号文の検証に加えて、アイテムの抜き取り・差し替えも検出します。検証完了前にローカルストアを書き換えません。古いバックアップは既存の新しいアイテムや鍵束を上書きしません。

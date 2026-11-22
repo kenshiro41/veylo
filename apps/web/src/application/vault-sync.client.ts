@@ -356,11 +356,18 @@ export class VaultSync {
     const currentVaultId = requireValue(this.actions().notesVault()).id;
     const workspaces = await this.actions().cachedWorkspaces();
     const pendingVaultIds = (await db.queue.toArray()).map((m) => m.item.vaultId);
+    const pendingAttachmentVaultIds = (
+      await db.attachments.where("uploaded").equals(0).toArray()
+    ).map((r) => r.asset.vaultId);
     const workspaceId = workspaces.find((entry) => entry.id === currentVaultId && entry.access)?.id;
     const socket = this.runtime.socket?.selective ? this.runtime.socket : undefined;
     const legacyPull = (work.cursor ?? 0) > (await this.syncCursor(workspaceId));
     const pull = legacyPull || (!socket && work.pull === true);
-    for (const vaultId of new Set([currentVaultId, ...pendingVaultIds]))
+    for (const vaultId of new Set([
+      currentVaultId,
+      ...pendingVaultIds,
+      ...pendingAttachmentVaultIds,
+    ]))
       await this.syncVault(vaultId, currentVaultId, workspaces, pull);
     if (!socket) return this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()));
     if (socket === this.runtime.socket) await this.syncStreams(socket, work, currentVaultId);

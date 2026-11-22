@@ -1,8 +1,8 @@
 import { expect, it } from "vite-plus/test";
-import { type DeviceKeyGrant, keyBundleSchema } from "@veylo/shared";
+import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { D1AccountRepository, database, eq, schema } from "./index";
-import { accounts, register, registerFixtureHooks } from "./db.fixture";
+import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
+import { accounts, mutation, register, registerFixtureHooks } from "./db.fixture";
 
 registerFixtureHooks();
 
@@ -417,4 +417,218 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   ).toBe(true);
   const recDb = new D1AccountRepository(d1, recSess, 300_000);
   expect((await recDb.getDeviceGrant(user.bundle.id, recDev))?.grant.id).toBe(validRecGrant.id);
+});
+
+async function setupSyncedAccountForRotation() {
+  const userId = crypto.randomUUID();
+  const personalVaultId = crypto.randomUUID();
+  const dev1 = crypto.randomUUID();
+  const session1 = crypto.randomUUID();
+  const syncedBundle = keyBundleSchema.parse({
+    v: 1,
+    id: userId,
+    kdf: null,
+    vaults: [
+      {
+        id: personalVaultId,
+        kind: "notes",
+        keyVersion: 1,
+        previous: [],
+        master: envelope,
+        recovery: envelope,
+      },
+    ],
+    passkeyAccess: { v: 1, keyVersion: 1, recovery: envelope, credentials: [] },
+  });
+  await accounts.register({
+    bundle: syncedBundle,
+    deviceId: dev1,
+    deviceHash: crypto.randomUUID(),
+    name: "dev1",
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+    accessKeyVersion: 1,
+    deviceGrant: makeGrant(dev1, dev1, 1),
+    sessionHash: session1,
+    expiresAt: Date.now() + 600_000,
+    credential: {
+      id: crypto.randomUUID(),
+      publicKey: "AAAA",
+      counter: 0,
+      transports: ["internal"],
+    },
+  });
+  return { userId, personalVaultId, dev1, session1, syncedBundle };
+}
+
+async function addApprovedDevice(
+  db: D1AccountRepository,
+  userId: string,
+  approverDeviceId: string,
+  name: string,
+) {
+  const deviceId = crypto.randomUUID();
+  const sessionHash = crypto.randomUUID();
+  await accounts.addDevice({
+    id: deviceId,
+    userId,
+    tokenHash: crypto.randomUUID(),
+    name,
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  await accounts.startPasskeySession(
+    {
+      id: sessionHash,
+      userId,
+      deviceId,
+      expiresAt: Date.now() + 600_000,
+      reauthAt: Date.now(),
+      createdAt: Date.now(),
+    },
+    (await db.listPasskeys(userId))[0].id,
+  );
+  expect(
+    await db.approveDevice(userId, deviceId, {
+      approverDeviceId,
+      targetKeyFingerprint: fp,
+      expectedAccessKeyVersion: 1,
+      grant: makeGrant(deviceId, approverDeviceId, 1),
+    }),
+  ).toBe(true);
+  return { deviceId, sessionHash };
+}
+
+function buildRotatedBundle(bundle: KeyBundle, vaultVersion: number, accessKeyVersion: number) {
+  const vault = bundle.vaults[0];
+  return keyBundleSchema.parse({
+    ...bundle,
+    vaults: [
+      {
+        ...vault,
+        keyVersion: vaultVersion,
+        previous: Array.from({ length: vaultVersion - 1 }, (_, i) => ({
+          keyVersion: i + 1,
+          master: envelope,
+          recovery: envelope,
+        })),
+      },
+    ],
+    passkeyAccess: { v: 1, keyVersion: accessKeyVersion, recovery: envelope, credentials: [] },
+  });
+}
+
+it("synchronizes vault projections, grant lifecycle, item/attachment guards, and VAK-only updates on rotation", async () => {
+  const { userId, personalVaultId, dev1, session1, syncedBundle } =
+    await setupSyncedAccountForRotation();
+  const db1 = new D1AccountRepository(d1, session1, 300_000);
+  const dev2 = await addApprovedDevice(db1, userId, dev1, "dev2");
+  const devRevoked = await addApprovedDevice(db1, userId, dev1, "devRevoked");
+  expect(await db1.changeDevice(userId, devRevoked.deviceId, "revoke")).toBe(true);
+
+  const workspaceId = crypto.randomUUID();
+  await db1.createWorkspace(userId, {
+    id: workspaceId,
+    ownerId: userId,
+    metadata: envelope,
+    access: { vaultId: personalVaultId, keyVersion: 1, wrappedKey: envelope },
+  });
+
+  const rotatedV2 = buildRotatedBundle(syncedBundle, 2, 2);
+  expect(
+    await db1.updateKeys(userId, rotatedV2, 1, {
+      nextAccessKeyVersion: 2,
+      grants: [makeGrant(dev1, dev1, 2), makeGrant(dev2.deviceId, dev1, 2)],
+    }),
+  ).toMatchObject({ accessKeyVersion: 2, bundleVersion: 2 });
+
+  expect((await db1.vault(userId, personalVaultId))?.keyVersion).toBe(2);
+  expect((await db1.vault(userId, workspaceId))?.keyVersion).toBe(1);
+  const projectedKeys = await database(d1)
+    .select()
+    .from(schema.vaultKeys)
+    .where(eq(schema.vaultKeys.vaultId, personalVaultId))
+    .all();
+  expect(projectedKeys.map((row) => row.keyVersion).toSorted((a, b) => a - b)).toEqual([1, 2]);
+
+  const grants = await database(d1)
+    .select()
+    .from(schema.deviceKeyGrants)
+    .where(eq(schema.deviceKeyGrants.userId, userId))
+    .all();
+  expect(
+    grants
+      .map((g) => `${g.targetDeviceId}:${g.accessKeyVersion}`)
+      .toSorted((a, b) => a.localeCompare(b)),
+  ).toEqual([`${dev1}:2`, `${dev2.deviceId}:2`].toSorted((a, b) => a.localeCompare(b)));
+
+  const db2 = new D1AccountRepository(d1, dev2.sessionHash, 300_000);
+  expect((await db2.getDeviceGrant(userId, dev2.deviceId))?.grant.accessKeyVersion).toBe(2);
+  expect(
+    await new D1AccountRepository(d1, devRevoked.sessionHash, 300_000).getDeviceGrant(
+      userId,
+      devRevoked.deviceId,
+    ),
+  ).toBeUndefined();
+
+  const itemRepo = new D1ItemRepository(d1, session1);
+  await expect(itemRepo.push(userId, mutation(personalVaultId))).rejects.toThrow(
+    "KEY_REFRESH_REQUIRED",
+  );
+  const v2Mut = mutation(personalVaultId);
+  expect(
+    await itemRepo.push(userId, { ...v2Mut, item: { ...v2Mut.item, keyVersion: 2 } }),
+  ).toMatchObject({ ok: true });
+
+  expect(
+    (
+      await db1.addAttachment(
+        {
+          id: crypto.randomUUID(),
+          userId,
+          vaultId: personalVaultId,
+          objectKey: "k1",
+          createdAt: 1,
+        },
+        1,
+      )
+    ).meta.changes,
+  ).toBe(0);
+  expect(
+    (
+      await db1.addAttachment(
+        {
+          id: crypto.randomUUID(),
+          userId,
+          vaultId: personalVaultId,
+          objectKey: "k2",
+          createdAt: 1,
+        },
+        2,
+      )
+    ).meta.changes,
+  ).toBe(1);
+
+  expect(await db1.upsertSelfGrant(userId, dev1, makeGrant(dev1, dev1, 1))).toBe(false);
+  await database(d1)
+    .update(schema.deviceKeyGrants)
+    .set({ accessKeyVersion: 1 })
+    .where(eq(schema.deviceKeyGrants.targetDeviceId, dev2.deviceId));
+  expect(await db2.hasDeviceGrant(userId, dev2.deviceId)).toBe(false);
+  expect(await db2.getDeviceGrant(userId, dev2.deviceId)).toBeUndefined();
+
+  const vakOnlyV3 = buildRotatedBundle(syncedBundle, 2, 3);
+  expect(
+    await db1.updateKeys(userId, vakOnlyV3, 2, {
+      nextAccessKeyVersion: 3,
+      grants: [makeGrant(dev1, dev1, 3), makeGrant(dev2.deviceId, dev1, 3)],
+    }),
+  ).toMatchObject({ accessKeyVersion: 3, bundleVersion: 3 });
+  expect((await db1.vault(userId, personalVaultId))?.keyVersion).toBe(2);
+  expect((await db2.getDeviceGrant(userId, dev2.deviceId))?.grant.accessKeyVersion).toBe(3);
 });

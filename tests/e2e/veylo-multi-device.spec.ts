@@ -4,6 +4,7 @@ import { humanCookie } from "../fixtures/human";
 import {
   deviceGrantClaimResponseSchema,
   deviceSchema,
+  keyResponseSchema,
   sessionSchema,
 } from "../../packages/shared/src/index";
 
@@ -344,5 +345,93 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
   tamperClaim = false;
   await device2.page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("鍵共有負例テスト");
+  await device2.ctx.close();
+});
+
+async function syncAndUnlockWithPasskey(page: Page, expectedTitle: string) {
+  if (await page.locator(".sync-button").isVisible()) await page.locator(".sync-button").click();
+  await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue(expectedTitle);
+}
+
+async function addNativePrfPasskey(
+  page: Page,
+  auth: AuthHandle,
+  name: string,
+  syncFrom?: AuthHandle,
+) {
+  let nextAuth = auth;
+  await page.route(
+    "**/api/auth/passkeys/options",
+    async (route) => {
+      if (syncFrom) await copyCredentials(auth, syncFrom);
+      await auth.cdp.send("WebAuthn.removeVirtualAuthenticator", {
+        authenticatorId: auth.authenticatorId,
+      });
+      nextAuth = await passkey(page, true);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await openDeviceSettings(page);
+  await openPasskeyManager(page);
+  await page.getByLabel("パスキー名（任意）").fill(name);
+  await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
+  await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  return nextAuth;
+}
+
+test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallback and keeps sync active", async ({
+  page,
+  browser,
+}) => {
+  const { auth: initialAuth, recovery } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("ローテーション前メモ");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  const device2 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device2.auth, initialAuth);
+  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  await copyCredentials(initialAuth, device2.auth);
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("ローテーション前メモ");
+
+  // Give both devices independent native PRF passkeys (CDP addCredential does not carry PRF secrets).
+  device2.auth = await addNativePrfPasskey(
+    device2.page,
+    device2.auth,
+    "端末2 PRFキー",
+    initialAuth,
+  );
+  await syncAndUnlockWithPasskey(page, "ローテーション前メモ");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await addNativePrfPasskey(page, initialAuth, "端末1 PRFキー");
+
+  // Device 1 rotates keys (dropping Device 2's PRF key from passkeyAccess.credentials).
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByText("詳細設定", { exact: true }).click();
+  await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  const keysAfter = keyResponseSchema.parse((await api(page, "/keys")).body);
+  expect(keysAfter.bundle.vaults[0]?.keyVersion).toBe(2);
+  expect(keysAfter.bundle.passkeyAccess?.keyVersion).toBe(2);
+  expect(keysAfter.bundle.passkeyAccess?.credentials).toHaveLength(1);
+
+  await page.getByLabel("ページタイトル").fill("ローテーション後メモ");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  // Device 2 syncs -> locks due to new bundle -> unlocks with its dropped PRF passkey via DeviceKeyGrant fallback.
+  await syncAndUnlockWithPasskey(device2.page, "ローテーション後メモ");
+
+  await device2.page.locator(".bn-editor").click();
+  await device2.page.keyboard.type("Device2 post-rotation sync");
+  await expect(device2.page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator(".bn-editor")).toContainText("Device2 post-rotation sync");
+
   await device2.ctx.close();
 });

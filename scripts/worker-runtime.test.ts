@@ -14,7 +14,25 @@ import {
   receive,
 } from "./worker-runtime.fixture";
 import { requireValue } from "../tests/fixtures/required";
-import { eventSchema, pageSocketMessageSchema, pullSchema } from "../packages/shared/src/index";
+import {
+  deviceChallengeSchema,
+  deviceGrantClaimResponseSchema,
+  deviceSchema,
+  eventSchema,
+  pageSocketMessageSchema,
+  pullSchema,
+} from "../packages/shared/src/index";
+import {
+  encryptAttachment,
+  generateDeviceKeyPair,
+  generateRecoveryKey,
+  rotateVaultWithNewAccessKey,
+  setupSyncedVault,
+  signDeviceProof,
+  unlockWithAccessKey,
+  unwrapVaultAccessKeyForDevice,
+  wrapVaultAccessKeyForDevice,
+} from "../packages/crypto/src/index";
 import { expect, test } from "bun:test";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
@@ -306,3 +324,268 @@ function closedAccess(socket: Awaited<ReturnType<typeof connect>>) {
     socket.addEventListener("close", ({ reason }) => resolve(reason), { once: true });
   });
 }
+
+async function seedSyncedRotationAccount(recoveryKey: string) {
+  const synced = await setupSyncedVault(recoveryKey);
+  const devices = [
+    { id: crypto.randomUUID(), token: "rot-dev1" },
+    { id: crypto.randomUUID(), token: "rot-dev2" },
+    { id: crypto.randomUUID(), token: "rot-dev3" },
+  ];
+  const dev1 = await generateDeviceKeyPair(devices[0].id);
+  const dev2 = await generateDeviceKeyPair(devices[1].id);
+  const dev3 = await generateDeviceKeyPair(devices[2].id);
+  const pairs = [dev1, dev2, dev3];
+  const now = Date.now();
+  await db.batch([
+    db
+      .prepare("INSERT INTO users (id, bundle, access_key_version, created_at) VALUES (?, ?, 1, ?)")
+      .bind(synced.bundle.id, JSON.stringify(synced.bundle), now),
+    db
+      .prepare(
+        "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
+      )
+      .bind(synced.bundle.vaults[0].id, synced.bundle.id, now),
+    ...devices.flatMap((d, idx) => [
+      db
+        .prepare(
+          `INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at,
+            sign_public_key, encrypt_public_key, key_fingerprint, approved_at, approved_by_device_id)
+           VALUES (?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          d.id,
+          synced.bundle.id,
+          d.id,
+          `dev-${idx + 1}`,
+          now,
+          now,
+          pairs[idx].signPublicKey,
+          pairs[idx].encryptPublicKey,
+          pairs[idx].fingerprint,
+          now,
+          devices[0].id,
+        ),
+    ]),
+  ]);
+  for (const [idx, d] of devices.entries()) {
+    const grant = await wrapVaultAccessKeyForDevice({
+      vakBytes: synced.vakBytes,
+      userId: synced.bundle.id,
+      approverDeviceId: dev1.deviceId,
+      approverSignKey: dev1.signPrivateKey,
+      approverSignPublicKey: dev1.signPublicKey,
+      targetDeviceId: pairs[idx].deviceId,
+      targetSignPublicKey: pairs[idx].signPublicKey,
+      targetEncryptPublicKey: pairs[idx].encryptPublicKey,
+      accessKeyVersion: 1,
+    });
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(await tokenHash(d.token), synced.bundle.id, d.id, now + 600_000, now, now),
+      db
+        .prepare(
+          `INSERT INTO device_key_grants
+            (id, user_id, target_device_id, approver_device_id, approver_kind, access_key_version,
+             ephemeral_public_key, wrapped_key, signature, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          grant.id,
+          synced.bundle.id,
+          grant.targetDeviceId,
+          grant.approverDeviceId,
+          grant.approverKind,
+          grant.accessKeyVersion,
+          grant.ephemeralPublicKey,
+          JSON.stringify(grant.wrappedKey),
+          grant.signature,
+          grant.createdAt,
+        ),
+    ]);
+  }
+  return { synced, pairs, tokens: devices.map((d) => d.token) };
+}
+
+test("workerd enforces VAK+VMK rotation across D1, R2, WebSocket, grants, and revoked devices", async () => {
+  const recoveryKey = generateRecoveryKey();
+  const { synced, pairs, tokens } = await seedSyncedRotationAccount(recoveryKey);
+  const [dev1, dev2, dev3] = pairs;
+  const [tok1, tok2, tok3] = tokens;
+  const h1 = { Cookie: `__Host-veylo_session=${tok1}` };
+  const h2 = { Cookie: `__Host-veylo_session=${tok2}` };
+  const h3 = { Cookie: `__Host-veylo_session=${tok3}` };
+  const vaultId = synced.bundle.vaults[0].id;
+  const v1Item = encryptedItem({ vaultId });
+  const v1Asset = await encryptAttachment(
+    requireValue(synced.keys.get(vaultId)),
+    vaultId,
+    1,
+    new Uint8Array([1, 2, 3]),
+  );
+
+  expect(
+    (await request("/sync", { method: "POST", headers: h1, body: JSON.stringify({ id: v1Item.revisionId, baseVersion: 0, item: v1Item }) })).status,
+  ).toBe(200);
+  expect(
+    (await request(`/files/${v1Asset.id}`, { method: "PUT", headers: h1, body: JSON.stringify(v1Asset) })).status,
+  ).toBe(200);
+  expect(
+    (await request(`/devices/${dev3.deviceId}/revoke`, { method: "POST", headers: h1, body: "{}" })).status,
+  ).toBe(200);
+
+  const dev1Ws = await connect(tok1);
+  const dev2Ws = await connect(tok2);
+  try {
+    expect((await request("/keys", { headers: h3 })).status).toBe(401);
+    expect((await request(`/files/${v1Asset.id}`, { headers: h3 })).status).toBe(401);
+    expect((await request("/devices/grant/claim", { method: "POST", headers: h3, body: "{}" })).status).toBe(401);
+    expect((await request("/sync/socket", { headers: { ...h3, Upgrade: "websocket" } })).status).toBe(401);
+
+    const listed = deviceSchema.array().parse(await (await request("/devices", { headers: h1 })).json());
+    const rotated = await rotateVaultWithNewAccessKey(synced.bundle, vaultId, recoveryKey);
+    const v2Grants = await Promise.all(
+      listed
+        .filter((d) => d.status === "approved" && d.signPublicKey && d.encryptPublicKey)
+        .map((d) =>
+          wrapVaultAccessKeyForDevice({
+            vakBytes: rotated.vakBytes,
+            userId: synced.bundle.id,
+            approverDeviceId: dev1.deviceId,
+            approverSignKey: dev1.signPrivateKey,
+            approverSignPublicKey: dev1.signPublicKey,
+            targetDeviceId: d.id,
+            targetSignPublicKey: requireValue(d.signPublicKey),
+            targetEncryptPublicKey: requireValue(d.encryptPublicKey),
+            accessKeyVersion: 2,
+          }),
+        ),
+    );
+    expect(v2Grants.map((g) => g.targetDeviceId).toSorted((a, b) => a.localeCompare(b))).toEqual(
+      [dev1.deviceId, dev2.deviceId].toSorted((a, b) => a.localeCompare(b)),
+    );
+
+    const updateRes = await request("/keys", {
+      method: "POST",
+      headers: h1,
+      body: JSON.stringify({
+        bundle: rotated.bundle,
+        baseVersion: 1,
+        nextAccessKeyVersion: 2,
+        grants: v2Grants,
+      }),
+    });
+    expect(updateRes.status).toBe(200);
+    expect(await updateRes.json()).toEqual({ version: 2 });
+
+    expect(await db.prepare("SELECT access_key_version FROM users WHERE id = ?").bind(synced.bundle.id).first("access_key_version")).toBe(2);
+    expect(await db.prepare("SELECT key_version FROM vaults WHERE id = ?").bind(vaultId).first("key_version")).toBe(2);
+    expect(
+      await db.prepare("SELECT count(*) AS count FROM device_key_grants WHERE user_id = ? AND access_key_version = 1").bind(synced.bundle.id).first("count"),
+    ).toBe(0);
+
+    const optsRes = await request("/devices/grant/options", {
+      method: "POST",
+      headers: h2,
+      body: "{}",
+    });
+    const opts = deviceChallengeSchema.parse(await optsRes.json());
+    const challengeCookie = requireValue(optsRes.headers.get("Set-Cookie")).split(";")[0];
+    const proof = await signDeviceProof(dev2.signPrivateKey, {
+      purpose: "device-grant",
+      challenge: opts.challenge,
+      deviceId: dev2.deviceId,
+      signPublicKey: dev2.signPublicKey,
+      encryptPublicKey: dev2.encryptPublicKey,
+    });
+    const claimRes = await request("/devices/grant/claim", {
+      method: "POST",
+      headers: { Cookie: `__Host-veylo_session=${tok2}; ${challengeCookie}` },
+      body: JSON.stringify({
+        deviceProof: {
+          deviceId: dev2.deviceId,
+          signPublicKey: dev2.signPublicKey,
+          encryptPublicKey: dev2.encryptPublicKey,
+          signature: proof,
+        },
+      }),
+    });
+    expect(claimRes.status).toBe(200);
+    const claimed = deviceGrantClaimResponseSchema.parse(await claimRes.json());
+    const unwrappedVak = await unwrapVaultAccessKeyForDevice({
+      grant: claimed.grant,
+      userId: synced.bundle.id,
+      approverPublicKey: requireValue(claimed.approverSignPublicKey),
+      targetDevice: dev2,
+      expectedAccessKeyVersion: 2,
+    });
+    expect(unwrappedVak).toEqual(rotated.vakBytes);
+
+    const staleSelf = await wrapVaultAccessKeyForDevice({
+      vakBytes: synced.vakBytes,
+      userId: synced.bundle.id,
+      approverDeviceId: dev2.deviceId,
+      approverSignKey: dev2.signPrivateKey,
+      approverSignPublicKey: dev2.signPublicKey,
+      targetDeviceId: dev2.deviceId,
+      targetSignPublicKey: dev2.signPublicKey,
+      targetEncryptPublicKey: dev2.encryptPublicKey,
+      accessKeyVersion: 1,
+    });
+    expect(
+      (await request("/devices/grant/self", { method: "POST", headers: h2, body: JSON.stringify({ grant: staleSelf }) })).status,
+    ).toBe(409);
+
+    const staleItem = { ...v1Item, revisionId: crypto.randomUUID(), keyVersion: 1 };
+    expect(
+      (await request("/sync", { method: "POST", headers: h1, body: JSON.stringify({ id: staleItem.revisionId, baseVersion: 1, item: staleItem }) })).status,
+    ).toBe(422);
+    const wsError = receive(dev1Ws, "error");
+    dev1Ws.send(JSON.stringify({ id: staleItem.revisionId, baseVersion: 1, item: staleItem }));
+    expect(JSON.parse(await wsError)).toMatchObject({ type: "error", status: 422 });
+    const staleAssetId = crypto.randomUUID();
+    expect(
+      (
+        await request(`/files/${staleAssetId}`, {
+          method: "PUT",
+          headers: h1,
+          body: JSON.stringify({ ...v1Asset, id: staleAssetId, keyVersion: 1 }),
+        })
+      ).status,
+    ).toBe(422);
+
+    const v2Keys = await unlockWithAccessKey(rotated.bundle, unwrappedVak);
+    const v2Item = { ...v1Item, revisionId: crypto.randomUUID(), keyVersion: 2 };
+    expect(
+      (await request("/sync", { method: "POST", headers: h1, body: JSON.stringify({ id: v2Item.revisionId, baseVersion: 1, item: v2Item }) })).status,
+    ).toBe(200);
+    const wsItem = { ...v1Item, revisionId: crypto.randomUUID(), keyVersion: 2 };
+    const wsAck = receive(dev2Ws, "ack");
+    dev2Ws.send(JSON.stringify({ id: wsItem.revisionId, baseVersion: 2, item: wsItem }));
+    expect(eventMessage(await wsAck).version).toBe(3);
+
+    const v2Asset = await encryptAttachment(
+      requireValue(v2Keys.get(vaultId)),
+      vaultId,
+      2,
+      new Uint8Array([4, 5, 6]),
+    );
+    expect(
+      (await request(`/files/${v2Asset.id}`, { method: "PUT", headers: h2, body: JSON.stringify(v2Asset) })).status,
+    ).toBe(200);
+    expect((await request(`/files/${v1Asset.id}`, { headers: h2 })).status).toBe(200);
+    expect((await request(`/files/${v2Asset.id}`, { headers: h1 })).status).toBe(200);
+
+    synced.vakBytes.fill(0);
+    rotated.vakBytes.fill(0);
+    unwrappedVak.fill(0);
+    synced.keys.clear();
+    v2Keys.clear();
+  } finally {
+    dev1Ws.close(1000);
+    dev2Ws.close(1000);
+  }
+}, 20000);

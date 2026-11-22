@@ -19,7 +19,6 @@ import {
 } from "@veylo/crypto";
 import { encryptPage } from "./vault-stream.client";
 import {
-  type DeviceKeyGrant,
   type EncryptedItem,
   type KeyBundle,
   type Session,
@@ -391,49 +390,79 @@ export class VaultLifecycle {
     window.dispatchEvent(new Event("veylo:locked"));
   };
 
-  private async publishSyncedRotation(
-    bundle: KeyBundle,
-    vaultId: string,
-    recoveryKey: string,
-    cloud: boolean,
+  private async uploadSyncedRotation(
+    rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>,
   ) {
-    let prfKey: PasskeyKey | undefined;
-    if (cloud) prfKey = await assertPasskey(true);
+    const identity = await loadDeviceIdentity();
+    const grants = identity
+      ? await createGrantsForDevices({
+          vakBytes: rotated.vakBytes,
+          userId: rotated.bundle.id,
+          approver: identity,
+          targets: await api.v1.devices.list(),
+          accessKeyVersion: rotated.accessKeyVersion,
+        })
+      : [];
+    const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
+    const result = await api.v1.keys.update({
+      bundle: rotated.bundle,
+      baseVersion,
+      nextAccessKeyVersion: rotated.accessKeyVersion,
+      grants,
+    });
+    return result.version;
+  }
+
+  private async publishSyncedRotation(params: {
+    bundle: KeyBundle;
+    vaultId: string;
+    recoveryKey: string;
+    cloud: boolean;
+    epoch: number;
+  }) {
+    const { bundle, vaultId, recoveryKey, cloud, epoch } = params;
+    const prfKey = cloud ? await assertPasskey(true) : undefined;
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
+    let opened: Unlocked | undefined;
     try {
-      let version: number | undefined;
-      if (cloud) {
-        const identity = await loadDeviceIdentity();
-        let grants: DeviceKeyGrant[] = [];
-        if (identity) {
-          const devices = await api.v1.devices.list();
-          grants = await createGrantsForDevices({
-            vakBytes: rotated.vakBytes,
-            userId: rotated.bundle.id,
-            approver: identity,
-            targets: devices,
-            accessKeyVersion: rotated.accessKeyVersion,
-          });
-        }
-        const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
-        const result = await api.v1.keys.update({
-          bundle: rotated.bundle,
-          baseVersion,
-          nextAccessKeyVersion: rotated.accessKeyVersion,
-          grants,
-        });
-        version = result.version;
-      }
-      const opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
+      this.actions().assertNotLocked(epoch);
+      const version = cloud ? await this.uploadSyncedRotation(rotated) : undefined;
       return { next: rotated.bundle, version, opened, sealedVak };
+    } catch (error) {
+      opened?.clear();
+      throw error;
     } finally {
       rotated.vakBytes.fill(0);
     }
   }
 
+  private async reencryptVaultItems(
+    vaultId: string,
+    keyVersion: number,
+    opened: Unlocked,
+    epoch: number,
+  ) {
+    for (const row of await db.items.toArray()) {
+      if (row.item.vaultId !== vaultId) continue;
+      this.actions().assertNotLocked(epoch);
+      const value = await decryptItem(itemKey(opened, row.item), row.item);
+      itemSchema.parse(value);
+      await db.save(
+        await encryptPage(
+          requireValue(opened.get(vaultId)),
+          { vaultId, keyVersion, id: row.id, deleted: row.item.deleted },
+          value,
+        ),
+      );
+    }
+  }
+
   rotate = async (vaultId: string, password: string, recoveryKey: string) => {
     let epoch = this.runtime.lockGeneration;
+    await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+    this.actions().assertNotLocked(epoch);
     const bundle = requireValue(useVault.getState().bundle);
     const cloud = await this.actions().requireKeyChangeCloud();
     window.dispatchEvent(new Event("veylo:flush"));
@@ -450,7 +479,13 @@ export class VaultLifecycle {
       let version: number | undefined;
       let sealedVak: SealedVak | undefined;
       if (bundle.passkeyAccess) {
-        const res = await this.publishSyncedRotation(bundle, vaultId, recoveryKey, cloud);
+        const res = await this.publishSyncedRotation({
+          bundle,
+          vaultId,
+          recoveryKey,
+          cloud,
+          epoch,
+        });
         next = res.next;
         version = res.version;
         opened = res.opened;
@@ -468,19 +503,7 @@ export class VaultLifecycle {
       this.actions().assertNotLocked(epoch);
       await this.actions().saveKeyBundle(next, version);
       const vault = requireValue(next.vaults.find((v) => v.id === vaultId));
-      for (const row of await db.items.toArray())
-        if (row.item.vaultId === vaultId) {
-          this.actions().assertNotLocked(epoch);
-          const value = await decryptItem(itemKey(opened, row.item), row.item);
-          itemSchema.parse(value);
-          await db.save(
-            await encryptPage(
-              requireValue(opened.get(vaultId)),
-              { vaultId, keyVersion: vault.keyVersion, id: row.id, deleted: row.item.deleted },
-              value,
-            ),
-          );
-        }
+      await this.reencryptVaultItems(vaultId, vault.keyVersion, opened, epoch);
       this.actions().assertNotLocked(epoch);
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;

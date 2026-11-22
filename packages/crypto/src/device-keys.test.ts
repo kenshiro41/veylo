@@ -2,23 +2,33 @@ import { expect, it } from "vite-plus/test";
 import {
   deviceGrantSignTranscript,
   deviceRecoveryTranscript,
+  preservesPasskeyAccess,
+  preservesRecoveryKeys,
   recoveryRegistrationTranscript,
+  requireValue,
 } from "@veylo/shared";
 import {
   addPasskeyWrapWithAccessKey,
   computeDeviceFingerprint,
+  createBackup,
+  decryptAttachment,
   decryptItem,
+  decryptWorkspaceName,
   derivePasskeyKey,
   deriveRecoveryAuthKeyPair,
   deriveRecoveryPublicKey,
   enableDeviceKeyAccess,
+  encryptAttachment,
   encryptItem,
+  encryptWorkspaceName,
   encode,
   decode,
   generateDeviceKeyPair,
   generateRecoveryKey,
   itemKey,
+  newWorkspace,
   rotateVaultWithNewAccessKey,
+  rotateWorkspace,
   setup,
   setupSyncedVault,
   signDeviceProof,
@@ -26,9 +36,11 @@ import {
   unlock,
   unlockWithAccessKey,
   unlockWithPasskey,
+  unlockWorkspaces,
   unwrapAccessKeyWithPasskey,
   unwrapAccessKeyWithRecovery,
   unwrapVaultAccessKeyForDevice,
+  verifyBackup,
   verifyDeviceGrantSignature,
   verifyDeviceProof,
   verifyRecoverySignature,
@@ -420,4 +432,118 @@ it("rejects tampered grant fields, re-signed key substitutions, cross-target div
     }),
   ).rejects.toThrow("世代");
   created.vakBytes.fill(0);
+});
+
+it("maintains multi-generation VAK+VMK rotation across items, attachments, workspaces, and backups", async () => {
+  const recoveryKey = generateRecoveryKey();
+  const prf1 = {
+    id: "prf-v1",
+    key: await derivePasskeyKey(crypto.getRandomValues(new Uint8Array(32)), "prf-v1"),
+  };
+  const prf2 = {
+    id: "prf-v2",
+    key: await derivePasskeyKey(crypto.getRandomValues(new Uint8Array(32)), "prf-v2"),
+  };
+  const created = await setupSyncedVault(recoveryKey, prf1);
+  const vaultId = created.bundle.vaults[0].id;
+  const personalName = await encryptWorkspaceName(
+    requireValue(created.keys.get(vaultId)),
+    vaultId,
+    "My Personal Notes",
+  );
+  const shared = await newWorkspace(created.bundle, created.keys, "Team Space");
+  const itemV1 = await encryptItem(
+    itemKey(created.keys, { vaultId, keyVersion: 1 }),
+    vaultId,
+    1,
+    crypto.randomUUID(),
+    { title: "v1 note" },
+  );
+  const assetV1 = await encryptAttachment(
+    requireValue(created.keys.get(vaultId)),
+    vaultId,
+    1,
+    new Uint8Array([1, 2, 3]),
+  );
+
+  const rotated2 = await rotateVaultWithNewAccessKey(created.bundle, vaultId, recoveryKey, prf2);
+  expect(preservesRecoveryKeys(created.bundle, rotated2.bundle)).toBe(true);
+  expect(preservesPasskeyAccess(created.bundle, rotated2.bundle)).toBe(true);
+  expect(preservesRecoveryKeys(rotated2.bundle, created.bundle)).toBe(false);
+  expect(preservesPasskeyAccess(rotated2.bundle, created.bundle)).toBe(false);
+
+  await expect(unlockWithAccessKey(rotated2.bundle, created.vakBytes)).rejects.toThrow();
+  await expect(unlockWithPasskey(rotated2.bundle, prf1)).rejects.toThrow();
+  const keys2 = await unlockWithPasskey(rotated2.bundle, prf2);
+  const itemV2 = await encryptItem(
+    itemKey(keys2, { vaultId, keyVersion: 2 }),
+    vaultId,
+    2,
+    crypto.randomUUID(),
+    { title: "v2 note" },
+  );
+  const assetV2 = await encryptAttachment(
+    requireValue(keys2.get(vaultId)),
+    vaultId,
+    2,
+    new Uint8Array([4, 5, 6]),
+  );
+  await expect(decryptItem(itemKey(created.keys, itemV1), itemV2)).rejects.toThrow();
+  await expect(decryptAttachment(created.keys, assetV2)).rejects.toThrow();
+
+  const rotated3 = await rotateVaultWithNewAccessKey(rotated2.bundle, vaultId, recoveryKey);
+  expect(rotated3.accessKeyVersion).toBe(3);
+  expect(rotated3.bundle.vaults[0].keyVersion).toBe(3);
+  expect(rotated3.bundle.passkeyAccess?.credentials).toEqual([]);
+  await expect(unlockWithPasskey(rotated3.bundle, prf2)).rejects.toThrow();
+
+  const keys3 = await unlockWithAccessKey(rotated3.bundle, rotated3.vakBytes);
+  const itemV3 = await encryptItem(
+    itemKey(keys3, { vaultId, keyVersion: 3 }),
+    vaultId,
+    3,
+    crypto.randomUUID(),
+    { title: "v3 note" },
+  );
+  const assetV3 = await encryptAttachment(
+    requireValue(keys3.get(vaultId)),
+    vaultId,
+    3,
+    new Uint8Array([7, 8, 9]),
+  );
+
+  expect(await decryptItem(itemKey(keys3, itemV1), itemV1)).toEqual({ title: "v1 note" });
+  expect(await decryptItem(itemKey(keys3, itemV2), itemV2)).toEqual({ title: "v2 note" });
+  expect(await decryptItem(itemKey(keys3, itemV3), itemV3)).toEqual({ title: "v3 note" });
+  expect(await decryptAttachment(keys3, assetV1)).toEqual(new Uint8Array([1, 2, 3]));
+  expect(await decryptAttachment(keys3, assetV2)).toEqual(new Uint8Array([4, 5, 6]));
+  expect(await decryptAttachment(keys3, assetV3)).toEqual(new Uint8Array([7, 8, 9]));
+
+  const prevKeys = rotated3.bundle.vaults[0].previous.map((v) =>
+    itemKey(keys3, { vaultId, keyVersion: v.keyVersion }),
+  );
+  expect(
+    await decryptWorkspaceName(
+      requireValue(keys3.get(vaultId)),
+      { id: vaultId, ownerId: rotated3.bundle.id, metadata: personalName },
+      prevKeys,
+    ),
+  ).toBe("My Personal Notes");
+  await unlockWorkspaces(keys3, rotated3.bundle, [shared]);
+  const rotatedShared = await rotateWorkspace(rotated3.bundle, keys3, shared);
+  expect(rotatedShared.access.keyVersion).toBe(3);
+  expect(rotatedShared.keyVersion).toBe(2);
+
+  const backup = await createBackup(
+    rotated3.bundle,
+    keys3,
+    [itemV1, itemV2, itemV3],
+    [assetV1, assetV2, assetV3],
+    [rotatedShared],
+  );
+  expect((await verifyBackup(backup, recoveryKey, true)).backup).toEqual(backup);
+
+  created.vakBytes.fill(0);
+  rotated2.vakBytes.fill(0);
+  rotated3.vakBytes.fill(0);
 });

@@ -195,7 +195,7 @@ export class VaultAccount {
       await this.maybeUploadSelfGrant(session, vakBytes, expectedVersion);
       return vakBytes;
     } catch (error) {
-      if (session.hasGrant) {
+      if (session.hasGrant !== false) {
         const claimed = await this.tryClaimGrant(session, expectedVersion);
         if (claimed) return claimed;
       }
@@ -500,9 +500,17 @@ export class VaultAccount {
     (await unlock(b, password, recovery)).clear();
   };
 
+  private isRegisteredVault = async () => {
+    const [userId, keyVersion, bundle] = await Promise.all([
+      db.meta.get("userId"),
+      db.meta.get("keyVersion"),
+      db.bundle(),
+    ]);
+    return Boolean(userId?.value || keyVersion?.value || bundle?.passkeyAccess);
+  };
+
   requireKeyChangeCloud = async () => {
-    const registered =
-      (await db.meta.get("userId"))?.value || (await db.meta.get("keyVersion"))?.value;
+    const registered = await this.isRegisteredVault();
     const { session } = useVault.getState();
     if ((registered || session) && (!session?.approved || !navigator.onLine))
       throw new Error(
@@ -623,8 +631,12 @@ function sessionChanged(previous: Session | null, next: Session) {
 }
 
 function assertRecoveryPaths(local: KeyBundle, remote: KeyBundle) {
-  if (local.passkeyAccess && !remote.passkeyAccess)
-    throw new Error("パスキー解除からパスワード解除への変更を拒否しました");
+  if (local.passkeyAccess) {
+    if (!remote.passkeyAccess)
+      throw new Error("パスキー解除からパスワード解除への変更を拒否しました");
+    if ((remote.passkeyAccess.keyVersion ?? 1) < (local.passkeyAccess.keyVersion ?? 1))
+      throw new Error("鍵バージョンの巻き戻しを検出しました");
+  }
   if (!preservesRecoveryKeys(local, remote))
     throw new Error("これまでの復旧キーで開ける鍵が同期データにありません");
 }
