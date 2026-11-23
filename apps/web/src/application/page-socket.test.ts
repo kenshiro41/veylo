@@ -234,35 +234,55 @@ it("handles resume across CONNECTING, disconnected, and RATE_LIMITED states with
   expect(Socket.instances).toHaveLength(3);
 });
 
-it("skips doomed WebSocket upgrades when Turnstile verification fails and triggers fallback after repeated upgrade failures", async () => {
+it("probes session status on failed upgrades, stops on 401/unapproved, and retries Turnstile only on 4003", async () => {
   const fallback = vi.fn();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 }),
-    ),
-  );
+  const meResponse = {
+    userId: crypto.randomUUID(),
+    deviceId: crypto.randomUUID(),
+    approved: true,
+  };
+  const fetchMock = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ error: "REQUEST_FAILED" }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(meResponse));
+  vi.stubGlobal("fetch", fetchMock);
   connection = new VaultSocket({ changed, status, failed, accessChanged, fallback });
   await vi.advanceTimersByTimeAsync(0);
   Socket.instances[0].close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
   await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith("/api/me", expect.anything());
   expect(Socket.instances).toHaveLength(1);
 
   await vi.advanceTimersByTimeAsync(2000);
-  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(2));
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(Socket.instances).toHaveLength(1);
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => Response.json({ ok: true })),
-  );
-  await vi.advanceTimersByTimeAsync(4000);
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
   Socket.instances[1].close(1006, "");
   expect(fallback).toHaveBeenCalledTimes(1);
+
+  fetchMock.mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+  await vi.advanceTimersByTimeAsync(4000);
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(2));
+  expect(failed).toHaveBeenLastCalledWith(expect.objectContaining({ status: 401 }) as unknown);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(Socket.instances).toHaveLength(2);
+});
+
+it("verifies Turnstile status only when closed with legacy 4003", async () => {
+  const fetchMock = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(
+      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 }),
+    )
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetchMock);
+  const socket = await start();
+  socket.open();
+  socket.close(4003, "TURNSTILE_REQUIRED");
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+  expect(fetchMock).toHaveBeenCalledWith("/api/turnstile/status", expect.anything());
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
 });
 
 it("ignores stale close events and recovers synchronously if ping send throws", async () => {

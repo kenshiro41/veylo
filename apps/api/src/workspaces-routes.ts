@@ -105,7 +105,7 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   return c.json({ ok: true });
 });
 async function notifyWorkspace(c: Ctx, workspaceId?: string) {
-  const { userId, id: sessionId } = currentSession(c);
+  const { userId, id: sessionId, expiresAt: sessionExpiresAt } = currentSession(c);
   const target = { userId, workspaceId, pageId: scopeRoom };
   const context = {
     appOrigin: c.env.APP_ORIGIN,
@@ -120,7 +120,7 @@ async function notifyWorkspace(c: Ctx, workspaceId?: string) {
           ...target,
           type: "workspace",
           sessionId,
-          humanExpiresAt: c.get("turnstileExpiresAt"),
+          sessionExpiresAt,
         }),
       }),
     );

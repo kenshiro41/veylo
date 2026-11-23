@@ -70,7 +70,7 @@ test("不正・存在しない・権限のないページURLは別のメモを�
   await expect(page).toHaveURL(original.href);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
-test("Turnstileの安全確認なしでは認証・同期APIを実行できない", async ({
+test("Turnstileは未認証の認証・匿名APIを保護しつつ、有効なセッションの通常APIは妨げない", async ({
   page,
   context,
   baseURL,
@@ -89,7 +89,12 @@ test("Turnstileの安全確認なしでは認証・同期APIを実行できな�
   const human = (await context.cookies()).find((cookie) => cookie.name === "veylo_human");
   expect(human).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
   await context.clearCookies({ name: "veylo_human" });
-  const blocked = await page.request.get("/api/keys");
-  expect(blocked.status()).toBe(403);
-  expect(await blocked.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
+  expect((await page.request.get("/api/me")).status()).toBe(200);
+  expect((await page.request.get("/api/keys")).status()).toBe(200);
+  const loginBlocked = await page.request.post("/api/auth/login/options", {
+    data: {},
+    headers: { Origin: new URL("/", baseURL).origin, "X-Veylo-Request": "1" },
+  });
+  expect(loginBlocked.status()).toBe(403);
+  expect(await loginBlocked.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
 });

@@ -11,7 +11,16 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
-import { registerFixtureHooks, accounts, items, env, call, result, cookies } from "./api.fixture";
+import {
+  registerFixtureHooks,
+  accounts,
+  items,
+  env,
+  call,
+  result,
+  cookies,
+  webauthn,
+} from "./api.fixture";
 import { jsonBody } from "../../../tests/fixtures/http";
 import { scheduled } from "./index";
 import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
@@ -41,6 +50,21 @@ it.each([
   ["/auth/register/verify", "POST"],
   ["/auth/login/options", "POST"],
   ["/auth/login/verify", "POST"],
+  ["/turnstile/status", "GET"],
+])(
+  "rejects unverified requests to %s even when a valid session cookie is present",
+  async (path, method) => {
+    const response = await call(path, method === "POST" ? {} : undefined, method, {}, false);
+    expect(await result(response)).toEqual({
+      status: 403,
+      body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
+    });
+    expect(accounts.session).not.toHaveBeenCalled();
+    expect(accounts.consumeChallenge).not.toHaveBeenCalled();
+    expect(accounts.register).not.toHaveBeenCalled();
+  },
+);
+it.each([
   ["/auth/reauth/options", "POST"],
   ["/auth/reauth/verify", "POST"],
   ["/sync", "POST"],
@@ -48,28 +72,65 @@ it.each([
   ["/workspaces", "GET"],
   [`/files/${crypto.randomUUID()}`, "GET"],
   [`/pages/${crypto.randomUUID()}/socket`, "GET"],
-])("rejects unverified requests to %s before storage or authentication", async (path, method) => {
-  const response = await call(path, method === "POST" ? {} : undefined, method, {}, false);
-  expect(await result(response)).toEqual({
-    status: 403,
-    body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
-  });
-  expect(accounts.session).not.toHaveBeenCalled();
-  expect(accounts.consumeChallenge).not.toHaveBeenCalled();
-  expect(accounts.register).not.toHaveBeenCalled();
-  expect(items.push).not.toHaveBeenCalled();
-});
-it("rejects expired, forged and differently signed human cookies even with a valid session", async () => {
+])(
+  "rejects anonymous unverified requests to %s before storage or authentication",
+  async (path, method) => {
+    const response = await call(
+      path,
+      method === "POST" ? {} : undefined,
+      method,
+      { Cookie: "" },
+      false,
+    );
+    expect(await result(response)).toEqual({
+      status: 403,
+      body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
+    });
+    expect(accounts.session).not.toHaveBeenCalled();
+    expect(accounts.consumeChallenge).not.toHaveBeenCalled();
+    expect(items.push).not.toHaveBeenCalled();
+  },
+);
+it("rejects expired, forged and differently signed human cookies on auth entrypoints", async () => {
   for (const human of [
     "veylo_human=forged",
     await humanCookie(env.TURNSTILE_SECRET_KEY, false, Date.now() - 1),
     await humanCookie("attacker-key", false),
   ])
     expect(
-      (await call("/keys", undefined, "GET", { Cookie: `veylo_session=x; ${human}` }, false))
-        .status,
+      (
+        await call(
+          "/auth/login/options",
+          {},
+          "POST",
+          { Cookie: `veylo_session=x; ${human}` },
+          false,
+        )
+      ).status,
     ).toBe(403);
   expect(accounts.session).not.toHaveBeenCalled();
+});
+it("allows valid authenticated sessions on data and reauth APIs without Turnstile while enforcing expiry and reauth", async () => {
+  const expired = await humanCookie(env.TURNSTILE_SECRET_KEY, false, Date.now() - 1);
+  const headers = { Cookie: `veylo_session=valid-token; ${expired}` };
+  expect((await call("/me", undefined, "GET", headers, false)).status).toBe(200);
+  expect((await call("/keys", undefined, "GET", headers, false)).status).toBe(200);
+  expect((await call("/devices", undefined, "GET", headers, false)).status).toBe(200);
+  webauthn.generateAuthenticationOptions.mockResolvedValueOnce({ challenge: "reauth-challenge" });
+  expect((await call("/auth/reauth/options", {}, "POST", headers, false)).status).toBe(200);
+  accounts.session.mockResolvedValueOnce(null);
+  expect(await result(await call("/me", undefined, "GET", headers, false))).toEqual({
+    status: 401,
+    body: { error: "SESSION_EXPIRED" },
+  });
+  accounts.session.mockResolvedValueOnce({
+    session: { id: "s", userId: "u", deviceId: "d", reauthAt: 0, expiresAt: Date.now() + 60000 },
+    device: { id: "d", status: "approved" },
+  });
+  expect(await result(await call("/sessions/revoke", {}, "POST", headers, false))).toEqual({
+    status: 403,
+    body: { error: "REAUTH_REQUIRED" },
+  });
 });
 it("validates Turnstile on the server and grants a signed Secure cookie without a login session", async () => {
   env.APP_ORIGIN = "https://vault.example.org";

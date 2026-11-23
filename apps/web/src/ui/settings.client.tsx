@@ -11,6 +11,12 @@ import {
 } from "../application/vault.client";
 import { Modal, Field } from "./components.client";
 import { Icon } from "./icon";
+import {
+  AUTO_LOCK_MINUTES,
+  parseAutoLockMinutes,
+  useAutoLockMinutes,
+  writeAutoLockMinutes,
+} from "./auto-lock";
 import { useAsyncAction } from "./use-async-action";
 import DeviceSettings from "./devices.client";
 import WorkspaceSettings from "./workspace-settings.client";
@@ -164,12 +170,16 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
     </>
   );
 }
+const changeAutoLock: NonNullable<ComponentProps<"select">["onChange"]> = (event) => {
+  writeAutoLockMinutes(parseAutoLockMinutes(event.target.value));
+};
 function useSecuritySettingsModel() {
   const action = useAsyncAction();
-  return { action };
+  const autoLockMinutes = useAutoLockMinutes();
+  return { action, autoLockMinutes };
 }
 function SecuritySettings() {
-  const { action } = useSecuritySettingsModel();
+  const { action, autoLockMinutes } = useSecuritySettingsModel();
   const passkeyVault = useVault((state) => !!state.bundle?.passkeyAccess);
   return (
     <>
@@ -177,7 +187,15 @@ function SecuritySettings() {
         <Icon name="shield" size={28} />
         <div>
           <h3>自動ロック</h3>
-          <p>5分間操作がないと、保管庫は自動でロックされます。</p>
+          <Field label="自動ロックまでの時間">
+            <select value={autoLockMinutes} onChange={changeAutoLock}>
+              {AUTO_LOCK_MINUTES.map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  {minutes}分
+                </option>
+              ))}
+            </select>
+          </Field>
         </div>
       </div>
       {passkeyVault ? (

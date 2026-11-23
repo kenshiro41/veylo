@@ -9,6 +9,7 @@ import {
   watchVault,
 } from "../application/vault.client";
 import { reportFrontendException } from "../application/error-tracking.client";
+import { readAutoLockMinutes, subscribeAutoLockMinutes } from "./auto-lock";
 import { run } from "./use-async-action";
 export function registerServiceWorker(onError: (cause: unknown) => void) {
   if (!("serviceWorker" in navigator)) return;
@@ -34,7 +35,8 @@ export function useAppLifecycle(onLocked: () => void) {
   useEffect(() => {
     let last = Date.now();
     const expired = () => {
-      if (useVault.getState().phase !== "open" || Date.now() - last < 300000) return false;
+      const idleTimeoutMs = readAutoLockMinutes() * 60_000;
+      if (useVault.getState().phase !== "open" || Date.now() - last < idleTimeoutMs) return false;
       run(lockVault);
       return true;
     };
@@ -43,6 +45,9 @@ export function useAppLifecycle(onLocked: () => void) {
     };
     const unsubscribe = useVault.subscribe((state, previous) => {
       if (state.phase === "open" && previous.phase !== "open") last = Date.now();
+    });
+    const unsubscribeAutoLock = subscribeAutoLockMinutes(() => {
+      expired();
     });
     const timer = setInterval(() => {
       if (
@@ -74,9 +79,10 @@ export function useAppLifecycle(onLocked: () => void) {
       if (!useVault.getState().unsaved) return;
       event.preventDefault();
     };
-    const hide = () => run(lockVault);
+    // Lock only this tab on pagehide/BFCache restore so reloading/closing a background tab never locks another open tab.
+    const hide = () => run(() => lockVault(false, false));
     const show = (event: PageTransitionEvent) => {
-      if (event.persisted) run(lockVault);
+      if (event.persisted) run(() => lockVault(false, false));
       else expired();
     };
     window.addEventListener("pointerdown", activity);
@@ -91,6 +97,7 @@ export function useAppLifecycle(onLocked: () => void) {
       clearInterval(timer);
       clearInterval(polling);
       unsubscribe();
+      unsubscribeAutoLock();
       window.removeEventListener("pointerdown", activity);
       window.removeEventListener("keydown", activity);
       window.removeEventListener("focus", expired);

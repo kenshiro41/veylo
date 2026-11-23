@@ -87,6 +87,7 @@ function buildAccountGroup(
     updatePassword: account.updatePassword,
     backup: account.backup,
     restore: account.restore,
+    unlockWithPasskey: account.unlockWithPasskey,
     disconnect: account.disconnect,
     clearCloudSession: account.clearCloudSession,
   };

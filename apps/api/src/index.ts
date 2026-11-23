@@ -154,30 +154,36 @@ app.post("/api/logout", async (c) => {
   for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
   return c.json({ ok: true });
 });
-app.use("/api/*", async (c: Ctx, next: Next) => {
-  if (c.req.path === "/api/me" && !getCookie(c, cookieName(c, "session")))
-    throw new HTTPException(401, { message: "AUTH_REQUIRED" });
+const pendingAllowedPaths = new Set([
+  "/api/me",
+  "/api/logout",
+  "/api/devices/recover/options",
+  "/api/devices/recover/verify",
+]);
+
+function requiresTurnstileAlways(path: string) {
+  return (
+    path === "/api/turnstile/status" ||
+    /^\/api\/auth\/(register|login)\/(options|verify)$/.test(path)
+  );
+}
+
+async function verifyHumanClearance(c: Ctx) {
   if (!turnstileConfigured(c))
     throw new HTTPException(503, { message: "TURNSTILE_NOT_CONFIGURED" });
   const clearance = await getSignedCookie(c, c.env.TURNSTILE_SECRET_KEY, cookieName(c, "human"));
   const expiresAt = typeof clearance === "string" ? Number(clearance) : 0;
-  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-    logOperation(operationForPath(c.req.path, c.req.method), "TURNSTILE_REQUIRED", {
-      appOrigin: c.env.APP_ORIGIN,
-      correlationId: c.get("correlationId"),
-      status: 403,
-      durationMs: Date.now() - c.get("startedAt"),
-    });
-    return c.json({ error: "TURNSTILE_REQUIRED", sitekey: c.env.TURNSTILE_SITE_KEY }, 403);
-  }
-  c.set("turnstileExpiresAt", expiresAt);
-  await next();
-});
-app.get("/api/turnstile/status", (c) => c.json({ ok: true }));
-app.use("/api/*", async (c: Ctx, next: Next) => {
-  if (/^\/api\/auth\/(register|login)\/(options|verify)$/.test(c.req.path)) return next();
-  const value = getCookie(c, cookieName(c, "session"));
-  if (!value) throw new HTTPException(401, { message: "AUTH_REQUIRED" });
+  if (Number.isFinite(expiresAt) && expiresAt > Date.now()) return null;
+  logOperation(operationForPath(c.req.path, c.req.method), "TURNSTILE_REQUIRED", {
+    appOrigin: c.env.APP_ORIGIN,
+    correlationId: c.get("correlationId"),
+    status: 403,
+    durationMs: Date.now() - c.get("startedAt"),
+  });
+  return c.json({ error: "TURNSTILE_REQUIRED", sitekey: c.env.TURNSTILE_SITE_KEY }, 403);
+}
+
+async function authenticateSession(c: Ctx, value: string) {
   const row = await accounts(c).session(await tokenHash(value));
   if (!row || row.device.status === "revoked" || row.device.status === "rejected")
     throw new HTTPException(401, { message: "SESSION_EXPIRED" });
@@ -187,16 +193,27 @@ app.use("/api/*", async (c: Ctx, next: Next) => {
   if (name && name !== row.device.name)
     await accounts(c).updateDeviceName(row.session.userId, row.device.id, name);
   c.set("approved", row.device.status === "approved");
-  const pendingAllowed = [
-    "/api/me",
-    "/api/logout",
-    "/api/devices/recover/options",
-    "/api/devices/recover/verify",
-  ];
-  if (row.device.status !== "approved" && !pendingAllowed.includes(c.req.path))
+  if (row.device.status !== "approved" && !pendingAllowedPaths.has(c.req.path))
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+}
+
+app.use("/api/*", async (c: Ctx, next: Next) => {
+  if (requiresTurnstileAlways(c.req.path)) {
+    const denied = await verifyHumanClearance(c);
+    if (denied) return denied;
+    return next();
+  }
+  const value = getCookie(c, cookieName(c, "session"));
+  if (!value) {
+    if (c.req.path === "/api/me") throw new HTTPException(401, { message: "AUTH_REQUIRED" });
+    const denied = await verifyHumanClearance(c);
+    if (denied) return denied;
+    throw new HTTPException(401, { message: "AUTH_REQUIRED" });
+  }
+  await authenticateSession(c, value);
   await next();
 });
+app.get("/api/turnstile/status", (c) => c.json({ ok: true }));
 app.get("/api/me", async (c) => {
   const session = currentSession(c);
   const device = c.get("device");

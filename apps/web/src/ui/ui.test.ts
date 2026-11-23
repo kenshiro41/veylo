@@ -4,7 +4,8 @@ import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { db, openVault, save, useVault } from "../application/vault.client";
 import { createItem } from "@veylo/core";
-import { encryptItem } from "@veylo/crypto";
+import { encryptItem, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
+import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
 it("shows password mismatch errors, permits recovery, and clears secrets when locking", async () => {
   mount();
@@ -126,4 +127,32 @@ it("renders untrusted page fields and rich text without executing HTML or unsafe
     .toHaveAttribute("href", "https://example.com/");
   expect(alert).not.toHaveBeenCalled();
   expect(open.mock.calls.every(([url]) => url === location.href)).toBe(true);
+});
+it("distinguishes unlocking a signed-in passkey vault from signing in again", async () => {
+  const created = await setupSyncedVault(generateRecoveryKey());
+  created.vakBytes.fill(0);
+  created.keys.clear();
+  await db.meta.put({ key: "bundle", value: created.bundle });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/me") return Response.json(testSession(true));
+      if (path === "/api/keys") return Response.json({ bundle: created.bundle, version: 1 });
+      return Response.json([]);
+    }),
+  );
+  mount();
+  await expect
+    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "パスキーで解除", exact: true }))
+    .toBeVisible();
+  useVault.setState({ session: null });
+  await expect
+    .element(page.getByRole("heading", { name: "保管庫にログイン", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
+    .toBeVisible();
 });

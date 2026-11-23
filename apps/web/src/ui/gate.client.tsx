@@ -7,6 +7,7 @@ import {
   generateRecoveryKey,
   openVault,
   connect,
+  unlockWithPasskey,
   checkApproval,
   disconnect,
 } from "../application/vault.client";
@@ -45,6 +46,7 @@ function useGateModel() {
   const action = useAsyncAction();
   const back = () => setView("main");
   const signIn = () => action.perform(() => connect("login"));
+  const unlockPasskey = () => action.perform(unlockWithPasskey);
   const choose = () => setView("choose");
   const chooseLocal = () => setView("local");
   const chooseSync = () => setNewRecoveryKey(generateRecoveryKey());
@@ -65,6 +67,7 @@ function useGateModel() {
     action,
     back,
     signIn,
+    unlockPasskey,
     alternateSignIn:
       !session && step !== "passkey" && step !== "new" && online ? signIn : undefined,
     choose,
@@ -255,19 +258,26 @@ function GateContent({
         />
       </>
     );
+  return <PasskeyGate model={model} />;
+}
+
+function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
+  const { session, keyUpdate, online, action, signIn, unlockPasskey } = model;
+  const signedIn = Boolean(session?.approved);
   return (
     <>
       <h2 ref={focusHeading} tabIndex={-1}>
-        保管庫を開く
+        {signedIn ? "保管庫のロックを解除" : "保管庫にログイン"}
       </h2>
+      {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
       <Button
-        label="パスキーで開く"
+        label={signedIn ? "パスキーで解除" : "パスキーでログイン"}
         variant="primary"
         icon={<Icon name="key" />}
         width="100%"
-        isLoading={busy}
+        isLoading={action.busy}
         isDisabled={!online}
-        onClick={signIn}
+        onClick={signedIn ? unlockPasskey : signIn}
       />
       {!online && <p className="notice">オフラインです。保存済みの保管庫は復旧キーで開けます。</p>}
     </>

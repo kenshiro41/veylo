@@ -226,7 +226,7 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await copyCredentials(device2.auth, auth1);
   await page.reload();
   await human(page);
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
@@ -258,8 +258,18 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   );
   const userB = await userBCtx.newPage();
   await createSyncedAccount(userB, true);
+  await userBCtx.clearCookies({ name: "veylo_human" });
+  const loginRequests: string[] = [];
+  userB.on("request", (req) => {
+    const pathname = new URL(req.url()).pathname;
+    if (pathname.startsWith("/api/auth/login/")) loginRequests.push(pathname);
+  });
   await userB.goto(inviteUrl);
-  await userB.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(
+    userB.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
+  await userB.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  expect(loginRequests).toEqual([]);
   await userB.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
   await expect(userB.locator(".workspace-select button")).toHaveText("チーム共有");
   await userBCtx.close();
@@ -343,15 +353,15 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
   await device2.page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
 
   tamperClaim = false;
-  await device2.page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await device2.page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("鍵共有負例テスト");
   await device2.ctx.close();
 });
 
 async function syncAndUnlockWithPasskey(page: Page, expectedTitle: string) {
   if (await page.locator(".sync-button").isVisible()) await page.locator(".sync-button").click();
-  await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await expect(page.getByRole("button", { name: "パスキーで解除", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue(expectedTitle);
 }
 

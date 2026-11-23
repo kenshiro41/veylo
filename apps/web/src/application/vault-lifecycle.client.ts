@@ -73,6 +73,7 @@ export class VaultLifecycle {
       }
     } catch (error) {
       if (!this.isOfflineOrUnauthenticated(error)) {
+        this.runtime.retryInitialization = !useVault.getState().session;
         this.actions().report(error);
         return;
       }
@@ -259,22 +260,29 @@ export class VaultLifecycle {
       }
     });
 
-  openWithAccessKey = (vakBytes: Uint8Array) =>
-    this.openBundle(async (bundle) => ({
-      opened: await unlockWithAccessKey(bundle, vakBytes),
-      sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
-    }));
+  openWithAccessKey = (vakBytes: Uint8Array, epoch?: number) =>
+    this.openBundle(
+      async (bundle) => ({
+        opened: await unlockWithAccessKey(bundle, vakBytes),
+        sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
+      }),
+      false,
+      epoch,
+    );
 
   private async openBundle(
     open: (bundle: KeyBundle) => Promise<{ opened: Unlocked; sealedVak?: SealedVak }>,
     localOnly = false,
+    epoch = this.runtime.lockGeneration,
   ) {
-    const epoch = this.runtime.lockGeneration;
+    this.actions().assertNotLocked(epoch);
     const remote = await this.actions().pendingKeys();
+    this.actions().assertNotLocked(epoch);
     if (localOnly && remote?.bundle.passkeyAccess)
       throw new Error("パスキーまたは復旧キーで開いてください");
     const pending = localOnly ? undefined : remote;
     const bundle = pending?.bundle ?? (await db.bundle());
+    this.actions().assertNotLocked(epoch);
     if (!bundle) return;
     const { opened, sealedVak } = await open(bundle);
     await this.activateVault(bundle, opened, { pending, epoch, localOnly, sealedVak });

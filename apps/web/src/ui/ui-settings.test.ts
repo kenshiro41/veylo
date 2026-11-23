@@ -27,6 +27,19 @@ it("fetches device data only when device settings are opened", async () => {
   await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
   expect(deviceRequests()).toEqual(["/api/devices", "/api/sessions"]);
 });
+it("lets the user adjust the auto-lock timeout between security-focused durations", async () => {
+  localStorage.removeItem("veylo-auto-lock-minutes");
+  await workspace();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  const select = page.getByRole("combobox", { name: "自動ロックまでの時間", exact: true });
+  await expect.element(select).toHaveValue("5");
+  await select.selectOptions("15");
+  expect(localStorage.getItem("veylo-auto-lock-minutes")).toBe("15");
+  await select.selectOptions("30");
+  expect(localStorage.getItem("veylo-auto-lock-minutes")).toBe("30");
+  localStorage.removeItem("veylo-auto-lock-minutes");
+});
 it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();

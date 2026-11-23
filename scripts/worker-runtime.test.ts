@@ -56,16 +56,22 @@ test("workerd serves the API and generates WebAuthn challenges with Secure cooki
     ).status,
   ).toBe(403);
 });
-test("workerd denies unverified and forged requests even with a valid account session", async () => {
+test("workerd enforces Turnstile on unauthenticated entrypoints while allowing valid sessions", async () => {
   const before = await challenges();
-  for (const path of [
-    "/auth/login/options",
-    "/auth/register/verify",
-    "/sync",
-    "/keys",
-    `/pages/${pageId}/socket`,
-  ]) {
+  for (const path of ["/auth/login/options", "/auth/register/verify"]) {
     const response = await request(path, { method: "POST", body: "{}" }, false);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: "TURNSTILE_REQUIRED",
+      sitekey: "0x4runtime-test",
+    });
+  }
+  for (const path of ["/sync", "/keys", `/pages/${pageId}/socket`]) {
+    const response = await request(
+      path,
+      { method: "POST", body: "{}", headers: { Cookie: "" } },
+      false,
+    );
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({
       error: "TURNSTILE_REQUIRED",
@@ -77,8 +83,8 @@ test("workerd denies unverified and forged requests even with a valid account se
   expect(
     (
       await request(
-        "/keys",
-        { headers: { Cookie: `__Host-veylo_session=owner-token; ${forged}` } },
+        "/auth/login/options",
+        { method: "POST", body: "{}", headers: { Cookie: `__Host-veylo_session=owner-token; ${forged}` } },
         false,
       )
     ).status,
@@ -87,26 +93,46 @@ test("workerd denies unverified and forged requests even with a valid account se
   expect(
     (
       await request(
+        "/auth/login/options",
+        { method: "POST", body: "{}", headers: { Cookie: `__Host-veylo_session=owner-token; ${expired}` } },
+        false,
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await request(
         "/keys",
         { headers: { Cookie: `__Host-veylo_session=owner-token; ${expired}` } },
         false,
       )
     ).status,
-  ).toBe(403);
-  expect((await request("/keys")).status).toBe(200);
+  ).toBe(200);
+  expect(
+    (await request("/me", { headers: { Cookie: "__Host-veylo_session=owner-token" } }, false))
+      .status,
+  ).toBe(200);
 });
-test("workerd only upgrades authenticated, same-origin, verified connections", async () => {
+test("workerd only upgrades authenticated, same-origin connections without requiring Turnstile", async () => {
   const upgrade = { Upgrade: "websocket" };
-  const expired = await humanCookie("runtime-test-secret", true, Date.now() - 1);
   for (const [headers, verified, status] of [
+    [{ ...upgrade, Cookie: "" }, false, 403],
     [{ ...upgrade, Cookie: "" }, true, 401],
     [{ ...upgrade, Origin: "https://other.example.org" }, true, 403],
-    [{ ...upgrade, Cookie: `__Host-veylo_session=owner-token; ${expired}` }, false, 403],
+    [{ ...upgrade, Cookie: "__Host-veylo_session=expired-token" }, false, 401],
   ] as const) {
     const response = await request("/sync/socket", { headers }, verified);
     expect(response.status).toBe(status);
     expect(response.webSocket).toBeFalsy();
   }
+  const authenticated = await request(
+    "/sync/socket",
+    { headers: { ...upgrade, Cookie: "__Host-veylo_session=owner-token" } },
+    false,
+  );
+  expect(authenticated.status).toBe(101);
+  authenticated.webSocket?.accept();
+  authenticated.webSocket?.close(1000);
 });
 test.each(["register", "login", "reauth"])(
   "HTTPS %s verification consumes its challenge and expires its Secure cookie",

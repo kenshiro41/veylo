@@ -245,25 +245,43 @@ export class VaultSocket {
     this.rejectPending("WebSocket が切断されました");
     if (this.stopped || this.handleTerminalClose(code, reason) || !navigator.onLine) return;
     this.recordCloseBackoff(code, reason, opened);
-    this.scheduleRetry(!opened || code === 4003);
+    const mode = code === 4003 ? "turnstile" : !opened ? "session" : "none";
+    this.scheduleRetry(mode);
   }
-  private async verifyAndReconnect() {
-    try {
+  private async verifyReconnect(mode: "session" | "turnstile") {
+    if (mode === "turnstile") {
       await api.v1.turnstile.status();
+      return true;
+    }
+    const session = await api.v1.me();
+    if (this.stopped) return false;
+    if (session.approved) return true;
+    this.close();
+    this.callbacks.failed(new ApiError(403, { error: "DEVICE_APPROVAL_REQUIRED" }));
+    return false;
+  }
+  private async verifyAndReconnect(mode: "session" | "turnstile") {
+    try {
+      const ok = await this.verifyReconnect(mode);
       this.retry = undefined;
-      if (!this.stopped) this.connect();
+      if (ok && !this.stopped) this.connect();
     } catch (error) {
       this.retry = undefined;
       if (this.stopped) return;
+      if (error instanceof ApiError && error.status === 401) {
+        this.close();
+        this.callbacks.failed(error);
+        return;
+      }
       this.callbacks.failed(error);
-      if (navigator.onLine) this.scheduleRetry(true);
+      if (navigator.onLine) this.scheduleRetry(mode);
     }
   }
-  private scheduleRetry(verify: boolean) {
+  private scheduleRetry(mode: "none" | "session" | "turnstile") {
     const delay = this.delay * (1 + Math.random() / 4);
     this.retry = setTimeout(() => {
-      if (verify && navigator.onLine) {
-        this.verifyAndReconnect().catch(this.callbacks.failed);
+      if (mode !== "none" && navigator.onLine) {
+        this.verifyAndReconnect(mode).catch(this.callbacks.failed);
         return;
       }
       this.retry = undefined;

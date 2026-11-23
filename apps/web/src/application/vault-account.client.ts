@@ -65,6 +65,51 @@ export class VaultAccount {
     else await this.actions().syncNow();
   };
 
+  private async reauthenticateAndSyncKeys(epoch: number) {
+    const credential = await assertPasskey(true);
+    this.actions().assertNotLocked(epoch);
+    await this.actions().connectKeys();
+    return credential;
+  }
+
+  private async unlockApprovedSession(epoch: number) {
+    const session = useVault.getState().session;
+    if (!session?.approved) throw new Error("同期にはパスキーでログインしてください");
+    const credential = await this.reauthenticateAndSyncKeys(epoch);
+    this.actions().assertNotLocked(epoch);
+    const { pendingKeys, bundle } = useVault.getState();
+    const target = pendingKeys?.bundle ?? bundle;
+    if (!target?.passkeyAccess) throw new Error("パスキー解除に対応していない保管庫です");
+    const vakBytes = credential
+      ? await this.unwrapWithPrfOrGrant(target, credential, session)
+      : await this.tryClaimGrant(session, target.passkeyAccess.keyVersion ?? 1);
+    if (!vakBytes) throw new Error(MISSING_GRANT_MESSAGE);
+    try {
+      this.actions().assertNotLocked(epoch);
+      await this.actions().openWithAccessKey(vakBytes, epoch);
+    } finally {
+      vakBytes.fill(0);
+    }
+  }
+
+  unlockWithPasskey = async () => {
+    await this.runtime.initializing;
+    await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+    if (!navigator.onLine) throw new Error("パスキーで解除するにはインターネット接続が必要です");
+    if (this.runtime.pendingPasskey && useVault.getState().session?.approved) {
+      await this.finishLogin();
+      return;
+    }
+    const epoch = this.runtime.lockGeneration;
+    try {
+      await withSessionChange(() => this.unlockApprovedSession(epoch));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) this.clearCloudSession();
+      throw error;
+    }
+    this.actions().syncInBackground();
+  };
+
   private applyConnectedSession(session: Session, deviceFingerprint: string | undefined) {
     const previous = useVault.getState().session;
     this.runtime.sessionGeneration++;
@@ -246,7 +291,8 @@ export class VaultAccount {
       return;
     }
     try {
-      await this.actions().openWithAccessKey(vakBytes);
+      this.actions().assertNotLocked(ready.proof.epoch);
+      await this.actions().openWithAccessKey(vakBytes, ready.proof.epoch);
     } finally {
       vakBytes.fill(0);
     }

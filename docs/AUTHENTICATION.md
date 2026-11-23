@@ -7,7 +7,7 @@
 | ローカル保管庫を作る             | 「新しく始める」から「この端末だけで使う」を選び、マスターパスワードを設定して復旧キーを保管する                                                                                                             |
 | 同期する保管庫を作る             | 「新しく始める」から「複数の端末で使う」を選び、復旧キーを保管してパスキーを登録する（PRF 対応・非対応の両方で利用可能）                                                                                     |
 | 既存アカウントに新端末でログイン | 初回画面の「既存アカウントでログイン」からパスキーでサインインする                                                                                                                                           |
-| この端末で開く                   | ローカル保管庫はマスターパスワードを入力する。同期する保管庫はオンラインで「パスキーで開く」を選ぶ（PRF またはこの端末向け鍵共有で自動解除）                                                                 |
+| この端末で開く                   | ローカル保管庫はマスターパスワードを入力する。同期する保管庫は、有効なセッション維持中なら「保管庫のロックを解除 → パスキーで解除」（`/api/auth/reauth/*` で既存セッションを維持したまま PRF または端末鍵共有で復号）、セッション未確立・失効時は「保管庫にログイン → パスキーでログイン」を選ぶ |
 | 新しい端末を承認する             | 新端末に表示された16桁の確認コードまたは `#approve-device=<id>.<fingerprint>` の承認リンクを、自身の承認済み端末（保管庫を開いた状態）に入力または開いてパスキー再認証で承認する。承認を拒否することもできる |
 | 承認済み端末がすべて使えない     | 新端末の承認待ち画面「承認済み端末が使えない場合」から、直近の Passkey 認証と256ビット復旧キーによる2要素復旧で新端末を承認し、必要に応じて他の端末を一括失効する                                            |
 | オフラインで開く                 | ローカル保管庫はパスワードで開く。同期保管庫は「別の方法を使用 → アクセスを回復する」から、端末内の保存済みデータを復旧キーで開く                                                                            |
@@ -24,7 +24,9 @@
 - **User (`users`)**: 永続的な `id`、暗号化鍵束 `bundle` / `bundleVersion`、復旧用 Ed25519 公開鍵 `recoveryPublicKey`、アクセス鍵世代 `accessKeyVersion` を保持します。
 - **Credential (`passkeys`)**: WebAuthn 公開鍵、counter、transports に加え、任意の表示名 `name`、Passkey 種別 `deviceType`（`singleDevice` / `multiDevice`）、`backedUp`、`lastUsedAt` を保持します。`credentialId` だけで物理端末を識別しません。
 - **Device (`devices`)**: 端末・ブラウザプロファイル単位のレコード（`status`: `pending` / `approved` / `revoked` / `rejected`）。1年間の端末 Cookie（SHA-256 ハッシュのみ保存）に加え、端末鍵の `signPublicKey`（ECDSA P-256 SPKI）、`encryptPublicKey`（ECDH P-256 SPKI）、`keyFingerprint`（`SHA-256(veylo binding transcript)`）、`approvedAt`、`approvedByDeviceId` を保持します。
-- **Session (`sessions`)**: `userId`・`deviceId`・`credentialId` に束縛された7日間のセッション（SHA-256 ハッシュのみ保存、再認証タイムスタンプ `reauthAt` は5分間有効）。
+- **Session (`sessions`)**: `userId`・`deviceId`・`credentialId` に束縛された7日間のセッション（SHA-256 ハッシュのみ保存、再認証タイムスタンプ `reauthAt` は5分間有効）。リロード時は `/api/me` で既存セッションを復元し、ロック済み保管庫の解除（`/api/auth/reauth/*`）と新規ログイン（`/api/auth/login/*`）を分離しています。
+- **Turnstile（Bot対策）**: 未認証の登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト、および `/api/turnstile/status` に1時間有効な署名付き HttpOnly Cookie（`veylo_human`）を要求します。検証済みの有効セッションを持つ通常 API・同期・再認証・WebSocket 接続では Turnstile を再要求せず、セッション検証・端末承認・直近5分再認証・CSRF 検証・Rate Limiter で防御します。
+- **自動ロック**: 既定は5分間の無操作で自動ロックし、「設定とセキュリティ → セキュリティと復旧」から 5分 / 15分 / 30分 を選択できます（無効化不可、非機密設定 `veylo-auto-lock-minutes` のみ `localStorage` 保存）。鍵は平文で永続化せず、`pagehide` / BFCache 復元時は当該タブのみロックして他タブの編集を中断しません。
 - **Vault Access Key (VAK) と端末別鍵共有 (`device_key_grants`)**: パスキー方式（`kdf: null`）の保管庫ではランダムな256ビット `VAK` が現行・過去 VMK をラップし、`VAK` 自体は (a) 256ビット復旧キー、(b) 0個以上の PRF 対応パスキー鍵、(c) 承認済み端末ごとの署名付き ECDH 鍵共有 `device_key_grants` で保護されます。
 
 ## 暗号・端末認証・鍵共有フロー

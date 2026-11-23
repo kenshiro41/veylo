@@ -8,6 +8,7 @@ import { requireValue } from "../../../../tests/fixtures/required";
 import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { AUTO_LOCK_STORAGE_KEY, readAutoLockMinutes, writeAutoLockMinutes } from "./auto-lock";
 import { useAppLifecycle } from "./use-app-lifecycle";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 const vault = vi.hoisted(() => ({
@@ -43,6 +44,7 @@ function Lifecycle() {
   return null;
 }
 beforeEach(() => {
+  localStorage.removeItem(AUTO_LOCK_STORAGE_KEY);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-12T00:00:00Z"));
   vault.state.phase = "open";
@@ -64,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
+  localStorage.removeItem(AUTO_LOCK_STORAGE_KEY);
   vi.useRealTimers();
 });
 const mount = () =>
@@ -165,16 +168,40 @@ it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
     expect(vault.lock).toHaveBeenCalledOnce();
   },
 );
-it.each(["pagehide", "pageshow"])("locks on %s around a cached page restoration", async (type) => {
-  const listeners = vi.spyOn(window, "addEventListener");
-  mount(); // Calling our handler directly avoids closing Vitest's own channel on pagehide.
-  const listener = listeners.mock.calls.find(([name]) => name === type)?.[1];
-  expect(listener).toBeTypeOf("function");
-  if (typeof listener !== "function") throw new Error("Expected an event listener");
-  listener(new PageTransitionEvent(type, { persisted: true }));
+it.each(["pagehide", "pageshow"])(
+  "locks only the current tab on %s around a cached page restoration without broadcasting",
+  async (type) => {
+    const listeners = vi.spyOn(window, "addEventListener");
+    mount(); // Calling our handler directly avoids closing Vitest's own channel on pagehide.
+    const listener = listeners.mock.calls.find(([name]) => name === type)?.[1];
+    expect(listener).toBeTypeOf("function");
+    if (typeof listener !== "function") throw new Error("Expected an event listener");
+    listener(new PageTransitionEvent(type, { persisted: true }));
+    await Promise.resolve();
+    expect(vault.lock).toHaveBeenCalledExactlyOnceWith(false, false);
+    listeners.mockRestore();
+  },
+);
+it("respects configurable idle lock minutes, falls back safely on invalid storage, and reacts to cross-tab changes", async () => {
+  localStorage.setItem(AUTO_LOCK_STORAGE_KEY, "999");
+  expect(readAutoLockMinutes()).toBe(5);
+  writeAutoLockMinutes(15);
+  mount();
+  await vi.advanceTimersByTimeAsync(895000);
+  expect(vault.lock).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(vault.lock).toHaveBeenCalledTimes(1);
+
+  vault.state.phase = "open";
+  const [subscriber] = requireValue(vault.subscribe.mock.calls.at(-1));
+  subscriber({ phase: "open" }, { phase: "locked" });
+  writeAutoLockMinutes(30);
+  await vi.advanceTimersByTimeAsync(600000);
+  expect(vault.lock).toHaveBeenCalledTimes(1);
+  localStorage.setItem(AUTO_LOCK_STORAGE_KEY, "5");
+  window.dispatchEvent(new StorageEvent("storage", { key: AUTO_LOCK_STORAGE_KEY, newValue: "5" }));
   await Promise.resolve();
-  expect(vault.lock).toHaveBeenCalledOnce();
-  listeners.mockRestore();
+  expect(vault.lock).toHaveBeenCalledTimes(2);
 });
 it("starts a fresh idle deadline after an explicit unlock", async () => {
   mount();

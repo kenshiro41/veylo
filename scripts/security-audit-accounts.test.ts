@@ -198,7 +198,7 @@ test.each(
         userId: user.bundle.id,
         sessionId: sessionHash,
         pageId: item.id,
-        humanExpiresAt: Date.now() + 600000,
+        sessionExpiresAt: Date.now() + 600000,
       }),
       send: (message: string) => messages.push(message),
       serializeAttachment: () => {},

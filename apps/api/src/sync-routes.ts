@@ -46,7 +46,7 @@ syncRoutes.get("/api/sync", async (c) => {
 });
 syncRoutes.post("/api/sync", async (c) => {
   const mutation = mutationSchema.parse(await c.req.json());
-  const { userId, id: sessionId } = currentSession(c);
+  const { userId, id: sessionId, expiresAt: sessionExpiresAt } = currentSession(c);
   const { result, vault } = await pushPage(
     c.env,
     mutation,
@@ -69,7 +69,7 @@ syncRoutes.post("/api/sync", async (c) => {
     pageId: scopeRoom,
     itemId: mutation.item.id,
     workspaceId: vault.kind === "workspace" ? vault.id : undefined,
-    humanExpiresAt: c.get("turnstileExpiresAt"),
+    sessionExpiresAt,
     cursor: result.event.cursor,
     event: result.event,
     previous: result.navigationPrevious ?? undefined,
@@ -82,7 +82,7 @@ async function notifySaved(
   notification: Parameters<typeof roomName>[0] & {
     itemId: string;
     sessionId: string;
-    humanExpiresAt: number;
+    sessionExpiresAt: number;
     cursor: number;
     event: SyncEvent;
     previous?: number;
@@ -120,7 +120,7 @@ async function upgradeSocket(c: Ctx, pageId: string) {
         Upgrade: "websocket",
         "X-Veylo-Session": session.id,
         "X-Veylo-User": session.userId,
-        "X-Veylo-Human-Expires": String(c.get("turnstileExpiresAt")),
+        "X-Veylo-Session-Expires": String(session.expiresAt),
         ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),
         "X-Veylo-Notify": c.req.query("notify") ?? "",
       },

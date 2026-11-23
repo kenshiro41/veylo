@@ -50,7 +50,6 @@ export type AppEnv = {
     session: Session | undefined;
     device: SessionDevice | undefined;
     approved: boolean;
-    turnstileExpiresAt: number;
     correlationId: string;
     startedAt: number;
   };

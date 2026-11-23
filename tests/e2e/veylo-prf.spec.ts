@@ -44,7 +44,12 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   let assertions = 0;
-  await page.route("**/api/auth/login/verify", async (route) => {
+  let loginCalls = 0;
+  await page.route("**/api/auth/login/**", async (route) => {
+    loginCalls++;
+    await route.continue();
+  });
+  await page.route("**/api/auth/reauth/verify", async (route) => {
     assertions++;
     const payload = recordSchema.parse(route.request().postDataJSON());
     const body = recordSchema.parse(payload.response);
@@ -65,13 +70,14 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
     ]);
     await route.continue();
   });
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   expect(assertions).toBe(1);
+  expect(loginCalls).toBe(0);
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.context().setOffline(true);
-  await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "パスキーで解除", exact: true })).toBeDisabled();
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "アクセスを回復する" }).click();
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
@@ -94,7 +100,7 @@ test("an authenticator without PRF enables synced vault via device key grant", a
     hasRecoveryKey: true,
   });
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
 
@@ -117,7 +123,7 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
     expect((await api(page, "/me")).status).toBe(401);
     await page.reload();
     await human(page);
-    await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+    await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
     await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
     expect((await api(page, "/me")).body).toEqual(originalSession);
   }
@@ -167,7 +173,7 @@ test("choosing a different account's passkey keeps this browser's approval", asy
         },
       });
   }, credential.credentialId);
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("別のアカウント");
   expect((await api(page, "/me")).status).toBe(401);
 
@@ -177,7 +183,7 @@ test("choosing a different account's passkey keeps this browser's approval", asy
     authenticatorId: local.authenticatorId,
     credentialId: credential.credentialId,
   });
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   expect((await api(page, "/me")).body).toEqual(originalSession);
 });
@@ -211,7 +217,7 @@ test("migration removes the password path and stale clients cannot restore it", 
   ).toBe(400);
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
 
@@ -287,7 +293,7 @@ test("a valid login with missing grant and missing PRF stays locked and offers r
       value: () => ({}),
     });
   });
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("復旧キーで保管庫を開いてください");
   expect((await api(page, "/me")).status).toBe(200);
   await expect(page.getByLabel("ページタイトル")).toBeHidden();
@@ -328,9 +334,9 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   await page.getByRole("button", { name: "パスキーの一覧を表示" }).click();
   const row = page.getByRole("listitem").filter({ hasText: removedId?.slice(-8) });
   await row.getByRole("button", { name: "パスキーを失効" }).click();
-  await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "パスキーでログイン", exact: true })).toBeVisible();
   expect((await api(page, "/me")).status).toBe(401);
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   const after = keyResponseSchema.parse((await api(page, "/keys")).body);
   expect(after.bundle.passkeyAccess?.credentials.map(({ id }) => id)).toEqual(

@@ -72,7 +72,7 @@ it("accepts current keys and precise conflicts but rejects retired and unknown w
     sessionId: session.id,
     pageId: "scope",
     itemId: item.id,
-    humanExpiresAt: expect.any(Number) as unknown,
+    sessionExpiresAt: expect.any(Number) as unknown,
     cursor: event.cursor,
     event,
     previous: 0,

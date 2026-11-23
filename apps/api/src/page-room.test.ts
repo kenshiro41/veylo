@@ -68,7 +68,7 @@ function parseError(message: string) {
 }
 function socket(
   sessionId = "approved",
-  humanExpiresAt = Date.now() + 3600000,
+  sessionExpiresAt = Date.now() + 7 * 86400000,
   cursorNotifications = true,
   scope?: { workspaceId?: string; subscribedPage?: string; selection?: number },
 ) {
@@ -76,7 +76,7 @@ function socket(
     sessionId,
     userId,
     pageId: scope ? "scope" : pageId,
-    humanExpiresAt,
+    sessionExpiresAt,
     cursorNotifications,
     selective: !!scope,
     ...scope,
@@ -190,7 +190,7 @@ test("encrypted workspace changes refresh an approved scope and ignore outdated 
           sessionId,
           userId,
           pageId: "scope",
-          humanExpiresAt: Date.now() + 10000,
+          sessionExpiresAt: Date.now() + 10000,
         }),
       }),
     );
@@ -202,7 +202,7 @@ test("encrypted workspace changes refresh an approved scope and ignore outdated 
     page: { id: pageId, version: 7 },
     workspaceList: workspaces,
   });
-  expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
+  expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(peer.send).not.toHaveBeenCalled();
 });
 const mutation = () => {
@@ -257,7 +257,7 @@ const notify = (id: string, sessionId: string) =>
         pageId: id,
         userId,
         sessionId,
-        humanExpiresAt: Date.now() + 3600000,
+        sessionExpiresAt: Date.now() + 3600000,
         cursor: 42,
       }),
     }),
@@ -290,10 +290,10 @@ test("HTTP notifications reconnect older clients and skip D1 for an empty room",
   expect(approvedRoomRecipients).not.toHaveBeenCalled();
   expect(session).not.toHaveBeenCalled();
 });
-test("expired human verification cannot write or receive WebSocket events", async () => {
+test("expired session attachments cannot write or receive WebSocket events", async () => {
   const expired = socket("approved", Date.now() - 1);
   await room.webSocketMessage(expired, JSON.stringify(mutation()));
-  expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
+  expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(push).not.toHaveBeenCalled();
   room = new PageRoom(
     {
@@ -305,7 +305,7 @@ test("expired human verification cannot write or receive WebSocket events", asyn
   );
   expired.close.mockClear();
   await room.webSocketMessage(sender, JSON.stringify(mutation()));
-  expect(expired.close).toHaveBeenCalledWith(4003, "TURNSTILE_REQUIRED");
+  expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(expired.send).not.toHaveBeenCalled();
   expect(peer.send).toHaveBeenCalledTimes(1);
 });

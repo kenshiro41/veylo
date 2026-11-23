@@ -48,7 +48,7 @@ VMK と KEK は非 extractable な CryptoKey としてメモリに持ちます�
 
 バックアップは鍵束、現行アイテム、添付のダイジェストを VMK で GCM 認証したマニフェスト付きです。個別暗号文の検証に加えて、アイテムの抜き取り・差し替えも検出します。検証完了前にローカルストアを書き換えません。古いバックアップは既存の新しいアイテムや鍵束を上書きしません。
 
-並び順の `order` はタイトルや親IDと同じ暗号化Item本文に含め、サーバーやlocalStorageへ平文で保存しません。サイドバーの幅だけを表示設定としてlocalStorageに保持します。ページのドラッグデータは不透明なページIDのみで、タイトルや本文をDataTransferに追加しません。
+並び順の `order` はタイトルや親IDと同じ暗号化Item本文に含め、サーバーやlocalStorageへ平文で保存しません。サイドバーの幅や自動ロック時間（5/15/30分）など非機密の表示・操作設定だけをlocalStorageに保持します。ページのドラッグデータは不透明なページIDのみで、タイトルや本文をDataTransferに追加しません。
 
 ページURLは `/{workspaceId}/pages/{pageId}` で、両IDは `crypto.randomUUID()` で生成する公開可能な識別子です。IDは閲覧権限や秘密鍵として扱いません。URLにはタイトル・本文・鍵・招待トークンを含めず、ページを開くには保管庫の解除と既存のワークスペース権限が必要です。存在しないページと権限がないページは同じ案内を表示します。URLのIDはブラウザ履歴や配信サーバーから見えますが、外部サイトへは既存の `Referrer-Policy: no-referrer` により送信しません。
 
@@ -102,7 +102,7 @@ WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分�
 - ビルドにはレビュー済みの `bun.lock` と `bun install --frozen-lockfile --ignore-scripts` を使います。固定バージョンと整合性ハッシュ、`bun audit` は既知の依存関係の確認に使い、依存パッケージ・ビルド環境・配信元の侵害に対する保証とは扱いません。これらの管理権限と配信内容のレビューも E2EE の信頼境界に含みます。
 - img / media / worker は self とローカル Blob 等に限定。外部ファイル URL の自動読込みを拒否。HTML / SVG 添付の実行を禁止。
 - 変更 API は正確な Origin、`X-Veylo-Request: 1`、JSON Content-Type を要求。CORS を開放しません。SameSite に加え、ヘッダー / Origin も検証します。
-- Workspace の WebSocket は正確な Origin、HttpOnly セッション Cookie、承認済み端末、共有権限を照合します。履歴取得と CAS は認可を同じ D1 スナップショットで確認します。配信時は購読ページで絞った宛先を再認可し、60秒ごとの照合でもセッションと権限を確認します。Hibernation attachment にセッションのハッシュとページIDを保持します。各フレームにはサイズ制限とセッション単位の rate limit を適用します。
+- Workspace の WebSocket は正確な Origin、HttpOnly セッション Cookie、承認済み端末、共有権限を照合します。履歴取得と CAS は認可を同じ D1 スナップショットで確認します。配信時は購読ページで絞った宛先を再認可し、60秒ごとの照合でもセッションと権限を確認します。Hibernation attachment にセッションのハッシュ・期限（`sessionExpiresAt`）とページIDを保持し、期限切れ・ログアウト・失効時は `1008 SESSION_EXPIRED` で切断します。各フレームにはサイズ制限とセッション単位の rate limit を適用します。Turnstile は未認証の登録・ログインおよび匿名 API 要求に適用し、有効な認証済みセッションの通常データ API・同期・WebSocket では再要求しません。
 - 一覧用暗号文の AES-GCM AAD は Vault・ページID・鍵世代・削除状態を含みます。本文側では従来の CRDT 検証に加え、復号した一覧と本文の属性の一致を検証します。隔離した暗号文とその受領位置は、利用可能な本文や確認済みリビジョンと区別して永続化します。
 - HSTS（HTTPS 本番）、nosniff、no-referrer、frame-ancestors none、object-src none、base-uri none。API は no-store。API / WebSocket のエラー・同期ログおよびフロントエンドの PostHog 例外監視は、固定の許可リストコード・操作名・アプリバージョン・環境・ランダムな相関ID・安全なバンドル内スタック位置情報だけを記録し、任意の `error.message` / 生スタック / `cause`、SQL と引数、Cookie / token / ユーザー・ページ・セッションID / 暗号文 / 平文メモは送信・出力しません。Wrangler の `observability.redact_query_string: true` によりトレース・ログから URL クエリも除去します。フロントエンド例外監視では Session Replay・Autocapture・Person Profile・永続ストレージを無効化します。[監視と障害追跡](OBSERVABILITY.md)
 - 認証系20件 / 分、その他 API 300件 / 分の Cloudflare rate limit。binding がない場合は fail closed。Cloudflare の実 IP ヘッダーをキーにします。

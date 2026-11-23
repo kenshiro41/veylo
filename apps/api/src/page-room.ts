@@ -58,7 +58,7 @@ const connectionSchema = z.object({
   userId: z.string(),
   pageId: z.string(),
   workspaceId: z.string().optional(),
-  humanExpiresAt: z.number(),
+  sessionExpiresAt: z.number(),
   cursorNotifications: z.boolean().optional(),
   selective: z.boolean().optional(),
   subscribedPage: idSchema.nullable().optional(),
@@ -107,7 +107,7 @@ function connectionFromRequest(request: RoomRequest): Connection {
     userId: request.headers.get("X-Veylo-User") ?? "",
     pageId: new URL(request.url).pathname.split("/").at(-1) ?? "",
     workspaceId: request.headers.get("X-Veylo-Workspace") ?? undefined,
-    humanExpiresAt: Number(request.headers.get("X-Veylo-Human-Expires")),
+    sessionExpiresAt: Number(request.headers.get("X-Veylo-Session-Expires")),
     cursorNotifications: request.headers.get("X-Veylo-Notify") === "cursor",
     selective: request.headers.get("X-Veylo-Notify") === "selective",
   };
@@ -141,8 +141,8 @@ export class PageRoom {
   private validConnection(connection: Connection) {
     return (
       (connection.pageId === scopeRoom || idSchema.safeParse(connection.pageId).success) &&
-      Number.isFinite(connection.humanExpiresAt) &&
-      connection.humanExpiresAt > Date.now() &&
+      Number.isFinite(connection.sessionExpiresAt) &&
+      connection.sessionExpiresAt > Date.now() &&
       (!connection.workspaceId || idSchema.safeParse(connection.workspaceId).success) &&
       this.ctx.id.equals(this.env.PAGES.idFromName(roomName(connection)))
     );
@@ -176,8 +176,8 @@ export class PageRoom {
     for (const socket of this.ctx.getWebSockets()) {
       const connection = recipientConnection(socket);
       if (!connection?.selective) continue;
-      if (connection.humanExpiresAt <= Date.now()) {
-        socket.close(4003, "TURNSTILE_REQUIRED");
+      if (connection.sessionExpiresAt <= Date.now()) {
+        socket.close(1008, "SESSION_EXPIRED");
         continue;
       }
       await this.checkStatus(socket, connection, true);
@@ -279,8 +279,8 @@ export class PageRoom {
     source: Connection,
     sessions: Set<string | null>,
   ) {
-    if (!(connection.humanExpiresAt > Date.now())) {
-      socket.close(4003, "TURNSTILE_REQUIRED");
+    if (!(connection.sessionExpiresAt > Date.now())) {
+      socket.close(1008, "SESSION_EXPIRED");
       return false;
     }
     if (
@@ -328,8 +328,8 @@ export class PageRoom {
     connection: Connection,
     message: string | ArrayBuffer,
   ) {
-    if (!(connection.humanExpiresAt > Date.now())) {
-      socket.close(4003, "TURNSTILE_REQUIRED");
+    if (!(connection.sessionExpiresAt > Date.now())) {
+      socket.close(1008, "SESSION_EXPIRED");
       return null;
     }
     if (typeof message !== "string" || new TextEncoder().encode(message).length > 1_100_000) {
@@ -385,7 +385,12 @@ export class PageRoom {
     const startedAt = Date.now();
     const correlation = correlationId();
     try {
-      const connection = connectionSchema.parse(socket.deserializeAttachment());
+      const parsed = connectionSchema.safeParse(socket.deserializeAttachment());
+      if (!parsed.success) {
+        socket.close(1012, "SYNC_REQUIRED");
+        return;
+      }
+      const connection = parsed.data;
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
       if (accepted === "ping") return await this.ping(socket, connection);

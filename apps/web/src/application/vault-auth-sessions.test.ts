@@ -17,13 +17,23 @@ import {
   disconnect,
   db,
   initialize,
+  lockVault,
   pollSync,
   report,
   save,
   syncInBackground,
   syncNow,
+  unlockWithPasskey,
   useVault,
 } from "./vault.client";
+import {
+  addPasskeyWrapWithAccessKey,
+  derivePasskeyKey,
+  generateDeviceKeyPair,
+  generateRecoveryKey,
+  setupSyncedVault,
+  wrapVaultAccessKeyForDevice,
+} from "@veylo/crypto";
 registerFixtureHooks();
 it.each([true, false])(
   "only queues another pull for an explicit trigger (ifIdle=%s)",
@@ -255,4 +265,122 @@ it("propagates a cancelled passkey ceremony without creating a cloud session", a
   await expect(connect("login")).rejects.toBe(cancellation);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(useVault.getState().session).toBeNull();
+});
+
+async function seedPasskeyVault(mode: "prf" | "grant") {
+  const recovery = generateRecoveryKey();
+  const created = await setupSyncedVault(recovery);
+  const deviceId = crypto.randomUUID();
+  const pair = await generateDeviceKeyPair(deviceId);
+  const prfRaw = crypto.getRandomValues(new Uint8Array(32));
+  const prfKey = await derivePasskeyKey(prfRaw, "cred-1");
+  const bundle =
+    mode === "prf"
+      ? await addPasskeyWrapWithAccessKey(
+          created.bundle,
+          created.vakBytes,
+          { id: "cred-1", key: prfKey },
+          created.keys,
+        )
+      : created.bundle;
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: created.vakBytes,
+    userId: bundle.id,
+    approverDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  created.vakBytes.fill(0);
+  created.keys.clear();
+  await lockVault();
+  await db.meta.put({ key: "bundle", value: bundle });
+  await db.meta.put({ key: "userId", value: bundle.id });
+  await db.meta.put({ key: "deviceIdentity", value: pair });
+  useVault.setState({
+    bundle,
+    phase: "locked",
+    accountId: bundle.id,
+    session: {
+      userId: bundle.id,
+      deviceId,
+      approved: true,
+      deviceKeyEnrolled: true,
+      hasGrant: true,
+      hasRecoveryKey: true,
+      keyFingerprint: pair.fingerprint,
+    },
+  });
+  return { bundle, deviceId, pair, prfRaw, grant };
+}
+
+it.each(["prf", "grant"] as const)(
+  "unlocks a locked passkey vault via reauth (%s) without starting a new login session",
+  async (mode) => {
+    const { bundle, deviceId, pair, prfRaw, grant } = await seedPasskeyVault(mode);
+    passkey.authentication.mockResolvedValueOnce({
+      id: "cred-1",
+      clientExtensionResults: mode === "prf" ? { prf: { results: { first: prfRaw.buffer } } } : {},
+    });
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/auth/reauth/options") return Response.json({ ...authOpts, deviceId });
+      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
+      if (path === "/api/keys") return Response.json({ bundle, version: 1 });
+      if (path === "/api/devices/grant/options")
+        return Response.json({ challenge: "grant-challenge", deviceId });
+      if (path === "/api/devices/grant/claim")
+        return Response.json({
+          grant,
+          approverSignPublicKey: pair.signPublicKey,
+          targetSignPublicKey: pair.signPublicKey,
+          targetEncryptPublicKey: pair.encryptPublicKey,
+          recoveryPublicKey: null,
+        });
+      if (path === "/api/workspaces") return Response.json([]);
+      return syncPullResponse(path, []);
+    });
+    vi.stubGlobal("fetch", fetch);
+    await unlockWithPasskey();
+    expect(useVault.getState().phase).toBe("open");
+    const paths = fetch.mock.calls.map(([path]) => path);
+    expect(paths).toContain("/api/auth/reauth/options");
+    expect(paths).toContain("/api/auth/reauth/verify");
+    expect(paths).not.toContain("/api/auth/login/options");
+    expect(paths).not.toContain("/api/auth/login/verify");
+  },
+);
+
+it("clears stale session state when unlockWithPasskey discovers an expired server session", async () => {
+  await seedPasskeyVault("prf");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 })),
+  );
+  await expect(unlockWithPasskey()).rejects.toMatchObject({ status: 401 });
+  expect(useVault.getState().session).toBeNull();
+  expect(useVault.getState().phase).toBe("locked");
+});
+
+it("retries cloud initialization after a transient non-401 error on pollSync", async () => {
+  const fetch = vi
+    .fn(async (path: string) => {
+      if (path === "/api/me")
+        return Response.json({
+          approved: true,
+          userId: initial.bundle.id,
+          deviceId: crypto.randomUUID(),
+        });
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return syncPullResponse(path, []);
+    })
+    .mockResolvedValueOnce(Response.json({ error: "REQUEST_FAILED" }, { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  await initialize();
+  expect(useVault.getState().session).toBeNull();
+  pollSync();
+  await expect.poll(() => useVault.getState().session?.approved).toBe(true);
 });
