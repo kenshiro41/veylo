@@ -52,14 +52,22 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await mergeAndReorderOnBothDevices(page, newPage, second);
   await copyPasskey(otherAuth, auth);
   expect((await api(page, `/devices/${pending.id}/revoke`, {})).status).toBe(200);
-  expect((await api(newPage, "/sync?cursor=0")).status).toBe(401);
-  await newPage.locator(".sync-button").click();
-  await expect(newPage.getByRole("alert")).toContainText("パスキーでログイン");
-  await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await newPage.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  expect(await api(newPage, "/sync?cursor=0")).toMatchObject({
+    status: 401,
+    body: { error: "DEVICE_REVOKED" },
+  });
+  await expect(
+    newPage.getByRole("heading", { name: "保管庫にログイン", exact: true }),
+  ).toBeVisible();
+  await expect(newPage.locator(".bn-editor")).toHaveCount(0);
+  await expect(
+    newPage.getByText("この端末は失効されたため保管庫をロックしました", { exact: false }),
+  ).toBeVisible();
   await copyPasskey(auth, otherAuth);
   await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
-  await expect(newPage.getByRole("button", { name: "承認状態を確認", exact: true })).toBeVisible();
+  await expect(
+    newPage.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
   const updatedDevices = deviceSchema.array().parse((await api(page, "/devices")).body);
   expect(updatedDevices.find((d) => d.id === pending.id)?.status).toBe("revoked");
   const replacement = requireValue(updatedDevices.find((d) => d.status === "pending"));
@@ -68,6 +76,9 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await copyPasskey(otherAuth, auth);
   await approveReplacementViaCode(page, newPage, replacement.id);
   await copyPasskey(auth, otherAuth);
+  await expect(newPage.locator(".bn-editor")).toBeVisible();
+  await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await newPage.getByRole("button", { name: "アカウントと端末", exact: true }).click();
   await expect(newPage.getByText("2個の有効なセッション", { exact: true })).toBeVisible();
   await newPage.getByRole("button", { name: "閉じる", exact: true }).click();
   const anonymous = await browser.newContext();

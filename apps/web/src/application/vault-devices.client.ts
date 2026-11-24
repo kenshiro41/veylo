@@ -128,15 +128,34 @@ export class VaultDevices {
 
   revokeDevice = async (deviceId: string) => {
     await reauthenticate();
-    const isSelf = useVault.getState().session?.deviceId === deviceId;
-    if (isSelf) this.runtime.ignoringDeviceExpiry = true;
+    if (useVault.getState().session?.deviceId === deviceId) {
+      await this.revokeSelfDevice(deviceId);
+      return;
+    }
+    await api.v1.devices.revoke(deviceId);
+  };
+
+  private consumeDeferredSelfRevocation(revoked: boolean) {
+    const deferred = !revoked && this.runtime.selfRevokedPending;
+    this.runtime.ignoringDeviceExpiry = false;
+    this.runtime.selfRevokedPending = false;
+    return deferred;
+  }
+
+  private async revokeSelfDevice(deviceId: string) {
+    this.runtime.ignoringDeviceExpiry = true;
+    this.runtime.selfRevokedPending = false;
+    let revoked = false;
     try {
       await api.v1.devices.revoke(deviceId);
-      if (isSelf) this.runtime.stopWatchingDevices?.();
+      revoked = true;
+      this.runtime.stopWatchingDevices?.();
+      await api.v1.logout().catch(() => {});
+      await this.actions().lockRevokedDevice(true);
     } finally {
-      if (isSelf) this.runtime.ignoringDeviceExpiry = false;
+      if (this.consumeDeferredSelfRevocation(revoked)) await this.actions().lockRevokedDevice(true);
     }
-  };
+  }
 
   private async requestRecoveryChallenge(userId: string) {
     try {

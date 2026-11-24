@@ -106,6 +106,7 @@ const actions: VaultActions = {
   backup: accountActions.backup,
   restore: accountActions.restore,
   disconnect: accountActions.disconnect,
+  lockRevokedDevice: accountActions.lockRevokedDevice,
   clearCloudSession: accountActions.clearCloudSession,
   history: historyActions.history,
   conflicts: historyActions.conflicts,
@@ -198,4 +199,5 @@ export const {
 runtime.lockChannel?.addEventListener("message", (event) => {
   if (event.data === "lock") actions.lockVault(false, false).catch(actions.report);
   if (event.data === "session") actions.checkApproval().catch(actions.report);
+  if (event.data === "device-revoked") actions.lockRevokedDevice(false).catch(actions.report);
 });

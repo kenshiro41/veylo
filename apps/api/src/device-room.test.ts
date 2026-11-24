@@ -12,6 +12,7 @@ const deviceRoomSession = vi.fn();
 const approvedSessions = vi.fn();
 const hasPendingDevices = vi.fn();
 const deviceById = vi.fn();
+const revokedDeviceIds = vi.fn();
 
 vi.mock("@veylo/db", () => ({
   D1AccountRepository: class {
@@ -19,6 +20,7 @@ vi.mock("@veylo/db", () => ({
     approvedSessions = approvedSessions;
     hasPendingDevices = hasPendingDevices;
     deviceById = deviceById;
+    revokedDeviceIds = revokedDeviceIds;
   },
   D1ItemRepository: vi.fn(),
 }));
@@ -62,6 +64,7 @@ beforeEach(() => {
   approvedSessions.mockReset();
   hasPendingDevices.mockReset();
   deviceById.mockReset();
+  revokedDeviceIds.mockReset().mockResolvedValue([]);
   rateLimit = vi.fn(async () => ({ success: true }));
   env = workerEnv({
     PAGES: { get: unavailable, idFromName: (name: string) => name },
@@ -420,4 +423,62 @@ it("retries transient DO notification failures with bounded attempts and closes 
   });
   expect(res.status).toBe(204);
   expect(broken.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
+});
+
+it("distinguishes revoked approved sockets from expired sessions on notifications and pings", async () => {
+  const revokedId = crypto.randomUUID();
+  const expiredSessionDevId = crypto.randomUUID();
+  const revokedSocket = makeSocket("approved", "revoked-sess", revokedId);
+  const expiredSessionSocket = makeSocket("approved", "logged-out-sess", expiredSessionDevId);
+  const room = createRoom([revokedSocket, expiredSessionSocket]);
+
+  approvedSessions.mockResolvedValueOnce([]);
+  hasPendingDevices.mockResolvedValueOnce(false);
+  revokedDeviceIds.mockResolvedValueOnce([revokedId]);
+  const res = await room.fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({ userId, event: "revoked", targetDeviceId: revokedId }),
+  });
+  expect(res.status).toBe(204);
+  expect(parseDeviceMsg(revokedSocket.send.mock.calls[0][0])).toEqual({
+    type: "status",
+    role: "approved",
+    status: "revoked",
+  });
+  expect(revokedSocket.close).toHaveBeenCalledWith(1008, "DEVICE_REVOKED");
+  expect(expiredSessionSocket.send).not.toHaveBeenCalled();
+  expect(expiredSessionSocket.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+
+  // Ping when session row is deleted: revoked device gets DEVICE_REVOKED, non-revoked gets SESSION_EXPIRED
+  const pingRevoked = makeSocket("approved", "ping-rev", revokedId);
+  const pingExpired = makeSocket("approved", "ping-exp", expiredSessionDevId);
+  const pingRowRevoked = makeSocket("approved", "ping-row-rev", revokedId);
+  const pingRoom = createRoom([pingRevoked, pingExpired, pingRowRevoked]);
+
+  deviceRoomSession.mockImplementationOnce(async () => {});
+  deviceById.mockResolvedValueOnce({ id: revokedId, status: "revoked" });
+  await pingRoom.webSocketMessage(pingRevoked, "ping");
+  expect(parseDeviceMsg(pingRevoked.send.mock.calls[0][0])).toEqual({
+    type: "status",
+    role: "approved",
+    status: "revoked",
+  });
+  expect(pingRevoked.close).toHaveBeenCalledWith(1008, "DEVICE_REVOKED");
+
+  deviceRoomSession.mockImplementationOnce(async () => {});
+  deviceById.mockResolvedValueOnce({ id: expiredSessionDevId, status: "approved" });
+  await pingRoom.webSocketMessage(pingExpired, "ping");
+  expect(pingExpired.send).not.toHaveBeenCalled();
+  expect(pingExpired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+
+  deviceRoomSession.mockResolvedValueOnce({ status: "revoked", hasPending: 0 });
+  await pingRoom.webSocketMessage(pingRowRevoked, "ping");
+  expect(parseDeviceMsg(pingRowRevoked.send.mock.calls[0][0])).toEqual({
+    type: "status",
+    role: "approved",
+    status: "revoked",
+  });
+  expect(pingRowRevoked.close).toHaveBeenCalledWith(1008, "DEVICE_REVOKED");
 });

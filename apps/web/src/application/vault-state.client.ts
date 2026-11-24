@@ -101,7 +101,9 @@ export class VaultRuntime {
   deviceSocket: DeviceSocket | undefined;
   stopWatchingDevices?: () => void;
   approvalCheck?: { epoch: number; promise: Promise<ApprovalCheckOutcome> };
+  revokingLock?: Promise<void>;
   ignoringDeviceExpiry = false;
+  selfRevokedPending = false;
   dirtyPages = new Map<string, number>();
   editSequence = 0;
   releaseEditorLock: (() => void) | undefined;

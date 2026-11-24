@@ -1,5 +1,6 @@
 import { type DeviceKeyGrant } from "@veylo/shared";
 import { and, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { deviceIdsCondition } from "./authorization";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 import { D1VaultRepository } from "./vaults";
 
@@ -416,5 +417,21 @@ export class D1DeviceRepository extends D1VaultRepository {
       .limit(1)
       .get();
     return Boolean(row);
+  }
+
+  async revokedDeviceIds(userId: string, deviceIds: string[]) {
+    if (!deviceIds.length) return [];
+    const rows = await this.db
+      .select({ id: devices.id })
+      .from(devices)
+      .where(
+        and(
+          eq(devices.userId, userId),
+          eq(devices.status, "revoked"),
+          deviceIdsCondition(deviceIds),
+        ),
+      )
+      .all();
+    return rows.map((row) => row.id);
   }
 }

@@ -35,6 +35,7 @@ app.use("*", (c: Ctx, next: Next) =>
 );
 const ERROR_STATUS: Partial<Record<string, 400 | 401 | 403 | 404 | 409 | 422>> = {
   SESSION_EXPIRED: 401,
+  DEVICE_REVOKED: 401,
   REAUTH_REQUIRED: 403,
   DEVICE_KEY_MISMATCH: 403,
   WORKSPACE_READ_ONLY: 403,
@@ -184,9 +185,21 @@ async function verifyHumanClearance(c: Ctx) {
   return c.json({ error: "TURNSTILE_REQUIRED", sitekey: c.env.TURNSTILE_SITE_KEY }, 403);
 }
 
+async function isRevokedCookieDevice(c: Ctx) {
+  const token = getCookie(c, cookieName(c, "device"));
+  if (!token) return false;
+  const device = await accounts(c).deviceByTokenHash(await tokenHash(token));
+  return device?.status === "revoked";
+}
+
 async function authenticateSession(c: Ctx, value: string) {
   const row = await accounts(c).session(await tokenHash(value));
-  if (!row || row.device.status === "revoked" || row.device.status === "rejected")
+  if (!row) {
+    const code = (await isRevokedCookieDevice(c)) ? "DEVICE_REVOKED" : "SESSION_EXPIRED";
+    throw new HTTPException(401, { message: code });
+  }
+  if (row.device.status === "revoked") throw new HTTPException(401, { message: "DEVICE_REVOKED" });
+  if (row.device.status === "rejected")
     throw new HTTPException(401, { message: "SESSION_EXPIRED" });
   c.set("session", row.session);
   c.set("device", row.device);

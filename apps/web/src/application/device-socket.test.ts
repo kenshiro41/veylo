@@ -249,3 +249,71 @@ it("confirms 1000 APPROVED close without prior frame, reconnects if still pendin
   deferred.resolve("confirmed");
   await Promise.resolve();
 });
+
+it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 401 DEVICE_REVOKED probe without calling onSessionExpired", async () => {
+  const onDeviceRevoked = vi.fn();
+
+  // Case 1: live status: "revoked" message on approved socket
+  socketClient = new DeviceSocket("approved", {
+    onDevicesChanged,
+    onDeviceRevoked,
+    onSessionExpired,
+  });
+  const ws1 = requireValue(MockSocket.instances.at(0));
+  ws1.open();
+  ws1.message({ type: "status", role: "approved", status: "revoked" });
+  expect(onDeviceRevoked).toHaveBeenCalledOnce();
+  expect(onSessionExpired).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(MockSocket.instances).toHaveLength(1);
+
+  // Case 2: terminal close 1008 DEVICE_REVOKED
+  MockSocket.instances = [];
+  onDeviceRevoked.mockReset();
+  socketClient = new DeviceSocket("approved", {
+    onDevicesChanged,
+    onDeviceRevoked,
+    onSessionExpired,
+  });
+  const ws2 = requireValue(MockSocket.instances.at(0));
+  ws2.open();
+  ws2.close(1008, "DEVICE_REVOKED");
+  expect(onDeviceRevoked).toHaveBeenCalledOnce();
+  expect(onSessionExpired).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(MockSocket.instances).toHaveLength(1);
+
+  // Case 3: failed upgrade probe returning 401 DEVICE_REVOKED
+  MockSocket.instances = [];
+  onDeviceRevoked.mockReset();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ error: "DEVICE_REVOKED" }, { status: 401 })),
+  );
+  socketClient = new DeviceSocket("approved", {
+    onDevicesChanged,
+    onDeviceRevoked,
+    onSessionExpired,
+  });
+  requireValue(MockSocket.instances.at(0)).close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(onDeviceRevoked).toHaveBeenCalledOnce();
+  expect(onSessionExpired).not.toHaveBeenCalled();
+
+  // Case 4: failed upgrade probe returning 401 SESSION_EXPIRED only calls onSessionExpired
+  MockSocket.instances = [];
+  onDeviceRevoked.mockReset();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 })),
+  );
+  socketClient = new DeviceSocket("approved", {
+    onDevicesChanged,
+    onDeviceRevoked,
+    onSessionExpired,
+  });
+  requireValue(MockSocket.instances.at(0)).close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(onSessionExpired).toHaveBeenCalledOnce();
+  expect(onDeviceRevoked).not.toHaveBeenCalled();
+});

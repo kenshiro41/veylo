@@ -1259,7 +1259,7 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
+  ).toEqual({ status: 401, body: { error: "DEVICE_REVOKED" } });
 
   authentication();
   accounts.deviceById.mockResolvedValueOnce({ id: deviceId, userId, status: "pending" });
@@ -1343,4 +1343,23 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
     ).status,
   ).toBe(200);
   expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
+});
+
+it("returns SESSION_EXPIRED on /auth/reauth/verify when the device is rejected or missing", async () => {
+  const enrolled = await generateDeviceKeyPair(deviceId);
+  const reauthProof = await makeDeviceProof("reauth", "challenge", deviceId, enrolled);
+  for (const missingOrRejected of [null, { id: deviceId, userId, status: "rejected" as const }]) {
+    authentication();
+    accounts.deviceById.mockResolvedValueOnce(missingOrRejected ?? undefined);
+    expect(
+      await result(
+        await call(
+          "/auth/reauth/verify",
+          { response: authResponse, deviceProof: reauthProof.deviceProof },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
+  }
 });

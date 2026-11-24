@@ -26,6 +26,7 @@ import {
 } from "@veylo/shared";
 import { ApiError, api } from "@veylo/api-client";
 import { writeBackup, readBackup, restoreMissing } from "./backup.client";
+import { DEVICE_REVOKED_NOTICE, isDeviceRevokedError } from "./vault-core.client";
 import {
   claimDeviceAccessKey,
   createSelfDeviceGrant,
@@ -124,7 +125,8 @@ export class VaultAccount {
     try {
       await withSessionChange(() => this.unlockApprovedSession(epoch));
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) this.clearCloudSession();
+      if (isDeviceRevokedError(error)) await this.lockRevokedDevice(true);
+      else if (error instanceof ApiError && error.status === 401) this.clearCloudSession();
       throw error;
     }
     this.actions().syncInBackground();
@@ -522,6 +524,19 @@ export class VaultAccount {
     return { status: session.approved ? "approved" : "pending", session };
   }
 
+  private async handleRefreshUnauthorized(
+    error: ApiError,
+    sessionEpoch: number,
+    expectedSession: Session | null,
+  ) {
+    if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return;
+    if (isDeviceRevokedError(error) && (expectedSession || useVault.getState().phase !== "open")) {
+      await this.lockRevokedDevice(Boolean(expectedSession));
+      return;
+    }
+    this.clearCloudSession();
+  }
+
   private refreshSessionStatus = async (): Promise<SessionRefreshResult> => {
     return withSessionChange(async () => {
       const sessionEpoch = this.runtime.sessionGeneration;
@@ -531,7 +546,7 @@ export class VaultAccount {
         return await this.applyRefreshedSession(session, sessionEpoch, expectedSession);
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) throw error;
-        if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
+        await this.handleRefreshUnauthorized(error, sessionEpoch, expectedSession);
         return { status: "expired" };
       }
     });
@@ -783,6 +798,40 @@ export class VaultAccount {
     }
   };
 
+  private async cleanupUnboundAccountId() {
+    await db.transaction("rw", db.meta, async () => {
+      if (!(await db.bundle()) && !(await this.pendingKeys())) {
+        await db.meta.delete("userId");
+        set({ accountId: undefined });
+      }
+    });
+  }
+
+  private async performRevokedDeviceLock(broadcast: boolean) {
+    if (broadcast) this.runtime.lockChannel?.postMessage("device-revoked");
+    this.clearCloudSession();
+    const locking = this.actions().lockVault(false, false);
+    const epoch = this.runtime.lockGeneration;
+    await locking;
+    await this.cleanupUnboundAccountId();
+    if (
+      epoch === this.runtime.lockGeneration &&
+      useVault.getState().phase !== "open" &&
+      !useVault.getState().session
+    ) {
+      set({ approvalNotice: DEVICE_REVOKED_NOTICE });
+    }
+  }
+
+  lockRevokedDevice = (broadcast = true): Promise<void> => {
+    if (this.runtime.revokingLock) return this.runtime.revokingLock;
+    const task = this.performRevokedDeviceLock(broadcast).finally(() => {
+      if (this.runtime.revokingLock === task) this.runtime.revokingLock = undefined;
+    });
+    this.runtime.revokingLock = task;
+    return task;
+  };
+
   disconnect = async (all = false) => {
     await this.runtime.initializing;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
@@ -791,12 +840,7 @@ export class VaultAccount {
       await (all ? api.v1.sessions.revoke() : api.v1.logout());
       this.clearCloudSession();
       this.runtime.lockChannel?.postMessage("session");
-      await db.transaction("rw", db.meta, async () => {
-        if (!(await db.bundle()) && !(await this.pendingKeys())) {
-          await db.meta.delete("userId");
-          set({ accountId: undefined });
-        }
-      });
+      await this.cleanupUnboundAccountId();
     });
   };
 
@@ -814,6 +858,7 @@ export class VaultAccount {
     this.runtime.deviceSocket?.close();
     this.runtime.deviceSocket = undefined;
     this.runtime.ignoringDeviceExpiry = false;
+    this.runtime.selfRevokedPending = false;
     const state = useVault.getState();
     set({
       session: null,

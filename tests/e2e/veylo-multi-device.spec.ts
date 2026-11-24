@@ -221,6 +221,11 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await device2.page.getByLabel("復旧キー", { exact: true }).fill(recovery);
   await device2.page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("全端末喪失テストメモ");
+  await expect(page.getByRole("heading", { name: "保管庫にログイン", exact: true })).toBeVisible();
+  await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
+  await expect(
+    page.getByText("この端末は失効されたため保管庫をロックしました", { exact: false }),
+  ).toBeVisible();
   expect((await api(page, "/me")).status).toBe(401);
 
   await copyCredentials(device2.auth, auth1);
@@ -547,6 +552,87 @@ test("in-app WebSocket approval notification, code verification, multi-pending d
 
   await device2.ctx.close();
   await device4.ctx.close();
+});
+
+test("revoking an open device locks its vault across tabs, preserves offline recovery, and supports self-revocation lock", async ({
+  page,
+  browser,
+}) => {
+  const { auth: initialAuth, recovery } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("端末失効ロックテスト");
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type("秘密の本文");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  // Approve Device 2 and Device 3
+  const device2 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device2.auth, initialAuth);
+  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  await copyCredentials(initialAuth, device2.auth);
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("端末失効ロックテスト");
+
+  const device3 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device3.auth, initialAuth);
+  await approveDeviceByCode(page, device3.code, device3.deviceId);
+  await copyCredentials(initialAuth, device3.auth);
+  await expect(device3.page.getByLabel("ページタイトル")).toHaveValue("端末失効ロックテスト");
+
+  // Open a sibling tab in Device 2's browser context (Gate shows locked passkey unlock while session is active)
+  const device2Sibling = await device2.ctx.newPage();
+  await device2Sibling.goto("/");
+  await human(device2Sibling);
+  await expect(
+    device2Sibling.getByRole("button", { name: "パスキーで解除", exact: true }),
+  ).toBeVisible();
+
+  // Revoke Device 2 from Device 1 -> Device 2 locks immediately and sibling tab clears its session
+  await openDeviceSettings(page);
+  await page
+    .locator(".device-row")
+    .filter({ hasText: device2.deviceId.slice(0, 8) })
+    .getByRole("button", { name: "失効", exact: true })
+    .click();
+  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+
+  await expect(
+    device2.page.getByRole("heading", { name: "保管庫にログイン", exact: true }),
+  ).toBeVisible();
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveCount(0);
+  await expect(device2.page.getByText("秘密の本文")).toHaveCount(0);
+  await expect(
+    device2.page.getByText("この端末は失効されたため保管庫をロックしました", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    device2Sibling.getByRole("button", { name: "パスキーでログイン", exact: true }),
+  ).toBeVisible();
+
+  // Revoked Device 2 can still unlock offline with the recovery key
+  await device2.ctx.setOffline(true);
+  await device2.page.getByText("別の方法を使用", { exact: true }).click();
+  await device2.page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await device2.page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await device2.page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("端末失効ロックテスト");
+  await expect(device2.page.locator(".bn-editor")).toContainText("秘密の本文");
+  await device2.ctx.setOffline(false);
+  await device2.ctx.close();
+
+  // Self-device revocation on Device 1 immediately locks Device 1 and clears plaintext UI
+  await openDeviceSettings(page);
+  await page
+    .locator(".device-row")
+    .filter({ hasText: "この端末 ·" })
+    .getByRole("button", { name: "失効", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "保管庫にログイン", exact: true })).toBeVisible();
+  await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
+  await expect(page.getByText("秘密の本文")).toHaveCount(0);
+  await expect(
+    page.getByText("この端末は失効されたため保管庫をロックしました", { exact: false }),
+  ).toBeVisible();
+
+  await device3.ctx.close();
 });
 
 test("recovers cleanly from pending manual check, transient /api/me 503 after approval, and multi-tab 2FA recovery", async ({

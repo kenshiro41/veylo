@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vite-plus/test";
+import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
 import { VaultAccount } from "../apps/web/src/application/vault-account.client";
 import { type VaultActions } from "../apps/web/src/application/vault-actions.client";
 import { VaultAttachments } from "../apps/web/src/application/vault-attachments.client";
-import { VaultCore } from "../apps/web/src/application/vault-core.client";
+import { DEVICE_REVOKED_NOTICE, VaultCore } from "../apps/web/src/application/vault-core.client";
 import { sealRuntimeVak } from "../apps/web/src/application/device-identity.client";
 import { VaultDevices } from "../apps/web/src/application/vault-devices.client";
 import { VaultHistory } from "../apps/web/src/application/vault-history.client";
@@ -90,6 +91,7 @@ function buildAccountGroup(
     restore: account.restore,
     unlockWithPasskey: account.unlockWithPasskey,
     disconnect: account.disconnect,
+    lockRevokedDevice: account.lockRevokedDevice,
     clearCloudSession: account.clearCloudSession,
   };
 }
@@ -408,4 +410,180 @@ it("selects a newly added page immediately so rapid edits do not overwrite the p
   expect(useVault.getState().items.find((entry) => entry.id === createdId)?.title).toBe(
     "Second Page",
   );
+});
+
+class MockRevocationSocket extends EventTarget {
+  static OPEN = 1;
+  static instances: MockRevocationSocket[] = [];
+  readyState = 0;
+  send = vi.fn();
+  constructor(readonly url: URL) {
+    super();
+    MockRevocationSocket.instances.push(this);
+  }
+  open() {
+    this.readyState = 1;
+    this.dispatchEvent(new Event("open"));
+  }
+  message(data: unknown) {
+    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }));
+  }
+  close(code = 1000, reason = "") {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.dispatchEvent(new CloseEvent("close", { code, reason }));
+  }
+}
+
+async function seedSyncedIsolatedVault() {
+  await lockVault();
+  const recovery = initial.recoveryKey;
+  const synced = await setupSyncedVault(recovery);
+  await db.meta.put({ key: "bundle", value: synced.bundle });
+  await db.meta.put({ key: "userId", value: synced.bundle.id });
+  const built = buildIsolatedActions();
+  if (built.runtime.lockChannel)
+    vi.spyOn(built.runtime.lockChannel, "postMessage").mockImplementation(() => {});
+  await built.actions.openWithAccessKey(synced.vakBytes);
+  synced.vakBytes.fill(0);
+  useVault.setState({
+    session: { ...testSession(true), userId: synced.bundle.id },
+    accountId: synced.bundle.id,
+  });
+  return { ...built, bundle: synced.bundle, recovery };
+}
+
+it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves offline data on device revocation", async () => {
+  MockRevocationSocket.instances = [];
+  vi.stubGlobal("WebSocket", MockRevocationSocket);
+  const { runtime, actions, recovery } = await seedSyncedIsolatedVault();
+  const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
+  try {
+    const item = { ...createItem(), title: "Revoked Secret Page" };
+    await actions.save(item);
+    const docDestroySpy = vi.spyOn(actions.pageDocument(item.id).doc, "destroy");
+    const ref = await actions.uploadAttachment(new File(["secret payload"], "secret.txt"), item);
+    const url = await actions.attachmentUrl(ref);
+    runtime.pendingPasskey = {
+      session: testSession(),
+      epoch: runtime.lockGeneration,
+      timer: setTimeout(() => {}, 60_000),
+    };
+    actions.watchDevices();
+    const deviceWs = requireValue(MockRevocationSocket.instances.at(-1));
+    deviceWs.open();
+    deviceWs.message({ type: "status", role: "approved", status: "revoked" });
+
+    await vi.waitFor(() => expect(useVault.getState().phase).toBe("locked"));
+    expect(runtime.keys.size).toBe(0);
+    expect(runtime.sealedVak).toBeUndefined();
+    expect(runtime.pendingPasskey).toBeUndefined();
+    expect(runtime.pageDocuments.size).toBe(0);
+    expect(runtime.attachmentUrls.size).toBe(0);
+    expect(runtime.socket).toBeUndefined();
+    expect(runtime.deviceSocket).toBeUndefined();
+    expect(docDestroySpy).toHaveBeenCalled();
+    expect(revokeSpy).toHaveBeenCalledWith(url);
+    expect(useVault.getState()).toMatchObject({
+      phase: "locked",
+      items: [],
+      session: null,
+      approvalNotice: DEVICE_REVOKED_NOTICE,
+      error: "",
+    });
+
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await actions.openVault(recovery, true);
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().items[0]?.title).toBe("Revoked Secret Page");
+  } finally {
+    await actions.lockVault();
+  }
+});
+
+it("handles revocation races during in-flight save, sync, unlock, and recovery-key local open without resurrecting plaintext", async () => {
+  const { runtime, actions, workspaces, bundle, recovery } = await seedSyncedIsolatedVault();
+  try {
+    // 1. In-flight save completes cleanly to IndexedDB & outbox before lock finishes.
+    const edited = { ...createItem(), title: "Saved Across Revocation" };
+    const saving = actions.save(edited);
+    const locking = actions.lockRevokedDevice(true);
+    await Promise.all([saving, locking]);
+    expect(useVault.getState().phase).toBe("locked");
+    expect(runtime.keys.size).toBe(0);
+    expect(await db.queue.count()).toBe(1);
+
+    // 2. Stale 401 DEVICE_REVOKED after local recovery-key open (session === null) does not re-lock.
+    await actions.openVault(recovery, true);
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().items.some((i) => i.title === "Saved Across Revocation")).toBe(true);
+    actions.report(new ApiError(401, { error: "DEVICE_REVOKED" }));
+    expect(useVault.getState().phase).toBe("open");
+    expect(runtime.keys.size).toBeGreaterThan(0);
+
+    // 3. In-flight syncNow receiving 401 DEVICE_REVOKED locks the vault.
+    useVault.setState({ session: { ...testSession(true), userId: bundle.id } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ error: "DEVICE_REVOKED" }, { status: 401 })),
+    );
+    await expect(actions.syncNow()).rejects.toMatchObject({ status: 401 });
+    expect(useVault.getState()).toMatchObject({
+      phase: "locked",
+      session: null,
+      approvalNotice: DEVICE_REVOKED_NOTICE,
+    });
+    expect(runtime.keys.size).toBe(0);
+
+    // 4. Revocation mid-unlock aborts activation via lockGeneration without leaving keys open.
+    vi.spyOn(workspaces, "workspaceState").mockImplementationOnce(async () => {
+      await actions.lockRevokedDevice(true);
+      return { workspaces: [], workspaceId: bundle.vaults[0].id };
+    });
+    await expect(actions.openVault(recovery, true)).rejects.toThrow("ロック");
+    expect(useVault.getState().phase).toBe("locked");
+    expect(runtime.keys.size).toBe(0);
+  } finally {
+    await actions.lockVault();
+  }
+});
+
+it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles BroadcastChannel device-revoked", async () => {
+  const { runtime, actions, bundle } = await seedSyncedIsolatedVault();
+  try {
+    actions.report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+    expect(useVault.getState().session).toBeNull();
+    expect(useVault.getState().phase).toBe("open");
+    expect(runtime.keys.size).toBeGreaterThan(0);
+
+    useVault.setState({ session: { ...testSession(true), userId: bundle.id } });
+    const postSpy = vi.spyOn(requireValue(runtime.lockChannel), "postMessage");
+    await actions.lockRevokedDevice(false);
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(useVault.getState()).toMatchObject({
+      phase: "locked",
+      session: null,
+      approvalNotice: DEVICE_REVOKED_NOTICE,
+    });
+
+    await actions.openVault(initial.recoveryKey, true);
+    useVault.setState({ session: { ...testSession(true), userId: bundle.id } });
+    await actions.lockRevokedDevice(true);
+    expect(postSpy).toHaveBeenCalledWith("device-revoked");
+  } finally {
+    await actions.lockVault();
+  }
+
+  // Verify the global vault.client.ts BroadcastChannel listener locks on "device-revoked"
+  await openVault(initial.recoveryKey, true);
+  expect(useVault.getState().phase).toBe("open");
+  const siblingChannel = new BroadcastChannel("veylo-vault");
+  const tellPeer = siblingChannel.postMessage.bind(siblingChannel);
+  try {
+    tellPeer("device-revoked");
+    await vi.waitFor(() => expect(useVault.getState().phase).toBe("locked"));
+    expect(useVault.getState().approvalNotice).toBe(DEVICE_REVOKED_NOTICE);
+  } finally {
+    siblingChannel.close();
+  }
 });

@@ -45,6 +45,7 @@ Veylo のフロントエンドはローカルファーストかつエンドツ�
    - `queryKeys` の全認証付きキー（`devices`, `deviceSettings`, `passkeys`, `workspaceMembers`）に `userId` と `deviceId` の双方を含めています。
    - `useVaultSubscriptions` は `accountId` 変化、`session` 消滅、`session.userId` / `session.deviceId` 変化、`approved: true -> false`（端末失効・未承認化）を検知すると即座に `queryClient.clear()` を実行します。
    - `VaultAccount` は `sessionGeneration` を所有し、`clearCloudSession()` または別アカウント/別端末セッション適用時にインクリメントします。これにより、401 失効やログアウトと競合して遅延到着した `refreshSession()`（`/api/me`）応答が古いセッションを Zustand や `db.meta` へ書き戻しません。
+   - 明示的な端末失効（`DeviceSocket` の `status: "revoked"` / `1008 DEVICE_REVOKED`、HTTP `401 DEVICE_REVOKED`、自端末失効、他タブの `BroadcastChannel` `"device-revoked"`）は `lockRevokedDevice()` で合流・直列化し、通常のセッション終了・期限切れ（`clearCloudSession()` のみでローカル編集継続）と区別して `lockVault()` により鍵・`sealedVak`・`Y.Doc`・Blob URL・平文 UI を破棄します。既に復旧キーでローカル解除済みの無セッション状態（`session === null`）に遅延到着した古い `401 DEVICE_REVOKED` では再ロックしません。
 
 3. **ワークスペース切替・名称変更・権限変更**
    - `Workspace` と `Panels`（`restore` 以外）は `workspaceId` を含む `key` で再マウントされ、ワークスペース切替時には `queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot })` で前ワークスペースのメンバー一覧を破棄します。

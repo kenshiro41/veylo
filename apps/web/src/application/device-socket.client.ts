@@ -1,5 +1,5 @@
 import { api, ApiError } from "@veylo/api-client";
-import { type DeviceSocketMessage, deviceSocketMessageSchema } from "@veylo/shared";
+import { type DeviceSocketMessage, deviceSocketMessageSchema, isRecord } from "@veylo/shared";
 
 export type DeviceSocketRole = "approved" | "pending";
 export type DeviceApprovalOutcome = "approved" | "rejected" | "revoked";
@@ -11,6 +11,7 @@ export type DeviceSocketCallbacks = {
     status: DeviceApprovalOutcome,
   ) => DeviceApprovalConfirmation | void | Promise<DeviceApprovalConfirmation | void>;
   onApprovalFailure?: (error: unknown) => void;
+  onDeviceRevoked?: () => void;
   onSessionExpired: () => void;
 };
 
@@ -160,8 +161,18 @@ export class DeviceSocket {
     if (this.role === "pending") this.triggerPendingOutcome(message.status);
   }
 
+  private notifyRevoked() {
+    this.close();
+    if (this.callbacks.onDeviceRevoked) this.callbacks.onDeviceRevoked();
+    else this.callbacks.onSessionExpired();
+  }
+
   private handleStatus(message: Extract<DeviceSocketMessage, { type: "status" }>) {
     if (this.role === "approved") {
+      if (message.status === "revoked") {
+        this.notifyRevoked();
+        return;
+      }
       if (message.role === "approved")
         this.callbacks.onDevicesChanged?.({
           hasPending: Boolean(message.hasPending),
@@ -244,16 +255,23 @@ export class DeviceSocket {
     return true;
   }
 
-  private handleTerminalClose(code: number, reason: string) {
-    if (code === 1008 && reason === "SESSION_EXPIRED") {
-      if (this.role === "pending" && this.callbacks.onApprovalOutcome) {
-        this.triggerPendingOutcome("revoked");
-        return true;
-      }
-      this.close();
-      this.callbacks.onSessionExpired();
+  private handlePolicyClose(reason: string) {
+    if (reason !== "DEVICE_REVOKED" && reason !== "SESSION_EXPIRED") return false;
+    if (this.role === "pending" && this.callbacks.onApprovalOutcome) {
+      this.triggerPendingOutcome("revoked");
       return true;
     }
+    if (reason === "DEVICE_REVOKED") {
+      this.notifyRevoked();
+      return true;
+    }
+    this.close();
+    this.callbacks.onSessionExpired();
+    return true;
+  }
+
+  private handleTerminalClose(code: number, reason: string) {
+    if (code === 1008) return this.handlePolicyClose(reason);
     if (code === 1000 && reason === "APPROVED" && this.role === "pending") {
       this.triggerPendingOutcome("approved");
       return true;
@@ -304,6 +322,14 @@ export class DeviceSocket {
   private handleProbeError(error: unknown) {
     if (this.stopped) return;
     if (error instanceof ApiError && error.status === 401) {
+      if (
+        this.role === "approved" &&
+        isRecord(error.data) &&
+        error.data.error === "DEVICE_REVOKED"
+      ) {
+        this.notifyRevoked();
+        return;
+      }
       this.close();
       this.callbacks.onSessionExpired();
       return;

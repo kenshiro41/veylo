@@ -421,3 +421,46 @@ it("loads registered passkeys on demand and retries after a failure", async () =
   await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeEnabled();
   await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(1)).toBeEnabled();
 });
+
+it("locks an open vault and clears plaintext UI when revoking the current device", async () => {
+  const currentId = crypto.randomUUID();
+  await openSyncedApprover(currentId);
+  useVault.setState({
+    items: [
+      {
+        id: crypto.randomUUID(),
+        kind: "notes",
+        title: "機密メモ",
+        icon: "📝",
+        tags: [],
+        favorite: false,
+        parentId: null,
+        order: 0,
+        blocks: [],
+      },
+    ],
+  });
+  const current = await enrolledDevice("approved", currentId);
+  const peer = await enrolledDevice("approved");
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/devices") return Response.json([current, peer]);
+    if (url === "/api/sessions") return Response.json([{}, {}]);
+    if (url === "/api/auth/reauth/options")
+      return Response.json({ challenge: "challenge", deviceId: currentId });
+    return Response.json({ ok: true });
+  });
+  const close = vi.fn();
+  renderWithQuery(createElement(DeviceSettings, { close }));
+  await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
+  await page.getByRole("button", { name: "失効", exact: true }).nth(0).click();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    items: [],
+    session: null,
+    error: "",
+  });
+  expect(useVault.getState().approvalNotice).toContain(
+    "この端末は失効されたため保管庫をロックしました",
+  );
+});

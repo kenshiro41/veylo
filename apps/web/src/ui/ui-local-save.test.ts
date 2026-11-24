@@ -60,11 +60,12 @@ it("shows a local write failure and retries it from the save status button", asy
 it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot", async () => {
   const { a } = await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
-  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  const saveSpy = vi.spyOn(db, "save").mockRejectedValue(new Error("disk full"));
   await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
   await userEvent.keyboard("body awaiting local storage");
   expect(useVault.getState().unsaved).toBeGreaterThan(0);
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
+  saveSpy.mockRestore();
   await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
   await expect.poll(() => useVault.getState().unsaved).toBe(0);
   await lockVault();

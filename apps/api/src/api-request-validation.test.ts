@@ -96,10 +96,41 @@ it("rejects missing, expired, and revoked sessions", async () => {
     body: { error: "SESSION_EXPIRED" },
   });
   accounts.session.mockResolvedValueOnce({ session, device: { status: "revoked" } });
-  expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(401);
+  expect(
+    await result(await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })),
+  ).toEqual({
+    status: 401,
+    body: { error: "DEVICE_REVOKED" },
+  });
   accounts.session.mockResolvedValueOnce({ session, device: { status: "rejected" } });
-  expect((await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })).status).toBe(401);
+  expect(
+    await result(await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })),
+  ).toEqual({
+    status: 401,
+    body: { error: "SESSION_EXPIRED" },
+  });
   expect(accounts.updateDeviceName).not.toHaveBeenCalled();
+});
+it("distinguishes missing sessions on revoked devices from expired sessions using the device cookie", async () => {
+  const cookieHeader = { Cookie: "veylo_session=session-token; veylo_device=device-token" };
+  accounts.session.mockImplementation(async () => {});
+  accounts.deviceByTokenHash
+    .mockResolvedValueOnce({ id: deviceId, status: "revoked" })
+    .mockResolvedValueOnce({ id: deviceId, status: "approved" })
+    .mockResolvedValueOnce({ id: deviceId, status: "rejected" });
+
+  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toEqual({
+    status: 401,
+    body: { error: "DEVICE_REVOKED" },
+  });
+  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toEqual({
+    status: 401,
+    body: { error: "SESSION_EXPIRED" },
+  });
+  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toEqual({
+    status: 401,
+    body: { error: "SESSION_EXPIRED" },
+  });
 });
 it.each(["approved", "pending"])(
   "refreshes the current %s device name from its own browser without changing its approval",

@@ -188,14 +188,15 @@ function useApprovedDevicesModel({
           if (device.status === "pending")
             await approveMutation.mutateAsync({ device, code: approvalInput });
           else await revokeMutation.mutateAsync(device.id);
-          if (device.id === currentDeviceId) await disconnect();
-          else {
-            await queryClient.invalidateQueries({
-              queryKey: queryKeys.devicesRoot,
-              refetchType: "none",
-            });
-            await settingsQuery.refetch({ throwOnError: true });
+          if (device.id === currentDeviceId) {
+            close();
+            return;
           }
+          await queryClient.invalidateQueries({
+            queryKey: queryKeys.devicesRoot,
+            refetchType: "none",
+          });
+          await settingsQuery.refetch({ throwOnError: true });
         },
         "端末を更新しました",
         clearApprovalInput,

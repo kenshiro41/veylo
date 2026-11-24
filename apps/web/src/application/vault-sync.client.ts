@@ -26,6 +26,7 @@ import {
 } from "@veylo/crypto";
 import { synchronize, withSyncLock } from "@veylo/sync";
 import { api, ApiError } from "@veylo/api-client";
+import { isDeviceRevokedError } from "./vault-core.client";
 import { VaultStream, encryptPage, navigationCursor, pageVersion } from "./vault-stream.client";
 import type { VaultSocket } from "./page-socket.client";
 import { reportFrontendException } from "./error-tracking.client";
@@ -687,9 +688,13 @@ export class VaultSync {
       } while (this.shouldSyncAgain());
       await this.publishSyncResult(lockEpoch, session);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
-      else if (this.isSameApprovedSession(session) && lockEpoch === this.runtime.lockGeneration)
+      if (isDeviceRevokedError(e)) {
+        if (this.isSameApprovedSession(session)) await this.actions().lockRevokedDevice(true);
+      } else if (e instanceof ApiError && e.status === 401) {
+        this.actions().clearCloudSession();
+      } else if (this.isSameApprovedSession(session) && lockEpoch === this.runtime.lockGeneration) {
         set({ syncStatus: "同期を再試行します" });
+      }
       throw e;
     }
   };

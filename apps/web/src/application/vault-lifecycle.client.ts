@@ -77,8 +77,9 @@ export class VaultLifecycle {
         this.actions().report(error);
         return;
       }
-      if (error instanceof ApiError) this.actions().clearCloudSession();
-      else this.runtime.retryInitialization = !useVault.getState().session;
+      if (error instanceof ApiError) {
+        if (useVault.getState().session) this.actions().clearCloudSession();
+      } else this.runtime.retryInitialization = !useVault.getState().session;
     }
   };
 

@@ -6,10 +6,21 @@ import { VaultSocket } from "./page-socket.client";
 import { isRecord, idSchema } from "@veylo/shared";
 import { reportFrontendException } from "./error-tracking.client";
 const set = useVault.setState;
+export const DEVICE_REVOKED_NOTICE =
+  "この端末は失効されたため保管庫をロックしました。同期するにはパスキーでログインして再承認してください。";
+export function isDeviceRevokedError(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    error.status === 401 &&
+    isRecord(error.data) &&
+    error.data.error === "DEVICE_REVOKED"
+  );
+}
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
 const apiErrorMessages = new Map<unknown, string>([
   ["LAST_APPROVED_DEVICE", "最後の承認済み端末は失効できません。先に別の端末を承認してください"],
+  ["DEVICE_REVOKED", DEVICE_REVOKED_NOTICE],
   ["INVITATION_EXPIRED", unavailableInvitation],
   ["INVITATION_UNAVAILABLE", unavailableInvitation],
   ["WORKSPACE_READ_ONLY", "このワークスペースは閲覧のみです"],
@@ -191,6 +202,23 @@ export class VaultCore {
     if (!suppress) set({ error: "同期にはパスキーでログインしてください" });
   }
 
+  private handleDeviceRevoked(role: "approved" | "pending", connection: DeviceSocket) {
+    if (this.runtime.deviceSocket !== connection) return;
+    if (role === "pending") {
+      this.actions()
+        .handlePendingApprovalOutcome("revoked")
+        .catch(this.actions().reportSyncFailure);
+      return;
+    }
+    if (this.runtime.ignoringDeviceExpiry) {
+      this.runtime.selfRevokedPending = true;
+      return;
+    }
+    this.actions()
+      .lockRevokedDevice(true)
+      .catch((error: unknown) => reportFrontendException(error));
+  }
+
   watchDevices = (onDevicesChanged?: (event: { hasPending: boolean; live: boolean }) => void) => {
     this.runtime.stopWatchingDevices?.();
     this.runtime.stopWatchingDevices = undefined;
@@ -209,6 +237,7 @@ export class VaultCore {
       onApprovalFailure: (error) => {
         if (this.runtime.deviceSocket === connection) this.actions().reportSyncFailure(error);
       },
+      onDeviceRevoked: () => this.handleDeviceRevoked(role, connection),
       onSessionExpired: () => this.handleDeviceSessionExpired(role, connection),
     });
     this.runtime.deviceSocket = connection;
@@ -276,6 +305,15 @@ export class VaultCore {
   conflictCount = () =>
     db.conflicts.filter((c) => c.local.vaultId === this.notesVault()?.id).count();
   report = (e: unknown) => {
+    if (isDeviceRevokedError(e)) {
+      reportFrontendException(e);
+      if (useVault.getState().session) {
+        this.actions()
+          .lockRevokedDevice(true)
+          .catch((error: unknown) => reportFrontendException(error));
+      }
+      return;
+    }
     if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
     reportFrontendException(e);
     set({ error: this.errorMessage(e) });

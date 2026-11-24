@@ -248,7 +248,9 @@ async function finishReauth(params: {
   const { id: sessionId, userId, deviceId } = currentSession(c);
   const device = await db.deviceById(userId, deviceId);
   if (!device || device.status === "revoked" || device.status === "rejected")
-    throw new HTTPException(401, { message: "SESSION_EXPIRED" });
+    throw new HTTPException(401, {
+      message: device?.status === "revoked" ? "DEVICE_REVOKED" : "SESSION_EXPIRED",
+    });
   if (device.status !== "approved")
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
   const verifiedKeys = await assertDeviceProof(deviceProof, {

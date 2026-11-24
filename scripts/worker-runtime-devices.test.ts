@@ -384,3 +384,65 @@ test("workerd delivers 2FA recovery approval to target pending tab, revokes peer
   expect(await userBPing).toEqual({ type: "status", role: "approved", hasPending: false });
   userBWs.close(1000);
 }, 30000);
+
+test("workerd signals DEVICE_REVOKED on live revoke and HTTP probes while preserving SESSION_EXPIRED for all-session revoke", async () => {
+  const userId = legacy.bundle.id;
+  const devA = crypto.randomUUID();
+  const devB = crypto.randomUUID();
+  const [pairA, pairB] = await Promise.all([
+    generateDeviceKeyPair(devA),
+    generateDeviceKeyPair(devB),
+  ]);
+  const tokA = "rev-test-tok-a";
+  const tokB = "rev-test-tok-b";
+  await Promise.all([
+    seedDeviceRow({ id: devA, userId, status: "approved", token: tokA, pair: pairA }),
+    seedDeviceRow({ id: devB, userId, status: "approved", token: tokB, pair: pairB }),
+  ]);
+
+  const { ws: wsB } = await connectDeviceSocket(tokB);
+  const wsBStatus = nextDeviceMessage(wsB);
+  const wsBClosed = nextClose(wsB);
+
+  const revokeRes = await request(`/devices/${devB}/revoke`, {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${tokA}` },
+    body: "{}",
+  });
+  expect(revokeRes.status).toBe(200);
+  expect(await wsBStatus).toEqual({ type: "status", role: "approved", status: "revoked" });
+  expect(await wsBClosed).toMatchObject({ code: 1008, reason: "DEVICE_REVOKED" });
+
+  const meRevoked = await request("/me", {
+    headers: { Cookie: `__Host-veylo_session=${tokB}; __Host-veylo_device=cookie-${devB}` },
+  });
+  expect(meRevoked.status).toBe(401);
+  expect(await meRevoked.json()).toEqual({ error: "DEVICE_REVOKED" });
+
+  // End all sessions while devA remains approved: returns SESSION_EXPIRED, not DEVICE_REVOKED.
+  const tokA2 = "rev-test-tok-a2";
+  await db
+    .prepare(
+      "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(await tokenHash(tokA2), userId, devA, Date.now() + 600_000, Date.now(), Date.now())
+    .run();
+  const { ws: wsA2 } = await connectDeviceSocket(tokA2);
+  const wsA2Closed = nextClose(wsA2);
+
+  const revokeAllRes = await request("/sessions/revoke", {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${tokA}` },
+    body: "{}",
+  });
+  expect(revokeAllRes.status).toBe(200);
+
+  wsA2.send("ping");
+  expect(await wsA2Closed).toMatchObject({ code: 1008, reason: "SESSION_EXPIRED" });
+
+  const meExpired = await request("/me", {
+    headers: { Cookie: `__Host-veylo_session=${tokA2}; __Host-veylo_device=cookie-${devA}` },
+  });
+  expect(meExpired.status).toBe(401);
+  expect(await meExpired.json()).toEqual({ error: "SESSION_EXPIRED" });
+}, 30000);

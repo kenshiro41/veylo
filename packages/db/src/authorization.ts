@@ -1,5 +1,5 @@
 import { inArray, sql, type SQL } from "drizzle-orm";
-import { sessions } from "./schema";
+import { devices, sessions } from "./schema";
 
 export function vaultAccessCondition(
   owner: SQL,
@@ -12,8 +12,8 @@ export function vaultAccessCondition(
     ${write ? sql`and m.role = 'editor'` : sql``}))`;
 }
 
-export function sessionIdsCondition(ids: string[]) {
-  // Keep the 64-character session hashes within D1's string and parameter limits.
+function idsCondition(column: typeof sessions.id | typeof devices.id, ids: string[]) {
+  // Keep the ID lists within D1's string and parameter limits.
   const idsPerParameter = 16_384;
   const selects = [];
   let offset = 0;
@@ -22,7 +22,15 @@ export function sessionIdsCondition(ids: string[]) {
     selects.push(sql`select value from json_each(${chunk})`);
     offset += idsPerParameter;
   } while (offset < ids.length);
-  return inArray(sessions.id, sql`(${sql.join(selects, sql` union all `)})`);
+  return inArray(column, sql`(${sql.join(selects, sql` union all `)})`);
+}
+
+export function sessionIdsCondition(ids: string[]) {
+  return idsCondition(sessions.id, ids);
+}
+
+export function deviceIdsCondition(ids: string[]) {
+  return idsCondition(devices.id, ids);
 }
 
 // Omitted only for trusted repository setup/maintenance; HTTP and WS bind their session hash.

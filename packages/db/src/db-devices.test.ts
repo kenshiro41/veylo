@@ -328,3 +328,63 @@ it("queries deviceRoomSession and hasPendingDevices accurately across device sta
     await accounts.deviceRoomSession(expiredSessionHash, input.bundle.id, input.deviceId),
   ).toBeUndefined();
 });
+
+it("queries revokedDeviceIds accurately across statuses, users, and empty lists", async () => {
+  const input = await register();
+  const other = await register();
+  const revokedId = crypto.randomUUID();
+  const pendingId = crypto.randomUUID();
+  const rejectedId = crypto.randomUUID();
+  const otherRevokedId = crypto.randomUUID();
+  const now = Date.now();
+  await accounts.addDevice({
+    id: revokedId,
+    userId: input.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "Revoked",
+    status: "revoked",
+    createdAt: now,
+    lastSeenAt: now,
+  });
+  await accounts.addDevice({
+    id: pendingId,
+    userId: input.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "Pending",
+    status: "pending",
+    createdAt: now,
+    lastSeenAt: now,
+  });
+  await accounts.addDevice({
+    id: rejectedId,
+    userId: input.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "Rejected",
+    status: "rejected",
+    createdAt: now,
+    lastSeenAt: now,
+  });
+  await accounts.addDevice({
+    id: otherRevokedId,
+    userId: other.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "Other Revoked",
+    status: "revoked",
+    createdAt: now,
+    lastSeenAt: now,
+  });
+
+  expect(await accounts.revokedDeviceIds(input.bundle.id, [])).toEqual([]);
+  expect(
+    await accounts.revokedDeviceIds(input.bundle.id, [
+      input.deviceId,
+      revokedId,
+      pendingId,
+      rejectedId,
+      otherRevokedId,
+    ]),
+  ).toEqual([revokedId]);
+  expect(await accounts.revokedDeviceIds(other.bundle.id, [revokedId, otherRevokedId])).toEqual([
+    otherRevokedId,
+  ]);
+});

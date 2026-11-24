@@ -116,6 +116,26 @@ function pendingOutcomeForNotification(
   return null;
 }
 
+function closeRevokedApprovedSocket(socket: RoomSocket, appOrigin?: string) {
+  sendDeviceMessage(socket, { type: "status", role: "approved", status: "revoked" }, appOrigin);
+  socket.close(1008, "DEVICE_REVOKED");
+}
+
+async function closeUnauthorizedApprovedSockets(
+  repo: D1AccountRepository,
+  userId: string,
+  sockets: { socket: RoomSocket; connection: DeviceConnection }[],
+  appOrigin?: string,
+) {
+  if (!sockets.length) return;
+  const deviceIds = [...new Set(sockets.map(({ connection }) => connection.deviceId))];
+  const revoked = new Set(await repo.revokedDeviceIds(userId, deviceIds));
+  for (const { socket, connection } of sockets) {
+    if (revoked.has(connection.deviceId)) closeRevokedApprovedSocket(socket, appOrigin);
+    else socket.close(1008, "SESSION_EXPIRED");
+  }
+}
+
 async function notifyApprovedSockets(
   env: Env,
   userId: string,
@@ -129,12 +149,11 @@ async function notifyApprovedSockets(
     repo.hasPendingDevices(userId),
   ]);
   const authorized = new Set(authorizedRows.map((row) => row.id));
+  const unauthorized = sockets.filter(({ connection }) => !authorized.has(connection.sessionId));
+  await closeUnauthorizedApprovedSockets(repo, userId, unauthorized, env.APP_ORIGIN);
   for (const { socket, connection } of sockets) {
-    if (!authorized.has(connection.sessionId)) {
-      socket.close(1008, "SESSION_EXPIRED");
-      continue;
-    }
-    sendDeviceMessage(socket, { type: "devices", hasPending }, env.APP_ORIGIN);
+    if (authorized.has(connection.sessionId))
+      sendDeviceMessage(socket, { type: "devices", hasPending }, env.APP_ORIGIN);
   }
 }
 
@@ -241,6 +260,17 @@ async function handlePendingMissingSession(
   socket.close(1008, "SESSION_EXPIRED");
 }
 
+async function handleApprovedMissingSession(
+  repo: D1AccountRepository,
+  socket: RoomSocket,
+  connection: DeviceConnection,
+  appOrigin: string,
+) {
+  const device = await repo.deviceById(connection.userId, connection.deviceId);
+  if (device?.status === "revoked") closeRevokedApprovedSocket(socket, appOrigin);
+  else socket.close(1008, "SESSION_EXPIRED");
+}
+
 async function handlePingStatus(env: Env, socket: RoomSocket, connection: DeviceConnection) {
   const repo = new D1AccountRepository(env.DB);
   const row = await repo.deviceRoomSession(
@@ -251,11 +281,11 @@ async function handlePingStatus(env: Env, socket: RoomSocket, connection: Device
   if (!row) {
     if (connection.role === "pending")
       return handlePendingMissingSession(repo, socket, connection, env.APP_ORIGIN);
-    socket.close(1008, "SESSION_EXPIRED");
-    return;
+    return handleApprovedMissingSession(repo, socket, connection, env.APP_ORIGIN);
   }
   if (connection.role === "approved") {
-    if (row.status !== "approved") socket.close(1008, "SESSION_EXPIRED");
+    if (row.status === "revoked") closeRevokedApprovedSocket(socket, env.APP_ORIGIN);
+    else if (row.status !== "approved") socket.close(1008, "SESSION_EXPIRED");
     else
       sendDeviceMessage(
         socket,
