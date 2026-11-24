@@ -29,6 +29,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { deviceName } from "./device-name";
+import { notifyDeviceRoom } from "./device-room";
 import {
   assertDeviceProof,
   assertSignedGrant,
@@ -332,6 +333,22 @@ async function persistLoginDevice(params: {
   return reusable;
 }
 
+async function loginSessionResponse(
+  db: ReturnType<typeof accounts>,
+  userId: string,
+  device: { id: string; name: string; status: string },
+) {
+  const approved = device.status === "approved";
+  const account = approved ? undefined : await db.account(userId);
+  return {
+    userId,
+    deviceId: device.id,
+    deviceName: device.name,
+    approved,
+    ...(account?.recoveryPublicKey ? { hasRecoveryKey: true } : {}),
+  };
+}
+
 async function loginSession(params: {
   c: Ctx;
   ch: { deviceId: string; challenge: string };
@@ -373,11 +390,16 @@ async function loginSession(params: {
   );
   if (!started) throw new HTTPException(409, { message: "AUTH_RETRY" });
   cookie(c, "session", raw, SESSION_LIFETIME / 1000);
-  return c.json({
-    userId: credential.userId,
-    deviceId: device.id,
-    approved: device.status === "approved",
-  });
+  if (device.status === "pending") {
+    c.executionCtx.waitUntil(
+      notifyDeviceRoom(
+        c.env,
+        { userId: credential.userId, event: "pending", targetDeviceId: device.id },
+        { appOrigin: c.env.APP_ORIGIN, correlationId: c.get("correlationId") },
+      ),
+    );
+  }
+  return c.json(await loginSessionResponse(db, credential.userId, device));
 }
 
 async function authenticate(c: Ctx, purpose: "login" | "reauth") {

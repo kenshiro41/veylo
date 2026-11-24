@@ -1,6 +1,7 @@
 import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { ApiError } from "@veylo/api-client";
+import { DeviceSocket } from "./device-socket.client";
 import { VaultSocket } from "./page-socket.client";
 import { isRecord, idSchema } from "@veylo/shared";
 import { reportFrontendException } from "./error-tracking.client";
@@ -175,6 +176,45 @@ export class VaultCore {
       if (this.runtime.stopWatching === stop) this.runtime.stopWatching = undefined;
     };
     this.runtime.stopWatching = stop;
+    return stop;
+  };
+  private handleDeviceSessionExpired(role: "approved" | "pending", connection: DeviceSocket) {
+    if (this.runtime.deviceSocket !== connection) return;
+    if (role === "pending") {
+      this.actions().clearCloudSession(
+        "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
+      );
+      return;
+    }
+    const suppress = this.runtime.ignoringDeviceExpiry;
+    this.actions().clearCloudSession();
+    if (!suppress) set({ error: "同期にはパスキーでログインしてください" });
+  }
+
+  watchDevices = (onDevicesChanged?: (event: { hasPending: boolean; live: boolean }) => void) => {
+    this.runtime.stopWatchingDevices?.();
+    this.runtime.stopWatchingDevices = undefined;
+    const state = useVault.getState();
+    if (!state.session) return;
+    if (state.session.approved && state.phase !== "open") return;
+    const role = state.session.approved ? "approved" : "pending";
+    const connection = new DeviceSocket(role, {
+      onDevicesChanged: (event) => {
+        if (this.runtime.deviceSocket === connection) onDevicesChanged?.(event);
+      },
+      onApprovalOutcome: (status) => {
+        if (this.runtime.deviceSocket === connection)
+          this.actions().handlePendingApprovalOutcome(status);
+      },
+      onSessionExpired: () => this.handleDeviceSessionExpired(role, connection),
+    });
+    this.runtime.deviceSocket = connection;
+    const stop = () => {
+      connection.close();
+      if (this.runtime.deviceSocket === connection) this.runtime.deviceSocket = undefined;
+      if (this.runtime.stopWatchingDevices === stop) this.runtime.stopWatchingDevices = undefined;
+    };
+    this.runtime.stopWatchingDevices = stop;
     return stop;
   };
   clearPages = (closeConnection = true) => {

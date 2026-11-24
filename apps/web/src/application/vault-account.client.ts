@@ -123,6 +123,7 @@ export class VaultAccount {
       session,
       accountId: session.userId,
       ...(deviceFingerprint ? { deviceFingerprint } : {}),
+      approvalNotice: undefined,
       error: "",
     });
   }
@@ -572,13 +573,45 @@ export class VaultAccount {
     if (useVault.getState().session === session) set({ pendingKeys: pending, phase: "locked" });
   };
 
+  private noticeAfterApproval(wasPending: boolean, approved: boolean) {
+    if (!wasPending) return;
+    if (!approved) {
+      set({
+        approvalNotice:
+          "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
+      });
+      return;
+    }
+    if (useVault.getState().phase === "open") return;
+    const state = useVault.getState();
+    const target = state.pendingKeys?.bundle ?? state.bundle;
+    set({
+      approvalNotice: target?.passkeyAccess
+        ? "この端末が承認されました。パスキーで再認証して保管庫を解除してください。"
+        : "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。",
+    });
+  }
+
   checkApproval = async () => {
+    const wasPending = useVault.getState().session?.approved === false;
     const session = await this.refreshSession();
-    if (session?.approved) {
+    const approved = Boolean(session?.approved);
+    if (approved) {
       await this.actions().syncNow();
       await this.continuePasskeyOpen();
     }
-    return session?.approved ?? false;
+    this.noticeAfterApproval(wasPending, approved);
+    return approved;
+  };
+
+  handlePendingApprovalOutcome = (status: "approved" | "rejected" | "revoked") => {
+    if (status === "approved") {
+      this.checkApproval().catch(this.actions().reportSyncFailure);
+      return;
+    }
+    this.clearCloudSession(
+      "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
+    );
   };
 
   verifyMaster = async (password: string, recovery = false) => {
@@ -695,7 +728,7 @@ export class VaultAccount {
     });
   };
 
-  clearCloudSession = () => {
+  clearCloudSession = (approvalNotice?: string) => {
     this.runtime.sessionGeneration++;
     this.clearPendingPasskey();
     this.actions().resetSyncQueue();
@@ -703,10 +736,16 @@ export class VaultAccount {
     this.runtime.stopWatching = undefined;
     this.runtime.socket?.close();
     this.runtime.socket = undefined;
+    this.runtime.stopWatchingDevices?.();
+    this.runtime.stopWatchingDevices = undefined;
+    this.runtime.deviceSocket?.close();
+    this.runtime.deviceSocket = undefined;
+    this.runtime.ignoringDeviceExpiry = false;
     const state = useVault.getState();
     set({
       session: null,
       syncStatus: "この端末に保存",
+      approvalNotice,
       ...(!state.bundle && !state.pendingKeys ? { accountId: undefined } : {}),
     });
   };

@@ -445,3 +445,106 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
 
   await device2.ctx.close();
 });
+
+test("in-app WebSocket approval notification, code verification, multi-pending distinction, and zero-polling auto-unlock", async ({
+  page,
+  browser,
+}) => {
+  const { auth: initialAuth } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("WS承認通知メモ");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  // Open two pending devices concurrently
+  const device2 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device2.auth, initialAuth);
+  let pendingMePolls = 0;
+  device2.page.on("request", (req) => {
+    if (new URL(req.url()).pathname === "/api/me") pendingMePolls++;
+  });
+  const device3 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device3.auth, initialAuth);
+
+  // Approved device automatically sees the WS-driven notification banner (2 pending requests)
+  const banner = page.getByRole("status").filter({ hasText: "新しい端末の承認リクエスト" });
+  await expect(banner).toContainText("2件");
+  await banner.getByRole("button", { name: "確認する", exact: true }).click();
+
+  const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
+  await expect(dialog.getByRole("group", { name: "承認待ちの端末" })).toBeVisible();
+  const options = dialog.getByRole("group", { name: "承認待ちの端末" }).getByRole("button");
+  await expect(options).toHaveCount(2);
+
+  // Reject device3 after selecting its entry
+  await options.filter({ hasText: device3.deviceId.slice(0, 8) }).click();
+  await expect(dialog.getByLabel("照合用確認コード")).toHaveText(device3.code);
+  await dialog.getByRole("button", { name: "拒否", exact: true }).click();
+  await expect(dialog.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
+
+  // Rejected device3 receives immediate WS rejection and returns to Gate with notice
+  await expect(
+    device3.page.getByText(
+      "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
+    ),
+  ).toBeVisible();
+  await device3.ctx.close();
+
+  // Wait > 6s while device2 waits on open WS: verify zero periodic /api/me polling
+  await device2.page.waitForTimeout(6000);
+  expect(pendingMePolls).toBe(0);
+
+  // Now approve device2 via code confirmation + Passkey reauth
+  await expect(dialog.getByLabel("照合用確認コード")).toHaveText(device2.code);
+  const approveButton = dialog.getByRole("button", { name: "パスキーで確認して承認", exact: true });
+  await expect(approveButton).toBeDisabled();
+  await dialog
+    .getByRole("checkbox", {
+      name: "新しい端末に表示されている確認コードと一致することを確認しました",
+    })
+    .click();
+  await expect(approveButton).toBeEnabled();
+  await approveButton.click();
+  await expect(dialog.getByText("端末を承認しました", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(banner).toHaveCount(0);
+
+  // device2 receives WS approval outcome, claims DeviceKeyGrant, unlocks and syncs automatically
+  await copyCredentials(initialAuth, device2.auth);
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
+
+  // Reloading a pending device clears its in-memory pendingPasskey -> approval shows Passkey unlock guidance
+  const device4 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device4.auth, initialAuth);
+  await device4.page.reload();
+  await human(device4.page);
+  await expect(
+    device4.page.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
+  await expect(banner).toBeVisible();
+  await banner.getByRole("button", { name: "確認する", exact: true }).click();
+  await expect(dialog.getByLabel("照合用確認コード")).toHaveText(device4.code);
+  await dialog
+    .getByRole("checkbox", {
+      name: "新しい端末に表示されている確認コードと一致することを確認しました",
+    })
+    .click();
+  await dialog.getByRole("button", { name: "パスキーで確認して承認", exact: true }).click();
+  await expect(dialog.getByText("端末を承認しました", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(
+    device4.page.getByText(
+      "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
+    ),
+  ).toBeVisible();
+  await copyCredentials(initialAuth, device4.auth);
+  await device4.page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await expect(device4.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
+
+  // Lock device4 and verify lock screen clears notification state and unlocks with Passkey
+  await device4.page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect(
+    device4.page.getByRole("button", { name: "パスキーで解除", exact: true }),
+  ).toBeVisible();
+
+  await device2.ctx.close();
+  await device4.ctx.close();
+});

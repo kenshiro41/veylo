@@ -12,7 +12,12 @@ import { AUTO_LOCK_STORAGE_KEY, readAutoLockMinutes, writeAutoLockMinutes } from
 import { useAppLifecycle } from "./use-app-lifecycle";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 const vault = vi.hoisted(() => ({
-  state: { phase: "open", unsaved: 0, hasBundle: false },
+  state: {
+    phase: "open",
+    unsaved: 0,
+    hasBundle: false,
+    approved: undefined as boolean | undefined,
+  },
   initialize: vi.fn(),
   lock: vi.fn(),
   poll: vi.fn(),
@@ -32,7 +37,11 @@ vi.mock("../application/vault.client", () => ({
   watchVault: vault.watch,
   report: vault.report,
   useVault: {
-    getState: () => ({ ...vault.state, bundle: vault.state.hasBundle ? legacy.bundle : undefined }),
+    getState: () => ({
+      ...vault.state,
+      bundle: vault.state.hasBundle ? legacy.bundle : undefined,
+      session: vault.state.approved === undefined ? null : { approved: vault.state.approved },
+    }),
     subscribe: vault.subscribe,
   },
 }));
@@ -50,6 +59,7 @@ beforeEach(() => {
   vault.state.phase = "open";
   vault.state.unsaved = 0;
   vault.state.hasBundle = false;
+  vault.state.approved = undefined;
   vault.initialize.mockReset().mockImplementation(async () => {});
   vault.lock.mockReset().mockImplementation(async () => {
     vault.state.phase = "locked";
@@ -213,4 +223,15 @@ it("starts a fresh idle deadline after an explicit unlock", async () => {
   expect(vault.lock).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(300000);
   expect(vault.lock).toHaveBeenCalledOnce();
+});
+
+it("does not poll pending devices periodically and uses resumeSync on visibility/online", async () => {
+  vault.state.phase = "locked";
+  vault.state.approved = false;
+  mount();
+  await vi.advanceTimersByTimeAsync(65_000);
+  expect(vault.poll).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event("online"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(vault.resume).toHaveBeenCalledTimes(2);
 });

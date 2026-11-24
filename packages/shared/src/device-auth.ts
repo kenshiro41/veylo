@@ -83,6 +83,24 @@ export const deviceRecoverResponseSchema = z.object({
 });
 export type DeviceRecoverResponse = z.infer<typeof deviceRecoverResponseSchema>;
 
+export const deviceSocketMessageSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("status"),
+    role: z.enum(["approved", "pending"]),
+    hasPending: z.boolean().optional(),
+    status: deviceStatusSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("devices"),
+    hasPending: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("approval"),
+    status: z.enum(["approved", "rejected", "revoked"]),
+  }),
+]);
+export type DeviceSocketMessage = z.infer<typeof deviceSocketMessageSchema>;
+
 const VERIFICATION_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export function formatVerificationCode(fingerprint: string): string {

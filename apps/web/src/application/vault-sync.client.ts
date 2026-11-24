@@ -180,14 +180,26 @@ export class VaultSync {
     this.sync(work).catch(this.reportSyncFailure);
   };
   pollSync = () => {
-    if (this.retryInitialization() || this.checkPendingApproval()) return;
+    if (this.retryInitialization()) return;
+    if (useVault.getState().session?.approved === false) return;
     if (!this.runtime.socket?.ready) this.syncInBackground({ ifIdle: true });
   };
-  resumeSync = () => {
-    if (this.retryInitialization() || this.checkPendingApproval()) return;
-    const { phase, bundle } = useVault.getState();
-    if (phase === "locked" && bundle) return;
+  private resumePendingDevice() {
+    if (!this.runtime.deviceSocket?.resume()) this.checkPendingApproval();
+  }
+  private resumeOpenSockets(phase: string, session: Session | null) {
+    if (phase === "open" && session?.approved) this.runtime.deviceSocket?.resume();
     if (!this.runtime.socket?.resume()) this.syncInBackground();
+  }
+  resumeSync = () => {
+    if (this.retryInitialization()) return;
+    const { phase, bundle, session } = useVault.getState();
+    if (session && !session.approved) {
+      this.resumePendingDevice();
+      return;
+    }
+    if (phase === "locked" && bundle) return;
+    this.resumeOpenSockets(phase, session);
   };
   private retryInitialization() {
     if (!this.runtime.retryInitialization || useVault.getState().session) return false;

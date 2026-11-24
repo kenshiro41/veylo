@@ -15,6 +15,12 @@ import {
   isRecord,
 } from "@veylo/shared";
 import { correlationId, logFailure, logOperation } from "./log-failure";
+import {
+  handleDeviceRoomFetch,
+  handleDeviceRoomMessage,
+  isDeviceRoomRequest,
+  isDeviceSocketAttachment,
+} from "./device-room";
 import { type Env } from "./index";
 import {
   type Response as WorkerResponse,
@@ -71,7 +77,7 @@ const notificationSchema = connectionSchema.extend({
   previous: z.number().int().nonnegative().optional(),
 });
 const workspaceNotification = connectionSchema.extend({ type: z.literal("workspace") });
-type RoomRequest = {
+export type RoomRequest = {
   url: string;
   method: string;
   headers: Pick<Headers, "get">;
@@ -148,6 +154,7 @@ export class PageRoom {
     );
   }
   async fetch(request: RoomRequest) {
+    if (isDeviceRoomRequest(request)) return handleDeviceRoomFetch(this.ctx, this.env, request);
     if (request.method === "POST") return this.notify(request);
     const connection = connectionFromRequest(request);
     if (!this.validConnection(connection)) return new Response(null, { status: 403 });
@@ -380,6 +387,11 @@ export class PageRoom {
     });
   }
   async webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
+    const deviceConnection = isDeviceSocketAttachment(socket.deserializeAttachment());
+    if (deviceConnection) {
+      await handleDeviceRoomMessage(this.env, socket, deviceConnection, message);
+      return;
+    }
     let mutationId: string | undefined;
     let readId: string | undefined;
     const startedAt = Date.now();

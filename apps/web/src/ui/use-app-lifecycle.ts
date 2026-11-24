@@ -34,34 +34,38 @@ export function useAppLifecycle(onLocked: () => void) {
   }, [onLocked]);
   useEffect(() => {
     let last = Date.now();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const expired = () => {
       const idleTimeoutMs = readAutoLockMinutes() * 60_000;
       if (useVault.getState().phase !== "open" || Date.now() - last < idleTimeoutMs) return false;
       run(lockVault);
       return true;
     };
+    const scheduleIdle = () => {
+      clearTimeout(idleTimer);
+      if (useVault.getState().phase !== "open") return;
+      const remaining = Math.max(0, last + readAutoLockMinutes() * 60_000 - Date.now());
+      idleTimer = setTimeout(expired, remaining);
+    };
+    const resetIdleDeadline = () => {
+      last = Date.now();
+      scheduleIdle();
+    };
+    scheduleIdle();
     const activity = () => {
-      if (!expired()) last = Date.now();
+      if (!expired()) resetIdleDeadline();
     };
     const unsubscribe = useVault.subscribe((state, previous) => {
-      if (state.phase === "open" && previous.phase !== "open") last = Date.now();
+      if (state.phase === "open" && previous.phase !== "open") resetIdleDeadline();
     });
     const unsubscribeAutoLock = subscribeAutoLockMinutes(() => {
-      expired();
+      if (!expired()) scheduleIdle();
     });
-    const timer = setInterval(() => {
-      if (
-        !expired() &&
-        !document.hidden &&
-        navigator.onLine &&
-        useVault.getState().session?.approved === false
-      )
-        pollSync();
-    }, 5000);
     const poll = () => {
       if (document.hidden || expired() || !navigator.onLine) return;
       const { phase, bundle, session } = useVault.getState();
-      if (phase === "locked" && bundle && session?.approved !== false) return;
+      if (session?.approved === false) return;
+      if (phase === "locked" && bundle) return;
       pollSync();
     };
     let polling = setInterval(poll, 30000);
@@ -94,7 +98,7 @@ export function useAppLifecycle(onLocked: () => void) {
     window.addEventListener("online", resume);
     window.addEventListener("beforeunload", leaving);
     return () => {
-      clearInterval(timer);
+      clearTimeout(idleTimer);
       clearInterval(polling);
       unsubscribe();
       unsubscribeAutoLock();

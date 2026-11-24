@@ -3,6 +3,7 @@ import { version as appVersion } from "../../../package.json";
 export type FailureCode =
   | "API_REQUEST_FAILED"
   | "SYNC_NOTIFICATION_FAILED"
+  | "DEVICE_NOTIFICATION_FAILED"
   | "WS_BROADCAST_FAILED"
   | "WS_SYNC_FAILED"
   | "WS_CONNECTION_FAILED";
@@ -46,6 +47,7 @@ export interface StructuredLogEntry {
 const DEFAULT_OPERATION: Record<FailureCode, ObservabilityOperation> = {
   API_REQUEST_FAILED: "api_request",
   SYNC_NOTIFICATION_FAILED: "sync_notify",
+  DEVICE_NOTIFICATION_FAILED: "ws_broadcast",
   WS_BROADCAST_FAILED: "ws_broadcast",
   WS_SYNC_FAILED: "ws_push",
   WS_CONNECTION_FAILED: "ws_connection",

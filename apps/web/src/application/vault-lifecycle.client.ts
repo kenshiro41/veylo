@@ -222,6 +222,7 @@ export class VaultLifecycle {
         items: [welcome],
         selected: welcome.id,
         pending: 1,
+        approvalNotice: undefined,
         error: "",
       });
       return result.recoveryKey;
@@ -319,6 +320,7 @@ export class VaultLifecycle {
       set({
         bundle,
         phase: "open",
+        approvalNotice: undefined,
         error: "",
         syncStatus: localOnly ? "クラウドの鍵で解除すると同期できます" : "この端末に保存",
       });
@@ -393,6 +395,7 @@ export class VaultLifecycle {
       conflicts: 0,
       workspaces: [],
       workspaceId: null,
+      approvalNotice: undefined,
       error: unsaved
         ? "保存できていない変更がありました。ロックにより保存前の内容は破棄されました。保存済みデータを確認してください。"
         : "",

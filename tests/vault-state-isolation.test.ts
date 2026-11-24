@@ -82,6 +82,7 @@ function buildAccountGroup(
     pendingKeys: account.pendingKeys,
     connectKeys: account.connectKeys,
     checkApproval: account.checkApproval,
+    handlePendingApprovalOutcome: account.handlePendingApprovalOutcome,
     verifyMaster: account.verifyMaster,
     requireKeyChangeCloud: account.requireKeyChangeCloud,
     updatePassword: account.updatePassword,
@@ -156,6 +157,7 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     assertSaved: core.assertSaved,
     pageDocument: core.pageDocument,
     watchVault: core.watchVault,
+    watchDevices: core.watchDevices,
     clearPages: core.clearPages,
     acquireEditor: core.acquireEditor,
     releaseEditor: core.releaseEditor,
@@ -215,6 +217,8 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext o
     expect(runtime.dirtyPages.size).toBe(0);
     expect(runtime.socket).toBeUndefined();
     expect(runtime.stopWatching).toBeUndefined();
+    expect(runtime.deviceSocket).toBeUndefined();
+    expect(runtime.stopWatchingDevices).toBeUndefined();
     expect(docDestroySpy).toHaveBeenCalled();
     expect(revokeSpy).toHaveBeenCalledWith(url);
     await expect(fetch(url)).rejects.toBeInstanceOf(TypeError);

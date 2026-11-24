@@ -1,5 +1,5 @@
 import { type DeviceKeyGrant } from "@veylo/shared";
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 import { D1VaultRepository } from "./vaults";
 
@@ -386,5 +386,37 @@ export class D1DeviceRepository extends D1VaultRepository {
           and s.expires_at > ${now})`)
       .run();
     return result.meta.changes === 1;
+  }
+
+  deviceRoomSession(sessionId: string, userId: string, deviceId: string) {
+    return this.db
+      .select({
+        status: devices.status,
+        hasPending: sql<number>`exists (select 1 from devices p where p.user_id = ${userId} and p.status = 'pending')`,
+      })
+      .from(sessions)
+      .innerJoin(
+        devices,
+        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
+      )
+      .where(
+        and(
+          eq(sessions.id, sessionId),
+          eq(sessions.userId, userId),
+          eq(sessions.deviceId, deviceId),
+          gt(sessions.expiresAt, Date.now()),
+        ),
+      )
+      .get();
+  }
+
+  async hasPendingDevices(userId: string) {
+    const row = await this.db
+      .select({ id: devices.id })
+      .from(devices)
+      .where(and(eq(devices.userId, userId), eq(devices.status, "pending")))
+      .limit(1)
+      .get();
+    return Boolean(row);
   }
 }

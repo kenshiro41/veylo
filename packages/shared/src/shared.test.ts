@@ -11,6 +11,7 @@ import {
   deviceProofTranscript,
   deviceRecoveryTranscript,
   deviceSchema,
+  deviceSocketMessageSchema,
   encryptedItemSchema,
   envelopeSchema,
   eventSchema,
@@ -81,6 +82,7 @@ it("requires a coherent passkey bundle and protects its recovery wrap", () => {
     passkeyAccess: { ...passkeyAccess, recovery: { ...key, iv: "B".repeat(16) } },
   });
   expect(preservesPasskeyAccess(enabled, next)).toBe(false);
+  expect(preservesPasskeyAccess(enabled, keyBundleSchema.parse(legacy.bundle))).toBe(false);
 });
 it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
   const [notes, retired] = legacy.bundle.vaults;
@@ -351,6 +353,33 @@ it("formats verification codes without ambiguous characters and validates device
       recoveryPublicKey: fp,
     }),
   ).toContain("register-recovery");
+
+  expect(
+    deviceSocketMessageSchema.parse({ type: "status", role: "approved", hasPending: true }),
+  ).toEqual({
+    type: "status",
+    role: "approved",
+    hasPending: true,
+  });
+  expect(
+    deviceSocketMessageSchema.parse({ type: "status", role: "pending", status: "pending" }),
+  ).toEqual({
+    type: "status",
+    role: "pending",
+    status: "pending",
+  });
+  expect(deviceSocketMessageSchema.parse({ type: "devices", hasPending: false })).toEqual({
+    type: "devices",
+    hasPending: false,
+  });
+  expect(deviceSocketMessageSchema.parse({ type: "approval", status: "approved" })).toEqual({
+    type: "approval",
+    status: "approved",
+  });
+  expect(deviceSocketMessageSchema.safeParse({ type: "approval", status: "pending" }).success).toBe(
+    false,
+  );
+  expect(deviceSocketMessageSchema.safeParse({ type: "unknown" }).success).toBe(false);
 });
 
 it("requires a value without rejecting falsey data", () => {

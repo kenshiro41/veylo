@@ -259,3 +259,72 @@ it("inserts attachment metadata idempotently under foreign-key constraints", asy
   const stored = await database(d1).select().from(schema.attachments);
   expect(stored.filter((row) => row.id === attachment.id)).toEqual([attachment]);
 });
+
+it("queries deviceRoomSession and hasPendingDevices accurately across device statuses and expiration", async () => {
+  const input = await register();
+  const other = await register();
+  expect(await accounts.hasPendingDevices(input.bundle.id)).toBe(false);
+  expect(
+    await accounts.deviceRoomSession(input.sessionHash, input.bundle.id, input.deviceId),
+  ).toEqual({
+    status: "approved",
+    hasPending: 0,
+  });
+
+  const pendingId = crypto.randomUUID();
+  const pendingSessionHash = `pending-session-${crypto.randomUUID()}`;
+  await accounts.addDevice({
+    id: pendingId,
+    userId: input.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "Pending Browser",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  });
+  await accounts.startSession({
+    id: pendingSessionHash,
+    userId: input.bundle.id,
+    deviceId: pendingId,
+    expiresAt: Date.now() + 60_000,
+    reauthAt: Date.now(),
+    createdAt: Date.now(),
+  });
+  expect(await accounts.hasPendingDevices(input.bundle.id)).toBe(true);
+  expect(await accounts.hasPendingDevices(other.bundle.id)).toBe(false);
+  expect(
+    await accounts.deviceRoomSession(input.sessionHash, input.bundle.id, input.deviceId),
+  ).toEqual({
+    status: "approved",
+    hasPending: 1,
+  });
+  expect(await accounts.deviceRoomSession(pendingSessionHash, input.bundle.id, pendingId)).toEqual({
+    status: "pending",
+    hasPending: 1,
+  });
+  expect(
+    await accounts.deviceRoomSession(pendingSessionHash, other.bundle.id, pendingId),
+  ).toBeUndefined();
+  expect(
+    await accounts.deviceRoomSession(pendingSessionHash, input.bundle.id, input.deviceId),
+  ).toBeUndefined();
+
+  await accounts.rejectDevice(input.bundle.id, pendingId);
+  expect(await accounts.hasPendingDevices(input.bundle.id)).toBe(false);
+  expect(
+    await accounts.deviceRoomSession(pendingSessionHash, input.bundle.id, pendingId),
+  ).toBeUndefined();
+
+  const expiredSessionHash = `expired-session-${crypto.randomUUID()}`;
+  await accounts.startSession({
+    id: expiredSessionHash,
+    userId: input.bundle.id,
+    deviceId: input.deviceId,
+    expiresAt: Date.now() - 1,
+    reauthAt: Date.now(),
+    createdAt: Date.now(),
+  });
+  expect(
+    await accounts.deviceRoomSession(expiredSessionHash, input.bundle.id, input.deviceId),
+  ).toBeUndefined();
+});

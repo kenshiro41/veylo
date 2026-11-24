@@ -70,7 +70,6 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await copyPasskey(otherAuth, auth);
   await approveReplacementViaCode(page, newPage, replacement.id);
   await copyPasskey(auth, otherAuth);
-  await newPage.getByRole("button", { name: "承認状態を確認", exact: true }).click();
   await expect(newPage.getByText("2個の有効なセッション", { exact: true })).toBeVisible();
   await newPage.getByRole("button", { name: "閉じる", exact: true }).click();
   const anonymous = await browser.newContext();
@@ -215,6 +214,10 @@ async function approveSecondDevice(
   const otherAuth = await passkey(newPage); // The emulated security key moves between browsers; keep its signature counter in sync.
   await copyPasskey(auth, otherAuth);
   await newPage.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
+  await expect(
+    newPage.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
+  await newPage.getByText("承認リンク・IDで承認する", { exact: true }).click();
   await expect(
     newPage.getByRole("button", { name: "承認リンクをコピー", exact: true }),
   ).toBeVisible();

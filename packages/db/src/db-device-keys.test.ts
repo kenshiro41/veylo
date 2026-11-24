@@ -632,3 +632,102 @@ it("synchronizes vault projections, grant lifecycle, item/attachment guards, and
   expect((await db1.vault(userId, personalVaultId))?.keyVersion).toBe(2);
   expect((await db2.getDeviceGrant(userId, dev2.deviceId))?.grant.accessKeyVersion).toBe(3);
 });
+
+it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update options branches", async () => {
+  const user = await register();
+  const db = new D1AccountRepository(d1, user.sessionHash, 300_000);
+  expect(
+    await db.enrollDeviceKey(user.bundle.id, user.deviceId, {
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: fp,
+    }),
+  ).toBe(true);
+  expect(await db.approvedDevicesWithKeys(user.bundle.id)).toEqual([
+    {
+      id: user.deviceId,
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: fp,
+    },
+  ]);
+
+  expect(await db.rejectDevice(user.bundle.id, user.deviceId)).toBe(false);
+
+  const legacyPendingId = crypto.randomUUID();
+  await accounts.addDevice({
+    id: legacyPendingId,
+    userId: user.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "legacy-pending",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  });
+  expect(
+    await accounts.approveDevice(user.bundle.id, legacyPendingId, {
+      approverDeviceId: user.deviceId,
+      targetKeyFingerprint: null,
+      expectedAccessKeyVersion: 1,
+    }),
+  ).toBe(true);
+
+  expect(
+    await db.addPendingChallenge({
+      id: crypto.randomUUID(),
+      challenge: "c-miss",
+      purpose: "device-recover",
+      deviceId: user.deviceId,
+      expiresAt: Date.now() + 60_000,
+    }),
+  ).toBe(false);
+
+  const keepOtherDev = crypto.randomUUID();
+  await accounts.addDevice({
+    id: keepOtherDev,
+    userId: user.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "keep-other",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  const keepSession = crypto.randomUUID();
+  await accounts.startPasskeySession(
+    {
+      id: keepSession,
+      userId: user.bundle.id,
+      deviceId: keepOtherDev,
+      expiresAt: Date.now() + 600_000,
+      reauthAt: Date.now(),
+      createdAt: Date.now(),
+    },
+    user.credential.id,
+  );
+  expect(
+    await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
+      sessionId: keepSession,
+      recentFor: 300_000,
+      revokeOtherDevices: false,
+      grant: makeGrant(crypto.randomUUID(), keepOtherDev, 1),
+    }),
+  ).toBe(false);
+  expect(
+    await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
+      sessionId: keepSession,
+      recentFor: 300_000,
+      revokeOtherDevices: false,
+    }),
+  ).toBe(true);
+  expect((await accounts.deviceById(user.bundle.id, user.deviceId))?.status).toBe("approved");
+
+  expect(
+    await db.updateKeys(user.bundle.id, user.bundle, 1, {
+      recoveryPublicKey: fp,
+      grants: [makeGrant(user.deviceId, user.deviceId, 1)],
+    }),
+  ).toMatchObject({ bundleVersion: 2, recoveryPublicKey: fp });
+});

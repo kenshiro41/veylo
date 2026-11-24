@@ -1194,6 +1194,81 @@ textarea::placeholder {
   color: var(--muted);
   margin-top: 2px;
 }
+.device-approval-banner {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: min(420px, calc(100vw - 32px));
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: var(--space-3) var(--space-4);
+  box-shadow: 0 12px 32px #0f172a1f;
+}
+.device-approval-banner-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.device-approval-banner-body strong {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.device-approval-banner-body small {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.verification-code {
+  display: block;
+  padding: var(--space-4);
+  margin: 0 0 var(--space-4);
+  background: var(--wash);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: monospace;
+  font-size: 1.125rem;
+  letter-spacing: 0.08em;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pending-device-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+  margin: 0 0 var(--space-4);
+}
+.pending-device-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sidebar);
+  min-height: 44px;
+}
+.pending-device-option.active {
+  border-color: var(--accent);
+  background: var(--wash);
+}
+.pending-device-option strong {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.pending-device-option small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
 .history-list {
   max-height: 54dvh;
   overflow-y: auto;
@@ -1378,6 +1453,12 @@ textarea::placeholder {
   }
   .error-toast {
     bottom: var(--space-4);
+  }
+  .device-approval-banner {
+    left: var(--space-3);
+    right: var(--space-3);
+    bottom: var(--space-4);
+    max-width: none;
   }
 }
 @media (max-height: 600px) {

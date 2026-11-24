@@ -21,7 +21,12 @@ import { PasskeyMigration, PasskeySettings, RecoveryConfirmation } from "./passk
 import { queryKeys } from "./query-client";
 import { useAsyncAction } from "./use-async-action";
 
-export { DeviceApprovalDialog, PendingDeviceApproval } from "./device-approval.client";
+export {
+  DeviceApprovalBanner,
+  DeviceApprovalDialog,
+  PendingApprovalModal,
+  PendingDeviceApproval,
+} from "./device-approval.client";
 
 async function loadDeviceSettings(signal?: AbortSignal) {
   const devices = await api.v1.devices.list(signal);

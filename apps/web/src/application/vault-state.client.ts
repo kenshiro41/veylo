@@ -1,4 +1,5 @@
 import type * as PageCrdt from "./page-crdt.client";
+import { type DeviceSocket } from "./device-socket.client";
 import { type VaultSocket } from "./page-socket.client";
 import { type Item } from "@veylo/core";
 import { type Unlocked } from "@veylo/crypto";
@@ -35,6 +36,7 @@ export interface VaultState {
   session: Session | null;
   accountId?: string;
   deviceFingerprint?: string;
+  approvalNotice?: string;
   error: string;
   workspaces: (Workspace & { name: string })[];
   workspaceId: string | null;
@@ -94,6 +96,9 @@ export class VaultRuntime {
   pageDocuments = new Map<string, PageDocument>();
   socket: VaultSocket | undefined;
   stopWatching?: () => void;
+  deviceSocket: DeviceSocket | undefined;
+  stopWatchingDevices?: () => void;
+  ignoringDeviceExpiry = false;
   dirtyPages = new Map<string, number>();
   editSequence = 0;
   releaseEditorLock: (() => void) | undefined;

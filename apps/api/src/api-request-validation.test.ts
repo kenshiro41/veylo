@@ -112,6 +112,7 @@ it.each(["approved", "pending"])(
       body: {
         userId,
         deviceId,
+        deviceName: "このブラウザ",
         approved: status === "approved",
         deviceKeyEnrolled: false,
         hasGrant: false,
@@ -139,6 +140,7 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
     body: {
       userId,
       deviceId,
+      deviceName: null,
       approved: false,
       deviceKeyEnrolled: false,
       hasGrant: false,

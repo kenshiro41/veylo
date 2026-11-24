@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+declare const Request: typeof WorkerRequest;
 import { verifyRecoverySignature } from "@veylo/crypto";
 import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
 import {
@@ -24,6 +26,8 @@ import {
   expectedDeviceKeys,
   issueChallenge,
 } from "./device-proof";
+import { deviceRoomName, deviceRoomPath, notifyDeviceRoom } from "./device-room";
+import { logOperation } from "./log-failure";
 
 export const deviceRoutes = new Hono<AppEnv>();
 
@@ -49,6 +53,49 @@ const registerRecoveryVerifySchema = z.object({
 deviceRoutes.get("/api/devices", async (c) =>
   c.json(await accounts(c).listDevices(currentSession(c).userId)),
 );
+
+function deviceNotificationContext(c: Ctx) {
+  return {
+    appOrigin: c.env.APP_ORIGIN,
+    correlationId: c.get("correlationId"),
+  };
+}
+
+deviceRoutes.get("/api/devices/socket", async (c) => {
+  if (c.req.header("Origin") !== c.env.APP_ORIGIN)
+    throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
+    return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
+  const session = currentSession(c);
+  const role = c.get("approved") ? "approved" : "pending";
+  const response = await c.env.PAGES.get(
+    c.env.PAGES.idFromName(deviceRoomName(session.userId)),
+  ).fetch(
+    new Request(`https://page.internal${deviceRoomPath}`, {
+      headers: {
+        Upgrade: "websocket",
+        "X-Veylo-Session": session.id,
+        "X-Veylo-User": session.userId,
+        "X-Veylo-Device": session.deviceId,
+        "X-Veylo-Device-Role": role,
+        "X-Veylo-Session-Expires": String(session.expiresAt),
+      },
+    }),
+  );
+  logOperation("ws_connect", null, {
+    appOrigin: c.env.APP_ORIGIN,
+    correlationId: c.get("correlationId"),
+    status: response.status,
+    durationMs: Date.now() - c.get("startedAt"),
+    reconnect: c.req.query("reconnect") === "1",
+  });
+  const init = {
+    status: response.status,
+    headers: response.headers,
+    webSocket: response.webSocket,
+  };
+  return new Response(response.body, init);
+});
 
 deviceRoutes.post("/api/devices/grant/options", async (c) => {
   const { userId, id: sessionId, deviceId } = currentSession(c);
@@ -205,6 +252,18 @@ deviceRoutes.post("/api/devices/recover/verify", async (c) => {
     grant: body.grant,
   });
   if (!recovered) throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  c.executionCtx.waitUntil(
+    notifyDeviceRoom(
+      c.env,
+      {
+        userId,
+        event: "recovered",
+        targetDeviceId: deviceId,
+        revokeOtherDevices: body.revokeOtherDevices,
+      },
+      deviceNotificationContext(c),
+    ),
+  );
   return c.json({ approved: true, revokedOtherDevices: body.revokeOtherDevices });
 });
 
@@ -333,6 +392,13 @@ async function handleApprove(c: Ctx, targetId: string) {
           expectedAccessKeyVersion: body.expectedAccessKeyVersion ?? currentAkv,
         });
   if (!ok) throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  c.executionCtx.waitUntil(
+    notifyDeviceRoom(
+      c.env,
+      { userId, event: "approved", targetDeviceId: targetId },
+      deviceNotificationContext(c),
+    ),
+  );
   return c.json({ ok: true });
 }
 
@@ -344,8 +410,22 @@ deviceRoutes.post("/api/devices/:id/:action", async (c) => {
   if (action === "approve") return handleApprove(c, id);
   if (action === "reject") {
     if (!(await accounts(c, true).rejectDevice(userId, id))) throw new HTTPException(404);
+    c.executionCtx.waitUntil(
+      notifyDeviceRoom(
+        c.env,
+        { userId, event: "rejected", targetDeviceId: id },
+        deviceNotificationContext(c),
+      ),
+    );
     return c.json({ ok: true });
   }
   if (!(await accounts(c, true).changeDevice(userId, id, "revoke"))) throw new HTTPException(404);
+  c.executionCtx.waitUntil(
+    notifyDeviceRoom(
+      c.env,
+      { userId, event: "revoked", targetDeviceId: id },
+      deviceNotificationContext(c),
+    ),
+  );
   return c.json({ ok: true });
 });

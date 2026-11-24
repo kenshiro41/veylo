@@ -1,0 +1,231 @@
+import { expect, test } from "bun:test";
+import { tokenHash } from "../packages/auth/src/index";
+import {
+  generateDeviceKeyPair,
+  signDeviceProof,
+  wrapVaultAccessKeyForDevice,
+} from "../packages/crypto/src/index";
+import { deviceSocketMessageSchema } from "../packages/shared/src/index";
+import { requireValue } from "../tests/fixtures/required";
+import legacy from "../tests/fixtures/legacy-backup.json";
+import { connect, db, registerFixtureHooks, request } from "./worker-runtime.fixture";
+
+registerFixtureHooks();
+
+function nextDeviceMessage(socket: Awaited<ReturnType<typeof connect>>) {
+  return new Promise<ReturnType<typeof deviceSocketMessageSchema.parse>>((resolve) => {
+    const listener = (event: { data: unknown }) => {
+      socket.removeEventListener("message", listener);
+      resolve(deviceSocketMessageSchema.parse(JSON.parse(String(event.data))));
+    };
+    socket.addEventListener("message", listener);
+  });
+}
+
+function nextClose(socket: Awaited<ReturnType<typeof connect>>) {
+  return new Promise<{ code: number; reason: string }>((resolve) => {
+    socket.addEventListener(
+      "close",
+      (event: { code?: number; reason?: string }) => {
+        resolve({ code: event.code ?? 1000, reason: event.reason ?? "" });
+      },
+      { once: true },
+    );
+  });
+}
+
+test("workerd delivers real-time device pending/approval/rejection events across WebSocket with strict isolation", async () => {
+  const userId = legacy.bundle.id;
+  const approverId = crypto.randomUUID();
+  const approverPair = await generateDeviceKeyPair(approverId);
+  const approverToken = "device-ws-approver-token";
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at, sign_public_key, encrypt_public_key, key_fingerprint, approved_at, approved_by_device_id) VALUES (?, ?, ?, 'Approver', 'approved', ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        approverId,
+        userId,
+        await tokenHash("approver-dev-cookie"),
+        Date.now(),
+        Date.now(),
+        approverPair.signPublicKey,
+        approverPair.encryptPublicKey,
+        approverPair.fingerprint,
+        Date.now(),
+        approverId,
+      ),
+    db
+      .prepare(
+        "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        await tokenHash(approverToken),
+        userId,
+        approverId,
+        Date.now() + 600_000,
+        Date.now(),
+        Date.now(),
+      ),
+  ]);
+
+  const approverWs = await connect(approverToken, "/devices/socket");
+  const initialMsg = await nextDeviceMessage(approverWs);
+  expect(initialMsg).toEqual({ type: "status", role: "approved", hasPending: false });
+
+  // Create pending device + session and connect its pending WS
+  const pendingId = crypto.randomUUID();
+  const pendingPair = await generateDeviceKeyPair(pendingId);
+  const pendingToken = "device-ws-pending-token";
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at, sign_public_key, encrypt_public_key, key_fingerprint) VALUES (?, ?, ?, 'Pending Device', 'pending', ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        pendingId,
+        userId,
+        await tokenHash("pending-dev-cookie"),
+        Date.now(),
+        Date.now(),
+        pendingPair.signPublicKey,
+        pendingPair.encryptPublicKey,
+        pendingPair.fingerprint,
+      ),
+    db
+      .prepare(
+        "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        await tokenHash(pendingToken),
+        userId,
+        pendingId,
+        Date.now() + 600_000,
+        Date.now(),
+        Date.now(),
+      ),
+  ]);
+
+  // Pending device MUST NOT connect to /api/sync/socket
+  const syncDenied = await request("/sync/socket", {
+    headers: { Upgrade: "websocket", Cookie: `__Host-veylo_session=${pendingToken}` },
+  });
+  expect(syncDenied.status).toBe(403);
+
+  const pendingWs = await connect(pendingToken, "/devices/socket");
+  expect(await nextDeviceMessage(pendingWs)).toEqual({
+    type: "status",
+    role: "pending",
+    status: "pending",
+  });
+
+  // Ping from approved socket reflects hasPending: true
+  const pingStatus = nextDeviceMessage(approverWs);
+  approverWs.send("ping");
+  expect(await pingStatus).toEqual({ type: "status", role: "approved", hasPending: true });
+
+  // Create another pending device that gets rejected
+  const rejectId = crypto.randomUUID();
+  const rejectToken = "device-ws-reject-token";
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at) VALUES (?, ?, ?, 'Reject Me', 'pending', ?, ?)",
+      )
+      .bind(rejectId, userId, await tokenHash("reject-dev-cookie"), Date.now(), Date.now()),
+    db
+      .prepare(
+        "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        await tokenHash(rejectToken),
+        userId,
+        rejectId,
+        Date.now() + 600_000,
+        Date.now(),
+        Date.now(),
+      ),
+  ]);
+  const rejectWs = await connect(rejectToken, "/devices/socket");
+  expect(await nextDeviceMessage(rejectWs)).toEqual({
+    type: "status",
+    role: "pending",
+    status: "pending",
+  });
+
+  // Rejecting rejectId notifies approver (still hasPending: true because pendingId remains) and closes rejectWs
+  const approverAfterReject = nextDeviceMessage(approverWs);
+  const rejectOutcome = nextDeviceMessage(rejectWs);
+  const rejectClosed = nextClose(rejectWs);
+  const rejectRes = await request(`/devices/${rejectId}/reject`, {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${approverToken}` },
+    body: "{}",
+  });
+  expect(rejectRes.status).toBe(200);
+  expect(await approverAfterReject).toEqual({ type: "devices", hasPending: true });
+  expect(await rejectOutcome).toEqual({ type: "approval", status: "rejected" });
+  expect(await rejectClosed).toMatchObject({ code: 1008 });
+
+  // Approve pendingId with signed grant -> approver sees hasPending: false, pendingWs receives approved & closes 1000
+  const approverAfterApprove = nextDeviceMessage(approverWs);
+  const pendingOutcome = nextDeviceMessage(pendingWs);
+  const pendingClosed = nextClose(pendingWs);
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: new Uint8Array(32).fill(5),
+    userId,
+    approverDeviceId: approverId,
+    approverSignKey: approverPair.signPrivateKey,
+    approverSignPublicKey: approverPair.signPublicKey,
+    targetDeviceId: pendingId,
+    targetSignPublicKey: pendingPair.signPublicKey,
+    targetEncryptPublicKey: pendingPair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  const approveRes = await request(`/devices/${pendingId}/approve`, {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${approverToken}` },
+    body: JSON.stringify({
+      targetKeyFingerprint: pendingPair.fingerprint,
+      expectedAccessKeyVersion: 1,
+      grant,
+    }),
+  });
+  expect(approveRes.status).toBe(200);
+  expect(await approverAfterApprove).toEqual({ type: "devices", hasPending: false });
+  expect(await pendingOutcome).toEqual({ type: "approval", status: "approved" });
+  expect(await pendingClosed).toMatchObject({ code: 1000 });
+
+  // Confirm pending device can now claim grant via deviceProof
+  const optsRes = await request("/devices/grant/options", {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${pendingToken}` },
+    body: "{}",
+  });
+  expect(optsRes.status).toBe(200);
+  const opts = (await optsRes.json()) as { challenge: string };
+  const chCookie = requireValue(optsRes.headers.get("Set-Cookie")).split(";")[0];
+  const signature = await signDeviceProof(pendingPair.signPrivateKey, {
+    purpose: "device-grant",
+    challenge: opts.challenge,
+    deviceId: pendingId,
+    signPublicKey: pendingPair.signPublicKey,
+    encryptPublicKey: pendingPair.encryptPublicKey,
+  });
+  const claimRes = await request("/devices/grant/claim", {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${pendingToken}; ${chCookie}` },
+    body: JSON.stringify({
+      deviceProof: {
+        deviceId: pendingId,
+        signPublicKey: pendingPair.signPublicKey,
+        encryptPublicKey: pendingPair.encryptPublicKey,
+        signature,
+      },
+    }),
+  });
+  expect(claimRes.status).toBe(200);
+
+  approverWs.close(1000);
+}, 30000);

@@ -316,4 +316,3 @@ bun --preload ./scripts/bun-compat.ts scripts/performance/selective-sync.ts /pat
 ```
 
 この計測には本番 RTT、ブラウザの描画や IndexedDB の所要時間、Cloudflare の実請求は含まれません。本文は暗号化済み Yjs スナップショットをページの版単位で送るため、長大なページではスナップショットサイズに応じた通信量が残ります。既存の一体型暗号文は互換経路で読み込みます。全文検索は取得済みの本文が対象です。
-

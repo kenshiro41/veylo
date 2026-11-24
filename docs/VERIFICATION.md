@@ -6,17 +6,17 @@
 
 ルートで依存をインストールし、必要なローカルDBマイグレーションを済ませます。ブラウザ/WebSocket/Cloudflareテストはローカルのポートを開ける実行環境が必要です。
 
-| コマンド | 検証内容 |
-| --- | --- |
-| `bun run typecheck` | Bunによるstrict型検証 |
-| `bun run lint` / `bun run lint:types` | Oxlint（通常/型情報付き） |
-| `bun run ci` | 型・Lint・運用テスト・実workerd/D1/R2/WS |
-| `bun run test:coverage` | Browser ModeのUnit/Integration/UIとカバレッジ基準 |
-| `bun run test:e2e` | 実Chromium・仮想WebAuthn認証器を用いたE2E |
-| `bun run test:pwa` | 本番ビルドとオフラインPWA（通常E2Eとは別） |
-| `bun run test:mutation --check` | 登録済み変異対象と現行実装の一致確認 |
-| `bun run test:mutation` | 重要条件の変異テスト（対象・実行負荷に注意） |
-| `bun run perf` | 合成データの性能計測。詳細は[PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) |
+| コマンド                              | 検証内容                                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------------ |
+| `bun run typecheck`                   | Bunによるstrict型検証                                                          |
+| `bun run lint` / `bun run lint:types` | Oxlint（通常/型情報付き）                                                      |
+| `bun run ci`                          | 型・Lint・運用テスト・実workerd/D1/R2/WS                                       |
+| `bun run test:coverage`               | Browser ModeのUnit/Integration/UIとカバレッジ基準                              |
+| `bun run test:e2e`                    | 実Chromium・仮想WebAuthn認証器を用いたE2E                                      |
+| `bun run test:pwa`                    | 本番ビルドとオフラインPWA（通常E2Eとは別）                                     |
+| `bun run test:mutation --check`       | 登録済み変異対象と現行実装の一致確認                                           |
+| `bun run test:mutation`               | 重要条件の変異テスト（対象・実行負荷に注意）                                   |
+| `bun run perf`                        | 合成データの性能計測。詳細は[PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) |
 
 ## 結果を記録する際の必須情報
 

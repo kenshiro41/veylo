@@ -283,6 +283,7 @@ export const sessionSchema = z.object({
   approved: z.boolean(),
   userId: idSchema,
   deviceId: idSchema,
+  deviceName: z.string().max(100).nullable().optional(),
   deviceKeyEnrolled: z.boolean().optional(),
   hasGrant: z.boolean().optional(),
   hasRecoveryKey: z.boolean().optional(),

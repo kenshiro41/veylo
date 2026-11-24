@@ -30,6 +30,8 @@ export const { accounts, items, webauthn } = {
     setRecoveryPublicKey: vi.fn(),
     addDevice: vi.fn(),
     updateDeviceName: vi.fn(),
+    deviceRoomSession: vi.fn(),
+    hasPendingDevices: vi.fn(),
     removeSession: vi.fn(),
     removeSessions: vi.fn(),
     removeExpiredAuthData: vi.fn(),

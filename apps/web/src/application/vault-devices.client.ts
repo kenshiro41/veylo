@@ -136,7 +136,14 @@ export class VaultDevices {
 
   revokeDevice = async (deviceId: string) => {
     await reauthenticate();
-    await api.v1.devices.revoke(deviceId);
+    const isSelf = useVault.getState().session?.deviceId === deviceId;
+    if (isSelf) this.runtime.ignoringDeviceExpiry = true;
+    try {
+      await api.v1.devices.revoke(deviceId);
+      if (isSelf) this.runtime.stopWatchingDevices?.();
+    } finally {
+      if (isSelf) this.runtime.ignoringDeviceExpiry = false;
+    }
   };
 
   private async requestRecoveryChallenge(userId: string) {

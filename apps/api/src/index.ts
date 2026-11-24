@@ -157,6 +157,7 @@ app.post("/api/logout", async (c) => {
 const pendingAllowedPaths = new Set([
   "/api/me",
   "/api/logout",
+  "/api/devices/socket",
   "/api/devices/recover/options",
   "/api/devices/recover/verify",
 ]);
@@ -226,6 +227,7 @@ app.get("/api/me", async (c) => {
   return c.json({
     userId: session.userId,
     deviceId: session.deviceId,
+    deviceName: device?.name ?? null,
     approved,
     deviceKeyEnrolled: Boolean(device?.signPublicKey),
     hasGrant,

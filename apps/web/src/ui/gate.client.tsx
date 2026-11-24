@@ -93,6 +93,7 @@ export default function Gate({
   showError: boolean;
 }) {
   const model = useGateModel();
+  const approvalNotice = useVault((state) => state.approvalNotice);
   const {
     step,
     view,
@@ -112,6 +113,7 @@ export default function Gate({
       <GateStory />
       <section className="gate-form" aria-label="保管庫へのアクセス">
         <div className="gate-form-inner">
+          {approvalNotice && <p className="notice">{approvalNotice}</p>}
           {linkNotice && <p className="notice">{linkNotice}</p>}
           <GateContent key={view === "main" ? step : view} model={model} onCreated={onCreated} />
           <GateOptions

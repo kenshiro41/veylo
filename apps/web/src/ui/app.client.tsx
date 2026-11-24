@@ -16,7 +16,8 @@ import Workspace from "./workspace.client";
 import Panels from "./panels.client";
 import TurnstileChallenge from "./turnstile.client";
 import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
-import { DeviceApprovalDialog } from "./devices.client";
+import { DeviceApprovalBanner, DeviceApprovalDialog, PendingApprovalModal } from "./devices.client";
+import { useDeviceNotifications } from "./use-device-notifications";
 import { type AppLink, useAppLink } from "./use-app-link";
 import { AppErrorBoundary } from "./error-boundary.client";
 import { initPostHogErrorTracking } from "../application/error-tracking.client";
@@ -67,17 +68,20 @@ function shouldClearQueryCache(previous: VaultSnapshot, next: VaultSnapshot) {
 function useVaultSubscriptions(
   queryClient: QueryClient,
   setPanel: Dispatch<SetStateAction<Panel>>,
+  resetNotifications: () => void,
 ) {
   useEffect(
     () =>
       useVault.subscribe((state, previous) => {
         if (shouldResetPanel(state, previous))
           setPanel((current) => resetPanelOnChange(current, state, previous));
-        if (shouldClearQueryCache(previous, state)) queryClient.clear();
-        else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+        if (shouldClearQueryCache(previous, state)) {
+          queryClient.clear();
+          resetNotifications();
+        } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
           queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
       }),
-    [queryClient, setPanel],
+    [queryClient, setPanel, resetNotifications],
   );
 }
 function VaultScreen({
@@ -134,6 +138,44 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
     </button>
   );
 }
+function deriveOverlayVisibility({
+  phase,
+  panel,
+  recovery,
+  link,
+  modalOpen,
+  hasPending,
+}: {
+  phase: VaultSnapshot["phase"];
+  panel: Panel;
+  recovery: string;
+  link: AppLink | null;
+  modalOpen: boolean;
+  hasPending: boolean;
+}) {
+  const currentPanel = visiblePanel(panel, phase);
+  if (phase !== "open") {
+    return {
+      currentPanel,
+      showRecovery: false,
+      activeLink: null,
+      showError: !currentPanel,
+      showApprovalBanner: false,
+      showApprovalModal: false,
+    };
+  }
+  const showRecovery = Boolean(recovery);
+  const activeLink = !currentPanel && !showRecovery ? link : null;
+  return {
+    currentPanel,
+    showRecovery,
+    activeLink,
+    showError: !currentPanel && !showRecovery && !activeLink && !modalOpen,
+    showApprovalBanner: hasPending && !modalOpen && !activeLink && !showRecovery,
+    showApprovalModal: modalOpen,
+  };
+}
+
 function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
@@ -141,19 +183,32 @@ function useAppModel(queryClient: QueryClient) {
   const [recovery, setRecovery] = useState("");
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
-  useVaultSubscriptions(queryClient, setPanel);
+  const notifications = useDeviceNotifications(queryClient);
+  useVaultSubscriptions(queryClient, setPanel, notifications.reset);
   const onLocked = () => {
     queryClient.clear();
+    notifications.reset();
     setPanel(null);
     setRecovery("");
     clear();
   };
   useAppLifecycle(onLocked);
-  const currentPanel = visiblePanel(panel, phase);
-  const showRecovery = Boolean(recovery) && phase === "open";
-  const activeLink = phase === "open" && !currentPanel && !showRecovery ? link : null;
+  const {
+    currentPanel,
+    showRecovery,
+    activeLink,
+    showError,
+    showApprovalBanner,
+    showApprovalModal,
+  } = deriveOverlayVisibility({
+    phase,
+    panel,
+    recovery,
+    link,
+    modalOpen: notifications.modalOpen,
+    hasPending: notifications.pendingDevices.length > 0,
+  });
   const linkNotice = link ? linkNotices[link.kind] : undefined;
-  const showError = !currentPanel && !showRecovery && !activeLink;
   const openDevices = () => setPanel("devices");
   const close = () => setRecovery("");
   const setUpSync = () => {
@@ -179,6 +234,9 @@ function useAppModel(queryClient: QueryClient) {
     dismissLink: dismiss,
     showError,
     openDevices,
+    notifications,
+    showApprovalBanner,
+    showApprovalModal,
   };
 }
 function AppShell() {
@@ -201,6 +259,9 @@ function AppShell() {
     dismissLink,
     showError,
     openDevices,
+    notifications,
+    showApprovalBanner,
+    showApprovalModal,
   } = useAppModel(queryClient);
   return (
     <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
@@ -238,6 +299,19 @@ function AppShell() {
         )}
         {activeLink && (
           <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
+        )}
+        {showApprovalBanner && (
+          <DeviceApprovalBanner
+            pendingDevices={notifications.pendingDevices}
+            onReview={notifications.openModal}
+          />
+        )}
+        {showApprovalModal && (
+          <PendingApprovalModal
+            pendingDevices={notifications.pendingDevices}
+            isLoading={notifications.isLoading}
+            close={notifications.closeModal}
+          />
         )}
       </div>
     </Theme>
