@@ -18,6 +18,7 @@ import { type VaultActions } from "./vault-actions.client";
 import { type VaultRuntime, useVault } from "./vault-state.client";
 import {
   buildDeviceProof,
+  commitDeviceIdentity,
   loadDeviceIdentity,
   openRuntimeVak,
   prepareDeviceIdentity,
@@ -168,7 +169,12 @@ export class VaultDevices {
         error.data !== null &&
         (error.data as { error?: unknown }).error === "REAUTH_REQUIRED";
       if (!isReauth) throw error;
-      await loginWithPasskey(userId);
+      const res = await loginWithPasskey(userId);
+      if (res.session.userId !== userId)
+        throw new Error("別のアカウントのパスキーです。この保管庫のパスキーを選び直してください", {
+          cause: error,
+        });
+      useVault.setState({ session: res.session, deviceFingerprint: res.devicePair.fingerprint });
       return api.v1.devices.recover.options();
     }
   }
@@ -176,7 +182,7 @@ export class VaultDevices {
   recoverDevice = async (recoveryKey: string, revokeOtherDevices = false) => {
     const session = requireValue(useVault.getState().session);
     if (session.approved) throw new Error("この端末は既に承認されています");
-    const pair = await withSessionChange(async () => {
+    await withSessionChange(async () => {
       const opts = await this.requestRecoveryChallenge(session.userId);
       const nextPair = await prepareDeviceIdentity(opts.deviceId);
       const deviceProof = await buildDeviceProof(nextPair, "device-recover", opts.challenge);
@@ -197,30 +203,16 @@ export class VaultDevices {
         recoverySignature,
         revokeOtherDevices,
       });
+      await commitDeviceIdentity(nextPair);
       this.runtime.stopWatchingDevices?.();
       this.runtime.sessionGeneration++;
       this.runtime.approvalCheck = undefined;
-      return nextPair;
     });
     await this.actions().refreshSession();
     this.runtime.lockChannel?.postMessage("session");
     await this.actions().syncNow();
     await this.actions().openVault(recoveryKey, true);
-    if (this.runtime.sealedVak) {
-      const vakBytes = await openRuntimeVak(this.runtime.sealedVak);
-      try {
-        await storeSelfDeviceGrant(
-          pair,
-          session.userId,
-          vakBytes,
-          this.runtime.sealedVak.keyVersion,
-        );
-        await this.actions().refreshSession();
-        this.runtime.lockChannel?.postMessage("session");
-      } finally {
-        vakBytes.fill(0);
-      }
-    }
+    this.actions().syncInBackground();
   };
 
   registerRecoveryKey = async (recoveryKey: string) => {

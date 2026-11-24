@@ -31,7 +31,9 @@ import {
   createGrantsForDevices,
   createSelfDeviceGrant,
   loadDeviceIdentity,
+  openRuntimeVak,
   sealRuntimeVak,
+  storeSelfDeviceGrant,
 } from "./device-identity.client";
 import {
   assertPasskey,
@@ -235,8 +237,8 @@ export class VaultLifecycle {
     }
   }
 
-  openVault = (password: string, recovery = false, localOnly = false) =>
-    this.openBundle(async (bundle) => {
+  openVault = async (password: string, recovery = false, localOnly = false) => {
+    await this.openBundle(async (bundle) => {
       if (recovery && bundle.passkeyAccess) {
         const vakBytes = await unwrapAccessKeyWithRecovery(bundle, password);
         try {
@@ -249,6 +251,26 @@ export class VaultLifecycle {
       }
       return { opened: await unlock(bundle, password, recovery) };
     }, localOnly);
+    if (recovery && !localOnly) await this.maybeStoreRecoverySelfGrant();
+  };
+
+  private async maybeStoreRecoverySelfGrant() {
+    const sealed = this.runtime.sealedVak;
+    const session = useVault.getState().session;
+    if (!sealed || !navigator.onLine || !session?.approved || session.hasGrant) return;
+    const identity = await loadDeviceIdentity();
+    if (!identity || identity.deviceId !== session.deviceId) return;
+    const vakBytes = await openRuntimeVak(sealed);
+    try {
+      await storeSelfDeviceGrant(identity, session.userId, vakBytes, sealed.keyVersion);
+      await this.actions().refreshSession();
+      this.runtime.lockChannel?.postMessage("session");
+    } catch {
+      // Keep the unlocked vault usable; subsequent unlock retries self-grant persistence.
+    } finally {
+      vakBytes.fill(0);
+    }
+  }
 
   openWithPasskey = (credential: PasskeyKey) =>
     this.openBundle(async (bundle) => {

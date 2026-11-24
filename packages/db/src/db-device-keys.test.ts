@@ -734,3 +734,165 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
     }),
   ).toMatchObject({ bundleVersion: 2, recoveryPublicKey: fp });
 });
+
+async function createPendingDeviceWithSession(
+  userId: string,
+  credentialId: string,
+  expiresAt = Date.now() + 600_000,
+) {
+  const devId = crypto.randomUUID();
+  const sessId = crypto.randomUUID();
+  await accounts.addDevice({
+    id: devId,
+    userId,
+    tokenHash: crypto.randomUUID(),
+    name: "pending-dev",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  await accounts.startPasskeySession(
+    {
+      id: sessId,
+      userId,
+      deviceId: devId,
+      expiresAt,
+      reauthAt: Date.now(),
+      createdAt: Date.now(),
+    },
+    credentialId,
+  );
+  return { devId, sessId };
+}
+
+it("enforces challenge one-time consumption, purpose/expiry, session expiry, replay, and cross-user isolation on recovery", async () => {
+  const userA = await register();
+  const userB = await register();
+  const dbA = new D1AccountRepository(d1, userA.sessionHash, 300_000);
+  const dbB = new D1AccountRepository(d1, userB.sessionHash, 300_000);
+
+  await dbA.enrollDeviceKey(userA.bundle.id, userA.deviceId, {
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  await dbB.enrollDeviceKey(userB.bundle.id, userB.deviceId, {
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  expect(
+    await dbA.upsertSelfGrant(
+      userA.bundle.id,
+      userA.deviceId,
+      makeGrant(userA.deviceId, userA.deviceId, 1),
+    ),
+  ).toBe(true);
+  expect(
+    await dbB.upsertSelfGrant(
+      userB.bundle.id,
+      userB.deviceId,
+      makeGrant(userB.deviceId, userB.deviceId, 1),
+    ),
+  ).toBe(true);
+
+  // Expired session cannot open a pending recovery challenge or complete recovery
+  const expiredB = await createPendingDeviceWithSession(
+    userB.bundle.id,
+    userB.credential.id,
+    Date.now() - 1000,
+  );
+  expect(
+    await accounts.addPendingChallenge({
+      id: crypto.randomUUID(),
+      challenge: "c-exp-sess",
+      purpose: "device-recover",
+      userId: userB.bundle.id,
+      sessionId: expiredB.sessId,
+      deviceId: expiredB.devId,
+      expiresAt: Date.now() + 60_000,
+    }),
+  ).toBe(false);
+  expect(
+    await accounts.recoverPendingDevice(userB.bundle.id, expiredB.devId, {
+      sessionId: expiredB.sessId,
+      recentFor: 300_000,
+      revokeOtherDevices: true,
+    }),
+  ).toBe(false);
+  expect((await accounts.deviceById(userB.bundle.id, userB.deviceId))?.status).toBe("approved");
+
+  // Challenge purpose, expiry, and one-time replay guards
+  const validB = await createPendingDeviceWithSession(userB.bundle.id, userB.credential.id);
+  const otherPendingB = await createPendingDeviceWithSession(userB.bundle.id, userB.credential.id);
+  const chHash = crypto.randomUUID();
+  expect(
+    await accounts.addPendingChallenge({
+      id: chHash,
+      challenge: "c-valid",
+      purpose: "device-recover",
+      userId: userB.bundle.id,
+      sessionId: validB.sessId,
+      deviceId: validB.devId,
+      expiresAt: Date.now() + 60_000,
+    }),
+  ).toBe(true);
+  expect(await accounts.consumeChallenge(chHash, "login")).toBeUndefined();
+  expect((await accounts.consumeChallenge(chHash, "device-recover"))?.challenge).toBe("c-valid");
+  expect(await accounts.consumeChallenge(chHash, "device-recover")).toBeUndefined();
+
+  const expiredChHash = crypto.randomUUID();
+  await database(d1)
+    .insert(schema.challenges)
+    .values({
+      id: expiredChHash,
+      challenge: "c-expired",
+      purpose: "device-recover",
+      userId: userB.bundle.id,
+      sessionId: validB.sessId,
+      deviceId: validB.devId,
+      expiresAt: Date.now() - 1000,
+    });
+  expect(await accounts.consumeChallenge(expiredChHash, "device-recover")).toBeUndefined();
+
+  // Cross-user isolation & full peer revocation (approved + other pending) for User B only
+  const bGrant = { ...makeGrant(validB.devId, validB.devId, 1), approverKind: "recovery" as const };
+  expect(
+    await accounts.recoverPendingDevice(userB.bundle.id, validB.devId, {
+      sessionId: validB.sessId,
+      recentFor: 300_000,
+      revokeOtherDevices: true,
+      grant: bGrant,
+    }),
+  ).toBe(true);
+  expect((await accounts.deviceById(userB.bundle.id, userB.deviceId))?.status).toBe("revoked");
+  expect((await accounts.deviceById(userB.bundle.id, otherPendingB.devId))?.status).toBe("revoked");
+  expect(await accounts.session(userB.sessionHash)).toBeUndefined();
+  expect(await accounts.session(otherPendingB.sessId)).toBeUndefined();
+  expect(await dbB.hasDeviceGrant(userB.bundle.id, userB.deviceId)).toBe(false);
+
+  // User A remains completely untouched
+  expect((await accounts.deviceById(userA.bundle.id, userA.deviceId))?.status).toBe("approved");
+  expect(await accounts.session(userA.sessionHash)).toBeDefined();
+  expect(await dbA.hasDeviceGrant(userA.bundle.id, userA.deviceId)).toBe(true);
+
+  // Replay on already-approved device fails and leaves subsequent devices intact
+  const thirdB = await addApprovedDevice(
+    new D1AccountRepository(d1, validB.sessId, 300_000),
+    userB.bundle.id,
+    validB.devId,
+    "third-b",
+  );
+  expect(
+    await accounts.recoverPendingDevice(userB.bundle.id, validB.devId, {
+      sessionId: validB.sessId,
+      recentFor: 300_000,
+      revokeOtherDevices: true,
+      grant: bGrant,
+    }),
+  ).toBe(false);
+  expect((await accounts.deviceById(userB.bundle.id, thirdB.deviceId))?.status).toBe("approved");
+});

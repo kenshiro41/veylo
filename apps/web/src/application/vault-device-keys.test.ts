@@ -16,12 +16,14 @@ import {
   unwrapAccessKeyWithRecovery,
   verifyBackup,
   verifyDeviceGrantSignature,
+  verifyRecoverySignature,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
   deviceKeyGrantSchema,
   deviceProofSchema,
+  deviceRecoveryTranscript,
   envelopeSchema,
   type KeyBundle,
   type SyncEvent,
@@ -63,6 +65,7 @@ import {
   save,
   switchWorkspace,
   syncNow,
+  unlockWithPasskey,
   uploadAttachment,
   useVault,
 } from "./vault.client";
@@ -1246,4 +1249,180 @@ it("rejects accessKeyVersion rollback and stale-generation DeviceKeyGrant replay
   await expect(connect("login")).rejects.toThrow("世代");
   expect(useVault.getState().phase).toBe("locked");
   expect((await db.bundle())?.passkeyAccess?.keyVersion).toBe(1);
+});
+
+async function makeEncryptedSyncedNote(bundle: KeyBundle, vakBytes: Uint8Array, title: string) {
+  const keys = await unlockWithAccessKey(bundle, vakBytes);
+  const vault = bundle.vaults[0];
+  const item = { ...createItem(), title };
+  const doc = loadPage(item, item.id);
+  const encrypted = await encryptPage(
+    requireValue(keys.get(vault.id)),
+    { vaultId: vault.id, keyVersion: vault.keyVersion, id: item.id, deleted: false },
+    snapshotPage(doc),
+  );
+  doc.doc.destroy();
+  keys.clear();
+  return { item, encrypted };
+}
+
+it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls notes, and persists self-grant after interrupted recovery", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const synced = await setupSyncedVault(recovery);
+  const { item: remoteNote, encrypted } = await makeEncryptedSyncedNote(
+    synced.bundle,
+    synced.vakBytes,
+    "Recovery Synced Note",
+  );
+  synced.vakBytes.fill(0);
+  synced.keys.clear();
+
+  const initialDevId = crypto.randomUUID();
+  const replacementDevId = crypto.randomUUID();
+  let activeDevId = initialDevId;
+  let approved = false;
+  let requireReauthOnce = true;
+  let failSelfGrantOnce = true;
+  let storedGrant: DeviceKeyGrant | undefined;
+  let lastVerifyPayload: Record<string, unknown> | undefined;
+  const events: SyncEvent[] = [
+    { item: encrypted, mutationId: encrypted.revisionId, version: 1, cursor: 1 },
+  ];
+
+  const meResponse = () =>
+    Response.json({
+      userId: synced.bundle.id,
+      deviceId: activeDevId,
+      approved,
+      deviceKeyEnrolled: true,
+      hasGrant: Boolean(storedGrant),
+      hasRecoveryKey: true,
+    });
+
+  const handlers = new Map<string, (init?: RequestInit) => Response>([
+    ["/api/auth/login/verify", () => meResponse()],
+    [
+      "/api/auth/reauth/options",
+      () => Response.json({ challenge: "reauth-ch", deviceId: activeDevId }),
+    ],
+    ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
+    ["/api/me", () => meResponse()],
+    [
+      "/api/devices/recover/options",
+      () => {
+        if (requireReauthOnce) {
+          requireReauthOnce = false;
+          activeDevId = replacementDevId;
+          return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+        }
+        return Response.json({ challenge: "rec-ch-2", deviceId: activeDevId });
+      },
+    ],
+    [
+      "/api/devices/recover/verify",
+      (init) => {
+        lastVerifyPayload = jsonBody(init);
+        approved = true;
+        return Response.json({
+          approved: true,
+          revokedOtherDevices: Boolean(lastVerifyPayload.revokeOtherDevices),
+        });
+      },
+    ],
+    [
+      "/api/devices/grant/self",
+      (init) => {
+        if (failSelfGrantOnce) {
+          failSelfGrantOnce = false;
+          return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
+        }
+        storedGrant = deviceKeyGrantSchema.parse(jsonBody(init).grant);
+        return Response.json({ ok: true });
+      },
+    ],
+    [
+      "/api/devices/grant/options",
+      () => Response.json({ challenge: "g-ch", deviceId: activeDevId }),
+    ],
+    [
+      "/api/devices/grant/claim",
+      () => {
+        const grant = requireValue(storedGrant);
+        const identity = recordSchema.parse(lastVerifyPayload?.deviceProof);
+        return Response.json({
+          grant,
+          approverSignPublicKey: String(identity.signPublicKey),
+          recoveryPublicKey: null,
+          targetSignPublicKey: String(identity.signPublicKey),
+          targetEncryptPublicKey: String(identity.encryptPublicKey),
+        });
+      },
+    ],
+    ["/api/keys", () => Response.json({ bundle: synced.bundle, version: 1 })],
+    ["/api/workspaces", () => Response.json([])],
+  ]);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/login/options"))
+        return Response.json({ challenge: "login-ch", deviceId: activeDevId });
+      return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
+    }),
+  );
+
+  // 1. Wrong recovery key formats and wrong 43-char recovery key fail before approving
+  await connect("login");
+  expect(useVault.getState().session?.approved).toBe(false);
+  await expect(recoverDevice("not-a-valid-key")).rejects.toThrow("復旧キーの形式");
+  expect(useVault.getState().session?.approved).toBe(false);
+
+  // 2. Stale reauth triggers loginWithPasskey retry, updates deviceId, commits identity, opens, and syncs note even when grant/self fails
+  await recoverDevice(recovery, false);
+  expect(lastVerifyPayload?.revokeOtherDevices).toBe(false);
+  expect(useVault.getState()).toMatchObject({
+    phase: "open",
+    session: { deviceId: replacementDevId, approved: true, hasGrant: false },
+  });
+  const committed = recordSchema.parse((await db.meta.get("deviceIdentity"))?.value);
+  expect(committed.deviceId).toBe(replacementDevId);
+  await expect
+    .poll(() => useVault.getState().items.some((entry) => entry.id === remoteNote.id))
+    .toBe(true);
+
+  const recoveryAuth = await deriveRecoveryAuthKeyPair(recovery, synced.bundle.id);
+  const proof = deviceProofSchema.parse(lastVerifyPayload?.deviceProof);
+  expect(
+    await verifyRecoverySignature(
+      recoveryAuth.publicKey,
+      String(lastVerifyPayload?.recoverySignature),
+      deviceRecoveryTranscript({
+        challenge: "rec-ch-2",
+        userId: synced.bundle.id,
+        deviceId: replacementDevId,
+        signPublicKey: proof.signPublicKey,
+        encryptPublicKey: proof.encryptPublicKey,
+        revokeOtherDevices: false,
+      }),
+    ),
+  ).toBe(true);
+
+  // 3. Offline recovery unlock does not call grant/self; online recovery unlock re-issues self-grant so non-PRF unlock works afterwards
+  await lockVault();
+  const offlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await openVault(recovery, true);
+  expect(useVault.getState().phase).toBe("open");
+  expect(storedGrant).toBeUndefined();
+  offlineSpy.mockRestore();
+
+  await lockVault();
+  await openVault(recovery, true);
+  expect(storedGrant?.targetDeviceId).toBe(replacementDevId);
+  expect(useVault.getState().session?.hasGrant).toBe(true);
+
+  await lockVault();
+  await unlockWithPasskey();
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().items.some((entry) => entry.title === remoteNote.title)).toBe(true);
 });

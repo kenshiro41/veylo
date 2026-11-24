@@ -691,3 +691,156 @@ test("recovers cleanly from pending manual check, transient /api/me 503 after ap
   await device2.ctx.close();
   await device3.ctx.close();
 });
+
+async function assertRecoveryNegativeCases(params: {
+  page: Page;
+  device2Page: Page;
+  device3Page: Page;
+  wrongRecoveryKey: string;
+}) {
+  const { page, device2Page, device3Page, wrongRecoveryKey } = params;
+  // Approved device cannot initiate recovery
+  expect(await api(page, "/devices/recover/options", {})).toMatchObject({
+    status: 409,
+    body: { error: "DEVICE_APPROVAL_CONFLICT" },
+  });
+
+  // Malformed and wrong 43-char recovery keys are rejected; device3 stays pending and peers stay approved
+  await device3Page.getByText("承認済み端末が使えない場合", { exact: true }).click();
+  await device3Page.getByLabel("復旧キー", { exact: true }).fill("invalid-short-key");
+  await device3Page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+  await expect(device3Page.getByRole("alert")).toContainText("復旧キーの形式");
+  await device3Page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+
+  const wrongKeyVerify = device3Page.waitForResponse((res) =>
+    res.url().endsWith("/api/devices/recover/verify"),
+  );
+  await device3Page.getByLabel("復旧キー", { exact: true }).fill(wrongRecoveryKey);
+  await device3Page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+  expect((await wrongKeyVerify).status()).toBe(400);
+  await expect(device3Page.getByRole("alert")).toContainText("復旧キーが正しくありません");
+  await device3Page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+
+  expect((await api(device3Page, "/keys")).status).toBe(403);
+  expect((await api(page, "/me")).status).toBe(200);
+  expect((await api(device2Page, "/me")).status).toBe(200);
+}
+
+async function verifyInterruptedRecoveryAndReissue(params: {
+  page: Page;
+  device2Page: Page;
+  device3Page: Page;
+  recovery: string;
+}) {
+  const { page, device2Page, device3Page, recovery } = params;
+  let capturedVerifyPayload: unknown;
+  device3Page.on("request", (req) => {
+    if (req.url().endsWith("/api/devices/recover/verify") && req.method() === "POST")
+      capturedVerifyPayload = req.postDataJSON();
+  });
+  await device3Page.route(
+    "**/api/devices/grant/self",
+    (route) => route.fulfill({ status: 503, json: { error: "SERVER_BUSY" } }),
+    { times: 1 },
+  );
+
+  await device3Page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await device3Page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+  await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
+  await expect(device3Page.locator(".bn-editor")).toContainText("復旧で復号される本文");
+
+  // Both previous approved devices are revoked and locked cleanly
+  for (const lostPage of [page, device2Page]) {
+    await expect(
+      lostPage.getByRole("heading", { name: "保管庫にログイン", exact: true }),
+    ).toBeVisible();
+    await expect(lostPage.getByLabel("ページタイトル")).toHaveCount(0);
+    expect((await api(lostPage, "/me")).status).toBe(401);
+  }
+
+  // Replaying the captured /devices/recover/verify payload must fail
+  expect((await api(device3Page, "/devices/recover/verify", capturedVerifyPayload)).status).toBe(
+    400,
+  );
+
+  // Reloading device3 after interrupted self-grant leaves hasGrant: false; non-PRF Passkey unlock guides to recovery unlock
+  await device3Page.reload();
+  await human(device3Page);
+  expect(sessionSchema.parse((await api(device3Page, "/me")).body).hasGrant).toBe(false);
+  await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await expect(device3Page.getByRole("alert")).toContainText("この端末の鍵共有がまだありません");
+  await device3Page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+
+  // Unlocking via recovery key re-issues self-grant, enabling subsequent non-PRF Passkey unlock
+  await device3Page.getByText("別の方法を使用", { exact: true }).click();
+  await device3Page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await device3Page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await device3Page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
+  await expect
+    .poll(async () => sessionSchema.parse((await api(device3Page, "/me")).body).hasGrant)
+    .toBe(true);
+
+  await device3Page.getByRole("button", { name: "ロック", exact: true }).click();
+  await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
+  await device3Page.getByLabel("ページタイトル").fill("復旧後更新メモ");
+  await expect(device3Page.locator(".sync-button")).toHaveText("同期済み");
+}
+
+test("full total-device-loss 2FA recovery, negative checks, interrupted grant re-issuance, and non-revoking recovery", async ({
+  page,
+  browser,
+}) => {
+  const { auth: auth1, recovery } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("全端末喪失E2Eメモ");
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type("復旧で復号される本文");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  // Create an unrelated account to obtain a valid-format wrong 43-char recovery key
+  const otherCtx = await browser.newContext();
+  await otherCtx.route("**/api/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "CF-Connecting-IP": `other-${crypto.randomUUID()}` },
+    }),
+  );
+  const otherPage = await otherCtx.newPage();
+  const { recovery: wrongRecoveryKey } = await createSyncedAccount(otherPage, true);
+  await otherCtx.close();
+
+  // Approve Device 2 so multiple approved devices exist before total loss
+  const device2 = await openNewDeviceContext(browser, auth1, false);
+  await copyCredentials(device2.auth, auth1);
+  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  await copyCredentials(auth1, device2.auth);
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
+
+  // Device 3 (non-PRF) runs negative checks then interrupted recovery + self-grant re-issuance
+  const device3 = await openNewDeviceContext(browser, auth1, false);
+  await assertRecoveryNegativeCases({
+    page,
+    device2Page: device2.page,
+    device3Page: device3.page,
+    wrongRecoveryKey,
+  });
+  await verifyInterruptedRecoveryAndReissue({
+    page,
+    device2Page: device2.page,
+    device3Page: device3.page,
+    recovery,
+  });
+
+  // Device 4 recovers with revokeOtherDevices unchecked -> Device 3 remains approved
+  const device4 = await openNewDeviceContext(browser, device3.auth, false);
+  await device4.page.getByText("承認済み端末が使えない場合", { exact: true }).click();
+  await device4.page.getByLabel("他の端末をすべて失効させる").uncheck();
+  await device4.page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await device4.page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+  await expect(device4.page.getByLabel("ページタイトル")).toHaveValue("復旧後更新メモ");
+  expect((await api(device3.page, "/me")).status).toBe(200);
+
+  await device2.ctx.close();
+  await device3.ctx.close();
+  await device4.ctx.close();
+});
