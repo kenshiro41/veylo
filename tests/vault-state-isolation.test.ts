@@ -148,6 +148,9 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     attachmentMimeType: attachments.attachmentMimeType,
     attachmentUrl: attachments.attachmentUrl,
     loadAttachment: attachments.loadAttachment,
+    quarantinedAttachments: attachments.quarantinedAttachments,
+    recoverQuarantinedAttachment: attachments.recoverQuarantinedAttachment,
+    discardQuarantinedAttachment: attachments.discardQuarantinedAttachment,
     assertNotLocked: core.assertNotLocked,
     isOpenGeneration: core.isOpenGeneration,
     assertOpenGeneration: core.assertOpenGeneration,
@@ -251,7 +254,7 @@ it("blocks post-lock access to decrypted history, conflicts, saves, and attachme
   await expect(conflicts()).rejects.toThrow("鍵の更新");
   await expect(save(item)).rejects.toThrow("ロック");
   await expect(updatePage(item.id, { title: "Tamper" })).rejects.toThrow("ロック");
-  await expect(attachmentUrl(ref)).rejects.toThrow("鍵の更新");
+  await expect(attachmentUrl(ref)).rejects.toThrow("ロック");
 });
 
 it("clears sealedVak on failed restore and clears uncommitted keys on interrupted loadWorkspaces", async () => {

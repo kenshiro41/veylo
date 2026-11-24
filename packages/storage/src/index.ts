@@ -1,5 +1,6 @@
 import {
   eventSchema,
+  idSchema,
   type EncryptedItem,
   type Mutation,
   type SyncEvent,
@@ -8,6 +9,32 @@ import {
   recordSchema,
 } from "@veylo/shared";
 import { Dexie, type EntityTable } from "dexie";
+
+export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
+
+export interface QuarantinedAttachment {
+  id: string;
+  asset: unknown;
+  reason: AttachmentQuarantineReason;
+  quarantinedAt: number;
+}
+
+export const QUARANTINED_ATTACHMENT_PREFIX = "quarantine-attachment:";
+
+function parseQuarantineReason(value: unknown): AttachmentQuarantineReason {
+  if (value === "unauthenticated" || value === "foreign-vault" || value === "corrupt") return value;
+  throw new Error("隔離された添付の理由が不正です");
+}
+
+function parseQuarantinedAttachment(value: unknown): QuarantinedAttachment {
+  const entry = recordSchema.parse(value);
+  const id = idSchema.parse(entry.id);
+  const reason = parseQuarantineReason(entry.reason);
+  const quarantinedAt = entry.quarantinedAt;
+  if (typeof quarantinedAt !== "number" || !Number.isInteger(quarantinedAt) || quarantinedAt < 0)
+    throw new Error("隔離された添付の日時が不正です");
+  return { id, asset: entry.asset, reason, quarantinedAt };
+}
 
 const quarantineVersionSchema = recordSchema
   .transform((entry) => ({ version: eventSchema.shape.version.parse(entry.version) }))
@@ -171,5 +198,37 @@ export class LocalStore extends Dexie {
         await this.meta.delete(quarantineKey);
       },
     );
+  }
+  async cacheAttachment(asset: Attachment) {
+    await this.transaction("rw", [this.attachments, this.meta], async () => {
+      const existing = await this.attachments.get(asset.id);
+      if (existing?.uploaded === 0) return;
+      await this.attachments.put({ id: asset.id, asset, uploaded: 1 });
+      await this.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${asset.id}`);
+    });
+  }
+  async quarantineAttachment(
+    id: string,
+    expectedAsset: unknown,
+    reason: AttachmentQuarantineReason,
+  ) {
+    return this.transaction("rw", [this.attachments, this.meta], async () => {
+      const current = await this.attachments.get(id);
+      if (!current || current.uploaded !== 1) return false;
+      if (JSON.stringify(current.asset) !== JSON.stringify(expectedAsset)) return false;
+      await this.meta.put({
+        key: `${QUARANTINED_ATTACHMENT_PREFIX}${id}`,
+        value: { id, asset: current.asset, reason, quarantinedAt: Date.now() },
+      });
+      await this.attachments.delete(id);
+      return true;
+    });
+  }
+  async quarantinedAttachments(): Promise<QuarantinedAttachment[]> {
+    const rows = await this.meta.where("key").startsWith(QUARANTINED_ATTACHMENT_PREFIX).toArray();
+    return rows.map((row) => parseQuarantinedAttachment(row.value));
+  }
+  async clearQuarantinedAttachment(id: string) {
+    await this.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${id}`);
   }
 }

@@ -129,9 +129,9 @@ NotionのMarkdown & CSVエクスポートは信頼しない入力としてブラ
 
 ## 過去のセキュリティ監査と未解決事項の管理
 
-2026-11-17時点の監査結果（SA-01〜SA-05）は[旧監査報告（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/SECURITY_AUDIT.md)に保存されています。これは**当時のコード・検証条件に対する報告**であり、現行版に未修正の欠陥がすべて残るという意味ではありません。SA-01（認可失効競合）、SA-02（不正GCM同期復旧）、SA-03（userHandle照合）には現在のコードに回帰テスト・検証経路があります。最新の成否はテストを再実行して判定します。
+2026-11-17時点の監査結果（SA-01〜SA-05）は[旧監査報告（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/SECURITY_AUDIT.md)に保存されています。これは**当時のコード・検証条件に対する報告**であり、現行版に未修正の欠陥がすべて残るという意味ではありません。SA-01（認可失効競合）、SA-02（不正GCM同期復旧）、SA-03（userHandle照合）、SA-05（未認証添付キャッシュの検証・隔離・復旧）には現在のコードに回帰テスト・検証経路があります。最新の成否はテストを再実行して判定します。
 
-現行の未完了作業はGitHub Issuesを正本とします。特に[SA-05：添付キャッシュ復旧 #16](https://github.com/kenshiro41/veylo/issues/16)、[SA-04：保存・回収予算 #17](https://github.com/kenshiro41/veylo/issues/17)、[初回端末の履歴鮮度 #21](https://github.com/kenshiro41/veylo/issues/21)を参照してください。本番/実機/災害復旧の検証は[#18](https://github.com/kenshiro41/veylo/issues/18)、入力fuzzは[#19](https://github.com/kenshiro41/veylo/issues/19)、XSS境界は[#9](https://github.com/kenshiro41/veylo/issues/9)、承認者の信頼アンカーは[#12](https://github.com/kenshiro41/veylo/issues/12)で管理します。これらは自動的に本番の安全性を保証するものではありません。
+現行の未完了作業はGitHub Issuesを正本とします。特に[SA-04：保存・回収予算 #17](https://github.com/kenshiro41/veylo/issues/17)、[初回端末の履歴鮮度 #21](https://github.com/kenshiro41/veylo/issues/21)を参照してください。本番/実機/災害復旧の検証は[#18](https://github.com/kenshiro41/veylo/issues/18)、入力fuzzは[#19](https://github.com/kenshiro41/veylo/issues/19)、XSS境界は[#9](https://github.com/kenshiro41/veylo/issues/9)、承認者の信頼アンカーは[#12](https://github.com/kenshiro41/veylo/issues/12)で管理します。これらは自動的に本番の安全性を保証するものではありません。
 
 ## 検証と運用
 

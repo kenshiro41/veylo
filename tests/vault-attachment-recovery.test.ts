@@ -1,0 +1,184 @@
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { requireValue } from "./fixtures/required";
+import { expect, it, vi } from "vite-plus/test";
+import {
+  attachmentUrl,
+  backup,
+  db,
+  discardQuarantinedAttachment,
+  lockVault,
+  openVault,
+  quarantinedAttachments,
+  recoverQuarantinedAttachment,
+  save,
+  switchWorkspace,
+  uploadAttachment,
+} from "../apps/web/src/application/vault.client";
+import { createItem } from "../packages/core/src/index";
+import {
+  encode,
+  encryptAttachment,
+  newWorkspace,
+  rotateVault,
+  setup,
+  unlock,
+  unlockWorkspaces,
+} from "../packages/crypto/src/index";
+
+registerFixtureHooks();
+
+it.each(["gcm", "foreign-vault", "corrupt"] as const)(
+  "SA-05: quarantines poisoned uploaded cache (%s), prevents silent backup omission, and recovers",
+  async (kind) => {
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([5, 6, 7]));
+    const poisoned =
+      kind === "gcm"
+        ? { ...good, content: { ...good.content, data: encode(new Uint8Array(32)) } }
+        : kind === "foreign-vault"
+          ? await encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id)
+          : { ...good, id: crypto.randomUUID() };
+    const localRef = await uploadAttachment(new File(["local"], "local.txt"), createItem());
+    const remoteValid = await encryptAttachment(key, vault.id, 1, new Uint8Array([8, 9]));
+    await db.attachments.put({ id: remoteValid.id, asset: remoteValid, uploaded: 1 });
+    await db.attachments.put({ id: good.id, asset: poisoned, uploaded: 1 });
+    await save({ ...createItem(), title: "unsent page" });
+    const queue = await db.queue.toArray();
+    let served: unknown = poisoned;
+    mockApi(() => served);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:ok");
+
+    await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow();
+    const expectedReason =
+      kind === "gcm" ? "unauthenticated" : kind === "foreign-vault" ? "foreign-vault" : "corrupt";
+    expect(await quarantinedAttachments()).toMatchObject([{ id: good.id, reason: expectedReason }]);
+    expect(await db.attachments.get(good.id)).toBeUndefined();
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await attachmentUrl(localRef)).toBe("blob:ok");
+    expect(await attachmentUrl(`veylo-file:${remoteValid.id}`)).toBe("blob:ok");
+    await expect(backup(password)).rejects.toThrow();
+
+    served = good;
+    const text = await backup(password);
+    expect(text).toContain(good.id);
+    expect(text).toContain(remoteValid.id);
+    expect(await quarantinedAttachments()).toEqual([]);
+    expect(await db.attachments.get(good.id)).toEqual({ id: good.id, asset: good, uploaded: 1 });
+    expect(await db.queue.toArray()).toEqual(queue);
+  },
+);
+
+it("SA-05: supports explicit quarantine recovery and discard without losing local state", async () => {
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([10, 11]));
+  const forged = { ...good, content: { ...good.content, data: encode(new Uint8Array(32)) } };
+  await uploadAttachment(new File(["keep"], "keep.txt"), createItem());
+  await save({
+    ...createItem(),
+    title: "unsent",
+    blocks: [{ type: "paragraph", content: `veylo-file:${good.id}` }],
+  });
+  const queue = await db.queue.toArray();
+  await db.attachments.put({ id: good.id, asset: forged, uploaded: 1 });
+  let served = forged;
+  mockApi(() => served);
+
+  await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow();
+  expect(await quarantinedAttachments()).toHaveLength(1);
+  served = good;
+  await recoverQuarantinedAttachment(good.id, vault.id);
+  expect(await quarantinedAttachments()).toEqual([]);
+  expect(await db.attachments.get(good.id)).toEqual({ id: good.id, asset: good, uploaded: 1 });
+
+  await db.attachments.put({ id: good.id, asset: forged, uploaded: 1 });
+  served = forged;
+  await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow();
+  await discardQuarantinedAttachment(good.id);
+  expect(await quarantinedAttachments()).toEqual([]);
+  expect(await db.queue.toArray()).toEqual(queue);
+  expect(await db.attachments.count()).toBe(1);
+  await expect(backup(password)).rejects.toThrow();
+});
+
+it("SA-05: preserves newer keyVersion attachments and recovers after unlocking rotated keys", async () => {
+  const vault = initial.bundle.vaults[0];
+  const rotated = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
+  const rotatedKeys = await unlock(rotated, initial.recoveryKey, true);
+  const v2Asset = await encryptAttachment(
+    requireValue(rotatedKeys.get(vault.id)),
+    vault.id,
+    2,
+    new Uint8Array([21, 22]),
+  );
+  rotatedKeys.clear();
+  mockApi(() => v2Asset);
+
+  await expect(attachmentUrl(`veylo-file:${v2Asset.id}`)).rejects.toThrow("鍵の更新");
+  expect(await db.attachments.get(v2Asset.id)).toBeUndefined();
+  expect(await quarantinedAttachments()).toEqual([]);
+
+  await db.attachments.put({ id: v2Asset.id, asset: v2Asset, uploaded: 1 });
+  await expect(attachmentUrl(`veylo-file:${v2Asset.id}`)).rejects.toThrow("鍵の更新");
+  await expect(backup(password)).rejects.toThrow("鍵の更新");
+  expect(await db.attachments.get(v2Asset.id)).toEqual({
+    id: v2Asset.id,
+    asset: v2Asset,
+    uploaded: 1,
+  });
+  expect(await quarantinedAttachments()).toEqual([]);
+
+  await db.meta.put({ key: "bundle", value: rotated });
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:v2");
+  expect(await attachmentUrl(`veylo-file:${v2Asset.id}`)).toBe("blob:v2");
+  await expect(backup(password)).resolves.toContain(v2Asset.id);
+});
+
+it("SA-05: isolates attachments across workspaces and accounts without poisoning caches", async () => {
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Shared");
+  const sharedKeys = new Map(initial.keys);
+  await unlockWorkspaces(sharedKeys, initial.bundle, [shared]);
+  const sharedAsset = await encryptAttachment(
+    requireValue(sharedKeys.get(shared.id)),
+    shared.id,
+    1,
+    new Uint8Array([31, 32]),
+  );
+  sharedKeys.clear();
+  await db.meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  await switchWorkspace(initial.bundle.vaults[0].id);
+
+  mockApi(() => sharedAsset);
+  await expect(attachmentUrl(`veylo-file:${sharedAsset.id}`)).rejects.toThrow("別のワークスペース");
+  expect(await db.attachments.get(sharedAsset.id)).toBeUndefined();
+
+  await db.attachments.put({ id: sharedAsset.id, asset: sharedAsset, uploaded: 1 });
+  await expect(attachmentUrl(`veylo-file:${sharedAsset.id}`)).rejects.toThrow("別のワークスペース");
+  expect(await db.attachments.get(sharedAsset.id)).toEqual({
+    id: sharedAsset.id,
+    asset: sharedAsset,
+    uploaded: 1,
+  });
+  expect(await quarantinedAttachments()).toEqual([]);
+
+  await switchWorkspace(shared.id);
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shared");
+  expect(await attachmentUrl(`veylo-file:${sharedAsset.id}`)).toBe("blob:shared");
+
+  const otherAccount = await setup("another account master password");
+  const otherVault = otherAccount.bundle.vaults[0];
+  const foreignAsset = await encryptAttachment(
+    requireValue(otherAccount.keys.get(otherVault.id)),
+    otherVault.id,
+    1,
+    new Uint8Array([41]),
+  );
+  otherAccount.keys.clear();
+  mockApi(() => foreignAsset);
+  await expect(attachmentUrl(`veylo-file:${foreignAsset.id}`)).rejects.toThrow("保管庫");
+  expect(await db.attachments.get(foreignAsset.id)).toBeUndefined();
+});

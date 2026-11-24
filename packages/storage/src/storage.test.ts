@@ -3,9 +3,21 @@ const fail = () => {
 };
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { keyBundleSchema } from "@veylo/shared";
+import { type Attachment } from "@veylo/shared";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
-import { LocalStore } from "./index";
+import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "./index";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+
+function fakeAttachment(overrides: Partial<Attachment> = {}): Attachment {
+  return {
+    id: crypto.randomUUID(),
+    vaultId: crypto.randomUUID(),
+    keyVersion: 1,
+    wrappedKey: { v: 1, iv: "AAAAAAAAAAAAAAAA", data: "AAAA" },
+    content: { v: 1, iv: "AAAAAAAAAAAAAAAA", data: "AAAA" },
+    ...overrides,
+  };
+}
 let db: LocalStore;
 beforeEach(() => {
   db = new LocalStore(`storage-test-${crypto.randomUUID()}`);
@@ -237,3 +249,63 @@ it("applies remote updates while retaining pending changes for other pages", asy
 const failPersistence = () => {
   throw new DOMException("disk full", "QuotaExceededError");
 };
+it("caches verified attachments, clears quarantine, and preserves unsent outbox rows", async () => {
+  const remote = fakeAttachment();
+  await db.meta.put({
+    key: `${QUARANTINED_ATTACHMENT_PREFIX}${remote.id}`,
+    value: { id: remote.id, asset: remote, reason: "unauthenticated", quarantinedAt: 1 },
+  });
+  await db.cacheAttachment(remote);
+  expect(await db.attachments.get(remote.id)).toEqual({
+    id: remote.id,
+    asset: remote,
+    uploaded: 1,
+  });
+  expect(await db.quarantinedAttachments()).toEqual([]);
+
+  const pending = fakeAttachment();
+  await db.attachments.put({ id: pending.id, asset: pending, uploaded: 0 });
+  const replacement = fakeAttachment({ id: pending.id });
+  await db.cacheAttachment(replacement);
+  expect(await db.attachments.get(pending.id)).toEqual({
+    id: pending.id,
+    asset: pending,
+    uploaded: 0,
+  });
+});
+it("quarantines only matching uploaded remote caches and leaves outbox rows untouched", async () => {
+  const pending = fakeAttachment();
+  await db.attachments.put({ id: pending.id, asset: pending, uploaded: 0 });
+  expect(await db.quarantineAttachment(pending.id, pending, "unauthenticated")).toBe(false);
+  expect(await db.attachments.get(pending.id)).toEqual({
+    id: pending.id,
+    asset: pending,
+    uploaded: 0,
+  });
+
+  const remote = fakeAttachment();
+  await db.attachments.put({ id: remote.id, asset: remote, uploaded: 1 });
+  const mismatch = fakeAttachment({ id: remote.id });
+  expect(await db.quarantineAttachment(remote.id, mismatch, "corrupt")).toBe(false);
+  expect(await db.attachments.get(remote.id)).toBeDefined();
+
+  expect(await db.quarantineAttachment(remote.id, remote, "foreign-vault")).toBe(true);
+  expect(await db.attachments.get(remote.id)).toBeUndefined();
+  const quarantined = await db.quarantinedAttachments();
+  expect(quarantined).toMatchObject([{ id: remote.id, asset: remote, reason: "foreign-vault" }]);
+
+  await db.clearQuarantinedAttachment(remote.id);
+  expect(await db.quarantinedAttachments()).toEqual([]);
+
+  await db.meta.put({
+    key: `${QUARANTINED_ATTACHMENT_PREFIX}${remote.id}`,
+    value: { id: remote.id, asset: remote, reason: "invalid-reason", quarantinedAt: 1 },
+  });
+  await expect(db.quarantinedAttachments()).rejects.toThrow("理由が不正");
+
+  await db.meta.put({
+    key: `${QUARANTINED_ATTACHMENT_PREFIX}${remote.id}`,
+    value: { id: remote.id, asset: remote, reason: "corrupt", quarantinedAt: -1 },
+  });
+  await expect(db.quarantinedAttachments()).rejects.toThrow("日時が不正");
+});

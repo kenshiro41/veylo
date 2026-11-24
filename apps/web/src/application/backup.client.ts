@@ -6,16 +6,11 @@ import {
   workspaceSchema,
   navigationEventSchema,
 } from "@veylo/shared";
-import {
-  type Unlocked,
-  createBackup,
-  verifyBackup,
-  decryptItem,
-  decryptAttachment,
-  itemKey,
-} from "@veylo/crypto";
-import { type LocalStore, type LocalItem } from "@veylo/storage";
+import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
+import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { itemSchema } from "@veylo/core";
+import { isQuarantinableAttachmentFailure, verifyAttachment } from "./attachment-validation.client";
+
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)
     throw new Error("別の保管庫への復元は新しいブラウザプロファイルで実行してください");
@@ -34,28 +29,92 @@ async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: S
       throw new Error("ページ本文を同期してからバックアップを作成してください");
   }
 }
+async function collectReferencedAttachments(rows: LocalItem[], keys: Unlocked) {
+  const referenced = new Map<string, string>();
+  for (const row of rows) {
+    const content = JSON.stringify(await decryptItem(itemKey(keys, row.item), row.item));
+    for (const match of content.matchAll(/(?:veylo-file:|#file=)([0-9a-f-]{36})/g)) {
+      const existing = referenced.get(match[1]);
+      if (existing && existing !== row.item.vaultId)
+        throw new Error("添付ファイルの保管庫が一致しません");
+      referenced.set(match[1], row.item.vaultId);
+    }
+  }
+  return referenced;
+}
+type BackupAttachmentContext = {
+  db: LocalStore;
+  keys: Unlocked;
+  knownVaults: ReadonlySet<string>;
+  referenced: ReadonlyMap<string, string>;
+  loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>;
+};
+async function recoverBackupAttachment(id: string, context: BackupAttachmentContext) {
+  const expectedVaultId = context.referenced.get(id);
+  const fresh = await context.loadAttachment(id, expectedVaultId);
+  const recheck = await verifyAttachment(id, fresh, {
+    keys: context.keys,
+    knownVaults: context.knownVaults,
+    expectedVaultId,
+  });
+  if (!recheck.ok) throw recheck.error;
+  recheck.bytes.fill(0);
+  await context.db.cacheAttachment(recheck.asset);
+  return recheck.asset;
+}
+async function collectBackupAttachments(context: BackupAttachmentContext) {
+  const assets: Attachment[] = [];
+  const collected = new Set<string>();
+  for (const row of await context.db.attachments.toArray()) {
+    const check = await verifyAttachment(row.id, row.asset, {
+      keys: context.keys,
+      knownVaults: context.knownVaults,
+      expectedVaultId: context.referenced.get(row.id),
+    });
+    if (check.ok) {
+      check.bytes.fill(0);
+      assets.push(check.asset);
+      collected.add(row.id);
+      continue;
+    }
+    if (row.uploaded !== 1 || !isQuarantinableAttachmentFailure(check.kind)) throw check.error;
+    await context.db.quarantineAttachment(row.id, row.asset, check.kind);
+    assets.push(await recoverBackupAttachment(row.id, context));
+    collected.add(row.id);
+  }
+  for (const entry of await context.db.quarantinedAttachments()) {
+    if (collected.has(entry.id)) continue;
+    assets.push(await recoverBackupAttachment(entry.id, context));
+    collected.add(entry.id);
+  }
+  return assets;
+}
 export async function writeBackup(
   db: LocalStore,
   bundle: KeyBundle,
   keys: Unlocked,
-  loadAttachment: (id: string) => Promise<Attachment>,
+  loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>,
 ) {
   const rows = await db.items.toArray();
   const workspaces = workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
-  const vaultIds = new Set([
+  const activeVaultIds = new Set([
     ...bundle.vaults.map(({ id }) => id),
     ...workspaces.filter(({ revoked }) => !revoked).map(({ id }) => id),
   ]);
-  await assertBackupBodies(db, rows, vaultIds);
-  const ids = new Set<string>();
-  for (const row of rows) {
-    const content = JSON.stringify(await decryptItem(itemKey(keys, row.item), row.item));
-    for (const match of content.matchAll(/(?:veylo-file:|#file=)([0-9a-f-]{36})/g))
-      ids.add(match[1]);
-  }
-  for (const id of ids) await loadAttachment(id);
-  const assets = (await db.attachments.toArray()).map((r) => r.asset);
-  for (const asset of assets) (await decryptAttachment(keys, asset)).fill(0);
+  const knownVaultIds = new Set([
+    ...bundle.vaults.map(({ id }) => id),
+    ...workspaces.filter(({ access }) => access).map(({ id }) => id),
+  ]);
+  await assertBackupBodies(db, rows, activeVaultIds);
+  const referenced = await collectReferencedAttachments(rows, keys);
+  for (const [id, vaultId] of referenced) await loadAttachment(id, vaultId);
+  const assets = await collectBackupAttachments({
+    db,
+    keys,
+    knownVaults: knownVaultIds,
+    referenced,
+    loadAttachment,
+  });
   const text = JSON.stringify(
     await createBackup(
       bundle,
@@ -142,8 +201,10 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
           await db.revisions.put({ id: item.revisionId, itemId: item.id, item });
         }
       for (const asset of data.attachments)
-        if (!(await db.attachments.get(asset.id)))
+        if (!(await db.attachments.get(asset.id))) {
           await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
+          await db.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${asset.id}`);
+        }
     },
   );
 }

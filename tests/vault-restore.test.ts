@@ -13,6 +13,7 @@ import {
   history,
   lockVault,
   openVault,
+  quarantinedAttachments,
   resolve,
   restore,
   rotate,
@@ -241,9 +242,9 @@ it("refuses external attachment URLs and mismatched IDs from the server", async 
   await attachmentUrl(`veylo-file:${asset.id}`);
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(createUrl).toHaveBeenCalledTimes(2);
-}); // Characterizations of unauthenticated cache entries; success means the defect was reproduced.
+});
 it.each(["gcm", "foreign-vault"])(
-  "SA-05: a %s attachment cache blocks retry and backup",
+  "SA-05: rejects unauthenticated %s attachments without caching and recovers on valid retry",
   async (kind) => {
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
@@ -257,28 +258,30 @@ it.each(["gcm", "foreign-vault"])(
     const queue = await db.queue.toArray();
     let served = forged;
     const fetch = mockApi(() => served);
-    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:audit");
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recovered");
     const reference = `veylo-file:${good.id}`;
     await expect(attachmentUrl(reference)).rejects.toThrow();
-    expect((await db.attachments.get(good.id))?.asset).toEqual(forged);
+    expect(await db.attachments.get(good.id)).toBeUndefined();
+    expect(await quarantinedAttachments()).toEqual([]);
+    expect(createUrl).not.toHaveBeenCalled();
+
     served = good;
-    await expect(attachmentUrl(reference)).rejects.toThrow();
-    await expect(backup(password)).rejects.toThrow();
+    expect(await attachmentUrl(reference)).toBe("blob:recovered");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await db.attachments.get(good.id)).toEqual({ id: good.id, asset: good, uploaded: 1 });
+    expect(await attachmentUrl(reference)).toBe("blob:recovered");
+    expect(fetch).toHaveBeenCalledTimes(2);
+
     await lockVault();
     await openVault(initial.recoveryKey, true);
-    await expect(attachmentUrl(reference)).rejects.toThrow();
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(createUrl).not.toHaveBeenCalled();
-    expect(await db.queue.toArray()).toEqual(queue);
-    expect(await attachmentUrl(local)).toBe("blob:audit"); // Removing only the failed remote cache proves the valid server response is usable.
-    await db.attachments.delete(good.id);
-    expect(await attachmentUrl(reference)).toBe("blob:audit");
+    expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await attachmentUrl(local)).toBe("blob:recovered");
     await expect(backup(password)).resolves.toContain(good.id);
     expect(await db.queue.toArray()).toEqual(queue);
   },
 );
-it("does not expose a downloaded attachment after the vault locks during the download", async () => {
+it("does not expose or cache a downloaded attachment after locking mid-download or mid-decryption", async () => {
   const v = initial.bundle.vaults[0];
   const asset = await encryptAttachment(
     requireValue(initial.keys.get(v.id)),
@@ -290,9 +293,33 @@ it("does not expose a downloaded attachment after the vault locks during the dow
     await lockVault();
     return asset;
   });
-  await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow();
+  await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow("ロック");
   expect(useVault.getState().phase).toBe("locked");
-  expect((await db.attachments.get(asset.id))?.asset).toEqual(asset);
+  expect(await db.attachments.get(asset.id)).toBeUndefined();
+  expect(await db.quarantinedAttachments()).toEqual([]);
+
+  await openVault(initial.recoveryKey, true);
+  mockApi(() => asset);
+  const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  let plaintextBuffer: ArrayBuffer | undefined;
+  let calls = 0;
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+    const buffer = await origDecrypt(...args);
+    calls++;
+    if (calls === 2) {
+      plaintextBuffer = buffer;
+      await lockVault();
+    }
+    return buffer;
+  });
+  await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow("ロック");
+  expect(await db.attachments.get(asset.id)).toBeUndefined();
+  expect(await db.quarantinedAttachments()).toEqual([]);
+  if (plaintextBuffer) {
+    expect(Array.from(new Uint8Array(plaintextBuffer))).toEqual(
+      Array.from({ length: plaintextBuffer.byteLength }, () => 0),
+    );
+  }
 });
 it("rewraps the master password while keeping existing content and recovery access", async () => {
   const item = createItem();
