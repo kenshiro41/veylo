@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import { tokenHash } from "../packages/auth/src/index";
 import {
+  deriveRecoveryPublicKey,
   generateDeviceKeyPair,
+  generateRecoveryKey,
   signDeviceProof,
+  signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "../packages/crypto/src/index";
-import { deviceSocketMessageSchema } from "../packages/shared/src/index";
+import { deviceRecoveryTranscript, deviceSocketMessageSchema } from "../packages/shared/src/index";
 import { requireValue } from "../tests/fixtures/required";
 import legacy from "../tests/fixtures/legacy-backup.json";
 import { connect, db, registerFixtureHooks, request } from "./worker-runtime.fixture";
@@ -228,4 +231,156 @@ test("workerd delivers real-time device pending/approval/rejection events across
   expect(claimRes.status).toBe(200);
 
   approverWs.close(1000);
+}, 30000);
+
+async function seedDeviceRow(input: {
+  id: string;
+  userId: string;
+  status: "approved" | "pending";
+  token: string;
+  pair: Awaited<ReturnType<typeof generateDeviceKeyPair>>;
+}) {
+  const now = Date.now();
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO devices (id, user_id, token_hash, name, status, created_at, last_seen_at, sign_public_key, encrypt_public_key, key_fingerprint, approved_at, approved_by_device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        input.id,
+        input.userId,
+        await tokenHash(`cookie-${input.id}`),
+        input.id.slice(0, 8),
+        input.status,
+        now,
+        now,
+        input.pair.signPublicKey,
+        input.pair.encryptPublicKey,
+        input.pair.fingerprint,
+        input.status === "approved" ? now : null,
+        input.status === "approved" ? input.id : null,
+      ),
+    db
+      .prepare(
+        "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .bind(await tokenHash(input.token), input.userId, input.id, now + 600_000, now, now),
+  ]);
+}
+
+async function connectDeviceSocket(token: string) {
+  const ws = await connect(token, "/devices/socket");
+  const initial = await nextDeviceMessage(ws);
+  return { ws, initial };
+}
+
+test("workerd delivers 2FA recovery approval to target pending tab, revokes peer devices, and isolates other users", async () => {
+  const userA = crypto.randomUUID();
+  const userB = crypto.randomUUID();
+  const recoveryKey = generateRecoveryKey();
+  const recoveryPub = await deriveRecoveryPublicKey(recoveryKey, userA);
+  const now = Date.now();
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO users (id, bundle, bundle_version, access_key_version, recovery_public_key, created_at) VALUES (?, '{}', 1, 1, ?, ?)",
+      )
+      .bind(userA, recoveryPub, now),
+    db
+      .prepare(
+        "INSERT INTO users (id, bundle, bundle_version, access_key_version, created_at) VALUES (?, '{}', 1, 1, ?)",
+      )
+      .bind(userB, now),
+  ]);
+
+  const approverId = crypto.randomUUID();
+  const targetId = crypto.randomUUID();
+  const otherPendingId = crypto.randomUUID();
+  const userBDevId = crypto.randomUUID();
+  const [approverPair, targetPair, otherPair, userBPair] = await Promise.all([
+    generateDeviceKeyPair(approverId),
+    generateDeviceKeyPair(targetId),
+    generateDeviceKeyPair(otherPendingId),
+    generateDeviceKeyPair(userBDevId),
+  ]);
+  const approverToken = "recover-approver-tok";
+  const targetToken = "recover-target-tok";
+  const otherToken = "recover-other-tok";
+  const userBToken = "recover-userb-tok";
+  await Promise.all([
+    seedDeviceRow({ id: approverId, userId: userA, status: "approved", token: approverToken, pair: approverPair }),
+    seedDeviceRow({ id: targetId, userId: userA, status: "pending", token: targetToken, pair: targetPair }),
+    seedDeviceRow({ id: otherPendingId, userId: userA, status: "pending", token: otherToken, pair: otherPair }),
+    seedDeviceRow({ id: userBDevId, userId: userB, status: "approved", token: userBToken, pair: userBPair }),
+  ]);
+
+  const [{ ws: approverWs }, { ws: targetWs2 }, { ws: otherWs }, { ws: userBWs }] =
+    await Promise.all([
+      connectDeviceSocket(approverToken),
+      connectDeviceSocket(targetToken),
+      connectDeviceSocket(otherToken),
+      connectDeviceSocket(userBToken),
+    ]);
+
+  const optsRes = await request("/devices/recover/options", {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${targetToken}` },
+    body: "{}",
+  });
+  expect(optsRes.status).toBe(200);
+  const { challenge } = (await optsRes.json()) as { challenge: string };
+  const chCookie = requireValue(optsRes.headers.get("Set-Cookie")).split(";")[0];
+  const [deviceSig, recoverySig] = await Promise.all([
+    signDeviceProof(targetPair.signPrivateKey, {
+      purpose: "device-recover",
+      challenge,
+      deviceId: targetId,
+      signPublicKey: targetPair.signPublicKey,
+      encryptPublicKey: targetPair.encryptPublicKey,
+    }),
+    signRecoveryChallenge(
+      recoveryKey,
+      userA,
+      deviceRecoveryTranscript({
+        challenge,
+        userId: userA,
+        deviceId: targetId,
+        signPublicKey: targetPair.signPublicKey,
+        encryptPublicKey: targetPair.encryptPublicKey,
+        revokeOtherDevices: true,
+      }),
+    ),
+  ]);
+
+  const approverClosed = nextClose(approverWs);
+  const targetTab2Msg = nextDeviceMessage(targetWs2);
+  const targetTab2Closed = nextClose(targetWs2);
+  const otherMsg = nextDeviceMessage(otherWs);
+  const otherClosed = nextClose(otherWs);
+
+  const verifyRes = await request("/devices/recover/verify", {
+    method: "POST",
+    headers: { Cookie: `__Host-veylo_session=${targetToken}; ${chCookie}` },
+    body: JSON.stringify({
+      deviceProof: {
+        deviceId: targetId,
+        signPublicKey: targetPair.signPublicKey,
+        encryptPublicKey: targetPair.encryptPublicKey,
+        signature: deviceSig,
+      },
+      recoverySignature: recoverySig,
+      revokeOtherDevices: true,
+    }),
+  });
+  expect(verifyRes.status).toBe(200);
+  expect(await targetTab2Msg).toEqual({ type: "approval", status: "approved" });
+  expect(await targetTab2Closed).toMatchObject({ code: 1000 });
+  expect(await otherMsg).toEqual({ type: "approval", status: "revoked" });
+  expect(await otherClosed).toMatchObject({ code: 1008 });
+  expect(await approverClosed).toMatchObject({ code: 1008 });
+
+  const userBPing = nextDeviceMessage(userBWs);
+  userBWs.send("ping");
+  expect(await userBPing).toEqual({ type: "status", role: "approved", hasPending: false });
+  userBWs.close(1000);
 }, 30000);

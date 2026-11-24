@@ -3,18 +3,30 @@ import { type DeviceSocketMessage, deviceSocketMessageSchema } from "@veylo/shar
 
 export type DeviceSocketRole = "approved" | "pending";
 export type DeviceApprovalOutcome = "approved" | "rejected" | "revoked";
+export type DeviceApprovalConfirmation = "confirmed" | "pending" | "expired";
 
 export type DeviceSocketCallbacks = {
   onDevicesChanged?: (event: { hasPending: boolean; live: boolean }) => void;
-  onApprovalOutcome?: (status: DeviceApprovalOutcome) => void;
+  onApprovalOutcome?: (
+    status: DeviceApprovalOutcome,
+  ) => DeviceApprovalConfirmation | void | Promise<DeviceApprovalConfirmation | void>;
+  onApprovalFailure?: (error: unknown) => void;
   onSessionExpired: () => void;
 };
+
+const MAX_CONFIRM_ATTEMPTS = 5;
+const CONFIRM_BASE_DELAY_MS = 1000;
+const MAX_BACKOFF_MS = 30_000;
 
 export class DeviceSocket {
   private socket?: WebSocket;
   private stopped = false;
   private retry?: ReturnType<typeof setTimeout>;
   private checkTimer?: ReturnType<typeof setTimeout>;
+  private confirmTimer?: ReturnType<typeof setTimeout>;
+  private confirming = false;
+  private pendingOutcome?: DeviceApprovalOutcome;
+  private confirmAttempts = 0;
   private delay = 1000;
   private rateLimitedUntil = 0;
   private hasConnected = false;
@@ -44,6 +56,7 @@ export class DeviceSocket {
 
   resume = () => {
     if (this.stopped || !navigator.onLine) return false;
+    if (this.resumePendingConfirmation()) return true;
     const socket = this.socket;
     if (socket) {
       if (socket.readyState === WebSocket.OPEN) return this.check();
@@ -56,17 +69,32 @@ export class DeviceSocket {
   close() {
     this.stopped = true;
     window.removeEventListener("online", this.onOnline);
-    clearTimeout(this.retry);
-    this.retry = undefined;
+    this.clearRetry();
+    this.clearConfirmTimer();
     this.clearCheckTimer();
+    this.confirming = false;
+    this.pendingOutcome = undefined;
+    this.confirmAttempts = 0;
     const socket = this.socket;
     this.socket = undefined;
     socket?.close();
   }
 
   private onOnline = () => {
+    if (this.stopped) return;
+    if (this.resumePendingConfirmation()) return;
     if (!this.socket) this.reconnectNow();
   };
+
+  private clearRetry() {
+    clearTimeout(this.retry);
+    this.retry = undefined;
+  }
+
+  private clearConfirmTimer() {
+    clearTimeout(this.confirmTimer);
+    this.confirmTimer = undefined;
+  }
 
   private clearCheckTimer() {
     clearTimeout(this.checkTimer);
@@ -75,8 +103,7 @@ export class DeviceSocket {
 
   private reconnectNow() {
     if (this.stopped || !navigator.onLine || Date.now() < this.rateLimitedUntil) return false;
-    clearTimeout(this.retry);
-    this.retry = undefined;
+    this.clearRetry();
     this.delay = 1000;
     this.connect();
     return Boolean(this.socket);
@@ -130,7 +157,7 @@ export class DeviceSocket {
         this.callbacks.onDevicesChanged?.({ hasPending: message.hasPending, live: true });
       return;
     }
-    if (this.role === "pending") this.finishPendingOutcome(message.status);
+    if (this.role === "pending") this.triggerPendingOutcome(message.status);
   }
 
   private handleStatus(message: Extract<DeviceSocketMessage, { type: "status" }>) {
@@ -143,26 +170,92 @@ export class DeviceSocket {
       return;
     }
     if (message.role === "approved" || message.status === "approved") {
-      this.finishPendingOutcome("approved");
+      this.triggerPendingOutcome("approved");
       return;
     }
     if (message.status === "rejected" || message.status === "revoked")
-      this.finishPendingOutcome(message.status);
+      this.triggerPendingOutcome(message.status);
   }
 
-  private finishPendingOutcome(status: DeviceApprovalOutcome) {
+  private triggerPendingOutcome(status: DeviceApprovalOutcome) {
+    if (this.stopped || this.role !== "pending") return;
+    if (this.confirming || this.confirmTimer) return;
+    this.pendingOutcome = status;
+    this.confirmAttempts = 0;
+    this.clearRetry();
+    this.runPendingConfirmation(status);
+  }
+
+  private runPendingConfirmation(status: DeviceApprovalOutcome) {
+    if (this.stopped || this.confirming) return;
+    this.confirming = true;
+    this.confirmAttempts++;
+    try {
+      const result = this.callbacks.onApprovalOutcome?.(status);
+      if (result instanceof Promise) {
+        result.then(
+          (resolved) => this.finishPendingConfirmation(resolved),
+          (error: unknown) => this.failPendingConfirmation(status, error),
+        );
+        return;
+      }
+      this.finishPendingConfirmation(result);
+    } catch (error) {
+      this.failPendingConfirmation(status, error);
+    }
+  }
+
+  private finishPendingConfirmation(outcome: DeviceApprovalConfirmation | void) {
+    this.confirming = false;
+    if (this.stopped) return;
+    if (outcome === "pending") {
+      this.pendingOutcome = undefined;
+      this.confirmAttempts = 0;
+      if (!this.socket && navigator.onLine) this.reconnectNow();
+      return;
+    }
     this.close();
-    this.callbacks.onApprovalOutcome?.(status);
+  }
+
+  private failPendingConfirmation(status: DeviceApprovalOutcome, error: unknown) {
+    this.confirming = false;
+    if (this.stopped) return;
+    if (this.confirmAttempts < MAX_CONFIRM_ATTEMPTS && navigator.onLine) {
+      const delay = Math.min(
+        CONFIRM_BASE_DELAY_MS * 2 ** (this.confirmAttempts - 1),
+        MAX_BACKOFF_MS,
+      );
+      const wait = delay * (1 + Math.random() / 4);
+      this.confirmTimer = setTimeout(() => {
+        this.confirmTimer = undefined;
+        this.runPendingConfirmation(status);
+      }, wait);
+      return;
+    }
+    if (this.confirmAttempts >= MAX_CONFIRM_ATTEMPTS) this.callbacks.onApprovalFailure?.(error);
+  }
+
+  private resumePendingConfirmation() {
+    if (!this.pendingOutcome) return false;
+    if (this.confirming) return true;
+    this.clearConfirmTimer();
+    this.confirmAttempts = 0;
+    this.runPendingConfirmation(this.pendingOutcome);
+    return true;
   }
 
   private handleTerminalClose(code: number, reason: string) {
     if (code === 1008 && reason === "SESSION_EXPIRED") {
+      if (this.role === "pending" && this.callbacks.onApprovalOutcome) {
+        this.triggerPendingOutcome("revoked");
+        return true;
+      }
       this.close();
       this.callbacks.onSessionExpired();
       return true;
     }
     if (code === 1000 && reason === "APPROVED" && this.role === "pending") {
-      this.close();
+      this.triggerPendingOutcome("approved");
       return true;
     }
     return false;
@@ -173,6 +266,7 @@ export class DeviceSocket {
     this.socket = undefined;
     this.clearCheckTimer();
     if (this.stopped || this.handleTerminalClose(code, reason) || !navigator.onLine) return;
+    if (this.confirming || this.confirmTimer || this.pendingOutcome) return;
     if (code === 1008 && reason === "RATE_LIMITED") {
       this.delay = 60_000;
       this.rateLimitedUntil = Date.now() + 60_000;
@@ -190,13 +284,13 @@ export class DeviceSocket {
       this.retry = undefined;
       this.connect();
     }, wait);
-    this.delay = Math.min(this.delay * 2, 30_000);
+    this.delay = Math.min(this.delay * 2, MAX_BACKOFF_MS);
   }
 
   private applyProbeSession(approved: boolean) {
     if (this.stopped) return;
     if (this.role === "pending" && approved) {
-      this.finishPendingOutcome("approved");
+      this.triggerPendingOutcome("approved");
       return;
     }
     if (this.role === "approved" && !approved) {

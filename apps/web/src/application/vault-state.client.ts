@@ -15,6 +15,8 @@ import { LocalStore } from "@veylo/storage";
 import { type PageDocument } from "./page-crdt.client";
 import { type PasskeyKey } from "./passkeys.client";
 
+export type ApprovalCheckOutcome = "confirmed" | "pending" | "expired" | "stale";
+
 export interface SealedVak {
   key: CryptoKey;
   envelope: Envelope;
@@ -98,6 +100,7 @@ export class VaultRuntime {
   stopWatching?: () => void;
   deviceSocket: DeviceSocket | undefined;
   stopWatchingDevices?: () => void;
+  approvalCheck?: { epoch: number; promise: Promise<ApprovalCheckOutcome> };
   ignoringDeviceExpiry = false;
   dirtyPages = new Map<string, number>();
   editSequence = 0;

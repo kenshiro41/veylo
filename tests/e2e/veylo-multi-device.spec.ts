@@ -548,3 +548,60 @@ test("in-app WebSocket approval notification, code verification, multi-pending d
   await device2.ctx.close();
   await device4.ctx.close();
 });
+
+test("recovers cleanly from pending manual check, transient /api/me 503 after approval, and multi-tab 2FA recovery", async ({
+  page,
+  browser,
+}) => {
+  const { auth: initialAuth, recovery } = await createSyncedAccount(page, true);
+  await page.getByLabel("ページタイトル").fill("WS復旧収束テスト");
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+
+  // 1. Valid pending manual check must not display rejected/invalid notice
+  const device2 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device2.auth, initialAuth);
+  await device2.page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
+  await expect(
+    device2.page.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
+  await expect(device2.page.getByText(/拒否されたか、無効になりました/)).toHaveCount(0);
+
+  // 2. Transient /api/me 503 right after WS approval automatically retries and converges
+  let failMeOnce = true;
+  await device2.page.route("**/api/me", async (route) => {
+    if (failMeOnce) {
+      failMeOnce = false;
+      await route.fulfill({ status: 503, json: { error: "SERVER_BUSY" } });
+      return;
+    }
+    await route.continue();
+  });
+  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  await copyCredentials(initialAuth, device2.auth);
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("WS復旧収束テスト");
+
+  // 3. Multi-tab 2FA recovery notifies sibling pending tab and revokes peer devices
+  const device3 = await openNewDeviceContext(browser, initialAuth, false);
+  await copyCredentials(device3.auth, initialAuth);
+  const device3Tab2 = await device3.ctx.newPage();
+  await device3Tab2.goto("/");
+  await expect(
+    device3Tab2.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
+
+  await device3.page.getByText("承認済み端末が使えない場合", { exact: true }).click();
+  await device3.page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await device3.page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+  await expect(device3.page.getByLabel("ページタイトル")).toHaveValue("WS復旧収束テスト");
+
+  await expect(
+    device3Tab2.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    device3Tab2.getByRole("button", { name: "パスキーで解除", exact: true }),
+  ).toBeVisible();
+  expect((await api(device2.page, "/me")).status).toBe(401);
+
+  await device2.ctx.close();
+  await device3.ctx.close();
+});

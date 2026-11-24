@@ -178,9 +178,13 @@ export class VaultDevices {
         recoverySignature,
         revokeOtherDevices,
       });
+      this.runtime.stopWatchingDevices?.();
+      this.runtime.sessionGeneration++;
+      this.runtime.approvalCheck = undefined;
       return nextPair;
     });
     await this.actions().refreshSession();
+    this.runtime.lockChannel?.postMessage("session");
     await this.actions().syncNow();
     await this.actions().openVault(recoveryKey, true);
     if (this.runtime.sealedVak) {
@@ -193,6 +197,7 @@ export class VaultDevices {
           this.runtime.sealedVak.keyVersion,
         );
         await this.actions().refreshSession();
+        this.runtime.lockChannel?.postMessage("session");
       } finally {
         vakBytes.fill(0);
       }

@@ -399,3 +399,29 @@ it("blocks approval of unkeyed pending devices and omits legacy sync registratio
     .element(page.getByRole("button", { name: "従来の方式で同期", exact: true }))
     .not.toBeInTheDocument();
 });
+
+it("keeps pending approval screen without rejection notice on valid manual check and shows notice on 401", async () => {
+  const pending = testSession(false);
+  useVault.setState({ session: pending, phase: "locked" });
+  fetch
+    .mockResolvedValueOnce(Response.json(pending))
+    .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+
+  renderWithQuery(createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true }));
+  await page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
+  await expect.poll(() => fetch.mock.calls.length).toBe(1);
+  await expect
+    .element(page.getByRole("heading", { name: "この端末を承認する", exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByText(/拒否されたか、無効になりました/)).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
+  await expect
+    .element(
+      page.getByText(
+        "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+});

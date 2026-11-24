@@ -61,8 +61,16 @@ function parseConnectionHeader(request: RoomRequest): DeviceConnection | null {
   return parsed.success ? parsed.data : null;
 }
 
+function closeBrokenSocket(socket: Pick<RoomSocket, "close">) {
+  try {
+    socket.close(1011, "CONNECTION_FAILED");
+  } catch {
+    // Ignore errors while tearing down an already broken WebSocket.
+  }
+}
+
 function sendDeviceMessage(
-  socket: Pick<RoomSocket, "send">,
+  socket: Pick<RoomSocket, "send" | "close">,
   message: DeviceSocketMessage,
   appOrigin?: string,
 ) {
@@ -70,6 +78,7 @@ function sendDeviceMessage(
     socket.send(JSON.stringify(message));
   } catch {
     logFailure("WS_CONNECTION_FAILED", { appOrigin });
+    closeBrokenSocket(socket);
   }
 }
 
@@ -93,12 +102,10 @@ function pendingOutcomeForNotification(
   notification: DeviceRoomNotification,
   deviceId: string,
 ): "approved" | "rejected" | "revoked" | null {
-  if (
-    notification.event === "recovered" &&
-    notification.revokeOtherDevices &&
-    deviceId !== notification.targetDeviceId
-  )
-    return "revoked";
+  if (notification.event === "recovered") {
+    if (notification.targetDeviceId === deviceId) return "approved";
+    return notification.revokeOtherDevices ? "revoked" : null;
+  }
   if (
     notification.targetDeviceId === deviceId &&
     (notification.event === "approved" ||
@@ -152,8 +159,13 @@ async function handleDeviceRoomNotify(ctx: RoomContext, env: Env, request: RoomR
   if (!ctx.id.equals(env.PAGES.idFromName(deviceRoomName(notification.userId))))
     return new Response(null, { status: 403 });
   const { approved, pending } = activeDeviceSockets(ctx);
-  await notifyApprovedSockets(env, notification.userId, approved);
   notifyPendingSockets(env, notification, pending);
+  try {
+    await notifyApprovedSockets(env, notification.userId, approved);
+  } catch {
+    logFailure("DEVICE_NOTIFICATION_FAILED", { appOrigin: env.APP_ORIGIN });
+    return new Response(null, { status: 500 });
+  }
   return new Response(null, { status: 204 });
 }
 
@@ -293,11 +305,24 @@ export async function handleDeviceRoomMessage(
   await handlePingStatus(env, socket, connection);
 }
 
-export async function notifyDeviceRoom(
+const DEVICE_NOTIFY_MAX_ATTEMPTS = 3;
+const DEVICE_NOTIFY_BASE_DELAY_MS = 150;
+
+export type NotifyDeviceRoomOptions = {
+  maxAttempts?: number;
+  delay?: (ms: number) => Promise<void>;
+};
+
+type NotifyAttemptOutcome = "ok" | "abort" | "retry" | "fail";
+
+function defaultNotifyDelay(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+async function sendDeviceRoomNotifyAttempt(
   env: Env,
   notification: DeviceRoomNotification,
-  context: ObservabilityLogContext = {},
-) {
+): Promise<NotifyAttemptOutcome> {
   try {
     const response = await env.PAGES.get(
       env.PAGES.idFromName(deviceRoomName(notification.userId)),
@@ -307,10 +332,34 @@ export async function notifyDeviceRoom(
         body: JSON.stringify(notification),
       }),
     );
-    if (!response.ok && response.status !== 403) logFailure("DEVICE_NOTIFICATION_FAILED", context);
+    if (response.ok) return "ok";
+    if (response.status === 403) return "abort";
+    if (response.status >= 500 || response.status === 429) return "retry";
+    return "fail";
   } catch {
-    logFailure("DEVICE_NOTIFICATION_FAILED", context);
+    return "retry";
   }
+}
+
+export async function notifyDeviceRoom(
+  env: Env,
+  notification: DeviceRoomNotification,
+  context: ObservabilityLogContext = {},
+  options: NotifyDeviceRoomOptions = {},
+): Promise<boolean> {
+  const maxAttempts = Math.max(1, options.maxAttempts ?? DEVICE_NOTIFY_MAX_ATTEMPTS);
+  const wait = options.delay ?? defaultNotifyDelay;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const outcome = await sendDeviceRoomNotifyAttempt(env, notification);
+    if (outcome === "ok") return true;
+    if (outcome === "abort") return false;
+    if (outcome === "fail" || attempt === maxAttempts) {
+      logFailure("DEVICE_NOTIFICATION_FAILED", context);
+      return false;
+    }
+    await wait(DEVICE_NOTIFY_BASE_DELAY_MS * 3 ** (attempt - 1));
+  }
+  return false;
 }
 
 export type { WebSocket };

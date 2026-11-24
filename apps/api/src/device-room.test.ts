@@ -23,6 +23,7 @@ vi.mock("@veylo/db", () => ({
   D1ItemRepository: vi.fn(),
 }));
 
+const { notifyDeviceRoom } = await import("./device-room");
 const { PageRoom } = await import("./page-room");
 
 function makeSocket(
@@ -291,4 +292,132 @@ it("handles ping status checks, rejection/approval transitions, rate limiting, a
   rateLimit.mockResolvedValueOnce({ success: false });
   await room.webSocketMessage(approved, "ping");
   expect(approved.close).toHaveBeenCalledWith(1008, "RATE_LIMITED");
+});
+
+it("notifies recovery target pending sockets, isolates revokeOtherDevices and cross-user requests, and survives approved D1 errors", async () => {
+  const approved = makeSocket("approved", "app-1");
+  const pendingTarget = makeSocket("pending", "pend-1", pendingDeviceId);
+  const pendingOther = makeSocket("pending", "pend-2", crypto.randomUUID());
+  const room = createRoom([approved, pendingTarget, pendingOther]);
+
+  // Recovery without revokeOtherDevices approves target pending socket and preserves peers
+  approvedSessions.mockResolvedValueOnce([{ id: "app-1" }]);
+  hasPendingDevices.mockResolvedValueOnce(true);
+  const keepRes = await room.fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({
+      userId,
+      event: "recovered",
+      targetDeviceId: pendingDeviceId,
+      revokeOtherDevices: false,
+    }),
+  });
+  expect(keepRes.status).toBe(204);
+  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toEqual({
+    type: "approval",
+    status: "approved",
+  });
+  expect(pendingTarget.close).toHaveBeenCalledWith(1000, "APPROVED");
+  expect(pendingOther.send).not.toHaveBeenCalled();
+  expect(parseDeviceMsg(approved.send.mock.calls[0][0])).toEqual({
+    type: "devices",
+    hasPending: true,
+  });
+
+  // Cross-user notification rejected with 403
+  approved.send.mockClear();
+  const wrongUser = await room.fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({ userId: crypto.randomUUID(), event: "pending" }),
+  });
+  expect(wrongUser.status).toBe(403);
+  expect(approved.send).not.toHaveBeenCalled();
+
+  // D1 error in approvedSessions still delivers pending notifications and returns 500 for retry
+  pendingTarget.send.mockClear();
+  pendingTarget.close.mockClear();
+  approvedSessions.mockRejectedValueOnce(new Error("D1_BUSY"));
+  const failedApprovedRes = await room.fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({
+      userId,
+      event: "recovered",
+      targetDeviceId: pendingDeviceId,
+      revokeOtherDevices: true,
+    }),
+  });
+  expect(failedApprovedRes.status).toBe(500);
+  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toEqual({
+    type: "approval",
+    status: "approved",
+  });
+  expect(parseDeviceMsg(pendingOther.send.mock.calls[0][0])).toEqual({
+    type: "approval",
+    status: "revoked",
+  });
+});
+
+it("retries transient DO notification failures with bounded attempts and closes broken sockets", async () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const delays: number[] = [];
+  const fetchStub = vi
+    .fn<() => Promise<Response>>()
+    .mockRejectedValueOnce(new Error("DO_UNAVAILABLE"))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const doEnv = workerEnv({
+    PAGES: {
+      idFromName: (name: string) => name,
+      get: () => ({ fetch: fetchStub }),
+    },
+  });
+
+  const ok = await notifyDeviceRoom(
+    doEnv,
+    { userId, event: "approved", targetDeviceId: pendingDeviceId },
+    { appOrigin: "https://veylo.app" },
+    {
+      delay: async (ms) => {
+        delays.push(ms);
+      },
+    },
+  );
+  expect(ok).toBe(true);
+  expect(fetchStub).toHaveBeenCalledTimes(3);
+  expect(delays).toEqual([150, 450]);
+  expect(errorSpy).not.toHaveBeenCalled();
+
+  // Sustained failure stops after 3 attempts and logs once
+  fetchStub.mockReset().mockResolvedValue(new Response(null, { status: 500 }));
+  const failed = await notifyDeviceRoom(
+    doEnv,
+    { userId, event: "approved", targetDeviceId: pendingDeviceId },
+    { appOrigin: "https://veylo.app" },
+    { delay: async () => {} },
+  );
+  expect(failed).toBe(false);
+  expect(fetchStub).toHaveBeenCalledTimes(3);
+  expect(errorSpy).toHaveBeenCalledTimes(1);
+
+  // Broken socket send closes the socket with 1011
+  const broken = makeSocket("approved", "app-broken");
+  broken.send.mockImplementation(() => {
+    throw new Error("socket closed");
+  });
+  approvedSessions.mockResolvedValueOnce([{ id: "app-broken" }]);
+  hasPendingDevices.mockResolvedValueOnce(false);
+  const res = await createRoom([broken]).fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({ userId, event: "pending", targetDeviceId: pendingDeviceId }),
+  });
+  expect(res.status).toBe(204);
+  expect(broken.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
 });

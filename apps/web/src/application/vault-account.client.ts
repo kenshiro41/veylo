@@ -1,4 +1,10 @@
-import { type SealedVak, type VaultRuntime, db, useVault } from "./vault-state.client";
+import {
+  type ApprovalCheckOutcome,
+  type SealedVak,
+  type VaultRuntime,
+  db,
+  useVault,
+} from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import {
   addPasskeyWrapWithAccessKey,
@@ -41,6 +47,20 @@ import {
 const set = useVault.setState;
 const MISSING_GRANT_MESSAGE =
   "この端末の鍵共有がまだありません。復旧キーで保管庫を開いてください（解除後はパスキーだけで開けます）";
+const APPROVAL_INVALID_NOTICE =
+  "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。";
+const APPROVED_PASSKEY_NOTICE =
+  "この端末が承認されました。パスキーで再認証して保管庫を解除してください。";
+const APPROVED_MISSING_GRANT_NOTICE =
+  "この端末が承認されました。鍵共有がまだ保存されていないため、パスキーで再認証するか、復旧キーで保管庫を解除してください。";
+const APPROVED_PASSWORD_NOTICE =
+  "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。";
+
+type SessionRefreshResult =
+  | { status: "approved"; session: Session }
+  | { status: "pending"; session: Session }
+  | { status: "expired" }
+  | { status: "stale" };
 
 export class VaultAccount {
   constructor(
@@ -113,6 +133,7 @@ export class VaultAccount {
   private applyConnectedSession(session: Session, deviceFingerprint: string | undefined) {
     const previous = useVault.getState().session;
     this.runtime.sessionGeneration++;
+    this.runtime.approvalCheck = undefined;
     if (
       previous &&
       (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
@@ -485,27 +506,40 @@ export class VaultAccount {
     return identity?.fingerprint ?? session.keyFingerprint ?? undefined;
   }
 
-  refreshSession = async () => {
+  private async applyRefreshedSession(
+    session: Session,
+    sessionEpoch: number,
+    expectedSession: Session | null,
+  ): Promise<SessionRefreshResult> {
+    if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return { status: "stale" };
+    if (!(await this.acceptSession(session))) {
+      if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
+      throw new Error("このローカル保管庫は別のアカウントに接続されています");
+    }
+    const fingerprint = await this.resolveDeviceFingerprint(session);
+    if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return { status: "stale" };
+    this.syncSessionState(session, fingerprint);
+    return { status: session.approved ? "approved" : "pending", session };
+  }
+
+  private refreshSessionStatus = async (): Promise<SessionRefreshResult> => {
     return withSessionChange(async () => {
       const sessionEpoch = this.runtime.sessionGeneration;
       const expectedSession = useVault.getState().session;
       try {
         const session = await api.v1.me();
-        if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return null;
-        if (!(await this.acceptSession(session))) {
-          if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
-          throw new Error("このローカル保管庫は別のアカウントに接続されています");
-        }
-        const fingerprint = await this.resolveDeviceFingerprint(session);
-        if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return null;
-        this.syncSessionState(session, fingerprint);
-        return session;
+        return await this.applyRefreshedSession(session, sessionEpoch, expectedSession);
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) throw error;
         if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
-        return null;
+        return { status: "expired" };
       }
     });
+  };
+
+  refreshSession = async () => {
+    const result = await this.refreshSessionStatus();
+    return result.status === "approved" || result.status === "pending" ? result.session : null;
   };
 
   saveKeyBundle = async (bundle: KeyBundle, version?: number, verified?: KeyResponse) => {
@@ -573,45 +607,83 @@ export class VaultAccount {
     if (useVault.getState().session === session) set({ pendingKeys: pending, phase: "locked" });
   };
 
-  private noticeAfterApproval(wasPending: boolean, approved: boolean) {
-    if (!wasPending) return;
-    if (!approved) {
-      set({
-        approvalNotice:
-          "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
-      });
+  private noticeAfterApproval(wasPending: boolean, session: Session) {
+    const state = useVault.getState();
+    if (state.phase === "open") {
+      if (state.approvalNotice) set({ approvalNotice: undefined });
       return;
     }
-    if (useVault.getState().phase === "open") return;
-    const state = useVault.getState();
-    const target = state.pendingKeys?.bundle ?? state.bundle;
-    set({
-      approvalNotice: target?.passkeyAccess
-        ? "この端末が承認されました。パスキーで再認証して保管庫を解除してください。"
-        : "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。",
+    if (wasPending) {
+      set({ approvalNotice: approvedUnlockNotice(state, session) });
+      return;
+    }
+    if (session.hasGrant && state.approvalNotice === APPROVED_MISSING_GRANT_NOTICE)
+      set({ approvalNotice: APPROVED_PASSKEY_NOTICE });
+  }
+
+  private clearPendingNotice(wasPending: boolean) {
+    if (wasPending && useVault.getState().approvalNotice) set({ approvalNotice: undefined });
+  }
+
+  private async completeApprovedCheck(
+    wasPending: boolean,
+    session: Session,
+    reportUnlockError: boolean,
+  ) {
+    await this.actions().syncNow();
+    try {
+      await this.continuePasskeyOpen();
+    } catch (error) {
+      if (!reportUnlockError) throw error;
+      this.actions().reportSyncFailure(error);
+    }
+    this.noticeAfterApproval(wasPending, session);
+  }
+
+  private async runCheckApproval(
+    treatAsPending: boolean,
+    reportUnlockError: boolean,
+  ): Promise<ApprovalCheckOutcome> {
+    const wasPending = treatAsPending || useVault.getState().session?.approved === false;
+    const result = await this.refreshSessionStatus();
+    if (result.status === "stale") return "stale";
+    if (result.status === "pending") {
+      this.clearPendingNotice(wasPending);
+      return "pending";
+    }
+    if (result.status === "expired") {
+      if (wasPending) set({ approvalNotice: APPROVAL_INVALID_NOTICE });
+      return "expired";
+    }
+    await this.completeApprovedCheck(wasPending, result.session, reportUnlockError);
+    return "confirmed";
+  }
+
+  private checkApprovalStatus(
+    treatAsPending = false,
+    reportUnlockError = false,
+  ): Promise<ApprovalCheckOutcome> {
+    const epoch = this.runtime.sessionGeneration;
+    if (this.runtime.approvalCheck?.epoch === epoch) return this.runtime.approvalCheck.promise;
+    const promise = this.runCheckApproval(treatAsPending, reportUnlockError).finally(() => {
+      if (this.runtime.approvalCheck?.promise === promise) this.runtime.approvalCheck = undefined;
     });
+    this.runtime.approvalCheck = { epoch, promise };
+    return promise;
   }
 
   checkApproval = async () => {
-    const wasPending = useVault.getState().session?.approved === false;
-    const session = await this.refreshSession();
-    const approved = Boolean(session?.approved);
-    if (approved) {
-      await this.actions().syncNow();
-      await this.continuePasskeyOpen();
-    }
-    this.noticeAfterApproval(wasPending, approved);
-    return approved;
+    const outcome = await this.checkApprovalStatus();
+    if (outcome === "confirmed") return true;
+    if (outcome === "stale") return Boolean(useVault.getState().session?.approved);
+    return false;
   };
 
-  handlePendingApprovalOutcome = (status: "approved" | "rejected" | "revoked") => {
-    if (status === "approved") {
-      this.checkApproval().catch(this.actions().reportSyncFailure);
-      return;
-    }
-    this.clearCloudSession(
-      "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
-    );
+  handlePendingApprovalOutcome = async (
+    _status: "approved" | "rejected" | "revoked",
+  ): Promise<"confirmed" | "pending" | "expired"> => {
+    const outcome = await this.checkApprovalStatus(true, true);
+    return outcome === "stale" ? "confirmed" : outcome;
   };
 
   verifyMaster = async (password: string, recovery = false) => {
@@ -730,6 +802,7 @@ export class VaultAccount {
 
   clearCloudSession = (approvalNotice?: string) => {
     this.runtime.sessionGeneration++;
+    this.runtime.approvalCheck = undefined;
     this.clearPendingPasskey();
     this.actions().resetSyncQueue();
     this.runtime.stopWatching?.();
@@ -749,6 +822,12 @@ export class VaultAccount {
       ...(!state.bundle && !state.pendingKeys ? { accountId: undefined } : {}),
     });
   };
+}
+
+function approvedUnlockNotice(state: ReturnType<typeof useVault.getState>, session: Session) {
+  const target = state.pendingKeys?.bundle ?? state.bundle;
+  if (!target?.passkeyAccess) return APPROVED_PASSWORD_NOTICE;
+  return session.hasGrant === false ? APPROVED_MISSING_GRANT_NOTICE : APPROVED_PASSKEY_NOTICE;
 }
 
 function currentPasskeyAccess(bundle: KeyBundle | undefined, pending: KeyResponse | undefined) {

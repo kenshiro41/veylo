@@ -178,3 +178,74 @@ it("re-establishes disconnected sockets on online event and times out unanswered
   await vi.advanceTimersByTimeAsync(1000);
   expect(MockSocket.instances).toHaveLength(2);
 });
+
+it("retries pending approval confirmation with bounded backoff, stops on exhaustion, and resumes on focus/online", async () => {
+  const onApprovalFailure = vi.fn();
+  onApprovalOutcome
+    .mockRejectedValueOnce(new Error("transient 1"))
+    .mockRejectedValueOnce(new Error("transient 2"))
+    .mockResolvedValueOnce("confirmed");
+
+  socketClient = new DeviceSocket("pending", {
+    onApprovalOutcome,
+    onApprovalFailure,
+    onSessionExpired,
+  });
+  const ws1 = requireValue(MockSocket.instances.at(0));
+  ws1.open();
+  ws1.message({ type: "approval", status: "approved" });
+  await Promise.resolve();
+  expect(onApprovalOutcome).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(onApprovalOutcome).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(onApprovalOutcome).toHaveBeenCalledTimes(3));
+  expect(onApprovalFailure).not.toHaveBeenCalled();
+
+  // Exhaust 5 bounded retries -> stops automatic timers and reports once, then recovers on resume()
+  MockSocket.instances = [];
+  onApprovalOutcome.mockReset().mockRejectedValue(new Error("persistent 503"));
+  socketClient = new DeviceSocket("pending", {
+    onApprovalOutcome,
+    onApprovalFailure,
+    onSessionExpired,
+  });
+  const ws2 = requireValue(MockSocket.instances.at(0));
+  ws2.open();
+  ws2.message({ type: "approval", status: "approved" });
+  await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000 + 8000);
+  await vi.waitFor(() => expect(onApprovalFailure).toHaveBeenCalledTimes(1));
+  expect(onApprovalOutcome).toHaveBeenCalledTimes(5);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(onApprovalOutcome).toHaveBeenCalledTimes(5);
+
+  onApprovalOutcome.mockResolvedValueOnce("confirmed");
+  expect(socketClient.resume()).toBe(true);
+  await vi.waitFor(() => expect(onApprovalOutcome).toHaveBeenCalledTimes(6));
+});
+
+it("confirms 1000 APPROVED close without prior frame, reconnects if still pending, and deduplicates duplicates", async () => {
+  onApprovalOutcome.mockResolvedValueOnce("pending").mockResolvedValueOnce("confirmed");
+  socketClient = new DeviceSocket("pending", {
+    onApprovalOutcome,
+    onSessionExpired,
+  });
+  const ws1 = requireValue(MockSocket.instances.at(0));
+  ws1.open();
+  ws1.close(1000, "APPROVED");
+  await vi.waitFor(() => expect(MockSocket.instances).toHaveLength(2));
+  expect(onApprovalOutcome).toHaveBeenCalledExactlyOnceWith("approved");
+
+  // Deduplicate simultaneous approval frames and close frames while async confirmation is in flight
+  const deferred = Promise.withResolvers<"confirmed">();
+  onApprovalOutcome.mockReset().mockReturnValueOnce(deferred.promise);
+  const ws2 = requireValue(MockSocket.instances.at(1));
+  ws2.open();
+  ws2.message({ type: "approval", status: "approved" });
+  ws2.message({ type: "approval", status: "approved" });
+  ws2.close(1000, "APPROVED");
+  expect(onApprovalOutcome).toHaveBeenCalledTimes(1);
+  deferred.resolve("confirmed");
+  await Promise.resolve();
+});

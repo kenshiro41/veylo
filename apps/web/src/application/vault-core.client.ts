@@ -202,9 +202,12 @@ export class VaultCore {
       onDevicesChanged: (event) => {
         if (this.runtime.deviceSocket === connection) onDevicesChanged?.(event);
       },
-      onApprovalOutcome: (status) => {
-        if (this.runtime.deviceSocket === connection)
-          this.actions().handlePendingApprovalOutcome(status);
+      onApprovalOutcome: (status) =>
+        this.runtime.deviceSocket === connection
+          ? this.actions().handlePendingApprovalOutcome(status)
+          : undefined,
+      onApprovalFailure: (error) => {
+        if (this.runtime.deviceSocket === connection) this.actions().reportSyncFailure(error);
       },
       onSessionExpired: () => this.handleDeviceSessionExpired(role, connection),
     });
