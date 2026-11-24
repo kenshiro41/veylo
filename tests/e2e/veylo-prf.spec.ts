@@ -1,7 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, createVault, master, passkey, register, registerFixtureHooks } from "./veylo.fixture";
+import { api, createVault, master, passkey, registerFixtureHooks } from "./veylo.fixture";
 import { humanCookie } from "../fixtures/human";
-import { keyResponseSchema, recordSchema, sessionSchema } from "../../packages/shared/src/index";
+import {
+  keyBundleSchema,
+  keyResponseSchema,
+  recordSchema,
+  sessionSchema,
+} from "../../packages/shared/src/index";
 import { unlock } from "../../packages/crypto/src/index";
 
 registerFixtureHooks();
@@ -188,29 +193,54 @@ test("choosing a different account's passkey keeps this browser's approval", asy
   expect((await api(page, "/me")).body).toEqual(originalSession);
 });
 
-test("migration removes the password path and stale clients cannot restore it", async ({
+async function readLocalBundle(page: Page) {
+  const raw = await page.evaluate(
+    () =>
+      new Promise<unknown>((resolve, reject) => {
+        const open = indexedDB.open("veylo-v1");
+        open.addEventListener("error", () => reject(open.error));
+        open.onsuccess = () => {
+          const req = open.result.transaction("meta").objectStore("meta").get("bundle");
+          req.addEventListener("error", () => reject(req.error));
+          req.onsuccess = () => {
+            open.result.close();
+            const entry: unknown = req.result;
+            resolve(
+              entry && typeof entry === "object" && "value" in entry ? entry.value : undefined,
+            );
+          };
+        };
+      }),
+  );
+  return keyBundleSchema.parse(raw);
+}
+
+test("enabling sync migrates local password vaults to VAK and refuses password downgrade", async ({
   page,
 }) => {
   const recovery = await createVault(page);
+  const legacyBundle = await readLocalBundle(page);
   await human(page);
   await passkey(page, true);
-  // The legacy registration still requests PRF for future use on compatible authenticators.
-  await register(page);
-  const legacy = keyResponseSchema.parse((await api(page, "/keys")).body);
   await settings(page);
+  await expect(page.getByRole("button", { name: "従来の方式で同期", exact: true })).toHaveCount(0);
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
-  await page.getByRole("button", { name: "パスキーだけで開けるようにする" }).click();
+  await page.getByRole("button", { name: "パスキーを設定して同期", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "パスキーを登録しました" }),
+  ).toBeVisible();
   await expect(page.getByText("パスキーでログインすると、保管庫も開きます。")).toBeVisible();
 
   const migrated = keyResponseSchema.parse((await api(page, "/keys")).body);
-  expect(migrated.version).toBe(legacy.version + 1);
-  expect(migrated.bundle.vaults[0].recovery).toEqual(legacy.bundle.vaults[0].recovery);
-  expect(migrated.bundle.vaults[0].master).not.toEqual(legacy.bundle.vaults[0].master);
+  expect(migrated.bundle.kdf).toBeNull();
+  expect(migrated.bundle.passkeyAccess?.credentials).toHaveLength(1);
+  expect(migrated.bundle.vaults[0].recovery).toEqual(legacyBundle.vaults[0].recovery);
+  expect(migrated.bundle.vaults[0].master).not.toEqual(legacyBundle.vaults[0].master);
   await expect(unlock(migrated.bundle, master)).rejects.toThrow("パスキー");
   expect(
     (
       await api(page, "/keys", {
-        bundle: legacy.bundle,
+        bundle: legacyBundle,
         baseVersion: migrated.version,
       })
     ).status,

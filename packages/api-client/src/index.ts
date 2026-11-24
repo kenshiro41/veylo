@@ -63,9 +63,9 @@ export const api = {
           response: PasskeyResponse;
           bundle: KeyBundle;
           deviceProof: DeviceProof;
-          recoveryPublicKey?: string;
+          recoveryPublicKey: string;
           passkeyName?: string;
-          deviceGrant?: DeviceKeyGrant;
+          deviceGrant: DeviceKeyGrant;
         }) => sessionSchema.parse(await request("/auth/register/verify", body)),
       },
       reauth: {
@@ -126,10 +126,10 @@ export const api = {
       approve: async (
         id: string,
         body: {
-          targetKeyFingerprint?: string;
+          targetKeyFingerprint: string;
           expectedAccessKeyVersion?: number;
-          grant?: DeviceKeyGrant;
-        } = {},
+          grant: DeviceKeyGrant;
+        },
       ) => {
         await request(`/devices/${id}/approve`, body);
       },

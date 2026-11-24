@@ -76,13 +76,13 @@ export async function loginWithPasskey(expectedUserId?: string) {
 
 export async function registerPasskey(
   bundle: KeyBundle | undefined,
-  prepare?: (
+  prepare: (
     key: PasskeyKey | undefined,
     devicePair: DeviceKeyPair,
   ) => Promise<{
     bundle: KeyBundle;
-    recoveryPublicKey?: string;
-    deviceGrant?: DeviceKeyGrant;
+    recoveryPublicKey: string;
+    deviceGrant: DeviceKeyGrant;
   }>,
   passkeyName?: string,
 ) {
@@ -92,16 +92,16 @@ export async function registerPasskey(
     optionsJSON: { ...options, extensions: { prf: {} } },
   });
   const pair = await prepareDeviceIdentity(options.deviceId);
-  const credential = prepare ? await optionalRegistrationPrf(response, options.rp.id) : undefined;
-  const prepared = prepare ? await prepare(credential, pair) : { bundle };
+  const credential = await optionalRegistrationPrf(response, options.rp.id);
+  const prepared = await prepare(credential, pair);
   const deviceProof = await buildDeviceProof(pair, "register", options.challenge);
   const session = await api.v1.auth.register.verify({
     response: serverResponse(response),
     bundle: prepared.bundle,
     deviceProof,
-    ...(prepared.recoveryPublicKey ? { recoveryPublicKey: prepared.recoveryPublicKey } : {}),
+    recoveryPublicKey: prepared.recoveryPublicKey,
     ...(passkeyName ? { passkeyName } : {}),
-    ...(prepared.deviceGrant ? { deviceGrant: prepared.deviceGrant } : {}),
+    deviceGrant: prepared.deviceGrant,
   });
   await commitDeviceIdentity(pair);
   return { session, bundle: prepared.bundle, devicePair: pair };

@@ -83,9 +83,9 @@ test("Turnstileは未認証の認証・匿名APIを保護しつつ、有効な�
     expect(response.status()).toBe(403);
     expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
   }
-  await createVault(page);
+  const recovery = await createVault(page);
   await passkey(page);
-  expect((await register(page)).status()).toBe(200);
+  expect((await register(page, recovery)).status()).toBe(200);
   const human = (await context.cookies()).find((cookie) => cookie.name === "veylo_human");
   expect(human).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
   await context.clearCookies({ name: "veylo_human" });

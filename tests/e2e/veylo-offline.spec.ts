@@ -87,9 +87,9 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
 test("セッション失効・ログアウト後も同じパスキーで再ログインし、最後の承認済み端末を保護する", async ({
   page,
 }) => {
-  await createVault(page);
+  const recovery = await createVault(page);
   await passkey(page);
-  await register(page);
+  await register(page, recovery);
   await page.getByLabel("ページタイトル").fill("再ログイン後も残るメモ");
   await page.locator(".sync-button").click();
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
@@ -125,10 +125,6 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   }
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
 });

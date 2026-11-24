@@ -5,10 +5,12 @@ import { flushSync } from "react-dom";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { page } from "vite-plus/test/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
+import { formatVerificationCode } from "@veylo/shared";
 import DeviceSettings, { DeviceApprovalDialog } from "./devices.client";
 import Gate from "./gate.client";
 import { createQueryClient } from "./query-client";
-import { useVault } from "../application/vault.client";
+import { db, lockVault, openVault, useVault } from "../application/vault.client";
 import { useAppLink } from "./use-app-link";
 import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
 
@@ -23,7 +25,8 @@ let root: Root;
 let container: HTMLDivElement;
 let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
-beforeEach(() => {
+beforeEach(async () => {
+  await db.open();
   useVault.setState(useVault.getInitialState(), true);
   queryClient = createQueryClient();
   fetch.mockReset();
@@ -32,11 +35,13 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
 });
-afterEach(() => {
+afterEach(async () => {
   flushSync(() => root.unmount());
   queryClient.clear();
   container.remove();
+  await lockVault();
   useVault.setState(useVault.getInitialState(), true);
+  await db.delete();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -52,6 +57,36 @@ const device = (status: "pending" | "approved" | "revoked") => ({
   createdAt: 0,
   lastSeenAt: 0,
 });
+async function enrolledDevice(
+  status: "pending" | "approved" | "revoked",
+  id = crypto.randomUUID(),
+) {
+  const pair = await generateDeviceKeyPair(id);
+  return {
+    id,
+    name: `${status} device`,
+    status,
+    createdAt: 0,
+    lastSeenAt: 0,
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  };
+}
+async function openSyncedApprover(approverId: string) {
+  const recovery = generateRecoveryKey();
+  const synced = await setupSyncedVault(recovery);
+  const approverPair = await generateDeviceKeyPair(approverId);
+  await db.meta.put({ key: "bundle", value: synced.bundle });
+  await db.meta.put({ key: "userId", value: synced.bundle.id });
+  await db.meta.put({ key: "deviceIdentity", value: approverPair });
+  await openVault(recovery, true);
+  flushSync(() =>
+    useVault.setState({
+      session: { ...testSession(true), userId: synced.bundle.id, deviceId: approverId },
+    }),
+  );
+}
 
 it("requests no device data before login and device approval", async () => {
   mount();
@@ -129,14 +164,14 @@ function DialogFromLocation() {
 }
 
 it("uses an approval link only to select the exact pending device before confirmation", async () => {
-  const target = device("pending");
+  const approverId = crypto.randomUUID();
+  const decoy = await enrolledDevice("pending");
+  const target = await enrolledDevice("pending");
   const originalUrl = location.href;
   window.history.replaceState(window.history.state, "", "/#page=unrelated");
   fetch.mockImplementation(async (url) =>
     Response.json(
-      url === "/api/devices"
-        ? [device("pending"), target]
-        : { challenge: "challenge", deviceId: crypto.randomUUID() },
+      url === "/api/devices" ? [decoy, target] : { challenge: "challenge", deviceId: approverId },
     ),
   );
   try {
@@ -149,9 +184,10 @@ it("uses an approval link only to select the exact pending device before confirm
       .element(page.getByText("このアカウントの承認済み端末でログインしてください。"))
       .toBeVisible();
     expect(fetch).not.toHaveBeenCalled();
-    flushSync(() => useVault.setState({ session: testSession() }));
+    await openSyncedApprover(approverId);
     await expect.element(page.getByLabelText("承認対象の端末ID")).toHaveValue(target.id);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+    await page.getByLabelText("確認コード").fill(formatVerificationCode(target.keyFingerprint));
     await page.getByRole("button", { name: "この端末を承認" }).click();
     await expect.element(page.getByText("端末を承認しました", { exact: true })).toBeVisible();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -203,11 +239,11 @@ it("still opens workspace invitations in the workspace confirmation dialog", asy
   }
 });
 
-it("approves only the pending browser whose full ID was entered, even when names and prefixes match", async () => {
-  const first = { ...device("pending"), id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001" };
-  const second = { ...first, id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002" };
-  const current = device("approved");
-  useVault.setState({ session: testSession(true, current.id) });
+it("approves only the pending browser whose full verification code was entered, even when names and prefixes match", async () => {
+  const first = await enrolledDevice("pending", "aaaaaaaa-aaaa-4aaa-8aaa-000000000001");
+  const second = await enrolledDevice("pending", "aaaaaaaa-aaaa-4aaa-8aaa-000000000002");
+  const current = await enrolledDevice("approved");
+  await openSyncedApprover(current.id);
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, first, second]);
     if (url === "/api/sessions") return Response.json([{}]);
@@ -219,14 +255,16 @@ it("approves only the pending browser whose full ID was entered, even when names
   const approveSecond = page.getByRole("button", { name: "承認", exact: true }).nth(1);
   await expect.element(approveFirst).toBeDisabled();
   await expect.element(approveSecond).toBeDisabled();
-  const input = page.getByLabelText("新しい端末の承認ID");
-  await input.fill(first.id.slice(0, 8));
+  const firstCode = formatVerificationCode(first.keyFingerprint);
+  const secondCode = formatVerificationCode(second.keyFingerprint);
+  const input = page.getByLabelText("新しい端末の確認コード");
+  await input.fill(firstCode.slice(0, 9));
   await expect.element(approveFirst).toBeDisabled();
   await expect.element(approveSecond).toBeDisabled();
-  await input.fill(first.id);
+  await input.fill(firstCode);
   await expect.element(approveFirst).toBeEnabled();
   await expect.element(approveSecond).toBeDisabled();
-  await input.fill(second.id);
+  await input.fill(secondCode);
   await expect.element(approveFirst).toBeDisabled();
   await expect.element(approveSecond).toBeEnabled();
   await approveSecond.click();

@@ -57,8 +57,8 @@ Worker の使い捨て challenge（`auth_challenges`、有効期間5分、`DELET
 ## 既存ユーザー・既存データの移行と後方互換性
 
 1. スキーママイグレーション `packages/db/migrations/0007_sweet_tattoo.sql` は `device_key_grants` テーブルの追加と `users`・`devices`・`passkeys`・`sessions` への列追加を行います（`users.access_key_version` は既定値 `1`、`passkeys.name` は既定値 `''`、`passkeys.backed_up` は既定値 `0`、`devices` 鍵列と `recovery_public_key` と `sessions.credential_id` は nullable）。
-2. 旧バージョンから登録済みの承認済み端末は初回ログイン・再認証時に自動で非 extractable ECDSA/ECDH 端末鍵ペアを生成して1度だけ `/api/auth/{login,reauth}/verify` で登録（`enrollDeviceKey`）し、ローカル承認フローへの後方互換も維持します。
-3. 従来のマスターパスワード方式（`kdf: argon2id`、`passkeyAccess` なし）の保管庫も引き続き動作し、承認時のみ `grant` を省略しつつ `targetKeyFingerprint` を照合して承認後マスターパスワードで解除できます。「アカウントと端末」から復旧キーを入力して「パスキーだけで開けるようにする」を実行すると、256ビット `VAK` への変換・全 VMK の再ラップ・`recoveryPublicKey` 登録・自己 `device_key_grants` 発行が一括完了し、以後パスワード方式へのダウングレードはサーバー・クライアント双方で拒否されます。
+2. 旧バージョンから登録済みの承認済み端末は初回ログイン・再認証時に自動で非 extractable ECDSA/ECDH 端末鍵ペアを生成して1度だけ `/api/auth/{login,reauth}/verify` で登録（`enrollDeviceKey`）します。
+3. クラウド同期登録（`/api/auth/register/verify`）は常に `VAK`（`kdf: null`・`passkeyAccess`）・`recoveryPublicKey`・自己 `DeviceKeyGrant` を必須とし、端末承認（`/api/devices/:id/approve`）も常に `targetKeyFingerprint` と署名付き `DeviceKeyGrant` を必須とします（`keyFingerprint === null` 端末の無検証承認フォールバックやパスワード保護のままのクラウド同期登録は廃止済み）。ローカル専用（「この端末だけで使う」）からクラウド同期を有効化する際は「パスキーを設定して同期」で `VAK + DeviceKeyGrant` へ移行し、移行前にクラウド同期していた旧パスワード方式（`kdf !== null`）の保管庫は「アカウントと端末」から復旧キーを入力して「パスキーだけで開けるようにする」を実行して移行します。移行後はパスワード方式へのダウングレードをサーバー・クライアント双方で拒否します。
 
 ## 脅威と残る制約
 

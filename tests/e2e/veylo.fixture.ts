@@ -62,12 +62,12 @@ export async function passkey(page: Page, hasPrf = false) {
   });
   return { cdp, authenticatorId };
 }
-export async function register(page: Page) {
+export async function register(page: Page, recoveryKey: string) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
   const verified = page.waitForResponse((r) => r.url().endsWith("/api/auth/register/verify"));
-  await page.getByText("パスキーで解除できない環境の場合", { exact: true }).click();
-  await page.getByRole("button", { name: "従来の方式で同期", exact: true }).click();
+  await page.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
+  await page.getByRole("button", { name: "パスキーを設定して同期", exact: true }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "パスキーを登録しました" }),
   ).toBeVisible();

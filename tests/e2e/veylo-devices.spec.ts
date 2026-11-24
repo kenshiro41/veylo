@@ -1,5 +1,5 @@
 import type { Page, Browser, CDPSession, BrowserContext } from "@playwright/test";
-import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
+import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
 import {
   keyResponseSchema,
   recordSchema,
@@ -11,13 +11,7 @@ import {
 } from "../../packages/shared/src/index";
 import { test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
-import {
-  unlock,
-  encryptAttachment,
-  decryptAttachment,
-  changePassword,
-  rotateVault,
-} from "../../packages/crypto/src/index";
+import { unlock, encryptAttachment, decryptAttachment } from "../../packages/crypto/src/index";
 registerFixtureHooks();
 async function copyPasskey(
   source: { cdp: CDPSession; authenticatorId: string },
@@ -50,7 +44,11 @@ async function approveReplacementViaCode(page: Page, newPage: Page, replacementI
 }
 test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({ page, browser }) => {
   const { recovery, auth, mutation, keyResponse, bundle, asset } = await publishEncryptedPage(page);
-  const { second, newPage, pending, otherAuth } = await approveSecondDevice(browser, auth, page);
+  const { second, newPage, pending, otherAuth, approvePayload } = await approveSecondDevice(
+    browser,
+    auth,
+    page,
+  );
   await mergeAndReorderOnBothDevices(page, newPage, second);
   await copyPasskey(otherAuth, auth);
   expect((await api(page, `/devices/${pending.id}/revoke`, {})).status).toBe(200);
@@ -92,24 +90,19 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     data: {},
   });
   expect(csrf.status()).toBe(403);
-  await createVault(anon);
+  const anonRecovery = await createVault(anon);
   await passkey(anon);
-  await register(anon);
+  await register(anon, anonRecovery);
   expect((await api(anon, "/sync", mutation)).status).toBe(404);
   expect((await api(anon, `/files/${asset.id}`)).status).toBe(404);
-  expect((await api(anon, `/devices/${pending.id}/approve`, {})).status).toBe(404);
-  const rotated = await rotateVault(bundle, bundle.vaults[0].id, master, recovery);
-  const updated = await changePassword(rotated, master, "a new cloud master password");
-  expect(
-    (await api(page, "/keys", { bundle: updated, baseVersion: keyResponse.version })).status,
-  ).toBe(200);
-  expect(
-    (await api(page, "/keys", { bundle: updated, baseVersion: keyResponse.version })).status,
-  ).toBe(409);
+  expect((await api(anon, `/devices/${pending.id}/approve`, approvePayload)).status).toBe(404);
+  expect((await api(page, "/keys", { bundle, baseVersion: keyResponse.version })).status).toBe(200);
+  expect((await api(page, "/keys", { bundle, baseVersion: keyResponse.version })).status).toBe(409);
   await expect(
     unlock(
       keyBundleSchema.parse(recordSchema.parse((await api(page, "/keys")).body).bundle),
-      "a new cloud master password",
+      recovery,
+      true,
     ),
   ).resolves.toBeInstanceOf(Map);
   await second.close();
@@ -145,7 +138,7 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
 async function publishEncryptedPage(page: Page) {
   const recovery = await createVault(page);
   const auth = await passkey(page);
-  const verification = await register(page);
+  const verification = await register(page, recovery);
   expect(
     (await api(page, "/auth/register/verify", verification.request().postDataJSON())).status,
   ).toBe(400);
@@ -166,7 +159,7 @@ async function publishEncryptedPage(page: Page) {
   const mutation = { id: event.mutationId, baseVersion: event.version - 1, item: event.item };
   const keyResponse = keyResponseSchema.parse((await api(page, "/keys")).body);
   const bundle = keyBundleSchema.parse(keyResponse.bundle);
-  const keys = await unlock(bundle, master);
+  const keys = await unlock(bundle, recovery, true);
   const asset = await encryptAttachment(
     requireValue(keys.get(bundle.vaults[0].id)),
     bundle.vaults[0].id,
@@ -227,21 +220,18 @@ async function approveSecondDevice(
   const pending = requireValue(list.find((d) => d.status === "pending"));
   expect(pending).toBeTruthy();
   await expect(newPage.getByLabel("この端末の承認ID")).toHaveValue(pending.id);
-  expect((await api(newPage, `/devices/${pending.id}/approve`, {})).status).toBe(403);
-  await copyPasskey(otherAuth, auth);
-  await approveFromLink(page, newPage, pending.id);
-  await copyPasskey(auth, otherAuth);
-  expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(409);
-  await expect(newPage.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
-  await expect(newPage.getByLabel("ページタイトル")).not.toBeVisible();
   const pageSockets: string[] = [];
   newPage.on("websocket", (socket) => pageSockets.push(new URL(socket.url()).pathname));
-  await newPage.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await newPage.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await copyPasskey(otherAuth, auth);
+  const approvePayload = await approveFromLink(page, newPage, pending.id);
+  expect((await api(newPage, `/devices/${pending.id}/approve`, approvePayload)).status).toBe(409);
+  await copyPasskey(auth, otherAuth);
+  expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(400);
+  expect((await api(page, `/devices/${pending.id}/approve`, approvePayload)).status).toBe(409);
   await expect(newPage.getByLabel("ページタイトル")).toHaveValue("Cross-device secret");
   await expect(newPage.locator(".bn-editor")).toBeVisible();
   await expect.poll(() => pageSockets.includes("/api/sync/socket")).toBe(true);
-  return { second, newPage, pending, otherAuth };
+  return { second, newPage, pending, otherAuth, approvePayload };
 }
 
 async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) {
@@ -254,8 +244,7 @@ async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) 
   await page.goto(link);
   await expect(page).toHaveURL(`${origin}/`);
   await expect(page.getByText("保管庫を開くと承認する端末を確認できます。")).toBeVisible();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
   await expect(dialog.getByLabel("承認対象の端末ID")).toHaveValue(deviceId);
   await expect(dialog.getByLabel("確認コード")).toHaveValue(
@@ -265,10 +254,15 @@ async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) 
   const verification = page.waitForResponse((response) =>
     response.url().endsWith("/api/auth/reauth/verify"),
   );
+  const approvalReq = page.waitForRequest(
+    (req) => req.url().endsWith(`/api/devices/${deviceId}/approve`) && req.method() === "POST",
+  );
   await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
   expect((await verification).ok()).toBe(true);
+  const approvePayload: unknown = (await approvalReq).postDataJSON();
   await expect(dialog.getByText("端末を承認しました", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  return approvePayload;
 }
 
 async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: BrowserContext) {

@@ -48,13 +48,22 @@ import {
 export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);
 
+const syncedKeyBundleSchema = keyBundleSchema.refine(
+  (
+    bundle,
+  ): bundle is KeyBundle & {
+    kdf: null;
+    passkeyAccess: NonNullable<KeyBundle["passkeyAccess"]>;
+  } => bundle.kdf === null && Boolean(bundle.passkeyAccess),
+);
+
 const registerVerifySchema = z.object({
   response: object<RegistrationResponseJSON>(),
-  bundle: keyBundleSchema,
+  bundle: syncedKeyBundleSchema,
   deviceProof: deviceProofSchema,
-  recoveryPublicKey: recoveryPublicKeySchema.optional(),
+  recoveryPublicKey: recoveryPublicKeySchema,
   passkeyName: passkeyNameSchema.optional(),
-  deviceGrant: deviceKeyGrantSchema.optional(),
+  deviceGrant: deviceKeyGrantSchema,
 });
 
 const loginOptionsBodySchema = z.object({
@@ -67,9 +76,11 @@ const authVerifyBodySchema = z.object({
   deviceProof: deviceProofSchema,
 });
 
-function assertInitialPasskeyAccess(bundle: KeyBundle, credentialId: string) {
-  const creds = bundle.passkeyAccess?.credentials;
-  if (!creds) return;
+function assertInitialPasskeyAccess(
+  bundle: z.infer<typeof syncedKeyBundleSchema>,
+  credentialId: string,
+) {
+  const creds = bundle.passkeyAccess.credentials;
   if (creds.length > 1 || (creds.length === 1 && creds[0]?.id !== credentialId))
     throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
 }
@@ -95,20 +106,18 @@ authRoutes.post("/api/auth/register/verify", async (c) => {
     challenge: ch.challenge,
     expectedDeviceId: ch.deviceId,
   });
-  const accessKeyVersion = bundle.passkeyAccess?.keyVersion ?? 1;
-  if (deviceGrant) {
-    await assertSignedGrant({
-      grant: deviceGrant,
-      userId: bundle.id,
-      targetDeviceId: ch.deviceId,
-      targetSignPublicKey: verifiedKeys.signPublicKey,
-      targetEncryptPublicKey: verifiedKeys.encryptPublicKey,
-      approverPublicKey: verifiedKeys.signPublicKey,
-      expectedApproverDeviceId: ch.deviceId,
-      expectedKind: "device",
-      expectedAccessKeyVersion: accessKeyVersion,
-    });
-  }
+  const accessKeyVersion = bundle.passkeyAccess.keyVersion ?? 1;
+  await assertSignedGrant({
+    grant: deviceGrant,
+    userId: bundle.id,
+    targetDeviceId: ch.deviceId,
+    targetSignPublicKey: verifiedKeys.signPublicKey,
+    targetEncryptPublicKey: verifiedKeys.encryptPublicKey,
+    approverPublicKey: verifiedKeys.signPublicKey,
+    expectedApproverDeviceId: ch.deviceId,
+    expectedKind: "device",
+    expectedAccessKeyVersion: accessKeyVersion,
+  });
   const now = Date.now();
   const sessionToken = randomToken();
   const deviceToken = randomToken();

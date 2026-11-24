@@ -1,18 +1,18 @@
 import { type DeviceKeyGrant } from "@veylo/shared";
-import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 import { D1VaultRepository } from "./vaults";
 
 function grantMatchesApproval(
-  grant: DeviceKeyGrant | undefined,
+  grant: DeviceKeyGrant,
   targetDeviceId: string,
   approverDeviceId: string,
   expectedAccessKeyVersion: number,
 ) {
-  if (!grant) return true;
   return (
     grant.targetDeviceId === targetDeviceId &&
     grant.approverDeviceId === approverDeviceId &&
+    grant.approverKind === "device" &&
     grant.accessKeyVersion === expectedAccessKeyVersion
   );
 }
@@ -93,9 +93,9 @@ export class D1DeviceRepository extends D1VaultRepository {
     targetDeviceId: string,
     input: {
       approverDeviceId: string;
-      targetKeyFingerprint: string | null;
+      targetKeyFingerprint: string;
       expectedAccessKeyVersion: number;
-      grant?: DeviceKeyGrant;
+      grant: DeviceKeyGrant;
     },
   ) {
     if (
@@ -124,21 +124,19 @@ export class D1DeviceRepository extends D1VaultRepository {
           eq(devices.id, targetDeviceId),
           eq(devices.userId, userId),
           eq(devices.status, "pending"),
-          input.targetKeyFingerprint === null
-            ? isNull(devices.keyFingerprint)
-            : eq(devices.keyFingerprint, input.targetKeyFingerprint),
+          eq(devices.keyFingerprint, input.targetKeyFingerprint),
+          isNotNull(devices.signPublicKey),
+          isNotNull(devices.encryptPublicKey),
           this.authorized(userId),
           sql`exists (select 1 from devices a where a.id = ${input.approverDeviceId} and a.user_id = ${userId} and a.status = 'approved')`,
           approverSessionGuard,
           sql`exists (select 1 from users u where u.id = ${userId} and u.access_key_version = ${input.expectedAccessKeyVersion})`,
         ),
       );
-    const [updated] = input.grant
-      ? await this.db.batch([
-          updateStmt,
-          this.grantInsertStatement(userId, input.grant, sql`changes() = 1`),
-        ])
-      : await this.db.batch([updateStmt]);
+    const [updated] = await this.db.batch([
+      updateStmt,
+      this.grantInsertStatement(userId, input.grant, sql`changes() = 1`),
+    ]);
     if (updated.meta.changes === 0) {
       await this.assertAuthorized(userId);
       return false;

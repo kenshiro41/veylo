@@ -21,6 +21,8 @@ import {
   session,
   call,
   result,
+  generateDeviceKeyPair,
+  wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
 import { REAUTH_LIFETIME } from "../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
@@ -79,27 +81,65 @@ it("applies approve, reject, and revoke only to owned devices and validates para
   expect(accounts.rejectDevice).toHaveBeenCalledWith(userId, deviceId);
   expect((await call(`/devices/${deviceId}/reject`, {})).status).toBe(404);
 
+  const approver = await generateDeviceKeyPair(deviceId);
+  const pendingId = crypto.randomUUID();
+  const pending = await generateDeviceKeyPair(pendingId);
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: new Uint8Array(32).fill(7),
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: pendingId,
+    targetSignPublicKey: pending.signPublicKey,
+    targetEncryptPublicKey: pending.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  const approvePayload = {
+    targetKeyFingerprint: pending.fingerprint,
+    expectedAccessKeyVersion: 1,
+    grant,
+  };
+  expect((await call(`/devices/${pendingId}/approve`, {})).status).toBe(400);
   accounts.deviceById
     .mockResolvedValueOnce({
-      id: deviceId,
+      id: pendingId,
       userId,
       status: "pending",
       signPublicKey: null,
       encryptPublicKey: null,
       keyFingerprint: null,
     })
+    .mockResolvedValueOnce({
+      id: pendingId,
+      userId,
+      status: "pending",
+      signPublicKey: pending.signPublicKey,
+      encryptPublicKey: pending.encryptPublicKey,
+      keyFingerprint: pending.fingerprint,
+    })
+    .mockResolvedValueOnce({
+      id: deviceId,
+      userId,
+      status: "approved",
+      signPublicKey: approver.signPublicKey,
+      encryptPublicKey: approver.encryptPublicKey,
+      keyFingerprint: approver.fingerprint,
+    })
     .mockResolvedValueOnce(undefined);
+  expect((await call(`/devices/${pendingId}/approve`, approvePayload)).status).toBe(403);
   accounts.approveDevice.mockResolvedValueOnce(true);
-  expect(await result(await call(`/devices/${deviceId}/approve`, {}))).toEqual({
+  expect(await result(await call(`/devices/${pendingId}/approve`, approvePayload))).toEqual({
     status: 200,
     body: { ok: true },
   });
-  expect(accounts.approveDevice).toHaveBeenCalledWith(userId, deviceId, {
+  expect(accounts.approveDevice).toHaveBeenCalledWith(userId, pendingId, {
     approverDeviceId: deviceId,
-    targetKeyFingerprint: null,
+    targetKeyFingerprint: pending.fingerprint,
     expectedAccessKeyVersion: 1,
+    grant,
   });
-  expect((await call(`/devices/${deviceId}/approve`, {})).status).toBe(404);
+  expect((await call(`/devices/${pendingId}/approve`, approvePayload)).status).toBe(404);
   expect((await call("/devices/invalid/revoke", {})).status).toBe(400);
   expect((await call(`/devices/${deviceId}/other`, {})).status).toBe(400);
 });

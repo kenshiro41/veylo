@@ -6,7 +6,9 @@ vi.mock("@simplewebauthn/browser", async () => {
 });
 import { registerFixtureHooks, passkey, initial } from "./vault-auth.fixture";
 import {
+  type KeyBundle,
   type SyncEvent,
+  keyBundleSchema,
   mutationSchema,
   workspaceAccessSchema,
   envelopeSchema,
@@ -102,20 +104,23 @@ it.each([false, true])(
 it.each(["register", "login"] as const)(
   "connects an approved %s session and validates the local account before syncing",
   async (mode) => {
-    const fetch = vi.fn(async (path: string) => {
+    let remoteBundle: KeyBundle = initial.bundle;
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/options")) return Response.json(authOpts());
+      if (path === "/api/auth/register/verify")
+        remoteBundle = keyBundleSchema.parse(jsonBody(init).bundle);
       if (path.endsWith("/verify"))
         return Response.json({
           userId: initial.bundle.id,
           approved: true,
           deviceId: crypto.randomUUID(),
         });
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/keys") return Response.json({ bundle: remoteBundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       return Response.json({ events: [], cursor: 0, more: false });
     });
     vi.stubGlobal("fetch", fetch);
-    await connect(mode);
+    await connect(mode, mode === "register" ? initial.recoveryKey : undefined);
     expect(useVault.getState()).toMatchObject({
       session: { approved: true },
       phase: "open",

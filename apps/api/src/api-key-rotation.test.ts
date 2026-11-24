@@ -25,6 +25,7 @@ import {
   result,
   cookies,
   makeDeviceProof,
+  wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
 import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { tokenHash } from "@veylo/auth";
@@ -138,6 +139,37 @@ it("issues single-use registration challenges with secure production cookie attr
   );
   expect((await call("/auth/register/options", { bundleId: userId })).status).toBe(409);
 });
+const syncedBundle = {
+  ...bundle,
+  kdf: null,
+  passkeyAccess: {
+    v: 1 as const,
+    keyVersion: 1,
+    recovery: bundle.vaults[0].recovery,
+    credentials: [],
+  },
+};
+const recoveryPublicKey = "R".repeat(43);
+
+async function makeRegisterBody(challenge: string) {
+  const { pair, deviceProof } = await makeDeviceProof("register", challenge);
+  const deviceGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: new Uint8Array(32).fill(3),
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  return {
+    pair,
+    body: { response: {}, bundle: syncedBundle, deviceProof, recoveryPublicKey, deviceGrant },
+  };
+}
+
 it("rejects missing, consumed, cross-account and invalid registration challenges", async () => {
   expect(await result(await call("/auth/register/verify", {}))).toEqual({
     status: 400,
@@ -153,8 +185,8 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
     challenge: "challenge",
     deviceId,
   });
-  const { deviceProof } = await makeDeviceProof("register", "challenge");
-  const body = { response: {}, bundle, deviceProof, name: "browser" };
+  const { body: baseBody } = await makeRegisterBody("challenge");
+  const body = { ...baseBody, name: "browser" };
   expect((await call("/auth/register/verify", body, "POST", headers)).status).toBe(400);
   accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
   for (const response of [null, [], "", false])
@@ -190,26 +222,23 @@ it.each([
         },
       },
     });
-    const { pair, deviceProof } = await makeDeviceProof("register", "challenge");
-    const response = await call(
-      "/auth/register/verify",
-      { response: {}, bundle, deviceProof },
-      "POST",
-      {
-        Cookie: userAgent
-          ? "veylo_challenge=x; veylo_session=older-registration-session"
-          : "veylo_challenge=x",
-        "User-Agent": userAgent,
-      },
-    );
+    const { pair, body } = await makeRegisterBody("challenge");
+    const response = await call("/auth/register/verify", body, "POST", {
+      Cookie: userAgent
+        ? "veylo_challenge=x; veylo_session=older-registration-session"
+        : "veylo_challenge=x",
+      "User-Agent": userAgent,
+    });
     expect(await result(response.clone())).toEqual({
       status: 200,
       body: { userId, deviceId, approved: true },
     });
     expect(accounts.register).toHaveBeenCalledWith(
       expect.objectContaining({
-        bundle,
+        bundle: syncedBundle,
         deviceId,
+        recoveryPublicKey,
+        deviceGrant: body.deviceGrant,
         name: userAgent ? "Windows · Chrome 142.0.0.0" : "OS不明 · ブラウザ不明",
         signPublicKey: pair.signPublicKey,
         encryptPublicKey: pair.encryptPublicKey,

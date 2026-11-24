@@ -225,32 +225,28 @@ it("verifies verification code and signed ECDH grant when approving a pending de
     expectedAccessKeyVersion: 1,
     grant,
   });
-  accounts.approveDevice.mockResolvedValueOnce(true);
-  expect(
-    (await call(`/devices/${pendingId}/approve`, { targetKeyFingerprint: pending.fingerprint }))
-      .status,
-  ).toBe(200);
-  const syncedBundle = {
-    ...bundle,
-    kdf: null,
-    passkeyAccess: {
-      v: 1 as const,
-      keyVersion: 1,
-      recovery: bundle.vaults[0].recovery,
-      credentials: [],
-    },
-  };
-  accounts.account.mockResolvedValueOnce({
-    id: userId,
-    bundle: syncedBundle,
-    bundleVersion: 1,
-    recoveryPublicKey: null,
-    accessKeyVersion: 1,
-  });
   expect(
     (await call(`/devices/${pendingId}/approve`, { targetKeyFingerprint: pending.fingerprint }))
       .status,
   ).toBe(400);
+  expect((await call(`/devices/${pendingId}/approve`, { grant })).status).toBe(400);
+  accounts.deviceById.mockResolvedValueOnce({
+    id: pendingId,
+    userId,
+    status: "pending",
+    signPublicKey: null,
+    encryptPublicKey: null,
+    keyFingerprint: null,
+  });
+  expect(
+    await result(
+      await call(`/devices/${pendingId}/approve`, {
+        targetKeyFingerprint: pending.fingerprint,
+        expectedAccessKeyVersion: 1,
+        grant,
+      }),
+    ),
+  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
 });
 
 it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", async () => {
@@ -1115,14 +1111,14 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
     (await call("/keys", { bundle: syncedDefaultV1, baseVersion: 1, grants: [selfGrant] })).status,
   ).toBe(200);
 
-  // /auth/register/verify verifies optional initial deviceGrant
-  accounts.consumeChallenge.mockResolvedValueOnce({
+  // /auth/register/verify requires synced bundle, recoveryPublicKey, and valid initial deviceGrant
+  accounts.consumeChallenge.mockResolvedValue({
     userId,
     sessionId: null,
     deviceId,
     challenge: "reg-ch",
   });
-  webauthn.verifyRegistrationResponse.mockResolvedValueOnce({
+  webauthn.verifyRegistrationResponse.mockResolvedValue({
     verified: true,
     registrationInfo: {
       credential: { id: "c-grant", publicKey: new Uint8Array([1, 2]), counter: 0 },
@@ -1145,6 +1141,22 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
         "/auth/register/verify",
         {
           response: {},
+          bundle,
+          deviceProof: regProof.deviceProof,
+          recoveryPublicKey: recKey,
+          deviceGrant: selfGrant,
+        },
+        "POST",
+        { Cookie: "veylo_challenge=x" },
+      )
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await call(
+        "/auth/register/verify",
+        {
+          response: {},
           bundle: regBundle,
           deviceProof: regProof.deviceProof,
           deviceGrant: selfGrant,
@@ -1153,9 +1165,56 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
         { Cookie: "veylo_challenge=x" },
       )
     ).status,
+  ).toBe(400);
+  expect(
+    (
+      await call(
+        "/auth/register/verify",
+        {
+          response: {},
+          bundle: regBundle,
+          deviceProof: regProof.deviceProof,
+          recoveryPublicKey: recKey,
+        },
+        "POST",
+        { Cookie: "veylo_challenge=x" },
+      )
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await call(
+        "/auth/register/verify",
+        {
+          response: {},
+          bundle: regBundle,
+          deviceProof: regProof.deviceProof,
+          recoveryPublicKey: recKey,
+          deviceGrant: { ...selfGrant, signature: "A".repeat(86) },
+        },
+        "POST",
+        { Cookie: "veylo_challenge=x" },
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await call(
+        "/auth/register/verify",
+        {
+          response: {},
+          bundle: regBundle,
+          deviceProof: regProof.deviceProof,
+          recoveryPublicKey: recKey,
+          deviceGrant: selfGrant,
+        },
+        "POST",
+        { Cookie: "veylo_challenge=x" },
+      )
+    ).status,
   ).toBe(200);
   expect(accounts.register).toHaveBeenCalledWith(
-    expect.objectContaining({ deviceGrant: selfGrant }),
+    expect.objectContaining({ deviceGrant: selfGrant, recoveryPublicKey: recKey }),
   );
 
   // /auth/login/options reuses legacy cookie device for matching account, not mismatched one

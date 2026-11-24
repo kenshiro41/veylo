@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { page } from "vite-plus/test/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
+import { generateDeviceKeyPair, generateRecoveryKey, setup, setupSyncedVault } from "@veylo/crypto";
 import { formatVerificationCode } from "@veylo/shared";
 import DeviceSettings, {
   DeviceApprovalBanner,
@@ -354,4 +354,48 @@ it("keeps pending device unchanged when Passkey reauthentication is cancelled", 
     .poll(() => useVault.getState().error)
     .toContain("パスキーの確認が完了しませんでした");
   expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pendingId}/approve`)).toBe(false);
+});
+
+it("blocks approval of unkeyed pending devices and omits legacy sync registration UI", async () => {
+  const approverId = crypto.randomUUID();
+  const synced = await setupSyncedVault(generateRecoveryKey());
+  const unkeyedPending = {
+    id: crypto.randomUUID(),
+    name: "Legacy Browser",
+    status: "pending" as const,
+    createdAt: 1000,
+    lastSeenAt: 1000,
+    signPublicKey: null,
+    encryptPublicKey: null,
+    keyFingerprint: null,
+  };
+  useVault.setState({
+    phase: "open",
+    bundle: synced.bundle,
+    session: { ...testSession(true, approverId), userId: synced.bundle.id },
+  });
+  renderWithQuery(
+    createElement(PendingApprovalModal, {
+      pendingDevices: [unkeyedPending],
+      isLoading: false,
+      close: vi.fn(),
+    }),
+  );
+  await expect
+    .element(page.getByText("承認対象端末の公開鍵が登録されていません", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "パスキーで確認して承認", exact: true }))
+    .toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "拒否", exact: true })).toBeEnabled();
+
+  const local = await setup("my very private master password");
+  useVault.setState({ phase: "open", bundle: local.bundle, session: null, accountId: undefined });
+  renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
+  await expect
+    .element(page.getByRole("button", { name: "パスキーを設定して同期", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "従来の方式で同期", exact: true }))
+    .not.toBeInTheDocument();
 });

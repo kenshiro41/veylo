@@ -1,5 +1,5 @@
 import type { Page, BrowserContext, Request } from "@playwright/test";
-import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
+import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
 import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
 import { test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
@@ -14,17 +14,30 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
   const member = await memberContext.newPage();
   try {
     const { personalId, sharedId, sharedURL, link } = await publishWorkspaceInvitation(page);
-    await joinAndEditSharedWorkspace({ member, sharedId, link, page, personalId });
-    await revokeAndRenewWorkspaceInvitation({ page, sharedURL, memberContext, member, sharedId });
+    const memberRecovery = await joinAndEditSharedWorkspace({
+      member,
+      sharedId,
+      link,
+      page,
+      personalId,
+    });
+    await revokeAndRenewWorkspaceInvitation({
+      page,
+      sharedURL,
+      memberContext,
+      member,
+      memberRecovery,
+      sharedId,
+    });
   } finally {
     await memberContext.close();
   }
 });
 
 async function publishWorkspaceInvitation(page: Page) {
-  await createVault(page);
+  const recovery = await createVault(page);
   await passkey(page);
-  await register(page);
+  await register(page, recovery);
   const personalId = requireValue(
     workspaceSchema
       .array()
@@ -88,8 +101,7 @@ async function acceptInvitation(page: Page, link: string) {
     await expect(
       page.getByText("保管庫を開くとワークスペースへの参加を確認できます。"),
     ).toBeVisible();
-    await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-    await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+    await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "ワークスペースへの招待" });
     await expect(dialog).toBeVisible();
     expect(requests.filter((request) => request.postData()?.includes(token))).toHaveLength(0);
@@ -117,9 +129,9 @@ async function joinAndEditSharedWorkspace({
   page: Page;
   personalId: string;
 }) {
-  await createVault(member);
+  const memberRecovery = await createVault(member);
   await passkey(member);
-  await register(member);
+  await register(member, memberRecovery);
   expect((await api(member, `/sync?workspace=${sharedId}`)).status).toBe(404);
   const { id, token } = await acceptInvitation(member, link);
   await expect(member.locator(".workspace-select button")).toHaveText("チームA");
@@ -157,6 +169,7 @@ async function joinAndEditSharedWorkspace({
   await page.getByRole("option", { name: "個人ノート", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("所有者の個人メモ");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+  return memberRecovery;
 }
 
 async function grantEditing(owner: Page, member: Page) {
@@ -174,22 +187,25 @@ async function revokeAndRenewWorkspaceInvitation({
   sharedURL,
   memberContext,
   member,
+  memberRecovery,
   sharedId,
 }: {
   page: Page;
   sharedURL: string;
   memberContext: BrowserContext;
   member: Page;
+  memberRecovery: string;
   sharedId: string;
 }) {
   await page.goto(sharedURL);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.locator(".workspace-select button")).toHaveText("チームA");
   await expect(page.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
   await memberContext.setOffline(true);
   await member.getByRole("button", { name: "ロック", exact: true }).click();
-  await member.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await member.getByText("別の方法を使用", { exact: true }).click();
+  await member.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await member.getByLabel("復旧キー", { exact: true }).fill(memberRecovery);
   await member.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(member.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();

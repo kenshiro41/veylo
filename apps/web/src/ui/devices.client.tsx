@@ -2,7 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@veylo/api-client";
 import { type Device, formatVerificationCode, normalizeVerificationCode } from "@veylo/shared";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   addPasskey,
   approveDevice,
@@ -17,7 +17,7 @@ import {
 import { Field } from "./components.client";
 import { PendingDeviceApproval } from "./device-approval.client";
 import { Icon } from "./icon";
-import { PasskeyMigration, PasskeySettings, RecoveryConfirmation } from "./passkeys-section.client";
+import { PasskeyMigration, PasskeySettings } from "./passkeys-section.client";
 import { queryKeys } from "./query-client";
 import { useAsyncAction } from "./use-async-action";
 
@@ -38,7 +38,6 @@ function useDeviceSettingsModel() {
   const cloud = useVault((state) => !!state.session);
   const approved = useVault((state) => state.session?.approved);
   const { busy, message, perform } = useAsyncAction();
-  const registerLegacy = () => perform(() => connect("register"), "パスキーを登録しました");
   const login = () => perform(() => connect("login"));
   const verifyApproval = () => perform(checkApproval);
   const endSession = () => perform(disconnect);
@@ -48,7 +47,6 @@ function useDeviceSettingsModel() {
     busy,
     message,
     perform,
-    registerLegacy,
     login,
     verifyApproval,
     endSession,
@@ -57,17 +55,8 @@ function useDeviceSettingsModel() {
 
 export default function DeviceSettings({ close }: { close: () => void }) {
   const registered = useVault((state) => !!state.accountId || !!state.bundle?.passkeyAccess);
-  const {
-    cloud,
-    approved,
-    busy,
-    message,
-    perform,
-    registerLegacy,
-    login,
-    verifyApproval,
-    endSession,
-  } = useDeviceSettingsModel();
+  const { cloud, approved, busy, message, perform, login, verifyApproval, endSession } =
+    useDeviceSettingsModel();
   return (
     <>
       <div className="settings-banner">
@@ -87,7 +76,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
       </div>
       {!cloud ? (
         <>
-          {!registered && <EnableSync legacy={registerLegacy} busy={busy} />}
+          {!registered && <EnableSync busy={busy} perform={perform} />}
           <Button label="パスキーでログイン" isLoading={busy} onClick={login} />
         </>
       ) : !approved ? (
@@ -104,27 +93,45 @@ export default function DeviceSettings({ close }: { close: () => void }) {
   );
 }
 
-const enableSync = (key: string) => connect("register", key);
-function EnableSync({ legacy, busy }: { legacy: () => void; busy: boolean }) {
+function useEnableSync(perform: ReturnType<typeof useAsyncAction>["perform"]) {
+  const [key, setKey] = useState("");
+  const changeKey: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
+    setKey(event.target.value);
+  const clearKey = () => setKey("");
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(() => connect("register", key), "パスキーを登録しました", clearKey);
+  };
+  return { key, changeKey, submit };
+}
+
+function EnableSync({
+  busy,
+  perform,
+}: {
+  busy: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const { key, changeKey, submit } = useEnableSync(perform);
   return (
-    <>
-      <RecoveryConfirmation
-        label="パスキーを設定して同期"
-        action={enableSync}
-        success="パスキーを登録しました"
-        disabled={busy}
-      />
-      <details className="gate-options">
-        <summary>パスキーで解除できない環境の場合</summary>
-        <p>同期のログインにパスキーを使い、保管庫はマスターパスワードで開きます。</p>
-        <Button label="従来の方式で同期" isLoading={busy} onClick={legacy} />
-      </details>
-    </>
+    <form onSubmit={submit}>
+      <Field label="復旧キー">
+        <input
+          type="password"
+          autoComplete="off"
+          required
+          value={key}
+          onChange={changeKey}
+          disabled={busy}
+        />
+      </Field>
+      <Button label="パスキーを設定して同期" type="submit" variant="primary" isLoading={busy} />
+    </form>
   );
 }
 
 function approvalMatches(device: Device, input: string) {
-  if (!device.keyFingerprint) return input.trim() === device.id;
+  if (!device.keyFingerprint || !device.signPublicKey || !device.encryptPublicKey) return false;
   return (
     normalizeVerificationCode(input) ===
     normalizeVerificationCode(formatVerificationCode(device.keyFingerprint))
@@ -172,8 +179,6 @@ function useApprovedDevicesModel({
   const changeApprovalInput: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setApprovalInput(e.target.value);
   const clearApprovalInput = () => setApprovalInput("");
-  const pendingDevices = data.devices.filter((d) => d.status === "pending");
-  const hasLegacyPending = pendingDevices.some((d) => !d.keyFingerprint);
   const rows = data.devices.map((device) => ({
     device,
     canApprove: device.status === "pending" && approvalMatches(device, approvalInput),
@@ -213,8 +218,6 @@ function useApprovedDevicesModel({
     currentDeviceId,
     data,
     approvalInput,
-    approvalLabel: hasLegacyPending ? "新しい端末の承認ID" : "新しい端末の確認コード",
-    approvalPlaceholder: hasLegacyPending ? undefined : "XXXX-XXXX-XXXX-XXXX",
     changeApprovalInput,
     sync,
     logout,
@@ -282,8 +285,6 @@ function ApprovedDevices({
     currentDeviceId,
     data,
     approvalInput,
-    approvalLabel,
-    approvalPlaceholder,
     changeApprovalInput,
     sync,
     logout,
@@ -314,11 +315,11 @@ function ApprovedDevices({
       {data.devices.some((device) => device.status === "pending") && (
         <>
           <p>新しい端末に表示されたコードを入力してください。一致する端末だけを承認できます。</p>
-          <Field label={approvalLabel}>
+          <Field label="新しい端末の確認コード">
             <input
               value={approvalInput}
               onChange={changeApprovalInput}
-              placeholder={approvalPlaceholder}
+              placeholder="XXXX-XXXX-XXXX-XXXX"
               autoComplete="off"
               spellCheck={false}
             />

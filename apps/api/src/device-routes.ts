@@ -10,7 +10,6 @@ import {
   deviceRecoveryTranscript,
   fingerprintSchema,
   idSchema,
-  keyBundleSchema,
   recoveryPublicKeySchema,
   recoveryRegistrationTranscript,
   requireValue,
@@ -32,9 +31,9 @@ import { logOperation } from "./log-failure";
 export const deviceRoutes = new Hono<AppEnv>();
 
 const approveBodySchema = z.object({
-  targetKeyFingerprint: fingerprintSchema.optional(),
+  targetKeyFingerprint: fingerprintSchema,
   expectedAccessKeyVersion: z.number().int().positive().optional(),
-  grant: deviceKeyGrantSchema.optional(),
+  grant: deviceKeyGrantSchema,
 });
 
 const recoverVerifySchema = z.object({
@@ -344,53 +343,44 @@ async function approveKeyEnrolledDevice(
     keyFingerprint: string;
   },
   body: z.infer<typeof approveBodySchema>,
-  options: { currentAkv: number; requiresGrant: boolean },
+  currentAkv: number,
 ) {
   const { userId, deviceId: approverDeviceId } = currentSession(c);
-  if (!body.targetKeyFingerprint || (options.requiresGrant && !body.grant))
-    throw new HTTPException(400, { message: "INVALID_REQUEST" });
   if (body.targetKeyFingerprint !== target.keyFingerprint)
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
-  if ((body.expectedAccessKeyVersion ?? options.currentAkv) !== options.currentAkv)
+  if ((body.expectedAccessKeyVersion ?? currentAkv) !== currentAkv)
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
-  if (body.grant) await verifyApprovalGrant(c, target, body.grant, options.currentAkv);
+  await verifyApprovalGrant(c, target, body.grant, currentAkv);
   return accounts(c, true).approveDevice(userId, target.id, {
     approverDeviceId,
     targetKeyFingerprint: target.keyFingerprint,
-    expectedAccessKeyVersion: options.currentAkv,
+    expectedAccessKeyVersion: currentAkv,
     grant: body.grant,
   });
 }
 
 async function handleApprove(c: Ctx, targetId: string) {
-  const { userId, deviceId: approverDeviceId } = currentSession(c);
+  const { userId } = currentSession(c);
   const body = approveBodySchema.parse(await c.req.json());
   const db = accounts(c, true);
   const target = await db.deviceById(userId, targetId);
   if (!target) throw new HTTPException(404);
   if (target.status !== "pending")
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey)
+    throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   const account = requireValue(await db.account(userId));
-  const currentAkv = account.accessKeyVersion;
-  const requiresGrant = Boolean(keyBundleSchema.parse(account.bundle).passkeyAccess);
-  const ok =
-    target.keyFingerprint && target.signPublicKey && target.encryptPublicKey
-      ? await approveKeyEnrolledDevice(
-          c,
-          {
-            id: target.id,
-            signPublicKey: target.signPublicKey,
-            encryptPublicKey: target.encryptPublicKey,
-            keyFingerprint: target.keyFingerprint,
-          },
-          body,
-          { currentAkv, requiresGrant },
-        )
-      : await db.approveDevice(userId, targetId, {
-          approverDeviceId,
-          targetKeyFingerprint: null,
-          expectedAccessKeyVersion: body.expectedAccessKeyVersion ?? currentAkv,
-        });
+  const ok = await approveKeyEnrolledDevice(
+    c,
+    {
+      id: target.id,
+      signPublicKey: target.signPublicKey,
+      encryptPublicKey: target.encryptPublicKey,
+      keyFingerprint: target.keyFingerprint,
+    },
+    body,
+    account.accessKeyVersion,
+  );
   if (!ok) throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
   c.executionCtx.waitUntil(
     notifyDeviceRoom(

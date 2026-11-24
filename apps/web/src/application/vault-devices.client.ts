@@ -33,16 +33,13 @@ export class VaultDevices {
 
   approveDevice = async (
     target: Pick<Device, "id" | "signPublicKey" | "encryptPublicKey" | "keyFingerprint">,
-    verificationCode?: string,
+    verificationCode: string,
     expectedFingerprint?: string,
   ) => {
     const session = requireValue(useVault.getState().session);
     if (!session.approved) throw new Error("この端末はまだ承認されていません");
-    if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey) {
-      await reauthenticate();
-      await api.v1.devices.approve(target.id, {});
-      return;
-    }
+    if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey)
+      throw new Error("承認対象端末の公開鍵が登録されていません");
     const verifiedTarget = await this.verifyEnrolledTarget(
       {
         id: target.id,
@@ -56,14 +53,9 @@ export class VaultDevices {
     const bundle = useVault.getState().bundle;
     if (!bundle || useVault.getState().phase !== "open")
       throw new Error("新しい端末を承認するには保管庫を開いてください");
+    if (!bundle.passkeyAccess)
+      throw new Error("パスキー解除へ移行してから新しい端末を承認してください");
     await reauthenticate();
-    if (!bundle.passkeyAccess) {
-      await api.v1.devices.approve(target.id, {
-        targetKeyFingerprint: verifiedTarget.keyFingerprint,
-        expectedAccessKeyVersion: 1,
-      });
-      return;
-    }
     await this.sendSignedApproval(session, verifiedTarget);
   };
 

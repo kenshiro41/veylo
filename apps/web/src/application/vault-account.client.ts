@@ -1,4 +1,4 @@
-import { type VaultRuntime, db, useVault } from "./vault-state.client";
+import { type SealedVak, type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import {
   addPasskeyWrapWithAccessKey,
@@ -176,35 +176,35 @@ export class VaultAccount {
       const res = await loginWithPasskey(expectedUserId);
       return { session: res.session, key: res.key, deviceFingerprint: res.devicePair.fingerprint };
     }
+    if (!local) throw new Error("先にこの端末で保管庫を作成してください");
+    if (!recoveryKey) throw new Error("同期を設定するには復旧キーを入力してください");
+    let nextSealedVak: SealedVak | undefined;
     const res = await registerPasskey(
       local,
-      recoveryKey && local
-        ? async (credential, devicePair) => {
-            const {
-              bundle: next,
-              vakBytes,
-              recoveryPublicKey,
-            } = await enableDeviceKeyAccess(local, recoveryKey, this.runtime.keys, credential);
-            try {
-              this.actions().assertNotLocked(epoch);
-              const deviceGrant = await createSelfDeviceGrant(
-                devicePair,
-                next.id,
-                vakBytes,
-                next.passkeyAccess?.keyVersion ?? 1,
-              );
-              this.runtime.sealedVak = await sealRuntimeVak(
-                vakBytes,
-                next.passkeyAccess?.keyVersion ?? 1,
-              );
-              return { bundle: next, recoveryPublicKey, deviceGrant };
-            } finally {
-              vakBytes.fill(0);
-            }
-          }
-        : undefined,
+      async (credential, devicePair) => {
+        const {
+          bundle: next,
+          vakBytes,
+          recoveryPublicKey,
+        } = await enableDeviceKeyAccess(local, recoveryKey, this.runtime.keys, credential);
+        try {
+          this.actions().assertNotLocked(epoch);
+          const accessKeyVersion = next.passkeyAccess?.keyVersion ?? 1;
+          const deviceGrant = await createSelfDeviceGrant(
+            devicePair,
+            next.id,
+            vakBytes,
+            accessKeyVersion,
+          );
+          nextSealedVak = await sealRuntimeVak(vakBytes, accessKeyVersion);
+          return { bundle: next, recoveryPublicKey, deviceGrant };
+        } finally {
+          vakBytes.fill(0);
+        }
+      },
       passkeyName,
     );
+    this.runtime.sealedVak = nextSealedVak;
     return {
       session: res.session,
       bundle: res.bundle,

@@ -30,15 +30,48 @@ import {
   decryptItem,
   generateDeviceKeyPair,
   signDeviceProof,
+  wrapVaultAccessKeyForDevice,
 } from "../packages/crypto/src/index";
 import { encryptedItem } from "../tests/fixtures/encrypted"; // Unfixed findings remain characterizations; SA-01 asserts rejection without persisted effects.
 registerFixtureHooks();
+
+async function prepareApprovalRaceInput(user: Awaited<ReturnType<typeof register>>) {
+  const approverPair = await generateDeviceKeyPair(user.deviceId);
+  await accounts.enrollDeviceKey(user.bundle.id, user.deviceId, {
+    signPublicKey: approverPair.signPublicKey,
+    encryptPublicKey: approverPair.encryptPublicKey,
+    keyFingerprint: approverPair.fingerprint,
+  });
+  const pending = await addDevice(user.bundle.id, "pending");
+  const pendingPair = await generateDeviceKeyPair(pending);
+  await accounts.enrollDeviceKey(user.bundle.id, pending, {
+    signPublicKey: pendingPair.signPublicKey,
+    encryptPublicKey: pendingPair.encryptPublicKey,
+    keyFingerprint: pendingPair.fingerprint,
+  });
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: new Uint8Array(32).fill(9),
+    userId: user.bundle.id,
+    approverDeviceId: user.deviceId,
+    approverSignKey: approverPair.signPrivateKey,
+    approverSignPublicKey: approverPair.signPublicKey,
+    targetDeviceId: pending,
+    targetSignPublicKey: pendingPair.signPublicKey,
+    targetEncryptPublicKey: pendingPair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  return {
+    pending,
+    body: { targetKeyFingerprint: pendingPair.fingerprint, expectedAccessKeyVersion: 1, grant },
+  };
+}
+
 test.each(["revoke", "logout-all", "expire", "reauth"])(
   "SA-01: device approval rejects %s at persistence",
   async (loss) => {
     const user = await register();
     await addDevice(user.bundle.id, "approved");
-    const pending = await addDevice(user.bundle.id, "pending");
+    const { pending, body } = await prepareApprovalRaceInput(user);
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     const gate = spyOn(D1AccountRepository.prototype, "approveDevice");
@@ -52,7 +85,7 @@ test.each(["revoke", "logout-all", "expire", "reauth"])(
       return approveDevice.call(this, userId, id, input);
     });
     const response = app.request(
-      await request(`/devices/${pending}/approve`, user.token, {}),
+      await request(`/devices/${pending}/approve`, user.token, body),
       undefined,
       env,
     );
@@ -71,7 +104,7 @@ test.each(["revoke", "logout-all", "expire", "reauth"])(
     expect(
       (
         await app.request(
-          await request(`/devices/${pending}/approve`, user.token, {}),
+          await request(`/devices/${pending}/approve`, user.token, body),
           undefined,
           env,
         )

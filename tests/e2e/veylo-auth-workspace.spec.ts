@@ -1,5 +1,5 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { api, createVault, master, passkey, register, registerFixtureHooks } from "./veylo.fixture";
+import { api, createVault, passkey, register, registerFixtureHooks } from "./veylo.fixture";
 import { humanCookie } from "../fixtures/human";
 import { recordSchema } from "../../packages/shared/src/index";
 
@@ -31,20 +31,41 @@ async function createWorkspace(page: Page, name: string) {
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
 }
 
+async function copyPasskey(
+  source: Awaited<ReturnType<typeof passkey>>,
+  destination: Awaited<ReturnType<typeof passkey>>,
+) {
+  const { credentials } = await source.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: source.authenticatorId,
+  });
+  await destination.cdp.send("WebAuthn.clearCredentials", {
+    authenticatorId: destination.authenticatorId,
+  });
+  for (const credential of credentials)
+    await destination.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: destination.authenticatorId,
+      credential,
+    });
+}
+
+async function sharePasskey(source: Awaited<ReturnType<typeof passkey>>, targetPage: Page) {
+  const target = await passkey(targetPage);
+  await copyPasskey(source, target);
+  return target;
+}
+
 test("another open tab can create a workspace after passkey login and sees logout", async ({
   page,
   context,
 }) => {
-  await createVault(page);
-  await passkey(page);
+  const recovery = await createVault(page);
+  const auth = await passkey(page);
   await verifyHumanForLocalTest(page);
-  await register(page);
+  await register(page, recovery);
   expect((await api(page, "/logout", {})).status).toBe(200);
   await page.reload();
   const second = await context.newPage();
   await second.goto("/");
-  await second.getByText("別の方法を使用", { exact: true }).click();
-  await page.getByText("別の方法を使用", { exact: true }).click();
   await expect(
     second.getByRole("button", { name: "パスキーでログイン", exact: true }),
   ).toBeVisible();
@@ -54,10 +75,13 @@ test("another open tab can create a workspace after passkey login and sees logou
     body: { error: "AUTH_REQUIRED" },
   });
   await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
-  await expect(second.getByRole("button", { name: "セッションを終了", exact: true })).toBeVisible();
-  await second.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await second.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await expect(second.getByRole("button", { name: "パスキーで解除", exact: true })).toBeVisible();
+  await sharePasskey(auth, second);
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await second.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await createWorkspace(second, "パスキーで接続したワークスペース");
+  await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
   await expect(second.getByText("この端末に保存", { exact: true }).first()).toBeVisible();
   expect((await api(second, "/me")).status).toBe(401);
@@ -67,10 +91,10 @@ test("another open tab can create a workspace after passkey login and sees logou
 test("requires a valid authenticator assertion and can log in with a spare passkey", async ({
   page,
 }) => {
-  await createVault(page);
+  const recovery = await createVault(page);
   await verifyHumanForLocalTest(page);
   const original = await passkey(page);
-  await register(page);
+  await register(page, recovery);
   await page.route(
     "**/api/auth/passkeys/options",
     async (route) => {
@@ -123,14 +147,14 @@ test("enforces multi-tab editor lock handoff and preserves sync continuity acros
   context,
   browser,
 }) => {
-  await createVault(page);
+  const recovery = await createVault(page);
   const authA = await passkey(page);
   await verifyHumanForLocalTest(page);
-  await register(page);
+  await register(page, recovery);
   await page.getByLabel("ページタイトル").fill("Tab1 synced note");
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
 
-  await verifyMultiTabLockHandoff(page, context);
+  await verifyMultiTabLockHandoff(page, context, authA);
 
   const { ctxB, pageB, credB } = await createAccountB(browser);
   await rejectAccountBCredentialOnAccountA(page, authA, credB);
@@ -142,24 +166,29 @@ test("enforces multi-tab editor lock handoff and preserves sync continuity acros
   await ctxB.close();
 });
 
-async function verifyMultiTabLockHandoff(page: Page, context: BrowserContext) {
+async function verifyMultiTabLockHandoff(
+  page: Page,
+  context: BrowserContext,
+  authA: Awaited<ReturnType<typeof passkey>>,
+) {
   const tab2 = await context.newPage();
+  const tab2Auth = await sharePasskey(authA, tab2);
   await tab2.goto("/");
-  await tab2.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await tab2.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(tab2.getByRole("alert")).toContainText("別のタブ");
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
-  await tab2.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await tab2.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
+  await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(tab2.getByLabel("ページタイトル")).toHaveValue("Tab1 synced note");
   await tab2.getByLabel("ページタイトル").fill("Tab2 continuation");
   await expect(tab2.locator(".sync-button")).toHaveText("同期済み");
+  await copyPasskey(tab2Auth, authA);
   await tab2.close();
 
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("Tab2 continuation");
 }
 
@@ -174,11 +203,11 @@ async function createAccountB(browser: Browser) {
     }),
   );
   const pageB = await ctxB.newPage();
-  await createVault(pageB);
+  const recoveryB = await createVault(pageB);
   await pageB.getByLabel("ページタイトル").fill("Account B private");
   const authB = await passkey(pageB);
   await verifyHumanForLocalTest(pageB);
-  await register(pageB);
+  await register(pageB, recoveryB);
   await expect(pageB.locator(".sync-button")).toHaveText("同期済み");
   const {
     credentials: [credB],

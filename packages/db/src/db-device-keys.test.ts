@@ -310,6 +310,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
       approverDeviceId: pendingApprover,
       targetKeyFingerprint: fp,
       expectedAccessKeyVersion: 1,
+      grant: makeGrant(dev3, pendingApprover, 1),
     }),
   ).toBe(false);
   expect(
@@ -654,23 +655,25 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
 
   expect(await db.rejectDevice(user.bundle.id, user.deviceId)).toBe(false);
 
-  const legacyPendingId = crypto.randomUUID();
+  const unkeyedPendingId = crypto.randomUUID();
   await accounts.addDevice({
-    id: legacyPendingId,
+    id: unkeyedPendingId,
     userId: user.bundle.id,
     tokenHash: crypto.randomUUID(),
-    name: "legacy-pending",
+    name: "unkeyed-pending",
     status: "pending",
     createdAt: Date.now(),
     lastSeenAt: Date.now(),
   });
   expect(
-    await accounts.approveDevice(user.bundle.id, legacyPendingId, {
+    await accounts.approveDevice(user.bundle.id, unkeyedPendingId, {
       approverDeviceId: user.deviceId,
-      targetKeyFingerprint: null,
+      targetKeyFingerprint: fp,
       expectedAccessKeyVersion: 1,
+      grant: makeGrant(unkeyedPendingId, user.deviceId, 1),
     }),
-  ).toBe(true);
+  ).toBe(false);
+  expect((await accounts.deviceById(user.bundle.id, unkeyedPendingId))?.status).toBe("pending");
 
   expect(
     await db.addPendingChallenge({

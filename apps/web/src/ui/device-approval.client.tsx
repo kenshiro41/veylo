@@ -136,6 +136,9 @@ function useLinkedDeviceApproval(id: string, linkFingerprint?: string) {
       devices.find((device) => device.status === "pending" && device.id === id) ?? null,
   });
   const target = devicesQuery.data;
+  const hasEnrolledKeys = Boolean(
+    target?.keyFingerprint && target.signPublicKey && target.encryptPublicKey,
+  );
   const expectedCode = target?.keyFingerprint ? formatVerificationCode(target.keyFingerprint) : "";
   const effectiveCode =
     code || (linkFingerprint && target?.keyFingerprint === linkFingerprint ? expectedCode : "");
@@ -144,11 +147,7 @@ function useLinkedDeviceApproval(id: string, linkFingerprint?: string) {
   const approveMutation = useMutation({
     mutationFn: () => {
       if (!target) throw new Error("承認対象の端末が見つかりません");
-      return approveDevice(
-        target,
-        target.keyFingerprint ? effectiveCode : undefined,
-        !code ? linkFingerprint : undefined,
-      );
+      return approveDevice(target, effectiveCode, !code ? linkFingerprint : undefined);
     },
     onSuccess: invalidate,
   });
@@ -159,11 +158,11 @@ function useLinkedDeviceApproval(id: string, linkFingerprint?: string) {
   const changeCode = (e: ChangeEvent<HTMLInputElement>) => setCode(e.target.value);
   const approve = () => perform(() => approveMutation.mutateAsync(), "端末を承認しました");
   const reject = () => perform(() => rejectMutation.mutateAsync(), "端末の承認を拒否しました");
-  return { target, effectiveCode, busy, message, changeCode, approve, reject };
+  return { target, hasEnrolledKeys, effectiveCode, busy, message, changeCode, approve, reject };
 }
 
 function LinkedDeviceApproval({ id, fingerprint }: { id: string; fingerprint?: string }) {
-  const { target, effectiveCode, busy, message, changeCode, approve, reject } =
+  const { target, hasEnrolledKeys, effectiveCode, busy, message, changeCode, approve, reject } =
     useLinkedDeviceApproval(id, fingerprint);
   if (message) return <output className="success">{message}</output>;
   if (!target)
@@ -183,7 +182,7 @@ function LinkedDeviceApproval({ id, fingerprint }: { id: string; fingerprint?: s
       <Field label="承認対象の端末ID">
         <input readOnly value={target.id} />
       </Field>
-      {target.keyFingerprint && (
+      {hasEnrolledKeys ? (
         <Field label="確認コード">
           <input
             value={effectiveCode}
@@ -193,9 +192,19 @@ function LinkedDeviceApproval({ id, fingerprint }: { id: string; fingerprint?: s
             spellCheck={false}
           />
         </Field>
+      ) : (
+        <p className="notice" role="alert">
+          承認対象端末の公開鍵が登録されていません
+        </p>
       )}
       <div className="modal-actions">
-        <Button label="この端末を承認" variant="primary" isLoading={busy} onClick={approve} />
+        <Button
+          label="この端末を承認"
+          variant="primary"
+          isLoading={busy}
+          isDisabled={!hasEnrolledKeys}
+          onClick={approve}
+        />
         <Button label="拒否" isLoading={busy} onClick={reject} />
       </div>
     </>
@@ -256,7 +265,7 @@ export function DeviceApprovalBanner({
 }
 
 type VerificationState =
-  | { status: "idle" }
+  | { status: "missing-keys" }
   | { status: "computing" }
   | { status: "mismatch" }
   | { status: "ready"; fingerprint: string; code: string };
@@ -291,7 +300,7 @@ function useComputedDeviceVerification(target: Device): VerificationState {
     target.keyFingerprint && target.signPublicKey && target.encryptPublicKey,
   );
   const [state, setState] = useState<VerificationState>(() =>
-    hasEnrolledKeys ? { status: "computing" } : { status: "idle" },
+    hasEnrolledKeys ? { status: "computing" } : { status: "missing-keys" },
   );
 
   useEffect(() => {
@@ -339,7 +348,8 @@ function usePendingDeviceReview(target: Device, onCompleted: (message: string) =
     runDecision(() => {
       if (verification.status === "ready")
         return approveDevice(target, verification.code, verification.fingerprint);
-      if (verification.status === "idle") return approveDevice(target);
+      if (verification.status === "missing-keys")
+        throw new Error("承認対象端末の公開鍵が登録されていません");
       throw new Error("承認対象端末の公開鍵とフィンガープリントが一致しません");
     }, "端末を承認しました");
 
@@ -347,6 +357,12 @@ function usePendingDeviceReview(target: Device, onCompleted: (message: string) =
 
   const toggleConfirmed = (e: ChangeEvent<HTMLInputElement>) => setConfirmed(e.target.checked);
   return { verification, confirmed, busy, approve, reject, toggleConfirmed };
+}
+
+function verificationErrorMessage(status: VerificationState["status"]) {
+  if (status === "missing-keys") return "承認対象端末の公開鍵が登録されていません";
+  if (status === "mismatch") return "承認対象端末の公開鍵とフィンガープリントが一致しません";
+  return undefined;
 }
 
 function PendingDeviceReview({
@@ -358,12 +374,9 @@ function PendingDeviceReview({
 }) {
   const { verification, confirmed, busy, approve, reject, toggleConfirmed } =
     usePendingDeviceReview(target, onCompleted);
-  const mismatch = verification.status === "mismatch";
+  const invalidMessage = verificationErrorMessage(verification.status);
   const computing = verification.status === "computing";
-  const displayCode = verification.status === "ready" ? verification.code : target.id;
-  const confirmLabel = target.keyFingerprint
-    ? "新しい端末に表示されている確認コードと一致することを確認しました"
-    : "新しい端末に表示されている承認IDと一致することを確認しました";
+  const displayCode = verification.status === "ready" ? verification.code : "";
 
   return (
     <>
@@ -378,12 +391,11 @@ function PendingDeviceReview({
           </small>
         </div>
       </div>
-      {mismatch && (
+      {invalidMessage ? (
         <p className="notice" role="alert">
-          承認対象端末の公開鍵とフィンガープリントが一致しません
+          {invalidMessage}
         </p>
-      )}
-      {!mismatch && (
+      ) : (
         <>
           <p>新しい端末に表示されているコードと一致することを確認してください。</p>
           <code className="verification-code" aria-label="照合用確認コード">
@@ -396,7 +408,7 @@ function PendingDeviceReview({
               onChange={toggleConfirmed}
               disabled={busy || computing}
             />
-            <span>{confirmLabel}</span>
+            <span>新しい端末に表示されている確認コードと一致することを確認しました</span>
           </label>
         </>
       )}
@@ -405,7 +417,7 @@ function PendingDeviceReview({
           label="パスキーで確認して承認"
           variant="primary"
           isLoading={busy}
-          isDisabled={!confirmed || mismatch || computing}
+          isDisabled={!confirmed || Boolean(invalidMessage) || computing}
           onClick={approve}
         />
         <Button label="拒否" isLoading={busy} onClick={reject} />

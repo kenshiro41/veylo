@@ -209,6 +209,7 @@ it("migrates with or without PRF, adds spare credentials seamlessly, and cleans 
 
 it("enables sync on an existing local vault only after matching the newly registered credential", async () => {
   const cloud = server(testSession());
+  await expect(connect("register")).rejects.toThrow("復旧キー");
   passkey.authentication.mockResolvedValueOnce(prf("different"));
   await expect(connect("register", initial.recoveryKey)).rejects.toThrow(
     "解除用の応答を取得できません",

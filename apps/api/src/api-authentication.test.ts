@@ -28,6 +28,7 @@ import {
   authHeaders,
   authResponse,
   makeDeviceProof,
+  wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
 import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
@@ -436,11 +437,28 @@ function verifyRegistration(id: string) {
 }
 it("binds the initial PRF wrap to the credential that was verified and allows PRF-less setup", async () => {
   verifyRegistration("first");
-  const { deviceProof } = await makeDeviceProof("register", "new");
+  const { pair, deviceProof } = await makeDeviceProof("register", "new");
+  const deviceGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: new Uint8Array(32).fill(5),
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
   const register = (candidate: ReturnType<typeof accountWithPasskeys>) =>
     call(
       "/auth/register/verify",
-      { response: {}, bundle: candidate, deviceProof },
+      {
+        response: {},
+        bundle: candidate,
+        deviceProof,
+        recoveryPublicKey: "R".repeat(43),
+        deviceGrant,
+      },
       "POST",
       authHeaders,
     );

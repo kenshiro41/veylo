@@ -206,6 +206,12 @@ it("approves a new pending device with verification code + ECDH grant and reject
     encryptPublicKey: newPair.encryptPublicKey,
     keyFingerprint: newPair.fingerprint,
   };
+  await expect(
+    approveDevice(
+      { id: newDeviceId, signPublicKey: null, encryptPublicKey: null, keyFingerprint: null },
+      "AAAA-BBBB-CCCC-DDDD",
+    ),
+  ).rejects.toThrow("承認対象端末の公開鍵が登録されていません");
   await expect(approveDevice(pendingTarget, "AAAA-BBBB-CCCC-DDDD")).rejects.toThrow(
     "確認コードが一致しません",
   );
@@ -471,6 +477,42 @@ it("rejects server-substituted target keys/fingerprints during device approval b
       pendingPair.fingerprint,
     ),
   ).rejects.toThrow("確認コードが一致しません");
+  expect(approveCalls).toEqual([]);
+});
+
+it("refuses approving a pending device from a non-passkeyAccess vault", async () => {
+  await resetToSetup();
+  const { createVault } = await import("./vault.client");
+  await createVault("my very private master password");
+  const approverId = crypto.randomUUID();
+  const pendingId = crypto.randomUUID();
+  const pendingPair = await generateDeviceKeyPair(pendingId);
+  const approveCalls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/approve")) approveCalls.push(path);
+      return Response.json({ ok: true });
+    }),
+  );
+  useVault.setState({
+    session: {
+      userId: useVault.getState().bundle?.id ?? crypto.randomUUID(),
+      deviceId: approverId,
+      approved: true,
+    },
+  });
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: pendingPair.signPublicKey,
+        encryptPublicKey: pendingPair.encryptPublicKey,
+        keyFingerprint: pendingPair.fingerprint,
+      },
+      formatVerificationCode(pendingPair.fingerprint),
+    ),
+  ).rejects.toThrow("パスキー解除へ移行してから");
   expect(approveCalls).toEqual([]);
 });
 
