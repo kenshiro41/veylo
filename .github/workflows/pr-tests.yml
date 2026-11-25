@@ -3,16 +3,10 @@ name: PR tests
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    paths-ignore:
-      - 'docs/**'
-      - 'README.md'
-      - 'AGENTS.md'
-      - '.agents/**/*.md'
-      - '.serena/**'
-      - '.vscode/**'
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: pr-tests-${{ github.event.pull_request.number }}
@@ -24,15 +18,80 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect changes requiring checks
+        id: changes
+        shell: bash
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Default to running checks when a comparison or previous run is unavailable.
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            exit 0
+          fi
+
+          only_non_runtime_changes() {
+            git diff --quiet --no-renames "$1" "$2" -- . \
+              ':(exclude,glob)docs/**' \
+              ':(exclude)README.md' \
+              ':(exclude)AGENTS.md' \
+              ':(exclude,glob).agents/**/*.md' \
+              ':(exclude,glob).serena/**' \
+              ':(exclude,glob).vscode/**'
+          }
+
+          if [[ "$EVENT_ACTION" != synchronize ]]; then
+            if only_non_runtime_changes "$BASE_SHA" HEAD; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          if [[ -z "$BEFORE_SHA" ]] ||
+            ! git merge-base --is-ancestor "$BEFORE_SHA" "$AFTER_SHA" ||
+            ! only_non_runtime_changes "$BEFORE_SHA" "$AFTER_SHA"; then
+            exit 0
+          fi
+
+          # A cancelled, failed or missing prior run must not be treated as success.
+          if runs=$(gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/pr-tests.yml/runs" \
+            -f event=pull_request -f head_sha="$BEFORE_SHA" -f per_page=100) &&
+            jq -e --argjson pr "$PR_NUMBER" --arg base "$BASE_SHA" --arg before "$BEFORE_SHA" '
+              [.workflow_runs[] | select(any(.pull_requests[]?;
+                .number == $pr and .base.sha == $base and .head.sha == $before))]
+              | sort_by(.id) | last | .conclusion == "success"
+            ' <<< "$runs" >/dev/null; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: oven-sh/setup-bun@v2
+        if: steps.changes.outputs.run == 'true'
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+        if: steps.changes.outputs.run == 'true'
       - run: bun run check:structure
+        if: steps.changes.outputs.run == 'true'
       - run: bun run format --check
+        if: steps.changes.outputs.run == 'true'
       - run: bun run lint
+        if: steps.changes.outputs.run == 'true'
       - run: bun run lint:types
+        if: steps.changes.outputs.run == 'true'
       - run: bun run typecheck
+        if: steps.changes.outputs.run == 'true'
       - run: bun run test:mutation --check
+        if: steps.changes.outputs.run == 'true'
       - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+        if: steps.changes.outputs.run == 'true'
       - run: bun run test
+        if: steps.changes.outputs.run == 'true'
