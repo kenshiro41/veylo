@@ -1,5 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
-import { joinWorkspace, useVault } from "@/application/vault.client";
+import { joinWorkspace, useVault } from "../../application/vault.client";
 import { Modal } from "../components.client";
 import { useAsyncAction } from "../hooks/use-async-action";
 

@@ -13,7 +13,7 @@ import {
   revokeDevice,
   syncNow,
   useVault,
-} from "@/application/vault.client";
+} from "../../application/vault.client";
 import { Field } from "../components.client";
 import { PendingDeviceApproval } from "./device-approval.client";
 import { Icon } from "../icon";

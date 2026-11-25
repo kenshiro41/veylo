@@ -18,8 +18,8 @@ import {
   inviteToWorkspace,
   joinWorkspace,
   stopSharing,
-} from "@/application/vault.client";
-import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
+} from "../../application/vault.client";
+import { invitationHashPrefix } from "../../application/workspaces/workspace-invitation.client";
 import { Field } from "../components.client";
 import { queryKeys } from "../query-client";
 import { useAsyncAction } from "../hooks/use-async-action";

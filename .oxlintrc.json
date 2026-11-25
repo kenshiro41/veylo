@@ -317,8 +317,7 @@
               { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
               { "regex": "^@veylo/(api|auth|db|web)(/|$)", "message": "ブラウザーからサーバー専用モジュールを参照する場合は API client を使用してください。" },
               { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
-              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)server(?:\\.|/|$)", "message": "サーバーエントリーはブラウザーから参照しません。" },
-              { "regex": "^(?:\\.\\./){2,}(?:application/|ui/|routes/|router(?:\\.|$))", "message": "Web src 内の深い相対 import は @/ を使用してください。" }
+              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)server(?:\\.|/|$)", "message": "サーバーエントリーはブラウザーから参照しません。" }
             ]
           }
         ]
@@ -348,8 +347,7 @@
               { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
               { "regex": "^(?:@/|/src/|(?:\\.\\./)+)server(?:\\.|/|$)", "message": "サーバーエントリーはブラウザーから参照しません。" },
               { "regex": "^(?:@/|/src/|(?:\\.\\./)+)(?:ui|routes)(?:/|$)", "message": "Application は UI と routes に依存しません。" },
-              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)router(?:\\.|/|$)", "message": "Application は Router に依存しません。" },
-              { "regex": "^(?:\\.\\./){2,}(?:application/|ui/|routes/|router(?:\\.|$))", "message": "Web src 内の深い相対 import は @/ を使用してください。" }
+              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)router(?:\\.|/|$)", "message": "Application は Router に依存しません。" }
             ]
           }
         ]

@@ -9,7 +9,7 @@ import {
   registerRecoveryKey,
   revokePasskey,
   useVault,
-} from "@/application/vault.client";
+} from "../../application/vault.client";
 import { Field } from "../components.client";
 import { queryKeys } from "../query-client";
 import { run, useAsyncAction } from "../hooks/use-async-action";

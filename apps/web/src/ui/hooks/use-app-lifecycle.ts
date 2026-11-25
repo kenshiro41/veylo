@@ -3,7 +3,7 @@ import {
   initializeBrowserApp,
   subscribeBrowserLifecycle,
   subscribeVaultConnection,
-} from "@/application/lifecycle/browser-lifecycle.client";
+} from "../../application/lifecycle/browser-lifecycle.client";
 
 export function useAppLifecycle(onLocked: () => void) {
   useEffect(initializeBrowserApp, []);

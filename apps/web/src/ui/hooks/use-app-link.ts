@@ -1,11 +1,11 @@
 import { useLayoutEffect, useState } from "react";
-import { report } from "@/application/vault.client";
-import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
+import { report } from "../../application/vault.client";
+import { invitationHashPrefix } from "../../application/workspaces/workspace-invitation.client";
 import {
   type AppLink,
   deviceApprovalHashPrefix,
   readAppLink,
-} from "@/application/app-link.client";
+} from "../../application/app-link.client";
 
 export function useAppLink() {
   const [link, setLink] = useState<AppLink | null>(null);

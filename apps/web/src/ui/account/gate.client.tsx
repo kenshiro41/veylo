@@ -10,7 +10,7 @@ import {
   unlockWithPasskey,
   checkApproval,
   disconnect,
-} from "@/application/vault.client";
+} from "../../application/vault.client";
 import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "../components.client";
 import { Icon } from "../icon";
 import { useAsyncAction } from "../hooks/use-async-action";
