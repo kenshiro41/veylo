@@ -9,7 +9,7 @@ export default defineConfig({
     printWidth: 100,
     ignorePatterns: oxlintConfig.ignorePatterns,
     sortImports: {
-      internalPattern: ["@veylo/", "@/", "/src/"],
+      internalPattern: ["@veylo/", "@/"],
       newlinesBetween: false,
       partitionByComment: true,
       sortSideEffects: false,
