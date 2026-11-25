@@ -3,6 +3,13 @@ name: PR tests
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - '.agents/**/*.md'
+      - '.serena/**'
+      - '.vscode/**'
 
 permissions:
   contents: read
