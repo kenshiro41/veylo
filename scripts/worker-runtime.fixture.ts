@@ -1,4 +1,4 @@
-import { workerRuntimeConfigSchema } from "./deploy-config";
+import { deploymentSettings } from "../apps/web/deployment-settings";
 import { type D1Database } from "@cloudflare/workers-types";
 import { requireValue } from "../tests/fixtures/required";
 import { pageSocketMessageSchema } from "../packages/shared/src/index";
@@ -14,11 +14,7 @@ export let db: D1Database;
 export let peerDevice: string;
 export const runtimeLogs: string[] = [];
 const beforeAllFixture1 = async () => {
-  const config = workerRuntimeConfigSchema.parse(
-    Bun.JSONC.parse(
-      await Bun.file(new URL("../apps/web/wrangler.prod.jsonc", import.meta.url)).text(),
-    ),
-  );
+  const config = deploymentSettings(true);
   const build = await Bun.build({
     entrypoints: [new URL("../apps/api/src/index.ts", import.meta.url).pathname],
     target: "browser",
@@ -31,8 +27,8 @@ const beforeAllFixture1 = async () => {
       {
         config: {
           name: "veylo-runtime-test",
-          compatibilityDate: config.compatibility_date,
-          compatibilityFlags: config.compatibility_flags,
+          compatibilityDate: config.compatibilityDate,
+          compatibilityFlags: config.compatibilityFlags,
           limits: { subrequests: 50 },
           manifest: {
             mainModule: "worker.js",
@@ -48,11 +44,11 @@ const beforeAllFixture1 = async () => {
             FILES: { type: "r2", name: "runtime-test" },
             PAGES: { type: "durable-object", worker: "veylo-runtime-test", exportName: "PageRoom" },
             ...Object.fromEntries(
-              config.ratelimits.map((binding) => [
+              config.rateLimits.map((binding) => [
                 binding.name,
                 {
                   type: "rate-limit" as const,
-                  namespace: binding.namespace_id,
+                  namespace: binding.namespace,
                   simple: binding.simple,
                 },
               ]),
