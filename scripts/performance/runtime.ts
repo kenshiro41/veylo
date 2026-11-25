@@ -6,7 +6,7 @@ import { setup, encryptItem, itemKey, decryptItem, decode } from "../../packages
 import { tokenHash } from "../../packages/auth/src/index";
 import { encryptedItemSchema, requireValue } from "../../packages/shared/src/index";
 import { z } from "zod";
-import { workerRuntimeConfigSchema } from "../deploy-config";
+import { deploymentSettings } from "../../apps/web/deployment-settings";
 import { humanCookie } from "../../tests/fixtures/human";
 
 export const origin = "http://localhost:4318";
@@ -68,14 +68,12 @@ export async function createRuntime(
   metrics: Metric[],
   port = 4318,
 ) {
-  const config = workerRuntimeConfigSchema.parse(
-    Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
-  );
+  const config = deploymentSettings(false);
   const main = {
     config: {
       name: "performance",
-      compatibilityDate: config.compatibility_date,
-      compatibilityFlags: config.compatibility_flags,
+      compatibilityDate: config.compatibilityDate,
+      compatibilityFlags: config.compatibilityFlags,
       manifest: {
         mainModule: "worker.js",
         modules: { "worker.js": { type: "esm" as const, contents: worker } },
@@ -98,11 +96,11 @@ export async function createRuntime(
         FILES: { type: "r2" as const, name: "performance" },
         PAGES: { type: "durable-object" as const, worker: "performance", exportName: "PageRoom" },
         ...Object.fromEntries(
-          config.ratelimits.map((binding) => [
+          config.rateLimits.map((binding) => [
             binding.name,
             {
               type: "rate-limit" as const,
-              namespace: binding.namespace_id,
+              namespace: binding.namespace,
               simple: binding.simple,
             },
           ]),
@@ -124,7 +122,7 @@ export async function createRuntime(
       {
         config: {
           name: "performance-tail",
-          compatibilityDate: config.compatibility_date,
+          compatibilityDate: config.compatibilityDate,
           manifest: {
             mainModule: "tail.js",
             modules: {
