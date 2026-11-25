@@ -29,10 +29,11 @@
     "zustand": "5.1.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.69.1",
+    "@cloudflare/vite-plugin": "2.0.0-rc.5",
     "@vitejs/plugin-react": "6.3.0",
     "oxc-transform-react": "0.156.0",
     "vite": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "cf": "1.0.0-rc.5"
   }
 }
