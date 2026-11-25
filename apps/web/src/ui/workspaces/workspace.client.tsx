@@ -137,7 +137,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
 }
 function selectDocumentItem(state: ReturnType<typeof useVault.getState>) {
   const selected = state.items.find((item) => item.id === state.selected);
-  if (!selected) return undefined;
+  if (!selected) return;
   const { id, title, icon, favorite, parentId } = selected;
   return { id, title, icon, favorite, parentId };
 }

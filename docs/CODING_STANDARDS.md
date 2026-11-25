@@ -8,7 +8,7 @@
 
 ## TypeScriptと境界
 
-`strict: true` を維持する。Worker型は必要な場所からtype importし、ブラウザやBunへグローバル展開しない。Drizzleが要求するD1のグローバル型だけは `worker-types.d.ts` で提供する。ローカル変数は推論し、公開関数・境界・状態の契約には型を付ける。型だけの依存は `import type` または `type` specifierを使う。`any`と非null断言は、検証の代用にしない。
+Worker型は必要な場所からtype importし、ブラウザやBunへグローバル展開しない。Drizzleが要求するD1のグローバル型だけは `worker-types.d.ts` で提供する。ローカル変数は推論し、公開関数・境界・状態の契約には型を付ける。
 
 HTTP、WebSocket、JSON、IndexedDB、バックアップ、復号結果は外部入力として扱う。必要な範囲を `unknown` で受け、Zodまたは型ガードで検証する。`request<T>` の型引数だけでは実行時の検証にならない。
 
@@ -30,7 +30,7 @@ type PushResult =
 
 ## 制御フローと関数
 
-ガード節で処理対象外と異常系を先に扱い、正常系を左から読める形にする。複雑度はclassicで10以下、ブロックの深さは3以下。テストと実行スクリプトにも適用する。抑制コメント、上限変更、条件を隠すだけの関数で数値を回避しない。
+ガード節で処理対象外と異常系を先に扱い、正常系を左から読める形にする。条件を隠すだけの関数で制御フローの複雑さを回避しない。
 
 ```ts
 if (!row) return;
@@ -44,7 +44,7 @@ await save(row.item);
 
 依存方向は [ARCHITECTURE.md](ARCHITECTURE.md) に従う。UIは入力と表示、applicationはユースケース、coreはページの規則、sharedは転送形式、storage/dbは永続化、api-clientは通信、syncは同期手順を所有する。UIから暗号鍵やDBを直接操作しない。APIからSQLを直接組み立てない。
 
-同じ意味のビジネスルールは所有するモジュールへ集約する。似た構文でも、認証条件や互換性の意味が異なれば統合しない。共有は実際の利用箇所が必要とする最小の公開APIに留め、内部ヘルパーはexportしない。依存循環を増やさない。独立した React Hooks とそのテストは `apps/web/src/ui/hooks` に配置し、単一コンポーネント専用の Hook はそのコンポーネントと同じファイルに置く。Web の application と UI は機能別のサブディレクトリに関連する実装・専用テストをまとめる。共通基盤・複数機能の統合点・公開窓口は各レイヤー直下に置く。機能単位の整理では既存ファイル名と公開 API を維持する。
+同じ意味のビジネスルールは所有するモジュールへ集約する。似た構文でも、認証条件や互換性の意味が異なれば統合しない。共有は実際の利用箇所が必要とする最小の公開APIに留め、内部ヘルパーはexportしない。独立した React Hooks とそのテストは `apps/web/src/ui/hooks` に配置し、単一コンポーネント専用の Hook はそのコンポーネントと同じファイルに置く。Web の application と UI は機能別のサブディレクトリに関連する実装・専用テストをまとめる。共通基盤・複数機能の統合点・公開窓口は各レイヤー直下に置く。機能単位の整理では既存ファイル名と公開 API を維持する。
 
 ## エラーと回復
 
@@ -63,7 +63,7 @@ try {
 
 ## 非同期処理とリソース
 
-Promiseはawait、return、または失敗を処理するcatchにつなぐ。`void`だけで拒否を放置しない。イベントハンドラーには既存の `run` / `useAsyncAction` / `syncInBackground` を使う。
+非同期処理の失敗を呼出し元または適切な回復処理へ伝える。イベントハンドラーには既存の `run` / `useAsyncAction` / `syncInBackground` を使う。
 
 通信は既存の期限・中止を維持し、再送は同じmutation IDで行う。リトライは既存のバックオフと上限を守り、権限喪失では停止する。新しい並行処理・キャッシュは実測や要件があるときだけ追加する。
 
@@ -77,15 +77,15 @@ if (epoch !== generation) throw new Error("保管庫はロックされていま�
 
 ## 状態とReact
 
-永続化された暗号文とoutbox、メモリ内の復号済み文書、UIの入力状態の所有者を明確にする。派生値は計算する。別の状態から導出する値をeffectでコピーしない。フォームを切り替えるときは適切なkeyや所有コンポーネントで入力を初期化する。
+永続化された暗号文とoutbox、メモリ内の復号済み文書、UIの入力状態の所有者を明確にする。派生値は計算する。フォームを切り替えるときは適切なkeyや所有コンポーネントで入力を初期化する。
 
-Hooksは無条件に同じ順序で呼び、依存配列に実際の参照を含める。effectは外部との購読・同期と後始末に使う。コールバックは最新値が必要な理由を明確にし、不要なref・memoを増やさない。
+effectは外部との購読・同期と後始末に使う。コールバックは最新値が必要な理由を明確にし、不要なref・memoを増やさない。
 
 編集は `updatePage(id, changes)` に変更した値だけ渡し、遅延保存が古いタイトルやタグを上書きしないようにする。世代・変更連番・単一の書込み列で順序を守り、同期失敗を成功表示しない。
 
 ## 命名とコメント
 
-変数・関数はcamelCase、型・コンポーネントはPascalCase。整形はVite+内包のOxfmtを使い、ルート `vite.config.ts` の `fmt` で幅100を指定する。インデント2スペース、二重引用符、セミコロンなどはOxfmtの既定値に従う。既存のファイル名（`*.client.ts(x)`、`use-*.ts`、`*.test.ts`）を維持する。Booleanは `approved` / `pending` / `is...` / `has...` など判定内容が分かる名前にする。`data` / `result` は近い範囲に限り、役割が違う値には名前を付ける。
+変数・関数はcamelCase、型・コンポーネントはPascalCase。既存のファイル名（`*.client.ts(x)`、`use-*.ts`、`*.test.ts`）を維持する。Booleanは `approved` / `pending` / `is...` / `has...` など判定内容が分かる名前にする。`data` / `result` は近い範囲に限り、役割が違う値には名前を付ける。
 
 コメントは設計意図、互換性、セキュリティや実行環境の制約を説明する。処理の逐語訳は不要。公開APIで型と名前だけでは伝わらない制約にはJSDocを付け、変更時に説明も更新する。
 
@@ -99,22 +99,11 @@ Hooksは無条件に同じ順序で呼び、依存配列に実際の参照を含
 
 ## 品質コマンドと設定
 
-`.oxlintrc.json` が設定の唯一の情報源。Vite+の既定設定探索に依存せず、`scripts/run.ts` が明示的に選択する。OxlintとtsgolintはVite+とlockfileの版で固定する。
+Lintルール・閾値・例外は `.oxlintrc.json`、TypeScriptの型検査設定は各 `tsconfig.json`、整形はルート `vite.config.ts` の `fmt` を正本とする。設定値は文書に転記しない。`scripts/run.ts` がLint設定を明示的に選択する。
 
-| コマンド                                | 用途                                                                 |
-| --------------------------------------- | -------------------------------------------------------------------- |
-| `bun run lint`                          | 全体の通常Lint（complexity 10 classic / max-depth 3、いずれもerror） |
-| `bun run lint:types`                    | 通常ルールに加え、tsgolintでPromise・unsafe操作などを検査            |
-| `bun run lint:fix`                      | 安全な自動修正。差分を読み、型チェックと関連テストを再実行           |
-| `bun run format <path...>`              | 変更ファイルをOxfmtで整形（検査のみは末尾に `--check`）              |
-| `bun run typecheck`                     | Bunのstrict型チェック                                                |
-| `bun run ci`                            | 型チェック、通常/型情報Lint、運用・Cloudflareテスト                  |
-| `bun run test:coverage`                 | 全Unit / Integration / UIと既存カバレッジ基準                        |
-| `bun run test:e2e` / `bun run test:pwa` | ブラウザ操作 / 本番ビルドとオフライン動作                            |
+Lint例外は必要なルールと対象ファイルに限定して `overrides` で管理する。インラインのLint抑制コメントは禁止する。既存の品質基準を満たすための実装改善を優先する。
 
-TypeScript、React Hooks、Promise、importと既定correctnessルールを有効にする。`no-eval` / `no-implied-eval` / `no-new-func` / `no-proto` をerrorにする。Lintは認可・暗号・競合の正しさを証明しないため、[SECURITY.md](SECURITY.md)の不変条件とテストを併用する。
-
-導入確認: [complexity](https://oxc.rs/docs/guide/usage/linter/rules/eslint/complexity.html)、[max-depth](https://oxc.rs/docs/guide/usage/linter/rules/eslint/max-depth.html)、[型情報とtsgolint](https://oxc.rs/docs/guide/usage/linter/type-aware.html)、[Vite+の設定選択](https://viteplus.dev/guide/lint)。導入済み版で実行して確認する。
+検証コマンドと実行記録は [VERIFICATION.md](VERIFICATION.md) を参照する。Lintで証明できない認可・暗号・競合の正しさは [SECURITY.md](SECURITY.md) の不変条件とテストで確認する。
 
 最終レビューでは、要求外の変更、不要な抽象化や依存、検証の弱化、形式や公開動作の変更、エラーや後始末の欠落がないか確認する。残す課題は既存Issueとの重複を調べ、再現条件・根拠・影響範囲・優先度・完了条件をGitHub Issueへ登録する。進捗や未対応TODOの正本はIssueとし、仕様書・ADRには実装済みの契約と採用判断を記録する。
 

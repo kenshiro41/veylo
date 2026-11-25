@@ -367,7 +367,7 @@ function usePendingDeviceReview(target: Device, onCompleted: (message: string) =
 function verificationErrorMessage(status: VerificationState["status"]) {
   if (status === "missing-keys") return "承認対象端末の公開鍵が登録されていません";
   if (status === "mismatch") return "承認対象端末の公開鍵とフィンガープリントが一致しません";
-  return undefined;
+  return;
 }
 
 function PendingDeviceReview({
