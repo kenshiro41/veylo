@@ -52,6 +52,45 @@ DB の初期化とデバイス承認済み状態の準備は計測区間の外�
 
 10,000 件、履歴 1,000 版、10 端末、追加 HTTP 遅延 100 ms の `profile` 1 試行でも、初回 10,999 イベント、差分 100 イベント、10 接続への配信と 2 端末の編集収束を確認しました。無操作の観測時間はこの試行だけ 1 秒に短縮しました。
 
+### Issue #4 のローカル比較
+
+2026-11-25、Ubuntu 24.04.5 x64（Ryzen 9 3900X）、Bun 1.4.4、Chromium 159.0.8154.6、Miniflare 5.20261103.0-beta。基準コミットは `10bdb8ba4999e8b30ae2bfe3041b3df38d3edd97`。ブラウザー計測は 1,000 件、履歴 1 版、3 端末、追加遅延 0 ms、アイドル 1 秒、各モード 3 試行です。
+
+```sh
+PERF_MODE=timing PERF_IDLE_MS=1000 bun run perf > /tmp/veylo-timing.json
+PERF_MODE=profile PERF_IDLE_MS=1000 bun run perf > /tmp/veylo-profile.json
+bun --preload ./scripts/bun-compat.ts scripts/performance/selective-sync.ts > /tmp/veylo-selective.json
+bun --preload ./scripts/bun-compat.ts scripts/performance/sync-push.ts > /tmp/veylo-sync-push.json
+```
+
+| 操作             | p50 / p95（ms） | D1 文 / 読取行 / 書込行 | HTTP 件数 / B | DO fetch |  WS 受信 / 送信 / B |
+| ---------------- | --------------: | ----------------------: | ------------: | -------: | ------------------: |
+| 1 件編集         |       308 / 318 |             9 / 45 / 39 |         0 / 0 |        0 |       3 / 3 / 5,113 |
+| 連続入力         |   1,560 / 1,586 |          27 / 162 / 108 |         0 / 0 |        0 |      9 / 9 / 16,995 |
+| 再接続           |   1,771 / 1,930 |            24 / 117 / 0 |         0 / 0 |        3 |       9 / 9 / 4,074 |
+| 初回同期         |   7,443 / 7,491 |         69 / 18,588 / 0 |       3 / 405 |        6 | 36 / 36 / 2,195,526 |
+| 差分 100 件同期  |     926 / 1,002 |          24 / 1,893 / 0 |     6 / 1,684 |        0 |     6 / 6 / 219,363 |
+| 2 端末の同時編集 |     970 / 1,003 |           39 / 372 / 72 |         0 / 0 |        0 |    12 / 18 / 74,783 |
+
+遅延は `timing` の操作時間、通信と D1 は `profile` の 3 試行合計です。HTTP からは WS アップグレードを除き、WS と HTTP のバイト数はペイロードだけを数えます。初回・差分の同期イベントはすべて WS で取得し、計上された HTTP は鍵・Workspace 一覧の確認でした。初回同期の D1 読取 18,588 行のうち 18,495 行は、`events_navigation_cursor` を使用するナビゲーション同期の SELECT でした。この読取数から初回同期の経過時間やエッジ CPU は推定できません。ローカル Tail の CPU は両ランタイムとも取得できませんでした。
+
+CAS の UPDATE が `WHERE` で照合済みのページ ID を SET に含めていたため、SQLite は既存履歴の外部キーを更新ごとに検査していました。100 保存の内訳は、セッション・端末の照会 200 行、保管庫照会 100 行、INSERT とトリガー 6 行、99 回の UPDATE とトリガー 10,692 行、保存済みイベントの読戻し 200 行、DO の送信者・受信者の再認可 600 行でした。SET を変更可能な列に絞ると、UPDATE の実行計画から `revisions_item` の探索 2 回が消えます。99 回の UPDATE は 10,692 → 594 読取行、1,287 → 1,089 書込行でした。トリガーにより作られた全 100 版は修正の前後で取得できました。
+
+基準コミットと本節を追加した v0.1.98 のコミットを、同じホストで上記の `sync-push.ts` と `selective-sync.ts` を使って比較しました。HTTP は 100 POST とカーソル通知、WS は本文のみを 30 回更新する選択購読です。HTTP の遅延は応答と ACK の照合まで、WS の遅延は同じページで受信側の復号まで、別ページで送信側の ACK までです。
+
+| 操作                |    p50 / p95（ms）前 → 後 | D1 文 前 → 後 | 読取行 前 → 後 | 書込行 前 → 後 | HTTP 件数 / B | DO fetch | WS 受信 / 送信 |      WS B 前 → 後 |
+| ------------------- | ------------------------: | ------------: | -------------: | -------------: | ------------: | -------: | -------------: | ----------------: |
+| HTTP 同一ページ     | 23.8 / 38.5 → 27.0 / 38.2 |     500 → 500 | 11,798 → 1,700 |  1,300 → 1,102 |  100 / 82,882 |      100 |        0 / 100 |     7,600 → 7,600 |
+| HTTP 異なるページ   | 22.4 / 31.5 → 21.5 / 31.4 |     400 → 400 |  1,100 → 1,100 |  1,300 → 1,300 |  100 / 82,594 |      100 |          0 / 0 |             0 → 0 |
+| WS 同じページを購読 | 24.3 / 39.1 → 22.9 / 34.7 |     120 → 120 |    1,410 → 420 |      360 → 300 |         0 / 0 |        0 |        30 / 60 | 397,155 → 397,431 |
+| WS 別ページを購読   | 16.3 / 22.8 → 13.9 / 25.2 |       90 → 90 |    1,290 → 300 |      360 → 300 |         0 / 0 |        0 |        30 / 30 | 199,407 → 199,407 |
+
+HTTP 回数・ペイロード、DO fetch、WS フレームは前後で同数です。WS バイト数には合成暗号文ごとのサイズ差が含まれます。別ページの 30 送信は送信元への ACK で、別ページの端末への本文配信は両試行とも 0 件でした。HTTP 同一ページの D1 読取は約 86% 減りました。ローカルの操作時間は条件ごとに増減しており、遅延改善の判定にはエッジでの再測定が必要です。
+
+HTTP の成功応答では、過去の PERF-05 の Queues 集約に代わり、現行の `waitUntil` 経路で 1 保存につき 1 回 DO を呼びます。1 件の同一 mutation ID の再送では 4 文、12 読取行、0 書込行、1 DO fetch、競合では 5 文、12 読取行、0 書込行、0 DO fetch を観測しました。再送時の通知は ACK 喪失や通知失敗後の配送回復に使われるため維持します。
+
+採用した変更は CAS の更新列の限定です。現在のセッション・端末・Workspace 権限を確認する照会は各境界で維持します。Turnstile の期限切れは未認証の入口を拒否し、認証済み同期と WS は有効なセッション、端末、Workspace 権限で検査します。DO SQLite への移管、DB 分離、HTTP 集約の再導入は、エッジの CPU・課金量・再接続の比較が揃うまで保留します。
+
 ## Cloudflare 上での計測
 
 専用の検証環境で同じ操作を一種類ずつ実行し、操作名・試行数・UTC 開始/終了時刻を控えます。時間窓ごとに検証用 Worker、D1、DO、R2 に絞って集計を取得します。
@@ -62,6 +101,90 @@ DB の初期化とデバイス承認済み状態の準備は計測区間の外�
 - R2 のクラス A/B 操作と保存量を同じ時間窓で取得します。このメモ負荷には添付操作がないため、ローカルの R2 操作は 0 件です。[R2 メトリクス](https://developers.cloudflare.com/r2/platform/metrics-analytics/)
 
 利用量は操作の合計を `PERF_SAMPLES` で割って比較します。無操作時は `idle`、1 保存は `saveMemo` の集計を用います。テスト用の 1 セッションを解除・一覧・閲覧・保存各 1 回とアイドル 1 区間と定義し、1 日アクティブユーザー相当量は明示したセッション数（例では 1）を掛けます。これはテスト上の利用量で、請求額を算出する場合は検証環境の課金指標と契約プランを使います。
+
+### API ホットパスの比較条件
+
+検証用の Worker・D1・R2・DO を本番から分離し、合成データと通常の認証・承認を使います。同じデータ量、接続端末数、クライアントの場所、接続・認可の状態で、比較する各コミットを実行します。初期データの作成と対象操作に含まれない接続は測定区間の前に済ませます。UTC の分境界にそろえた区間を操作ごとに確保し、通知の完了まで含めます。エッジの集計は区間終了後に反映を確認して取得します。
+
+| 操作                 | 開始状態と完了条件                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| 1 件編集・連続入力   | 同じページを開いた状態で編集し、ACK と同期完了を確認する                                       |
+| 別ページ閲覧中の端末 | 受信側の購読を別ページに切り替えてから送信側で本文だけを編集し、受信側へのフレーム数を確認する |
+| 再接続               | 接続を閉じて 1 件更新し、再接続した端末が欠落分を受信するまでを測る                            |
+| 初回・差分同期       | 初回はカーソルなし、差分は初回同期後に追加した 100 イベントを取得する                          |
+| 複数端末             | 同一ページを開いて同時に編集し、双方の更新が両端末で確認できるまでを測る                       |
+| HTTP フォールバック  | WS を切断した状態で HTTP 保存し、同じ mutation ID の再送を別区間で測る                         |
+
+クライアントで実行ごとの完了時間と HTTP / WS の件数・ペイロードのバイト数だけを記録します。Workers の応答ボディ集計と DO の WS メッセージ数はクライアント側の記録と照合します。WS のバイト数はクライアント側で計測します。
+
+以下のクエリを GraphQL Analytics API に送ります。変数はアカウント、検証 Worker 名、D1 ID、DO namespace ID、UTC 区間の開始・終了です。全区間の Worker CPU 分位（µs）を比較し、区間ごとの分位を平均しません。DO の `duration` は GB 秒で、`cpuTime` は µs の合計です。D1 の statement 数には `readQueries` と `writeQueries` を使います。WRITE のトリガー・索引の負荷は `rowsWritten` に現れます。
+
+```graphql
+query HotPath(
+  $account: string
+  $worker: string
+  $db: string
+  $room: string
+  $start: string
+  $end: string
+) {
+  viewer {
+    accounts(filter: { accountTag: $account }) {
+      workersInvocationsAdaptive(
+        limit: 1
+        filter: { scriptName: $worker, datetime_geq: $start, datetime_lt: $end }
+      ) {
+        sum {
+          requests
+          errors
+          subrequests
+          responseBodySize
+        }
+        quantiles {
+          cpuTimeP50
+          cpuTimeP95
+        }
+      }
+      d1AnalyticsAdaptiveGroups(
+        limit: 1
+        filter: { databaseId: $db, datetime_geq: $start, datetime_lt: $end }
+      ) {
+        sum {
+          readQueries
+          writeQueries
+          rowsRead
+          rowsWritten
+        }
+      }
+      durableObjectsInvocationsAdaptiveGroups(
+        limit: 100
+        filter: { namespaceId: $room, datetime_geq: $start, datetime_lt: $end }
+      ) {
+        dimensions {
+          type
+        }
+        sum {
+          requests
+          errors
+        }
+      }
+      durableObjectsPeriodicGroups(
+        limit: 1
+        filter: { namespaceId: $room, datetime_geq: $start, datetime_lt: $end }
+      ) {
+        sum {
+          cpuTime
+          duration
+          inboundWebsocketMsgCount
+          outboundWebsocketMsgCount
+        }
+      }
+    }
+  }
+}
+```
+
+アカウントの GraphQL スキーマで 4 データセットと上記クエリの実行を確認しました。Workers・D1・R2 のリソース API は権限不足で、隔離した検証環境での負荷と実測値の取得は未実施です。
 
 ## PERF-02 同期取得のクエリ最適化（実装済み・ローカル計測済み）
 
@@ -226,6 +349,8 @@ Workers CPU、課金対象の DO 稼働時間、Cloudflare 上の転送量は両
 WS 保存前のセッション・端末の確認と保管庫取得を同じ SELECT にまとめました。HTTP 通知では送信元と接続中の受信者を同じ SQL 文で照合します。受信候補のハッシュは 16,384 件ごとに JSON 引数にまとめ、D1 の文字列長とパラメータ数の制限に収めます。ping と書き込み時の認可は D1 で確認し、配信時は受信者の最新のセッション・共有参加資格と Turnstile の期限を検証します。 [D1 の上限](https://developers.cloudflare.com/d1/platform/limits/)
 
 ### PERF-05 HTTP 通知の集約
+
+この比較は Queues を利用していた時点のものです。現行の同期通知は `ed932e4` で直接 DO 配信に切り替わっています。
 
 `scripts/performance/sync-push.ts` の `samePage100` と `offline100` を使い、変更前の `f7d3765` と変更後をローカル workerd / D1 で比較しました。同一ページでは1端末が新規保存1件と連続更新99件を逐次 POST し、別の承認済み端末1台が WebSocket で受信します。異なるページのケースでは接続を開かずに100件を保存しました。DO 呼出は接続開始を除いた通知のみ、D1 呼出は受信端末の復旧 pull を除いた値です。
 

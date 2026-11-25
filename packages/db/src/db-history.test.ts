@@ -1,6 +1,7 @@
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 import { D1ItemRepository } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
+import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import { expect, it } from "vite-plus/test";
 registerFixtureHooks();
 it("authorizes each history page against the current session and membership", async () => {
@@ -40,4 +41,36 @@ it("authorizes each history page against the current session and membership", as
   );
   await accounts.removeSession(member.sessionHash);
   await expect(history.pull(member.bundle.id, 0)).rejects.toThrow("SESSION_EXPIRED");
+});
+
+it("updates a page without reading through its previous revisions", async () => {
+  const owner = await register();
+  const vaultId = owner.bundle.vaults[0].id;
+  const page = mutation(vaultId);
+  const writeReads: number[] = [];
+  const repository = new D1ItemRepository(
+    {
+      ...d1,
+      async batch<T>(statements: D1PreparedStatement[]) {
+        const result = await d1.batch<T>(statements);
+        writeReads.push(result[0].meta.rows_read);
+        return result;
+      },
+    },
+    owner.sessionHash,
+  );
+  await repository.push(owner.bundle.id, page);
+  for (let version = 1; version <= 20; version++) {
+    const edit = mutation(vaultId, page.item.id, version);
+    expect(await repository.push(owner.bundle.id, edit)).toMatchObject({
+      ok: true,
+      event: { version: version + 1, item: edit.item },
+    });
+  }
+  const history = await repository.pull(owner.bundle.id, 0);
+  expect(history.events.map((event) => event.version)).toEqual(
+    Array.from({ length: 21 }, (_, index) => index + 1),
+  );
+  expect(writeReads[1]).toBeGreaterThan(0);
+  expect(writeReads.slice(1)).toEqual(Array<number>(20).fill(writeReads[1]));
 });

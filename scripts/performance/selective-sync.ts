@@ -14,6 +14,7 @@ import { buildWorker, createRuntime, type Metric, origin, password, seed } from 
 import { summary, type Result } from "./report";
 
 const samples = 30;
+const baseline = process.argv[2];
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
 type Socket = NonNullable<Awaited<ReturnType<Runtime["dispatchFetch"]>>["webSocket"]>;
 type Scenario = Awaited<ReturnType<typeof prepare>>;
@@ -77,7 +78,7 @@ async function prepare(worker: string, details: boolean, metrics: Metric[], sele
   const db = await runtime.getD1Database("DB");
   const migrations = selective
     ? undefined
-    : pathToFileURL(resolvePath(baseline, "packages/db/migrations") + "/");
+    : pathToFileURL(resolvePath(requireValue(baseline), "packages/db/migrations") + "/");
   const { bundle, tokens, clearance } = await seed(db, 2, migrations);
   const vaultId = requireValue(bundle.vaults[0]).id;
   const key = itemKey(await unlock(bundle, password), { vaultId, keyVersion: 1 });
@@ -184,18 +185,20 @@ async function confirmDelivery(
   };
 }
 
-const baseline = requireValue(process.argv[2]);
-const built = await Bun.build({
-  entrypoints: [resolvePath(baseline, "scripts/performance/worker.ts")],
-  target: "browser",
-  format: "esm",
-});
-if (!built.success) throw new AggregateError(built.logs);
-const workers = [await requireValue(built.outputs[0]).text(), await buildWorker()];
+async function buildBaseline(directory: string) {
+  const built = await Bun.build({
+    entrypoints: [resolvePath(directory, "scripts/performance/worker.ts")],
+    target: "browser",
+    format: "esm",
+  });
+  if (!built.success) throw new AggregateError(built.logs);
+  return requireValue(built.outputs[0]).text();
+}
+
 const results = [];
-for (const selective of [false, true]) {
+for (const selective of baseline ? [false, true] : [true]) {
+  const worker = selective ? await buildWorker() : await buildBaseline(requireValue(baseline));
   for (const details of [false, true]) {
-    const worker = workers[Number(selective)];
     const resultsByPage = [
       await measure(worker, selective, true, details),
       await measure(worker, selective, false, details),

@@ -95,9 +95,6 @@ export class D1ItemRepository implements ItemRepository {
   async push(userId: string, mutation: Mutation, actorId = userId) {
     const e = mutation.item;
     const row = {
-      id: e.id,
-      userId,
-      vaultId: e.vaultId,
       revisionId: e.revisionId,
       cryptoVersion: e.cryptoVersion,
       keyVersion: e.keyVersion,
@@ -122,6 +119,7 @@ export class D1ItemRepository implements ItemRepository {
             .onConflictDoNothing()
         : this.db
             .update(schema.items)
+            // Reassigning the primary key makes SQLite recheck every revision's foreign key.
             .set(row)
             .where(
               and(
