@@ -11,7 +11,6 @@ import {
   changePassword,
   enableDeviceKeyAccess,
   unlock,
-  unwrapAccessKeyWithPasskey,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
 import {
@@ -32,12 +31,10 @@ import {
   isReauthRequiredError,
 } from "../vault-core.client";
 import {
-  claimDeviceAccessKey,
   createSelfDeviceGrant,
   loadDeviceIdentity,
   openRuntimeVak,
   sealRuntimeVak,
-  storeSelfDeviceGrant,
 } from "../devices/device-identity.client";
 import {
   assertPasskey,
@@ -48,6 +45,8 @@ import {
   withSessionChange,
   type PasskeyKey,
 } from "./passkeys.client";
+
+import { tryClaimGrant, unwrapForOpen, unwrapWithPrfOrGrant } from "./vault-passkey-grants.client";
 
 const set = useVault.setState;
 const MISSING_GRANT_MESSAGE =
@@ -106,8 +105,8 @@ export class VaultAccount {
     const target = pendingKeys?.bundle ?? bundle;
     if (!target?.passkeyAccess) throw new Error("パスキー解除に対応していない保管庫です");
     const vakBytes = credential
-      ? await this.unwrapWithPrfOrGrant(target, credential, session)
-      : await this.tryClaimGrant(session, target.passkeyAccess.keyVersion ?? 1);
+      ? await unwrapWithPrfOrGrant(target, credential, session)
+      : await tryClaimGrant(session, target.passkeyAccess.keyVersion ?? 1);
     if (!vakBytes) throw new Error(MISSING_GRANT_MESSAGE);
     try {
       this.actions().assertNotLocked(epoch);
@@ -258,79 +257,12 @@ export class VaultAccount {
     this.runtime.pendingPasskey = undefined;
   };
 
-  private async tryClaimGrant(session: Session, expectedAccessKeyVersion?: number) {
-    const identity = await loadDeviceIdentity();
-    if (!identity || identity.deviceId !== session.deviceId) return;
-    try {
-      return await claimDeviceAccessKey(identity, session.userId, expectedAccessKeyVersion);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return;
-      throw error;
-    }
-  }
-
-  private async maybeUploadSelfGrant(
-    session: Session,
-    vakBytes: Uint8Array,
-    accessKeyVersion: number,
-  ) {
-    if (session.hasGrant) return;
-    const identity = await loadDeviceIdentity();
-    if (!identity || identity.deviceId !== session.deviceId) return;
-    await storeSelfDeviceGrant(identity, session.userId, vakBytes, accessKeyVersion).catch(
-      () => {},
-    );
-  }
-
-  private async unwrapViaPasskeyAndUploadGrant(
-    target: KeyBundle,
-    credential: PasskeyKey,
-    session: Session,
-    expectedVersion: number,
-  ) {
-    const vakBytes = await unwrapAccessKeyWithPasskey(target, credential);
-    try {
-      await this.maybeUploadSelfGrant(session, vakBytes, expectedVersion);
-      return vakBytes;
-    } catch (error) {
-      vakBytes.fill(0);
-      throw error;
-    }
-  }
-
-  private async unwrapWithPrfOrGrant(target: KeyBundle, credential: PasskeyKey, session: Session) {
-    const expectedVersion = target.passkeyAccess?.keyVersion ?? 1;
-    try {
-      return await this.unwrapViaPasskeyAndUploadGrant(
-        target,
-        credential,
-        session,
-        expectedVersion,
-      );
-    } catch (error) {
-      if (session.hasGrant !== false) {
-        const claimed = await this.tryClaimGrant(session, expectedVersion);
-        if (claimed) return claimed;
-      }
-      throw error;
-    }
-  }
-
-  private async unwrapForOpen(
-    target: KeyBundle,
-    proof: NonNullable<VaultRuntime["pendingPasskey"]>,
-    session: Session,
-  ) {
-    if (proof.credential) return this.unwrapWithPrfOrGrant(target, proof.credential, session);
-    return this.tryClaimGrant(session, target.passkeyAccess?.keyVersion ?? 1);
-  }
-
   private async unwrapForAutoOpen(
     ready: NonNullable<ReturnType<VaultAccount["canAutoOpen"]>>,
     explicit: boolean,
   ) {
     try {
-      return await this.unwrapForOpen(ready.target, ready.proof, ready.session);
+      return await unwrapForOpen(ready.target, ready.proof, ready.session);
     } catch (error) {
       if (!explicit && isReauthRequiredError(error)) return;
       throw error;

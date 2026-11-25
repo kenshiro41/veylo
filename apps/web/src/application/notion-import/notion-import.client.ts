@@ -1,7 +1,8 @@
-import { recordSchema, requireValue } from "@veylo/shared";
+import { requireValue } from "@veylo/shared";
 import { type Item, createItem, itemSchema } from "@veylo/core";
 import { BlockNoteEditor } from "@blocknote/core";
 import { Unzip, UnzipInflate } from "fflate";
+import { importContentRewriter, importLinkResolver, sourceId } from "./notion-import-links.client";
 const MB = 1024 * 1024;
 const MAX_TOTAL = 64 * MB;
 const MAX_FILES = 5000;
@@ -148,25 +149,9 @@ function csvRows(text: string) {
   if (width * rows.length > 50000) throw new Error("CSVのセル数が多すぎます");
   return rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ""));
 }
-const sourceId = (path: string) =>
-  path
-    .match(/([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\.[^/.]+)?$/i)?.[1]
-    .replaceAll("-", "")
-    .toLowerCase();
 const stem = (path: string) => path.replace(/\.(md|markdown|csv)$/i, "");
 const filenameTitle = (path: string) =>
   requireValue(stem(path).split("/").at(-1)).replace(/\s+[0-9a-f]{32}$/i, "");
-function relativePath(source: string, target: string) {
-  const parts = source.split("/").slice(0, -1);
-  for (const part of target.normalize("NFC").split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      if (!parts.length) return;
-      parts.pop();
-    } else parts.push(part);
-  }
-  return parts.join("/");
-}
 function importedParent(path: string, parents: Map<string, string>) {
   let directory = path.slice(0, path.lastIndexOf("/"));
   if (!path.includes("/")) directory = "";
@@ -229,119 +214,6 @@ function parseImportedPage(
   } else {
     parseMarkdownPage(item, editor, text);
   }
-}
-type ResolveImportLink = (url: string, media: boolean) => string | undefined;
-interface ImportLinks {
-  files: Map<string, Uint8Array>;
-  pages: Map<string, Item>;
-  ids: Map<string, string>;
-  attachments: Map<string, { reference: string; bytes: Uint8Array }>;
-  warnings: Set<string>;
-}
-function importLinkResolver(path: string, pageId: string, context: ImportLinks): ResolveImportLink {
-  const { files, pages, ids, attachments, warnings } = context;
-  const externalLink = (url: string, media: boolean) => {
-    if (/^https?:/i.test(url)) {
-      const parsed = new URL(url);
-      const notion =
-        /(^|\.)notion\.(so|site|com)$/i.test(parsed.hostname) && sourceId(parsed.pathname);
-      if (notion && ids.has(notion))
-        return { handled: true as const, url: `#page=${ids.get(notion)}` };
-      if (media) warnings.add("外部の画像・動画は自動取得せず、リンクとして取り込みました。");
-      return { handled: true as const, url };
-    }
-    if (/^(mailto|tel):/i.test(url) && !media) return { handled: true as const, url };
-    if (/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(url)) {
-      warnings.add("安全でないリンクを除去しました。");
-      return { handled: true as const, url: undefined };
-    }
-    return { handled: false as const, url: undefined };
-  };
-  const resolve = (url: string, media: boolean): string | undefined => {
-    const external = externalLink(url, media);
-    if (external.handled) return external.url;
-    if (url.startsWith("#")) return `#page=${pageId}`;
-    const target = url.split(/[?#]/)[0];
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(target);
-    } catch {
-      decoded = target;
-    }
-    const candidates = [relativePath(path, decoded), relativePath(path, target)];
-    const found = candidates.find((p) => p !== undefined && files.has(p));
-    if (found === undefined) {
-      warnings.add(`参照先が見つかりません: ${url.slice(0, 180)}`);
-      return;
-    }
-    const page = pages.get(found);
-    if (page) return `#page=${page.id}`;
-    let asset = attachments.get(found);
-    if (!asset) {
-      asset = { reference: crypto.randomUUID(), bytes: requireValue(files.get(found)) };
-      attachments.set(found, asset);
-    }
-    return media ? `veylo-file:${asset.reference}` : `#file=${asset.reference}`;
-  };
-  return resolve;
-}
-function mediaName(value: unknown, fallback: string) {
-  return typeof value === "string" && value ? value : fallback;
-}
-function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink) {
-  const props = recordSchema.parse(node.props);
-  const original = typeof props.url === "string" ? props.url : "";
-  const url = resolve(original, true);
-  if (!url?.startsWith("veylo-file:"))
-    return {
-      type: "paragraph",
-      content: url
-        ? [
-            {
-              type: "link",
-              href: url,
-              content: [{ type: "text", text: mediaName(props.name, "添付ファイル"), styles: {} }],
-            },
-          ]
-        : [
-            {
-              type: "text",
-              text: mediaName(props.name, "参照先が見つからない添付ファイル"),
-              styles: {},
-            },
-          ],
-    };
-  const name = requireValue(original.split("/").at(-1));
-  return {
-    ...node,
-    type: /\.(svg|html?)$/i.test(name) ? "file" : node.type,
-    props: { ...props, url, name: props.name || name },
-  };
-}
-function importContentRewriter(resolve: ResolveImportLink) {
-  const rewrite = (value: unknown): unknown => {
-    if (Array.isArray(value))
-      return (value as unknown[]).flatMap((entry) => {
-        const next = rewrite(entry);
-        return typeof entry === "object" &&
-          entry !== null &&
-          "type" in entry &&
-          entry.type === "link" &&
-          Array.isArray(next)
-          ? (next as unknown[])
-          : [next];
-      });
-    if (typeof value !== "object" || value === null) return value;
-    const node = recordSchema.parse(value);
-    if (node.type === "link" && typeof node.href === "string") {
-      const href = resolve(node.href, false);
-      return href ? { ...node, href } : node.content;
-    }
-    if (typeof node.type === "string" && ["image", "video", "audio", "file"].includes(node.type))
-      return rewriteMedia(node, resolve);
-    return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, rewrite(child)]));
-  };
-  return rewrite;
 }
 export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const files = await readFiles(file);
