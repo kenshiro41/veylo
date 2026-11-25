@@ -18,16 +18,16 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 
 ## 2. バックエンド：Cloudflare Observability
 
-### 設定（Wrangler）
+### 設定（cf）
 
-- 開発環境（[apps/web/wrangler.dev.jsonc](../apps/web/wrangler.dev.jsonc)）:
-  - `observability.enabled: true`、`redact_query_string: true`、`logs.head_sampling_rate: 1`、`traces.head_sampling_rate: 1`
-- 本番環境（[apps/web/wrangler.prod.jsonc](../apps/web/wrangler.prod.jsonc)）:
-  - `observability.enabled: true`、`redact_query_string: true`
-  - `logs`: `{ "enabled": true, "head_sampling_rate": 1, "invocation_logs": true }`
-  - `traces`: `{ "enabled": true, "head_sampling_rate": 0.1 }`
+- 開発環境（[deployment-settings.ts](../apps/web/deployment-settings.ts), development）:
+  - `observability.enabled: true`、`redactQueryString: true`、`logs.headSamplingRate: 1`、`traces.headSamplingRate: 1`
+- 本番環境（[deployment-settings.ts](../apps/web/deployment-settings.ts), prod）:
+  - `observability.enabled: true`、`redactQueryString: true`
+  - `logs`: `{ "enabled": true, "headSamplingRate": 1, "invocationLogs": true }`
+  - `traces`: `{ "enabled": true, "headSamplingRate": 0.1 }`
 
-`redact_query_string: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
+`redactQueryString: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
 
 ### 構造化ログのフィールドと分類
 
@@ -50,7 +50,7 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 
 - **エラー（`level: "error"`）および拒否・競合（`level: "warn"`）**: サンプリング率 **100%（全件記録）**。
 - **高頻度の正常系（`level: "info"` の `sync_pull` / `sync_push` / `ws_connect` / `ws_push` / `ws_read`）**: アプリケーション層のサンプリング率 **5%（`0.05`）** で記録し、同期 ACK 遅延（`duration_ms`）や D1 書き込み回数（`d1_writes`）の分布を把握しつつログ量を抑えます。
-- **トレース（`traces`）**: 本番 `head_sampling_rate: 0.1`（10%）。
+- **トレース（`traces`）**: 本番 `headSamplingRate: 0.1`（10%）。
 
 ## 3. フロントエンド：PostHog Error Tracking
 
@@ -98,7 +98,7 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
   - Workers Paid: **30日間**
 - **監視・課金管理**:
   - Cloudflare ダッシュボードの **Workers & Pages → Observability** で `error_code != null`、`operation`、`app_version`、`duration_ms` をクエリして障害と同期遅延を確認します。
-  - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `wrangler.prod.jsonc` の `traces.head_sampling_rate`（現在 `0.1`）または `logs.invocation_logs: false` に調整します。
+  - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `deployment-settings.ts` の `traces.headSamplingRate`（現在 `0.1`）または `logs.invocationLogs: false` に調整します。
 
 ### PostHog Error Tracking
 
