@@ -1,5 +1,9 @@
 # PERF-01 パフォーマンス計測
 
+> 履歴アーカイブ（2026-11-26 時点で保存）。以下は過去の複数の計測・設計検討の記録であり、現在の仕様・実行手順・性能保証ではありません。性能検証はリポジトリの [AGENTS.md](../../AGENTS.md) と [performance-verify Skill](../../.agents/skills/performance-verify/SKILL.md) に従ってください。過去のリモート計測手順は自動実行対象ではありません。
+
+本書は計測条件・比較値の履歴です。対象 Issue・コミット・環境に対応する節だけを参照してください。旧テーブル・旧同期経路を含む数値は当時の比較であり、現行仕様は [ARCHITECTURE.md](../ARCHITECTURE.md)、現行の検証方法は [VERIFICATION.md](../VERIFICATION.md) を参照します。
+
 ルートで `bun install --frozen-lockfile` と `bun --bun node_modules/@playwright/test/cli.js install chromium` を実行します。計測は Chromium、ビルド済み UI、ローカル workerd、D1、Durable Objects、WebSocket、IndexedDB を使います。ポート 4318 を使用し、試行ごとに新しいブラウザーコンテキストとローカル DB を作成します。ベンチマーク同士や他の負荷試験は順に実行してください。
 
 ```sh
@@ -520,7 +524,7 @@ DO は 100,000 要求/日と 13,000 GB 秒/日。WS の受信アプリメッセ�
 
 以下は2026-11-19〜20ごろの変更前後に実施した**ローカル計測の記録**であり、現行リリースやCloudflare本番の速度・課金を保証する数字ではありません。元の詳細記録は[選択購読計測（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/SYNC_PERFORMANCE.md)と[通信アーキテクチャの変更検討（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/SYNC_ARCHITECTURE_OPTIMIZATION.md)にあります。
 
-従来のページ単位WSをワークスペース単位の選択購読へ移し、メモを切り替えても単一接続を維持します。本文を必要な端末へ届け、一覧の暗号化メタデータは接続スコープへ配信します。最新の仕様は[ARCHITECTURE.md](ARCHITECTURE.md)と[SYNC_STATE_MACHINE.md](SYNC_STATE_MACHINE.md)を正本とします。実CloudflareのCPU・D1・DO料金・本番RTTに関する調査は[Issue #4](https://github.com/kenshiro41/veylo/issues/4)、保存量・GCの検証は[Issue #17](https://github.com/kenshiro41/veylo/issues/17)へ引き継ぎます。
+従来のページ単位WSをワークスペース単位の選択購読へ移し、メモを切り替えても単一接続を維持します。本文を必要な端末へ届け、一覧の暗号化メタデータは接続スコープへ配信します。最新の仕様は[ARCHITECTURE.md](../ARCHITECTURE.md)と[SYNC_STATE_MACHINE.md](../SYNC_STATE_MACHINE.md)を正本とします。実CloudflareのCPU・D1・DO料金・本番RTTに関する調査は[Issue #4](https://github.com/kenshiro41/veylo/issues/4)、保存量・GCの検証は[Issue #17](https://github.com/kenshiro41/veylo/issues/17)へ引き継ぎます。
 
 ### 選択購読の同期計測（過去のローカル比較）
 

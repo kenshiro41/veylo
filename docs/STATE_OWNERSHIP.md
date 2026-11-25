@@ -70,35 +70,7 @@ Veylo のフロントエンドはローカルファーストかつエンドツ�
 
 ## 5. 実測結果（Before → After）
 
-**計測環境:** macOS / Bun 1.4.5 / React 19.3.1 / Zustand 5.1.0 / TanStack Query 5.107.1 / Playwright Chromium（Vitest Browser Mode, 100 ページ構成）。  
-**注記:** Vitest Browser Mode はルートの `vite.config.ts` で実行されるため本番ビルド（`apps/web/vite.config.ts`）の React Compiler 自動メモ化は無効な条件下での計測です。
-
-### 5.1 React Profiler・再描画回数（100 ページワークスペース）
-
-| 操作（10〜11 回反復）               | 指標                                                                       | 変更前 (`2e09bca`) |       変更後 | 変化・根拠                                                                                               |
-| ----------------------------------- | -------------------------------------------------------------------------- | -----------------: | -----------: | -------------------------------------------------------------------------------------------------------- |
-| **本文のみの自動保存更新（10 回）** | Workspace Profiler commits / median                                        |        10 / 7.4 ms | **0 / 0 ms** | `Workspace` の `items` 全体購読を廃止し、各葉コンポーネントでメタ/タグ/親子購読を分離                    |
-|                                     | `Sidebar` / `PageTree` 描画回数                                            |            10 / 10 |    **0 / 0** | `sameTreeItems` により検索未入力時は `blocks` 変更を無視                                                 |
-|                                     | Workspace `Selector` 描画回数                                              |                 10 |        **0** | `WorkspacePicker` が `{ workspaces, workspaceId }` のみ購読                                              |
-|                                     | `Document` / `Editor` 描画回数                                             |            10 / 10 |    **0 / 0** | `WorkspaceDocument` が `selectDocumentItem`（`blocks`/`tags` 除外）を `useShallow` 購読                  |
-|                                     | `PageParent` / `PageTags`（`parentSelector` / `tagMultiSelector`）描画回数 |            10 / 10 |    **0 / 0** | 変更前の `pages`/`tags` props バケツリレーを解消（Vitest では両方 `0` を確認）                           |
-| **タイトル編集（10 回）**           | Workspace `Selector` / `Sidebar` 描画回数                                  |            10 / 10 |    **0 / 0** | `Sidebar` と `WorkspacePicker` の無関係な再描画を解消（`PageTree` と `Document` は表示更新のため 10 回） |
-|                                     | Profiler commits / median                                                  |        10 / 6.9 ms |  10 / 6.0 ms | `Sidebar` / `WorkspacePicker` 分離により約 13% 短縮                                                      |
-| **ページ選択切替（10 回）**         | `Sidebar` / `PageTree` / Workspace `Selector`                              |          0 / 0 / 0 |    0 / 0 / 0 | 既存の選択分離を維持（`Document` 10 / `Editor` 10）                                                      |
-| **サイドバー検索入力（11 回）**     | `PageTree` / `Document` / `Editor`                                         |         11 / 0 / 0 |   11 / 0 / 0 | 検索時は `includeBlocks: true` で本文検索の即時性を維持                                                  |
-
-### 5.2 重複通信・QueryCache 残留・IndexedDB プロファイル
-
-| 計測項目                                                            |      変更前 (`2e09bca`) |                  変更後 | 変化理由                                                                              |
-| ------------------------------------------------------------------- | ----------------------: | ----------------------: | ------------------------------------------------------------------------------------- |
-| 共有ワークスペース名変更時の `GET /api/workspaces/:id/members` 回数 |                    2 回 |                **1 回** | `WorkspaceSharing` の `key` を `sharing:${current.id}` に固定し不要な再マウントを解消 |
-| `WorkspaceSettings` 閉鎖後の QueryCache 残留エントリ（次 tick）     |                    1 件 |                **0 件** | `gcTime: 0` により閉鎖直後に破棄                                                      |
-| `DeviceSettings` 閉鎖後の QueryCache 残留エントリ（次 tick）        |                    2 件 |                **0 件** | 同上（`deviceSettings`・`passkeys` とも残留なし）                                     |
-| パスキー一覧閉鎖後の `passkeys` キャッシュ残留数                    |                    1 件 |                **0 件** | 同上（`refetchType: "all"` も削除し非アクティブ再取得を抑止）                         |
-| 100 ページ解除（`openVault`）時間 / IDB tx / decrypt                | 48.7 ms / 8 tx / 201 回 | 45.4 ms / 8 tx / 201 回 | 既存の単一 `toArray` と復号フローを維持                                               |
-| 単一本文保存（`updatePage`）時間 / IDB tx / decrypt                 |    4.0 ms / 3 tx / 1 回 |    3.8 ms / 3 tx / 1 回 | 追加キャッシュ層は見送り、既存の最小 3 tx を維持                                      |
-| 変更なし `syncNow` / `refresh` 時間 / IDB tx / decrypt              |  12.2 ms / 24 tx / 2 回 |  11.7 ms / 24 tx / 2 回 | `storedRevision` 一致により 100 ページの再復号は元から 0 回                           |
-| ロック（`lockVault`）時間 / IDB tx / decrypt                        |    0.1 ms / 0 tx / 0 回 |    0.1 ms / 0 tx / 0 回 | 同期的にメモリ・`Y.Doc`・Blob URL・Zustand を破棄                                     |
+過去の React Profiler・通信・QueryCache・IndexedDB の比較値と計測条件は [当時の計測記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/STATE_OWNERSHIP.md) を参照してください。現行版の保証値ではありません。
 
 ### 5.3 回帰検証コマンド
 

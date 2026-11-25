@@ -9,7 +9,6 @@
 ## 起動
 
 ```sh
-cd /home/ken41/veylo
 bun install --frozen-lockfile
 bun run db:migrate
 bun run dev
@@ -67,32 +66,7 @@ Turnstile はボット判定を追加する仕組みで、すべての自動化�
 
 ## 確認コマンド
 
-```sh
-bun --bun node_modules/@playwright/test/cli.js install chromium
-bun run typecheck
-bun run lint
-bun run lint:types
-bun run test:deploy
-bun run test:cloudflare
-bun run test
-bun run test:coverage
-# 独立して実行（実装を一時的に書き換えてから復元するため、dev / 他のテストと同時実行しない）
-bun run test:mutation
-# 起動中の dev / preview を終了してから実行
-bun run test:e2e
-bun run test:pwa
-bun run build
-bun run deploy:check
-bun audit
-```
-
-`test` は Vitest Browser Mode を Bun で起動し、実際の Chromium / Web Crypto / IndexedDB で暗号と同期を検証します。Node のワーカープロセスに依存しません。`test:cloudflare` は本番と同じ互換日・フラグで API を workerd に読み込み、実 D1 / SQLite Durable Objects / WebSocket による保存・冪等再送・Hibernation 復帰・端末失効も検証します。`test:e2e` は仮想 WebAuthn 認証器、D1、R2、実 UI を利用します。`test:pwa` は本番ビルドと本番プレビューを使い、オフライン再読み込みを検証します。これらのテストにはローカルポートを開ける環境が必要です。
-
-`test:coverage` は未読込の実装も含めて計測し、`coverage/index.html` と JSON を生成します。`test:mutation` は重要な条件の変異を一つずつ検証し、`mutation-results/summary.json` に検出・生存・等価判定の理由を残します。網羅的なStrykerスコアとは区別しています。[計測範囲・結果・未達成箇所](docs/VERIFICATION.md)
-
-合成データを使った同期・編集・復帰のベースラインは `bun run perf` で取得できます。[PERF-01 計測手順](docs/PERFORMANCE_BASELINE.md)
-
-Vite+ と Cloudflare の Bun 互換処理は [scripts/bun-compat.ts](scripts/bun-compat.ts) に限定しています。Bun 内蔵 undici shim が Miniflare の dispatcher を無視する既知問題を、Miniflare の依存から読み込んだ実 undici で置換します。undici を直接依存として追加せず、Miniflare と同じ実装を使います。アプリの本番コードには含めません。
+変更範囲別の検証、初回セットアップ、全体検証、テストの実行条件は [docs/VERIFICATION.md](docs/VERIFICATION.md) を参照してください。PR の Browser Mode テストは [.github/workflows/pr-tests.yml](.github/workflows/pr-tests.yml)、Cloudflare Builds の検証は `bun run ci` が正本です。
 
 ## バージョンと修正リリース
 
@@ -156,7 +130,7 @@ CI/CD は Cloudflare 側で実行します。初回デプロイ後、Cloudflare 
 
 Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を使います。自動生成トークンを選ぶ場合は **D1: Edit** を追加してください。ビルド用の認証情報はランタイムの Variables & Secrets へは設定しません。Bun のバージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・[ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 
-Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint（通常・型情報付き）→ デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。ブラウザ / E2E テストは Chromium が必要なため、この CI には含めず、上記の確認コマンドで別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
+Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint（通常・型情報付き）→ デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。Chromium を使う Browser Mode テストは GitHub の PR workflow で実行します。E2E・PWA・カバレッジ等は [VERIFICATION.md](docs/VERIFICATION.md) に従って別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
 
 同期ルームの `PageRoom` は `PAGES` Durable Object binding と `page-rooms-v1` の SQLite クラス移行で作成します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
 
@@ -183,28 +157,17 @@ Free プランにもデプロイできる構成ですが、**全機能が常に�
 | Durable Objects | Free で利用できる SQLite 版を `new_sqlite_classes` で作成します。10万リクエスト/日、実行時間13,000 GB-s/日。WebSocket は Hibernation API を使用し、配信先の認可は一度の D1 クエリで確認します。60 秒ごとの照合で認可・履歴・メタデータを確認します。照合時は DO が起動し、D1 読取りと実行時間を消費します。[料金と無料枠](https://developers.cloudflare.com/durable-objects/platform/pricing/) |
 | R2              | Standard の無料枠は10GB-month、Class A 100万回/月、Class B 1000万回/月。添付 API 本文は Base64 化を含め7,100,000バイトまでです。R2 の有効化が別途必要で、無料枠を超える利用は従量課金です。[料金](https://developers.cloudflare.com/r2/pricing/)                                                                                                                                               |
 
-D1 には現在のアイテムに加えて変更履歴・同期イベントも保存され、各変更で複数行と索引への書込みが発生します。日次上限や保存容量に達するとクラウド操作が失敗するため、Cloudflare 側で利用量を確認してください。ブラウザ内の編集・暗号化バックアップはクラウドの利用枠に依存しません。
+D1 の現在状態・変更履歴・同期イベントは追記専用の `sync_events` を共有し、各変更で本体と索引への書込みが発生します。詳細は [ARCHITECTURE.md](docs/ARCHITECTURE.md#永続化) を参照してください。日次上限や保存容量に達するとクラウド操作が失敗するため、Cloudflare 側で利用量を確認してください。ブラウザ内の編集・暗号化バックアップはクラウドの利用枠に依存しません。
 
 ## 構成と設計
 
-```text
-apps/web          TanStack Start、React、Astryx、BlockNote、Application ユースケース
-apps/api          Hono、Passkey、セッション、端末認可、暗号文 API
-packages/core     Item、階層ルール、DB 非依存の Repository 契約
-packages/crypto   Argon2id、AES-GCM、鍵ラップ、復旧、バックアップ認証
-packages/sync     outbox、カーソル、CAS 応答、競合 / 再送制御
-packages/storage  暗号文専用 Dexie ストア
-packages/api-client 検証付き同期通信
-packages/auth     セッショントークン、ハッシュ、有効期間
-packages/db       Drizzle スキーマ、D1 Repositories、SQL マイグレーション
-packages/shared   暗号 / 同期 / API のバージョン付き Zod スキーマ
-```
+モジュールごとの責務と依存境界は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) を参照してください。
 
 ## 設計・検証ドキュメント
 
 - [アーキテクチャ](docs/ARCHITECTURE.md)、[認証・保管庫・復旧](docs/AUTHENTICATION.md)、[セキュリティ設計](docs/SECURITY.md)、[コーディング規約](docs/CODING_STANDARDS.md)
-- [同期状態遷移](docs/SYNC_STATE_MACHINE.md)、[状態所有とキャッシュ境界](docs/STATE_OWNERSHIP.md)、[CRDT同期戦略ADR](docs/ADR_CRDT_SYNC_STRATEGY.md)
-- [監視と障害追跡](docs/OBSERVABILITY.md)、[性能計測と過去の比較](docs/PERFORMANCE_BASELINE.md)、[品質検証](docs/VERIFICATION.md)
+- [同期状態遷移](docs/SYNC_STATE_MACHINE.md)、[状態所有とキャッシュ境界](docs/STATE_OWNERSHIP.md)
+- [監視と障害追跡](docs/OBSERVABILITY.md)、[品質検証](docs/VERIFICATION.md)
 
 未完了の改善・不具合は [GitHub Issues](https://github.com/kenshiro41/veylo/issues) で管理します。完了済みの設計判断は現行の仕様書とADRに残し、過去の監査報告・計画・数値の詳細はGit履歴から参照できます。
 
