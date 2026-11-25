@@ -152,6 +152,8 @@ it("only allows a workspace owner to list members and assign valid member roles"
   accounts.vault.mockResolvedValue({ userId: member.userId, kind: "workspace", deleted: false });
   expect((await call(path)).status).toBe(403);
   expect((await call(`${path}/${member.id}`, { role: "editor" }, "PUT")).status).toBe(403);
+  expect(accounts.listWorkspaceMembers).not.toHaveBeenCalled();
+  expect(accounts.changeWorkspaceRole).not.toHaveBeenCalled();
   accounts.vault.mockResolvedValue({ userId, kind: "workspace", deleted: false });
   accounts.listWorkspaceMembers.mockResolvedValue([member]);
   expect(await result(await call(path))).toEqual({ status: 200, body: [member] });
@@ -189,6 +191,8 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   items.pull.mockRejectedValueOnce(new Error("ITEM_NOT_FOUND"));
   expect((await call(`/sync?workspace=${workspaceId}`)).status).toBe(404);
   expect((await call("/sync", mutation)).status).toBe(404);
+  expect(items.push).toHaveBeenCalledExactlyOnceWith(ownerId, mutation, userId);
+  expect(notifyRoom).toHaveBeenCalledOnce();
 });
 it.each([undefined, { userId, kind: "passwords" }])(
   "denies workspace renaming and invitations without an eligible owned vault: %j",
@@ -280,6 +284,9 @@ it("guards page sockets by exact origin, session, approval and page identity", a
   await call(`/pages/${id}/socket`, undefined, "GET", {
     Upgrade: "websocket",
     "X-Veylo-User": "forged",
+    "X-Veylo-Session": "forged",
+    "X-Veylo-Session-Expires": "9999999999999",
+    "X-Veylo-Workspace": crypto.randomUUID(),
   });
   expect(pages.idFromName).toHaveBeenLastCalledWith(`${userId}:${id}`);
   const outcome = requireValue(pages.get.mock.results.at(-1));
@@ -288,4 +295,6 @@ it("guards page sockets by exact origin, session, approval and page identity", a
   const forwarded = stub.fetch.mock.calls[0][0];
   expect(forwarded.headers.get("X-Veylo-User")).toBe(userId);
   expect(forwarded.headers.get("X-Veylo-Session")).toBe(session.id);
+  expect(forwarded.headers.get("X-Veylo-Session-Expires")).toBe(String(session.expiresAt));
+  expect(forwarded.headers.get("X-Veylo-Workspace")).toBeNull();
 });
