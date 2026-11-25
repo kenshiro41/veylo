@@ -18,7 +18,7 @@ import {
   sanitizeStackFrames,
 } from "./error-tracking.client";
 import { AppErrorBoundary } from "../ui/error-boundary.client";
-import { registerServiceWorker } from "../ui/use-app-lifecycle";
+import { registerServiceWorker } from "./browser-lifecycle.client";
 import { useVault } from "./vault-state.client";
 
 let fetchMock: ReturnType<typeof vi.fn>;

@@ -1,36 +1,7 @@
 import { useLayoutEffect, useState } from "react";
-import { fingerprintSchema, idSchema } from "@veylo/shared";
 import { report } from "../application/vault.client";
-import {
-  invitationHashPrefix,
-  parseWorkspaceInvitation,
-} from "../application/workspace-invitation.client";
-
-export const deviceApprovalHashPrefix = "#approve-device=";
-
-export type AppLink =
-  | { kind: "workspace-invitation"; code: string }
-  | { kind: "device-approval"; deviceId: string; fingerprint?: string };
-
-function readDeviceApprovalLink(raw: string): AppLink | undefined {
-  const parts = raw.split(".");
-  if (parts.length > 2) return;
-  const id = idSchema.safeParse(parts[0]);
-  if (!id.success) return;
-  if (parts.length === 1) return { kind: "device-approval", deviceId: id.data };
-  const fp = fingerprintSchema.safeParse(parts[1]);
-  if (!fp.success) return;
-  return { kind: "device-approval", deviceId: id.data, fingerprint: fp.data };
-}
-
-function readAppLink(url: URL): AppLink | undefined {
-  if (url.hash.startsWith(invitationHashPrefix)) {
-    const invitation = parseWorkspaceInvitation(url.href);
-    if (invitation) return { kind: "workspace-invitation", code: invitation.code };
-    return;
-  }
-  if (!url.search) return readDeviceApprovalLink(url.hash.slice(deviceApprovalHashPrefix.length));
-}
+import { invitationHashPrefix } from "../application/workspace-invitation.client";
+import { type AppLink, deviceApprovalHashPrefix, readAppLink } from "../application/app-link.client";
 
 export function useAppLink() {
   const [link, setLink] = useState<AppLink | null>(null);

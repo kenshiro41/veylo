@@ -29,7 +29,11 @@ Presentation は `apps/web/src/ui`。フォームと BlockNote のイベント�
 | モジュール                                         | 所有する責務                                                                      |
 | -------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `ui/app.client`                                    | 保管庫の段階に応じた画面の組立て、表示中パネル、初回の復旧キー表示                |
-| `ui/use-app-lifecycle`                             | 初期化、自動ロック、定期同期、外部イベントと後始末。テーマは同ファイルの別フック  |
+| `ui/use-app-lifecycle`                             | React のマウント・アンマウント、ロック通知、テーマの表示                          |
+| `application/browser-lifecycle.client`             | 初期化、自動ロック、定期同期、購読スコープ、ブラウザイベントと後始末              |
+| `application/auto-lock.client`                     | 自動ロック時間の許容値・既定値・非機密設定の保存と変更通知                        |
+| `application/app-link.client`                      | 招待・端末承認リンクの解析と検証                                                  |
+| `application/page-search.client`                   | メモ本文・添付名・タグ・タイトルの検索文字列と一致判定                            |
 | `ui/gate.client`                                   | 保管庫作成・解除の入力と表示                                                      |
 | `ui/workspace.client`                              | レイアウト、幅変更、モバイル表示、ページ一覧の導出                                |
 | `ui/sidebar.client`                                | 検索・絞込み、内部のPageTreeが階層開閉・並べ替えを所有                            |

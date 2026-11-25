@@ -14,9 +14,9 @@ import { Icon } from "./icon";
 import {
   AUTO_LOCK_MINUTES,
   parseAutoLockMinutes,
-  useAutoLockMinutes,
   writeAutoLockMinutes,
-} from "./auto-lock";
+} from "../application/auto-lock.client";
+import { useAutoLockMinutes } from "./use-auto-lock";
 import { useAsyncAction } from "./use-async-action";
 import DeviceSettings from "./devices.client";
 import WorkspaceSettings from "./workspace-settings.client";

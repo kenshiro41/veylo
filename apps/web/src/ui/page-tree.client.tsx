@@ -1,38 +1,10 @@
 import { useEffect, useState, type CSSProperties, type ComponentProps } from "react";
 import { orderedPages, type Item } from "@veylo/core";
-import { isRecord } from "@veylo/shared";
+import { matchesPageSearch } from "../application/page-search.client";
 import { useVault, movePage } from "../application/vault.client";
 import { Icon } from "./icon";
 import { run } from "./use-async-action";
 import { sameTreeItems, useVaultSelector } from "./use-vault-selector";
-function isAttachmentType(type: unknown) {
-  return type === "file" || type === "image" || type === "video" || type === "audio";
-}
-function attachmentText(node: Record<string, unknown>): string[] {
-  const text: string[] = [];
-  if (isAttachmentType(node.type) && isRecord(node.props)) {
-    const props = node.props;
-    if (typeof props.url === "string" && props.url) {
-      if ((node.type === "file" || props.showPreview === false) && typeof props.name === "string")
-        text.push(props.name);
-      if (typeof props.caption === "string") text.push(props.caption);
-    }
-  }
-  return text;
-}
-function searchableText(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(searchableText).join("");
-  if (!isRecord(value)) return "";
-  const node = value;
-  if (typeof node.text === "string") return node.text;
-  if (Array.isArray(node.rows)) return node.rows.map(searchableText).join("\n");
-  if (Array.isArray(node.cells)) return node.cells.map(searchableText).join("\t");
-  const text = [searchableText(node.content)];
-  text.push(...attachmentText(node));
-  if (Array.isArray(node.children)) text.push(...node.children.map(searchableText));
-  return text.join("\n");
-}
 type Drop = { id: string; placement: "before" | "after" };
 type PageTreeProps = {
   readOnly?: boolean;
@@ -109,11 +81,6 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const drag = usePageDrag(pageById);
   const filtering = Boolean(query || tag || favorites);
   const search = query.toLowerCase();
-  const matchesSearch = (item: Item) =>
-    !search ||
-    `${item.title} ${item.tags.join(" ")} ${item.blocks.map(searchableText).join("\n")}`
-      .toLowerCase()
-      .includes(search);
   useEffect(
     () =>
       useVault.subscribe((state, previous) => {
@@ -144,7 +111,7 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
     if (target) run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
   };
   const visible = pages.flatMap((item) => {
-    if ((favorites && !item.favorite) || (tag && !item.tags.includes(tag)) || !matchesSearch(item))
+    if ((favorites && !item.favorite) || (tag && !item.tags.includes(tag)) || !matchesPageSearch(item, search))
       return [];
     const lineage = ancestors(item, pageById);
     if (!filtering && collapsed.size && [...lineage].some((id) => collapsed.has(id))) return [];

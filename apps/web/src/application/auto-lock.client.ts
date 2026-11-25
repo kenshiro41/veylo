@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from "react";
-
 export const AUTO_LOCK_STORAGE_KEY = "veylo-auto-lock-minutes";
 export const AUTO_LOCK_EVENT = "veylo:auto-lock-changed";
 export const AUTO_LOCK_MINUTES = [5, 15, 30] as const;
@@ -32,12 +30,4 @@ export function subscribeAutoLockMinutes(listener: () => void) {
     window.removeEventListener(AUTO_LOCK_EVENT, listener);
     window.removeEventListener("storage", onStorage);
   };
-}
-
-export function useAutoLockMinutes(): AutoLockMinutes {
-  return useSyncExternalStore(
-    subscribeAutoLockMinutes,
-    readAutoLockMinutes,
-    () => DEFAULT_AUTO_LOCK_MINUTES,
-  );
 }

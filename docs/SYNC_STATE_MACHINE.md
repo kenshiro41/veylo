@@ -15,7 +15,7 @@ Veylo の同期制御における**状態遷移の単一所有者（Single Owner
 | `apps/web/src/application/vault-pages.client.ts`      | `save` / `movePage` による書込み列への暗号化保存と `{ push: true }` の明示的同期要求                                   | 同期ループ自体の再試行制御                                      |
 | `apps/web/src/application/vault-account.client.ts`    | クラウドセッション確立・切替（アカウント/端末一致検証）、別アカウント検知時のキュー/購読クリア                         | 暗号化データや未確認 `accountId` の永続残留                     |
 | `apps/web/src/application/vault-lifecycle.client.ts`  | 保管庫の作成・解除・ロック、`lockVault()` 時の同期キュー初期化と平文/鍵破棄                                            | ロック後のバックグラウンド通信継続                              |
-| `apps/web/src/ui/use-app-lifecycle.ts`                | `useVaultConnection` の購読スコープ（`userId:deviceId:workspaceId` かつ `!pendingKeys`）、オンライン・フォーカス再同期 | UI コンポーネント内での直接的な通信・タイマー管理               |
+| `apps/web/src/application/browser-lifecycle.client.ts`                | `subscribeVaultConnection` の購読スコープ（`userId:deviceId:workspaceId` かつ `!pendingKeys`）、オンライン・フォーカス再同期 | UI コンポーネント内での直接的な通信・タイマー管理               |
 
 ## 2. 状態遷移
 

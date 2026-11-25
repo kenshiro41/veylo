@@ -18,7 +18,8 @@ import TurnstileChallenge from "./turnstile.client";
 import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
 import { DeviceApprovalBanner, DeviceApprovalDialog, PendingApprovalModal } from "./devices.client";
 import { useDeviceNotifications } from "./use-device-notifications";
-import { type AppLink, useAppLink } from "./use-app-link";
+import { type AppLink } from "../application/app-link.client";
+import { useAppLink } from "./use-app-link";
 import { AppErrorBoundary } from "./error-boundary.client";
 import { initPostHogErrorTracking } from "../application/error-tracking.client";
 

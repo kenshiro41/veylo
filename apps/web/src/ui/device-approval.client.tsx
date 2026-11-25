@@ -8,7 +8,7 @@ import { approveDevice, recoverDevice, rejectDevice, useVault } from "../applica
 import { Field, Modal } from "./components.client";
 import { Icon } from "./icon";
 import { queryKeys } from "./query-client";
-import { deviceApprovalHashPrefix } from "./use-app-link";
+import { deviceApprovalHashPrefix } from "../application/app-link.client";
 import { useAsyncAction } from "./use-async-action";
 
 function usePendingDeviceApproval() {
