@@ -2,11 +2,13 @@
 
 メモのための、ブラウザ内で暗号化するローカルファーストのワークスペース。TanStack Start / React 19 / Astryx / BlockNote と Hono を、一つの Cloudflare Worker として動かします。
 
-開発・型チェック・ビルド・テスト・Wrangler は **Bun 1.4.3 以上**で実行します。Node.js のインストールは不要です。本番サーバーの実行環境は Cloudflare workerd、暗号処理の実行環境はブラウザです。
+**Bun 1.4.3 以上**と、Cloudflare CLI / Vite plugin がサポートする **Node.js LTS（22.18.0 以上）** が必要です。型チェック・テスト・運用スクリプトは Bun、cf と Vite は Node.js で実行します。本番サーバーの実行環境は Cloudflare workerd、暗号処理の実行環境はブラウザです。
 
 型チェックは Bun 内蔵の `bun check` を使い、`typescript` パッケージのインストールは不要です。エディタはエディタ側の TypeScript を使用します。
 
 ## 起動
+
+cf と Vite plugin 2.0 を使用します。従来のローカル状態ディレクトリを削除せず、必要な場合はバックアップしてから `.cloudflare/state` への移行を確認してください。
 
 ```sh
 cd /home/ken41/veylo
@@ -111,14 +113,14 @@ bun install --lockfile-only --ignore-scripts
 
 ## デプロイ
 
-Wrangler の設定を開発用と本番用に分けています。
+[cloudflare.config.ts](apps/web/cloudflare.config.ts) で開発・本番モードを切り替えます。共通設定とリソース名は [deployment-settings.ts](apps/web/deployment-settings.ts) で管理します。
 
 | 環境 | 設定ファイル                                                 | Worker / D1 / R2                                 | 公開先                    |
 | ---- | ------------------------------------------------------------ | ------------------------------------------------ | ------------------------- |
-| dev  | [apps/web/wrangler.dev.jsonc](apps/web/wrangler.dev.jsonc)   | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317`   |
-| prod | [apps/web/wrangler.prod.jsonc](apps/web/wrangler.prod.jsonc) | `veylo` / `veylo-db` / `veylo-files`             | `https://veylo.ken41.com` |
+| dev  | `--mode development`   | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317`   |
+| prod | `--mode prod` | `veylo` / `veylo-db` / `veylo-files`             | `https://veylo.ken41.com` |
 
-`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定を使い、ローカルの D1 / R2 / Durable Objects で動作します。`bun run deploy` と Cloudflare Workers Builds での本番公開は prod 設定を使います。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
+`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定を使い、ローカルの D1 / R2 / Durable Objects で動作します。`bun run deploy` と Cloudflare Workers Builds での本番公開は prod 設定を使います。cf のプロジェクトコマンドでは `bun run cf <コマンド> --mode development` のようにモードを明示してください。D1 のローカル操作には `--local` が必要です。
 
 初回だけ、Cloudflare で R2 を有効化し、同じアカウントに `ken41.com` のアクティブな Zone を用意します。`.env.example` を `.env` にコピーして `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` を入力してください。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートに **D1: Edit / Workers R2 Storage: Edit / Account Settings: Read / Turnstile の編集権限** を追加します。`ken41.com` の Zone にも **Zone: Read / Workers Routes: Edit** を許可してください。ローカル開発には認証情報は不要です。
 
@@ -128,21 +130,21 @@ Wrangler の設定を開発用と本番用に分けています。
 bun run deploy
 ```
 
-設定済みの D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します。既存環境の D1 ID を `wrangler.prod.jsonc` に設定している場合は、その ID を優先します。続いて本番ビルド → 未適用の D1 マイグレーション → Worker / 静的ファイル / Durable Objects の公開を順に実行し、途中で失敗すればそこで停止します。DB 移行後に Worker の公開が失敗した場合、適用済みの DB 移行は残ります。
+設定済みの D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します。既存環境の D1 ID を `apps/web/deployment-settings.ts` に設定している場合は、その ID を優先します。続いて本番ビルド → 未適用の D1 マイグレーション → Worker / 静的ファイル / Durable Objects の公開を順に実行し、途中で失敗すればそこで停止します。DB 移行後に Worker の公開が失敗した場合、適用済みの DB 移行は残ります。
 
-`bun run deploy` は公開ホスト用の `Veylo` Turnstile ウィジェットも再利用し、なければ作成します。公開キーは生成する `wrangler.deploy.jsonc` に設定し、秘密キーは権限を制限した一時ファイルから `wrangler deploy --secrets-file` でコードと同時に登録して、一時ファイルを削除します。秘密キーは Git・公開設定・ブラウザへ含めません。開発設定だけは Cloudflare の公式テストキーを使用します。本番またはローカル以外でテストキーを設定すると API は停止します。ブラウザの CSP は Turnstile のスクリプトと iframe のオリジンだけを追加で許可します。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)・[テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
+`bun run deploy` は公開ホスト用の `Veylo` Turnstile ウィジェットも再利用し、なければ作成します。公開キーは生成する `cloudflare.deploy.json` に設定し、秘密キーは権限を制限した一時ファイルから `cf deploy --secrets-file` でコードと同時に登録して、一時ファイルを削除します。秘密キーは Git・公開設定・ブラウザへ含めません。開発設定だけは Cloudflare の公式テストキーを使用します。本番またはローカル以外でテストキーを設定すると API は停止します。ブラウザの CSP は Turnstile のスクリプトと iframe のオリジンだけを追加で許可します。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)・[テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
 
 本番は `https://veylo.ken41.com` です。prod 設定の `routes` にカスタムドメインを指定しており、デプロイ時に Cloudflare が DNS レコードと証明書を管理します。`workers.dev` での公開は無効です。[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 
-本番の `APP_ORIGIN` は `https://veylo.ken41.com`、Passkey の `RP_ID` は `veylo.ken41.com` です。解決した D1 ID と合わせて、Git 管理外の `apps/web/wrangler.deploy.jsonc` に出力し、ビルドと CSP 生成にも同じ設定を渡します。dev / prod の元ファイルは書き換えません。公開後に同じ HTTPS ドメインで Passkey 登録 / ログイン / 新規端末承認を検証してください。公開ドメインを変更すると既存 Passkey は使えなくなります。
+本番の `APP_ORIGIN` は `https://veylo.ken41.com`、Passkey の `RP_ID` は `veylo.ken41.com` です。解決した D1 ID と合わせて、Git 管理外の `apps/web/cloudflare.deploy.json` に出力し、ビルドと CSP 生成にも同じ設定を渡します。TypeScript の元設定は書き換えません。公開後に同じ HTTPS ドメインで Passkey 登録 / ログイン / 新規端末承認を検証してください。公開ドメインを変更すると既存 Passkey は使えなくなります。
 
-`bun run deploy:check` は dev 設定でビルドと dry-run を行い、リモートリソースを変更しません。生成済みの本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/wrangler.deploy.jsonc" bun run deploy:check` を実行します。公開時は Cloudflare Vite plugin が生成するアセット付き Wrangler 設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。DB 移行だけを再実行する場合は `bun run db:migrate:remote` が生成済みの本番設定を使用します。
+`bun run deploy:check` は dev 設定でビルドと dry-run を行い、リモートリソースを変更しません。生成済みの本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/cloudflare.deploy.json" bun run deploy:check` を実行します。公開時は Cloudflare Vite plugin が生成する Build Output を `cf deploy --prebuilt --mode prod --no-provision` で使用します。D1 移行前にビルドし、同じ成果物を公開します。DB 移行だけを再実行する場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/cloudflare.deploy.json" bun run db:migrate:remote` を使います。
 
 ### Cloudflare Workers Builds による CI/CD
 
 CI/CD は Cloudflare 側で実行します。初回デプロイ後、Cloudflare ダッシュボードで **Workers & Pages → veylo → Settings → Builds → Connect** を開き、GitHub の `kenshiro41/veylo` に接続してください。初回のみ Cloudflare Workers & Pages GitHub App を承認し、このリポジトリへのアクセスを許可します。[GitHub 連携の公式手順](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/)
 
-ビルド設定は Cloudflare 側に以下を保存します（Wrangler の `build.command` では Workers Builds の設定はできません）。
+ビルド設定は Cloudflare 側に以下を保存します（Workers Builds の設定はダッシュボードで管理します）。
 
 | 設定                                    | 値                                            |
 | --------------------------------------- | --------------------------------------------- |
@@ -158,21 +160,21 @@ Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を�
 
 Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint（通常・型情報付き）→ デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。ブラウザ / E2E テストは Chromium が必要なため、この CI には含めず、上記の確認コマンドで別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
 
-同期ルームの `PageRoom` は `PAGES` Durable Object binding と `page-rooms-v1` の SQLite クラス移行で作成します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
+同期ルームの `PageRoom` は `PAGES` Durable Object binding と `exports.durableObject({ storage: "sqlite" })` のライフサイクル設定で管理します。既存クラス名と Worker 名を維持します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
 
 HTTP 保存は、D1 が成功した時点で ACK を返します。通知は保管庫の Durable Object に直接届けます。通知の欠落は WebSocket の再接続や 60 秒ごとの照合から D1 の履歴を取得して回復します。
 
-旧構成から更新する場合、Cloudflare に登録済みの通知 consumer が残っていても公開できるよう、Worker は旧通知バッチを受領済みにします。v0.1.69 の公開後、`Queues: Edit` 権限で `bun run cf queues consumer worker remove veylo-sync-notifications veylo --config wrangler.prod.jsonc` を一度実行すると、Cloudflare 側の consumer 登録を解除できます。 [Consumer の解除](https://developers.cloudflare.com/queues/reference/how-queues-works/#remove-a-consumer)
+旧構成から更新する場合、Cloudflare に登録済みの通知 consumer が残っていても公開できるよう、Worker は旧通知バッチを受領済みにします。旧 consumer の解除が必要な場合は Cloudflare ダッシュボードの Queues から対象の consumer 登録を確認・解除してください。 [Consumer の解除](https://developers.cloudflare.com/queues/reference/how-queues-works/#remove-a-consumer)
 
 既存ページは最初の編集で CRDT 状態を追加します。同じ旧リビジョンから移行した端末同士は統合できます。共通の CRDT 履歴を持たない旧形式との競合では、従来の手動選択を残します。文字列・タグなど同じメタデータ欄の同時変更は Yjs の規則で一つに収束し、本文の文字編集は統合します。古いクライアントは CRDT 状態を保持しないため、同期端末をまとめて更新してください。CRDT の履歴も既存のページ暗号文サイズ上限に含みます。
 
-`nodejs_compat` は Workers の互換 API フラグで、開発に Node.js ランタイムを導入するものではありません。D1 マイグレーションにはスキーマと同期 / 鍵更新の原子的なトリガーがあります。Drizzle の自動生成に加えて `0001_atomic_events.sql` を必ず適用してください。
+`nodejs_compat` は Workers の互換 API フラグで、開発用の Node.js ランタイムとは独立した設定です。D1 マイグレーションにはスキーマと同期 / 鍵更新の原子的なトリガーがあります。Drizzle の自動生成に加えて `0001_atomic_events.sql` を必ず適用してください。
 
 ### Cloudflare の実行環境と Free プラン
 
-本番は `workerd` + `nodejs_compat`（互換日 `2026-11-10`）です。この互換日では Node.js 互換機能は標準で有効になり、既存の明示フラグもそのまま使用できます。[Node.js 互換 API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)。Bun は開発・ビルド用で、本番リクエストに Bun API / Node.js サーバーは不要です。Argon2id、復号、Notion 解析はブラウザ内で実行します。
+本番は `workerd` + `nodejs_compat`（互換日 `2026-11-10`）です。この互換日では Node.js 互換機能は標準で有効になり、既存の明示フラグもそのまま使用できます。[Node.js 互換 API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)。Bun と Node.js は開発・ビルド用で、本番リクエストに Bun API / Node.js サーバーは不要です。Argon2id、復号、Notion 解析はブラウザ内で実行します。
 
-公開シェルは TanStack Start の SPA モードで `dist/client/index.html` に事前生成し、Workers Static Assets から配信します。毎回の React SSR は不要です。生成した `_headers` はインラインスクリプトの SHA-256 を許可し、固定 nonce に依存しません。`/api` と `/api/*` は `run_worker_first` に指定してあり、ブラウザから直接開いても SPA の HTML へ置き換わりません。`bun run test:pwa` で本番プレビューの CSP・API ルーティング・オフライン再読込みを検証できます。
+公開シェルは TanStack Start の SPA モードで `dist/client/index.html` に事前生成し、Workers Static Assets から配信します。毎回の React SSR は不要です。生成した `_headers` はインラインスクリプトの SHA-256 を許可し、固定 nonce に依存しません。`/api` と `/api/*` は `runWorkerFirst` に指定してあり、ブラウザから直接開いても SPA の HTML へ置き換わりません。`bun run test:pwa` で本番プレビューの CSP・API ルーティング・オフライン再読込みを検証できます。
 
 Free プランにもデプロイできる構成ですが、**全機能が常に無料枠内で動くという保証はありません**。特に Passkey 検証、大きなページ、最大5MBの添付 JSON の検証・変換は、Free の CPU 上限を超える可能性があります。最大サイズを含めた本番運用は Workers Paid を推奨します。ローカルの workerd は本番の CPU 上限を再現しないため、Free を使う場合は公開先で CPU 時間と `exceededCpu` を確認してください。[Workers の制限](https://developers.cloudflare.com/workers/platform/limits/)
 
