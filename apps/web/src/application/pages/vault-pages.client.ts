@@ -1,10 +1,10 @@
-import { type VaultRuntime, db, useVault, assertWorkspaceWritable } from "../vault-state.client";
-import { type VaultActions } from "../vault-actions.client";
-import { type NotionImport } from "../notion-import/notion-import.client";
+import { type VaultRuntime, db, useVault, assertWorkspaceWritable } from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { type NotionImport } from "@/application/notion-import/notion-import.client";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { encryptPage } from "../sync/vault-stream.client";
+import { encryptPage } from "@/application/sync/vault-stream.client";
 import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
-import { persistNotionImport } from "../notion-import/notion-import-storage.client";
+import { persistNotionImport } from "@/application/notion-import/notion-import-storage.client";
 const set = useVault.setState;
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
 function nextItemsList(items: Item[], item: Item, deleted: boolean) {

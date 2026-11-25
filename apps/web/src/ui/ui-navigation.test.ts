@@ -1,7 +1,7 @@
-import { registerFixtureHooks, initial, workspace } from "./ui.fixture";
+import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { page } from "vite-plus/test/browser";
 import { expect, it } from "vite-plus/test";
-import { openVault, save, useVault } from "../application/vault.client";
+import { openVault, save, useVault } from "@/application/vault.client";
 registerFixtureHooks();
 it("filters collapsed descendants, tags and favorites and persists edits through the UI", async () => {
   const { a, b } = await workspace();

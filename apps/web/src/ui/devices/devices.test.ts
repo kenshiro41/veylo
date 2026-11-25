@@ -7,12 +7,12 @@ import { page } from "vite-plus/test/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
 import { formatVerificationCode } from "@veylo/shared";
-import DeviceSettings, { DeviceApprovalDialog } from "./devices.client";
-import Gate from "../account/gate.client";
-import { createQueryClient } from "../query-client";
-import { db, lockVault, openVault, useVault } from "../../application/vault.client";
-import { useAppLink } from "../hooks/use-app-link";
-import { WorkspaceInvitationDialog } from "../workspaces/workspace-invitation.client";
+import DeviceSettings, { DeviceApprovalDialog } from "@/ui/devices/devices.client";
+import Gate from "@/ui/account/gate.client";
+import { createQueryClient } from "@/ui/query-client";
+import { db, lockVault, openVault, useVault } from "@/application/vault.client";
+import { useAppLink } from "@/ui/hooks/use-app-link";
+import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({

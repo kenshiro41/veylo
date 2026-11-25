@@ -11,7 +11,7 @@ import {
   syncNow,
   updatePage,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
 import { encryptItem, encryptPageMetadata, newWorkspace } from "../packages/crypto/src/index";
 import {
@@ -36,7 +36,7 @@ import {
   editPage,
   loadPage,
   snapshotPage,
-} from "../apps/web/src/application/pages/page-crdt.client";
+} from "@/application/pages/page-crdt.client";
 
 registerFixtureHooks();
 

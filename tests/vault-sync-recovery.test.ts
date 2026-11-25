@@ -13,7 +13,7 @@ import {
   syncNow,
   uploadAttachment,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { type EncryptedItem, mutationSchema } from "../packages/shared/src/index";
 import { requireValue } from "./fixtures/required";
@@ -35,7 +35,7 @@ import {
   editPage,
   loadPage,
   snapshotPage,
-} from "../apps/web/src/application/pages/page-crdt.client";
+} from "@/application/pages/page-crdt.client";
 registerFixtureHooks();
 it("SA-02: preserves pending shared edits and merges a valid repair after key rotation", async () => {
   const sharedKeys = new Map(initial.keys);

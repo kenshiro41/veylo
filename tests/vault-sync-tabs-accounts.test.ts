@@ -10,7 +10,7 @@ import {
   save,
   syncNow,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import { mutationSchema, type SyncEvent } from "../packages/shared/src/index";
 import { jsonBody, requestPath } from "./fixtures/http";

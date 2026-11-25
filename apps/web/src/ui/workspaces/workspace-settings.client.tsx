@@ -18,11 +18,11 @@ import {
   inviteToWorkspace,
   joinWorkspace,
   stopSharing,
-} from "../../application/vault.client";
-import { invitationHashPrefix } from "../../application/workspaces/workspace-invitation.client";
-import { Field } from "../components.client";
-import { queryKeys } from "../query-client";
-import { useAsyncAction } from "../hooks/use-async-action";
+} from "@/application/vault.client";
+import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
+import { Field } from "@/ui/components.client";
+import { queryKeys } from "@/ui/query-client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
     useShallow((candidateState) => ({

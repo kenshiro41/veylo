@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { createItem } from "@veylo/core";
 import { setup, encryptItem, encryptAttachment, createBackup, encode } from "@veylo/crypto";
-import { readBackup, restoreMissing, writeBackup } from "./backup.client";
+import { readBackup, restoreMissing, writeBackup } from "@/application/backup/backup.client";
 let initial: Awaited<ReturnType<typeof setup>>;
 let data: Backup;
 let db: LocalStore;

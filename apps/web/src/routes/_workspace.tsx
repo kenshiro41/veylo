@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 const App = lazy(() =>
-  import("../ui/app.client").then((module) => ({ default: module.RoutedApp })),
+  import("@/ui/app.client").then((module) => ({ default: module.RoutedApp })),
 );
 export const Route = createFileRoute("/_workspace")({ ssr: false, component: WorkspaceRoute });
 function WorkspaceRoute() {

@@ -5,9 +5,9 @@ import {
   claimDeviceAccessKey,
   loadDeviceIdentity,
   storeSelfDeviceGrant,
-} from "../devices/device-identity.client";
-import type { VaultRuntime } from "../vault-state.client";
-import type { PasskeyKey } from "./passkeys.client";
+} from "@/application/devices/device-identity.client";
+import type { VaultRuntime } from "@/application/vault-state.client";
+import type { PasskeyKey } from "@/application/account/passkeys.client";
 
 export async function tryClaimGrant(session: Session, expectedAccessKeyVersion?: number) {
   const identity = await loadDeviceIdentity();

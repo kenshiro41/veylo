@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { page } from "vite-plus/test/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { api } from "@veylo/api-client";
-import TurnstileChallenge from "./turnstile.client";
+import TurnstileChallenge from "@/ui/account/turnstile.client";
 let root: Root;
 let container: HTMLDivElement;
 let callbacks: Parameters<NonNullable<Window["turnstile"]>["render"]>[1];

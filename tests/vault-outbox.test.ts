@@ -23,7 +23,7 @@ import {
   syncInBackground,
   uploadAttachment,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem, orderedPages } from "../packages/core/src/index";
 import { encryptItem, unlock } from "../packages/crypto/src/index";
 import { synchronize } from "../packages/sync/src/index";

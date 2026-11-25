@@ -1,6 +1,6 @@
-import { type SealedVak, type VaultRuntime, db, useVault } from "../vault-state.client";
-import { type VaultActions } from "../vault-actions.client";
-import { type PageDocument } from "../pages/page-crdt.client";
+import { type SealedVak, type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { type PageDocument } from "@/application/pages/page-crdt.client";
 import {
   addPasskeyWrapWithAccessKey,
   decryptItem,
@@ -15,7 +15,7 @@ import {
   unwrapAccessKeyWithPasskey,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
-import { encryptPage } from "../sync/vault-stream.client";
+import { encryptPage } from "@/application/sync/vault-stream.client";
 import {
   type KeyBundle,
   type Session,
@@ -30,16 +30,16 @@ import {
   openRuntimeVak,
   sealRuntimeVak,
   storeSelfDeviceGrant,
-} from "../devices/device-identity.client";
+} from "@/application/devices/device-identity.client";
 import {
   assertPasskey,
   registerPasskey,
   reauthenticate,
   withSessionChange,
   type PasskeyKey,
-} from "../account/passkeys.client";
+} from "@/application/account/passkeys.client";
 
-import { verifyLocalKeys } from "./vault-key-verification.client";
+import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 
 const set = useVault.setState;
 
@@ -184,7 +184,7 @@ export class VaultLifecycle {
       const result = await prepare();
       createdKeys = result.keys;
       this.actions().assertNotLocked(epoch);
-      this.runtime.crdt = await import("../pages/page-crdt.client");
+      this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       const workspaces = await this.actions().workspaceState(
         result.bundle,
         result.keys,
@@ -327,7 +327,7 @@ export class VaultLifecycle {
   ) {
     try {
       await this.actions().acquireEditor(epoch);
-      this.runtime.crdt = await import("../pages/page-crdt.client");
+      this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       if (pending) {
         await verifyLocalKeys(bundle, opened, await this.actions().cachedWorkspaces());
         this.actions().assertNotLocked(epoch);

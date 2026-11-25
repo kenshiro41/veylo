@@ -1,5 +1,5 @@
-import { reportFrontendException } from "../observability/error-tracking.client";
-import { run } from "../run-action.client";
+import { reportFrontendException } from "@/application/observability/error-tracking.client";
+import { run } from "@/application/run-action.client";
 import {
   initialize,
   lockVault,
@@ -8,8 +8,8 @@ import {
   resumeSync,
   useVault,
   watchVault,
-} from "../vault.client";
-import { readAutoLockMinutes, subscribeAutoLockMinutes } from "./auto-lock.client";
+} from "@/application/vault.client";
+import { readAutoLockMinutes, subscribeAutoLockMinutes } from "@/application/lifecycle/auto-lock.client";
 
 export function registerServiceWorker(onError: (cause: unknown) => void) {
   if (!("serviceWorker" in navigator)) return;

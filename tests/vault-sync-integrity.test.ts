@@ -15,7 +15,7 @@ import {
   watchVault,
   syncNow,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
   decryptItem,
@@ -29,7 +29,7 @@ import {
   editPage,
   loadPage,
   snapshotPage,
-} from "../apps/web/src/application/pages/page-crdt.client";
+} from "@/application/pages/page-crdt.client";
 registerFixtureHooks();
 it("automatically merges encrypted CRDT conflicts and retries from the remote version", async () => {
   const item = createItem();

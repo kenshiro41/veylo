@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, setTurnstileHandler } from "@veylo/api-client";
-import { Modal } from "../components.client";
+import { Modal } from "@/ui/components.client";
 interface Turnstile {
   render(
     container: HTMLElement,

@@ -16,10 +16,10 @@ import {
   sanitizeFunctionName,
   sanitizePostHogEvent,
   sanitizeStackFrames,
-} from "./error-tracking.client";
-import { AppErrorBoundary } from "../../ui/error-boundary.client";
-import { registerServiceWorker } from "../lifecycle/browser-lifecycle.client";
-import { useVault } from "../vault-state.client";
+} from "@/application/observability/error-tracking.client";
+import { AppErrorBoundary } from "@/ui/error-boundary.client";
+import { registerServiceWorker } from "@/application/lifecycle/browser-lifecycle.client";
+import { useVault } from "@/application/vault-state.client";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let sentBodies: string[] = [];

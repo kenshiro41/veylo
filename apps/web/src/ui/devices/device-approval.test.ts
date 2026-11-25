@@ -11,11 +11,11 @@ import DeviceSettings, {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-} from "./devices.client";
-import Gate from "../account/gate.client";
-import { createQueryClient } from "../query-client";
-import { db, useVault } from "../../application/vault.client";
-import { useAppLink } from "../hooks/use-app-link";
+} from "@/ui/devices/devices.client";
+import Gate from "@/ui/account/gate.client";
+import { createQueryClient } from "@/ui/query-client";
+import { db, useVault } from "@/application/vault.client";
+import { useAppLink } from "@/ui/hooks/use-app-link";
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({

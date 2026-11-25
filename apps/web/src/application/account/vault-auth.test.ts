@@ -1,10 +1,10 @@
 import { testSession } from "../../../../../tests/fixtures/session";
 import { vi, expect, it } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
-  const { passkey } = await import("./passkey-mock");
+  const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, passkey, initial } from "./vault-auth.fixture";
+import { registerFixtureHooks, passkey, initial } from "@/application/account/vault-auth.fixture";
 import {
   type KeyBundle,
   type SyncEvent,
@@ -29,7 +29,7 @@ import {
   useVault,
   stopSharing,
   switchWorkspace,
-} from "../vault.client";
+} from "@/application/vault.client";
 registerFixtureHooks();
 const optionDeviceId = crypto.randomUUID();
 const authOpts = () => ({

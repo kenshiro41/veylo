@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { createItem, type Item } from "@veylo/core";
-import { usePageLinks } from "./use-page-links";
+import { usePageLinks } from "@/ui/hooks/use-page-links";
 const vault = vi.hoisted(() => ({
   state: { items: [] as Item[], selected: null },
   set: vi.fn(),
@@ -13,7 +13,7 @@ const vault = vi.hoisted(() => ({
   push: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push: vault.push } }) }));
-vi.mock("../../application/vault.client", () => ({
+vi.mock("@/application/vault.client", () => ({
   useVault: { getState: () => vault.state, setState: vault.set },
   attachmentUrl: vault.attachment,
   report: vault.report,

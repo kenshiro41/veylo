@@ -1,10 +1,10 @@
-import { type VaultRuntime, db, useVault, assertWorkspaceWritable } from "../vault-state.client";
-import { type VaultActions } from "../vault-actions.client";
+import { type VaultRuntime, db, useVault, assertWorkspaceWritable } from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
 import { requireValue } from "@veylo/shared";
 import { encryptAttachment } from "@veylo/crypto";
 import { type Item } from "@veylo/core";
 import { api } from "@veylo/api-client";
-import { isQuarantinableAttachmentFailure, verifyAttachment } from "./attachment-validation.client";
+import { isQuarantinableAttachmentFailure, verifyAttachment } from "@/application/attachments/attachment-validation.client";
 
 export class VaultAttachments {
   constructor(

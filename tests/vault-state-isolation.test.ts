@@ -2,19 +2,19 @@ import { expect, it, vi } from "vite-plus/test";
 import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
-import { VaultAccount } from "../apps/web/src/application/account/vault-account.client";
-import { type VaultActions } from "../apps/web/src/application/vault-actions.client";
-import { VaultAttachments } from "../apps/web/src/application/attachments/vault-attachments.client";
-import { DEVICE_REVOKED_NOTICE, VaultCore } from "../apps/web/src/application/vault-core.client";
-import { sealRuntimeVak } from "../apps/web/src/application/devices/device-identity.client";
-import { VaultDevices } from "../apps/web/src/application/devices/vault-devices.client";
-import { VaultHistory } from "../apps/web/src/application/pages/vault-history.client";
-import { VaultLifecycle } from "../apps/web/src/application/lifecycle/vault-lifecycle.client";
-import { VaultPages } from "../apps/web/src/application/pages/vault-pages.client";
-import { VaultReading } from "../apps/web/src/application/pages/vault-reading.client";
-import { VaultRuntime } from "../apps/web/src/application/vault-state.client";
-import { VaultSync } from "../apps/web/src/application/sync/vault-sync.client";
-import { VaultWorkspaces } from "../apps/web/src/application/workspaces/vault-workspaces.client";
+import { VaultAccount } from "@/application/account/vault-account.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { VaultAttachments } from "@/application/attachments/vault-attachments.client";
+import { DEVICE_REVOKED_NOTICE, VaultCore } from "@/application/vault-core.client";
+import { sealRuntimeVak } from "@/application/devices/device-identity.client";
+import { VaultDevices } from "@/application/devices/vault-devices.client";
+import { VaultHistory } from "@/application/pages/vault-history.client";
+import { VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
+import { VaultPages } from "@/application/pages/vault-pages.client";
+import { VaultReading } from "@/application/pages/vault-reading.client";
+import { VaultRuntime } from "@/application/vault-state.client";
+import { VaultSync } from "@/application/sync/vault-sync.client";
+import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import {
   add,
   attachmentUrl,
@@ -29,7 +29,7 @@ import {
   updatePage,
   uploadAttachment,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { requestPath } from "./fixtures/http";
 import { testSession } from "./fixtures/session";
 import { requireValue } from "./fixtures/required";
