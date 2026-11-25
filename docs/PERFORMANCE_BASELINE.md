@@ -1,5 +1,7 @@
 # PERF-01 パフォーマンス計測
 
+本書は計測条件・比較値の履歴です。対象 Issue・コミット・環境に対応する節だけを参照してください。旧テーブル・旧同期経路を含む数値は当時の比較であり、現行仕様は [ARCHITECTURE.md](ARCHITECTURE.md)、現行の検証方法は [VERIFICATION.md](VERIFICATION.md) を参照します。
+
 ルートで `bun install --frozen-lockfile` と `bun --bun node_modules/@playwright/test/cli.js install chromium` を実行します。計測は Chromium、ビルド済み UI、ローカル workerd、D1、Durable Objects、WebSocket、IndexedDB を使います。ポート 4318 を使用し、試行ごとに新しいブラウザーコンテキストとローカル DB を作成します。ベンチマーク同士や他の負荷試験は順に実行してください。
 
 ```sh

@@ -1,15 +1,25 @@
-# コーディング規約
+# 作業規約
 
-- 実装・レビューは [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) に従う。変更前に既存の責務・呼出し元・型とセキュリティの契約を確認し、最小の正しい変更にする。
-- `bun run lint`、`bun run lint:types`、`bun run typecheck` と変更に関連するテストを実行する。Lint・型・整形の規約は設定ファイルを正本とする。
+- 既存の責務・呼出し元・型・セキュリティ契約を確認し、最小の正しい変更にする。設計判断は [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) に従い、自動検証可能な規約は設定ファイルを正本とする。
 - デザインは不要なセカンダリラベルや説明を避ける。レイアウトに説明させる。
 
-# AI作業時の探索と検証
+## 探索と参照
 
-- 最初に対象のパス、シンボル、直接の呼出し元、関連テストを `rg --files` / `rg -n` で特定する。必要な行・シンボルから読み、依存境界や契約に影響するときに探索を広げる。
-- 設計・責務は [ARCHITECTURE.md](docs/ARCHITECTURE.md)、規約は [CODING_STANDARDS.md](docs/CODING_STANDARDS.md)、検証は [VERIFICATION.md](docs/VERIFICATION.md) を正本とする。認証・同期・状態・性能の詳細は対象領域に対応する文書を読む。
-- 生成物、ロックファイル、ビルド出力、カバレッジ、依存ライブラリは、その内容自体が調査対象のときに読む。調査結果はパス・シンボル・必要な契約に絞る。
-- 反復中は変更箇所のテストと必要な静的検査を優先する。最終確認は変更の影響範囲に従い、実施結果・未実施項目を明記する。複数のエージェントへ委譲するときは責務と対象パスを分け、結果と契約を共有する。
+- `rg --files` / `rg -n` で対象パス・シンボル・直接の呼出し元・関連テストを特定し、必要な行から読む。依存境界や契約に影響するときに探索を広げる。
+- 通常探索は `.gitignore` と `.ignore`（Serena は `.serena/project.yml`）に従う。除外した生成物・ロックファイル・移行メタデータは必要な場合だけ対象パスを指定して読む。SQL マイグレーション、設定、テストは通常探索の対象とする。
+- 変更領域の必要な節だけ参照する（複数領域に及ぶ場合は併読）。
+  - [ARCHITECTURE](docs/ARCHITECTURE.md)：責務・永続化・API
+  - [AUTHENTICATION](docs/AUTHENTICATION.md) / [SECURITY](docs/SECURITY.md)：認証・鍵・復旧・認可・機密情報
+  - [SYNC_STATE_MACHINE](docs/SYNC_STATE_MACHINE.md) / [CRDT ADR](docs/ADR_CRDT_SYNC_STRATEGY.md)：同期・競合・CRDT
+  - [STATE_OWNERSHIP](docs/STATE_OWNERSHIP.md)：Web 状態・キャッシュ・ロック
+  - [OBSERVABILITY](docs/OBSERVABILITY.md)：監視・ログ（SECURITY も参照）
+  - [PERFORMANCE_BASELINE](docs/PERFORMANCE_BASELINE.md)：計測履歴
+  - [README](README.md)：起動・リリース・デプロイ
+
+## 検証と委譲
+
+- 変更範囲に応じて [VERIFICATION.md](docs/VERIFICATION.md) の検証を選び、最終確認で実施結果・未実施項目を明記する。
+- 複数エージェントへ委譲するときは責務と対象パスを分け、結果は変更パス・契約・検証結果に絞る。
 
 # 発見した課題の管理
 
@@ -27,10 +37,7 @@
 
 # リリースのバージョン管理
 
-- アプリ全体のバージョンはルートの `package.json` だけで管理する。初期値は `0.1.0`。各モジュールの `apps/*/package.json` と `packages/*/package.json` には `version` を定義しない。
-- 修正リリースでは、アプリ全体のパッチ番号を1つ上げる。同じリリース内の複数修正では1回だけ更新する。
-- バージョンを変更したら `bun install --lockfile-only --ignore-scripts` でロックファイルを同期し、修正と一緒にコミットする。設定画面のアプリバージョンはルートの `package.json` を参照し、表示用の値を重複定義しない。
-- 暗号・バックアップ・同期形式や DB スキーマの互換性バージョンは、リリース番号に合わせて変更しない。手順は [README.md](README.md#バージョンと修正リリース) を参照。
+- バージョンの管理・更新・互換性バージョンの分離は [README.md](README.md#バージョンと修正リリース) に従う。ユーザーが据え置きを指定した場合はその指示を優先する。
 - メジャーバージョンが0（0.x.x）の開発段階では、既存設計や後方互換性に過度に拘束されず、正しさ、単純さ、性能、セキュリティ、保守性を優先して最適な設計を選択する。必要に応じて破壊的変更を積極的に採用し、永続化データや公開APIへの影響を評価したうえで、適切な移行処理とテストを実施する。
 
 # Git worktree での作業完了

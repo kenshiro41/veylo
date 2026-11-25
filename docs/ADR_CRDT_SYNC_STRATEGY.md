@@ -1,5 +1,7 @@
 # ADR: 暗号化 Yjs 同期の更新粒度とスナップショット戦略
 
+この ADR は採用時点の比較・設計判断を記録します。旧 D1 テーブル・トリガーを含む記述は当時の前提です。現行の永続化・同期契約は [ARCHITECTURE.md](ARCHITECTURE.md) と [SYNC_STATE_MACHINE.md](SYNC_STATE_MACHINE.md) を正本とします。
+
 - ステータス: 承認済み・実装完了（方式 C 採用）
 - 関連 Issue: [#1 [P0][Sync] 暗号化Yjs同期の更新粒度とスナップショット戦略を再評価する](https://github.com/kenshiro41/veylo/issues/1)
 - 対象バージョン: `0.1.85`

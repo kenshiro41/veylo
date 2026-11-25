@@ -98,23 +98,4 @@ stateDiagram-v2
 
 ## 4. 再試行・重複通信の前後比較（実測）
 
-Chromium テスト環境で同一の 6 シナリオを決定論的に実行し、修正前（ベースラインコミット `a14cea3`）と修正後を計測した結果です。
-
-| シナリオ                           | 指標                                              | 修正前 (`a14cea3`) |                修正後 | 変化理由                                                                                       |
-| ---------------------------------- | ------------------------------------------------- | -----------------: | --------------------: | ---------------------------------------------------------------------------------------------- |
-| **1. 再接続と同期 (`reconnect`)**  | HTTP リクエスト総数                               |                  5 |                     0 | WS の差分・書込みが `absorbSocketUpdates` と選択購読で完結し、冗長な HTTP 再取得を廃止         |
-|                                    | 内訳（`keys` / `workspaces` / `sync` POST / GET） |      1 / 1 / 1 / 2 |         0 / 0 / 0 / 0 | 初回 WS 再接続時の HTTP 二重走査を解消                                                         |
-|                                    | `syncIterations`                                  |                  3 |                     2 | 重複していた同期ループ反復を削減                                                               |
-|                                    | `wsFramesSent`                                    |                  2 |                     3 | 1 ping + 1 mutation + 1 選択購読 `read`（`refresh()` が `null -> item.id` を自動選択したため） |
-| **2. ワークスペース切替**          | HTTP リクエスト総数                               |                  3 |                     0 | 切替先が WS 接続で管理できている場合は `/api/keys`, `/api/workspaces`, `/api/sync` を叩かない  |
-|                                    | `wsUpgrades` / `wsPings` / `wsReads`              |          1 / 1 / 0 |             1 / 1 / 0 | 不要な `null` 選択 `read`（`pageId: ""`）を発生させず ping のみで照合                          |
-| **3. タイトル編集・保存 (`push`)** | HTTP リクエスト総数                               |                  0 |                     0 | WS 経由で単一保存を完結                                                                        |
-|                                    | `wsFramesSent`                                    |                  1 |                     1 | 不要な追従フレームなし                                                                         |
-|                                    | `syncIterations`                                  |                  2 |                     1 | WS push 中の更新通知が自分自身の 2 周目反復を誘発する二重ループを解消                          |
-| **4. Turnstile 検証失敗時**        | `turnstileStatusCalls`                            |                  3 |                     3 | 検証確認は実施                                                                                 |
-|                                    | `totalWsUpgrades`                                 |                  4 |                     1 | Turnstile 未通過時の即時再接続ループ（`finally` の `connect()`）を停止                         |
-|                                    | `doomedUpgradesAfterInitial`                      |                  3 |                     0 | 初回切断後の無駄な WS 接続試行を **3 → 0** に削減                                              |
-| **5. 401/失効ループ (15 秒間)**    | `upgradeAttemptsAfterDisconnect`                  |                  3 |                     2 | 2 回連続 `!opened` 失敗でフォールバック検査へ移行                                              |
-|                                    | `keysCalls` / `sessionCleared`                    |        0 / `false` | 1 / `true` (`3100ms`) | `/api/keys` でセッション失効を検知し約 3.1 秒でセッションを明示クリア・無限再試行を停止        |
-| **6. ページ未選択時の `read`**     | `invalidEmptyReadFrames`                          |                  1 |                     0 | `pageId: ""` を `null` に正規化し不正フレーム送信を **1 → 0** へ解消                           |
-|                                    | `error400Responses`                               |                  1 |                     0 | サーバー側からの `400` バリデーションエラー応答を根絶                                          |
+過去の再接続・ワークスペース切替・保存・Turnstile・端末失効・未選択時の read の比較値と条件は [当時の計測記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/SYNC_STATE_MACHINE.md) を参照してください。現行版の保証値ではありません。

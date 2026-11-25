@@ -1,48 +1,65 @@
 # 品質検証と実行記録
 
-このファイルは **検証コマンド・検証範囲・結果の記録方法** の正本です。過去の成功件数は当時のバージョンに対する記録であり、現在の `main` が全テストを通過する保証ではありません。個別のテスト障害はGitHub Issuesで管理します。
+検証の選択・実行条件・結果の記録方法の正本です。実行コマンドは [package.json](../package.json)、テスト対象・カバレッジ基準は [vite.config.ts](../vite.config.ts)、E2E 設定は [playwright.config.ts](../playwright.config.ts)、PR の CI は [pr-tests.yml](../.github/workflows/pr-tests.yml) を参照してください。閾値や CI のコマンド列を転記しません。
 
-## 主な検証コマンド
+## セットアップ
 
-ルートで依存をインストールし、必要なローカルDBマイグレーションを済ませます。ブラウザ/WebSocket/Cloudflareテストはローカルのポートを開ける実行環境が必要です。
+リポジトリのルートで `bun install --frozen-lockfile` を実行します。ブラウザ検証には `bun --bun node_modules/@playwright/test/cli.js install chromium`（Linux で必要に応じて `--with-deps`）とローカルポートを開ける環境が必要です。必要に応じて `bun run db:migrate` でローカル DB を準備します。Bun / Miniflare の開発・検証時の互換処理は [scripts/bun-compat.ts](../scripts/bun-compat.ts) に限定され、本番コードには含めません。
 
-| コマンド                              | 検証内容                                                                       |
-| ------------------------------------- | ------------------------------------------------------------------------------ |
-| `bun run check:structure`            | TS/TSX を含む機能ディレクトリの命名検査                                        |
-| `bun run typecheck`                   | Bunによるstrict型検証                                                          |
-| `bun run lint` / `bun run lint:types` | Oxlint（通常/型情報付き）                                                      |
-| `bun run ci`                          | 構造・型・Lint・変異対象の整合性・運用テスト・実workerd/D1/R2/WS                     |
-| `bun run test:coverage`               | Browser ModeのUnit/Integration/UIとカバレッジ基準                              |
-| `bun run test:e2e`                    | 実Chromium・仮想WebAuthn認証器を用いたE2E                                      |
-| `bun run test:pwa`                    | 本番ビルドとオフラインPWA（通常E2Eとは別）                                     |
-| `bun run test:mutation --check`       | 全変異対象が現行実装に一意に一致することを確認                                 |
-| `bun run test:mutation`               | 重要条件の変異テスト（対象・実行負荷に注意）                                   |
-| `bun run perf`                        | 合成データの性能計測。詳細は[PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) |
+## 変更範囲別の検証
+
+まず `git diff --name-only`、`git diff --cached --name-only`、PR なら `git diff --name-only origin/main...HEAD` で変更範囲を確認し、未追跡ファイルも `git status --short` で確認します。直接の呼出し元、共有契約、影響を受けるテストまで含め、複数行に該当する場合は検証を合算します。
+
+| 変更範囲 | 反復中の検証 | 最終確認で追加する検証 |
+| --- | --- | --- |
+| 文書・探索設定のみ | 差分・相対リンク・設定形式・除外対象を確認 | `git diff --check`、実装・品質設定が不変であることを確認 |
+| Web UI / application | 関連 Browser Mode テスト、Lint・型検査 | 影響する UI / 状態 / 同期の回帰テスト、関連 E2E、必要に応じて本番ビルド・PWA |
+| API / DB / sync / shared / auth / crypto / storage | 対象モジュールと利用側のテスト、Lint・型検査 | `bun run ci`、カバレッジ、関連 E2E、重要条件の変異・障害回復検証 |
+| ビルド・PWA・デプロイ・依存・品質設定 | 該当する設定・スクリプトのテスト | `bun run ci`、影響する Browser Mode / E2E / PWA、ビルド・dry-run・依存監査 |
+| 性能・通信量 | 同条件で変更前後を計測 | `bun run perf` または対象ベンチマーク、[性能計測](PERFORMANCE_BASELINE.md) に記録 |
+
+ソース・テスト・品質設定の変更では `bun run lint`、`bun run lint:types`、`bun run typecheck`、`bun run check:structure` と `bun run test:mutation --check` を実行します。実装を変更した場合は最終確認で全体の `bun run test:coverage` も実行します。影響が広い、境界が変わる、または影響を限定できない場合は全体検証を選択します。暗号・認可・鍵管理・永続化・同期では正常系に加え失敗時のデータ保持、権限境界、回復を必ず確認します。
+
+対象指定の例（既存コマンドを使用）:
+
+```sh
+bun run test apps/web/src/application/pages/page-crdt.test.ts
+bun run test packages/sync
+bun run test:e2e tests/e2e/veylo-security.spec.ts
+```
+
+対象指定で実行件数がゼロの場合は成功扱いせず、対象パスとランナー設定を確認します。ファイル指定は依存先の全テストを自動選択する仕組みではありません。CI の全 Browser Mode テストと既存の品質基準は維持します。
+
+## 全体検証・リリース
+
+リリース前や広範囲の変更では、以下を実行します。実行できなかった項目と理由は明記します。
+
+```sh
+bun run ci
+bun run test:coverage
+bun run test:e2e
+bun run test:pwa
+bun run build
+bun run deploy:check
+bun audit
+```
+
+リリース前は `bun run test:mutation` も実行します。このコマンドは実装を一時的に書き換えて復元するため、独立した作業環境で dev や他の検証と並行せずに実行します。`bun run test:mutation --check` は変異対象の一致検査であり、変異の検出能力を検証したことにはなりません。E2E / PWA の前には起動中の dev / preview を終了してください。
 
 ## テストの役割とツール選定
 
-- Browser Mode は Web Crypto、IndexedDB、Yjs、UI の状態遷移を実 Chromium で検証します。API の入力・応答と D1 リポジトリの永続化は別の契約として検証します。`test:cloudflare` は実 workerd の D1、R2、WebSocket を、E2E は利用者の操作から永続化・再表示までを検証します。
-- `@mizchi/mutator` 0.5.5 を Node 26、Vite+ 1.6、Vitest 5.1 で試しました。Chromium Browser Mode のベースラインは、アダプターが挿入する `setup.js` の読み込みで終了コード 4 になりました。このファイルは `node:fs` や `node:module` を必要とします。現行のブラウザテストと101件の意味的変異を使う `test:mutation` を継続します。 [mutator の対応ランナー](https://github.com/mizchi/mutator/blob/main/packages/cli/skills/mutator/references/runners.md)
-- `fast-check` 4.10.2 を Browser Mode の開発依存に採用しました。`bun run test apps/web/src/application/pages/page-crdt.test.ts -t 'styled text and nested list'` は固定 seed 19 の40ケースで、旧形式から V2 へ変換して再読込した後の文字装飾と子リスト順序を確認します。一時コピーで子リストを逆順にする変更を入れると、既存の20件は通過し、このテストが子項目2件の反例を検出しました。失敗時は表示された `seed` と `path` を `fc.assert` のオプションに指定して再現できます。 [fast-check の再現手順](https://v4.fast-check.dev/docs/tutorials/quick-start/read-test-reports/)
-- CRDT の破損・切断・サイズ超過・欠落履歴・配信順序と、同期失敗後の正常ページ・IndexedDB outbox・カーソルの保持や復帰は既存の決定的テストで確認します。入力の上限は暗号文とスナップショット状態で base64url 100万文字、復号した平文と V2 の展開後で 4 MiB です。生成テストは小さな有効ブロックに限定します。深い構造、型の衝突、展開時の CPU・メモリ消費を対象とする専用ファジング環境は、既存のサイズ制約と同期回復テストを確認したうえで、今回の採用範囲から外しました。 [CRDT の評価記録 #19](https://github.com/kenshiro41/veylo/issues/19)
+- `bun run test` は実 Chromium の Vitest Browser Mode で Web Crypto、IndexedDB、Yjs、UI を検証します。`test:coverage` は未読込の実装も含め、`coverage/index.html` と JSON を生成します。
+- `test:cloudflare` は実 workerd / D1 / SQLite Durable Objects / R2 / WebSocket の永続化、冪等再送、Hibernation 復帰、端末失効を検証します。`test:deploy` はデプロイ処理、E2E は仮想 WebAuthn 認証器・D1・R2・実 UI、PWA は本番プレビューでオフライン再読込みを検証します。
+- `test:mutation` は重要条件の意味的変異を検証し、`mutation-results/summary.json` に検出・生存・等価判定の根拠を出力します。網羅的な Stryker スコアとは区別します。
+- Browser Mode との互換性の理由から現行の変異テストを使用します。`fast-check` の失敗は表示された `seed` と `path` で再現できます。CRDT の破損・切断・サイズ超過・欠落履歴・配信順序・同期回復は決定的テストでも確認します。暗号文・復号後のサイズ上限は現行の仕様・実装を参照し、生成テストは小さな有効ブロックに限定します。専用ファジング環境は [#19](https://github.com/kenshiro41/veylo/issues/19) の採用評価を参照してください。
+- ツール選定の詳細、固定 seed の反例・互換性調査、当時の監査結果は [過去の検証記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/VERIFICATION.md) に保存されています。
 
 ## 結果を記録する際の必須情報
 
-- 対象の **Git commit SHA / アプリversion / 実行日 / OS・Bun・Chromium版**
+- 対象の Git commit SHA / アプリ version / 実行日 / OS・Bun・Chromium 版
 - コマンド・設定（件数、DB、認証器、環境変数）・成功/失敗/skip数・終了コード
-- 実際のCloudflare本番、ローカルworkerd、モック、仮想認証器、実機Passkeyの区別
-- 失敗の再現条件、既存Issueとの対応、新しく起票したIssue番号
-- セキュリティとデータ保持では **失敗時のoutbox・暗号文・カーソル・鍵世代** も確認。機密情報や復号済み本文をログへ出力しない
+- 実 Cloudflare 本番、ローカル workerd、モック、仮想認証器、実機 Passkey の区別
+- 失敗の再現条件、既存 Issue との対応、新しく起票した Issue 番号
+- セキュリティとデータ保持では失敗時の outbox・暗号文・カーソル・鍵世代も確認。機密情報や復号済み本文をログへ出力しない
 
-テスト結果の発表時に「過去の監査で成功した」ことを、変更後にも成功すると読み替えません。各修正の実際の実行結果は対応するIssue・commitへ記録します。
-
-## 既存の検証履歴
-
-2026-11-17 / v0.1.57 に実施した規約/全体リファクタリング監査では、Unit/Integration/UI 646件、デプロイ25件、Cloudflare19件、E2E37件、PWA2件が成功し、変異検査96対象で91検出・等価5件でした。**これは現行版の合否ではありません。** 省略した当時のテスト表・個別改善記録・失敗履歴は[以前のVERIFICATION.md（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/VERIFICATION.md)、[全体監査（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/REFACTORING_AUDIT.md)から参照できます。
-
-## 現在の未完了検証
-
-- [#8 BlockNote関連E2E 6件](https://github.com/kenshiro41/veylo/issues/8)
-- [#18 実Cloudflare・災害復旧・実機Passkeyの検証](https://github.com/kenshiro41/veylo/issues/18)
-
-状態・優先度・対応結果の正本は[GitHub Issues](https://github.com/kenshiro41/veylo/issues)です。
+過去の成功件数は現行版の合否を保証しません。実行結果は対応する PR・Issue・commit に記録し、未完了検証は [GitHub Issues](https://github.com/kenshiro41/veylo/issues) を正本とします。

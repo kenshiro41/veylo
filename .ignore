@@ -1,0 +1,4 @@
+# Tracked generated files: exclude from normal ripgrep searches, not Git or tests.
+/bun.lock
+/apps/web/src/routeTree.gen.ts
+/packages/db/migrations/meta/*_snapshot.json
