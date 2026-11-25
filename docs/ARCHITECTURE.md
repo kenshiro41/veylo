@@ -64,6 +64,22 @@ TanStack Start がルーティング、HTML シェル、アセットと Worker �
 
 `apps/api` は独立した Hono アプリですが、公開時は Web と同じ Worker にバンドルします。別オリジンや別 Worker への転送を追加せず、同一オリジン Cookie・Origin 検証・D1 トランザクションを使います。
 
+## ワークスペース依存境界
+
+本番コードのワークスペース間依存は次の方向を維持する。入口は各 package.json の exports とし、テストと fixture の直接参照は検証のための例外とする。
+
+| 所有元 | 参照先 |
+| --- | --- |
+| shared / auth | ワークスペース依存なし |
+| core / crypto / storage / api-client | shared |
+| db | core, shared |
+| sync | api-client, shared, storage |
+| api | auth, crypto, db, shared |
+| Web application / UI | core, crypto, shared, storage, sync, api-client（責務に応じる） |
+| Web server | api（同一 Worker のサーバーエントリー） |
+
+Application から UI・routes・router への逆向き依存、ブラウザー層から api・auth・db への直接参照を避ける。UI の端末承認など既存の暗号関連の参照は維持する。静的 import / re-export の主要な境界は Oxlint のパス別 override で検査する。動的 import、間接依存や実際のブラウザーバンドルの境界は別途ビルド・テスト・レビューで確認する。
+
 ## 永続化
 
 IndexedDB の `veylo-v1`:
