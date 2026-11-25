@@ -142,9 +142,9 @@ export async function deploy(root: string) {
     await writeFile(secretPath, JSON.stringify({ TURNSTILE_SECRET_KEY: widget.secret }), {
       mode: 0o600,
     });
-    await run("build");
+    await run("build", "--mode", "prod");
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
-    await run("cf", "deploy", "--secrets-file", secretPath);
+    await run("cf", "deploy", "--secrets-file", secretPath, "--prebuilt", "--mode", "prod", "--no-provision");
   } finally {
     await rm(secretDir, { recursive: true, force: true });
   }
