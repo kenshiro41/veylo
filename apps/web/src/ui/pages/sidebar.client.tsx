@@ -17,7 +17,7 @@ import {
   switchWorkspace,
   lockVault,
   isWorkspaceReadOnly,
-} from "../../application/vault.client";
+} from "@/application/vault.client";
 import { Brand, IconButton, SecurityIcon } from "../components.client";
 import { Icon } from "../icon";
 import { run } from "../hooks/use-async-action";

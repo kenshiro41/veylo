@@ -4,8 +4,8 @@ import { Button } from "@astryxdesign/core/Button";
 import {
   prepareNotionImport,
   type NotionImport,
-} from "../../application/notion-import/notion-import.client";
-import { importNotion, report } from "../../application/vault.client";
+} from "@/application/notion-import/notion-import.client";
+import { importNotion, report } from "@/application/vault.client";
 function useNotionImportFormModel({ close }: { close: () => void }) {
   const active = useRef(false);
   useEffect(() => {
