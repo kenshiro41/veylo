@@ -166,9 +166,9 @@ test("creates missing resources, then builds, migrates, and deploys without chan
     { name: "veylo-files" },
   ]);
   expect((await commands()).map(({ task, args }): unknown => [task, args])).toEqual([
-    ["build", []],
+    ["build", ["--mode", "prod"]],
     ["migrate", []],
-    ["cf", ["deploy", "--secrets-file", expect.any(String) as unknown]],
+    ["cf", ["deploy", "--secrets-file", expect.any(String) as unknown, "--prebuilt", "--mode", "prod", "--no-provision"]],
   ]);
   for (const command of await commands()) expect(command.config).toEqual(generated);
   const deployed = (await commands()).find(({ task }) => task === "cf");
