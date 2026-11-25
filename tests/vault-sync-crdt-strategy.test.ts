@@ -25,7 +25,7 @@ import {
   prepareBody,
   readPage,
   snapshotPage,
-} from "../apps/web/src/application/page-crdt.client";
+} from "../apps/web/src/application/pages/page-crdt.client";
 import {
   db,
   lockVault,
@@ -34,7 +34,7 @@ import {
   syncNow,
   useVault,
 } from "../apps/web/src/application/vault.client";
-import { readBackup, restoreMissing } from "../apps/web/src/application/backup.client";
+import { readBackup, restoreMissing } from "../apps/web/src/application/backup/backup.client";
 import { testSession } from "./fixtures/session";
 import { requireValue } from "./fixtures/required";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";

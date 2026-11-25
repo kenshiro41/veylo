@@ -67,7 +67,7 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 
 ### 捕捉対象と分類コード
 
-[apps/web/src/application/error-tracking.client.ts](../apps/web/src/application/error-tracking.client.ts) および [apps/web/src/ui/error-boundary.client.tsx](../apps/web/src/ui/error-boundary.client.tsx) で以下を捕捉します。
+[apps/web/src/application/observability/error-tracking.client.ts](../apps/web/src/application/observability/error-tracking.client.ts) および [apps/web/src/ui/error-boundary.client.tsx](../apps/web/src/ui/error-boundary.client.tsx) で以下を捕捉します。
 
 | `category`       | `operation` 例                                        | 主な `error_code`                                                                                                                                                                                                            |
 | ---------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -22,7 +22,7 @@ import {
 } from "../apps/web/src/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
-import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/page-crdt.client";
+import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/pages/page-crdt.client";
 registerFixtureHooks();
 it("keeps pages created while a synchronization refresh reads older stored rows", async () => {
   const original = createItem();

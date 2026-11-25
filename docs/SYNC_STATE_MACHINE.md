@@ -7,15 +7,15 @@ Veylo の同期制御における**状態遷移の単一所有者（Single Owner
 | モジュール                                            | 所有する責務                                                                                                           | 持たない責務（他層への境界）                                    |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `packages/sync/src/index.ts`                          | ブラウザ全体の同期ロック `withSyncLock("veylo-sync")`、IndexedDB outbox の集約・送信・ACK 照合・単調版管理・pull 適用  | WebSocket 接続管理、UI ストア状態、鍵束/ワークスペース選択      |
-| `apps/web/src/application/vault-sync.client.ts`       | `VaultSync`（同期コーディネーター）: 同期スケジューリング・合流、push/pull/catchUp 調整、CRDT 自動統合、公開状態遷移   | WebSocket の再接続タイマー直接操作、`VaultAccount` の認証処理   |
-| `apps/web/src/application/page-socket.client.ts`      | `VaultSocket`: WebSocket 接続寿命、指数バックオフ、Turnstile/401 検証再接続、429 抑止、HTTP フォールバック起動         | IndexedDB へのイベント適用、ローカル outbox 管理                |
-| `apps/web/src/application/vault-stream.client.ts`     | `VaultStream`: 選択購読ストリームからの差分適用・欠落追いつき（`catchUp`）・単調 `navigation-cursor` 管理              | 同期ループのスケジューリング、ワークスペース/アカウント切替判断 |
+| `apps/web/src/application/sync/vault-sync.client.ts`       | `VaultSync`（同期コーディネーター）: 同期スケジューリング・合流、push/pull/catchUp 調整、CRDT 自動統合、公開状態遷移   | WebSocket の再接続タイマー直接操作、`VaultAccount` の認証処理   |
+| `apps/web/src/application/sync/page-socket.client.ts`      | `VaultSocket`: WebSocket 接続寿命、指数バックオフ、Turnstile/401 検証再接続、429 抑止、HTTP フォールバック起動         | IndexedDB へのイベント適用、ローカル outbox 管理                |
+| `apps/web/src/application/sync/vault-stream.client.ts`     | `VaultStream`: 選択購読ストリームからの差分適用・欠落追いつき（`catchUp`）・単調 `navigation-cursor` 管理              | 同期ループのスケジューリング、ワークスペース/アカウント切替判断 |
 | `apps/web/src/application/vault-core.client.ts`       | `watchVault` / `createVaultSocket` / `watchSelection`: 選択ページ購読、`stopWatching` 単一クリーンアップ所有           | 独自の再接続タイマー、同期エラー状態の上書き                    |
-| `apps/web/src/application/vault-workspaces.client.ts` | ワークスペース変更と切替、切替中（`changingWorkspace`）の遅延通知保持、必要時のみの差分同期                            | 切替ごとに強制的な HTTP 全同期を起動しない                      |
-| `apps/web/src/application/vault-pages.client.ts`      | `save` / `movePage` による書込み列への暗号化保存と `{ push: true }` の明示的同期要求                                   | 同期ループ自体の再試行制御                                      |
-| `apps/web/src/application/vault-account.client.ts`    | クラウドセッション確立・切替（アカウント/端末一致検証）、別アカウント検知時のキュー/購読クリア                         | 暗号化データや未確認 `accountId` の永続残留                     |
-| `apps/web/src/application/vault-lifecycle.client.ts`  | 保管庫の作成・解除・ロック、`lockVault()` 時の同期キュー初期化と平文/鍵破棄                                            | ロック後のバックグラウンド通信継続                              |
-| `apps/web/src/application/browser-lifecycle.client.ts`                | `subscribeVaultConnection` の購読スコープ（`userId:deviceId:workspaceId` かつ `!pendingKeys`）、オンライン・フォーカス再同期 | UI コンポーネント内での直接的な通信・タイマー管理               |
+| `apps/web/src/application/workspaces/vault-workspaces.client.ts` | ワークスペース変更と切替、切替中（`changingWorkspace`）の遅延通知保持、必要時のみの差分同期                            | 切替ごとに強制的な HTTP 全同期を起動しない                      |
+| `apps/web/src/application/pages/vault-pages.client.ts`      | `save` / `movePage` による書込み列への暗号化保存と `{ push: true }` の明示的同期要求                                   | 同期ループ自体の再試行制御                                      |
+| `apps/web/src/application/account/vault-account.client.ts`    | クラウドセッション確立・切替（アカウント/端末一致検証）、別アカウント検知時のキュー/購読クリア                         | 暗号化データや未確認 `accountId` の永続残留                     |
+| `apps/web/src/application/lifecycle/vault-lifecycle.client.ts`  | 保管庫の作成・解除・ロック、`lockVault()` 時の同期キュー初期化と平文/鍵破棄                                            | ロック後のバックグラウンド通信継続                              |
+| `apps/web/src/application/lifecycle/browser-lifecycle.client.ts`                | `subscribeVaultConnection` の購読スコープ（`userId:deviceId:workspaceId` かつ `!pendingKeys`）、オンライン・フォーカス再同期 | UI コンポーネント内での直接的な通信・タイマー管理               |
 
 ## 2. 状態遷移
 

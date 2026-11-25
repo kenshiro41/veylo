@@ -1,0 +1,342 @@
+import { Button } from "@astryxdesign/core/Button";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@veylo/api-client";
+import { type Device, formatVerificationCode, normalizeVerificationCode } from "@veylo/shared";
+import { type ComponentProps, type SubmitEvent, useState } from "react";
+import {
+  addPasskey,
+  approveDevice,
+  checkApproval,
+  connect,
+  disconnect,
+  rejectDevice,
+  revokeDevice,
+  syncNow,
+  useVault,
+} from "../../application/vault.client";
+import { Field } from "../components.client";
+import { PendingDeviceApproval } from "./device-approval.client";
+import { Icon } from "../icon";
+import { PasskeyMigration, PasskeySettings } from "./passkeys-section.client";
+import { queryKeys } from "../query-client";
+import { useAsyncAction } from "../hooks/use-async-action";
+
+export {
+  DeviceApprovalBanner,
+  DeviceApprovalDialog,
+  PendingApprovalModal,
+  PendingDeviceApproval,
+} from "./device-approval.client";
+
+async function loadDeviceSettings(signal?: AbortSignal) {
+  const devices = await api.v1.devices.list(signal);
+  const sessions = await api.v1.sessions.list(signal);
+  return { devices, sessionCount: sessions.length };
+}
+
+function useDeviceSettingsModel() {
+  const cloud = useVault((state) => !!state.session);
+  const approved = useVault((state) => state.session?.approved);
+  const { busy, message, perform } = useAsyncAction();
+  const login = () => perform(() => connect("login"));
+  const verifyApproval = () => perform(checkApproval);
+  const endSession = () => perform(disconnect);
+  return {
+    cloud,
+    approved,
+    busy,
+    message,
+    perform,
+    login,
+    verifyApproval,
+    endSession,
+  };
+}
+
+export default function DeviceSettings({ close }: { close: () => void }) {
+  const registered = useVault((state) => !!state.accountId || !!state.bundle?.passkeyAccess);
+  const { cloud, approved, busy, message, perform, login, verifyApproval, endSession } =
+    useDeviceSettingsModel();
+  return (
+    <>
+      <div className="settings-banner">
+        <Icon name="cloud" size={28} />
+        <div>
+          <h3>端末間同期</h3>
+          <p>
+            {cloud
+              ? approved
+                ? "この端末は承認済みです。"
+                : "この端末は承認待ちです。"
+              : registered
+                ? "同期するにはログインしてください。"
+                : "この端末に保存しています。"}
+          </p>
+        </div>
+      </div>
+      {!cloud ? (
+        <>
+          {!registered && <EnableSync busy={busy} perform={perform} />}
+          <Button label="パスキーでログイン" isLoading={busy} onClick={login} />
+        </>
+      ) : !approved ? (
+        <>
+          <PendingDeviceApproval />
+          <Button label="承認状態を確認" isLoading={busy} onClick={verifyApproval} />
+          <Button label="セッションを終了" isLoading={busy} onClick={endSession} />
+        </>
+      ) : (
+        <ApprovedDevices close={close} busy={busy} perform={perform} />
+      )}
+      {message && <output className="success">{message}</output>}
+    </>
+  );
+}
+
+function useEnableSync(perform: ReturnType<typeof useAsyncAction>["perform"]) {
+  const [key, setKey] = useState("");
+  const changeKey: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
+    setKey(event.target.value);
+  const clearKey = () => setKey("");
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(() => connect("register", key), "パスキーを登録しました", clearKey);
+  };
+  return { key, changeKey, submit };
+}
+
+function EnableSync({
+  busy,
+  perform,
+}: {
+  busy: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const { key, changeKey, submit } = useEnableSync(perform);
+  return (
+    <form onSubmit={submit}>
+      <Field label="復旧キー">
+        <input
+          type="password"
+          autoComplete="off"
+          required
+          value={key}
+          onChange={changeKey}
+          disabled={busy}
+        />
+      </Field>
+      <Button label="パスキーを設定して同期" type="submit" variant="primary" isLoading={busy} />
+    </form>
+  );
+}
+
+function approvalMatches(device: Device, input: string) {
+  if (!device.keyFingerprint || !device.signPublicKey || !device.encryptPublicKey) return false;
+  return (
+    normalizeVerificationCode(input) ===
+    normalizeVerificationCode(formatVerificationCode(device.keyFingerprint))
+  );
+}
+
+function deviceStatusLabel(status: Device["status"]) {
+  if (status === "approved") return "承認済み";
+  if (status === "pending") return "承認待ち";
+  if (status === "rejected") return "拒否済み";
+  return "失効済み";
+}
+
+function useApprovedDevicesModel({
+  close,
+  perform,
+}: {
+  close: () => void;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const userId = useVault((state) => state.session?.userId);
+  const currentDeviceId = useVault((state) => state.session?.deviceId);
+  const queryClient = useQueryClient();
+  const [approvalInput, setApprovalInput] = useState("");
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.deviceSettings(userId, currentDeviceId),
+    queryFn: ({ signal }) => loadDeviceSettings(signal),
+  });
+  const approveMutation = useMutation({
+    mutationFn: ({ device, code }: { device: Device; code: string }) => approveDevice(device, code),
+  });
+  const rejectMutation = useMutation({ mutationFn: (id: string) => rejectDevice(id) });
+  const revokeMutation = useMutation({ mutationFn: (id: string) => revokeDevice(id) });
+  const data = settingsQuery.data ?? { devices: [], sessionCount: 0 };
+  const sync = () => perform(syncNow, "同期を実行しました");
+  const logout = () => perform(disconnect, "", close);
+  const revokeAllSessions = () => perform(() => disconnect(true), "", close);
+  const registerSpare = () =>
+    perform(async () => {
+      await addPasskey();
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.passkeys(userId, currentDeviceId),
+      });
+    }, "予備のパスキーを登録しました");
+  const changeApprovalInput: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+    setApprovalInput(e.target.value);
+  const clearApprovalInput = () => setApprovalInput("");
+  const rows = data.devices.map((device) => ({
+    device,
+    canApprove: device.status === "pending" && approvalMatches(device, approvalInput),
+    changeStatus: () =>
+      perform(
+        async () => {
+          if (device.status === "pending")
+            await approveMutation.mutateAsync({ device, code: approvalInput });
+          else await revokeMutation.mutateAsync(device.id);
+          if (device.id === currentDeviceId) {
+            close();
+            return;
+          }
+          await queryClient.invalidateQueries({
+            queryKey: queryKeys.devicesRoot,
+            refetchType: "none",
+          });
+          await settingsQuery.refetch({ throwOnError: true });
+        },
+        "端末を更新しました",
+        clearApprovalInput,
+      ),
+    rejectPending: () =>
+      perform(
+        async () => {
+          await rejectMutation.mutateAsync(device.id);
+          await queryClient.invalidateQueries({
+            queryKey: queryKeys.devicesRoot,
+            refetchType: "none",
+          });
+          await settingsQuery.refetch({ throwOnError: true });
+        },
+        "端末の承認を拒否しました",
+        clearApprovalInput,
+      ),
+  }));
+  return {
+    currentDeviceId,
+    data,
+    approvalInput,
+    changeApprovalInput,
+    sync,
+    logout,
+    revokeAllSessions,
+    registerSpare,
+    rows,
+  };
+}
+
+function DeviceRow({
+  device,
+  currentDeviceId,
+  canApprove,
+  changeStatus,
+  rejectPending,
+}: {
+  device: Device;
+  currentDeviceId: string | undefined;
+  canApprove: boolean;
+  changeStatus: () => Promise<void>;
+  rejectPending: () => Promise<void>;
+}) {
+  const active = device.status === "approved" || device.status === "pending";
+  return (
+    <div className="device-row">
+      <span className="device-icon">
+        <Icon name="shield" />
+      </span>
+      <div>
+        <strong>{device.name}</strong>
+        <small>
+          {device.id === currentDeviceId && "この端末 · "}
+          {device.id.slice(0, 8)} · {deviceStatusLabel(device.status)}
+          {device.sessionCount !== undefined && device.sessionCount > 0
+            ? ` · ${device.sessionCount}セッション`
+            : ""}
+        </small>
+      </div>
+      {active && (
+        <div className="modal-actions">
+          <Button
+            label={device.status === "pending" ? "承認" : "失効"}
+            size="sm"
+            isDisabled={device.status === "pending" && !canApprove}
+            onClick={changeStatus}
+          />
+          {device.status === "pending" && <Button label="拒否" size="sm" onClick={rejectPending} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ApprovedDevices({
+  close,
+  busy,
+  perform,
+}: {
+  close: () => void;
+  busy: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const readyToSync = useVault((state) => !state.pendingKeys);
+  const {
+    currentDeviceId,
+    data,
+    approvalInput,
+    changeApprovalInput,
+    sync,
+    logout,
+    revokeAllSessions,
+    registerSpare,
+    rows,
+  } = useApprovedDevicesModel({ close, perform });
+  return (
+    <>
+      <div className="modal-actions">
+        <Button
+          label="今すぐ同期"
+          icon={<Icon name="sync" />}
+          isDisabled={!readyToSync}
+          onClick={sync}
+        />
+        <Button label="セッションを終了" onClick={logout} />
+        <Button label="すべてのセッションを終了" isLoading={busy} onClick={revokeAllSessions} />
+      </div>
+      <PasskeyMigration />
+      <PasskeySettings registerSpare={registerSpare} busy={busy} />
+      <p>
+        セッションの終了は端末の承認を保持します。端末を失効すると、再ログイン後に再承認が必要です。
+      </p>
+      <h3 className="settings-heading">
+        登録端末 <small>{data.sessionCount}個の有効なセッション</small>
+      </h3>
+      {data.devices.some((device) => device.status === "pending") && (
+        <>
+          <p>新しい端末に表示されたコードを入力してください。一致する端末だけを承認できます。</p>
+          <Field label="新しい端末の確認コード">
+            <input
+              value={approvalInput}
+              onChange={changeApprovalInput}
+              placeholder="XXXX-XXXX-XXXX-XXXX"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </Field>
+        </>
+      )}
+      {rows.map(({ device, canApprove, changeStatus, rejectPending }) => (
+        <DeviceRow
+          key={device.id}
+          device={device}
+          currentDeviceId={currentDeviceId}
+          canApprove={canApprove}
+          changeStatus={changeStatus}
+          rejectPending={rejectPending}
+        />
+      ))}
+    </>
+  );
+}

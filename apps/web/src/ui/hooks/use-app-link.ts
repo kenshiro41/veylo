@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { report } from "../../application/vault.client";
-import { invitationHashPrefix } from "../../application/workspace-invitation.client";
+import { invitationHashPrefix } from "../../application/workspaces/workspace-invitation.client";
 import {
   type AppLink,
   deviceApprovalHashPrefix,

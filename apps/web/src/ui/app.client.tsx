@@ -11,17 +11,17 @@ import { useAppLifecycle, useTheme } from "./hooks/use-app-lifecycle";
 import { usePageNavigation } from "./hooks/use-page-navigation";
 import { type Panel } from "./panel";
 import { createQueryClient, queryKeys } from "./query-client";
-import Gate from "./gate.client";
-import Workspace from "./workspace.client";
+import Gate from "./account/gate.client";
+import Workspace from "./workspaces/workspace.client";
 import Panels from "./panels.client";
-import TurnstileChallenge from "./turnstile.client";
-import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
-import { DeviceApprovalBanner, DeviceApprovalDialog, PendingApprovalModal } from "./devices.client";
+import TurnstileChallenge from "./account/turnstile.client";
+import { WorkspaceInvitationDialog } from "./workspaces/workspace-invitation.client";
+import { DeviceApprovalBanner, DeviceApprovalDialog, PendingApprovalModal } from "./devices/devices.client";
 import { useDeviceNotifications } from "./hooks/use-device-notifications";
 import { type AppLink } from "../application/app-link.client";
 import { useAppLink } from "./hooks/use-app-link";
 import { AppErrorBoundary } from "./error-boundary.client";
-import { initPostHogErrorTracking } from "../application/error-tracking.client";
+import { initPostHogErrorTracking } from "../application/observability/error-tracking.client";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",

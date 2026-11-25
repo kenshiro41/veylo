@@ -12,7 +12,7 @@ import {
   AUTO_LOCK_STORAGE_KEY,
   readAutoLockMinutes,
   writeAutoLockMinutes,
-} from "../../application/auto-lock.client";
+} from "../../application/lifecycle/auto-lock.client";
 import { useAppLifecycle } from "./use-app-lifecycle";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 const vault = vi.hoisted(() => ({

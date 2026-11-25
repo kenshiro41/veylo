@@ -8,7 +8,7 @@ const tableSchema = z.object({
 import { requireValue } from "./fixtures/required";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { Zip, ZipDeflate, zipSync, strToU8 } from "fflate";
-import { prepareNotionImport } from "../apps/web/src/application/notion-import.client";
+import { prepareNotionImport } from "../apps/web/src/application/notion-import/notion-import.client";
 import {
   createVault,
   db,

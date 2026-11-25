@@ -227,7 +227,7 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
-    "apps/web/src/application/vault-reading.client.ts",
+    "apps/web/src/application/pages/vault-reading.client.ts",
     "tests/vault",
     [
       ["await currentWrites.catch(() => {});", "await currentWrites;"],
@@ -235,22 +235,22 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
-    "apps/web/src/application/vault-account.client.ts",
+    "apps/web/src/application/account/vault-account.client.ts",
     "tests/vault",
     [["if (version < localVersion)", "if (false)"]],
   ],
   [
-    "apps/web/src/application/attachment-validation.client.ts",
+    "apps/web/src/application/attachments/attachment-validation.client.ts",
     "tests/vault-attachment-recovery.test.ts",
     [["if (asset.id !== id)", "if (false)"]],
   ],
   [
-    "apps/web/src/application/vault-history.client.ts",
+    "apps/web/src/application/pages/vault-history.client.ts",
     "tests/vault",
     [['if (choice === "remote") return', "if (true) return"]],
   ],
   [
-    "apps/web/src/application/backup.client.ts",
+    "apps/web/src/application/backup/backup.client.ts",
     "tests/vault",
     [
       ["if (!(await db.items.get(item.id)))", "if (true)"],
@@ -263,8 +263,8 @@ const groups: [string, string, [string, string][]][] = [
     [["version: z.number().int().nonnegative()", "version: z.number().nonnegative()"]],
   ],
   [
-    "apps/web/src/application/vault-account.client.ts",
-    "apps/web/src/application/vault-auth",
+    "apps/web/src/application/account/vault-account.client.ts",
+    "apps/web/src/application/account/vault-auth",
     [
       ["bound !== session.userId", "false"],
       ["bundle.id !== session.userId", "false"],
@@ -272,7 +272,7 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
-    "apps/web/src/application/notion-import.client.ts",
+    "apps/web/src/application/notion-import/notion-import.client.ts",
     "tests/notion-import.test.ts",
     [
       ['parts.includes("..")', "false"],
@@ -293,7 +293,7 @@ const equivalentReason = (file: string, from: string) => {
   )
     return "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID.";
   if (
-    file === "apps/web/src/application/vault-account.client.ts" &&
+    file === "apps/web/src/application/account/vault-account.client.ts" &&
     from === "if (!connected.approved) return;"
   )
     return "connect stores session.approved in state before calling syncNow, which independently refuses to sync an unapproved device.";

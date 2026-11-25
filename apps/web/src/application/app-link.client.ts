@@ -1,5 +1,5 @@
 import { fingerprintSchema, idSchema } from "@veylo/shared";
-import { invitationHashPrefix, parseWorkspaceInvitation } from "./workspace-invitation.client";
+import { invitationHashPrefix, parseWorkspaceInvitation } from "./workspaces/workspace-invitation.client";
 
 export const deviceApprovalHashPrefix = "#approve-device=";
 

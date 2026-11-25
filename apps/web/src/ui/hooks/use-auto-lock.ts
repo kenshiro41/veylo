@@ -4,7 +4,7 @@ import {
   DEFAULT_AUTO_LOCK_MINUTES,
   readAutoLockMinutes,
   subscribeAutoLockMinutes,
-} from "../../application/auto-lock.client";
+} from "../../application/lifecycle/auto-lock.client";
 
 export function useAutoLockMinutes(): AutoLockMinutes {
   return useSyncExternalStore(
