@@ -126,7 +126,6 @@ it("applies approve, reject, and revoke only to owned devices and validates para
       encryptPublicKey: approver.encryptPublicKey,
       keyFingerprint: approver.fingerprint,
     })
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- Explicitly mock the missing database result.
     .mockResolvedValueOnce(undefined);
   expect((await call(`/devices/${pendingId}/approve`, approvePayload)).status).toBe(403);
   accounts.approveDevice.mockResolvedValueOnce(true);

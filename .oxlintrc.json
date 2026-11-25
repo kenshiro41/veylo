@@ -149,6 +149,12 @@
         "max-lines": "off",
         "max-lines-per-function": "off"
       }
+    },
+    {
+      "files": ["**/*.test.*"],
+      "rules": {
+        "unicorn/no-useless-undefined": "off"
+      }
     }
   ]
 }

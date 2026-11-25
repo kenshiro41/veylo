@@ -39,7 +39,6 @@ it("serves scoped navigation and body history through the HTTP recovery endpoint
     status: 200,
     body: responsePage,
   });
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- Assert both omitted filters are passed explicitly.
   expect(items.pullStream).toHaveBeenLastCalledWith(userId, 0, undefined, undefined);
   expect(await result(await call(`/sync?stream=${pageId}`))).toEqual({
     status: 200,
