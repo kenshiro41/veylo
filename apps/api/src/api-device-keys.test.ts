@@ -689,7 +689,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: approver.encryptPublicKey,
         keyFingerprint: approver.fingerprint,
       };
-    return undefined;
+    return;
   });
 
   const validApproveGrant = await wrapVaultAccessKeyForDevice({
@@ -849,6 +849,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
     deviceId,
     challenge: "claim-ch",
   });
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- Explicitly mock the missing database result.
   accounts.getDeviceGrant.mockResolvedValueOnce(undefined);
   expect(
     (
@@ -1028,6 +1029,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
     challenge: "challenge",
   });
   const missingAcctProof = await makeDeviceProof("login", "challenge", missingAcctPendingId);
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- Explicitly mock the missing database result.
   accounts.account.mockResolvedValueOnce(undefined);
   accounts.addDevice.mockResolvedValueOnce({
     id: missingAcctPendingId,
@@ -1394,6 +1396,7 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
     status: 400,
     body: { error: "CHALLENGE_MISSING" },
   });
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- Explicitly mock the missing database result.
   accounts.consumeChallenge.mockResolvedValueOnce(undefined);
   expect(
     await result(await call("/devices/recover/verify", validBody, "POST", authHeaders)),

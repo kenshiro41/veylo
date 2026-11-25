@@ -1,6 +1,4 @@
 import { Hono } from "hono";
-import { type Request as WorkerRequest } from "@cloudflare/workers-types";
-declare const Request: typeof WorkerRequest;
 import { verifyRecoverySignature } from "@veylo/crypto";
 import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
 import {
@@ -25,8 +23,8 @@ import {
   expectedDeviceKeys,
   issueChallenge,
 } from "./device-proof";
-import { deviceRoomName, deviceRoomPath, notifyDeviceRoom } from "./device-room";
-import { logOperation } from "./log-failure";
+import { notifyDeviceRoom } from "./device-room";
+import { deviceSocket } from "./device-socket-route";
 
 export const deviceRoutes = new Hono<AppEnv>();
 
@@ -60,41 +58,7 @@ function deviceNotificationContext(c: Ctx) {
   };
 }
 
-deviceRoutes.get("/api/devices/socket", async (c) => {
-  if (c.req.header("Origin") !== c.env.APP_ORIGIN)
-    throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
-  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
-    return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
-  const session = currentSession(c);
-  const role = c.get("approved") ? "approved" : "pending";
-  const response = await c.env.PAGES.get(
-    c.env.PAGES.idFromName(deviceRoomName(session.userId)),
-  ).fetch(
-    new Request(`https://page.internal${deviceRoomPath}`, {
-      headers: {
-        Upgrade: "websocket",
-        "X-Veylo-Session": session.id,
-        "X-Veylo-User": session.userId,
-        "X-Veylo-Device": session.deviceId,
-        "X-Veylo-Device-Role": role,
-        "X-Veylo-Session-Expires": String(session.expiresAt),
-      },
-    }),
-  );
-  logOperation("ws_connect", null, {
-    appOrigin: c.env.APP_ORIGIN,
-    correlationId: c.get("correlationId"),
-    status: response.status,
-    durationMs: Date.now() - c.get("startedAt"),
-    reconnect: c.req.query("reconnect") === "1",
-  });
-  const init = {
-    status: response.status,
-    headers: response.headers,
-    webSocket: response.webSocket,
-  };
-  return new Response(response.body, init);
-});
+deviceRoutes.get("/api/devices/socket", deviceSocket);
 
 deviceRoutes.post("/api/devices/grant/options", async (c) => {
   recent(c);
