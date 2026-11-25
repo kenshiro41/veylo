@@ -147,12 +147,7 @@
       "files": ["**/*.test.*", "**/*.spec.*", "**/tests/**"],
       "rules": {
         "max-lines": "off",
-        "max-lines-per-function": "off"
-      }
-    },
-    {
-      "files": ["**/*.test.*"],
-      "rules": {
+        "max-lines-per-function": "off",
         "unicorn/no-useless-undefined": "off"
       }
     }
