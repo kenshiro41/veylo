@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { readDeploymentConfig } from "../apps/web/deployment-settings";
+import { localDatabaseId, migrationsDirectory, readDeploymentConfig } from "../apps/web/deployment-settings";
 const root = resolve(import.meta.dir, "..");
 const web = `${root}/apps/web`;
 const path = `${web}/node_modules/.bin:${root}/node_modules/.bin:${process.env.PATH}`;
@@ -9,14 +9,14 @@ if (!task) throw new Error("Unknown task: undefined");
 const command = process.argv.at(3);
 const args = process.argv.slice(4);
 function migrateRemote() {
-  const db = readDeploymentConfig(true).d1_databases.find((binding) => binding.binding === "DB");
-  if (!db?.database_id || db.database_id.startsWith("00000000-"))
+  const db = readDeploymentConfig(true).databases.find((binding) => binding.binding === "DB");
+  if (!db?.id || db.id.startsWith("00000000-"))
     throw new Error("Production D1 ID is required.");
-  return ["cf", "d1", "migrations", "apply", db.database_id, "--dir", "../../packages/db/migrations"];
+  return ["cf", "d1", "migrations", "apply", db.id, "--dir", migrationsDirectory];
 }
 const tasks: Partial<Record<string, { cmd: string[]; cwd?: string; node?: boolean }>> = {
   web: {
-    cmd: [command === "preview" ? "vp" : "cf", command ?? "dev", ...args],
+    cmd: [command === "preview" ? "vite" : "cf", command ?? "dev", ...(args.includes("--mode") ? [] : ["--mode", "development"]), ...args],
     cwd: web,
     node: true,
   },
@@ -28,8 +28,8 @@ const tasks: Partial<Record<string, { cmd: string[]; cwd?: string; node?: boolea
   "db:generate": { cmd: ["drizzle-kit", "generate"] },
   "db:migrate": {
     cmd: [
-      "cf", "d1", "migrations", "apply", "00000000-0000-0000-0000-000000000001",
-      "--local", "--dir", "../../packages/db/migrations",
+      "cf", "d1", "migrations", "apply", localDatabaseId,
+      "--local", "--dir", migrationsDirectory,
     ],
     cwd: web,
     node: true,
@@ -40,7 +40,7 @@ const tasks: Partial<Record<string, { cmd: string[]; cwd?: string; node?: boolea
     node: true,
   },
   "deploy:check": {
-    cmd: ["cf", "deploy", "--dry-run", ...(process.env.VEYLO_DEPLOY_CONFIG ? ["--mode", "prod"] : [])],
+    cmd: ["cf", "deploy", "--dry-run", "--mode", process.env.VEYLO_DEPLOY_CONFIG ? "prod" : "development"],
     cwd: web,
     node: true,
   },
