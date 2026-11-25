@@ -1,7 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createVault, master, registerFixtureHooks } from "./veylo.fixture";
-
-registerFixtureHooks();
+import { createVault, master } from "./veylo.fixture";
 
 for (const touch of [false, true]) {
   test.describe(touch ? "セキュリティアイコン（タッチ）" : "セキュリティアイコン（マウス）", () => {
@@ -85,11 +83,11 @@ for (const blockColor of [true, false]) {
     await expect(text(0)).toHaveCSS("color", "rgb(224, 62, 62)");
     await expect(background(0)).toHaveCSS("background-color", "rgb(251, 243, 219)");
     await paragraphs.first().click();
-    await page.keyboard.press("End");
-    await expect
-      .poll(() => page.evaluate(() => getSelection()?.anchorOffset))
-      .toBe("first line".length); // Let the editor observe the browser's native caret movement before Enter.
-    await page.evaluate(() => document.dispatchEvent(new Event("selectionchange")));
+    await page.keyboard.press("ControlOrMeta+a");
+    const toolbar = page.locator(".bn-formatting-toolbar");
+    await expect(toolbar).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(toolbar).toBeHidden();
     await page.keyboard.press("Enter");
     await page.keyboard.type("second line");
     await expect(paragraphs.first()).toHaveText("first line");

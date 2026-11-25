@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.96",
+  "version": "0.1.97",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -21,7 +21,7 @@
     "lint:types": "bun run lint --type-aware",
     "lint:fix": "bun run lint:types --fix",
     "format": "bun scripts/run.ts format",
-    "ci": "bun run typecheck && bun run lint && bun run lint:types && bun run test:deploy && bun run test:cloudflare",
+    "ci": "bun run typecheck && bun run lint && bun run lint:types && bun run test:mutation --check && bun run test:deploy && bun run test:cloudflare",
     "test:e2e": "bun scripts/run.ts e2e",
     "test:pwa": "bun run build && VEYLO_PWA_TEST=1 bun scripts/run.ts e2e tests/e2e/pwa.spec.ts",
     "db:generate": "bun scripts/run.ts db:generate",
@@ -42,6 +42,7 @@
     "@vitest/browser-playwright": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "drizzle-kit": "0.31.11",
+    "fast-check": "4.10.2",
     "fflate": "0.8.3",
     "miniflare": "5.20261103.0-beta",
     "vite": "catalog:",

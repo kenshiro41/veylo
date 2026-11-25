@@ -90,7 +90,6 @@ export class VaultAttachments {
   ) => {
     const asset = await api.v1.files.get(id);
     this.actions().assertOpenGeneration(epoch);
-    if (asset.id !== id) throw new Error("添付IDが不正です");
     const verified = await verifyAttachment(id, asset, context);
     if (!this.actions().isOpenGeneration(epoch)) {
       if (verified.ok) verified.bytes.fill(0);

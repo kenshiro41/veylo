@@ -14,13 +14,15 @@ test("all mutation targets still match the current implementation", () => {
     code: 0,
     error: "",
   });
-  expect(result.stdout.toString()).toBe("Validated 96 mutation targets\n");
+  expect(result.stdout.toString()).toMatch(/^Validated [1-9]\d* mutation targets\n$/u);
 });
 
-test("a missing target fails preflight without changing source or writing results", async () => {
+test.each([
+  ["not found", "a.order - b.order", "if (seen.has(item.id)) continue;"],
+  ["ambiguous", "a.order - b.order\na.order - b.order", "a.order - b.order"],
+])("a target that is %s fails preflight without writing results", async (reason, source, target) => {
   const root = await mkdtemp(resolve(tmpdir(), "veylo-mutation-"));
   const file = resolve(root, "packages/core/src/index.ts");
-  const source = "a.order - b.order";
   try {
     await mkdir(resolve(root, "packages/core/src"), { recursive: true });
     await Bun.write(file, source);
@@ -29,9 +31,8 @@ test("a missing target fails preflight without changing source or writing result
       { cwd: root, stdout: "pipe", stderr: "pipe" },
     );
     expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain(
-      "Mutation target not found in packages/core/src/index.ts: seen.has(item.id)",
-    );
+    expect(result.stderr.toString()).toContain(`in packages/core/src/index.ts: ${target}`);
+    expect(result.stderr.toString()).toContain(reason);
     expect(await Bun.file(file).text()).toBe(source);
     expect(existsSync(resolve(root, "mutation-results"))).toBe(false);
   } finally {

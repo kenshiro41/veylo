@@ -15,7 +15,6 @@ export const { accounts, items, webauthn } = {
     register: vi.fn(),
     advanceCounter: vi.fn(),
     reauthenticate: vi.fn(),
-    deviceByToken: vi.fn(),
     deviceByTokenHash: vi.fn(),
     deviceById: vi.fn(),
     listPasskeys: vi.fn(),

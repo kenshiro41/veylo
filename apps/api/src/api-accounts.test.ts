@@ -174,7 +174,7 @@ it("accepts compatible key updates and a single-version rotation, rejecting stal
   accounts.account.mockImplementationOnce(async () => {});
   expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
 });
-it.each(["account", "vault-id", "vault-kind", "version-jump", "missing-vault", "history-loss"])(
+it.each(["account", "vault-id", "vault-kind", "missing-vault", "history-loss"])(
   "rejects a key update that changes %s",
   async (kind) => {
     const changed = structuredClone(bundle);
@@ -184,7 +184,6 @@ it.each(["account", "vault-id", "vault-kind", "version-jump", "missing-vault", "
       (changed.vaults = changed.vaults.toReversed()).forEach((v, i) => {
         v.kind = i === 0 ? "notes" : "passwords";
       });
-    if (kind === "version-jump") changed.vaults[0].keyVersion += 2;
     if (kind === "missing-vault") changed.vaults.pop();
     if (kind === "history-loss")
       accounts.account.mockResolvedValueOnce({
@@ -204,6 +203,23 @@ it.each(["account", "vault-id", "vault-kind", "version-jump", "missing-vault", "
     expect(accounts.updateKeys).not.toHaveBeenCalled();
   },
 );
+it("rejects skipping a vault key version even when its old key and the other vault are retained", async () => {
+  const [vault, ...unchangedVaults] = bundle.vaults;
+  const jumped = {
+    ...vault,
+    keyVersion: vault.keyVersion + 2,
+    previous: [
+      ...vault.previous,
+      { keyVersion: vault.keyVersion, master: vault.master, recovery: vault.recovery },
+    ],
+  };
+  const changed = { ...bundle, vaults: [jumped, ...unchangedVaults] };
+  expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
+    status: 400,
+    body: { error: "VAULT_IDENTITY_MISMATCH" },
+  });
+  expect(accounts.updateKeys).not.toHaveBeenCalled();
+});
 it.each(["0", "1", "9007199254740991"])("accepts safe sync cursor %s", async (cursor) => {
   items.pull.mockResolvedValueOnce({ events: [], cursor: Number(cursor), more: false });
   expect((await call(`/sync?cursor=${cursor}`)).status).toBe(200);

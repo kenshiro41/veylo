@@ -64,9 +64,11 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
   await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
   await userEvent.keyboard("body awaiting local storage");
   expect(useVault.getState().unsaved).toBeGreaterThan(0);
-  await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
-  saveSpy.mockRestore();
-  await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+  const retry = page.getByRole("button", { name: "この端末への保存に失敗" });
+  await expect.element(retry).toBeVisible();
+  // Keep pending autosaves failing until the user actually clicks retry.
+  retry.element().addEventListener("click", () => saveSpy.mockRestore(), { once: true });
+  await retry.click();
   await expect.poll(() => useVault.getState().unsaved).toBe(0);
   await lockVault();
   await openVault(initial.recoveryKey, true);

@@ -1,6 +1,6 @@
-import { registerFixtureHooks, openSample } from "./editor-style.fixture";
+import { openSample, selectSampleText } from "./editor-style.fixture";
 import { test, expect, type Locator } from "@playwright/test";
-registerFixtureHooks();
+
 test("PC のブロックメニューは本文の上下中央に揃い、狭い画面では非表示になる", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openSample(page);
@@ -134,12 +134,7 @@ test("ツールバーと色メニューに不要なスクロールバーを出�
   await openSample(page);
   for (const dark of [false, true]) {
     if (dark) await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
-    const paragraph = page
-      .locator('.bn-editor [data-content-type="paragraph"] .bn-inline-content')
-      .first();
-    await paragraph.click();
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Shift+End");
+    await selectSampleText(page);
     const toolbar = page.locator(".bn-formatting-toolbar");
     await expect(toolbar).toBeVisible();
     await expect(toolbar).not.toHaveCSS("overflow-x", "scroll");

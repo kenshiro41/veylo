@@ -9,6 +9,7 @@ export default defineConfig({
   optimizeDeps: {
     entries: ["apps/web/src/ui/*.tsx"],
     exclude: ["@tanstack/react-start/server-entry"],
+    include: ["fast-check"],
   },
   test: {
     include: ["packages/**/*.test.ts", "apps/**/*.test.ts", "tests/**/*.test.ts"],

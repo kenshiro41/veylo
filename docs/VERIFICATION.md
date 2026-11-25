@@ -10,13 +10,20 @@
 | ------------------------------------- | ------------------------------------------------------------------------------ |
 | `bun run typecheck`                   | Bunによるstrict型検証                                                          |
 | `bun run lint` / `bun run lint:types` | Oxlint（通常/型情報付き）                                                      |
-| `bun run ci`                          | 型・Lint・運用テスト・実workerd/D1/R2/WS                                       |
+| `bun run ci`                          | 型・Lint・変異対象の整合性・運用テスト・実workerd/D1/R2/WS                     |
 | `bun run test:coverage`               | Browser ModeのUnit/Integration/UIとカバレッジ基準                              |
 | `bun run test:e2e`                    | 実Chromium・仮想WebAuthn認証器を用いたE2E                                      |
 | `bun run test:pwa`                    | 本番ビルドとオフラインPWA（通常E2Eとは別）                                     |
-| `bun run test:mutation --check`       | 登録済み変異対象と現行実装の一致確認                                           |
+| `bun run test:mutation --check`       | 全変異対象が現行実装に一意に一致することを確認                                 |
 | `bun run test:mutation`               | 重要条件の変異テスト（対象・実行負荷に注意）                                   |
 | `bun run perf`                        | 合成データの性能計測。詳細は[PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) |
+
+## テストの役割とツール選定
+
+- Browser Mode は Web Crypto、IndexedDB、Yjs、UI の状態遷移を実 Chromium で検証します。API の入力・応答と D1 リポジトリの永続化は別の契約として検証します。`test:cloudflare` は実 workerd の D1、R2、WebSocket を、E2E は利用者の操作から永続化・再表示までを検証します。
+- `@mizchi/mutator` 0.5.5 を Node 26、Vite+ 1.6、Vitest 5.1 で試しました。Chromium Browser Mode のベースラインは、アダプターが挿入する `setup.js` の読み込みで終了コード 4 になりました。このファイルは `node:fs` や `node:module` を必要とします。現行のブラウザテストと101件の意味的変異を使う `test:mutation` を継続します。 [mutator の対応ランナー](https://github.com/mizchi/mutator/blob/main/packages/cli/skills/mutator/references/runners.md)
+- `fast-check` 4.10.2 を Browser Mode の開発依存に採用しました。`bun run test apps/web/src/application/page-crdt.test.ts -t 'styled text and nested list'` は固定 seed 19 の40ケースで、旧形式から V2 へ変換して再読込した後の文字装飾と子リスト順序を確認します。一時コピーで子リストを逆順にする変更を入れると、既存の20件は通過し、このテストが子項目2件の反例を検出しました。失敗時は表示された `seed` と `path` を `fc.assert` のオプションに指定して再現できます。 [fast-check の再現手順](https://v4.fast-check.dev/docs/tutorials/quick-start/read-test-reports/)
+- CRDT の破損・切断・サイズ超過・欠落履歴・配信順序と、同期失敗後の正常ページ・IndexedDB outbox・カーソルの保持や復帰は既存の決定的テストで確認します。入力の上限は暗号文とスナップショット状態で base64url 100万文字、復号した平文と V2 の展開後で 4 MiB です。生成テストは小さな有効ブロックに限定します。深い構造、型の衝突、展開時の CPU・メモリ消費を対象とする専用ファジング環境は、既存のサイズ制約と同期回復テストを確認したうえで、今回の採用範囲から外しました。 [CRDT の評価記録 #19](https://github.com/kenshiro41/veylo/issues/19)
 
 ## 結果を記録する際の必須情報
 
@@ -35,9 +42,6 @@
 ## 現在の未完了検証
 
 - [#8 BlockNote関連E2E 6件](https://github.com/kenshiro41/veylo/issues/8)
-- [#13 ワークスペース設定UIテストのタイムアウト](https://github.com/kenshiro41/veylo/issues/13)
-- [#14 カバレッジ閾値未達](https://github.com/kenshiro41/veylo/issues/14)
 - [#18 実Cloudflare・災害復旧・実機Passkeyの検証](https://github.com/kenshiro41/veylo/issues/18)
-- [#19 Yjs/BlockNote入力のfuzz検証](https://github.com/kenshiro41/veylo/issues/19)
 
-この一覧は2026-11-23時点の関連Issueへの入口です。状態・優先度・対応結果の正本は[GitHub Issues](https://github.com/kenshiro41/veylo/issues)です。
+状態・優先度・対応結果の正本は[GitHub Issues](https://github.com/kenshiro41/veylo/issues)です。

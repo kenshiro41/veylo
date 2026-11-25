@@ -41,11 +41,43 @@ import {
   registrationOptionsSchema,
 } from "@veylo/shared";
 import { REAUTH_LIFETIME, randomToken } from "../../../packages/auth/src/index";
+import { assertDeviceProof } from "./device-proof";
 
 registerFixtureHooks();
 
 const vak = new Uint8Array(32).fill(7);
 const recoveryKey = randomToken();
+
+function signedSelfGrant(
+  pair: Awaited<ReturnType<typeof generateDeviceKeyPair>>,
+  accessKeyVersion = 1,
+) {
+  return wrapVaultAccessKeyForDevice({
+    vakBytes: vak,
+    userId,
+    approverDeviceId: pair.deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: pair.deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion,
+  });
+}
+
+it("accepts a signed device proof only for its expected device ID", async () => {
+  const { deviceProof } = await makeDeviceProof("reauth", "challenge", deviceId);
+  const context = { purpose: "reauth" as const, challenge: "challenge" };
+  await expect(
+    assertDeviceProof(deviceProof, { ...context, expectedDeviceId: deviceId }),
+  ).resolves.toMatchObject({
+    signPublicKey: deviceProof.signPublicKey,
+    encryptPublicKey: deviceProof.encryptPublicKey,
+  });
+  await expect(
+    assertDeviceProof(deviceProof, { ...context, expectedDeviceId: crypto.randomUUID() }),
+  ).rejects.toMatchObject({ status: 403, message: "DEVICE_KEY_MISMATCH" });
+});
 
 it("rejects invalid deviceProof on login and reauth before touching credential counters", async () => {
   authentication();
@@ -260,17 +292,7 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
     encryptPublicKey: pair.encryptPublicKey,
     keyFingerprint: pair.fingerprint,
   });
-  const grant = await wrapVaultAccessKeyForDevice({
-    vakBytes: vak,
-    userId,
-    approverDeviceId: deviceId,
-    approverSignKey: pair.signPrivateKey,
-    approverSignPublicKey: pair.signPublicKey,
-    targetDeviceId: deviceId,
-    targetSignPublicKey: pair.signPublicKey,
-    targetEncryptPublicKey: pair.encryptPublicKey,
-    accessKeyVersion: 1,
-  });
+  const grant = await signedSelfGrant(pair);
   accounts.upsertSelfGrant.mockResolvedValueOnce(true);
   expect(await result(await call("/devices/grant/self", { grant }))).toEqual({
     status: 200,
@@ -311,17 +333,7 @@ it("rejects stale reauth on grant/options and grant/claim even with a valid ECDS
     encryptPublicKey: pair.encryptPublicKey,
     keyFingerprint: pair.fingerprint,
   });
-  const grant = await wrapVaultAccessKeyForDevice({
-    vakBytes: vak,
-    userId,
-    approverDeviceId: deviceId,
-    approverSignKey: pair.signPrivateKey,
-    approverSignPublicKey: pair.signPublicKey,
-    targetDeviceId: deviceId,
-    targetSignPublicKey: pair.signPublicKey,
-    targetEncryptPublicKey: pair.encryptPublicKey,
-    accessKeyVersion: 1,
-  });
+  const grant = await signedSelfGrant(pair);
 
   accounts.session.mockResolvedValueOnce({
     session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1000 },
@@ -533,17 +545,7 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
       keyFingerprint: dev2.fingerprint,
     },
   ]);
-  const g1 = await wrapVaultAccessKeyForDevice({
-    vakBytes: vak,
-    userId,
-    approverDeviceId: deviceId,
-    approverSignKey: dev1.signPrivateKey,
-    approverSignPublicKey: dev1.signPublicKey,
-    targetDeviceId: deviceId,
-    targetSignPublicKey: dev1.signPublicKey,
-    targetEncryptPublicKey: dev1.encryptPublicKey,
-    accessKeyVersion: 2,
-  });
+  const g1 = await signedSelfGrant(dev1, 2);
   const g2 = await wrapVaultAccessKeyForDevice({
     vakBytes: vak,
     userId,
@@ -565,27 +567,20 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
       credentials: [],
     },
   };
-  expect(
-    (
-      await call("/keys", {
-        bundle: nextSyncedBundle,
-        baseVersion: 1,
-        nextAccessKeyVersion: 2,
-        grants: [g1],
-      })
-    ).status,
-  ).toBe(409);
+  const rotate = (grants: (typeof g1)[]) =>
+    call("/keys", { bundle: nextSyncedBundle, baseVersion: 1, nextAccessKeyVersion: 2, grants });
+  accounts.deviceById.mockResolvedValueOnce(null);
+  expect(await result(await rotate([g1]))).toEqual({
+    status: 403,
+    body: { error: "DEVICE_KEY_MISMATCH" },
+  });
+  expect(await result(await rotate([g1]))).toEqual({
+    status: 409,
+    body: { error: "KEY_CONFLICT" },
+  });
+  expect(accounts.updateKeys).not.toHaveBeenCalled();
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(
-    await result(
-      await call("/keys", {
-        bundle: nextSyncedBundle,
-        baseVersion: 1,
-        nextAccessKeyVersion: 2,
-        grants: [g1, g2],
-      }),
-    ),
-  ).toEqual({ status: 200, body: { version: 2 } });
+  expect(await result(await rotate([g1, g2]))).toEqual({ status: 200, body: { version: 2 } });
 });
 
 it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passkeys/verify", async () => {
@@ -1074,61 +1069,13 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   });
 });
 
-it("covers remaining account key grant, register grant, login cookie, and reauth device branches", async () => {
-  const approver = await generateDeviceKeyPair(deviceId);
-  const selfGrant = await wrapVaultAccessKeyForDevice({
-    vakBytes: vak,
-    userId,
-    approverDeviceId: deviceId,
-    approverSignKey: approver.signPrivateKey,
-    approverSignPublicKey: approver.signPublicKey,
-    targetDeviceId: deviceId,
-    targetSignPublicKey: approver.signPublicKey,
-    targetEncryptPublicKey: approver.encryptPublicKey,
-    accessKeyVersion: 1,
-  });
-  const selfGrantV2 = await wrapVaultAccessKeyForDevice({
-    vakBytes: vak,
-    userId,
-    approverDeviceId: deviceId,
-    approverSignKey: approver.signPrivateKey,
-    approverSignPublicKey: approver.signPublicKey,
-    targetDeviceId: deviceId,
-    targetSignPublicKey: approver.signPublicKey,
-    targetEncryptPublicKey: approver.encryptPublicKey,
-    accessKeyVersion: 2,
-  });
-  const syncedV2 = {
-    ...bundle,
-    kdf: null,
-    passkeyAccess: {
-      v: 1 as const,
-      keyVersion: 2,
-      recovery: bundle.vaults[0].recovery,
-      credentials: [],
-    },
-  };
-
-  // Missing approver device key during grant verification -> 403
-  accounts.deviceById.mockResolvedValueOnce(undefined);
-  expect(
-    (
-      await call("/keys", {
-        bundle: syncedV2,
-        baseVersion: 1,
-        nextAccessKeyVersion: 2,
-        grants: [selfGrantV2],
-      })
-    ).status,
-  ).toBe(403);
-
-  // Recovery public key immutability & no-op preserve when identical
-  const recKey = "R".repeat(43);
+it("keeps the registered recovery key on bundle updates", async () => {
+  const recoveryPublicKey = "R".repeat(43);
   accounts.account.mockResolvedValue({
     id: userId,
     bundle,
     bundleVersion: 1,
-    recoveryPublicKey: recKey,
+    recoveryPublicKey,
     accessKeyVersion: 1,
   });
   expect(
@@ -1136,55 +1083,69 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
       await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey: "S".repeat(43) }),
     ),
   ).toEqual({ status: 409, body: { error: "KEY_CONFLICT" } });
+  expect(accounts.updateKeys).not.toHaveBeenCalled();
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect((await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey: recKey })).status).toBe(
-    200,
-  );
-  expect(accounts.updateKeys).toHaveBeenLastCalledWith(
+  expect(await result(await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey }))).toEqual({
+    status: 200,
+    body: { version: 2 },
+  });
+  expect(accounts.updateKeys).toHaveBeenCalledWith(
     userId,
     bundle,
     1,
     expect.objectContaining({ recoveryPublicKey: undefined }),
   );
+});
 
-  // Reject grants on password-only bundle without passkeyAccess -> 400
-  expect((await call("/keys", { bundle, baseVersion: 1, grants: [selfGrant] })).status).toBe(400);
-
-  // Allow same-version grants when account accessKeyVersion is null and passkeyAccess omits keyVersion
-  const syncedDefaultV1 = {
+it("accepts same-version device grants on a VAK bundle with an implicit version of 1", async () => {
+  const pair = await generateDeviceKeyPair(deviceId);
+  const grant = await signedSelfGrant(pair);
+  const update = { baseVersion: 1, grants: [grant] };
+  expect(await result(await call("/keys", { ...update, bundle }))).toEqual({
+    status: 400,
+    body: { error: "VAULT_IDENTITY_MISMATCH" },
+  });
+  expect(accounts.updateKeys).not.toHaveBeenCalled();
+  const syncedBundle = {
     ...bundle,
     kdf: null,
-    passkeyAccess: { v: 1 as const, recovery: bundle.vaults[0].recovery, credentials: [] },
+    passkeyAccess: { v: 1, recovery: bundle.vaults[0].recovery, credentials: [] },
   };
   accounts.account.mockResolvedValueOnce({
     id: userId,
-    bundle: syncedDefaultV1,
+    bundle: syncedBundle,
     bundleVersion: 1,
     recoveryPublicKey: null,
     accessKeyVersion: null,
   });
-  accounts.deviceById.mockResolvedValueOnce({
+  const device = {
     id: deviceId,
-    userId,
-    status: "approved",
-    signPublicKey: approver.signPublicKey,
-    encryptPublicKey: approver.encryptPublicKey,
-    keyFingerprint: approver.fingerprint,
-  });
-  accounts.approvedDevicesWithKeys.mockResolvedValueOnce([
-    {
-      id: deviceId,
-      signPublicKey: approver.signPublicKey,
-      encryptPublicKey: approver.encryptPublicKey,
-      keyFingerprint: approver.fingerprint,
-    },
-  ]);
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  };
+  accounts.deviceById.mockResolvedValueOnce({ ...device, userId, status: "approved" });
+  accounts.approvedDevicesWithKeys.mockResolvedValueOnce([device]);
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(
-    (await call("/keys", { bundle: syncedDefaultV1, baseVersion: 1, grants: [selfGrant] })).status,
-  ).toBe(200);
+  expect(await result(await call("/keys", { ...update, bundle: syncedBundle }))).toEqual({
+    status: 200,
+    body: { version: 2 },
+  });
+});
 
-  // /auth/register/verify requires synced bundle, recoveryPublicKey, and valid initial deviceGrant
+it("registers a synced account only with a recovery public key and a valid self-grant", async () => {
+  const { pair, deviceProof } = await makeDeviceProof("register", "reg-ch");
+  const deviceGrant = await signedSelfGrant(pair);
+  const recoveryPublicKey = "R".repeat(43);
+  const registration = {
+    response: {},
+    bundle: {
+      ...bundle,
+      kdf: null,
+      passkeyAccess: { v: 1, keyVersion: 1, recovery: bundle.vaults[0].recovery, credentials: [] },
+    },
+    deviceProof,
+  };
   accounts.consumeChallenge.mockResolvedValue({
     userId,
     sessionId: null,
@@ -1197,100 +1158,32 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
       credential: { id: "c-grant", publicKey: new Uint8Array([1, 2]), counter: 0 },
     },
   });
-  const regProof = await makeDeviceProof("register", "reg-ch", deviceId, approver);
-  const regBundle = {
-    ...bundle,
-    kdf: null,
-    passkeyAccess: {
-      v: 1 as const,
-      keyVersion: 1,
-      recovery: bundle.vaults[0].recovery,
-      credentials: [],
-    },
-  };
+  const register = (fields: object) =>
+    call("/auth/register/verify", { ...registration, ...fields }, "POST", {
+      Cookie: "veylo_challenge=x",
+    });
+  expect((await register({ bundle, recoveryPublicKey, deviceGrant })).status).toBe(400);
+  expect((await register({ deviceGrant })).status).toBe(400);
+  expect((await register({ recoveryPublicKey })).status).toBe(400);
   expect(
-    (
-      await call(
-        "/auth/register/verify",
-        {
-          response: {},
-          bundle,
-          deviceProof: regProof.deviceProof,
-          recoveryPublicKey: recKey,
-          deviceGrant: selfGrant,
-        },
-        "POST",
-        { Cookie: "veylo_challenge=x" },
-      )
-    ).status,
-  ).toBe(400);
-  expect(
-    (
-      await call(
-        "/auth/register/verify",
-        {
-          response: {},
-          bundle: regBundle,
-          deviceProof: regProof.deviceProof,
-          deviceGrant: selfGrant,
-        },
-        "POST",
-        { Cookie: "veylo_challenge=x" },
-      )
-    ).status,
-  ).toBe(400);
-  expect(
-    (
-      await call(
-        "/auth/register/verify",
-        {
-          response: {},
-          bundle: regBundle,
-          deviceProof: regProof.deviceProof,
-          recoveryPublicKey: recKey,
-        },
-        "POST",
-        { Cookie: "veylo_challenge=x" },
-      )
-    ).status,
-  ).toBe(400);
-  expect(
-    (
-      await call(
-        "/auth/register/verify",
-        {
-          response: {},
-          bundle: regBundle,
-          deviceProof: regProof.deviceProof,
-          recoveryPublicKey: recKey,
-          deviceGrant: { ...selfGrant, signature: "A".repeat(86) },
-        },
-        "POST",
-        { Cookie: "veylo_challenge=x" },
-      )
-    ).status,
-  ).toBe(403);
-  expect(
-    (
-      await call(
-        "/auth/register/verify",
-        {
-          response: {},
-          bundle: regBundle,
-          deviceProof: regProof.deviceProof,
-          recoveryPublicKey: recKey,
-          deviceGrant: selfGrant,
-        },
-        "POST",
-        { Cookie: "veylo_challenge=x" },
-      )
-    ).status,
-  ).toBe(200);
+    await result(
+      await register({
+        recoveryPublicKey,
+        deviceGrant: { ...deviceGrant, signature: "A".repeat(86) },
+      }),
+    ),
+  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  expect(accounts.register).not.toHaveBeenCalled();
+  expect(await result(await register({ deviceGrant, recoveryPublicKey }))).toEqual({
+    status: 200,
+    body: { userId, deviceId, approved: true },
+  });
   expect(accounts.register).toHaveBeenCalledWith(
-    expect.objectContaining({ deviceGrant: selfGrant, recoveryPublicKey: recKey }),
+    expect.objectContaining({ deviceGrant, recoveryPublicKey }),
   );
+});
 
-  // /auth/login/options reuses legacy cookie device for matching account, not mismatched one
+it("offers legacy key enrollment only when the login cookie matches the requested account", async () => {
   webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "opt-ch" });
   accounts.deviceByTokenHash.mockResolvedValue({
     id: deviceId,
@@ -1300,141 +1193,103 @@ it("covers remaining account key grant, register grant, login cookie, and reauth
     encryptPublicKey: null,
     keyFingerprint: null,
   });
-  const otherAcctOpts = await result(
-    await call("/auth/login/options", { expectedUserId: crypto.randomUUID() }, "POST", {
-      Cookie: "veylo_device=tok",
-    }),
-  );
-  expect(otherAcctOpts).toMatchObject({
+  expect(
+    await result(
+      await call(
+        "/auth/login/options",
+        { expectedUserId: crypto.randomUUID() },
+        "POST",
+        authHeaders,
+      ),
+    ),
+  ).toMatchObject({
     status: 200,
     body: { newDevice: true, enrollDeviceKey: false },
   });
-  const sameAcctOpts = await result(
-    await call("/auth/login/options", { expectedUserId: userId }, "POST", {
-      Cookie: "veylo_device=tok",
-    }),
-  );
-  expect(sameAcctOpts).toMatchObject({
+  expect(
+    await result(
+      await call("/auth/login/options", { expectedUserId: userId }, "POST", authHeaders),
+    ),
+  ).toMatchObject({
     status: 200,
     body: { deviceId, newDevice: false, enrollDeviceKey: true },
   });
-
-  // /auth/reauth/verify status & counter guards
-  const reauthProof = await makeDeviceProof("reauth", "challenge", deviceId, approver);
-  authentication();
-  accounts.deviceById.mockResolvedValueOnce({ id: deviceId, userId, status: "revoked" });
-  expect(
-    await result(
-      await call(
-        "/auth/reauth/verify",
-        { response: authResponse, deviceProof: reauthProof.deviceProof },
-        "POST",
-        authHeaders,
-      ),
-    ),
-  ).toEqual({ status: 401, body: { error: "DEVICE_REVOKED" } });
-
-  authentication();
-  accounts.deviceById.mockResolvedValueOnce({ id: deviceId, userId, status: "pending" });
-  expect(
-    await result(
-      await call(
-        "/auth/reauth/verify",
-        { response: authResponse, deviceProof: reauthProof.deviceProof },
-        "POST",
-        authHeaders,
-      ),
-    ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_APPROVAL_REQUIRED" } });
-
-  const enrolledDevice = {
-    id: deviceId,
-    userId,
-    status: "approved",
-    signPublicKey: approver.signPublicKey,
-    encryptPublicKey: approver.encryptPublicKey,
-    keyFingerprint: approver.fingerprint,
-  };
-  authentication();
-  accounts.deviceById.mockResolvedValueOnce(enrolledDevice);
-  accounts.advanceCounter.mockResolvedValueOnce(false);
-  expect(
-    await result(
-      await call(
-        "/auth/reauth/verify",
-        { response: authResponse, deviceProof: reauthProof.deviceProof },
-        "POST",
-        authHeaders,
-      ),
-    ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
-
-  authentication();
-  accounts.deviceById.mockResolvedValueOnce(enrolledDevice);
-  accounts.enrollDeviceKey.mockClear();
-  expect(
-    (
-      await call(
-        "/auth/reauth/verify",
-        { response: authResponse, deviceProof: reauthProof.deviceProof },
-        "POST",
-        authHeaders,
-      )
-    ).status,
-  ).toBe(200);
-  expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
-
-  // /auth/login/verify rejects cross-account device cookie and skips enroll for enrolled cookie device
-  const loginProof = await makeDeviceProof("login", "challenge", deviceId, approver);
-  authentication();
-  accounts.deviceByTokenHash.mockResolvedValueOnce({
-    ...enrolledDevice,
-    userId: crypto.randomUUID(),
-  });
-  expect(
-    await result(
-      await call(
-        "/auth/login/verify",
-        { response: authResponse, deviceProof: loginProof.deviceProof },
-        "POST",
-        { Cookie: "veylo_challenge=x; veylo_device=tok" },
-      ),
-    ),
-  ).toEqual({ status: 409, body: { error: "DEVICE_SWITCH_RETRY" } });
-
-  authentication();
-  accounts.deviceByTokenHash.mockResolvedValueOnce(enrolledDevice);
-  accounts.enrollDeviceKey.mockClear();
-  expect(
-    (
-      await call(
-        "/auth/login/verify",
-        { response: authResponse, deviceProof: loginProof.deviceProof },
-        "POST",
-        { Cookie: "veylo_challenge=x; veylo_device=tok" },
-      )
-    ).status,
-  ).toBe(200);
-  expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
 });
 
-it("returns SESSION_EXPIRED on /auth/reauth/verify when the device is rejected or missing", async () => {
-  const enrolled = await generateDeviceKeyPair(deviceId);
-  const reauthProof = await makeDeviceProof("reauth", "challenge", deviceId, enrolled);
-  for (const missingOrRejected of [null, { id: deviceId, userId, status: "rejected" as const }]) {
+it.each([
+  { status: "revoked", responseStatus: 401, error: "DEVICE_REVOKED" },
+  { status: "rejected", responseStatus: 401, error: "SESSION_EXPIRED" },
+  { status: null, responseStatus: 401, error: "SESSION_EXPIRED" },
+  { status: "pending", responseStatus: 403, error: "DEVICE_APPROVAL_REQUIRED" },
+])(
+  "rejects reauthentication for device status $status",
+  async ({ status, responseStatus, error }) => {
     authentication();
-    accounts.deviceById.mockResolvedValueOnce(missingOrRejected ?? undefined);
+    const { deviceProof } = await makeDeviceProof("reauth", "challenge");
+    accounts.deviceById.mockResolvedValueOnce(status ? { id: deviceId, userId, status } : null);
     expect(
       await result(
         await call(
           "/auth/reauth/verify",
-          { response: authResponse, deviceProof: reauthProof.deviceProof },
+          { response: authResponse, deviceProof },
           "POST",
           authHeaders,
         ),
       ),
-    ).toEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
-  }
+    ).toEqual({ status: responseStatus, body: { error } });
+    expect(accounts.advanceCounter).not.toHaveBeenCalled();
+    expect(accounts.reauthenticate).not.toHaveBeenCalled();
+  },
+);
+
+it("reauthenticates an enrolled device only after the credential counter advances", async () => {
+  authentication();
+  const { pair, deviceProof } = await makeDeviceProof("reauth", "challenge");
+  accounts.deviceById.mockResolvedValue({
+    id: deviceId,
+    userId,
+    status: "approved",
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  });
+  const reauth = () =>
+    call("/auth/reauth/verify", { response: authResponse, deviceProof }, "POST", authHeaders);
+  accounts.advanceCounter.mockResolvedValueOnce(false);
+  expect(await result(await reauth())).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(accounts.reauthenticate).not.toHaveBeenCalled();
+  expect(await result(await reauth())).toEqual({ status: 200, body: { ok: true } });
+  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
+});
+
+it("reuses an enrolled login device only with a cookie for the same account", async () => {
+  authentication();
+  const { pair, deviceProof } = await makeDeviceProof("login", "challenge");
+  const device = {
+    id: deviceId,
+    userId,
+    status: "approved",
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  };
+  const login = () =>
+    call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", {
+      Cookie: "veylo_challenge=x; veylo_device=tok",
+    });
+  accounts.deviceByTokenHash.mockResolvedValueOnce({ ...device, userId: crypto.randomUUID() });
+  expect(await result(await login())).toEqual({
+    status: 409,
+    body: { error: "DEVICE_SWITCH_RETRY" },
+  });
+  expect(accounts.advanceCounter).not.toHaveBeenCalled();
+  accounts.deviceByTokenHash.mockResolvedValueOnce(device);
+  expect(await result(await login())).toEqual({
+    status: 200,
+    body: { userId, deviceId, approved: true },
+  });
+  expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
 });
 
 async function setupPendingRecoveryMocks(

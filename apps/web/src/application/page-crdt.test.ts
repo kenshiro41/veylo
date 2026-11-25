@@ -10,7 +10,8 @@ import {
   snapshotPage,
 } from "./page-crdt.client";
 import { requireValue } from "../../../../tests/fixtures/required";
-import { afterEach, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as fc from "fast-check";
 import * as Y from "yjs";
 import { createItem } from "@veylo/core";
 import {
@@ -50,7 +51,8 @@ function forks() {
   };
   const original = load(item, crypto.randomUUID());
   prepareBody(original);
-  return [load(snapshotPage(original), original.base), load(snapshotPage(original), original.base)];
+  const snapshot = snapshotPage(original);
+  return [load(snapshot, original.base), load(snapshot, original.base)];
 }
 it("converges concurrent character edits and independent page fields in either delivery order", () => {
   const [a, b] = forks();
@@ -305,4 +307,48 @@ it("converges three offline editors across all snapshot orders, duplicates and r
   }
   for (const result of results)
     expect(result).toEqual({ ...results[0], favorite: true, tags: ["offline"] });
+});
+
+describe("rich-text snapshots", () => {
+  it("should preserve styled text and nested list order after upgrading and reopening", () => {
+    const fragment = fc.string({
+      unit: fc.constantFrom("a", " ", "e\u0301", "界", "🧪", "ס", "&"),
+      minLength: 1,
+      maxLength: 20,
+    });
+    const section = fc.record({
+      bold: fragment,
+      italic: fragment,
+      entries: fc.array(fragment, { minLength: 1, maxLength: 3 }),
+    });
+
+    fc.assert(
+      fc.property(fc.array(section, { minLength: 1, maxLength: 3 }), (sections) => {
+        const blocks = sections.map(({ bold, italic, entries }) => ({
+          type: "paragraph",
+          content: [
+            { type: "text", text: bold, styles: { bold: true } },
+            { type: "text", text: italic, styles: { italic: true } },
+          ],
+          children: entries.map((content) => ({ type: "bulletListItem", content })),
+        }));
+        const item = { ...createItem(), blocks };
+        const page = load(item, item.id);
+
+        prepareBody(page);
+        const reopened = load(snapshotPage(page), item.id);
+
+        expect(readPage(reopened).blocks).toMatchObject(
+          blocks.map((block) => ({
+            ...block,
+            children: block.children.map(({ type, content }) => ({
+              type,
+              content: [{ type: "text", text: content, styles: {} }],
+            })),
+          })),
+        );
+      }),
+      { seed: 19, numRuns: 40 },
+    );
+  });
 });

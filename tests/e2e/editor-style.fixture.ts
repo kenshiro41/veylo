@@ -1,4 +1,4 @@
-import { chooseLocalVault } from "./veylo.fixture";
+import { createVault } from "./veylo.fixture";
 import { type Page, expect } from "@playwright/test";
 const sampleBlocks = [
   {
@@ -124,13 +124,7 @@ const sampleBlocks = [
   },
 ];
 export async function openSample(page: Page) {
-  await page.goto("/");
-  const password = "editor appearance test password";
-  await chooseLocalVault(page);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(password);
-  await page.getByLabel("マスターパスワード（確認）").fill(password);
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
-  await page.getByRole("button", { name: "安全な場所に保管しました" }).click();
+  await createVault(page);
   await expect(page.locator(".bn-editor")).toBeVisible();
   await page.evaluate(async (sample) => {
     const vault = await import("/src/application/vault.client.ts");
@@ -178,4 +172,7 @@ export async function openSample(page: Page) {
   await page.locator(".bn-toggle-button").first().click();
   await expect(page.getByText("詳細の内容", { exact: true })).toBeVisible();
 }
-export function registerFixtureHooks() {}
+export async function selectSampleText(page: Page) {
+  await page.getByLabel("ページ本文").getByText("太字", { exact: true }).dblclick();
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("太字");
+}

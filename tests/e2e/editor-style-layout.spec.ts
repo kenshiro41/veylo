@@ -1,8 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openSample, registerFixtureHooks } from "./editor-style.fixture";
+import { openSample, selectSampleText } from "./editor-style.fixture";
 import { requireValue } from "../fixtures/required";
-
-registerFixtureHooks();
 
 async function expectTextInsideBlocks(page: Page) {
   const blocks = await page.locator(".bn-editor .bn-block-content").evaluateAll((elements) =>
@@ -142,9 +140,7 @@ for (const width of [320, 390, 768]) {
       const paragraph = page
         .locator('.bn-editor [data-content-type="paragraph"] .bn-inline-content')
         .first();
-      await paragraph.click();
-      await page.keyboard.press("Home");
-      await page.keyboard.press("Shift+End");
+      await selectSampleText(page);
       const toolbar = page.locator(".bn-formatting-toolbar");
       await expect(toolbar).toBeVisible();
       await expect(toolbar).not.toHaveCSS("overflow-x", "scroll");
@@ -158,8 +154,8 @@ for (const width of [320, 390, 768]) {
       );
       await colors.getByRole("menuitem", { name: "ピンク" }).last().click();
       await expect(
-        paragraph.locator('[data-style-type="backgroundColor"][data-value="pink"]').first(),
-      ).toBeVisible();
+        paragraph.locator('[data-style-type="backgroundColor"][data-value="pink"]:visible'),
+      ).toHaveText("太字");
       await page.keyboard.press("Escape");
       const wrapper = page.locator(".bn-editor .tableWrapper");
       expect(

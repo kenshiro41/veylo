@@ -31,6 +31,7 @@ import {
   registerOptionsResponseSchema,
   requireValue,
   sessionSchema,
+  syncStatusSchema,
   vaultKeySchema,
 } from "./index";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
@@ -160,6 +161,22 @@ it("binds mutations and sync events to the exact revision and validates version 
   });
   expect(conflictSchema.parse({ item, version: 1 })).toEqual({ item, version: 1 });
   expect(conflictSchema.safeParse({ item, version: 0 }).success).toBe(false);
+});
+it.each([
+  [0, true],
+  [1, true],
+  [-1, false],
+  [1.5, false],
+] as const)("validates selected page version %s in a sync status", (version, accepted) => {
+  expect(
+    syncStatusSchema.safeParse({
+      type: "status",
+      cursor: 0,
+      keys: "0".repeat(64),
+      workspaces: "0".repeat(64),
+      page: { id: legacy.items[0].id, version },
+    }).success,
+  ).toBe(accepted);
 });
 it("validates backup format and limits while accepting empty collections", () => {
   expect(backupSchema.parse({ ...legacy, items: [], attachments: [] }).items).toEqual([]);

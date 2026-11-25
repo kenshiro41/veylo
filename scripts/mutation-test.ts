@@ -14,8 +14,11 @@ const groups: [string, string, [string, string][]][] = [
     "packages/core/src/core.test.ts",
     [
       ["a.order - b.order", "b.order - a.order"],
-      ["seen.has(item.id)", "true"],
-      ["id === targetId", "id !== targetId"],
+      ["if (seen.has(item.id)) continue;", "if (true) continue;"],
+      [
+        "const target = items.find((page) => page.id === targetId)",
+        "const target = items.find((page) => page.id !== targetId)",
+      ],
       ['placement === "after"', 'placement === "before"'],
       ["requireValue(next) - 1", "requireValue(next) + 1"],
       ["previous + 1", "previous - 1"],
@@ -133,7 +136,7 @@ const groups: [string, string, [string, string][]][] = [
   ["apps/api/src/index.ts", "apps/api/src/api", [['row.device.status === "revoked"', "false"]]],
   [
     "apps/api/src/account-routes.ts",
-    "apps/api/src/api",
+    "apps/api/src/api-accounts.test.ts",
     [
       ["current.bundleVersion !== input.baseVersion", "false"],
       ["next.id === userId", "true"],
@@ -148,13 +151,16 @@ const groups: [string, string, [string, string][]][] = [
       ["ch.sessionId !== sessionId", "false"],
       ["credentialUserId !== ch.userId", "false"],
       ["if (!result.verified)", "if (false)"],
-      ["if (!updated)", "if (false)"],
+      [
+        'if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });\n  if (!device.signPublicKey)',
+        'if (false) throw new HTTPException(409, { message: "AUTH_RETRY" });\n  if (!device.signPublicKey)',
+      ],
       ['if (!device || device.status === "revoked" || device.status === "rejected")', "if (!device)"],
     ],
   ],
   [
     "apps/api/src/device-proof.ts",
-    "apps/api/src/api",
+    "apps/api/src/api-device-keys.test.ts",
     [
       ["proof.deviceId !== params.expectedDeviceId", "false"],
       ["if (!valid) throw new HTTPException", "if (false) throw new HTTPException"],
@@ -166,7 +172,10 @@ const groups: [string, string, [string, string][]][] = [
     "apps/api/src/api",
     [
       ["body.targetKeyFingerprint !== target.keyFingerprint", "false"],
-      ["if (!ok) throw new HTTPException", "if (false) throw new HTTPException"],
+      [
+        'if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });\n  return {\n    device,',
+        'if (false) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });\n  return {\n    device,',
+      ],
     ],
   ],
   [
@@ -183,10 +192,19 @@ const groups: [string, string, [string, string][]][] = [
     [
       ["gt(challenges.expiresAt, Date.now())", "gt(challenges.expiresAt, Date.now() - 1)"],
       ["eq(challenges.purpose, purpose)", "eq(challenges.id, hash)"],
-      ["gt(sessions.expiresAt, Date.now())", "gt(sessions.expiresAt, Date.now() - 1)"],
+      [
+        "eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())",
+        "eq(sessions.id, hash), gt(sessions.expiresAt, Date.now() - 1)",
+      ],
       ["eq(passkeys.counter, old)", "eq(passkeys.id, id)"],
-      ["eq(users.bundleVersion, baseVersion)", "eq(users.id, userId)"],
-      ["eq(devices.userId, userId)", "eq(devices.id, devices.id)"],
+      [
+        "eq(users.bundleVersion, baseVersion),\n            this.authorized(userId)",
+        "eq(users.id, userId),\n            this.authorized(userId)",
+      ],
+      [
+        "eq(devices.userId, userId), eq(devices.tokenHash, hash)",
+        "eq(devices.id, devices.id), eq(devices.tokenHash, hash)",
+      ],
       ['status !== "revoked"', "true"],
       ['status === "pending"', "true"],
       ["eq(devices.status, current.status)", "eq(devices.id, id)"],
@@ -199,7 +217,10 @@ const groups: [string, string, [string, string][]][] = [
     [
       ["mutation.baseVersion + 1", "mutation.baseVersion + 2"],
       ["eq(schema.items.version, mutation.baseVersion)", "sql`1 = 1`"],
-      ["eq(schema.items.userId, userId)", "sql`1 = 1`"],
+      [
+        "eq(schema.items.userId, userId),\n                eq(schema.items.vaultId, e.vaultId)",
+        "sql`1 = 1`,\n                eq(schema.items.vaultId, e.vaultId)",
+      ],
       ["Number(rows.at(-1)?.checkpoint) > last", "Number(rows.at(-1)?.checkpoint) >= last"],
       ["state.checkpoint === null || (filter && state.checkpoint !== cursor)", "false"],
       ["JSON.stringify(event.item) !== JSON.stringify(mutation.item)", "false"],
@@ -219,8 +240,8 @@ const groups: [string, string, [string, string][]][] = [
     [["if (version < localVersion)", "if (false)"]],
   ],
   [
-    "apps/web/src/application/vault-attachments.client.ts",
-    "tests/vault",
+    "apps/web/src/application/attachment-validation.client.ts",
+    "tests/vault-attachment-recovery.test.ts",
     [["if (asset.id !== id)", "if (false)"]],
   ],
   [
@@ -238,7 +259,7 @@ const groups: [string, string, [string, string][]][] = [
   ],
   [
     "packages/shared/src/index.ts",
-    "apps/web/src/application/vault-auth",
+    "packages/shared/src/shared.test.ts",
     [["version: z.number().int().nonnegative()", "version: z.number().nonnegative()"]],
   ],
   [
@@ -276,14 +297,8 @@ const equivalentReason = (file: string, from: string) => {
     from === "if (!connected.approved) return;"
   )
     return "connect stores session.approved in state before calling syncNow, which independently refuses to sync an unapproved device.";
-  if (file === "packages/db/src/index.ts" && from === "eq(schema.items.userId, userId)")
+  if (file === "packages/db/src/index.ts" && from.startsWith("eq(schema.items.userId, userId),"))
     return "For reachable repository states, an item's userId is its vault's owner. The CAS still matches vaultId and its authorized subquery requires that vault's owner to equal userId. No API transfers vault ownership; corrupt internal rows are outside this equivalence.";
-};
-type TestReport = {
-  success: boolean;
-  numFailedTests: number;
-  numTotalTests: number;
-  numRuntimeErrorTestSuites?: number;
 };
 async function run(test: string | undefined, name: string) {
   const report = resolve(directory, `${name}.json`);
@@ -304,7 +319,7 @@ async function run(test: string | undefined, name: string) {
   const timer = setTimeout(() => {
     timeout.expired = true;
     child.kill("SIGTERM");
-  }, 60_000);
+  }, test ? 60_000 : 180_000);
   const [code, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -313,7 +328,7 @@ async function run(test: string | undefined, name: string) {
   clearTimeout(timer);
   await writeFile(resolve(directory, `${name}.log`), stdout + stderr);
   if (timeout.expired) return "timeout";
-  let data: TestReport;
+  let data: z.infer<typeof testReportSchema>;
   try {
     data = testReportSchema.parse(JSON.parse(await readFile(report, "utf8")));
   } catch {
@@ -322,10 +337,20 @@ async function run(test: string | undefined, name: string) {
   if (code === 0 && data.success && data.numTotalTests > 0) return "survived";
   return data.numFailedTests > 0 && !data.numRuntimeErrorTestSuites ? "killed" : "error";
 }
+async function requirePassingSuite(name: "baseline" | "restored") {
+  const outcome = await run(undefined, name);
+  if (outcome !== "survived")
+    throw new Error(`Full ${name} suite failed (${outcome}): see mutation-results/${name}.log`);
+}
+function validateTarget(source: string, file: string, from: string) {
+  const index = source.indexOf(from);
+  if (index < 0) throw new Error(`Mutation target not found in ${file}: ${from}`);
+  if (index !== source.lastIndexOf(from))
+    throw new Error(`Mutation target is ambiguous in ${file}: ${from}`);
+}
 for (const [file, , changes] of groups) {
   const source = await readFile(file, "utf8");
-  for (const [from] of changes)
-    if (!source.includes(from)) throw new Error(`Mutation target not found in ${file}: ${from}`);
+  for (const [from] of changes) validateTarget(source, file, from);
 }
 if (process.argv.includes("--check")) {
   const count = groups.reduce((total, [, , changes]) => total + changes.length, 0);
@@ -333,8 +358,7 @@ if (process.argv.includes("--check")) {
   process.exit(0);
 }
 await mkdir(directory, { recursive: true });
-if ((await run(undefined, "baseline")) !== "survived")
-  throw new Error("Baseline tests must pass before mutation testing");
+await requirePassingSuite("baseline");
 let active: { file: string; original: string; mutated: string } | undefined;
 function restore() {
   if (!active) return;
@@ -358,7 +382,7 @@ const results: { file: string; from: string; to: string; status: string; equival
 for (const [file, test, changes] of groups)
   for (const [from, to] of changes) {
     const original = await readFile(file, "utf8");
-    if (!original.includes(from)) throw new Error(`Mutation target not found in ${file}: ${from}`);
+    validateTarget(original, file, from);
     await writeFile(resolve(directory, "original.ts"), original);
     active = { file, original, mutated: original.replace(from, to) };
     try {
@@ -373,8 +397,7 @@ for (const [file, test, changes] of groups)
     }
     await writeFile(resolve(directory, "summary.json"), JSON.stringify(results, null, 2));
   }
-if ((await run(undefined, "restored")) !== "survived")
-  throw new Error("Restored source must pass the full suite");
+await requirePassingSuite("restored");
 const counts = Object.fromEntries(
   ["killed", "survived", "equivalent", "error", "timeout"].map((status) => [
     status,
