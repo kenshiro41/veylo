@@ -30,18 +30,9 @@ import { isDeviceRevokedError } from "../vault-core.client";
 import { VaultStream, encryptPage, navigationCursor, pageVersion } from "./vault-stream.client";
 import type { VaultSocket } from "./page-socket.client";
 import { reportFrontendException } from "../observability/error-tracking.client";
+import { hasPendingSyncWork, mergeSyncWork, type SyncWork } from "./sync-work.client";
+
 const set = useVault.setState;
-type SyncWork = {
-  keys?: boolean;
-  workspaces?: boolean;
-  workspaceList?: Workspace[];
-  pull?: boolean;
-  push?: boolean;
-  cursor?: number;
-  page?: boolean;
-  hydrate?: string[];
-  updates?: { vaultId: string; update: StreamUpdate }[];
-};
 const fullSync = { keys: true, workspaces: true, pull: true };
 function selectedPageId(selected: string | null): string | null {
   return selected && idSchema.safeParse(selected).success ? selected : null;
@@ -309,19 +300,7 @@ export class VaultSync {
       );
     }
   };
-  hasPendingSync = () => {
-    const work = this.requested;
-    return Boolean(
-      work.keys ||
-      work.workspaces ||
-      work.pull ||
-      work.push ||
-      work.cursor ||
-      work.page ||
-      work.hydrate?.length ||
-      work.updates?.length,
-    );
-  };
+  hasPendingSync = () => hasPendingSyncWork(this.requested);
   resetSyncQueue = () => {
     this.requested = {};
     this.runtime.syncAgain = false;
@@ -358,29 +337,7 @@ export class VaultSync {
     return this.runtime.syncDone;
   };
   private request(work: SyncWork) {
-    const pending = this.requested;
-    const updates = [...(pending.updates ?? []), ...(work.updates ?? [])];
-    this.requested = {
-      ...this.mergeMetadataWork(pending, work),
-      ...this.mergeStreamWork(pending, work, updates.length > 100),
-      updates: updates.slice(-100),
-    };
-  }
-  private mergeStreamWork(pending: SyncWork, work: SyncWork, overflow: boolean) {
-    return {
-      pull: pending.pull || work.pull || overflow,
-      push: pending.push || work.push,
-      cursor: Math.max(pending.cursor ?? 0, work.cursor ?? 0),
-      page: pending.page || work.page,
-      hydrate: [...new Set([...(pending.hydrate ?? []), ...(work.hydrate ?? [])])],
-    };
-  }
-  private mergeMetadataWork(pending: SyncWork, work: SyncWork) {
-    return {
-      keys: pending.keys || work.keys,
-      workspaces: pending.workspaces || work.workspaces,
-      workspaceList: work.workspaces ? work.workspaceList : pending.workspaceList,
-    };
+    this.requested = mergeSyncWork(this.requested, work);
   }
   shouldSyncAgain = () => {
     const state = useVault.getState();
