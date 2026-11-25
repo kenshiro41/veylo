@@ -34,18 +34,8 @@
         "variant": "classic"
       }
     ],
-    "max-depth": [
-      "error",
-      {
-        "max": 3
-      }
-    ],
-    "max-params": [
-      "error",
-      {
-        "max": 4
-      }
-    ],
+    "max-depth": ["error", { "max": 3 }],
+    "max-params": ["error", { "max": 4 }],
     "max-lines-per-function": [
       "warn",
       {
@@ -62,10 +52,7 @@
         "skipComments": true
       }
     ],
-    "eqeqeq": [
-      "error",
-      "always"
-    ],
+    "eqeqeq": ["error", "always"],
     "no-debugger": "error",
     "no-console": "off",
     "no-param-reassign": "error",
@@ -133,11 +120,7 @@
         "paths": [
           {
             "name": "react",
-            "importNames": [
-              "useMemo",
-              "useCallback",
-              "memo"
-            ],
+            "importNames": ["useMemo", "useCallback", "memo"],
             "message": "React Compilerによる自動メモ化を使用してください。"
           }
         ]
@@ -161,27 +144,15 @@
   },
   "overrides": [
     {
-      "files": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/tests/**"
-      ],
+      "files": ["**/*.test.*", "**/*.spec.*", "**/tests/**"],
       "rules": {
         "max-lines": "off",
         "max-lines-per-function": "off"
       }
     },
     {
-      "files": [
-        "packages/shared/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["packages/shared/src/**/*.{ts,tsx}", "packages/auth/src/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -198,42 +169,19 @@
               }
             ],
             "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync|shared)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
+              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
+              { "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync|shared)(/|$)", "message": "ARCHITECTURE.md の依存方向に従ってください。" },
+              { "regex": "^(?:@/|/src/)", "message": "Web 内部のエイリアスは Web 内で使用してください。" },
+              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
+              { "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)", "message": "ワークスペース間は公開 exports を使用してください。" }
             ]
           }
         ]
       }
     },
     {
-      "files": [
-        "packages/auth/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["packages/core/src/**/*.{ts,tsx}", "packages/crypto/src/**/*.{ts,tsx}", "packages/storage/src/**/*.{ts,tsx}", "packages/api-client/src/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -250,42 +198,19 @@
               }
             ],
             "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync|shared)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
+              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
+              { "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync)(/|$)", "message": "ARCHITECTURE.md の依存方向に従ってください。" },
+              { "regex": "^(?:@/|/src/)", "message": "Web 内部のエイリアスは Web 内で使用してください。" },
+              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
+              { "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)", "message": "ワークスペース間は公開 exports を使用してください。" }
             ]
           }
         ]
       }
     },
     {
-      "files": [
-        "packages/core/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["packages/db/src/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -302,42 +227,19 @@
               }
             ],
             "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
+              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
+              { "regex": "^@veylo/(api|web|auth|crypto|storage|api-client|db|sync)(/|$)", "message": "ARCHITECTURE.md の依存方向に従ってください。" },
+              { "regex": "^(?:@/|/src/)", "message": "Web 内部のエイリアスは Web 内で使用してください。" },
+              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
+              { "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)", "message": "ワークスペース間は公開 exports を使用してください。" }
             ]
           }
         ]
       }
     },
     {
-      "files": [
-        "packages/crypto/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["packages/sync/src/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -354,42 +256,19 @@
               }
             ],
             "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
+              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
+              { "regex": "^@veylo/(api|web|auth|core|crypto|db|sync)(/|$)", "message": "ARCHITECTURE.md の依存方向に従ってください。" },
+              { "regex": "^(?:@/|/src/)", "message": "Web 内部のエイリアスは Web 内で使用してください。" },
+              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
+              { "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)", "message": "ワークスペース間は公開 exports を使用してください。" }
             ]
           }
         ]
       }
     },
     {
-      "files": [
-        "packages/storage/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["apps/api/src/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -406,42 +285,19 @@
               }
             ],
             "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
+              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
+              { "regex": "^@veylo/(api|web|core|storage|api-client|sync)(/|$)", "message": "ARCHITECTURE.md の依存方向に従ってください。" },
+              { "regex": "^(?:@/|/src/)", "message": "Web 内部のエイリアスは Web 内で使用してください。" },
+              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
+              { "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)", "message": "ワークスペース間は公開 exports を使用してください。" }
             ]
           }
         ]
       }
     },
     {
-      "files": [
-        "packages/api-client/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["apps/web/src/ui/**/*.{ts,tsx}", "apps/web/src/routes/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -458,42 +314,19 @@
               }
             ],
             "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|core|crypto|storage|api-client|db|sync)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
+              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
+              { "regex": "^@veylo/(api|auth|db|web)(/|$)", "message": "ブラウザーからサーバー専用モジュールを参照する場合は API client を使用してください。" },
+              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
+              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)server(?:\\.|/|$)", "message": "サーバーエントリーはブラウザーから参照しません。" },
+              { "regex": "^(?:\\.\\./){2,}(?:application/|ui/|routes/|router(?:\\.|$))", "message": "Web src 内の深い相対 import は @/ を使用してください。" }
             ]
           }
         ]
       }
     },
     {
-      "files": [
-        "packages/db/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["apps/web/src/application/**/*.{ts,tsx}"],
+      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -510,256 +343,23 @@
               }
             ],
             "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|crypto|storage|api-client|db|sync)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
+              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "ワークスペース間は package.json の公開 exports を使用してください。" },
+              { "regex": "^@veylo/(api|auth|db|web)(/|$)", "message": "ブラウザーからサーバー専用モジュールを参照する場合は API client を使用してください。" },
+              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "パッケージの公開 exports を使用してください。" },
+              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)server(?:\\.|/|$)", "message": "サーバーエントリーはブラウザーから参照しません。" },
+              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)(?:ui|routes)(?:/|$)", "message": "Application は UI と routes に依存しません。" },
+              { "regex": "^(?:@/|/src/|(?:\\.\\./)+)router(?:\\.|/|$)", "message": "Application は Router に依存しません。" },
+              { "regex": "^(?:\\.\\./){2,}(?:application/|ui/|routes/|router(?:\\.|$))", "message": "Web src 内の深い相対 import は @/ を使用してください。" }
             ]
           }
         ]
       }
     },
     {
-      "files": [
-        "packages/sync/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
+      "files": ["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"],
+      "excludeFiles": ["apps/web/src/routes/**"],
       "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "react",
-                "importNames": [
-                  "useMemo",
-                  "useCallback",
-                  "memo"
-                ],
-                "message": "React Compilerによる自動メモ化を使用してください。"
-              }
-            ],
-            "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|auth|core|crypto|db|sync)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "apps/api/src/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "react",
-                "importNames": [
-                  "useMemo",
-                  "useCallback",
-                  "memo"
-                ],
-                "message": "React Compilerによる自動メモ化を使用してください。"
-              }
-            ],
-            "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|web|core|storage|api-client|sync)(/|$)",
-                "message": "ARCHITECTURE.md の依存方向に従ってください。"
-              },
-              {
-                "regex": "^(?:@/|/src/)",
-                "message": "Web 内部のエイリアスは Web 内で使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:\\.\\./){2,}[^/]+/src(?:/|$)",
-                "message": "ワークスペース間は公開 exports を使用してください。"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "apps/web/src/ui/**/*.{ts,tsx}",
-        "apps/web/src/routes/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "react",
-                "importNames": [
-                  "useMemo",
-                  "useCallback",
-                  "memo"
-                ],
-                "message": "React Compilerによる自動メモ化を使用してください。"
-              }
-            ],
-            "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|auth|db|web)(/|$)",
-                "message": "ブラウザーからサーバー専用モジュールを参照する場合は API client を使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:@/|/src/|(?:\\.\\./)+)server(?:\\.|/|$)",
-                "message": "サーバーエントリーはブラウザーから参照しません。"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "apps/web/src/application/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/*.fixture.*",
-        "**/*-mock.ts",
-        "**/*-mocks.ts"
-      ],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "react",
-                "importNames": [
-                  "useMemo",
-                  "useCallback",
-                  "memo"
-                ],
-                "message": "React Compilerによる自動メモ化を使用してください。"
-              }
-            ],
-            "patterns": [
-              {
-                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
-                "message": "ワークスペース間は package.json の公開 exports を使用してください。"
-              },
-              {
-                "regex": "^@veylo/(api|auth|db|web)(/|$)",
-                "message": "ブラウザーからサーバー専用モジュールを参照する場合は API client を使用してください。"
-              },
-              {
-                "regex": "^@veylo/[^/]+/src(?:/|$)",
-                "message": "パッケージの公開 exports を使用してください。"
-              },
-              {
-                "regex": "^(?:@/|/src/|(?:\\.\\./)+)server(?:\\.|/|$)",
-                "message": "サーバーエントリーはブラウザーから参照しません。"
-              },
-              {
-                "regex": "^(?:@/|/src/|(?:\\.\\./)+)(?:ui|routes)(?:/|$)",
-                "message": "Application は UI と routes に依存しません。"
-              },
-              {
-                "regex": "^(?:@/|/src/|(?:\\.\\./)+)router(?:\\.|/|$)",
-                "message": "Application は Router に依存しません。"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "apps/*/src/**/*.{ts,tsx}",
-        "packages/*/src/**/*.{ts,tsx}",
-        "tests/**/*.{ts,tsx}"
-      ],
-      "excludeFiles": [
-        "apps/web/src/routes/**"
-      ],
-      "rules": {
-        "unicorn/filename-case": [
-          "error",
-          {
-            "case": "kebabCase"
-          }
-        ]
+        "unicorn/filename-case": ["error", { "case": "kebabCase" }]
       }
     }
   ]

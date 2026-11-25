@@ -5,7 +5,16 @@ import oxlintConfig from "./.oxlintrc.json";
 import { d1Command } from "./tests/fixtures/d1-command";
 
 export default defineConfig({
-  fmt: { printWidth: 100, ignorePatterns: oxlintConfig.ignorePatterns },
+  fmt: {
+    printWidth: 100,
+    ignorePatterns: oxlintConfig.ignorePatterns,
+    sortImports: {
+      internalPattern: ["@veylo/", "@/", "/src/"],
+      newlinesBetween: false,
+      partitionByComment: true,
+      sortSideEffects: false,
+    },
+  },
   resolve: { alias: { "@": fileURLToPath(new URL("./apps/web/src", import.meta.url)) } },
   server: { preTransformRequests: false },
   optimizeDeps: {

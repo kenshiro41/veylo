@@ -48,9 +48,9 @@ await save(row.item);
 
 ### import とファイル名
 
-- ワークスペース間は `@veylo/<package>` の公開 exports を使う（既存の `@veylo/db/schema` も公開窓口）。同じワークスペース内の近いファイルは相対 import、Web の `src` 内で親を2階層以上たどる import は `@/` を使う。ルート package.json やテスト専用 fixture など Web 外の参照は相対パスを維持する。
-- import は Node/Bun 標準、外部依存、ワークスペース公開 API、Web エイリアス、相対パスを目安に整理する。副作用・CSS・初期化順を維持し、型専用 import は既存の Oxlint ルールに従う。
-- ファイルと機能ディレクトリは kebab-case。既存の `.client`、`.test`、`.spec`、`.fixture` を維持する。TanStack Router のファイル規約と生成物、設定ファイル、DB マイグレーションは各ツールの命名に従う。
+- ワークスペース間は `@veylo/<package>` の公開 exports を使う（既存の `@veylo/db/schema` も公開窓口）。同じワークスペース内の近いファイルは相対 import、Web の本番 `src` 内で親を2階層以上たどる内部 import は `@/` を使う。ルート package.json やテスト専用 fixture など Web 外の参照は相対パスを維持する。
+- import の順序は Oxfmt の `sortImports` で Node/Bun 標準、外部依存、内部 import（`@veylo/`・`@/`）、相対パスを整理する。コメントによる区切りと副作用 import の順序を維持し、初期化順への影響をレビューする。型専用 import は既存の Oxlint ルールに従う。
+- ファイルと機能ディレクトリは kebab-case。ファイル名は Oxlint、TS/TSX を含む機能ディレクトリ名は `bun run check:structure` で検査する。既存の `.client`、`.test`、`.spec`、`.fixture` を維持する。TanStack Router のファイル規約と生成物、設定ファイル、DB マイグレーションは各ツールの命名に従う。
 - 未使用変数・import は Oxlint の correctness で検出する。未使用 export や依存の削除前には公開 exports、動的 import、テスト、設定、ビルド時の参照も調査する。
 
 ## エラーと回復
