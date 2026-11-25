@@ -2,7 +2,7 @@ import { type SubmitEvent, type ComponentProps, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { restore } from "../application/vault.client";
 import { Field, Modal } from "./components.client";
-import { useAsyncAction } from "./use-async-action";
+import { useAsyncAction } from "./hooks/use-async-action";
 function useRestoreDialogModel({ close }: { close: () => void }) {
   const { busy, perform } = useAsyncAction();
   const [password, setPassword] = useState("");

@@ -16,8 +16,8 @@ import {
   parseAutoLockMinutes,
   writeAutoLockMinutes,
 } from "../application/auto-lock.client";
-import { useAutoLockMinutes } from "./use-auto-lock";
-import { useAsyncAction } from "./use-async-action";
+import { useAutoLockMinutes } from "./hooks/use-auto-lock";
+import { useAsyncAction } from "./hooks/use-async-action";
 import DeviceSettings from "./devices.client";
 import WorkspaceSettings from "./workspace-settings.client";
 function useSettingsPanelModel({

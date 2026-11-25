@@ -12,7 +12,7 @@ import {
   report,
 } from "../application/vault.client";
 import { Modal } from "./components.client";
-import { useAsyncAction } from "./use-async-action";
+import { useAsyncAction } from "./hooks/use-async-action";
 import SettingsPanel from "./settings.client";
 import RestoreDialog from "./restore.client";
 const NotionImportForm = lazy(() => import("./notion-import.client"));

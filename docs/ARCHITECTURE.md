@@ -29,7 +29,7 @@ Presentation は `apps/web/src/ui`。フォームと BlockNote のイベント�
 | モジュール                                         | 所有する責務                                                                      |
 | -------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `ui/app.client`                                    | 保管庫の段階に応じた画面の組立て、表示中パネル、初回の復旧キー表示                |
-| `ui/use-app-lifecycle`                             | React のマウント・アンマウント、ロック通知、テーマの表示                          |
+| `ui/hooks/use-app-lifecycle`                       | React のマウント・アンマウント、ロック通知、テーマの表示                          |
 | `application/browser-lifecycle.client`             | 初期化、自動ロック、定期同期、購読スコープ、ブラウザイベントと後始末              |
 | `application/auto-lock.client`                     | 自動ロック時間の許容値・既定値・非機密設定の保存と変更通知                        |
 | `application/app-link.client`                      | 招待・端末承認リンクの解析と検証                                                  |
@@ -38,7 +38,7 @@ Presentation は `apps/web/src/ui`。フォームと BlockNote のイベント�
 | `ui/workspace.client`                              | レイアウト、幅変更、モバイル表示、ページ一覧の導出                                |
 | `ui/sidebar.client`                                | 検索・絞込み、内部のPageTreeが階層開閉・並べ替えを所有                            |
 | `ui/document.client`                               | propsから文書・プロパティを描画するステートレスな表示                             |
-| `ui/use-page-links`                                | ハッシュと内部リンク、添付ダウンロードとURLの寿命                                 |
+| `ui/hooks/use-page-links`                          | ハッシュと内部リンク、添付ダウンロードとURLの寿命                                 |
 | `ui/settings.client` / `workspace-settings.client` | 設定とワークスペース操作。それぞれのフォームが入力を所有                          |
 | `ui/panels.client` / `restore.client`              | ダイアログの切替と、履歴・競合・削除・復元ごとの状態・非同期取得                  |
 | `application/passkeys.client`                      | WebAuthn登録・ログイン・再認証、クライアント内のPRF鍵導出                         |

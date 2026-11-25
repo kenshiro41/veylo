@@ -1,5 +1,5 @@
 import { type ComponentProps, useEffect, useRef, useState } from "react";
-import { run } from "./use-async-action";
+import { run } from "./hooks/use-async-action";
 import { Button } from "@astryxdesign/core/Button";
 import { prepareNotionImport, type NotionImport } from "../application/notion-import.client";
 import { importNotion, report } from "../application/vault.client";

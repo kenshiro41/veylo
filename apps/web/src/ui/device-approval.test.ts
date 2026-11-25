@@ -15,7 +15,7 @@ import DeviceSettings, {
 import Gate from "./gate.client";
 import { createQueryClient } from "./query-client";
 import { db, useVault } from "../application/vault.client";
-import { useAppLink } from "./use-app-link";
+import { useAppLink } from "./hooks/use-app-link";
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({

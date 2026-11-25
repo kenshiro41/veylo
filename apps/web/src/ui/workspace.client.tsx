@@ -21,8 +21,8 @@ import {
 } from "../application/vault.client";
 import { SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
-import { run } from "./use-async-action";
-import { usePageLinks } from "./use-page-links";
+import { run } from "./hooks/use-async-action";
+import { usePageLinks } from "./hooks/use-page-links";
 import Sidebar from "./sidebar.client";
 import Document from "./document.client";
 

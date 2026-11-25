@@ -13,7 +13,7 @@ import {
 } from "../application/vault.client";
 import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
-import { useAsyncAction } from "./use-async-action";
+import { useAsyncAction } from "./hooks/use-async-action";
 import { PendingDeviceApproval } from "./devices.client";
 
 type GateStep = "approval" | "new" | "passkey" | "password";

@@ -19,7 +19,7 @@ import { PendingDeviceApproval } from "./device-approval.client";
 import { Icon } from "./icon";
 import { PasskeyMigration, PasskeySettings } from "./passkeys-section.client";
 import { queryKeys } from "./query-client";
-import { useAsyncAction } from "./use-async-action";
+import { useAsyncAction } from "./hooks/use-async-action";
 
 export {
   DeviceApprovalBanner,

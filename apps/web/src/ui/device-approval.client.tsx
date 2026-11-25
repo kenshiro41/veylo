@@ -9,7 +9,7 @@ import { Field, Modal } from "./components.client";
 import { Icon } from "./icon";
 import { queryKeys } from "./query-client";
 import { deviceApprovalHashPrefix } from "../application/app-link.client";
-import { useAsyncAction } from "./use-async-action";
+import { useAsyncAction } from "./hooks/use-async-action";
 
 function usePendingDeviceApproval() {
   const id = useVault((state) => state.session?.deviceId);

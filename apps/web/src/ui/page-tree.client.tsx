@@ -3,8 +3,8 @@ import { orderedPages, type Item } from "@veylo/core";
 import { matchesPageSearch } from "../application/page-search.client";
 import { useVault, movePage } from "../application/vault.client";
 import { Icon } from "./icon";
-import { run } from "./use-async-action";
-import { sameTreeItems, useVaultSelector } from "./use-vault-selector";
+import { run } from "./hooks/use-async-action";
+import { sameTreeItems, useVaultSelector } from "./hooks/use-vault-selector";
 type Drop = { id: string; placement: "before" | "after" };
 type PageTreeProps = {
   readOnly?: boolean;

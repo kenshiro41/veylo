@@ -22,7 +22,7 @@ import {
 import { invitationHashPrefix } from "../application/workspace-invitation.client";
 import { Field } from "./components.client";
 import { queryKeys } from "./query-client";
-import { useAsyncAction } from "./use-async-action";
+import { useAsyncAction } from "./hooks/use-async-action";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
     useShallow((candidateState) => ({

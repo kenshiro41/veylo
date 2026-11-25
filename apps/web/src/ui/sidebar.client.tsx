@@ -20,8 +20,8 @@ import {
 } from "../application/vault.client";
 import { Brand, IconButton, SecurityIcon } from "./components.client";
 import { Icon } from "./icon";
-import { run } from "./use-async-action";
-import { sortedTags } from "./use-vault-selector";
+import { run } from "./hooks/use-async-action";
+import { sortedTags } from "./hooks/use-vault-selector";
 const messages = { "ja-JP": jaJP };
 function useSidebarModel({
   choose,

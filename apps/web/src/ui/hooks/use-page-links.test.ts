@@ -1,5 +1,5 @@
 import { type Root, createRoot } from "react-dom/client";
-import { requireValue } from "../../../../tests/fixtures/required";
+import { requireValue } from "../../../../../tests/fixtures/required";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -13,7 +13,7 @@ const vault = vi.hoisted(() => ({
   push: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push: vault.push } }) }));
-vi.mock("../application/vault.client", () => ({
+vi.mock("../../application/vault.client", () => ({
   useVault: { getState: () => vault.state, setState: vault.set },
   attachmentUrl: vault.attachment,
   report: vault.report,

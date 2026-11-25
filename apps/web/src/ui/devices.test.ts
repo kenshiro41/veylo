@@ -11,7 +11,7 @@ import DeviceSettings, { DeviceApprovalDialog } from "./devices.client";
 import Gate from "./gate.client";
 import { createQueryClient } from "./query-client";
 import { db, lockVault, openVault, useVault } from "../application/vault.client";
-import { useAppLink } from "./use-app-link";
+import { useAppLink } from "./hooks/use-app-link";
 import { WorkspaceInvitationDialog } from "./workspace-invitation.client";
 
 vi.mock("@simplewebauthn/browser", () => ({

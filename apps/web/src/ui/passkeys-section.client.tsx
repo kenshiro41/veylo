@@ -12,7 +12,7 @@ import {
 } from "../application/vault.client";
 import { Field } from "./components.client";
 import { queryKeys } from "./query-client";
-import { run, useAsyncAction } from "./use-async-action";
+import { run, useAsyncAction } from "./hooks/use-async-action";
 
 function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {
   const [key, setKey] = useState("");
