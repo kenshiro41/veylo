@@ -1,6 +1,8 @@
 # ADR: 暗号化 Yjs 同期の更新粒度とスナップショット戦略
 
-この ADR は採用時点の比較・設計判断を記録します。旧 D1 テーブル・トリガーを含む記述は当時の前提です。現行の永続化・同期契約は [ARCHITECTURE.md](ARCHITECTURE.md) と [SYNC_STATE_MACHINE.md](SYNC_STATE_MACHINE.md) を正本とします。
+> 履歴アーカイブ（2026-11-26 時点で保存）。以下は過去の複数の計測・設計検討の記録であり、現在の仕様・実行手順・性能保証ではありません。性能検証はリポジトリの [AGENTS.md](../../AGENTS.md) と [performance-verify Skill](../../.agents/skills/performance-verify/SKILL.md) に従ってください。過去のリモート計測手順は自動実行対象ではありません。
+
+この ADR は採用時点の比較・設計判断を記録します。旧 D1 テーブル・トリガーを含む記述は当時の前提です。現行の永続化・同期契約は [ARCHITECTURE.md](../ARCHITECTURE.md) と [SYNC_STATE_MACHINE.md](../SYNC_STATE_MACHINE.md) を正本とします。
 
 - ステータス: 承認済み・実装完了（方式 C 採用）
 - 関連 Issue: [#1 [P0][Sync] 暗号化Yjs同期の更新粒度とスナップショット戦略を再評価する](https://github.com/kenshiro41/veylo/issues/1)
@@ -164,12 +166,12 @@ PERF_ITEMS=100 PERF_DEVICES=3 PERF_SAMPLES=2 PERF_IDLE_MS=1000 PERF_MODE=profile
 
 ### 5.1 実装内容
 
-- [`packages/crypto/src/payload.ts`](../packages/crypto/src/payload.ts) & [`packages/crypto/src/index.ts`](../packages/crypto/src/index.ts):
+- [`packages/crypto/src/payload.ts`](../../packages/crypto/src/payload.ts) & [`packages/crypto/src/index.ts`](../../packages/crypto/src/index.ts):
   - `fflate`（v0.8.3）を用いて `compressBytes` / ストリーミング `decompressBytes` / `encodeItemPayload` / `decodeItemPayload` を実装。
   - `encodeItemPayload` は UTF-8 JSON 長が `256` B 以上かつ deflate 後に縮小する場合に限り、`[0x00, 0x01]` 2 バイトヘッダ + deflate バイト列を送出。小さい JSON や圧縮不能データは生 UTF-8 JSON のまま維持（後方・前方とも単一判定で識別）。
   - `decodeItemPayload` は先頭 2 バイトが `[0x00, 0x01]` の場合のみストリーミング展開（`fflate.Inflate` で展開後サイズ累積 `MAX_ITEM_PLAINTEXT_BYTES = 4 MiB` を超えた瞬間および末尾破損・不正ストリームで `SyntaxError` を送出、処理バッファを `finally` でゼロ化）。
   - AES-256-GCM AAD・鍵ラップ・`cryptoVersion: 1` envelope・ランダム IV 規約は不変。
-- [`apps/web/src/application/pages/page-crdt.client.ts`](../apps/web/src/application/pages/page-crdt.client.ts) & [`apps/web/src/application/pages/vault-reading.client.ts`](../apps/web/src/application/pages/vault-reading.client.ts):
+- [`apps/web/src/application/pages/page-crdt.client.ts`](../../apps/web/src/application/pages/page-crdt.client.ts) & [`apps/web/src/application/pages/vault-reading.client.ts`](../../apps/web/src/application/pages/vault-reading.client.ts):
   - `snapshotPage` は `crdt: { v: 2, base, state }`（`Y.encodeStateAsUpdateV2` → `compressBytes` → base64url）を生成。
   - `applySnapshotState` は `crdt.v === 1`（`Y.applyUpdate`）と `crdt.v === 2`（`decompressBytes` → `Y.applyUpdateV2` → `.fill(0)`）の双方を受理し、旧形式から新形式への段階的移行と 2 端末混在収束を保証。
   - `prepareBody` は単一トランザクション内で `Y.Map("page").delete("blocks")` を実行し、過去版に埋め込まれた重複 `blocks` を自然に除去。
@@ -187,4 +189,4 @@ PERF_ITEMS=100 PERF_DEVICES=3 PERF_SAMPLES=2 PERF_IDLE_MS=1000 PERF_MODE=profile
 1. **Zip-Bomb / DoS 耐性**: `decompressBytes` はチャンク単位のストリーミング展開（`fflate.Inflate`）を用い、展開総バイト数が `MAX_ITEM_PLAINTEXT_BYTES`（4 MiB）を超過した時点でコールバックから即時エラーを送出し、全体を一括メモリ確保しません。空配列・未終端・破損 DEFLATE ストリームはすべて `SyntaxError` として拒否され、既存 `SA-02` 隔離フローへ安全に引き渡されます。
 2. **復号・認証順序（Authenticate-then-Decompress）**: 圧縮展開は必ず `decryptItem` 内の WebCrypto AES-256-GCM 認証タグおよび完全 AAD（`veylo` / version / purpose / `vaultId` / `id` / `revisionId` / `keyVersion` / `updatedAt` / `deleted`）の検証成功後に実行されます。未認証の改ざんバイト列が `fflate` に渡ることはありません。
 3. **一時平文メモリのゼロ化**: `encodeItemPayload` / `decodeItemPayload` / `applySnapshotState` は圧縮前バイト列・展開後バイト列の一時 `Uint8Array` を `try/finally` 内で `.fill(0)` します（JS 文字列や GC の限界は既存 `SECURITY.md` と同様）。
-4. **暗号文長サイドチャネル（CRIME / BREACH 考慮）**: 暗号化前の圧縮により暗号文サイズは平文のエントロピー・反復度に応じた長さを持ちます。Veylo の脅威モデル（[SECURITY.md](SECURITY.md)）ではアイテムサイズ自体を秘匿対象外としており、同一アイテム内に検証外の第三者任意入力と別ユーザーの秘密が同居する HTTP ヘッダー等の圧縮オラクル構造を持たないため、E2EE 安全性の設計仮定と整合します。
+4. **暗号文長サイドチャネル（CRIME / BREACH 考慮）**: 暗号化前の圧縮により暗号文サイズは平文のエントロピー・反復度に応じた長さを持ちます。Veylo の脅威モデル（[SECURITY.md](../SECURITY.md)）ではアイテムサイズ自体を秘匿対象外としており、同一アイテム内に検証外の第三者任意入力と別ユーザーの秘密が同居する HTTP ヘッダー等の圧縮オラクル構造を持たないため、E2EE 安全性の設計仮定と整合します。

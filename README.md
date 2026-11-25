@@ -166,8 +166,8 @@ D1 の現在状態・変更履歴・同期イベントは追記専用の `sync_e
 ## 設計・検証ドキュメント
 
 - [アーキテクチャ](docs/ARCHITECTURE.md)、[認証・保管庫・復旧](docs/AUTHENTICATION.md)、[セキュリティ設計](docs/SECURITY.md)、[コーディング規約](docs/CODING_STANDARDS.md)
-- [同期状態遷移](docs/SYNC_STATE_MACHINE.md)、[状態所有とキャッシュ境界](docs/STATE_OWNERSHIP.md)、[CRDT同期戦略ADR](docs/ADR_CRDT_SYNC_STRATEGY.md)
-- [監視と障害追跡](docs/OBSERVABILITY.md)、[性能計測と過去の比較](docs/PERFORMANCE_BASELINE.md)、[品質検証](docs/VERIFICATION.md)
+- [同期状態遷移](docs/SYNC_STATE_MACHINE.md)、[状態所有とキャッシュ境界](docs/STATE_OWNERSHIP.md)
+- [監視と障害追跡](docs/OBSERVABILITY.md)、[品質検証](docs/VERIFICATION.md)
 
 未完了の改善・不具合は [GitHub Issues](https://github.com/kenshiro41/veylo/issues) で管理します。完了済みの設計判断は現行の仕様書とADRに残し、過去の監査報告・計画・数値の詳細はGit履歴から参照できます。
 

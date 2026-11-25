@@ -1,4 +1,5 @@
-# Tracked generated files: exclude from normal ripgrep searches, not Git or tests.
+# Tracked generated files and historical measurements: exclude from normal searches, not Git or tests.
 /bun.lock
 /apps/web/src/routeTree.gen.ts
 /packages/db/migrations/meta/*_snapshot.json
+/docs/performance-history/

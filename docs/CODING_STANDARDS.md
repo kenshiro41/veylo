@@ -109,6 +109,6 @@ Lint例外は必要なルールと対象ファイルに限定して `overrides` 
 
 ## ドキュメントの更新
 
-`ARCHITECTURE.md`、`AUTHENTICATION.md`、`SECURITY.md`、`STATE_OWNERSHIP.md`、`SYNC_STATE_MACHINE.md` は現行実装の契約を記載する。設計上の重要な選択は理由・代替案・トレードオフをADRとして残す。計測結果は条件・コミット・対象環境を明記し、過去値を現在の保証と区別する。
+`ARCHITECTURE.md`、`AUTHENTICATION.md`、`SECURITY.md`、`STATE_OWNERSHIP.md`、`SYNC_STATE_MACHINE.md` は現行実装の契約を記載する。設計上の重要な選択は現行の設計文書に理由・制約・トレードオフを残す。作業履歴や詳細な比較結果は通常参照する仕様書と分離し、性能計測結果は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) の記録方法に従う。
 
 調査で発見した残件はGitHub Issueへ移し、解消済みの監査ログや一時ロードマップを現行仕様の情報源にしない。過去の監査証拠はGit履歴の固定コミットで参照できる。ファイルを統合・削除するときはREADMEや他の文書からの相対リンクを更新する。

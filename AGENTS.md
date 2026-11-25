@@ -6,19 +6,19 @@
 ## 探索と参照
 
 - `rg --files` / `rg -n` で対象パス・シンボル・直接の呼出し元・関連テストを特定し、必要な行から読む。依存境界や契約に影響するときに探索を広げる。
-- 通常探索は `.gitignore` と `.ignore`（Serena は `.serena/project.yml`）に従う。除外した生成物・ロックファイル・移行メタデータは必要な場合だけ対象パスを指定して読む。SQL マイグレーション、設定、テストは通常探索の対象とする。
+- 通常探索は `.gitignore` と `.ignore`（Serena は `.serena/project.yml`）に従う。除外した生成物・ロックファイル・移行メタデータ・性能計測履歴は必要な場合だけ対象パスを指定して読む。SQL マイグレーション、設定、テストは通常探索の対象とする。
 - 変更領域の必要な節だけ参照する（複数領域に及ぶ場合は併読）。
   - [ARCHITECTURE](docs/ARCHITECTURE.md)：責務・永続化・API
   - [AUTHENTICATION](docs/AUTHENTICATION.md) / [SECURITY](docs/SECURITY.md)：認証・鍵・復旧・認可・機密情報
-  - [SYNC_STATE_MACHINE](docs/SYNC_STATE_MACHINE.md) / [CRDT ADR](docs/ADR_CRDT_SYNC_STRATEGY.md)：同期・競合・CRDT
+  - [SYNC_STATE_MACHINE](docs/SYNC_STATE_MACHINE.md) / [ARCHITECTURE](docs/ARCHITECTURE.md)：同期・競合・CRDT
   - [STATE_OWNERSHIP](docs/STATE_OWNERSHIP.md)：Web 状態・キャッシュ・ロック
   - [OBSERVABILITY](docs/OBSERVABILITY.md)：監視・ログ（SECURITY も参照）
-  - [PERFORMANCE_BASELINE](docs/PERFORMANCE_BASELINE.md)：計測履歴
   - [README](README.md)：起動・リリース・デプロイ
 
 ## 検証と委譲
 
 - 変更範囲に応じて [VERIFICATION.md](docs/VERIFICATION.md) の検証を選び、最終確認で実施結果・未実施項目を明記する。
+- 性能検証は [performance-verify Skill](.agents/skills/performance-verify/SKILL.md) に従い、原則としてローカルの workerd / Miniflare と Chromium で実施する。Cloudflare 実環境の負荷試験、リモート DB / R2 へのテスト操作、検証用リソースの作成・デプロイは、ローカルで検証できない指標があり、ユーザーから対象・負荷予算について明示的な承認を得た場合に限る。無料枠・既存サービスへの影響を確認し、承認範囲内で実施する。
 - 複数エージェントへ委譲するときは責務と対象パスを分け、結果は変更パス・契約・検証結果に絞る。
 
 # 発見した課題の管理
