@@ -1,4 +1,5 @@
 import {
+  requireValue,
   type Mutation,
   type SyncEvent,
   idSchema,
@@ -7,6 +8,8 @@ import {
   syncFingerprint,
   workspaceFingerprint,
   workspaceSchema,
+  eventSchema,
+  navigationEvent,
   streamRequestSchema,
   type StreamRequest,
   isRecord,
@@ -21,30 +24,12 @@ import {
 import { type Env } from "./index";
 import {
   type Response as WorkerResponse,
+  type WebSocket,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import { HTTPException } from "hono/http-exception";
-import {
-  type Connection,
-  type RoomContext,
-  type RoomRequest,
-  type RoomSocket,
-  connectionSchema,
-  notificationSchema,
-  workspaceNotification,
-  scopeRoom,
-  roomName,
-  recipientConnection,
-  assertRoomPage,
-  connectionFromRequest,
-  syncErrorStatus,
-  syncErrorCode,
-  roomDeliveries,
-  acceptRoomMessage,
-} from "./page-room-protocol";
-export { scopeRoom, roomName, type RoomContext, type RoomRequest, type RoomSocket };
-// These globals exist in workerd; importing their types leaves browser/Bun globals intact.
+import { z } from "zod"; // These globals exist in workerd; importing their types leaves browser/Bun globals intact.
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
 type PageVault = NonNullable<
@@ -62,6 +47,94 @@ export async function pushPage(
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
   const result = await new D1ItemRepository(env.DB, sessionId).push(vault.userId, mutation, userId);
   return { vault, result };
+}
+export interface RoomSocket {
+  send(message: string): void;
+  close(code?: number, reason?: string): void;
+  deserializeAttachment(): unknown;
+  serializeAttachment(connection: unknown): void;
+}
+export interface RoomContext {
+  id: { equals(other: unknown): boolean };
+  acceptWebSocket(socket: WebSocket): void;
+  getWebSockets(): RoomSocket[];
+}
+const connectionSchema = z.object({
+  sessionId: z.string(),
+  userId: z.string(),
+  pageId: z.string(),
+  workspaceId: z.string().optional(),
+  sessionExpiresAt: z.number(),
+  cursorNotifications: z.boolean().optional(),
+  selective: z.boolean().optional(),
+  subscribedPage: idSchema.nullable().optional(),
+  selection: z.number().int().positive().optional(),
+});
+const notificationSchema = connectionSchema.extend({
+  cursor: z.number().int().positive(),
+  itemId: idSchema.optional(),
+  event: eventSchema.optional(),
+  previous: z.number().int().nonnegative().optional(),
+});
+const workspaceNotification = connectionSchema.extend({ type: z.literal("workspace") });
+export type RoomRequest = {
+  url: string;
+  method: string;
+  headers: Pick<Headers, "get">;
+  json(): Promise<unknown>;
+};
+type Connection = z.infer<typeof connectionSchema>;
+export const scopeRoom = "scope";
+export function roomName({
+  userId,
+  workspaceId,
+  pageId,
+}: Pick<Connection, "userId" | "workspaceId" | "pageId">) {
+  if (pageId === scopeRoom) return workspaceId ? `workspace:${workspaceId}` : `personal:${userId}`;
+  return `${workspaceId ?? userId}:${pageId}`;
+}
+function recipientConnection(socket: RoomSocket) {
+  try {
+    return connectionSchema.parse(socket.deserializeAttachment());
+  } catch {
+    return null;
+  }
+}
+function assertRoomPage(connection: Connection, mutation: Mutation) {
+  if (
+    (connection.pageId !== scopeRoom && mutation.item.id !== connection.pageId) ||
+    (connection.workspaceId && mutation.item.vaultId !== connection.workspaceId)
+  )
+    throw new HTTPException(403);
+}
+function connectionFromRequest(request: RoomRequest): Connection {
+  return {
+    sessionId: request.headers.get("X-Veylo-Session") ?? "",
+    userId: request.headers.get("X-Veylo-User") ?? "",
+    pageId: new URL(request.url).pathname.split("/").at(-1) ?? "",
+    workspaceId: request.headers.get("X-Veylo-Workspace") ?? undefined,
+    sessionExpiresAt: Number(request.headers.get("X-Veylo-Session-Expires")),
+    cursorNotifications: request.headers.get("X-Veylo-Notify") === "cursor",
+    selective: request.headers.get("X-Veylo-Notify") === "selective",
+  };
+}
+const repositoryErrorStatus = new Map([
+  ["SESSION_EXPIRED", 401],
+  ["ITEM_NOT_FOUND", 404],
+  ["WORKSPACE_READ_ONLY", 403],
+  ["KEY_REFRESH_REQUIRED", 422],
+  ["MUTATION_REUSE", 409],
+  ["SYNC_ROLLBACK", 409],
+]);
+function syncErrorStatus(error: unknown) {
+  if (error instanceof HTTPException) return error.status;
+  if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
+  return (error instanceof Error && repositoryErrorStatus.get(error.message)) || 500;
+}
+function syncErrorCode(error: unknown) {
+  return error instanceof Error && error.message === "WORKSPACE_READ_ONLY"
+    ? error.message
+    : "SYNC_FAILED";
 }
 export class PageRoom {
   constructor(
@@ -117,6 +190,9 @@ export class PageRoom {
       await this.checkStatus(socket, connection, true);
     }
     return new Response(null, { status: 204 });
+  }
+  private hint(pageId: string, cursor: number) {
+    return { type: "sync" as const, pageId, cursor };
   }
   private async checkStatus(socket: RoomSocket, connection: Connection, includeWorkspaces = false) {
     const { sessionId, userId, workspaceId } = connection;
@@ -177,7 +253,7 @@ export class PageRoom {
     update: { event?: SyncEvent; itemId?: string; cursor: number; previous?: number },
     sender?: RoomSocket,
   ) {
-    const delivery = roomDeliveries(source, update);
+    const delivery = this.deliveries(source, update);
     const recipients = this.ctx.getWebSockets().flatMap((socket) => {
       const connection = recipientConnection(socket);
       if (socket === sender || !connection) return [];
@@ -224,6 +300,28 @@ export class PageRoom {
     }
     return true;
   }
+  private deliveries(
+    source: Connection,
+    {
+      event,
+      itemId,
+      cursor,
+      previous,
+    }: { event?: SyncEvent; itemId?: string; cursor: number; previous?: number },
+  ) {
+    const pageId = event?.item.id ?? itemId ?? source.pageId;
+    const hint = this.hint(pageId, cursor);
+    const legacy = source.pageId === scopeRoom || !event ? hint : { type: "event", event };
+    const body = event && { type: "update", event, previous };
+    const navigation =
+      event && previous !== undefined
+        ? { type: "update", event: navigationEvent(event), previous }
+        : undefined;
+    return (connection: Connection) => {
+      if (!connection.selective || !event) return legacy;
+      return connection.subscribedPage === pageId ? body : navigation;
+    };
+  }
   private sendBroadcast(socket: RoomSocket, connection: Connection, type: string, payload: string) {
     if (type === "sync" && connection.pageId !== scopeRoom && !connection.cursorNotifications) {
       // Older clients pull on reconnect and cannot parse a cursor notification.
@@ -231,6 +329,28 @@ export class PageRoom {
       return;
     }
     socket.send(payload);
+  }
+  private async acceptMessage(
+    socket: RoomSocket,
+    connection: Connection,
+    message: string | ArrayBuffer,
+  ) {
+    if (!(connection.sessionExpiresAt > Date.now())) {
+      socket.close(1008, "SESSION_EXPIRED");
+      return null;
+    }
+    if (typeof message !== "string" || new TextEncoder().encode(message).length > 1_100_000) {
+      socket.close(1009, "MESSAGE_TOO_LARGE");
+      return null;
+    }
+    if (
+      !(await requireValue(this.env.RATE_LIMITER).limit({ key: `ws:${connection.sessionId}` }))
+        .success
+    ) {
+      socket.close(1008, "RATE_LIMITED");
+      return null;
+    }
+    return message;
   }
   private logSocketSave(ok: boolean, correlation: string, startedAt: number) {
     logOperation("ws_push", ok ? null : "SYNC_CONFLICT", {
@@ -283,7 +403,7 @@ export class PageRoom {
         return;
       }
       const connection = parsed.data;
-      const accepted = await acceptRoomMessage(this.env, socket, connection, message);
+      const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
       if (accepted === "ping") return await this.ping(socket, connection);
       const payload: unknown = JSON.parse(accepted);

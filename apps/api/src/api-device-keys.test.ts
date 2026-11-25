@@ -689,7 +689,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: approver.encryptPublicKey,
         keyFingerprint: approver.fingerprint,
       };
-    return;
+    return undefined;
   });
 
   const validApproveGrant = await wrapVaultAccessKeyForDevice({

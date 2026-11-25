@@ -57,16 +57,10 @@ const groups: [string, string, [string, string][]][] = [
     "packages/crypto/src/crypto",
     [
       ["password.length < 12", "password.length < 11"],
-      ["bytes.length > 5 * 1024 * 1024", "bytes.length >= 5 * 1024 * 1024"],
-      ["expected.some((n, i) => n !== actual[i])", "false"],
-    ],
-  ],
-  [
-    "packages/crypto/src/item-encryption.ts",
-    "packages/crypto/src/crypto",
-    [
       ["e.updatedAt,", "0,"],
       ["e.deleted,", "false,"],
+      ["bytes.length > 5 * 1024 * 1024", "bytes.length >= 5 * 1024 * 1024"],
+      ["expected.some((n, i) => n !== actual[i])", "false"],
     ],
   ],
   [
@@ -193,7 +187,7 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
-    "packages/db/src/auth-accounts.ts",
+    "packages/db/src/accounts.ts",
     "packages/db/src/db",
     [
       ["gt(challenges.expiresAt, Date.now())", "gt(challenges.expiresAt, Date.now() - 1)"],
@@ -207,12 +201,6 @@ const groups: [string, string, [string, string][]][] = [
         "eq(users.bundleVersion, baseVersion),\n            this.authorized(userId)",
         "eq(users.id, userId),\n            this.authorized(userId)",
       ],
-    ],
-  ],
-  [
-    "packages/db/src/accounts.ts",
-    "packages/db/src/db",
-    [
       [
         "eq(devices.userId, userId), eq(devices.tokenHash, hash)",
         "eq(devices.id, devices.id), eq(devices.tokenHash, hash)",

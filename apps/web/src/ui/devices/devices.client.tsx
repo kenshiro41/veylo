@@ -179,10 +179,6 @@ function useApprovedDevicesModel({
   const changeApprovalInput: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setApprovalInput(e.target.value);
   const clearApprovalInput = () => setApprovalInput("");
-  const refreshDevices = async () => {
-    await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot, refetchType: "none" });
-    await settingsQuery.refetch({ throwOnError: true });
-  };
   const rows = data.devices.map((device) => ({
     device,
     canApprove: device.status === "pending" && approvalMatches(device, approvalInput),
@@ -196,7 +192,11 @@ function useApprovedDevicesModel({
             close();
             return;
           }
-          await refreshDevices();
+          await queryClient.invalidateQueries({
+            queryKey: queryKeys.devicesRoot,
+            refetchType: "none",
+          });
+          await settingsQuery.refetch({ throwOnError: true });
         },
         "端末を更新しました",
         clearApprovalInput,
@@ -205,7 +205,11 @@ function useApprovedDevicesModel({
       perform(
         async () => {
           await rejectMutation.mutateAsync(device.id);
-          await refreshDevices();
+          await queryClient.invalidateQueries({
+            queryKey: queryKeys.devicesRoot,
+            refetchType: "none",
+          });
+          await settingsQuery.refetch({ throwOnError: true });
         },
         "端末の承認を拒否しました",
         clearApprovalInput,

@@ -1,19 +1,20 @@
-import { useState, useSyncExternalStore } from "react";
+import { type ChangeEvent, type SubmitEvent, useState, useSyncExternalStore } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import {
   useVault,
+  createVault,
   createSyncedVault,
   generateRecoveryKey,
+  openVault,
   connect,
   unlockWithPasskey,
   checkApproval,
   disconnect,
 } from "../../application/vault.client";
-import { Brand, ErrorNotice, Modal, SecurityIcon } from "../components.client";
+import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "../components.client";
 import { Icon } from "../icon";
 import { useAsyncAction } from "../hooks/use-async-action";
 import { PendingDeviceApproval } from "../devices/devices.client";
-import { SecretForm } from "./gate-secret-form.client";
 
 type GateStep = "approval" | "new" | "passkey" | "password";
 function gateStep(state: ReturnType<typeof useVault.getState>): GateStep {
@@ -194,9 +195,27 @@ function GateContent({
     signIn,
     confirmApproval,
     choose,
+    chooseLocal,
+    chooseSync,
   } = model;
   const { busy } = action;
-  if (view === "choose") return <GateChoice model={model} />;
+  if (view === "choose")
+    return (
+      <>
+        <h2 ref={focusHeading} tabIndex={-1}>
+          どこで使いますか？
+        </h2>
+        <Button
+          label="複数の端末で使う"
+          variant="primary"
+          width="100%"
+          onClick={chooseSync}
+          isDisabled={!online}
+        />
+        <Button label="この端末だけで使う" width="100%" onClick={chooseLocal} />
+        {!online && <p className="notice">同期の設定にはインターネット接続が必要です。</p>}
+      </>
+    );
   if (view === "local" || view === "recover" || step === "password")
     return (
       <SecretForm
@@ -205,7 +224,6 @@ function GateContent({
         onCreated={onCreated}
         keyUpdate={keyUpdate}
         legacyUpdate={legacyUpdate}
-        focusHeading={focusHeading}
       />
     );
   if (step === "approval")
@@ -243,26 +261,6 @@ function GateContent({
       </>
     );
   return <PasskeyGate model={model} />;
-}
-
-function GateChoice({ model }: { model: ReturnType<typeof useGateModel> }) {
-  const { online, chooseLocal, chooseSync } = model;
-  return (
-    <>
-      <h2 ref={focusHeading} tabIndex={-1}>
-        どこで使いますか？
-      </h2>
-      <Button
-        label="複数の端末で使う"
-        variant="primary"
-        width="100%"
-        onClick={chooseSync}
-        isDisabled={!online}
-      />
-      <Button label="この端末だけで使う" width="100%" onClick={chooseLocal} />
-      {!online && <p className="notice">同期の設定にはインターネット接続が必要です。</p>}
-    </>
-  );
 }
 
 function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
@@ -333,5 +331,139 @@ function GateOptions({
         </button>
       )}
     </details>
+  );
+}
+
+const secretLabels = {
+  local: {
+    title: "この端末で使う",
+    field: "マスターパスワード",
+    action: "保管庫をつくる",
+    autoComplete: "new-password",
+  },
+  password: {
+    title: "保管庫を開く",
+    field: "マスターパスワード",
+    action: "保管庫を解除",
+    autoComplete: "current-password",
+  },
+  recover: {
+    title: "アクセスを回復する",
+    field: "復旧キー",
+    action: "保管庫を解除",
+    autoComplete: "off",
+  },
+};
+
+function useSecretForm(
+  mode: keyof typeof secretLabels,
+  action: ReturnType<typeof useAsyncAction>,
+  onCreated: (key: string) => void,
+) {
+  const creating = mode === "local";
+  const recovering = mode === "recover";
+  const [secret, setSecret] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [localOnly, setLocalOnly] = useState(false);
+  const { busy, perform } = action;
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(async () => {
+      if (creating) {
+        if (secret !== confirm) throw new Error("パスワードが一致しません");
+        onCreated(await createVault(secret));
+      } else await openVault(secret, recovering, localOnly);
+    });
+  };
+  const changeSecret = (event: ChangeEvent<HTMLInputElement>) => setSecret(event.target.value);
+  const changeConfirm = (event: ChangeEvent<HTMLInputElement>) => setConfirm(event.target.value);
+  const changeLocalOnly = (event: ChangeEvent<HTMLInputElement>) =>
+    setLocalOnly(event.target.checked);
+  return {
+    creating,
+    recovering,
+    secret,
+    confirm,
+    localOnly,
+    busy,
+    submit,
+    changeSecret,
+    changeConfirm,
+    changeLocalOnly,
+  };
+}
+function SecretForm({
+  mode,
+  action,
+  onCreated,
+  keyUpdate,
+  legacyUpdate,
+}: {
+  mode: "password" | "local" | "recover";
+  action: ReturnType<typeof useAsyncAction>;
+  onCreated: (key: string) => void;
+  keyUpdate: boolean;
+  legacyUpdate: boolean;
+}) {
+  const labels = secretLabels[mode];
+  const {
+    creating,
+    recovering,
+    secret,
+    confirm,
+    localOnly,
+    busy,
+    submit,
+    changeSecret,
+    changeConfirm,
+    changeLocalOnly,
+  } = useSecretForm(mode, action, onCreated);
+  return (
+    <>
+      <h2 ref={focusHeading} tabIndex={-1}>
+        {labels.title}
+      </h2>
+      {recovering && (
+        <p>この端末にあるデータを開きます。同期にはパスキーでログインしてください。</p>
+      )}
+      {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
+      <form onSubmit={submit}>
+        <Field label={labels.field}>
+          <input
+            type="password"
+            required
+            autoComplete={labels.autoComplete}
+            minLength={creating ? 12 : undefined}
+            value={secret}
+            onChange={changeSecret}
+          />
+        </Field>
+        {creating && (
+          <Field label="マスターパスワード（確認）">
+            <input
+              type="password"
+              required
+              autoComplete="new-password"
+              minLength={12}
+              value={confirm}
+              onChange={changeConfirm}
+            />
+          </Field>
+        )}
+        {legacyUpdate && (
+          <label className="checkbox">
+            <input type="checkbox" checked={localOnly} onChange={changeLocalOnly} />
+            端末に保存済みの鍵で解除する
+          </label>
+        )}
+        <Button
+          label={labels.action}
+          variant="primary"
+          type="submit"
+          isLoading={busy}
+          width="100%"
+        />
+      </form>
+    </>
   );
 }
