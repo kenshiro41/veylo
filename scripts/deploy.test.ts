@@ -221,8 +221,8 @@ test("repeated deploys reuse existing resources and respect a configured databas
   const config = structuredClone(baseConfig);
   config.databases[0].id = dbId;
   responses.set(`GET d1/database/${dbId}`, { result: { uuid: dbId } });
-  await deploy(root);
-  await deploy(root);
+  await deploy(root, config);
+  await deploy(root, config);
   expect(fetchMock.mock.calls).toHaveLength(8);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   const generated = deploymentConfigSchema.parse(
