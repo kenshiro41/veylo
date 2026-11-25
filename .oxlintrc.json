@@ -152,41 +152,414 @@
       }
     },
     {
-      "files": ["packages/*/src/**/*.{ts,tsx}", "apps/api/src/**/*.{ts,tsx}"],
-      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
+      "files": ["packages/auth/src/**/*.{ts,tsx}", "packages/shared/src/**/*.{ts,tsx}"],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "paths": [
-              { "name": "react", "importNames": ["useMemo", "useCallback", "memo"], "message": "React Compilerによる自動メモ化を使用してください。" }
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
             ],
             "patterns": [
-              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "Use workspace package exports." },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
-              { "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)", "message": "Use workspace package exports." },
-              { "regex": "^(?:@veylo/(?:api|web)(?:/|$)|@/|/src/)", "message": "Packages and API must not import application entry points." }
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^(?:@/|/src/)",
+                "message": "Packages and API must not import application entry points."
+              },
+              {
+                "regex": "^@veylo/(?:api|api-client|auth|core|crypto|db|shared|storage|sync|web)(?:/|$)",
+                "message": "Import only dependencies allowed for this workspace."
+              }
             ]
           }
         ]
       }
     },
     {
-      "files": ["apps/web/src/ui/**/*.{ts,tsx}", "apps/web/src/routes/**/*.{ts,tsx}", "apps/web/src/router.tsx"],
-      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
+      "files": [
+        "packages/api-client/src/**/*.{ts,tsx}",
+        "packages/core/src/**/*.{ts,tsx}",
+        "packages/crypto/src/**/*.{ts,tsx}",
+        "packages/storage/src/**/*.{ts,tsx}"
+      ],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "paths": [
-              { "name": "react", "importNames": ["useMemo", "useCallback", "memo"], "message": "React Compilerによる自動メモ化を使用してください。" }
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
             ],
             "patterns": [
-              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "Use workspace package exports." },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
-              { "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)", "message": "Use workspace package exports." },
-              { "regex": "^@veylo/(api|auth|db|web)(/|$)", "message": "Use the browser-safe API client." },
-              { "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)server(?:\\.|/|$)", "message": "Server entry points are server-only." }
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^(?:@/|/src/)",
+                "message": "Packages and API must not import application entry points."
+              },
+              {
+                "regex": "^@veylo/(?:api|api-client|auth|core|crypto|db|storage|sync|web)(?:/|$)",
+                "message": "Import only dependencies allowed for this workspace."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/db/src/**/*.{ts,tsx}"],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^(?:@/|/src/)",
+                "message": "Packages and API must not import application entry points."
+              },
+              {
+                "regex": "^@veylo/(?:api|api-client|auth|crypto|db|storage|sync|web)(?:/|$)",
+                "message": "Import only dependencies allowed for this workspace."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/sync/src/**/*.{ts,tsx}"],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^(?:@/|/src/)",
+                "message": "Packages and API must not import application entry points."
+              },
+              {
+                "regex": "^@veylo/(?:api|auth|core|crypto|db|sync|web)(?:/|$)",
+                "message": "Import only dependencies allowed for this workspace."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/api/src/**/*.{ts,tsx}"],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^(?:@/|/src/)",
+                "message": "Packages and API must not import application entry points."
+              },
+              {
+                "regex": "^@veylo/(?:api|api-client|core|storage|sync|web)(?:/|$)",
+                "message": "Import only dependencies allowed for this workspace."
+              },
+              {
+                "regex": "^\\./index(?:\\.ts)?$",
+                "message": "Import the owning module instead of the API composition root."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/web/src/ui/**/*.{ts,tsx}"],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/(api|auth|db|web)(/|$)",
+                "message": "Use the browser-safe API client."
+              },
+              {
+                "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)server(?:\\.|/|$)",
+                "message": "Server entry points are server-only."
+              },
+              {
+                "regex": "^@veylo/storage(?:/|$)",
+                "message": "Access persistence through application use cases."
+              },
+              {
+                "regex": "^(?:@/application/|(?:\\.{1,2}/)+application/)(?:[^/]+/)?vault-(?:actions|core|state|account|passkey-grants|attachments|devices|key-verification|lifecycle|history|pages|reading|stream|sync|workspaces)\\.client(?:\\.tsx?)?$",
+                "message": "Use the public application entry point."
+              },
+              {
+                "regex": "^(?:@/application/|(?:\\.{1,2}/)+application/)vault\\.client(?:\\.tsx?)?$",
+                "importNames": ["db"],
+                "message": "Access persistence through application use cases."
+              },
+              {
+                "regex": "^(?:@/ui/|(?:\\.{1,2}/)+(?:ui/)?)app\\.client(?:\\.tsx?)?$",
+                "message": "UI features must not depend on the app composition root."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/web/src/routes/**/*.{ts,tsx}", "apps/web/src/router.tsx"],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/(api|auth|db|web)(/|$)",
+                "message": "Use the browser-safe API client."
+              },
+              {
+                "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)server(?:\\.|/|$)",
+                "message": "Server entry points are server-only."
+              },
+              {
+                "regex": "^@veylo/storage(?:/|$)",
+                "message": "Access persistence through application use cases."
+              },
+              {
+                "regex": "^(?:@/application/|(?:\\.{1,2}/)+application/)(?:[^/]+/)?vault-(?:actions|core|state|account|passkey-grants|attachments|devices|key-verification|lifecycle|history|pages|reading|stream|sync|workspaces)\\.client(?:\\.tsx?)?$",
+                "message": "Use the public application entry point."
+              },
+              {
+                "regex": "^(?:@/application/|(?:\\.{1,2}/)+application/)vault\\.client(?:\\.tsx?)?$",
+                "importNames": ["db"],
+                "message": "Access persistence through application use cases."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "apps/web/src/application/lifecycle/browser-lifecycle.client.ts",
+        "apps/web/src/application/run-action.client.ts"
+      ],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/(api|auth|db|web)(/|$)",
+                "message": "Use the browser-safe API client."
+              },
+              {
+                "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)server(?:\\.|/|$)",
+                "message": "Server entry points are server-only."
+              },
+              {
+                "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)(?:ui|routes)(?:/|$)|^(?:@/|/src/|(?:\\.{1,2}/)+)router(?:\\.|/|$)",
+                "message": "Application must not depend on presentation or routing."
+              }
             ]
           }
         ]
@@ -194,28 +567,66 @@
     },
     {
       "files": ["apps/web/src/application/**/*.{ts,tsx}"],
-      "excludeFiles": ["**/*.test.*", "**/*.spec.*", "**/*.fixture.*", "**/*-mock.ts", "**/*-mocks.ts"],
+      "excludeFiles": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.fixture.*",
+        "**/*-mock.ts",
+        "**/*-mocks.ts",
+        "apps/web/src/application/lifecycle/browser-lifecycle.client.ts",
+        "apps/web/src/application/run-action.client.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "paths": [
-              { "name": "react", "importNames": ["useMemo", "useCallback", "memo"], "message": "React Compilerによる自動メモ化を使用してください。" }
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo"],
+                "message": "React Compilerによる自動メモ化を使用してください。"
+              }
             ],
             "patterns": [
-              { "regex": "^(?:\\.\\./)+(?:apps|packages)/", "message": "Use workspace package exports." },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
-              { "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)", "message": "Use workspace package exports." },
-              { "regex": "^@veylo/(api|auth|db|web)(/|$)", "message": "Use the browser-safe API client." },
-              { "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)server(?:\\.|/|$)", "message": "Server entry points are server-only." },
-              { "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)(?:ui|routes)(?:/|$)|^(?:@/|/src/|(?:\\.{1,2}/)+)router(?:\\.|/|$)", "message": "Application must not depend on presentation or routing." }
+              {
+                "regex": "^(?:\\.\\./)+(?:apps|packages)/",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/[^/]+/",
+                "message": "Use workspace package root exports; schema tooling uses @veylo/db/schema."
+              },
+              {
+                "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/(?:src(?:/|$)|package\\.json$)",
+                "message": "Use workspace package exports."
+              },
+              {
+                "regex": "^@veylo/(api|auth|db|web)(/|$)",
+                "message": "Use the browser-safe API client."
+              },
+              {
+                "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)server(?:\\.|/|$)",
+                "message": "Server entry points are server-only."
+              },
+              {
+                "regex": "^(?:@/|/src/|(?:\\.{1,2}/)+)(?:ui|routes)(?:/|$)|^(?:@/|/src/|(?:\\.{1,2}/)+)router(?:\\.|/|$)",
+                "message": "Application must not depend on presentation or routing."
+              },
+              {
+                "regex": "^(?:@/application/|(?:\\.{1,2}/)+(?:application/)?)vault\\.client(?:\\.tsx?)?$",
+                "message": "Use injected actions instead of importing the composition root."
+              }
             ]
           }
         ]
       }
     },
     {
-      "files": ["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"],
+      "files": [
+        "apps/*/src/**/*.{ts,tsx}",
+        "packages/*/src/**/*.{ts,tsx}",
+        "tests/**/*.{ts,tsx}"
+      ],
       "excludeFiles": ["apps/web/src/routes/**"],
       "rules": {
         "unicorn/filename-case": "error"

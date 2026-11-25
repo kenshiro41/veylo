@@ -21,10 +21,11 @@ import {
   isDeviceRoomRequest,
   isDeviceSocketAttachment,
 } from "./device-room";
-import { type Env } from "./index";
+import { type Env } from "./context";
+import { type RoomContext, type RoomRequest, type RoomSocket } from "./room-types";
+export type { RoomContext, RoomRequest, RoomSocket } from "./room-types";
 import {
   type Response as WorkerResponse,
-  type WebSocket,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
@@ -48,17 +49,6 @@ export async function pushPage(
   const result = await new D1ItemRepository(env.DB, sessionId).push(vault.userId, mutation, userId);
   return { vault, result };
 }
-export interface RoomSocket {
-  send(message: string): void;
-  close(code?: number, reason?: string): void;
-  deserializeAttachment(): unknown;
-  serializeAttachment(connection: unknown): void;
-}
-export interface RoomContext {
-  id: { equals(other: unknown): boolean };
-  acceptWebSocket(socket: WebSocket): void;
-  getWebSockets(): RoomSocket[];
-}
 const connectionSchema = z.object({
   sessionId: z.string(),
   userId: z.string(),
@@ -77,12 +67,6 @@ const notificationSchema = connectionSchema.extend({
   previous: z.number().int().nonnegative().optional(),
 });
 const workspaceNotification = connectionSchema.extend({ type: z.literal("workspace") });
-export type RoomRequest = {
-  url: string;
-  method: string;
-  headers: Pick<Headers, "get">;
-  json(): Promise<unknown>;
-};
 type Connection = z.infer<typeof connectionSchema>;
 export const scopeRoom = "scope";
 export function roomName({

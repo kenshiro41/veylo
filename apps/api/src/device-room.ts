@@ -7,9 +7,9 @@ import {
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
 import { z } from "zod";
-import { type Env } from "./index";
+import { type Env } from "./context";
 import { logFailure, type ObservabilityLogContext } from "./log-failure";
-import { type RoomContext, type RoomRequest, type RoomSocket } from "./page-room";
+import { type RoomContext, type RoomRequest, type RoomSocket } from "./room-types";
 
 declare const Request: typeof WorkerRequest;
 declare const Response: typeof WorkerResponse;

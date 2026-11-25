@@ -1,6 +1,6 @@
 import { VaultRuntime } from "@/application/vault-state.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-export { db, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
+export { db, useVault, isWorkspaceReadOnly, type VaultState } from "@/application/vault-state.client";
 export { reauthenticate } from "@/application/account/passkeys.client";
 export { generateRecoveryKey } from "@veylo/crypto";
 import { VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";

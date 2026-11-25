@@ -1,7 +1,6 @@
 import { type Item } from "@veylo/core";
 import { useRef } from "react";
-import { type VaultState } from "@/application/vault-state.client";
-import { useVault } from "@/application/vault.client";
+import { type VaultState, useVault } from "@/application/vault.client";
 
 export function sortedTags(items: Item[]): string[] {
   return Array.from(new Set(items.flatMap((page) => page.tags))).toSorted();
