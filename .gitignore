@@ -1,8 +1,7 @@
 node_modules/
 .tools/
-.wrangler/
 .cloudflare/
-wrangler.deploy.jsonc
+cloudflare.deploy.json
 .env
 .env.*
 !.env.example
