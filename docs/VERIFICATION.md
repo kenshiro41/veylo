@@ -8,9 +8,10 @@
 
 | コマンド                              | 検証内容                                                                       |
 | ------------------------------------- | ------------------------------------------------------------------------------ |
+| `bun run check:structure`            | TS/TSX を含む機能ディレクトリの命名検査                                        |
 | `bun run typecheck`                   | Bunによるstrict型検証                                                          |
 | `bun run lint` / `bun run lint:types` | Oxlint（通常/型情報付き）                                                      |
-| `bun run ci`                          | 型・Lint・変異対象の整合性・運用テスト・実workerd/D1/R2/WS                     |
+| `bun run ci`                          | 構造・型・Lint・変異対象の整合性・運用テスト・実workerd/D1/R2/WS                     |
 | `bun run test:coverage`               | Browser ModeのUnit/Integration/UIとカバレッジ基準                              |
 | `bun run test:e2e`                    | 実Chromium・仮想WebAuthn認証器を用いたE2E                                      |
 | `bun run test:pwa`                    | 本番ビルドとオフラインPWA（通常E2Eとは別）                                     |

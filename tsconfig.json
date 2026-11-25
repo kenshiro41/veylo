@@ -12,7 +12,7 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "types": ["bun", "node", "vite/client"],
-    "paths": { "/src/*": ["./apps/web/src/*"] }
+    "paths": { "@/*": ["./apps/web/src/*"] }
   },
   "include": [
     "apps/**/*.ts",
