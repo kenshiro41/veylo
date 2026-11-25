@@ -12,10 +12,10 @@ import {
   report,
 } from "../application/vault.client";
 import { Modal } from "./components.client";
-import { useAsyncAction } from "./use-async-action";
-import SettingsPanel from "./settings.client";
-import RestoreDialog from "./restore.client";
-const NotionImportForm = lazy(() => import("./notion-import.client"));
+import { useAsyncAction } from "./hooks/use-async-action";
+import SettingsPanel from "./settings/settings.client";
+import RestoreDialog from "./settings/restore.client";
+const NotionImportForm = lazy(() => import("./settings/notion-import.client"));
 export default function Panels({
   panel,
   close,

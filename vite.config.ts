@@ -7,7 +7,7 @@ export default defineConfig({
   fmt: { printWidth: 100, ignorePatterns: oxlintConfig.ignorePatterns },
   server: { preTransformRequests: false },
   optimizeDeps: {
-    entries: ["apps/web/src/ui/*.tsx"],
+    entries: ["apps/web/src/ui/**/*.tsx"],
     exclude: ["@tanstack/react-start/server-entry"],
     include: ["fast-check"],
   },

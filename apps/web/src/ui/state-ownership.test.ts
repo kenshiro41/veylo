@@ -13,11 +13,11 @@ import { db, lockVault, openVault, save, useVault } from "../application/vault.c
 import { getRouter } from "../router";
 import { Route as WorkspaceRoute } from "../routes/_workspace";
 import App from "./app.client";
-import DeviceSettings from "./devices.client";
+import DeviceSettings from "./devices/devices.client";
 import Panels from "./panels.client";
 import type * as QueryClientModule from "./query-client";
 import { createQueryClient } from "./query-client";
-import WorkspaceSettings from "./workspace-settings.client";
+import WorkspaceSettings from "./workspaces/workspace-settings.client";
 
 const captured = vi.hoisted(() => ({
   client: undefined as QueryClient | undefined,

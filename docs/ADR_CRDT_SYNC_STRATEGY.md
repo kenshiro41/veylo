@@ -167,7 +167,7 @@ PERF_ITEMS=100 PERF_DEVICES=3 PERF_SAMPLES=2 PERF_IDLE_MS=1000 PERF_MODE=profile
   - `encodeItemPayload` は UTF-8 JSON 長が `256` B 以上かつ deflate 後に縮小する場合に限り、`[0x00, 0x01]` 2 バイトヘッダ + deflate バイト列を送出。小さい JSON や圧縮不能データは生 UTF-8 JSON のまま維持（後方・前方とも単一判定で識別）。
   - `decodeItemPayload` は先頭 2 バイトが `[0x00, 0x01]` の場合のみストリーミング展開（`fflate.Inflate` で展開後サイズ累積 `MAX_ITEM_PLAINTEXT_BYTES = 4 MiB` を超えた瞬間および末尾破損・不正ストリームで `SyntaxError` を送出、処理バッファを `finally` でゼロ化）。
   - AES-256-GCM AAD・鍵ラップ・`cryptoVersion: 1` envelope・ランダム IV 規約は不変。
-- [`apps/web/src/application/page-crdt.client.ts`](../apps/web/src/application/page-crdt.client.ts) & [`apps/web/src/application/vault-reading.client.ts`](../apps/web/src/application/vault-reading.client.ts):
+- [`apps/web/src/application/pages/page-crdt.client.ts`](../apps/web/src/application/pages/page-crdt.client.ts) & [`apps/web/src/application/pages/vault-reading.client.ts`](../apps/web/src/application/pages/vault-reading.client.ts):
   - `snapshotPage` は `crdt: { v: 2, base, state }`（`Y.encodeStateAsUpdateV2` → `compressBytes` → base64url）を生成。
   - `applySnapshotState` は `crdt.v === 1`（`Y.applyUpdate`）と `crdt.v === 2`（`decompressBytes` → `Y.applyUpdateV2` → `.fill(0)`）の双方を受理し、旧形式から新形式への段階的移行と 2 端末混在収束を保証。
   - `prepareBody` は単一トランザクション内で `Y.Map("page").delete("blocks")` を実行し、過去版に埋め込まれた重複 `blocks` を自然に除去。
@@ -178,7 +178,7 @@ PERF_ITEMS=100 PERF_DEVICES=3 PERF_SAMPLES=2 PERF_IDLE_MS=1000 PERF_MODE=profile
 
 - **読み取り互換**: 既存の `v: 1` 非圧縮アイテム・`item_revisions`・v1 バックアップ・未送信 outbox 項目はそのまま復号・マージ可能。
 - **混在期挙動**: 旧クライアントと新クライアント（または旧バックアップ復元データ）が混在した場合、方式 C へ更新されたノードだけが `crdt.v = 2` を書き込む一方、受信側は `v = 1` / `v = 2` の両方を適用できるため、漸進的アップグレードでデータ消失は起きない（注: `v = 2` を生成する新クライアントのデータを未更新の旧クライアントは読めないため、デプロイ時の PWA 更新サイクルに依存）。
-- **既存テストとの整合**: 回帰テスト（`packages/crypto/src/payload.test.ts`、`apps/web/src/application/page-crdt.test.ts`、`tests/vault-sync-crdt-strategy.test.ts`、`tests/vault-sync-integrity.test.ts`）で更新/受信、ACK 消失再試行、逆順/重複配信、409 衝突、50 版長期オフライン復帰、`SA-02` 破損/過剰展開ボム隔離、鍵ローテーション、混在バックアップ復元を検証済み。
+- **既存テストとの整合**: 回帰テスト（`packages/crypto/src/payload.test.ts`、`apps/web/src/application/pages/page-crdt.test.ts`、`tests/vault-sync-crdt-strategy.test.ts`、`tests/vault-sync-integrity.test.ts`）で更新/受信、ACK 消失再試行、逆順/重複配信、409 衝突、50 版長期オフライン復帰、`SA-02` 破損/過剰展開ボム隔離、鍵ローテーション、混在バックアップ復元を検証済み。
 
 ## 6. セキュリティ分析
 

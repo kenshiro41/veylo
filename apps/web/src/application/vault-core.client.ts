@@ -1,10 +1,10 @@
 import { type VaultRuntime, db, useVault } from "./vault-state.client";
 import { type VaultActions } from "./vault-actions.client";
 import { ApiError } from "@veylo/api-client";
-import { DeviceSocket } from "./device-socket.client";
-import { VaultSocket } from "./page-socket.client";
+import { DeviceSocket } from "./devices/device-socket.client";
+import { VaultSocket } from "./sync/page-socket.client";
 import { isRecord, idSchema } from "@veylo/shared";
-import { reportFrontendException } from "./error-tracking.client";
+import { reportFrontendException } from "./observability/error-tracking.client";
 const set = useVault.setState;
 export const DEVICE_REVOKED_NOTICE =
   "この端末は失効されたため保管庫をロックしました。同期するにはパスキーでログインして再承認してください。";

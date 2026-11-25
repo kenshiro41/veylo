@@ -1,0 +1,234 @@
+import { type VaultRuntime, db, useVault, assertWorkspaceWritable } from "../vault-state.client";
+import { type VaultActions } from "../vault-actions.client";
+import { type NotionImport } from "../notion-import/notion-import.client";
+import { type EncryptedItem, requireValue } from "@veylo/shared";
+import { encryptPage } from "../sync/vault-stream.client";
+import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
+import { persistNotionImport } from "../notion-import/notion-import-storage.client";
+const set = useVault.setState;
+type PageChanges = Partial<Omit<Item, "id" | "kind">>;
+function nextItemsList(items: Item[], item: Item, deleted: boolean) {
+  if (deleted) return items.filter((entry) => entry.id !== item.id);
+  const exists = items.some((entry) => entry.id === item.id);
+  return exists ? items.map((entry) => (entry.id === item.id ? item : entry)) : [...items, item];
+}
+export class VaultPages {
+  constructor(
+    private runtime: VaultRuntime,
+    private actions: () => VaultActions,
+  ) {}
+  private ensurePageDocument(item: Item, deleted: boolean) {
+    if (deleted || this.runtime.pageDocuments.has(item.id)) return false;
+    const page = requireValue(this.runtime.crdt).loadPage(item, item.id);
+    this.runtime.pageDocuments.set(item.id, page);
+    return true;
+  }
+  private saveItem = (item: Item, deleted: boolean, select: boolean) => {
+    assertWorkspaceWritable();
+    let currentItem = item;
+    currentItem = structuredClone(currentItem);
+    const state = useVault.getState();
+    if (state.uncachedPages.has(currentItem.id))
+      return Promise.reject(new Error("ページ本文を読み込んでから編集してください"));
+    const vault = this.actions().notesVault();
+    const key = vault && this.runtime.keys.get(vault.id);
+    const epoch = this.runtime.generation;
+    if (!key || state.phase !== "open")
+      return Promise.reject(new Error("保管庫はロックされています"));
+    const parsed = itemSchema.safeParse(currentItem);
+    if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+    currentItem = parsed.data;
+    if (!deleted) assertParent(currentItem, state.items);
+    const previous = state.items.find((page) => page.id === currentItem.id);
+    const sequence = this.actions().markPageDirty(currentItem.id);
+    const created = this.ensurePageDocument(currentItem, deleted);
+    set({
+      items: nextItemsList(state.items, currentItem, deleted),
+      ...(select ? { selected: currentItem.id } : {}),
+    });
+    const write = this.runtime.writes
+      .catch(() => {})
+      .then(async () => {
+        this.actions().assertOpenGeneration(epoch);
+        let page = this.runtime.pageDocuments.get(currentItem.id);
+        if (!page) {
+          page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
+          this.runtime.pageDocuments.set(currentItem.id, page);
+        }
+        if (!created)
+          requireValue(this.runtime.crdt).editPage(page, currentItem, previous, deleted);
+        const encrypted = await encryptPage(
+          key,
+          {
+            vaultId: vault.id,
+            keyVersion: vault.keyVersion,
+            id: currentItem.id,
+            deleted: requireValue(this.runtime.crdt).pageDeleted(page),
+          },
+          requireValue(this.runtime.crdt).snapshotPage(page),
+          (await db.items.get(currentItem.id))?.item,
+        );
+        await db.save(encrypted);
+        this.actions().savedPage(currentItem.id, sequence);
+        set({ pending: await this.actions().pendingCount() });
+        if (this.runtime.socket && navigator.onLine)
+          this.actions().syncInBackground({ work: { push: true } });
+        return;
+      });
+    this.runtime.writes = write;
+    write.catch(this.actions().failedSave);
+    return write;
+  };
+  save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
+  updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
+    const state = useVault.getState();
+    if (state.phase !== "open") return Promise.reject(new Error("保管庫はロックされています"));
+    const current = state.items.find((item) => item.id === id);
+    if (!current) return Promise.reject(new Error("ページが見つかりません"));
+    return this.save({
+      ...current,
+      ...(typeof changes === "function" ? changes(current) : changes),
+    });
+  };
+  retryLocalSaves = async () => {
+    window.dispatchEvent(new Event("veylo:flush"));
+    let pendingWrites: Promise<void>;
+    do {
+      pendingWrites = this.runtime.writes;
+      await pendingWrites.catch(() => {});
+    } while (pendingWrites !== this.runtime.writes);
+    for (const id of this.runtime.dirtyPages.keys()) {
+      const page = this.actions().pageDocument(id);
+      const candidateItem =
+        useVault.getState().items.find((candidateItem2) => candidateItem2.id === id) ??
+        requireValue(this.runtime.crdt).readPage(page);
+      await this.save(candidateItem, requireValue(this.runtime.crdt).pageDeleted(page));
+    }
+  };
+  add = async (parentId: string | null = null) => {
+    const item = createItem(parentId);
+    item.order =
+      Math.max(
+        -1,
+        ...useVault
+          .getState()
+          .items.filter((page) => page.parentId === parentId)
+          .map((page) => page.order),
+      ) + 1;
+    await this.saveItem(item, false, true);
+  };
+  movePage = (id: string, targetId: string, placement: "before" | "after"): Promise<void> => {
+    assertWorkspaceWritable();
+    window.dispatchEvent(new Event("veylo:flush"));
+    const state = useVault.getState();
+    const vault = this.actions().notesVault();
+    const key = vault && this.runtime.keys.get(vault.id);
+    const epoch = this.runtime.generation;
+    if (!vault || !key || state.phase !== "open")
+      return Promise.reject(new Error("保管庫はロックされています"));
+    const changes = reorderPages(state.items, id, targetId, placement);
+    if (!changes.length) return Promise.resolve();
+    if (changes.some((page) => state.uncachedPages.has(page.id)))
+      return this.actions()
+        .hydratePages(changes.map((page) => page.id))
+        .then(() => this.movePage(id, targetId, placement));
+    const sequences = changes.map((page) => this.actions().markPageDirty(page.id));
+    set({
+      items: state.items.map((page) => changes.find((change) => change.id === page.id) ?? page),
+    });
+    const write = this.runtime.writes
+      .catch(() => {})
+      .then(async () => {
+        const encrypted: EncryptedItem[] = [];
+        for (const page of changes) {
+          const document = this.actions().pageDocument(page.id);
+          requireValue(this.runtime.crdt).editPage(
+            document,
+            page,
+            state.items.find((item) => item.id === page.id),
+          );
+          encrypted.push(
+            await encryptPage(
+              key,
+              {
+                vaultId: vault.id,
+                keyVersion: vault.keyVersion,
+                id: page.id,
+                deleted: requireValue(this.runtime.crdt).pageDeleted(document),
+              },
+              requireValue(this.runtime.crdt).snapshotPage(document),
+              (await db.items.get(page.id))?.item,
+            ),
+          );
+        }
+        this.actions().assertOpenGeneration(epoch);
+        await db.transaction("rw", [db.items, db.queue, db.revisions], async () => {
+          for (const page of encrypted) await db.save(page);
+        });
+        changes.forEach((page, index) => this.actions().savedPage(page.id, sequences[index]));
+        set({ pending: await this.actions().pendingCount() });
+        if (this.runtime.socket && navigator.onLine)
+          this.actions().syncInBackground({ work: { push: true } });
+        return;
+      });
+    this.runtime.writes = write;
+    write.catch(this.actions().failedSave);
+    return write;
+  };
+  importNotion = (data: NotionImport) => {
+    assertWorkspaceWritable();
+    window.dispatchEvent(new Event("veylo:flush"));
+    const epoch = this.runtime.generation;
+    const vault = this.actions().notesVault();
+    const key = vault && this.runtime.keys.get(vault.id);
+    const assertOpen = () => {
+      assertWorkspaceWritable();
+      if (!key || !this.actions().isOpenGeneration(epoch))
+        throw new Error("保管庫はロックされています。解除してから取り込んでください");
+    };
+    const write = this.runtime.writes
+      .catch(() => {})
+      .then(async () => {
+        assertOpen();
+        const pages = await persistNotionImport(db, data, {
+          vault: requireValue(vault),
+          key: requireValue(key),
+          getItems: () => useVault.getState().items,
+          assertOpen,
+        });
+        const pending = await this.actions().pendingCount();
+        if (this.actions().isOpenGeneration(epoch)) {
+          for (const page of pages)
+            this.runtime.pageDocuments.set(
+              page.id,
+              requireValue(this.runtime.crdt).loadPage(page, page.id),
+            );
+          set({
+            items: [...useVault.getState().items, ...pages],
+            selected: pages[0]?.id ?? null,
+            pending,
+          });
+        }
+        return;
+      });
+    this.runtime.writes = write.catch(() => {});
+    return write;
+  };
+  remove = async (item: Item) => {
+    let currentItem2 = item;
+    window.dispatchEvent(new Event("veylo:flush"));
+    await this.actions().hydratePages([
+      item.id,
+      ...useVault
+        .getState()
+        .items.filter((entry) => entry.parentId === item.id)
+        .map((entry) => entry.id),
+    ]);
+    currentItem2 =
+      useVault.getState().items.find((current) => current.id === currentItem2.id) ?? currentItem2;
+    for (const child of useVault.getState().items.filter((i) => i.parentId === currentItem2.id))
+      await this.save({ ...child, parentId: currentItem2.parentId });
+    await this.save(currentItem2, true);
+    set({ selected: useVault.getState().items.at(0)?.id ?? null });
+  };
+}

@@ -1,6 +1,6 @@
-import type * as PageCrdt from "./page-crdt.client";
-import { type DeviceSocket } from "./device-socket.client";
-import { type VaultSocket } from "./page-socket.client";
+import type * as PageCrdt from "./pages/page-crdt.client";
+import { type DeviceSocket } from "./devices/device-socket.client";
+import { type VaultSocket } from "./sync/page-socket.client";
 import { type Item } from "@veylo/core";
 import { type Unlocked } from "@veylo/crypto";
 import {
@@ -12,8 +12,8 @@ import {
 } from "@veylo/shared";
 import { create } from "zustand";
 import { LocalStore } from "@veylo/storage";
-import { type PageDocument } from "./page-crdt.client";
-import { type PasskeyKey } from "./passkeys.client";
+import { type PageDocument } from "./pages/page-crdt.client";
+import { type PasskeyKey } from "./account/passkeys.client";
 
 export type ApprovalCheckOutcome = "confirmed" | "pending" | "expired" | "stale";
 

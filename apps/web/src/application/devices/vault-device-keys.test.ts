@@ -1,0 +1,1471 @@
+import { expect, it, vi } from "vite-plus/test";
+vi.mock("@simplewebauthn/browser", async () => {
+  const { passkey } = await import("../account/passkey-mock");
+  return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
+});
+import {
+  decryptItem,
+  derivePasskeyKey,
+  deriveRecoveryAuthKeyPair,
+  encryptAttachment,
+  generateDeviceKeyPair,
+  generateRecoveryKey,
+  itemKey,
+  setupSyncedVault,
+  unlockWithAccessKey,
+  unwrapAccessKeyWithRecovery,
+  verifyBackup,
+  verifyDeviceGrantSignature,
+  verifyRecoverySignature,
+  wrapVaultAccessKeyForDevice,
+} from "@veylo/crypto";
+import {
+  type DeviceKeyGrant,
+  deviceKeyGrantSchema,
+  deviceProofSchema,
+  deviceRecoveryTranscript,
+  envelopeSchema,
+  type KeyBundle,
+  type SyncEvent,
+  type Workspace,
+  formatVerificationCode,
+  mutationSchema,
+  keyBundleSchema,
+  recordSchema,
+  requireValue,
+  workspaceAccessSchema,
+  workspaceSchema,
+} from "@veylo/shared";
+import { createItem, itemSchema, type Item } from "@veylo/core";
+import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
+import { jsonBody } from "../../../../../tests/fixtures/http";
+import { registerFixtureHooks, passkey } from "../account/vault-auth.fixture";
+import { claimDeviceAccessKey, createGrantsForDevices } from "./device-identity.client";
+import { editPage, loadPage, snapshotPage } from "../pages/page-crdt.client";
+import { encryptPage } from "../sync/vault-stream.client";
+import {
+  addPasskey,
+  approveDevice,
+  attachmentUrl,
+  backup,
+  checkApproval,
+  connect,
+  connectKeys,
+  createSyncedVault,
+  createWorkspace,
+  db,
+  history,
+  joinWorkspace,
+  lockVault,
+  openVault,
+  recoverDevice,
+  registerRecoveryKey,
+  renameWorkspace,
+  revokePasskey,
+  rotate,
+  save,
+  switchWorkspace,
+  syncNow,
+  unlockWithPasskey,
+  uploadAttachment,
+  useVault,
+} from "../vault.client";
+
+registerFixtureHooks();
+const nativeFetch = globalThis.fetch.bind(globalThis);
+
+const regOptions = (deviceId: string) => ({
+  challenge: "ch-1",
+  rp: { name: "Veylo" },
+  user: { id: "u", name: "u", displayName: "u" },
+  pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],
+  deviceId,
+});
+
+async function resetToSetup() {
+  await lockVault();
+  await db.meta.clear();
+  await db.items.clear();
+  await db.queue.clear();
+  await db.revisions.clear();
+  await db.attachments.clear();
+  await db.conflicts.clear();
+  useVault.setState({
+    ...useVault.getInitialState(),
+    phase: "setup",
+    bundle: undefined,
+    accountId: undefined,
+    deviceFingerprint: undefined,
+  });
+}
+
+it("creates and reopens a synced vault completely without PRF using device grants", async () => {
+  await resetToSetup();
+  const deviceId = crypto.randomUUID();
+  let storedGrant: DeviceKeyGrant | undefined;
+  let storedBundle!: KeyBundle;
+  let approverSignPub = "";
+  let targetEncryptPub = "";
+  let version = 1;
+  const events: SyncEvent[] = [];
+
+  const routes = new Map<string, (init?: RequestInit) => Response>([
+    ["/api/keys", () => Response.json({ bundle: storedBundle, version })],
+    ["/api/workspaces", () => Response.json([])],
+    [
+      "/api/devices/grant/claim",
+      () =>
+        Response.json({
+          grant: storedGrant,
+          approverSignPublicKey: approverSignPub,
+          recoveryPublicKey: null,
+          targetSignPublicKey: approverSignPub,
+          targetEncryptPublicKey: targetEncryptPub,
+        }),
+    ],
+  ]);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(deviceId));
+      if (path === "/api/auth/register/verify") {
+        const body = jsonBody(init);
+        storedBundle = keyBundleSchema.parse(body.bundle);
+        storedGrant = deviceKeyGrantSchema.parse(body.deviceGrant);
+        const proof = deviceProofSchema.parse(body.deviceProof);
+        approverSignPub = proof.signPublicKey;
+        targetEncryptPub = proof.encryptPublicKey;
+      }
+      if (path.startsWith("/api/auth/") && path.endsWith("/verify"))
+        return Response.json({
+          userId: storedBundle.id,
+          deviceId,
+          approved: true,
+          deviceKeyEnrolled: true,
+          hasGrant: true,
+          hasRecoveryKey: true,
+        });
+      if (path === "/api/sync" && init?.method === "POST") {
+        const mutation = mutationSchema.parse(jsonBody(init));
+        const event = {
+          item: mutation.item,
+          mutationId: mutation.id,
+          version: mutation.baseVersion + 1,
+          cursor: events.length + 1,
+        };
+        events.push(event);
+        return Response.json(event);
+      }
+      return routes.get(path)?.(init) ?? syncPullResponse(path, events);
+    }),
+  );
+
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, "Passkey Without PRF");
+  expect(storedBundle.kdf).toBeNull();
+  expect(storedBundle.passkeyAccess?.credentials).toEqual([]);
+  expect(storedGrant).toBeDefined();
+  const note = { ...createItem(), title: "Zero-PRF synced note" };
+  await save(note);
+  await syncNow();
+
+  await lockVault();
+  expect(useVault.getState().phase).toBe("locked");
+  await connect("login");
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().items.some((item) => item.title === note.title)).toBe(true);
+});
+
+it("approves a new pending device with verification code + ECDH grant and rejects invalid codes", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const approverId = crypto.randomUUID();
+  const newDeviceId = crypto.randomUUID();
+  const newPair = await generateDeviceKeyPair(newDeviceId);
+  let approvedBody: Record<string, unknown> | undefined;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
+      if (path === "/api/auth/register/verify") {
+        const regBundle = keyBundleSchema.parse(jsonBody(init).bundle);
+        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
+      }
+      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
+      if (path === `/api/devices/${newDeviceId}/approve`) {
+        approvedBody = jsonBody(init);
+        return Response.json({ ok: true });
+      }
+      if (path === "/api/workspaces") return Response.json([]);
+      return Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+
+  await createSyncedVault(recovery);
+  const pendingTarget = {
+    id: newDeviceId,
+    signPublicKey: newPair.signPublicKey,
+    encryptPublicKey: newPair.encryptPublicKey,
+    keyFingerprint: newPair.fingerprint,
+  };
+  await expect(
+    approveDevice(
+      { id: newDeviceId, signPublicKey: null, encryptPublicKey: null, keyFingerprint: null },
+      "AAAA-BBBB-CCCC-DDDD",
+    ),
+  ).rejects.toThrow("承認対象端末の公開鍵が登録されていません");
+  await expect(approveDevice(pendingTarget, "AAAA-BBBB-CCCC-DDDD")).rejects.toThrow(
+    "確認コードが一致しません",
+  );
+  await approveDevice(pendingTarget, formatVerificationCode(newPair.fingerprint));
+  expect(approvedBody).toMatchObject({
+    targetKeyFingerprint: newPair.fingerprint,
+    expectedAccessKeyVersion: 1,
+    grant: expect.objectContaining({ targetDeviceId: newDeviceId }) as unknown,
+  });
+  const storedId = recordSchema.parse((await db.meta.get("deviceIdentity"))?.value);
+  const createdBundleId = useVault.getState().bundle?.id ?? "";
+  expect(
+    await verifyDeviceGrantSignature({
+      grant: deviceKeyGrantSchema.parse(approvedBody?.grant),
+      userId: createdBundleId,
+      approverPublicKey: String(storedId.signPublicKey),
+      targetSignPublicKey: newPair.signPublicKey,
+      targetEncryptPublicKey: newPair.encryptPublicKey,
+    }),
+  ).toBe(true);
+});
+
+it("recovers a pending device after losing all devices and keeps independent passkey sessions on revoke", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const synced = await setupSyncedVault(recovery);
+  const pendingDeviceId = crypto.randomUUID();
+  let approved = false;
+  let storedGrant: DeviceKeyGrant | undefined;
+
+  const handlers = new Map<string, (init?: RequestInit) => Response>([
+    ["/api/auth/login/verify", () => me()],
+    ["/api/me", () => me()],
+    [
+      "/api/devices/recover/verify",
+      () => {
+        approved = true;
+        return Response.json({ approved: true, revokedOtherDevices: true });
+      },
+    ],
+    [
+      "/api/devices/grant/self",
+      (init) => {
+        storedGrant = deviceKeyGrantSchema.parse(jsonBody(init).grant);
+        return Response.json({ ok: true });
+      },
+    ],
+    ["/api/keys", () => Response.json({ bundle: synced.bundle, version: 1 })],
+    ["/api/workspaces", () => Response.json([])],
+    ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
+    ["/api/auth/passkeys/other/revoke", () => Response.json({ ok: true, sessionEnded: false })],
+  ]);
+  const me = () =>
+    Response.json({
+      userId: synced.bundle.id,
+      deviceId: pendingDeviceId,
+      approved,
+      hasRecoveryKey: true,
+      hasGrant: Boolean(storedGrant),
+    });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options"))
+        return Response.json({ challenge: "ch-rec", deviceId: pendingDeviceId });
+      return handlers.get(path)?.(init) ?? Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+
+  await connect("login");
+  expect(useVault.getState().session?.approved).toBe(false);
+  await recoverDevice(recovery, true);
+  expect(useVault.getState()).toMatchObject({ phase: "open", session: { approved: true } });
+  expect(storedGrant?.targetDeviceId).toBe(pendingDeviceId);
+
+  await revokePasskey("other");
+  expect(useVault.getState().phase).toBe("open");
+});
+
+it("rotates synced VAK with grants across remaining devices, registers legacy recovery pubkey, and rejects own workspace invite", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const synced = await setupSyncedVault(recovery);
+  const dev1 = crypto.randomUUID();
+  const dev2 = crypto.randomUUID();
+  const pair2 = await generateDeviceKeyPair(dev2);
+  let remoteBundle = synced.bundle;
+  let remoteVersion = 1;
+  const events: SyncEvent[] = [];
+  let rotatePayload: Record<string, unknown> | undefined;
+  let recoveryRegPayload: Record<string, unknown> | undefined;
+
+  const listDevices = async () => {
+    const stored1 = recordSchema.parse((await db.meta.get("deviceIdentity"))?.value);
+    return Response.json([
+      {
+        id: dev1,
+        name: "Dev 1",
+        status: "approved",
+        createdAt: 1,
+        lastSeenAt: 1,
+        signPublicKey: String(stored1.signPublicKey),
+        encryptPublicKey: String(stored1.encryptPublicKey),
+        keyFingerprint: String(stored1.fingerprint),
+      },
+      {
+        id: dev2,
+        name: "Dev 2",
+        status: "approved",
+        createdAt: 1,
+        lastSeenAt: 1,
+        signPublicKey: pair2.signPublicKey,
+        encryptPublicKey: pair2.encryptPublicKey,
+        keyFingerprint: pair2.fingerprint,
+      },
+    ]);
+  };
+
+  const routes = new Map<string, (init?: RequestInit) => Promise<Response> | Response>([
+    [
+      "/api/auth/register/verify",
+      (init) => {
+        remoteBundle = keyBundleSchema.parse(jsonBody(init).bundle);
+        return Response.json({ userId: remoteBundle.id, deviceId: dev1, approved: true });
+      },
+    ],
+    ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
+    [
+      "/api/account/recovery-key/verify",
+      (init) => {
+        recoveryRegPayload = jsonBody(init);
+        return Response.json({ ok: true });
+      },
+    ],
+    ["/api/devices/grant/self", () => Response.json({ ok: true })],
+    [
+      "/api/me",
+      () =>
+        Response.json({
+          userId: useVault.getState().bundle?.id ?? remoteBundle.id,
+          deviceId: dev1,
+          approved: true,
+          hasRecoveryKey: true,
+          hasGrant: true,
+        }),
+    ],
+    ["/api/devices", listDevices],
+    [
+      "/api/workspaces/invitations/preview",
+      () =>
+        Response.json({
+          id: crypto.randomUUID(),
+          ownerId: useVault.getState().bundle?.id,
+          metadata: null,
+          encryptedKey: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
+        }),
+    ],
+    ["/api/workspaces", () => Response.json([])],
+  ]);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(dev1));
+      if (path === "/api/keys" && init?.method === "POST") {
+        rotatePayload = jsonBody(init);
+        remoteBundle = keyBundleSchema.parse(rotatePayload.bundle);
+        return Response.json({ version: ++remoteVersion });
+      }
+      if (path === "/api/keys")
+        return Response.json({ bundle: remoteBundle, version: remoteVersion });
+      if (path === "/api/sync" && init?.method === "POST") {
+        const mutation = mutationSchema.parse(jsonBody(init));
+        const event = {
+          item: mutation.item,
+          mutationId: mutation.id,
+          version: mutation.baseVersion + 1,
+          cursor: events.length + 1,
+        };
+        events.push(event);
+        return Response.json(event);
+      }
+      const handler = routes.get(path);
+      return handler ? handler(init) : syncPullResponse(path, events);
+    }),
+  );
+
+  await createSyncedVault(recovery);
+  const currentBundle = useVault.getState().bundle ?? synced.bundle;
+  await registerRecoveryKey(recovery);
+  expect(recoveryRegPayload?.recoveryPublicKey).toBe(
+    (await deriveRecoveryAuthKeyPair(recovery, currentBundle.id)).publicKey,
+  );
+  await rotate(currentBundle.vaults[0].id, "", recovery);
+  expect(rotatePayload?.nextAccessKeyVersion).toBe(2);
+  const grants = deviceKeyGrantSchema.array().parse(rotatePayload?.grants);
+  expect(grants.map((g) => g.targetDeviceId)).toEqual([dev1, dev2]);
+  await expect(
+    joinWorkspace(`${crypto.randomUUID()}.${"A".repeat(43)}.${"B".repeat(43)}`),
+  ).rejects.toThrow("あなたが所有するワークスペース");
+  passkey.registration.mockResolvedValueOnce({ id: "spare-no-prf", clientExtensionResults: {} });
+  expect(requireValue(grants.at(0)).accessKeyVersion).toBe(2);
+  await addPasskey(undefined, "Hardware key");
+});
+
+it("rejects server-substituted target keys/fingerprints during device approval before calling /approve", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const approverId = crypto.randomUUID();
+  const pendingId = crypto.randomUUID();
+  const pendingPair = await generateDeviceKeyPair(pendingId);
+  const attackerPair = await generateDeviceKeyPair(pendingId);
+  const approveCalls: string[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
+      if (path === "/api/auth/register/verify") {
+        const regBundle = keyBundleSchema.parse(jsonBody(init).bundle);
+        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
+      }
+      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
+      if (path.endsWith("/approve")) approveCalls.push(path);
+      return Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+
+  await createSyncedVault(recovery);
+  const realCode = formatVerificationCode(pendingPair.fingerprint);
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: pendingPair.signPublicKey,
+        encryptPublicKey: attackerPair.encryptPublicKey,
+        keyFingerprint: pendingPair.fingerprint,
+      },
+      realCode,
+    ),
+  ).rejects.toThrow("公開鍵とフィンガープリントが一致しません");
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: attackerPair.signPublicKey,
+        encryptPublicKey: pendingPair.encryptPublicKey,
+        keyFingerprint: pendingPair.fingerprint,
+      },
+      realCode,
+    ),
+  ).rejects.toThrow("公開鍵とフィンガープリントが一致しません");
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: attackerPair.signPublicKey,
+        encryptPublicKey: attackerPair.encryptPublicKey,
+        keyFingerprint: attackerPair.fingerprint,
+      },
+      formatVerificationCode(attackerPair.fingerprint),
+      pendingPair.fingerprint,
+    ),
+  ).rejects.toThrow("確認コードが一致しません");
+  expect(approveCalls).toEqual([]);
+});
+
+it("refuses approving a pending device from a non-passkeyAccess vault", async () => {
+  await resetToSetup();
+  const { createVault } = await import("../vault.client");
+  await createVault("my very private master password");
+  const approverId = crypto.randomUUID();
+  const pendingId = crypto.randomUUID();
+  const pendingPair = await generateDeviceKeyPair(pendingId);
+  const approveCalls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/approve")) approveCalls.push(path);
+      return Response.json({ ok: true });
+    }),
+  );
+  useVault.setState({
+    session: {
+      userId: useVault.getState().bundle?.id ?? crypto.randomUUID(),
+      deviceId: approverId,
+      approved: true,
+    },
+  });
+  await expect(
+    approveDevice(
+      {
+        id: pendingId,
+        signPublicKey: pendingPair.signPublicKey,
+        encryptPublicKey: pendingPair.encryptPublicKey,
+        keyFingerprint: pendingPair.fingerprint,
+      },
+      formatVerificationCode(pendingPair.fingerprint),
+    ),
+  ).rejects.toThrow("パスキー解除へ移行してから");
+  expect(approveCalls).toEqual([]);
+});
+
+it("pins self-grant approver keys, rejects version/target/recovery spoofing on claim, and verifies rotation targets", async () => {
+  const userId = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const peerId = crypto.randomUUID();
+  const pair = await generateDeviceKeyPair(deviceId);
+  const attacker = await generateDeviceKeyPair(deviceId);
+  const peer = await generateDeviceKeyPair(peerId);
+  const vakBytes = crypto.getRandomValues(new Uint8Array(32));
+
+  const validSelfGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  const forgedSelfGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: new Uint8Array(32).fill(9),
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: attacker.signPrivateKey,
+    approverSignPublicKey: attacker.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+
+  let claimResponse: Record<string, unknown> = {};
+  let optsDeviceId = deviceId;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/devices/grant/options")
+        return Response.json({ challenge: "ch-claim", deviceId: optsDeviceId });
+      if (path === "/api/devices/grant/claim") return Response.json(claimResponse);
+      throw new Error(`Unexpected path: ${path}`);
+    }),
+  );
+
+  // 1. Self-grant approver key substitution is rejected by local pinning.
+  claimResponse = {
+    grant: forgedSelfGrant,
+    approverSignPublicKey: attacker.signPublicKey,
+    recoveryPublicKey: null,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+  };
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("公開鍵が一致しません");
+
+  // 2. Stale version replay rejected.
+  claimResponse = {
+    grant: validSelfGrant,
+    approverSignPublicKey: pair.signPublicKey,
+    recoveryPublicKey: null,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+  };
+  await expect(claimDeviceAccessKey(pair, userId, 2)).rejects.toThrow("世代");
+
+  // 3. Mismatched target keys or spoofed recovery approverDeviceId rejected.
+  claimResponse = { ...claimResponse, targetEncryptPublicKey: attacker.encryptPublicKey };
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("鍵共有先が一致しません");
+  claimResponse = {
+    grant: { ...validSelfGrant, approverKind: "recovery", approverDeviceId: peerId },
+    approverSignPublicKey: null,
+    recoveryPublicKey: "R".repeat(43),
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+  };
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("承認元端末の情報");
+
+  // 4. Mismatched opts.deviceId rejected.
+  optsDeviceId = peerId;
+  await expect(claimDeviceAccessKey(pair, userId, 1)).rejects.toThrow("この端末向け");
+
+  // 5. createGrantsForDevices rejects self-key substitution and peer fingerprint mismatch.
+  await expect(
+    createGrantsForDevices({
+      vakBytes,
+      userId,
+      approver: pair,
+      targets: [
+        {
+          id: deviceId,
+          status: "approved",
+          signPublicKey: pair.signPublicKey,
+          encryptPublicKey: attacker.encryptPublicKey,
+          keyFingerprint: pair.fingerprint,
+        },
+      ],
+      accessKeyVersion: 2,
+    }),
+  ).rejects.toThrow("この端末の公開鍵情報が一致しません");
+  await expect(
+    createGrantsForDevices({
+      vakBytes,
+      userId,
+      approver: pair,
+      targets: [
+        {
+          id: peerId,
+          status: "approved",
+          signPublicKey: peer.signPublicKey,
+          encryptPublicKey: attacker.encryptPublicKey,
+          keyFingerprint: peer.fingerprint,
+        },
+      ],
+      accessKeyVersion: 2,
+    }),
+  ).rejects.toThrow("公開鍵とフィンガープリントが一致しません");
+  vakBytes.fill(0);
+});
+
+async function prfPasskey(id: string) {
+  const first = crypto.getRandomValues(new Uint8Array(32));
+  const key = await derivePasskeyKey(first, id);
+  return {
+    key,
+    assertion: { id, clientExtensionResults: { prf: { results: { first: first.buffer } } } },
+  };
+}
+
+type CloudStubState = {
+  bundle: KeyBundle;
+  version: number;
+  devices: Record<string, unknown>[];
+  grants: Map<string, DeviceKeyGrant>;
+  events: SyncEvent[];
+  workspaces: Workspace[];
+  files: Map<string, unknown>;
+  activeDeviceId: string;
+  nextKeysPostError?: Response;
+  nextSyncError?: Error;
+};
+
+function stubSyncPost(state: CloudStubState, init?: RequestInit) {
+  if (state.nextSyncError) {
+    const err = state.nextSyncError;
+    state.nextSyncError = undefined;
+    throw err;
+  }
+  const mutation = mutationSchema.parse(jsonBody(init));
+  const vault = state.bundle.vaults[0];
+  if (mutation.item.vaultId === vault.id && mutation.item.keyVersion !== vault.keyVersion)
+    return Response.json({ error: "KEY_REFRESH_REQUIRED" }, { status: 422 });
+  const latest = state.events.toReversed().find((e) => e.item.id === mutation.item.id);
+  if (latest && mutation.baseVersion !== latest.version)
+    return Response.json({ item: latest.item, version: latest.version }, { status: 409 });
+  const event: SyncEvent = {
+    item: mutation.item,
+    mutationId: mutation.id,
+    version: mutation.baseVersion + 1,
+    cursor: state.events.length + 1,
+  };
+  state.events.push(event);
+  return Response.json(event);
+}
+
+function stubFiles(state: CloudStubState, path: string, init?: RequestInit) {
+  const id = path.slice("/api/files/".length);
+  if (init?.method !== "PUT") {
+    const stored = state.files.get(id);
+    return stored ? Response.json(stored) : Response.json({ error: "NOT_FOUND" }, { status: 404 });
+  }
+  const body = recordSchema.parse(jsonBody(init));
+  const vault = state.bundle.vaults[0];
+  if (body.vaultId === vault.id && Number(body.keyVersion) !== vault.keyVersion)
+    return Response.json({ error: "KEY_REFRESH_REQUIRED" }, { status: 422 });
+  state.files.set(id, body);
+  return Response.json({ id });
+}
+
+function stubKeysPost(state: CloudStubState, init?: RequestInit) {
+  if (state.nextKeysPostError) {
+    const res = state.nextKeysPostError;
+    state.nextKeysPostError = undefined;
+    return res;
+  }
+  const body = jsonBody(init);
+  if (Number(body.baseVersion) !== state.version)
+    return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+  state.bundle = keyBundleSchema.parse(body.bundle);
+  state.version++;
+  for (const grant of deviceKeyGrantSchema.array().parse(body.grants ?? []))
+    state.grants.set(grant.targetDeviceId, grant);
+  return Response.json({ version: state.version });
+}
+
+function stubWorkspaces(state: CloudStubState, init?: RequestInit) {
+  if (init?.method !== "POST") return Response.json(state.workspaces);
+  const w = jsonBody(init);
+  state.workspaces.push(
+    workspaceSchema.parse({
+      ...w,
+      keyVersion: 1,
+      role: "editor",
+      access: workspaceAccessSchema.parse(w.access),
+    }),
+  );
+  return Response.json(state.workspaces.at(-1), { status: 201 });
+}
+
+function stubRegisterVerify(state: CloudStubState, init?: RequestInit) {
+  state.bundle = keyBundleSchema.parse(jsonBody(init).bundle);
+  const grant = jsonBody(init).deviceGrant;
+  if (grant) state.grants.set(state.activeDeviceId, deviceKeyGrantSchema.parse(grant));
+  return Response.json({
+    userId: state.bundle.id,
+    deviceId: state.activeDeviceId,
+    approved: true,
+  });
+}
+
+function stubWorkspaceRename(state: CloudStubState, path: string, init?: RequestInit) {
+  const id = path.slice("/api/workspaces/".length);
+  const metadata = envelopeSchema.parse(jsonBody(init).metadata);
+  const existing = state.workspaces.some((w) => w.id === id);
+  state.workspaces = existing
+    ? state.workspaces.map((w) => (w.id === id ? { ...w, metadata } : w))
+    : [...state.workspaces, { id, ownerId: state.bundle.id, metadata }];
+  return Response.json({ ok: true });
+}
+
+function stubSyncPull(state: CloudStubState, path: string) {
+  const workspace = new URL(path, "http://localhost").searchParams.get("workspace");
+  const vaultId = workspace ?? state.bundle.vaults[0].id;
+  return syncPullResponse(
+    path,
+    state.events.filter((e) => e.item.vaultId === vaultId),
+  );
+}
+
+function stubDynamicRoute(
+  state: CloudStubState,
+  path: string,
+  init: RequestInit | undefined,
+  routes: Map<string, (init?: RequestInit) => Response | Promise<Response>>,
+) {
+  if (path.endsWith("/options")) return Response.json(regOptions(state.activeDeviceId));
+  if (path.startsWith("/api/files/")) return stubFiles(state, path, init);
+  if (path.startsWith(`/api/workspaces/${state.bundle.vaults[0].id}`) && init?.method === "PUT")
+    return stubWorkspaceRename(state, path, init);
+  return routes.get(path)?.(init) ?? stubSyncPull(state, path);
+}
+
+function createCloudStub(state: CloudStubState) {
+  const routes = new Map<string, (init?: RequestInit) => Response | Promise<Response>>([
+    ["/api/auth/register/verify", (init) => stubRegisterVerify(state, init)],
+    ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
+    [
+      "/api/keys",
+      (init) =>
+        init?.method === "POST"
+          ? stubKeysPost(state, init)
+          : Response.json({ bundle: state.bundle, version: state.version }),
+    ],
+    ["/api/sync", (init) => stubSyncPost(state, init)],
+    ["/api/devices", () => Response.json(state.devices)],
+    [
+      "/api/devices/grant/claim",
+      () => {
+        const approver = state.devices[0];
+        const target = requireValue(state.devices.find((d) => d.id === state.activeDeviceId));
+        return Response.json({
+          grant: requireValue(state.grants.get(state.activeDeviceId)),
+          approverSignPublicKey: String(approver.signPublicKey),
+          recoveryPublicKey: null,
+          targetSignPublicKey: String(target.signPublicKey),
+          targetEncryptPublicKey: String(target.encryptPublicKey),
+        });
+      },
+    ],
+    [
+      "/api/auth/login/verify",
+      () =>
+        Response.json({ userId: state.bundle.id, deviceId: state.activeDeviceId, approved: true }),
+    ],
+    [
+      "/api/me",
+      () =>
+        Response.json({ userId: state.bundle.id, deviceId: state.activeDeviceId, approved: true }),
+    ],
+    ["/api/workspaces", (init) => stubWorkspaces(state, init)],
+  ]);
+  return vi.fn(async (path: string, init?: RequestInit): Promise<Response> =>
+    path.startsWith("blob:")
+      ? nativeFetch(path, init)
+      : stubDynamicRoute(state, path, init, routes),
+  );
+}
+
+function emptyCloudState(dev1: string): CloudStubState {
+  const placeholder = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
+  return {
+    bundle: keyBundleSchema.parse({
+      v: 1,
+      id: crypto.randomUUID(),
+      kdf: null,
+      vaults: [
+        {
+          id: crypto.randomUUID(),
+          kind: "notes",
+          keyVersion: 1,
+          previous: [],
+          master: placeholder,
+          recovery: placeholder,
+        },
+      ],
+      passkeyAccess: { v: 1, keyVersion: 1, recovery: placeholder, credentials: [] },
+    }),
+    version: 1,
+    devices: [],
+    grants: new Map(),
+    events: [],
+    workspaces: [],
+    files: new Map(),
+    activeDeviceId: dev1,
+  };
+}
+
+function deviceRow(
+  id: string,
+  name: string,
+  status: "approved" | "revoked",
+  keys: { signPublicKey: string; encryptPublicKey: string; fingerprint: string },
+) {
+  return {
+    id,
+    name,
+    status,
+    createdAt: 1,
+    lastSeenAt: 1,
+    signPublicKey: keys.signPublicKey,
+    encryptPublicKey: keys.encryptPublicKey,
+    keyFingerprint: keys.fingerprint,
+  };
+}
+
+async function createOfflineDevice2Snapshot(params: {
+  v1Bundle: KeyBundle;
+  recovery: string;
+  pageA: Item;
+  v1Att1Id: string;
+  pair2: Awaited<ReturnType<typeof generateDeviceKeyPair>>;
+  workspaces: Workspace[];
+}) {
+  const { v1Bundle, recovery, pageA, v1Att1Id, pair2, workspaces } = params;
+  const personalVaultId = v1Bundle.vaults[0].id;
+  const vak = await unwrapAccessKeyWithRecovery(v1Bundle, recovery);
+  const v1Keys = await unlockWithAccessKey(v1Bundle, vak);
+  vak.fill(0);
+  try {
+    const v1Key = requireValue(v1Keys.get(personalVaultId));
+    const baseRow = requireValue(await db.items.get(pageA.id));
+    const baseRaw = await decryptItem(v1Key, baseRow.item);
+    const baseValue = itemSchema.parse(baseRaw);
+    const doc = loadPage(baseRaw, baseRow.item.revisionId);
+    editPage(doc, { ...baseValue, tags: ["dev2-offline"] }, baseValue);
+    const encryptedOffline = await encryptPage(
+      v1Key,
+      { vaultId: personalVaultId, keyVersion: 1, id: pageA.id, deleted: false },
+      snapshotPage(doc),
+    );
+    doc.doc.destroy();
+    const offlineAtt = await encryptAttachment(
+      v1Key,
+      personalVaultId,
+      1,
+      new Uint8Array([9, 8, 7]),
+    );
+    const v1Att1 = requireValue(await db.attachments.get(v1Att1Id));
+    await resetToSetup();
+    await db.meta.put({ key: "bundle", value: v1Bundle });
+    await db.meta.put({ key: "userId", value: v1Bundle.id });
+    await db.meta.put({ key: "keyVersion", value: 1 });
+    await db.meta.put({ key: "deviceIdentity", value: pair2 });
+    await db.meta.put({ key: "workspaces", value: workspaces });
+    await db.items.put({ id: pageA.id, item: encryptedOffline, version: baseRow.version });
+    await db.queue.put({
+      id: encryptedOffline.revisionId,
+      baseVersion: baseRow.version,
+      item: encryptedOffline,
+    });
+    await db.attachments.put(v1Att1);
+    await db.attachments.put({ id: offlineAtt.id, asset: offlineAtt, uploaded: 0 });
+    return { v1Row: baseRow, offlineAttId: offlineAtt.id };
+  } finally {
+    v1Keys.clear();
+  }
+}
+
+async function syncStrandedAttachmentFromWorkspace(
+  state: CloudStubState,
+  recovery: string,
+  sharedWsId: string,
+  personalVaultId: string,
+) {
+  await switchWorkspace(sharedWsId);
+  const vak = await unwrapAccessKeyWithRecovery(state.bundle, recovery);
+  const extraKeys = await unlockWithAccessKey(state.bundle, vak);
+  vak.fill(0);
+  const stranded = await encryptAttachment(
+    itemKey(extraKeys, { vaultId: personalVaultId, keyVersion: 1 }),
+    personalVaultId,
+    1,
+    new Uint8Array([4, 4, 4]),
+  );
+  extraKeys.clear();
+  await db.attachments.put({ id: stranded.id, asset: stranded, uploaded: 0 });
+  await syncNow();
+  expect((await db.attachments.get(stranded.id))?.uploaded).toBe(1);
+  expect((await db.attachments.get(stranded.id))?.asset.keyVersion).toBe(2);
+}
+
+async function verifyDevice2CatchUp(params: {
+  state: CloudStubState;
+  dev2: string;
+  v1Bundle: KeyBundle;
+  recovery: string;
+  pageA: Item;
+  att1Ref: string;
+  att2Ref: string;
+  offlineAttId: string;
+}) {
+  const { state, dev2, v1Bundle, recovery, pageA, att1Ref, att2Ref, offlineAttId } = params;
+  state.activeDeviceId = dev2;
+  useVault.setState({ session: { userId: v1Bundle.id, deviceId: dev2, approved: true } });
+  await openVault(recovery, true);
+  await syncNow();
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await db.queue.count()).toBe(1);
+
+  const prf2NotInV2 = await prfPasskey("cred-dev2-not-in-v2");
+  passkey.authentication.mockResolvedValueOnce(prf2NotInV2.assertion);
+  await connect("login");
+  expect(useVault.getState().phase).toBe("open");
+  await syncNow();
+
+  expect(await db.queue.count()).toBe(0);
+  expect(await db.conflicts.count()).toBe(0);
+  expect((await db.items.get(pageA.id))?.item.keyVersion).toBe(2);
+  expect((await db.attachments.get(offlineAttId))?.uploaded).toBe(1);
+  expect((await db.attachments.get(offlineAttId))?.asset.keyVersion).toBe(2);
+  expect(await (await fetch(await attachmentUrl(att1Ref))).text()).toBe("v1-uploaded");
+  expect(await (await fetch(await attachmentUrl(att2Ref))).text()).toBe("v1-pending");
+  expect(
+    await (await fetch(await attachmentUrl(`veylo-file:${offlineAttId}`))).arrayBuffer(),
+  ).toEqual(new Uint8Array([9, 8, 7]).buffer);
+  const syncedPage = requireValue(useVault.getState().items.find((i) => i.id === pageA.id));
+  const blocksText = JSON.stringify(syncedPage.blocks);
+  expect(blocksText).toContain("Dev1 after rotate");
+  expect(syncedPage.tags).toContain("dev2-offline");
+}
+
+function failBundleSave(_changes: unknown, key: unknown) {
+  if (key === "bundle") throw new DOMException("disk full", "QuotaExceededError");
+}
+
+it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and opens Device 2 via grant fallback", async () => {
+  await resetToSetup();
+  const dev1 = crypto.randomUUID();
+  const dev2 = crypto.randomUUID();
+  const dev3Revoked = crypto.randomUUID();
+  const pair2 = await generateDeviceKeyPair(dev2);
+  const pair3 = await generateDeviceKeyPair(dev3Revoked);
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(dev1);
+  vi.stubGlobal("fetch", createCloudStub(state));
+
+  const prf1 = await prfPasskey("registration-response");
+  passkey.authentication.mockResolvedValue(prf1.assertion);
+  await createSyncedVault(recovery);
+  const id1 = recordSchema.parse((await db.meta.get("deviceIdentity"))?.value);
+  state.devices = [
+    deviceRow(dev1, "Dev1", "approved", {
+      signPublicKey: String(id1.signPublicKey),
+      encryptPublicKey: String(id1.encryptPublicKey),
+      fingerprint: String(id1.fingerprint),
+    }),
+    deviceRow(dev2, "Dev2", "approved", pair2),
+    deviceRow(dev3Revoked, "Dev3", "revoked", pair3),
+  ];
+
+  const pageA = { ...createItem(), title: "Shared Secret v1" };
+  await save(pageA);
+  const att1Ref = await uploadAttachment(new File(["v1-uploaded"], "a1.bin"), pageA);
+  await syncNow();
+  const att1Id = att1Ref.slice("veylo-file:".length);
+  const v1Bundle = state.bundle;
+  const v1BaseItem = requireValue(await db.items.get(pageA.id));
+
+  await renameWorkspace("Personal Renamed");
+  await createWorkspace("Team Shared");
+  const sharedWsId = requireValue(state.workspaces.find((w) => w.access)).id;
+  const personalVaultId = state.bundle.vaults[0].id;
+  await switchWorkspace(personalVaultId);
+  await syncNow();
+  const att2Ref = await uploadAttachment(new File(["v1-pending"], "a2.bin"), pageA);
+
+  await rotate(personalVaultId, "", recovery);
+  expect(state.grants.get(dev1)?.accessKeyVersion).toBe(2);
+  expect(state.grants.get(dev2)?.accessKeyVersion).toBe(2);
+  expect(state.grants.has(dev3Revoked)).toBe(false);
+
+  await save({ ...pageA, blocks: [{ type: "paragraph", content: "Dev1 after rotate" }] });
+  await syncNow();
+
+  const att2Id = att2Ref.slice("veylo-file:".length);
+  expect((await db.attachments.get(att2Id))?.asset.keyVersion).toBe(2);
+  expect(await (await fetch(await attachmentUrl(att1Ref))).text()).toBe("v1-uploaded");
+  expect(await (await fetch(await attachmentUrl(att2Ref))).text()).toBe("v1-pending");
+  expect(
+    requireValue(useVault.getState().workspaces.find((w) => w.id === personalVaultId)).name,
+  ).toBe("Personal Renamed");
+  expect((await history(pageA.id)).length).toBeGreaterThanOrEqual(2);
+  await verifyBackup(JSON.parse(await backup(recovery, true)), recovery, true);
+
+  await syncStrandedAttachmentFromWorkspace(state, recovery, sharedWsId, personalVaultId);
+
+  await db.items.put(v1BaseItem);
+  const { offlineAttId } = await createOfflineDevice2Snapshot({
+    v1Bundle,
+    recovery,
+    pageA,
+    v1Att1Id: att1Id,
+    pair2,
+    workspaces: state.workspaces,
+  });
+  await verifyDevice2CatchUp({
+    state,
+    dev2,
+    v1Bundle,
+    recovery,
+    pageA,
+    att1Ref,
+    att2Ref,
+    offlineAttId,
+  });
+});
+
+it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catches up across double rotation", async () => {
+  await resetToSetup();
+  const dev1 = crypto.randomUUID();
+  const dev2 = crypto.randomUUID();
+  const pair2 = await generateDeviceKeyPair(dev2);
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(dev1);
+  vi.stubGlobal("fetch", createCloudStub(state));
+
+  const prf1 = await prfPasskey("registration-response");
+  passkey.authentication.mockResolvedValue(prf1.assertion);
+  await createSyncedVault(recovery);
+  const id1 = recordSchema.parse((await db.meta.get("deviceIdentity"))?.value);
+  state.devices = [
+    deviceRow(dev1, "Dev1", "approved", {
+      signPublicKey: String(id1.signPublicKey),
+      encryptPublicKey: String(id1.encryptPublicKey),
+      fingerprint: String(id1.fingerprint),
+    }),
+    deviceRow(dev2, "Dev2", "approved", pair2),
+  ];
+
+  const vaultId = state.bundle.vaults[0].id;
+  const note = { ...createItem(), title: "Resilience Note" };
+  await save(note);
+  await syncNow();
+  const dev2V1Bundle = state.bundle;
+
+  // 1. Offline rotation must be refused on a restored passkeyAccess bundle even without userId/keyVersion meta
+  await db.meta.delete("userId");
+  await db.meta.delete("keyVersion");
+  useVault.setState({ session: null });
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await expect(rotate(vaultId, "", recovery)).rejects.toThrow("オンライン");
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(1);
+  vi.restoreAllMocks();
+  vi.stubGlobal("fetch", createCloudStub(state));
+  await db.meta.put({ key: "userId", value: state.bundle.id });
+  await db.meta.put({ key: "keyVersion", value: 1 });
+  useVault.setState({ session: { userId: state.bundle.id, deviceId: dev1, approved: true } });
+
+  // 2. 409 KEY_CONFLICT during rotate leaves local bundle at v1 and unlocks retry
+  state.nextKeysPostError = Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+  await expect(rotate(vaultId, "", recovery)).rejects.toMatchObject({ status: 409 });
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(1);
+  await openVault(recovery, true);
+
+  // 3. Local saveKeyBundle failure after server commits v2 leaves local at v1, then connect("login") recovers
+  db.meta.hook("updating", failBundleSave);
+  await expect(rotate(vaultId, "", recovery)).rejects.toThrow("disk full");
+  db.meta.hook("updating").unsubscribe(failBundleSave);
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(1);
+  expect(state.bundle.vaults[0].keyVersion).toBe(2);
+  await connect("login");
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(2);
+
+  // 4. Sync failure after local saveKeyBundle keeps v2 bundle + v2 outbox and syncs on retry
+  state.nextSyncError = new TypeError("sync interrupted");
+  await expect(rotate(vaultId, "", recovery)).rejects.toThrow("sync interrupted");
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(3);
+  expect((await db.queue.toArray())[0]?.item.keyVersion).toBe(3);
+  await openVault(recovery, true);
+  await syncNow();
+  expect(await db.queue.count()).toBe(0);
+
+  // 5. Device 2 catching up directly from v1 to v3 across double rotation
+  await resetToSetup();
+  await db.meta.put({ key: "bundle", value: dev2V1Bundle });
+  await db.meta.put({ key: "userId", value: dev2V1Bundle.id });
+  await db.meta.put({ key: "keyVersion", value: 1 });
+  await db.meta.put({ key: "deviceIdentity", value: pair2 });
+  state.activeDeviceId = dev2;
+  passkey.authentication.mockResolvedValueOnce((await prfPasskey("cred-dev2")).assertion);
+  await connect("login");
+  expect(useVault.getState().phase).toBe("open");
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(3);
+  await syncNow();
+  expect(useVault.getState().items.some((i) => i.id === note.id)).toBe(true);
+
+  // 6. In-flight syncDone waits cleanly before rotate() proceeds
+  let releaseSync!: () => void;
+  const blockedSync = new Promise<void>((resolve) => {
+    releaseSync = resolve;
+  });
+  const baseFetch = createCloudStub(state);
+  let pullStarted = false;
+  let syncReleased = false;
+  let rotateCallsBeforeSyncEnds = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/api/sync?") && !pullStarted) {
+        pullStarted = true;
+        await blockedSync;
+        syncReleased = true;
+      }
+      if (path === "/api/keys" && init?.method === "POST" && !syncReleased)
+        rotateCallsBeforeSyncEnds++;
+      return baseFetch(path, init);
+    }),
+  );
+  const inFlight = syncNow();
+  await expect.poll(() => pullStarted).toBe(true);
+  const pendingRotate = rotate(vaultId, "", recovery);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(rotateCallsBeforeSyncEnds).toBe(0);
+  releaseSync();
+  await Promise.all([inFlight, pendingRotate]);
+  expect(rotateCallsBeforeSyncEnds).toBe(0);
+  expect((await db.bundle())?.vaults[0].keyVersion).toBe(4);
+});
+
+it("rejects accessKeyVersion rollback and stale-generation DeviceKeyGrant replay", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const dev1 = crypto.randomUUID();
+  const pair1 = await generateDeviceKeyPair(dev1);
+  const synced = await setupSyncedVault(recovery);
+  const v1Grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: synced.vakBytes,
+    userId: synced.bundle.id,
+    approverDeviceId: dev1,
+    approverSignKey: pair1.signPrivateKey,
+    approverSignPublicKey: pair1.signPublicKey,
+    targetDeviceId: dev1,
+    targetSignPublicKey: pair1.signPublicKey,
+    targetEncryptPublicKey: pair1.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  synced.vakBytes.fill(0);
+  synced.keys.clear();
+
+  const v2 = await (
+    await import("@veylo/crypto")
+  ).rotateVaultWithNewAccessKey(synced.bundle, synced.bundle.vaults[0].id, recovery);
+  v2.vakBytes.fill(0);
+  const rolledBackAkv = keyBundleSchema.parse({
+    ...v2.bundle,
+    passkeyAccess: { ...requireValue(v2.bundle.passkeyAccess), keyVersion: 1 },
+  });
+
+  await db.meta.put({ key: "bundle", value: v2.bundle });
+  await db.meta.put({ key: "userId", value: v2.bundle.id });
+  await db.meta.put({ key: "keyVersion", value: 2 });
+  await db.meta.put({ key: "deviceIdentity", value: pair1 });
+  useVault.setState({
+    bundle: v2.bundle,
+    phase: "open",
+    session: { userId: v2.bundle.id, deviceId: dev1, approved: true },
+  });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ bundle: rolledBackAkv, version: 3 })),
+  );
+  await expect(connectKeys()).rejects.toThrow("巻き戻し");
+  expect((await db.bundle())?.passkeyAccess?.keyVersion).toBe(2);
+
+  // Stale v1 grant offered for v2 bundle must be rejected during connect("login")
+  await lockVault();
+  await db.meta.put({ key: "bundle", value: synced.bundle });
+  await db.meta.put({ key: "keyVersion", value: 1 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(dev1));
+      if (path === "/api/auth/login/verify" || path === "/api/me")
+        return Response.json({ userId: synced.bundle.id, deviceId: dev1, approved: true });
+      if (path === "/api/keys") return Response.json({ bundle: v2.bundle, version: 2 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/devices/grant/claim")
+        return Response.json({
+          grant: v1Grant,
+          approverSignPublicKey: pair1.signPublicKey,
+          recoveryPublicKey: null,
+          targetSignPublicKey: pair1.signPublicKey,
+          targetEncryptPublicKey: pair1.encryptPublicKey,
+        });
+      return syncPullResponse(path, []);
+    }),
+  );
+  passkey.authentication.mockResolvedValueOnce((await prfPasskey("other-prf")).assertion);
+  await expect(connect("login")).rejects.toThrow("世代");
+  expect(useVault.getState().phase).toBe("locked");
+  expect((await db.bundle())?.passkeyAccess?.keyVersion).toBe(1);
+});
+
+async function makeEncryptedSyncedNote(bundle: KeyBundle, vakBytes: Uint8Array, title: string) {
+  const keys = await unlockWithAccessKey(bundle, vakBytes);
+  const vault = bundle.vaults[0];
+  const item = { ...createItem(), title };
+  const doc = loadPage(item, item.id);
+  const encrypted = await encryptPage(
+    requireValue(keys.get(vault.id)),
+    { vaultId: vault.id, keyVersion: vault.keyVersion, id: item.id, deleted: false },
+    snapshotPage(doc),
+  );
+  doc.doc.destroy();
+  keys.clear();
+  return { item, encrypted };
+}
+
+it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls notes, and persists self-grant after interrupted recovery", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const synced = await setupSyncedVault(recovery);
+  const { item: remoteNote, encrypted } = await makeEncryptedSyncedNote(
+    synced.bundle,
+    synced.vakBytes,
+    "Recovery Synced Note",
+  );
+  synced.vakBytes.fill(0);
+  synced.keys.clear();
+
+  const initialDevId = crypto.randomUUID();
+  const replacementDevId = crypto.randomUUID();
+  let activeDevId = initialDevId;
+  let approved = false;
+  let requireReauthOnce = true;
+  let failSelfGrantOnce = true;
+  let storedGrant: DeviceKeyGrant | undefined;
+  let lastVerifyPayload: Record<string, unknown> | undefined;
+  const events: SyncEvent[] = [
+    { item: encrypted, mutationId: encrypted.revisionId, version: 1, cursor: 1 },
+  ];
+
+  const meResponse = () =>
+    Response.json({
+      userId: synced.bundle.id,
+      deviceId: activeDevId,
+      approved,
+      deviceKeyEnrolled: true,
+      hasGrant: Boolean(storedGrant),
+      hasRecoveryKey: true,
+    });
+
+  const handlers = new Map<string, (init?: RequestInit) => Response>([
+    ["/api/auth/login/verify", () => meResponse()],
+    [
+      "/api/auth/reauth/options",
+      () => Response.json({ challenge: "reauth-ch", deviceId: activeDevId }),
+    ],
+    ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
+    ["/api/me", () => meResponse()],
+    [
+      "/api/devices/recover/options",
+      () => {
+        if (requireReauthOnce) {
+          requireReauthOnce = false;
+          activeDevId = replacementDevId;
+          return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+        }
+        return Response.json({ challenge: "rec-ch-2", deviceId: activeDevId });
+      },
+    ],
+    [
+      "/api/devices/recover/verify",
+      (init) => {
+        lastVerifyPayload = jsonBody(init);
+        approved = true;
+        return Response.json({
+          approved: true,
+          revokedOtherDevices: Boolean(lastVerifyPayload.revokeOtherDevices),
+        });
+      },
+    ],
+    [
+      "/api/devices/grant/self",
+      (init) => {
+        if (failSelfGrantOnce) {
+          failSelfGrantOnce = false;
+          return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
+        }
+        storedGrant = deviceKeyGrantSchema.parse(jsonBody(init).grant);
+        return Response.json({ ok: true });
+      },
+    ],
+    [
+      "/api/devices/grant/options",
+      () => Response.json({ challenge: "g-ch", deviceId: activeDevId }),
+    ],
+    [
+      "/api/devices/grant/claim",
+      () => {
+        const grant = requireValue(storedGrant);
+        const identity = recordSchema.parse(lastVerifyPayload?.deviceProof);
+        return Response.json({
+          grant,
+          approverSignPublicKey: String(identity.signPublicKey),
+          recoveryPublicKey: null,
+          targetSignPublicKey: String(identity.signPublicKey),
+          targetEncryptPublicKey: String(identity.encryptPublicKey),
+        });
+      },
+    ],
+    ["/api/keys", () => Response.json({ bundle: synced.bundle, version: 1 })],
+    ["/api/workspaces", () => Response.json([])],
+  ]);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/login/options"))
+        return Response.json({ challenge: "login-ch", deviceId: activeDevId });
+      return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
+    }),
+  );
+
+  // 1. Wrong recovery key formats and wrong 43-char recovery key fail before approving
+  await connect("login");
+  expect(useVault.getState().session?.approved).toBe(false);
+  await expect(recoverDevice("not-a-valid-key")).rejects.toThrow("復旧キーの形式");
+  expect(useVault.getState().session?.approved).toBe(false);
+
+  // 2. Stale reauth triggers loginWithPasskey retry, updates deviceId, commits identity, opens, and syncs note even when grant/self fails
+  await recoverDevice(recovery, false);
+  expect(lastVerifyPayload?.revokeOtherDevices).toBe(false);
+  expect(useVault.getState()).toMatchObject({
+    phase: "open",
+    session: { deviceId: replacementDevId, approved: true, hasGrant: false },
+  });
+  const committed = recordSchema.parse((await db.meta.get("deviceIdentity"))?.value);
+  expect(committed.deviceId).toBe(replacementDevId);
+  await expect
+    .poll(() => useVault.getState().items.some((entry) => entry.id === remoteNote.id))
+    .toBe(true);
+
+  const recoveryAuth = await deriveRecoveryAuthKeyPair(recovery, synced.bundle.id);
+  const proof = deviceProofSchema.parse(lastVerifyPayload?.deviceProof);
+  expect(
+    await verifyRecoverySignature(
+      recoveryAuth.publicKey,
+      String(lastVerifyPayload?.recoverySignature),
+      deviceRecoveryTranscript({
+        challenge: "rec-ch-2",
+        userId: synced.bundle.id,
+        deviceId: replacementDevId,
+        signPublicKey: proof.signPublicKey,
+        encryptPublicKey: proof.encryptPublicKey,
+        revokeOtherDevices: false,
+      }),
+    ),
+  ).toBe(true);
+
+  // 3. Offline recovery unlock does not call grant/self; online recovery unlock re-issues self-grant so non-PRF unlock works afterwards
+  await lockVault();
+  const offlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await openVault(recovery, true);
+  expect(useVault.getState().phase).toBe("open");
+  expect(storedGrant).toBeUndefined();
+  offlineSpy.mockRestore();
+
+  await lockVault();
+  await openVault(recovery, true);
+  expect(storedGrant?.targetDeviceId).toBe(replacementDevId);
+  expect(useVault.getState().session?.hasGrant).toBe(true);
+
+  await lockVault();
+  await unlockWithPasskey();
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().items.some((entry) => entry.title === remoteNote.title)).toBe(true);
+});
+
+it("keeps vault locked and prompts passkey reauthentication when auto-open grant claim returns REAUTH_REQUIRED", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const synced = await setupSyncedVault(recovery);
+  synced.vakBytes.fill(0);
+  synced.keys.clear();
+
+  const devId = crypto.randomUUID();
+  let approved = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/login/options"))
+        return Response.json({ challenge: "login-ch", deviceId: devId });
+      if (path === "/api/auth/login/verify" || path === "/api/me")
+        return Response.json({
+          userId: synced.bundle.id,
+          deviceId: devId,
+          approved,
+          hasGrant: true,
+        });
+      if (path === "/api/keys") return Response.json({ bundle: synced.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/devices/grant/options")
+        return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+      return syncPullResponse(path, []);
+    }),
+  );
+
+  passkey.authentication.mockResolvedValueOnce({ id: "cred-1", clientExtensionResults: {} });
+  await connect("login");
+  expect(useVault.getState()).toMatchObject({ phase: "setup", session: { approved: false } });
+
+  approved = true;
+  await expect(checkApproval()).resolves.toBe(true);
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    error: "",
+    approvalNotice: "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
+  });
+});

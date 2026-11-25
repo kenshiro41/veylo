@@ -1,0 +1,128 @@
+import { reportFrontendException } from "../observability/error-tracking.client";
+import { run } from "../run-action.client";
+import {
+  initialize,
+  lockVault,
+  pollSync,
+  report,
+  resumeSync,
+  useVault,
+  watchVault,
+} from "../vault.client";
+import { readAutoLockMinutes, subscribeAutoLockMinutes } from "./auto-lock.client";
+
+export function registerServiceWorker(onError: (cause: unknown) => void) {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").catch((cause: unknown) => {
+    reportFrontendException(cause, {
+      category: "service_worker",
+      operation: "sw_register",
+      errorCode: "SW_REGISTER_FAILED",
+    });
+    onError(cause);
+  });
+}
+
+const leaving = (event: BeforeUnloadEvent) => {
+  if (!useVault.getState().unsaved) return;
+  event.preventDefault();
+};
+// Lock only this tab on pagehide/BFCache restore so reloading/closing a background tab never locks another open tab.
+const hide = () => run(() => lockVault(false, false));
+export function initializeBrowserApp() {
+  run(initialize);
+  if (import.meta.env.PROD) registerServiceWorker(report);
+}
+
+export function subscribeBrowserLifecycle() {
+  let last = Date.now();
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const expired = () => {
+    const idleTimeoutMs = readAutoLockMinutes() * 60_000;
+    if (useVault.getState().phase !== "open" || Date.now() - last < idleTimeoutMs) return false;
+    run(lockVault);
+    return true;
+  };
+  const scheduleIdle = () => {
+    clearTimeout(idleTimer);
+    if (useVault.getState().phase !== "open") return;
+    const remaining = Math.max(0, last + readAutoLockMinutes() * 60_000 - Date.now());
+    idleTimer = setTimeout(expired, remaining);
+  };
+  const resetIdleDeadline = () => {
+    last = Date.now();
+    scheduleIdle();
+  };
+  scheduleIdle();
+  const activity = () => {
+    if (!expired()) resetIdleDeadline();
+  };
+  const unsubscribe = useVault.subscribe((state, previous) => {
+    if (state.phase === "open" && previous.phase !== "open") resetIdleDeadline();
+  });
+  const unsubscribeAutoLock = subscribeAutoLockMinutes(() => {
+    if (!expired()) scheduleIdle();
+  });
+  const poll = () => {
+    if (document.hidden || expired() || !navigator.onLine) return;
+    const { phase, bundle, session } = useVault.getState();
+    if (session?.approved === false) return;
+    if (phase === "locked" && bundle) return;
+    pollSync();
+  };
+  let polling = setInterval(poll, 30000);
+  const resume = () => {
+    if (expired()) return;
+    if (navigator.onLine) resumeSync();
+    clearInterval(polling);
+    polling = setInterval(poll, 30000);
+  };
+  const visibility = () => {
+    if (document.hidden) expired();
+    else resume();
+  };
+
+  const show = (event: PageTransitionEvent) => {
+    if (event.persisted) run(() => lockVault(false, false));
+    else expired();
+  };
+  window.addEventListener("pointerdown", activity);
+  window.addEventListener("keydown", activity);
+  window.addEventListener("focus", expired);
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("pagehide", hide);
+  window.addEventListener("pageshow", show);
+  window.addEventListener("online", resume);
+  window.addEventListener("beforeunload", leaving);
+  return () => {
+    clearTimeout(idleTimer);
+    clearInterval(polling);
+    unsubscribe();
+    unsubscribeAutoLock();
+    window.removeEventListener("pointerdown", activity);
+    window.removeEventListener("keydown", activity);
+    window.removeEventListener("focus", expired);
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("pagehide", hide);
+    window.removeEventListener("pageshow", show);
+    window.removeEventListener("online", resume);
+    window.removeEventListener("beforeunload", leaving);
+  };
+}
+
+const scope = (state: ReturnType<typeof useVault.getState>) =>
+  state.phase === "open" && state.session?.approved && !state.pendingKeys && state.workspaceId
+    ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
+    : null;
+export function subscribeVaultConnection() {
+  let close = watchVault();
+  const unsubscribe = useVault.subscribe((state, previous) => {
+    if (scope(state) === scope(previous)) return;
+    close?.();
+    close = watchVault();
+  });
+  return () => {
+    unsubscribe();
+    close?.();
+  };
+}

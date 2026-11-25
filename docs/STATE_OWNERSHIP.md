@@ -103,5 +103,5 @@ Veylo のフロントエンドはローカルファーストかつエンドツ�
 ### 5.3 回帰検証コマンド
 
 ```sh
-bun run test apps/web/src/ui/workspace-render.test.ts apps/web/src/ui/state-ownership.test.ts apps/web/src/ui/workspace-settings.test.ts tests/vault-state-isolation.test.ts
+bun run test apps/web/src/ui/workspaces/workspace-render.test.ts apps/web/src/ui/state-ownership.test.ts apps/web/src/ui/workspaces/workspace-settings.test.ts tests/vault-state-isolation.test.ts
 ```
