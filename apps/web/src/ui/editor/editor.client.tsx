@@ -28,8 +28,8 @@ import {
   pageDocument,
   useVault,
   markPageDirty,
-} from "../../application/vault.client";
-import { prepareBody } from "../../application/pages/page-crdt.client";
+} from "@/application/vault.client";
+import { prepareBody } from "@/application/pages/page-crdt.client";
 import { Icon } from "../icon";
 import editorStyles from "./editor.css?url";
 

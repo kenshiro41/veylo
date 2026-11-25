@@ -7,7 +7,7 @@ import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
-import { add, updatePage, useVault, isWorkspaceReadOnly } from "../../application/vault.client";
+import { add, updatePage, useVault, isWorkspaceReadOnly } from "@/application/vault.client";
 import { IconButton } from "../components.client";
 import { Icon } from "../icon";
 import { run } from "../hooks/use-async-action";

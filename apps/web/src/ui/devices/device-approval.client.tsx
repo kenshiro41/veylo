@@ -9,11 +9,11 @@ import {
   recoverDevice,
   rejectDevice,
   useVault,
-} from "../../application/vault.client";
+} from "@/application/vault.client";
 import { Field, Modal } from "../components.client";
 import { Icon } from "../icon";
 import { queryKeys } from "../query-client";
-import { deviceApprovalHashPrefix } from "../../application/app-link.client";
+import { deviceApprovalHashPrefix } from "@/application/app-link.client";
 import { useAsyncAction } from "../hooks/use-async-action";
 
 function usePendingDeviceApproval() {
