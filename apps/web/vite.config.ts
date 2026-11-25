@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => ({
               new URL("./dist/client/_headers", import.meta.url),
               prerenderHeaders(
                 html,
-                readDeploymentConfig(mode === "prod").vars.APP_ORIGIN,
+                readDeploymentConfig(mode === "prod" || mode === "production").vars.APP_ORIGIN,
                 posthogHost,
               ),
             );
