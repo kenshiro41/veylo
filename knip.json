@@ -1,0 +1,51 @@
+{
+  "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/{run,bun-compat,check-structure,deploy,mutation-test,benchmark-hierarchy}.ts",
+        "scripts/performance/run.ts",
+        "scripts/**/*.test.ts",
+        "tests/**/*.{test,spec}.ts",
+        "{vite,playwright,drizzle}.config.ts"
+      ],
+      "project": [
+        "scripts/**/*.ts",
+        "tests/**/*.ts",
+        "*.ts"
+      ]
+    },
+    "apps/api": {
+      "entry": [
+        "src/index.ts",
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
+    "apps/web": {
+      "entry": [
+        "src/router.tsx",
+        "src/server.ts",
+        "src/routes/**/*.{ts,tsx}",
+        "src/**/*.test.ts",
+        "vite.config.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}",
+        "*.ts"
+      ]
+    },
+    "packages/*": {
+      "entry": [
+        "src/index.ts",
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ],
+      "includeEntryExports": true
+    }
+  }
+}

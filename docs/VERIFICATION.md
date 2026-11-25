@@ -54,6 +54,14 @@ bun audit
 - Browser Mode との互換性の理由から現行の変異テストを使用します。`fast-check` の失敗は表示された `seed` と `path` で再現できます。CRDT の破損・切断・サイズ超過・欠落履歴・配信順序・同期回復は決定的テストでも確認します。暗号文・復号後のサイズ上限は現行の仕様・実装を参照し、生成テストは小さな有効ブロックに限定します。専用ファジング環境は [#19](https://github.com/kenshiro41/veylo/issues/19) の採用評価を参照してください。
 - ツール選定の詳細、固定 seed の反例・互換性調査、当時の監査結果は [過去の検証記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/VERIFICATION.md) に保存されています。
 
+## 継続的な品質管理
+
+- 開発中・コミット前は必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用し、PR CI はチェックのみを実行します。Git フックのインストールや CI からの自動コミットを前提としません。
+- `bun run check:unused`（Knip）と `bun run check:duplicates`（jscpd）は未使用ファイル・公開シンボル・依存関係と重複コードの候補を検出します。導入時は個別に実行し、TanStack の生成ルート、Worker のエントリ、動的ロード、テスト・設定ファイル由来の検出結果を実際の参照関係と照合します。公開契約・暗号処理・独立したテストの意図的な重複も考慮し、候補を機械的に削除・共通化することは避けます。検出条件は [knip.json](../knip.json) と [.jscpd.json](../.jscpd.json) が正本です。
+- 上記2ツールはバージョン指定付きの `bunx` による任意実行です。推移依存を含むロックと現行コードでの初回検出結果を確認するまでは、PR・デプロイの必須条件にしません。リリース前や広範囲のリファクタリングで確認し、再現可能な実行環境を確立してから必要に応じてゲート化します。
+- 依存脆弱性は [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により main の依存設定変更時と週次、および手動で検査します。アドバイザリを検出した場合は影響と修正版を調査し、修正は通常のPRで行います。
+- リリース候補のローカル検証は `bun run check:release` でまとめて実行できます。変異テストは独立した作業環境で別途実行し、性能に関係する変更は performance-verify Skill に従って同条件の変更前後を比較します。PR CI の重い検証は追加しません。
+
 ## 結果を記録する際の必須情報
 
 - 対象の Git commit SHA / アプリ version / 実行日 / OS・Bun・Chromium 版
