@@ -1,15 +1,15 @@
+import { reportFrontendException } from "../observability/error-tracking.client";
+import { run } from "../run-action.client";
 import {
   initialize,
   lockVault,
-  report,
   pollSync,
+  report,
   resumeSync,
   useVault,
   watchVault,
 } from "../vault.client";
-import { reportFrontendException } from "../observability/error-tracking.client";
 import { readAutoLockMinutes, subscribeAutoLockMinutes } from "./auto-lock.client";
-import { run } from "../run-action.client";
 
 export function registerServiceWorker(onError: (cause: unknown) => void) {
   if (!("serviceWorker" in navigator)) return;
@@ -23,6 +23,12 @@ export function registerServiceWorker(onError: (cause: unknown) => void) {
   });
 }
 
+const leaving = (event: BeforeUnloadEvent) => {
+  if (!useVault.getState().unsaved) return;
+  event.preventDefault();
+};
+// Lock only this tab on pagehide/BFCache restore so reloading/closing a background tab never locks another open tab.
+const hide = () => run(() => lockVault(false, false));
 export function initializeBrowserApp() {
   run(initialize);
   if (import.meta.env.PROD) registerServiceWorker(report);
@@ -75,12 +81,7 @@ export function subscribeBrowserLifecycle() {
     if (document.hidden) expired();
     else resume();
   };
-  const leaving = (event: BeforeUnloadEvent) => {
-    if (!useVault.getState().unsaved) return;
-    event.preventDefault();
-  };
-  // Lock only this tab on pagehide/BFCache restore so reloading/closing a background tab never locks another open tab.
-  const hide = () => run(() => lockVault(false, false));
+
   const show = (event: PageTransitionEvent) => {
     if (event.persisted) run(() => lockVault(false, false));
     else expired();
@@ -109,11 +110,11 @@ export function subscribeBrowserLifecycle() {
   };
 }
 
+const scope = (state: ReturnType<typeof useVault.getState>) =>
+  state.phase === "open" && state.session?.approved && !state.pendingKeys && state.workspaceId
+    ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
+    : null;
 export function subscribeVaultConnection() {
-  const scope = (state: ReturnType<typeof useVault.getState>) =>
-    state.phase === "open" && state.session?.approved && !state.pendingKeys && state.workspaceId
-      ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
-      : null;
   let close = watchVault();
   const unsubscribe = useVault.subscribe((state, previous) => {
     if (scope(state) === scope(previous)) return;
