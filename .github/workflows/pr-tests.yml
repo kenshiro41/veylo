@@ -21,5 +21,11 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - run: bun run check:structure
+      - run: bun run format --check
+      - run: bun run lint
+      - run: bun run lint:types
+      - run: bun run typecheck
+      - run: bun run test:mutation --check
       - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
       - run: bun run test
