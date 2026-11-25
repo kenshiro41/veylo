@@ -48,6 +48,7 @@ import {
   approveDevice,
   attachmentUrl,
   backup,
+  checkApproval,
   connect,
   connectKeys,
   createSyncedVault,
@@ -1425,4 +1426,46 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
   await unlockWithPasskey();
   expect(useVault.getState().phase).toBe("open");
   expect(useVault.getState().items.some((entry) => entry.title === remoteNote.title)).toBe(true);
+});
+
+it("keeps vault locked and prompts passkey reauthentication when auto-open grant claim returns REAUTH_REQUIRED", async () => {
+  await resetToSetup();
+  const recovery = generateRecoveryKey();
+  const synced = await setupSyncedVault(recovery);
+  synced.vakBytes.fill(0);
+  synced.keys.clear();
+
+  const devId = crypto.randomUUID();
+  let approved = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/login/options"))
+        return Response.json({ challenge: "login-ch", deviceId: devId });
+      if (path === "/api/auth/login/verify" || path === "/api/me")
+        return Response.json({
+          userId: synced.bundle.id,
+          deviceId: devId,
+          approved,
+          hasGrant: true,
+        });
+      if (path === "/api/keys") return Response.json({ bundle: synced.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/devices/grant/options")
+        return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+      return syncPullResponse(path, []);
+    }),
+  );
+
+  passkey.authentication.mockResolvedValueOnce({ id: "cred-1", clientExtensionResults: {} });
+  await connect("login");
+  expect(useVault.getState()).toMatchObject({ phase: "setup", session: { approved: false } });
+
+  approved = true;
+  await expect(checkApproval()).resolves.toBe(true);
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    error: "",
+    approvalNotice: "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
+  });
 });

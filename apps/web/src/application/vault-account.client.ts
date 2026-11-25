@@ -26,7 +26,11 @@ import {
 } from "@veylo/shared";
 import { ApiError, api } from "@veylo/api-client";
 import { writeBackup, readBackup, restoreMissing } from "./backup.client";
-import { DEVICE_REVOKED_NOTICE, isDeviceRevokedError } from "./vault-core.client";
+import {
+  DEVICE_REVOKED_NOTICE,
+  isDeviceRevokedError,
+  isReauthRequiredError,
+} from "./vault-core.client";
 import {
   claimDeviceAccessKey,
   createSelfDeviceGrant,
@@ -278,12 +282,31 @@ export class VaultAccount {
     );
   }
 
+  private async unwrapViaPasskeyAndUploadGrant(
+    target: KeyBundle,
+    credential: PasskeyKey,
+    session: Session,
+    expectedVersion: number,
+  ) {
+    const vakBytes = await unwrapAccessKeyWithPasskey(target, credential);
+    try {
+      await this.maybeUploadSelfGrant(session, vakBytes, expectedVersion);
+      return vakBytes;
+    } catch (error) {
+      vakBytes.fill(0);
+      throw error;
+    }
+  }
+
   private async unwrapWithPrfOrGrant(target: KeyBundle, credential: PasskeyKey, session: Session) {
     const expectedVersion = target.passkeyAccess?.keyVersion ?? 1;
     try {
-      const vakBytes = await unwrapAccessKeyWithPasskey(target, credential);
-      await this.maybeUploadSelfGrant(session, vakBytes, expectedVersion);
-      return vakBytes;
+      return await this.unwrapViaPasskeyAndUploadGrant(
+        target,
+        credential,
+        session,
+        expectedVersion,
+      );
     } catch (error) {
       if (session.hasGrant !== false) {
         const claimed = await this.tryClaimGrant(session, expectedVersion);
@@ -302,6 +325,18 @@ export class VaultAccount {
     return this.tryClaimGrant(session, target.passkeyAccess?.keyVersion ?? 1);
   }
 
+  private async unwrapForAutoOpen(
+    ready: NonNullable<ReturnType<VaultAccount["canAutoOpen"]>>,
+    explicit: boolean,
+  ) {
+    try {
+      return await this.unwrapForOpen(ready.target, ready.proof, ready.session);
+    } catch (error) {
+      if (!explicit && isReauthRequiredError(error)) return;
+      throw error;
+    }
+  }
+
   private async continuePasskeyOpen(explicit = false) {
     const proof = this.runtime.pendingPasskey;
     this.clearPendingPasskey();
@@ -309,7 +344,7 @@ export class VaultAccount {
     const ready = this.canAutoOpen(state, proof);
     if (!ready) return;
     this.actions().assertNotLocked(ready.proof.epoch);
-    const vakBytes = await this.unwrapForOpen(ready.target, ready.proof, ready.session);
+    const vakBytes = await this.unwrapForAutoOpen(ready, explicit);
     if (!vakBytes) {
       if (explicit) throw new Error(MISSING_GRANT_MESSAGE);
       return;
@@ -406,8 +441,16 @@ export class VaultAccount {
     if (this.runtime.sealedVak) return openRuntimeVak(this.runtime.sealedVak);
     if (!recoveryKey) throw new Error("復旧キーを入力してください");
     const vakBytes = await unwrapAccessKeyWithRecovery(bundle, recoveryKey);
-    this.runtime.sealedVak = await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1);
-    return vakBytes;
+    try {
+      this.runtime.sealedVak = await sealRuntimeVak(
+        vakBytes,
+        bundle.passkeyAccess?.keyVersion ?? 1,
+      );
+      return vakBytes;
+    } catch (error) {
+      vakBytes.fill(0);
+      throw error;
+    }
   }
 
   addPasskey = async (recoveryKey?: string, passkeyName?: string) => {

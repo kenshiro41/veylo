@@ -117,14 +117,14 @@ export async function addPasskeyWrapWithAccessKey(
   } finally {
     candidate.clear();
   }
-  const prfOpened = await unlockWithAccessKey(
-    next,
-    await unwrapAccessKeyWithPasskey(next, credential),
-  );
+  const unwrappedVak = await unwrapAccessKeyWithPasskey(next, credential);
+  let prfOpened: Unlocked | undefined;
   try {
+    prfOpened = await unlockWithAccessKey(next, unwrappedVak);
     await verifyKeysMatch(next, prfOpened, current, itemKey);
   } finally {
-    prfOpened.clear();
+    unwrappedVak.fill(0);
+    prfOpened?.clear();
   }
   return next;
 }

@@ -896,3 +896,27 @@ it("enforces challenge one-time consumption, purpose/expiry, session expiry, rep
   ).toBe(false);
   expect((await accounts.deviceById(userB.bundle.id, thirdB.deviceId))?.status).toBe("approved");
 });
+
+it("withholds device grants when session reauthentication has expired and restores access after reauth", async () => {
+  const user = await register();
+  const db = new D1AccountRepository(d1, user.sessionHash, 300_000);
+  expect(
+    await db.enrollDeviceKey(user.bundle.id, user.deviceId, {
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: fp,
+    }),
+  ).toBe(true);
+  const grant = makeGrant(user.deviceId, user.deviceId, 1);
+  expect(await db.upsertSelfGrant(user.bundle.id, user.deviceId, grant)).toBe(true);
+  expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
+
+  await database(d1)
+    .update(schema.sessions)
+    .set({ reauthAt: Date.now() - 301_000 })
+    .where(eq(schema.sessions.id, user.sessionHash));
+  expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
+
+  await db.reauthenticate(user.sessionHash);
+  expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
+});

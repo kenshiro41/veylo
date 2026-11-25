@@ -109,6 +109,22 @@ WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分�
 - 全入力を Zod で検証し、Repository のクエリに所有者を含めます。R2 は所有者の名前空間に固定。Drizzle のバインドパラメータを使用します。
 - 本番は事前生成した公開シェルを静的配信します。開発時 / 事前生成時の SSR も公開シェルだけ。CSP nonce を除き秘密情報を router context / hydration payload に含めません。暗号ライブラリの KDF / 復号はクライアントモジュールに限定。Server Functions で平文を扱いません。
 
+### XSS 発生時の暗号鍵悪用経路と防御境界
+
+Issue #9 の監査に基づき、DOM 描画経路・CSP / Trusted Types・非 extractable `DeviceKeyPair` および `sealedVak` の悪用境界を次のとおり管理します。
+
+1. **未信頼入力から DOM への到達経路**:
+   - React コンポーネントは標準テキストエスケープのみを使用し、`apps/`・`packages/` 内に `dangerouslySetInnerHTML`・`innerHTML`・`outerHTML`・`insertAdjacentHTML`・`document.write`・`eval`・`new Function` は存在しません。
+   - `@blocknote/core` の HTML ペースト解析は独立した不活性ドキュメント（`document.implementation.createHTMLDocument`）上で行われ、リンクは `isValidLink`（危険スキームを空文字へ変換）および `@blocknote/react` の `sanitizeUrl`（`javascript:` を `#` へ変換）で制限されます。
+   - 添付ファイルは `VaultAttachments.attachmentUrl` が `^veylo-file:[0-9a-f-]{36}$` のみを許可し、復号バイト列の先頭マジックバイトから判定した画像 MIME（`image/png`・`image/jpeg`・`image/gif`・`image/webp`）または `application/octet-stream` として Blob URL を生成するため、`text/html` や `image/svg+xml` として実行されません。Notion インポートも危険な URI スキーム除去・外部メディアのリンク化・`.svg`/`.html` の `file` ブロック強制を行います。
+   - ルート・ハッシュリンクは `usePageLinks`（`idSchema` と `^#(page|file)=[UUID]$`）および `useAppLink` / `parseWorkspaceInvitation` で厳格検証し、フラグメントは `history.replaceState` で即座に除去します。`_workspace.tsx` は `ssr: false` であり、hydration payload に秘密情報は含まれません。
+2. **CSP / Trusted Types の現状と制約**:
+   - 静的シェル（`apps/web/pwa.ts`）はインラインスクリプトの SHA-256 ハッシュ、動的シェル（`apps/web/src/server.ts`）はリクエスト単位の 192bit nonce を使用し、本番では `'unsafe-inline'`・`'unsafe-eval'` を許可しません（WASM Argon2id 用 `'wasm-unsafe-eval'` のみ許可）。外部スクリプトは `https://challenges.cloudflare.com/turnstile/v0/api.js` の単一パスに固定し、`object-src 'none'`・`base-uri 'none'`・`frame-ancestors 'none'`・`form-action 'self'` を設定しています。API 応答には `default-src 'none'; frame-ancestors 'none'` を付与します。
+   - Trusted Types の強制（`require-trusted-types-for 'script'`）は、`@blocknote/core`・`@blocknote/react` 内部の `innerHTML` / `dangerouslySetInnerHTML` および Turnstile の動的 `script.src` 代入が未対応であるため未導入です。任意文字列を素通しする既定ポリシーはセキュリティ効果がなく安全上の誤認を招くため追加しません。
+3. **非 extractable `DeviceKeyPair`・`sealedVak` の悪用経路と緩和策**:
+   - `extractable: false` は鍵の平文エクスポートを防ぐものであり、同一オリジン上で実行中の悪意ある JavaScript による Web Crypto API 呼び出し（復号・署名）自体は防ぎません。保管庫の**解除中**または直近5分以内の Passkey 再認証済みセッション中に XSS が発火した場合は、同一オリジン JS による `VAK` / VMK / 平文および `sealedVak` の利用が成立します（脅威モデル対象外）。
+   - 保管庫の**ロック時**（`lockVault`）は `runtime.keys`・`runtime.sealedVak`・`pendingPasskey`・`Y.Doc`・添付 Blob URL を即時破棄し、さらに `/api/devices/grant/options` および `/api/devices/grant/claim` が直近5分以内の Passkey 再認証（`recent(c)` + D1 `accounts(c, true)`）を必須化しています。これにより、ロック後に再認証期限（5分）を過ぎたブラウザ上で同一オリジン JS が実行されても、IndexedDB 内の非 extractable `DeviceKeyPair` と 7日間の認証済みセッション Cookie を組み合わせてサーバーから `DeviceKeyGrant` を取得・`VAK` を無認証復元する経路を遮断しています。また、`addPasskeyWrapWithAccessKey`・`unwrapWithPrfOrGrant`・`resolveVakForSpare` を含む鍵一時バッファは失敗経路を含めて使用後にゼロ化します。
+
 ## Notionインポート
 
 NotionのMarkdown & CSVエクスポートは信頼しない入力としてブラウザ内で処理します。ZIPの絶対パス、親ディレクトリーへの移動、正規化後の重複パスを拒否し、再帰の深さ・エントリー数・入力サイズ・宣言された展開サイズ・実際に展開された累計サイズを制限します。Markdown / CSVの大きさ、CSVの列・セル数、取り込みページ・添付数と、既存の暗号文サイズ上限も検証します。
@@ -131,7 +147,7 @@ NotionのMarkdown & CSVエクスポートは信頼しない入力としてブラ
 
 2026-11-17時点の監査結果（SA-01〜SA-05）は[旧監査報告（固定コミット）](https://github.com/kenshiro41/veylo/blob/c9ca579266c958dcc8a28c8bd10702d1aaedbefb/docs/SECURITY_AUDIT.md)に保存されています。これは**当時のコード・検証条件に対する報告**であり、現行版に未修正の欠陥がすべて残るという意味ではありません。SA-01（認可失効競合）、SA-02（不正GCM同期復旧）、SA-03（userHandle照合）、SA-05（未認証添付キャッシュの検証・隔離・復旧）には現在のコードに回帰テスト・検証経路があります。最新の成否はテストを再実行して判定します。
 
-現行の未完了作業はGitHub Issuesを正本とします。特に[SA-04：保存・回収予算 #17](https://github.com/kenshiro41/veylo/issues/17)、[初回端末の履歴鮮度 #21](https://github.com/kenshiro41/veylo/issues/21)を参照してください。本番/実機/災害復旧の検証は[#18](https://github.com/kenshiro41/veylo/issues/18)、入力fuzzは[#19](https://github.com/kenshiro41/veylo/issues/19)、XSS境界は[#9](https://github.com/kenshiro41/veylo/issues/9)、承認者の信頼アンカーは[#12](https://github.com/kenshiro41/veylo/issues/12)で管理します。これらは自動的に本番の安全性を保証するものではありません。
+現行の未完了作業はGitHub Issuesを正本とします。特に[SA-04：保存・回収予算 #17](https://github.com/kenshiro41/veylo/issues/17)、[初回端末の履歴鮮度 #21](https://github.com/kenshiro41/veylo/issues/21)を参照してください。本番/実機/災害復旧の検証は[#18](https://github.com/kenshiro41/veylo/issues/18)、入力fuzzは[#19](https://github.com/kenshiro41/veylo/issues/19)、承認者の信頼アンカーは[#12](https://github.com/kenshiro41/veylo/issues/12)で管理します。これらは自動的に本番の安全性を保証するものではありません。
 
 ## 検証と運用
 

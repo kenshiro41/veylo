@@ -97,6 +97,7 @@ deviceRoutes.get("/api/devices/socket", async (c) => {
 });
 
 deviceRoutes.post("/api/devices/grant/options", async (c) => {
+  recent(c);
   const { userId, id: sessionId, deviceId } = currentSession(c);
   const challenge = randomToken();
   await issueChallenge(c, "device-grant", challenge, { userId, sessionId, deviceId });
@@ -104,12 +105,13 @@ deviceRoutes.post("/api/devices/grant/options", async (c) => {
 });
 
 deviceRoutes.post("/api/devices/grant/claim", async (c) => {
+  recent(c);
   const { userId, id: sessionId, deviceId } = currentSession(c);
   const ch = await consumeChallenge(c, "device-grant");
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
     throw new HTTPException(400);
   const { deviceProof } = z.object({ deviceProof: deviceProofSchema }).parse(await c.req.json());
-  const db = accounts(c);
+  const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);
   if (!device || device.status !== "approved")
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });

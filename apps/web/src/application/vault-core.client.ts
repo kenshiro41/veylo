@@ -16,6 +16,14 @@ export function isDeviceRevokedError(error: unknown) {
     error.data.error === "DEVICE_REVOKED"
   );
 }
+export function isReauthRequiredError(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    error.status === 403 &&
+    isRecord(error.data) &&
+    error.data.error === "REAUTH_REQUIRED"
+  );
+}
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
 const apiErrorMessages = new Map<unknown, string>([

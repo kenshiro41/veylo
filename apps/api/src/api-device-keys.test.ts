@@ -301,6 +301,78 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
   });
 });
 
+it("rejects stale reauth on grant/options and grant/claim even with a valid ECDSA deviceProof", async () => {
+  const pair = await generateDeviceKeyPair(deviceId);
+  accounts.deviceById.mockResolvedValue({
+    id: deviceId,
+    userId,
+    status: "approved",
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  });
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: vak,
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1000 },
+    device: { id: deviceId, status: "approved" },
+  });
+  expect(await result(await call("/devices/grant/options", {}, "POST", authHeaders))).toEqual({
+    status: 403,
+    body: { error: "REAUTH_REQUIRED" },
+  });
+
+  const { deviceProof } = await makeDeviceProof("device-grant", "claim-ch", deviceId, pair);
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1000 },
+    device: { id: deviceId, status: "approved" },
+  });
+  expect(
+    await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
+  ).toEqual({
+    status: 403,
+    body: { error: "REAUTH_REQUIRED" },
+  });
+  expect(accounts.consumeChallenge).not.toHaveBeenCalled();
+  expect(accounts.getDeviceGrant).not.toHaveBeenCalled();
+
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: Date.now() },
+    device: { id: deviceId, status: "approved" },
+  });
+  expect((await call("/devices/grant/options", {}, "POST", authHeaders)).status).toBe(200);
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: Date.now() },
+    device: { id: deviceId, status: "approved" },
+  });
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    userId,
+    sessionId: session.id,
+    deviceId,
+    challenge: "claim-ch",
+  });
+  accounts.getDeviceGrant.mockResolvedValueOnce({
+    grant,
+    approverSignPublicKey: pair.signPublicKey,
+  });
+  expect(
+    await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
+  ).toEqual({
+    status: 200,
+    body: { grant, approverSignPublicKey: pair.signPublicKey },
+  });
+});
+
 it("registers recovery public key once with dual proof (device + Ed25519)", async () => {
   const pair = await generateDeviceKeyPair(deviceId);
   const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
