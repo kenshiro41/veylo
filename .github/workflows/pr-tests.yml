@@ -35,7 +35,9 @@ jobs:
           # Default to running checks when a comparison or previous run is unavailable.
           echo "run=true" >> "$GITHUB_OUTPUT"
 
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] ||
+            [[ "$(git rev-parse HEAD^1)" != "$BASE_SHA" ]] ||
+            [[ "$(git rev-parse HEAD^2)" != "$AFTER_SHA" ]]; then
             exit 0
           fi
 
