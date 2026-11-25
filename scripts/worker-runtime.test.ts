@@ -229,9 +229,9 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
 }, 15000);
 test("a D1 failure rolls back without ACK and the same mutation can retry after DO eviction", async () => {
   const before = await db
-    .prepare("SELECT revision_id, version FROM items WHERE id = ?")
+    .prepare("SELECT mutation_id, version FROM sync_events WHERE item_id = ? ORDER BY version DESC LIMIT 1")
     .bind(pageId)
-    .first<{ revision_id: string; version: number }>();
+    .first<{ mutation_id: string; version: number }>();
   const events = await count();
   const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
   const mutation = { id: item.revisionId, baseVersion: requireValue(before).version, item };
@@ -264,11 +264,11 @@ test("a D1 failure rolls back without ACK and the same mutation can retry after 
       expect(logged).not.toContain(value);
     expect(await count()).toBe(events);
     expect(
-      await db.prepare("SELECT revision_id, version FROM items WHERE id = ?").bind(pageId).first(),
+      await db.prepare("SELECT mutation_id, version FROM sync_events WHERE item_id = ? ORDER BY version DESC LIMIT 1").bind(pageId).first(),
     ).toEqual(before);
     expect(
       await db
-        .prepare("SELECT count(*) AS count FROM item_revisions WHERE id = ?")
+        .prepare("SELECT count(*) AS count FROM sync_events WHERE mutation_id = ?")
         .bind(mutation.id)
         .first("count"),
     ).toBe(0);

@@ -128,7 +128,7 @@ test.each(["revoke", "logout-all", "expire"])(
     }
     expect((await held.response).status).toBe(401);
     const saved = await db
-      .prepare("SELECT ciphertext FROM items WHERE id = ?")
+      .prepare("SELECT ciphertext FROM sync_events WHERE item_id = ? ORDER BY version DESC LIMIT 1")
       .bind(item.id)
       .first<string>("ciphertext");
     expect(saved).toBeNull();

@@ -76,7 +76,7 @@ it("updates a key bundle with CAS and atomically projects current and historical
         recovery: vault.recovery,
       });
 });
-it("creates exactly one sync event and revision per mutation and rejects mutation ID reuse", async () => {
+it("stores one revision per mutation, replays it and rejects mutation ID reuse", async () => {
   const input = await register();
   const m = mutation(input.bundle.vaults[0].id);
   const saved = await items.push(input.bundle.id, m);
@@ -88,11 +88,9 @@ it("creates exactly one sync event and revision per mutation and rejects mutatio
   const page = await items.pull(input.bundle.id, 0);
   expect(page.events).toHaveLength(1);
   expect(page.more).toBe(false);
-  expect(await database(d1).select().from(schema.itemRevisions)).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ id: m.id, version: 1, ciphertext: m.item }) as unknown,
-    ]) as unknown,
-  );
+  expect(await database(d1).select().from(schema.syncEvents)).toEqual([
+    expect.objectContaining({ mutationId: m.id, version: 1, ciphertext: m.item }) as unknown,
+  ]);
 });
 it("preserves remote content on stale CAS and never discloses or overwrites another account's item", async () => {
   const input = await register();
@@ -114,6 +112,9 @@ it("preserves remote content on stale CAS and never discloses or overwrites anot
   });
   await expect(
     items.push(other.bundle.id, mutation(other.bundle.vaults[0].id, m.item.id)),
+  ).rejects.toThrow("ITEM_NOT_FOUND");
+  await expect(
+    items.push(other.bundle.id, mutation(other.bundle.vaults[0].id, m.item.id, 2)),
   ).rejects.toThrow("ITEM_NOT_FOUND");
   await expect(items.push(other.bundle.id, mutation(vaultId, m.item.id, 2))).rejects.toThrow(
     "ITEM_NOT_FOUND",

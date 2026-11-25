@@ -140,8 +140,6 @@ it("removes only expired auth data and preserves devices, keys, and note history
     schema.passkeys,
     schema.vaults,
     schema.vaultKeys,
-    schema.items,
-    schema.itemRevisions,
     schema.syncEvents,
     schema.workspaces,
     schema.workspaceMembers,

@@ -123,11 +123,18 @@ test("a reconnect reads only the requested page's missed versions in bounded bat
     entries.map(({ item, version }) =>
       db
         .prepare(
-          `insert into items values (?, ?, ?, ?, 1, 1, ?, 0, 0, ?)
-     on conflict(id) do update set revision_id=excluded.revision_id,
-       version=excluded.version,ciphertext=excluded.ciphertext`,
+          `insert into sync_events (item_id, user_id, vault_id, mutation_id, version, ciphertext, navigation_changed)
+           values (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(item.id, legacy.bundle.id, vaultId, item.revisionId, version, JSON.stringify(item)),
+        .bind(
+          item.id,
+          legacy.bundle.id,
+          vaultId,
+          item.revisionId,
+          version,
+          JSON.stringify(item),
+          Number(version === 1),
+        ),
     ),
   );
   let peer = await connect("peer-token", path);

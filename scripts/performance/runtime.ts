@@ -4,7 +4,11 @@ import { applyMigrations } from "../../tests/fixtures/d1-migrations";
 import { createItem } from "../../packages/core/src/index";
 import { setup, encryptItem, itemKey, decryptItem, decode } from "../../packages/crypto/src/index";
 import { tokenHash } from "../../packages/auth/src/index";
-import { encryptedItemSchema, requireValue } from "../../packages/shared/src/index";
+import {
+  encryptedItemSchema,
+  requireValue,
+  type EncryptedItem,
+} from "../../packages/shared/src/index";
 import { z } from "zod";
 import { workerRuntimeConfigSchema } from "../deploy-config";
 import { humanCookie } from "../../tests/fixtures/human";
@@ -170,6 +174,25 @@ function fixturePage(
   return requireValue(pages[mode === "history" ? 0 : 1]);
 }
 
+export function seedRevision(db: D1Database, userId: string, item: EncryptedItem, version: number) {
+  return db
+    .prepare(
+      `INSERT INTO sync_events
+       (user_id, vault_id, mutation_id, item_id, version, ciphertext, workspace_id, navigation_changed)
+       VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM vaults WHERE id = ? AND kind = 'workspace'), ?)`,
+    )
+    .bind(
+      userId,
+      item.vaultId,
+      item.revisionId,
+      item.id,
+      version,
+      JSON.stringify(item),
+      item.vaultId,
+      Number(version === 1 || !item.navigation),
+    );
+}
+
 export async function seed(db: D1Database, devices: number, migrations?: URL) {
   await applyMigrations(db, migrations);
   const { bundle, keys } = await setup(password);
@@ -192,6 +215,7 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
   async function insert(count: number, mode: "initial" | "history" | "delta" | "reconnect") {
     const newPages = mode === "initial";
     const statements: D1PreparedStatement[] = [];
+    const previous = newPages ? 0 : await latestVersion(fixturePage(mode, pages, 0).id);
     for (let index = 0; index < count; index++) {
       const page = fixturePage(mode, pages, index);
       const position = newPages ? index : mode === "history" ? 0 : 1;
@@ -201,33 +225,14 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
         order: position,
         title: mode === "reconnect" ? "Reconnected note" : title,
       });
-      statements.push(
-        newPages
-          ? db
-              .prepare(
-                "INSERT INTO items (id, user_id, vault_id, revision_id, crypto_version, key_version, version, updated_at, deleted, ciphertext) VALUES (?, ?, ?, ?, 1, 1, 1, ?, 0, ?)",
-              )
-              .bind(
-                item.id,
-                bundle.id,
-                vault.id,
-                item.revisionId,
-                item.updatedAt,
-                JSON.stringify(item),
-              )
-          : db
-              .prepare(
-                "UPDATE items SET revision_id = ?, updated_at = ?, version = version + 1, ciphertext = ? WHERE id = ?",
-              )
-              .bind(item.revisionId, item.updatedAt, JSON.stringify(item), item.id),
-      );
+      statements.push(seedRevision(db, bundle.id, item, newPages ? 1 : previous + index + 1));
       if (statements.length === 100) await db.batch(statements.splice(0));
     }
     if (statements.length) await db.batch(statements);
   }
   async function updateBytes() {
     const ciphertext = await db
-      .prepare("SELECT ciphertext FROM items WHERE id = ?")
+      .prepare("SELECT ciphertext FROM sync_events WHERE item_id = ? ORDER BY version DESC LIMIT 1")
       .bind(requireValue(pages[0]).id)
       .first<string>("ciphertext");
     const value = await decryptItem(
@@ -237,10 +242,10 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
     const { crdt } = z.object({ crdt: z.object({ state: z.string() }).optional() }).parse(value);
     return crdt ? decode(crdt.state).byteLength : 0;
   }
-  async function hotVersion() {
+  async function latestVersion(id: string) {
     const row = await db
-      .prepare("SELECT version FROM items WHERE id = ?")
-      .bind(requireValue(pages[0]).id)
+      .prepare("SELECT version FROM sync_events WHERE item_id = ? ORDER BY version DESC LIMIT 1")
+      .bind(id)
       .first<number>("version");
     return requireValue(row);
   }
@@ -249,7 +254,7 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
     ...authentication,
     insert,
     updateBytes,
-    hotVersion,
+    hotVersion: () => latestVersion(requireValue(pages[0]).id),
     hotPageId: requireValue(pages[0]).id,
   };
 }

@@ -57,6 +57,13 @@
       "when": 1795291420911,
       "tag": "0007_sweet_tattoo",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795617057696,
+      "tag": "0008_medical_human_torch",
+      "breakpoints": true
     }
   ]
 }

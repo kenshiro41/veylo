@@ -78,11 +78,21 @@ class Statement implements D1PreparedStatement {
   }
   raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>;
   raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>;
-  async raw<T>(options?: { columnNames?: boolean }) {
+  async raw(options?: { columnNames?: boolean }): Promise<unknown> {
+    if (
+      !options?.columnNames &&
+      /^\s*insert\b/iu.test(this.sql) &&
+      /\breturning\b/iu.test(this.sql)
+    ) {
+      // Drizzle consumes positional rows. Execute the write once, retaining its D1 metadata.
+      const { results } = await this.all<Record<string, unknown>>();
+      await this.plan();
+      return results.map((record) => Object.values(record));
+    }
     const start = performance.now();
     const result = options?.columnNames
-      ? await this.native().raw<T>({ columnNames: true })
-      : await this.native().raw<T>();
+      ? await this.native().raw({ columnNames: true })
+      : await this.native().raw();
     await this.profileRead(performance.now() - start);
     return result;
   }

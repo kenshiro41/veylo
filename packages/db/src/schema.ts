@@ -91,50 +91,18 @@ export const vaultKeys = sqliteTable(
   },
   (t) => [uniqueIndex("vault_keys_version").on(t.vaultId, t.keyVersion)],
 );
-export const items = sqliteTable(
-  "items",
-  {
-    id: text().primaryKey(),
-    userId: text()
-      .notNull()
-      .references(() => users.id),
-    vaultId: text()
-      .notNull()
-      .references(() => vaults.id),
-    revisionId: text().notNull().unique(),
-    cryptoVersion: integer().notNull(),
-    keyVersion: integer().notNull(),
-    version: integer().notNull(),
-    updatedAt: integer().notNull(),
-    deleted: integer({ mode: "boolean" }).notNull(),
-    ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
-  },
-  (t) => [index("items_vault").on(t.vaultId)],
-);
-export const itemRevisions = sqliteTable(
-  "item_revisions",
-  {
-    id: text().primaryKey(),
-    itemId: text()
-      .notNull()
-      .references(() => items.id),
-    userId: text().notNull(),
-    version: integer().notNull(),
-    ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
-    createdAt: integer().notNull(),
-  },
-  (t) => [index("revisions_item").on(t.itemId)],
-);
 export const syncEvents = sqliteTable(
   "sync_events",
   {
-    cursor: integer().primaryKey({ autoIncrement: true }),
+    cursor: integer().primaryKey(),
     userId: text().notNull(),
+    vaultId: text()
+      .notNull()
+      .references(() => vaults.id),
     mutationId: text().notNull().unique(),
     itemId: text().notNull(),
     version: integer().notNull(),
     ciphertext: text({ mode: "json" }).$type<EncryptedItem>().notNull(),
-    createdAt: integer().notNull(),
     workspaceId: text(),
     navigationChanged: integer({ mode: "boolean" }).notNull().default(true),
   },
@@ -143,7 +111,7 @@ export const syncEvents = sqliteTable(
     index("events_navigation_cursor")
       .on(t.userId, t.workspaceId, t.cursor)
       .where(sql`navigation_changed = 1`),
-    index("events_item_version").on(t.itemId, t.version),
+    uniqueIndex("events_item_version").on(t.itemId, t.version),
   ],
 );
 export const challenges = sqliteTable("auth_challenges", {

@@ -21,6 +21,15 @@ const pageEventLimit = 100;
 const pageByteLimit = 1_000_000;
 type HistoryFilter = "navigation" | { pageId: string };
 type HistoryEvent<Item> = Omit<SyncEvent, "item"> & { item: Item };
+const latestPageCursor = (itemId: string) => sql`(
+  select cursor from sync_events where item_id = ${itemId} order by version desc limit 1
+)`;
+const navigationPrevious = sql<number | null>`case when navigation_changed = 1 then coalesce((
+  select prev.cursor from sync_events prev
+  where prev.user_id = sync_events.user_id and prev.workspace_id is sync_events.workspace_id
+    and prev.navigation_changed = 1 and prev.cursor < sync_events.cursor
+  order by prev.cursor desc limit 1
+), 0) end`;
 const historyItem = sql`${schema.syncEvents.ciphertext}`.mapWith(schema.syncEvents.ciphertext);
 const navigationItem = sql`case when json_type(ciphertext, '$.navigation') = 'object' then
   json_object('id', item_id, 'vaultId', json_extract(ciphertext, '$.vaultId'),
@@ -69,81 +78,64 @@ export class D1ItemRepository implements ItemRepository {
   ) {
     this.db = database(binding);
   }
-  private event(userId: string, mutationId: string, authorized: ReturnType<typeof sql>) {
-    return this.db
+  async push(userId: string, mutation: Mutation, actorId = userId) {
+    const e = mutation.item;
+    const navigation = JSON.stringify([e.deleted, e.keyVersion, e.navigation]);
+    const writableVault = sql`v.id = ${e.vaultId} and v.user_id = ${userId}
+      and v.deleted = 0 and v.key_version = ${e.keyVersion}
+      and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)}
+      and ${sessionCondition(this.sessionId, actorId)}`;
+    // Resolve the page ID globally before checking scope, including for base version zero.
+    const inserted = await this.db
+      .insert(schema.syncEvents)
+      .select(sql`select null, v.user_id, v.id, ${mutation.id}, ${e.id},
+        ${mutation.baseVersion + 1}, ${JSON.stringify(e)},
+        case when v.kind = 'workspace' then v.id end,
+        (previous.cursor is null or ${e.navigation === undefined ? 1 : 0}
+          or json_extract(previous.ciphertext, '$.deleted', '$.keyVersion', '$.navigation') is not ${navigation})
+      from vaults v left join sync_events previous on previous.cursor = ${latestPageCursor(e.id)}
+      where ${writableVault} and coalesce(previous.version, 0) = ${mutation.baseVersion}
+        and (previous.cursor is null or (previous.user_id = v.user_id and previous.vault_id = v.id))`)
+      .onConflictDoNothing({ target: schema.syncEvents.mutationId })
+      .returning({
+        cursor: schema.syncEvents.cursor,
+        version: schema.syncEvents.version,
+        navigationPrevious,
+      })
+      .all();
+    const saved = inserted.at(0);
+    if (saved) {
+      const { cursor, version } = saved;
+      const event: SyncEvent = { cursor, version, mutationId: mutation.id, item: e };
+      return { ok: true as const, event, navigationPrevious: saved.navigationPrevious };
+    }
+    const replay = await this.db
       .select({
         cursor: schema.syncEvents.cursor,
         mutationId: schema.syncEvents.mutationId,
         version: schema.syncEvents.version,
         ciphertext: schema.syncEvents.ciphertext,
-        navigationPrevious: sql<number | null>`case when navigation_changed = 1 then coalesce((
-          select prev.cursor from sync_events prev
-          where prev.user_id = sync_events.user_id and prev.workspace_id is sync_events.workspace_id
-            and prev.navigation_changed = 1 and prev.cursor < sync_events.cursor
-          order by prev.cursor desc limit 1
-        ), 0) end`,
+        navigationPrevious,
       })
       .from(schema.syncEvents)
       .where(
         and(
           eq(schema.syncEvents.userId, userId),
-          eq(schema.syncEvents.mutationId, mutationId),
-          sql`(changes() = 1 or ${authorized})`,
+          eq(schema.syncEvents.mutationId, mutation.id),
+          sql`exists (select 1 from vaults v where ${writableVault})`,
         ),
-      );
-  }
-  async push(userId: string, mutation: Mutation, actorId = userId) {
-    const e = mutation.item;
-    const row = {
-      revisionId: e.revisionId,
-      cryptoVersion: e.cryptoVersion,
-      keyVersion: e.keyVersion,
-      version: mutation.baseVersion + 1,
-      updatedAt: e.updatedAt,
-      deleted: e.deleted,
-      ciphertext: e,
-    };
-    const authorized = sql`exists (select 1 from vaults v where v.id = ${e.vaultId}
-      and v.user_id = ${userId} and v.deleted = 0 and v.key_version = ${e.keyVersion}
-      and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)})
-      and ${sessionCondition(this.sessionId, actorId)}`;
-    const fresh = sql`not exists (select 1 from sync_events
-      where mutation_id = ${mutation.id} and user_id = ${userId})`;
-    const write =
-      mutation.baseVersion === 0
-        ? this.db
-            .insert(schema.items)
-            .select(sql`select ${e.id}, ${userId}, ${e.vaultId},
-        ${e.revisionId}, ${e.cryptoVersion}, ${e.keyVersion}, ${row.version}, ${e.updatedAt},
-        ${Number(e.deleted)}, ${JSON.stringify(e)} where ${fresh} and ${authorized}`)
-            .onConflictDoNothing()
-        : this.db
-            .update(schema.items)
-            // Reassigning the primary key makes SQLite recheck every revision's foreign key.
-            .set(row)
-            .where(
-              and(
-                eq(schema.items.id, e.id),
-                eq(schema.items.userId, userId),
-                eq(schema.items.vaultId, e.vaultId),
-                eq(schema.items.version, mutation.baseVersion),
-                fresh,
-                authorized,
-              ),
-            );
-    // The trigger records history during the CAS. Replays check current authorization in the batch.
-    const [, events] = await this.db.batch([write, this.event(userId, mutation.id, authorized)]);
-    const saved = events.at(0);
-    if (saved) {
+      )
+      .get();
+    if (replay) {
       const event: SyncEvent = {
-        cursor: saved.cursor,
-        mutationId: saved.mutationId,
-        version: saved.version,
-        item: saved.ciphertext,
+        cursor: replay.cursor,
+        mutationId: replay.mutationId,
+        version: replay.version,
+        item: replay.ciphertext,
       };
       if (event.item.vaultId !== e.vaultId) throw new Error("ITEM_NOT_FOUND");
       assertReplay(event, mutation);
-      return { ok: true as const, event, navigationPrevious: saved.navigationPrevious };
+      return { ok: true as const, event, navigationPrevious: replay.navigationPrevious };
     }
     return this.readConflict(userId, actorId, e);
   }
@@ -157,15 +149,15 @@ export class D1ItemRepository implements ItemRepository {
           actorId,
           true,
         ).mapWith(Boolean),
-        current: { item: schema.items.ciphertext, version: schema.items.version },
+        current: { item: schema.syncEvents.ciphertext, version: schema.syncEvents.version },
       })
       .from(schema.vaults)
       .leftJoin(
-        schema.items,
+        schema.syncEvents,
         and(
-          eq(schema.items.id, e.id),
-          eq(schema.items.userId, userId),
-          eq(schema.items.vaultId, schema.vaults.id),
+          eq(schema.syncEvents.cursor, latestPageCursor(e.id)),
+          eq(schema.syncEvents.userId, userId),
+          eq(schema.syncEvents.vaultId, schema.vaults.id),
         ),
       )
       .where(

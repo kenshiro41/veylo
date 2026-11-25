@@ -10,7 +10,15 @@ import {
 } from "../../packages/crypto/src/index";
 import { createItem, pageMetadata } from "../../packages/core/src/index";
 import { pageSocketMessageSchema, pullSchema, requireValue } from "../../packages/shared/src/index";
-import { buildWorker, createRuntime, type Metric, origin, password, seed } from "./runtime";
+import {
+  buildWorker,
+  createRuntime,
+  type Metric,
+  origin,
+  password,
+  seed,
+  seedRevision,
+} from "./runtime";
 import { summary, type Result } from "./report";
 
 const samples = 30;
@@ -90,10 +98,12 @@ async function prepare(worker: string, details: boolean, metrics: Metric[], sele
         ? await encryptPageMetadata(key, ref, pageMetadata.parse(item))
         : undefined;
       const encrypted = await encryptItem(key, vaultId, 1, item.id, item, false, navigation);
-      await db
-        .prepare("insert into items values (?, ?, ?, ?, 1, 1, 1, 0, 0, ?)")
-        .bind(item.id, bundle.id, vaultId, encrypted.revisionId, JSON.stringify(encrypted))
-        .run();
+      const seedPage = selective
+        ? seedRevision(db, bundle.id, encrypted, 1)
+        : db
+            .prepare("insert into items values (?, ?, ?, ?, 1, 1, 1, 0, 0, ?)")
+            .bind(item.id, bundle.id, vaultId, encrypted.revisionId, JSON.stringify(encrypted));
+      await seedPage.run();
       const cursor = await db
         .prepare("select cursor from sync_events where item_id=?")
         .bind(item.id)

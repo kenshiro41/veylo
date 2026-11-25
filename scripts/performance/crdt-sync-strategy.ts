@@ -22,7 +22,7 @@ import {
   type EncryptedItem,
   type SyncEvent,
 } from "../../packages/shared/src/index";
-import { buildWorker, createRuntime, origin, password, seed, type Metric } from "./runtime";
+import { buildWorker, createRuntime, origin, password, seed, seedRevision, type Metric } from "./runtime";
 
 type Strategy = "baseline" | "optionA" | "optionC" | "optionB_proto";
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
@@ -441,10 +441,7 @@ async function runContinuousTyping(worker: string, strategy: Strategy, details: 
     version: 1,
     baseItem,
   });
-  await db
-    .prepare("INSERT INTO items VALUES (?, ?, ?, ?, 1, 1, 1, ?, 0, ?)")
-    .bind(baseItem.id, env.bundle.id, vaultId, initialItem.revisionId, initialItem.updatedAt, JSON.stringify(initialItem))
-    .run();
+  await seedRevision(db, env.bundle.id, initialItem, 1).run();
   await applyStrategyItem(strategy, key, peerDoc, initialItem);
 
   const sender = await connectSocket(runtime, cookies[0]);
@@ -522,10 +519,7 @@ async function runLongLivedPage(worker: string, strategy: Strategy, details: boo
     version: 1,
     baseItem,
   });
-  await db
-    .prepare("INSERT INTO items VALUES (?, ?, ?, ?, 1, 1, 1, ?, 0, ?)")
-    .bind(baseItem.id, env.bundle.id, vaultId, v1Item.revisionId, v1Item.updatedAt, JSON.stringify(v1Item))
-    .run();
+  await seedRevision(db, env.bundle.id, v1Item, 1).run();
   await applyStrategyItem(strategy, key, peerDoc, v1Item);
 
   let lastCheckpoint = v1Item;
@@ -550,11 +544,7 @@ async function runLongLivedPage(worker: string, strategy: Strategy, details: boo
       baseItem,
     });
     if (strategy === "optionB_proto" && v % CHECKPOINT_INTERVAL === 1) lastCheckpoint = enc;
-    batch.push(
-      db
-        .prepare("UPDATE items SET revision_id = ?, updated_at = ?, version = ?, ciphertext = ? WHERE id = ?")
-        .bind(enc.revisionId, enc.updatedAt, v, JSON.stringify(enc), baseItem.id),
-    );
+    batch.push(seedRevision(db, env.bundle.id, enc, v));
     if (batch.length === 25) await db.batch(batch.splice(0));
   }
   if (batch.length) await db.batch(batch);
@@ -640,10 +630,7 @@ async function runConcurrentTwoDevice(worker: string, strategy: Strategy, detail
     version: 1,
     baseItem,
   });
-  await db
-    .prepare("INSERT INTO items VALUES (?, ?, ?, ?, 1, 1, 1, ?, 0, ?)")
-    .bind(baseItem.id, env.bundle.id, vaultId, v1.revisionId, v1.updatedAt, JSON.stringify(v1))
-    .run();
+  await seedRevision(db, env.bundle.id, v1, 1).run();
   await applyStrategyItem(strategy, key, docB, v1);
 
   const sockA = await connectSocket(runtime, cookies[0]);
@@ -770,10 +757,7 @@ async function runLongOfflineRecovery(worker: string, strategy: Strategy, detail
     version: 1,
     baseItem,
   });
-  await db
-    .prepare("INSERT INTO items VALUES (?, ?, ?, ?, 1, 1, 1, ?, 0, ?)")
-    .bind(baseItem.id, env.bundle.id, vaultId, v1.revisionId, v1.updatedAt, JSON.stringify(v1))
-    .run();
+  await seedRevision(db, env.bundle.id, v1, 1).run();
   await applyStrategyItem(strategy, key, docB, v1);
 
   const batch: D1PreparedStatement[] = [];
@@ -790,11 +774,7 @@ async function runLongOfflineRecovery(worker: string, strategy: Strategy, detail
       txDelta,
       baseItem,
     });
-    batch.push(
-      db
-        .prepare("UPDATE items SET revision_id = ?, updated_at = ?, version = ?, ciphertext = ? WHERE id = ?")
-        .bind(enc.revisionId, enc.updatedAt, v, JSON.stringify(enc), baseItem.id),
-    );
+    batch.push(seedRevision(db, env.bundle.id, enc, v));
     if (batch.length === 25) await db.batch(batch.splice(0));
   }
   if (batch.length) await db.batch(batch);

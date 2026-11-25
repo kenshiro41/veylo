@@ -216,10 +216,10 @@ const groups: [string, string, [string, string][]][] = [
     "packages/db/src/db",
     [
       ["mutation.baseVersion + 1", "mutation.baseVersion + 2"],
-      ["eq(schema.items.version, mutation.baseVersion)", "sql`1 = 1`"],
+      ["coalesce(previous.version, 0) = ${mutation.baseVersion}", "1 = 1"],
       [
-        "eq(schema.items.userId, userId),\n                eq(schema.items.vaultId, e.vaultId)",
-        "sql`1 = 1`,\n                eq(schema.items.vaultId, e.vaultId)",
+        "previous.user_id = v.user_id and previous.vault_id = v.id",
+        "1 = 1",
       ],
       ["Number(rows.at(-1)?.checkpoint) > last", "Number(rows.at(-1)?.checkpoint) >= last"],
       ["state.checkpoint === null || (filter && state.checkpoint !== cursor)", "false"],
@@ -297,8 +297,6 @@ const equivalentReason = (file: string, from: string) => {
     from === "if (!connected.approved) return;"
   )
     return "connect stores session.approved in state before calling syncNow, which independently refuses to sync an unapproved device.";
-  if (file === "packages/db/src/index.ts" && from.startsWith("eq(schema.items.userId, userId),"))
-    return "For reachable repository states, an item's userId is its vault's owner. The CAS still matches vaultId and its authorized subquery requires that vault's owner to equal userId. No API transfers vault ownership; corrupt internal rows are outside this equivalence.";
 };
 async function run(test: string | undefined, name: string) {
   const report = resolve(directory, `${name}.json`);

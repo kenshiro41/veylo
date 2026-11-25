@@ -1,7 +1,7 @@
 import { type D1Database } from "@cloudflare/workers-types";
 import { pullSchema, requireValue } from "../../packages/shared/src/index";
 import { encryptedItem } from "../../tests/fixtures/encrypted";
-import { buildWorker, createRuntime, type Metric, origin, seed } from "./runtime";
+import { buildWorker, createRuntime, type Metric, origin, seed, seedRevision } from "./runtime";
 
 async function seedEvents(db: D1Database, count: number, workspaces: number, mixed = false) {
   const { bundle, tokens, clearance } = await seed(db, 1);
@@ -31,74 +31,17 @@ async function seedEvents(db: D1Database, count: number, workspaces: number, mix
       cursor: index + 1,
       bytes: encoder.encode(ciphertext).byteLength,
     });
-    statements.push(
-      db
-        .prepare("INSERT INTO items VALUES (?, ?, ?, ?, 1, 1, 1, 0, 0, ?)")
-        .bind(item.id, bundle.id, vaultId, item.revisionId, ciphertext),
-    );
+    statements.push(seedRevision(db, bundle.id, item, 1));
     if (statements.length === 100) await db.batch(statements.splice(0));
   }
   if (statements.length) await db.batch(statements);
   return {
-    userId: bundle.id,
     headers: { Cookie: `veylo_session=${requireValue(tokens[0])}; veylo_human=${clearance}` },
     scopes: [
       { name: "personal", workspace: undefined, events: requireValue(events.get(personal)) },
       { name: "shared", workspace: shared[0], events: requireValue(events.get(shared[0])) },
     ],
   };
-}
-
-async function measureWorkspaceIndex(worker: string) {
-  const runtime = await createRuntime(worker, false, [], 0);
-  try {
-    const db = await runtime.getD1Database("DB");
-    const fixture = await seedEvents(db, 10_000, 20);
-    const scope = requireValue(fixture.scopes.find((entry) => entry.name === "shared"));
-    const before = await db.prepare("SELECT 1").run();
-    await db.prepare("ALTER TABLE sync_events ADD COLUMN vault_id TEXT").run();
-    const backfill = await db
-      .prepare(`UPDATE sync_events SET vault_id = (
-      SELECT vault_id FROM items WHERE items.id = sync_events.item_id
-    )`)
-      .run();
-    const index = await db
-      .prepare(`CREATE INDEX events_user_vault_cursor
-      ON sync_events (user_id, vault_id, cursor)`)
-      .run();
-    const candidates = `SELECT cursor, length(cast(ciphertext AS blob)) AS size FROM sync_events
-      WHERE user_id = ? AND vault_id = ? AND cursor >= ? ORDER BY cursor LIMIT 102`;
-    const args = [fixture.userId, requireValue(scope.workspace), 0];
-    const plan = await db
-      .prepare(`EXPLAIN QUERY PLAN ${candidates}`)
-      .bind(...args)
-      .all<{ detail: string }>();
-    const result = await db
-      .prepare(candidates)
-      .bind(...args)
-      .all<{ cursor: number }>();
-    if (
-      result.results.map((row) => row.cursor).join() !==
-      scope.events
-        .slice(0, 102)
-        .map((event) => event.cursor)
-        .join()
-    )
-      throw new Error("Workspace index changed the cursor sequence");
-    return {
-      count: 10_000,
-      workspaces: 20,
-      prototype: "workspace index",
-      plan: plan.results.map((row) => row.detail),
-      candidateRowsRead: result.meta.rows_read,
-      backfillRowsRead: backfill.meta.rows_read,
-      backfillRowsWritten: backfill.meta.rows_written,
-      indexRowsWritten: index.meta.rows_written,
-      databaseBytes: { before: before.meta.size_after, after: index.meta.size_after },
-    };
-  } finally {
-    await runtime.dispose();
-  }
 }
 
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
@@ -238,4 +181,4 @@ for (const scenario of [
   results.push(await measure(worker, scenario, false));
   results.push(await measure(worker, scenario, true));
 }
-console.log(JSON.stringify([...results, await measureWorkspaceIndex(worker)], null, 2));
+console.log(JSON.stringify(results, null, 2));
