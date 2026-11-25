@@ -25,7 +25,11 @@ import {
   open,
   seal,
 } from "../packages/crypto/src/index";
-import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/pages/page-crdt.client";
+import {
+  editPage,
+  loadPage,
+  snapshotPage,
+} from "../apps/web/src/application/pages/page-crdt.client";
 registerFixtureHooks();
 it("automatically merges encrypted CRDT conflicts and retries from the remote version", async () => {
   const item = createItem();

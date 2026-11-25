@@ -28,29 +28,29 @@ Web 内では Application の account・attachments・backup・devices・lifecyc
 
 サーバー接続は `VaultAccount` が扱い、ローカル保管庫の解除と鍵の寿命は `VaultLifecycle` が扱います。受信した鍵束は候補として保存し、ブラウザーで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。状態所有・キャッシュ境界・ロック破棄の詳細は [フロントエンド状態所有とキャッシュ境界設計](STATE_OWNERSHIP.md)、同期状態遷移・再接続・競合復旧の単一責務境界は [同期状態遷移と責務設計](SYNC_STATE_MACHINE.md)、認証フローは [認証・保管庫・復旧](AUTHENTICATION.md) を参照してください。
 
-| モジュール                                                                     | 所有する責務 |
+| モジュール                                                                | 所有する責務                                                                      |
 | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ui/app.client`                                                           | 保管庫の段階に応じた画面の組立て、表示中パネル、初回の復旧キー表示 |
-| `ui/hooks/use-app-lifecycle`                                              | React のマウント・アンマウント、ロック通知、テーマの表示 |
-| `application/lifecycle/browser-lifecycle.client`                          | 初期化、自動ロック、定期同期、購読スコープ、ブラウザイベントと後始末 |
-| `application/lifecycle/auto-lock.client`                                  | 自動ロック時間の許容値・既定値・非機密設定の保存と変更通知 |
-| `application/app-link.client`                                             | 招待・端末承認リンクの解析と検証 |
-| `application/pages/page-search.client`                                    | メモ本文・添付名・タグ・タイトルの検索文字列と一致判定 |
-| `ui/account/gate.client`                                                  | 保管庫作成・解除の入力と表示 |
-| `ui/workspaces/workspace.client`                                          | レイアウト、幅変更、モバイル表示、ページ一覧の導出 |
-| `ui/pages/sidebar.client`                                                 | 検索・絞込み、内部のPageTreeが階層開閉・並べ替えを所有 |
-| `ui/editor/document.client`                                               | propsから文書・プロパティを描画するステートレスな表示 |
-| `ui/hooks/use-page-links`                                                 | ハッシュと内部リンク、添付ダウンロードとURLの寿命 |
-| `ui/settings/settings.client` / `ui/workspaces/workspace-settings.client` | 設定とワークスペース操作。それぞれのフォームが入力を所有 |
-| `ui/panels.client` / `ui/settings/restore.client`                         | ダイアログの切替と、履歴・競合・削除・復元ごとの状態・非同期取得 |
-| `application/account/passkeys.client`                                     | WebAuthn登録・ログイン・再認証、クライアント内のPRF鍵導出 |
-| `application/backup/backup.client`                                        | バックアップ生成・検証・不足レコードの原子的な復元 |
-| `application/notion-import/notion-import-storage.client`                  | 添付参照の置換、検証・暗号化、取込レコードの一括保存 |
+| `ui/app.client`                                                           | 保管庫の段階に応じた画面の組立て、表示中パネル、初回の復旧キー表示                |
+| `ui/hooks/use-app-lifecycle`                                              | React のマウント・アンマウント、ロック通知、テーマの表示                          |
+| `application/lifecycle/browser-lifecycle.client`                          | 初期化、自動ロック、定期同期、購読スコープ、ブラウザイベントと後始末              |
+| `application/lifecycle/auto-lock.client`                                  | 自動ロック時間の許容値・既定値・非機密設定の保存と変更通知                        |
+| `application/app-link.client`                                             | 招待・端末承認リンクの解析と検証                                                  |
+| `application/pages/page-search.client`                                    | メモ本文・添付名・タグ・タイトルの検索文字列と一致判定                            |
+| `ui/account/gate.client`                                                  | 保管庫作成・解除の入力と表示                                                      |
+| `ui/workspaces/workspace.client`                                          | レイアウト、幅変更、モバイル表示、ページ一覧の導出                                |
+| `ui/pages/sidebar.client`                                                 | 検索・絞込み、内部のPageTreeが階層開閉・並べ替えを所有                            |
+| `ui/editor/document.client`                                               | propsから文書・プロパティを描画するステートレスな表示                             |
+| `ui/hooks/use-page-links`                                                 | ハッシュと内部リンク、添付ダウンロードとURLの寿命                                 |
+| `ui/settings/settings.client` / `ui/workspaces/workspace-settings.client` | 設定とワークスペース操作。それぞれのフォームが入力を所有                          |
+| `ui/panels.client` / `ui/settings/restore.client`                         | ダイアログの切替と、履歴・競合・削除・復元ごとの状態・非同期取得                  |
+| `application/account/passkeys.client`                                     | WebAuthn登録・ログイン・再認証、クライアント内のPRF鍵導出                         |
+| `application/backup/backup.client`                                        | バックアップ生成・検証・不足レコードの原子的な復元                                |
+| `application/notion-import/notion-import-storage.client`                  | 添付参照の置換、検証・暗号化、取込レコードの一括保存                              |
 | `application/sync/vault-sync.client`                                      | 同期スケジューリング・合流、`push`/`pull`/`catchUp` 調整、CRDT 自動統合、公開状態 |
 | `application/sync/page-socket.client`                                     | WebSocket の再接続・バックオフ・429 抑止・Turnstile/401 検証・HTTP フォールバック |
-| `application/sync/vault-stream.client`                                    | 選択購読ストリームの差分適用・欠落追いつき・単調 `navigation-cursor` 管理 |
-| `application/observability/error-tracking.client`                         | 本番限定の PostHog 例外分類・許可リスト方式のサニタイズ・レート制限 |
-| `packages/sync`                                                           | `withSyncLock` による直列化、outbox 集約・ACK 照合・単調版管理・pull 適用 |
+| `application/sync/vault-stream.client`                                    | 選択購読ストリームの差分適用・欠落追いつき・単調 `navigation-cursor` 管理         |
+| `application/observability/error-tracking.client`                         | 本番限定の PostHog 例外分類・許可リスト方式のサニタイズ・レート制限               |
+| `packages/sync`                                                           | `withSyncLock` による直列化、outbox 集約・ACK 照合・単調版管理・pull 適用         |
 
 画面間で使う表示部品は `ui/components.client`、パネルの型は `ui/panel` に置き、機能からアプリ本体への逆向きのimportを避けます。Notionの保存モジュールは開始時から読み込める軽量な依存に保ち、CRDTは解除時に読み込まれた同じモジュールを利用します。機能の分割によりオフライン操作に新たなコード取得を要求しません。
 

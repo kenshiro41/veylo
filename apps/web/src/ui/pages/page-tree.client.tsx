@@ -111,7 +111,11 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
     if (target) run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
   };
   const visible = pages.flatMap((item) => {
-    if ((favorites && !item.favorite) || (tag && !item.tags.includes(tag)) || !matchesPageSearch(item, search))
+    if (
+      (favorites && !item.favorite) ||
+      (tag && !item.tags.includes(tag)) ||
+      !matchesPageSearch(item, search)
+    )
       return [];
     const lineage = ancestors(item, pageById);
     if (!filtering && collapsed.size && [...lineage].some((id) => collapsed.has(id))) return [];

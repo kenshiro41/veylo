@@ -31,7 +31,11 @@ import {
   newWorkspace,
   rotateWorkspace,
 } from "../packages/crypto/src/index";
-import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/pages/page-crdt.client";
+import {
+  editPage,
+  loadPage,
+  snapshotPage,
+} from "../apps/web/src/application/pages/page-crdt.client";
 registerFixtureHooks();
 it("SA-02: preserves pending shared edits and merges a valid repair after key rotation", async () => {
   const sharedKeys = new Map(initial.keys);

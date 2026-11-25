@@ -9,7 +9,10 @@ import {
 import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
 import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { itemSchema } from "@veylo/core";
-import { isQuarantinableAttachmentFailure, verifyAttachment } from "../attachments/attachment-validation.client";
+import {
+  isQuarantinableAttachmentFailure,
+  verifyAttachment,
+} from "../attachments/attachment-validation.client";
 
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)

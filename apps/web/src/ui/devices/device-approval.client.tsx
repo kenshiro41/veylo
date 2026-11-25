@@ -4,7 +4,12 @@ import { api, ApiError } from "@veylo/api-client";
 import { computeDeviceFingerprint } from "@veylo/crypto";
 import { type Device, formatVerificationCode } from "@veylo/shared";
 import { type ChangeEvent, type SubmitEvent, useEffect, useState } from "react";
-import { approveDevice, recoverDevice, rejectDevice, useVault } from "../../application/vault.client";
+import {
+  approveDevice,
+  recoverDevice,
+  rejectDevice,
+  useVault,
+} from "../../application/vault.client";
 import { Field, Modal } from "../components.client";
 import { Icon } from "../icon";
 import { queryKeys } from "../query-client";

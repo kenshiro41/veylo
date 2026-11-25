@@ -16,7 +16,11 @@ import Workspace from "./workspaces/workspace.client";
 import Panels from "./panels.client";
 import TurnstileChallenge from "./account/turnstile.client";
 import { WorkspaceInvitationDialog } from "./workspaces/workspace-invitation.client";
-import { DeviceApprovalBanner, DeviceApprovalDialog, PendingApprovalModal } from "./devices/devices.client";
+import {
+  DeviceApprovalBanner,
+  DeviceApprovalDialog,
+  PendingApprovalModal,
+} from "./devices/devices.client";
 import { useDeviceNotifications } from "./hooks/use-device-notifications";
 import { type AppLink } from "../application/app-link.client";
 import { useAppLink } from "./hooks/use-app-link";

@@ -32,7 +32,11 @@ import {
   personalWorkspace,
   statusFrame,
 } from "./fixtures/socket";
-import { editPage, loadPage, snapshotPage } from "../apps/web/src/application/pages/page-crdt.client";
+import {
+  editPage,
+  loadPage,
+  snapshotPage,
+} from "../apps/web/src/application/pages/page-crdt.client";
 
 registerFixtureHooks();
 

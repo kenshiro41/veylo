@@ -6,7 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import NotionImportForm from "./notion-import.client";
 
 const actions = vi.hoisted(() => ({ prepare: vi.fn(), save: vi.fn(), report: vi.fn() }));
-vi.mock("../../application/notion-import/notion-import.client", () => ({ prepareNotionImport: actions.prepare }));
+vi.mock("../../application/notion-import/notion-import.client", () => ({
+  prepareNotionImport: actions.prepare,
+}));
 vi.mock("../../application/vault.client", () => ({
   importNotion: actions.save,
   report: actions.report,
