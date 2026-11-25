@@ -1,5 +1,5 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
-import css from "../styles.css?url";
+import css from "@/styles.css?url";
 export const Route = createRootRoute({
   head: () => ({
     meta: [

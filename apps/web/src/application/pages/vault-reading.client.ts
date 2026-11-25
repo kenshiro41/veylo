@@ -1,11 +1,11 @@
-import { type VaultRuntime, db, useVault, isWorkspaceReadOnly } from "../vault-state.client";
-import { type VaultActions } from "../vault-actions.client";
-import { type PageDocument } from "./page-crdt.client";
+import { type VaultRuntime, db, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type LocalItem } from "@veylo/storage";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, requireValue, navigationEventSchema } from "@veylo/shared";
 import { itemSchema, pageHierarchy, pageMetadata, type Item } from "@veylo/core";
-import { navigationPrefix, openNavigation } from "../sync/vault-stream.client";
+import { navigationPrefix, openNavigation } from "@/application/sync/vault-stream.client";
 const set = useVault.setState;
 export class VaultReading {
   constructor(

@@ -2,9 +2,9 @@ const lock = () => run(lockVault);
 const createPage = () => run(() => add());
 const changeWorkspace: NonNullable<ComponentProps<typeof Selector>["onChange"]> = (value: string) =>
   run(() => switchWorkspace(value));
-import { PageTree } from "./page-tree.client";
+import { PageTree } from "@/ui/pages/page-tree.client";
 import { type ComponentProps, type ReactNode, useState } from "react";
-import { type Panel } from "../panel";
+import { type Panel } from "@/ui/panel";
 import { type Item } from "@veylo/core";
 import { useShallow } from "zustand/react/shallow";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -17,11 +17,11 @@ import {
   switchWorkspace,
   lockVault,
   isWorkspaceReadOnly,
-} from "../../application/vault.client";
-import { Brand, IconButton, SecurityIcon } from "../components.client";
-import { Icon } from "../icon";
-import { run } from "../hooks/use-async-action";
-import { sortedTags } from "../hooks/use-vault-selector";
+} from "@/application/vault.client";
+import { Brand, IconButton, SecurityIcon } from "@/ui/components.client";
+import { Icon } from "@/ui/icon";
+import { run } from "@/ui/hooks/use-async-action";
+import { sortedTags } from "@/ui/hooks/use-vault-selector";
 const messages = { "ja-JP": jaJP };
 function useSidebarModel({
   choose,

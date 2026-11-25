@@ -12,7 +12,7 @@ import {
   commitDeviceIdentity,
   loadDeviceIdentity,
   prepareDeviceIdentity,
-} from "../devices/device-identity.client";
+} from "@/application/devices/device-identity.client";
 
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 type Registration = Awaited<ReturnType<typeof startRegistration>>;

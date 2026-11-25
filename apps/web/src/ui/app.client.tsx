@@ -4,28 +4,28 @@ import { type Session } from "@veylo/shared";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { Button } from "@astryxdesign/core/Button";
-import { useVault } from "../application/vault.client";
-import { Brand, Modal, ErrorNotice } from "./components.client";
-import { Icon } from "./icon";
-import { useAppLifecycle, useTheme } from "./hooks/use-app-lifecycle";
-import { usePageNavigation } from "./hooks/use-page-navigation";
-import { type Panel } from "./panel";
-import { createQueryClient, queryKeys } from "./query-client";
-import Gate from "./account/gate.client";
-import Workspace from "./workspaces/workspace.client";
-import Panels from "./panels.client";
-import TurnstileChallenge from "./account/turnstile.client";
-import { WorkspaceInvitationDialog } from "./workspaces/workspace-invitation.client";
+import { useVault } from "@/application/vault.client";
+import { Brand, Modal, ErrorNotice } from "@/ui/components.client";
+import { Icon } from "@/ui/icon";
+import { useAppLifecycle, useTheme } from "@/ui/hooks/use-app-lifecycle";
+import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
+import { type Panel } from "@/ui/panel";
+import { createQueryClient, queryKeys } from "@/ui/query-client";
+import Gate from "@/ui/account/gate.client";
+import Workspace from "@/ui/workspaces/workspace.client";
+import Panels from "@/ui/panels.client";
+import TurnstileChallenge from "@/ui/account/turnstile.client";
+import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-} from "./devices/devices.client";
-import { useDeviceNotifications } from "./hooks/use-device-notifications";
-import { type AppLink } from "../application/app-link.client";
-import { useAppLink } from "./hooks/use-app-link";
-import { AppErrorBoundary } from "./error-boundary.client";
-import { initPostHogErrorTracking } from "../application/observability/error-tracking.client";
+} from "@/ui/devices/devices.client";
+import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
+import { type AppLink } from "@/application/app-link.client";
+import { useAppLink } from "@/ui/hooks/use-app-link";
+import { AppErrorBoundary } from "@/ui/error-boundary.client";
+import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",

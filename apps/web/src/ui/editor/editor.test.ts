@@ -2,20 +2,20 @@ const render = (dark: boolean, readOnly = false) =>
   flushSync(() =>
     root.render(createElement(StrictMode, null, createElement(Editor, { item, dark, readOnly }))),
   );
-import { type PageDocument } from "../../application/pages/page-crdt.client";
+import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type Root, createRoot } from "react-dom/client";
 import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import * as Y from "yjs";
 import { createItem } from "@veylo/core";
-import Editor from "./editor.client";
+import Editor from "@/ui/editor/editor.client";
 const lifecycle = vi.hoisted(() => ({
   page: vi.fn<() => PageDocument>(),
   onChange: vi.fn(() => () => {}),
   suspend: false,
 }));
-vi.mock("../../application/vault.client", () => ({
+vi.mock("@/application/vault.client", () => ({
   pageDocument: lifecycle.page,
   useVault: Object.assign(
     (select: (state: { session: null }) => boolean) => select({ session: null }),

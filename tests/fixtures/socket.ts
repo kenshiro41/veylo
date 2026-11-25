@@ -1,4 +1,4 @@
-import { useVault, watchVault } from "../../apps/web/src/application/vault.client";
+import { useVault, watchVault } from "@/application/vault.client";
 import {
   keyBundleSchema,
   recordSchema,

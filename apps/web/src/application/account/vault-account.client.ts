@@ -4,8 +4,8 @@ import {
   type VaultRuntime,
   db,
   useVault,
-} from "../vault-state.client";
-import { type VaultActions } from "../vault-actions.client";
+} from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
 import {
   addPasskeyWrapWithAccessKey,
   changePassword,
@@ -24,18 +24,18 @@ import {
   requireValue,
 } from "@veylo/shared";
 import { ApiError, api } from "@veylo/api-client";
-import { writeBackup, readBackup, restoreMissing } from "../backup/backup.client";
+import { writeBackup, readBackup, restoreMissing } from "@/application/backup/backup.client";
 import {
   DEVICE_REVOKED_NOTICE,
   isDeviceRevokedError,
   isReauthRequiredError,
-} from "../vault-core.client";
+} from "@/application/vault-core.client";
 import {
   createSelfDeviceGrant,
   loadDeviceIdentity,
   openRuntimeVak,
   sealRuntimeVak,
-} from "../devices/device-identity.client";
+} from "@/application/devices/device-identity.client";
 import {
   assertPasskey,
   loginWithPasskey,
@@ -44,9 +44,9 @@ import {
   registerSpare,
   withSessionChange,
   type PasskeyKey,
-} from "./passkeys.client";
+} from "@/application/account/passkeys.client";
 
-import { tryClaimGrant, unwrapForOpen, unwrapWithPrfOrGrant } from "./vault-passkey-grants.client";
+import { tryClaimGrant, unwrapForOpen, unwrapWithPrfOrGrant } from "@/application/account/vault-passkey-grants.client";
 
 const set = useVault.setState;
 const MISSING_GRANT_MESSAGE =
@@ -740,7 +740,7 @@ export class VaultAccount {
     );
     try {
       this.actions().assertNotLocked(epoch);
-      this.runtime.crdt = await import("../pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
+      this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
       await this.actions().acquireEditor(epoch);
       await restoreMissing(db, data);
       this.actions().assertNotLocked(epoch);

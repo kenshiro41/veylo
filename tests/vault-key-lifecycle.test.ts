@@ -17,7 +17,7 @@ import {
   syncNow,
   uploadAttachment,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 import { requireValue } from "./fixtures/required";
 import { expect, it, vi } from "vite-plus/test";

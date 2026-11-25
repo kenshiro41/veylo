@@ -6,7 +6,7 @@ import {
   type Unlocked,
 } from "@veylo/crypto";
 import type { EncryptedItem, KeyBundle, Workspace } from "@veylo/shared";
-import { db } from "../vault-state.client";
+import { db } from "@/application/vault-state.client";
 
 export async function verifyLocalKeys(bundle: KeyBundle, keys: Unlocked, workspaces: Workspace[]) {
   const personalVaults = new Set(bundle.vaults.map((vault) => vault.id));

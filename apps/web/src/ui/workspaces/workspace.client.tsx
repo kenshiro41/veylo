@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { type Panel } from "../panel";
+import { type Panel } from "@/ui/panel";
 import { type Item } from "@veylo/core";
 import { useShallow } from "zustand/react/shallow";
 import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
@@ -18,13 +18,13 @@ import {
   syncNow,
   retryLocalSaves,
   isWorkspaceReadOnly,
-} from "../../application/vault.client";
-import { SecurityIcon } from "../components.client";
-import { Icon } from "../icon";
-import { run } from "../hooks/use-async-action";
-import { usePageLinks } from "../hooks/use-page-links";
-import Sidebar from "../pages/sidebar.client";
-import Document from "../editor/document.client";
+} from "@/application/vault.client";
+import { SecurityIcon } from "@/ui/components.client";
+import { Icon } from "@/ui/icon";
+import { run } from "@/ui/hooks/use-async-action";
+import { usePageLinks } from "@/ui/hooks/use-page-links";
+import Sidebar from "@/ui/pages/sidebar.client";
+import Document from "@/ui/editor/document.client";
 
 type WorkspaceProps = {
   dark: boolean;

@@ -2,7 +2,7 @@ import { requireValue } from "@veylo/shared";
 import { type Item, createItem, itemSchema } from "@veylo/core";
 import { BlockNoteEditor } from "@blocknote/core";
 import { Unzip, UnzipInflate } from "fflate";
-import { importContentRewriter, importLinkResolver, sourceId } from "./notion-import-links.client";
+import { importContentRewriter, importLinkResolver, sourceId } from "@/application/notion-import/notion-import-links.client";
 const MB = 1024 * 1024;
 const MAX_TOTAL = 64 * MB;
 const MAX_FILES = 5000;

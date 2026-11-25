@@ -17,8 +17,8 @@ import {
 } from "@veylo/shared";
 import { ApiError } from "@veylo/api-client";
 import { ZodError } from "zod";
-import { db, useVault, type VaultRuntime } from "../vault-state.client";
-import type { VaultSocket } from "./page-socket.client";
+import { db, useVault, type VaultRuntime } from "@/application/vault-state.client";
+import type { VaultSocket } from "@/application/sync/page-socket.client";
 
 export async function openNavigation(keys: Unlocked, page: NavigationEvent["page"]) {
   const value = pageMetadata.parse(await decryptPageMetadata(itemKey(keys, page), page));

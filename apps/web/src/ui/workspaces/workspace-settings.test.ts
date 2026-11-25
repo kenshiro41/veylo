@@ -8,9 +8,9 @@ import { page } from "vite-plus/test/browser";
 import { keyBundleSchema } from "@veylo/shared";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { jsonBody } from "../../../../../tests/fixtures/http";
-import { useVault, db } from "../../application/vault.client";
-import { createQueryClient } from "../query-client";
-import WorkspaceSettings from "./workspace-settings.client";
+import { useVault, db } from "@/application/vault.client";
+import { createQueryClient } from "@/ui/query-client";
+import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 
 let root: Root;
 let container: HTMLDivElement;

@@ -26,7 +26,7 @@ import {
   syncNow,
   uploadAttachment,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
   setup,

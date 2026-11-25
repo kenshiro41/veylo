@@ -12,7 +12,7 @@ import { itemSchema } from "@veylo/core";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
-} from "../attachments/attachment-validation.client";
+} from "@/application/attachments/attachment-validation.client";
 
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)
@@ -160,7 +160,7 @@ function isBackupPage(data: Backup, vaultId: string) {
   );
 }
 async function validateBackupPages(data: Backup, keys: Unlocked) {
-  const crdt = await import("../pages/page-crdt.client");
+  const crdt = await import("@/application/pages/page-crdt.client");
   for (const item of data.items) {
     if (!isBackupPage(data, item.vaultId)) continue;
     const raw = await decryptItem(itemKey(keys, item), item);

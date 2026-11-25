@@ -9,15 +9,15 @@ import { page } from "vite-plus/test/browser";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 import { requestPath } from "../../../../tests/fixtures/http";
 import { testSession } from "../../../../tests/fixtures/session";
-import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
-import { getRouter } from "../router";
-import { Route as WorkspaceRoute } from "../routes/_workspace";
-import App from "./app.client";
-import DeviceSettings from "./devices/devices.client";
-import Panels from "./panels.client";
-import type * as QueryClientModule from "./query-client";
-import { createQueryClient } from "./query-client";
-import WorkspaceSettings from "./workspaces/workspace-settings.client";
+import { db, lockVault, openVault, save, useVault } from "@/application/vault.client";
+import { getRouter } from "@/router";
+import { Route as WorkspaceRoute } from "@/routes/_workspace";
+import App from "@/ui/app.client";
+import DeviceSettings from "@/ui/devices/devices.client";
+import Panels from "@/ui/panels.client";
+import type * as QueryClientModule from "@/ui/query-client";
+import { createQueryClient } from "@/ui/query-client";
+import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 
 const captured = vi.hoisted(() => ({
   client: undefined as QueryClient | undefined,
@@ -41,7 +41,7 @@ vi.mock("@tanstack/react-start", () => ({
   getGlobalStartContext: () => ({ nonce: "ssr-nonce-only" }),
 }));
 
-vi.mock("./query-client", async (importOriginal) => {
+vi.mock("@/ui/query-client", async (importOriginal) => {
   const original = await importOriginal<typeof QueryClientModule>();
   return {
     ...original,

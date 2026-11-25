@@ -10,11 +10,11 @@ import {
   unlockWithPasskey,
   checkApproval,
   disconnect,
-} from "../../application/vault.client";
-import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "../components.client";
-import { Icon } from "../icon";
-import { useAsyncAction } from "../hooks/use-async-action";
-import { PendingDeviceApproval } from "../devices/devices.client";
+} from "@/application/vault.client";
+import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "@/ui/components.client";
+import { Icon } from "@/ui/icon";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { PendingDeviceApproval } from "@/ui/devices/devices.client";
 
 type GateStep = "approval" | "new" | "passkey" | "password";
 function gateStep(state: ReturnType<typeof useVault.getState>): GateStep {

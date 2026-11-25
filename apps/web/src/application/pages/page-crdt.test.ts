@@ -8,7 +8,7 @@ import {
   prepareBody,
   readPage,
   snapshotPage,
-} from "./page-crdt.client";
+} from "@/application/pages/page-crdt.client";
 import { requireValue } from "../../../../../tests/fixtures/required";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as fc from "fast-check";

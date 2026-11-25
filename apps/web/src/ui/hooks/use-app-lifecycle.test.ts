@@ -12,8 +12,8 @@ import {
   AUTO_LOCK_STORAGE_KEY,
   readAutoLockMinutes,
   writeAutoLockMinutes,
-} from "../../application/lifecycle/auto-lock.client";
-import { useAppLifecycle } from "./use-app-lifecycle";
+} from "@/application/lifecycle/auto-lock.client";
+import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 const vault = vi.hoisted(() => ({
   state: {
@@ -33,7 +33,7 @@ const vault = vi.hoisted(() => ({
       (listener: (state: { phase: string }, previous: { phase: string }) => void) => () => void
     >(),
 }));
-vi.mock("../../application/vault.client", () => ({
+vi.mock("@/application/vault.client", () => ({
   initialize: vault.initialize,
   lockVault: vault.lock,
   pollSync: vault.poll,

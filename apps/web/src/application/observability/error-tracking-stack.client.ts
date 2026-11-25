@@ -1,4 +1,4 @@
-import type { PostHogStackFrame } from "./error-tracking-types.client";
+import type { PostHogStackFrame } from "@/application/observability/error-tracking-types.client";
 
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const SAFE_FILENAME_PATTERN = /^\/(?:assets\/)?[A-Za-z0-9._-]{1,80}\.(?:js|mjs|ts|tsx)$/;

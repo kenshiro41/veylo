@@ -1,4 +1,4 @@
-import { report } from "./vault.client";
+import { report } from "@/application/vault.client";
 
 export function run(action: () => Promise<unknown>) {
   (async () => {
