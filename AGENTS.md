@@ -15,6 +15,10 @@
   - [OBSERVABILITY](docs/OBSERVABILITY.md)：監視・ログ（SECURITY も参照）
   - [README](README.md)：起動・リリース・デプロイ
 
+## ドキュメントの継続改善
+
+- ルートの `package.json` のバージョンが `0.x.x` の PoC 段階では、実装・レビュー・調査のたびに関連文書を見直し、[ドキュメントの更新規約](docs/CODING_STANDARDS.md#ドキュメントの更新) に従って積極的に改善する。
+
 ## 検証と委譲
 
 - 変更範囲に応じて [VERIFICATION.md](docs/VERIFICATION.md) の検証を選び、最終確認で実施結果・未実施項目を明記する。
