@@ -10,6 +10,7 @@ import { z } from "zod";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
 import { deviceProofSchema, idSchema } from "@veylo/shared";
 import { authPasskeyRoutes } from "./auth-passkey-routes";
+import { registerOptions, registerVerify } from "./auth-registration";
 import {
   currentSession,
   type AppEnv,
@@ -30,7 +31,6 @@ import {
   issueChallenge,
 } from "./device-proof";
 import { notifyDeviceRoom } from "./device-room";
-import { registerOptions, registerVerify } from "./auth-registration";
 
 export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);

@@ -11,8 +11,8 @@ import {
 } from "@/application/vault.client";
 import { Field } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { type Workspace } from "@veylo/shared";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
+import { type Workspace } from "@veylo/shared";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
     useShallow((candidateState) => ({

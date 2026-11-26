@@ -1,8 +1,8 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
+import { type RegisterInput, registerAccount } from "./account-registration";
 import { sessionIdsCondition } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
-import { type RegisterInput, registerAccount } from "./account-registration";
 import {
   users,
   devices,

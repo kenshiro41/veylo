@@ -9,11 +9,11 @@ import {
   checkApproval,
   disconnect,
 } from "@/application/vault.client";
+import { SecretForm } from "@/ui/account/gate-secret-form.client";
 import { Brand, ErrorNotice, Modal, SecurityIcon } from "@/ui/components.client";
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/icon";
-import { SecretForm } from "@/ui/account/gate-secret-form.client";
 
 type GateStep = "approval" | "new" | "passkey" | "password";
 function gateStep(state: ReturnType<typeof useVault.getState>): GateStep {
@@ -203,17 +203,8 @@ function GateContent({
   model: ReturnType<typeof useGateModel>;
   onCreated: (key: string) => void;
 }) {
-  const {
-    step,
-    view,
-    keyUpdate,
-    legacyUpdate,
-    online,
-    action,
-    signIn,
-    confirmApproval,
-    choose,
-  } = model;
+  const { step, view, keyUpdate, legacyUpdate, online, action, signIn, confirmApproval, choose } =
+    model;
   const { busy } = action;
   if (view === "choose") return renderGateChoice(model);
   if (view === "local" || view === "recover" || step === "password")

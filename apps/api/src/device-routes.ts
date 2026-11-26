@@ -18,6 +18,7 @@ import {
   signatureSchema,
 } from "@veylo/shared";
 import { type AppEnv, type Ctx, accounts, currentSession, recent } from "./context";
+import { grantOptions, claimGrant, selfGrant } from "./device-grant-routes";
 import {
   assertDeviceProof,
   assertSignedGrant,
@@ -27,7 +28,6 @@ import {
 } from "./device-proof";
 import { deviceRoomName, deviceRoomPath, notifyDeviceRoom } from "./device-room";
 import { logOperation } from "./log-failure";
-import { grantOptions, claimGrant, selfGrant } from "./device-grant-routes";
 
 export const deviceRoutes = new Hono<AppEnv>();
 

@@ -15,10 +15,7 @@ export function deviceRoomSession(
       hasPending: sql<number>`exists (select 1 from devices p where p.user_id = ${userId} and p.status = 'pending')`,
     })
     .from(sessions)
-    .innerJoin(
-      devices,
-      and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
-    )
+    .innerJoin(devices, and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)))
     .where(
       and(
         eq(sessions.id, sessionId),
@@ -46,11 +43,7 @@ export async function revokedDeviceIds(db: DrizzleD1Database, userId: string, de
     .select({ id: devices.id })
     .from(devices)
     .where(
-      and(
-        eq(devices.userId, userId),
-        eq(devices.status, "revoked"),
-        deviceIdsCondition(deviceIds),
-      ),
+      and(eq(devices.userId, userId), eq(devices.status, "revoked"), deviceIdsCondition(deviceIds)),
     )
     .all();
   return rows.map((row) => row.id);

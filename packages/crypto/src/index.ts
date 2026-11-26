@@ -9,6 +9,7 @@ import {
   type Attachment,
   type Workspace,
 } from "@veylo/shared";
+import { decryptItem } from "./items";
 import {
   compressBytes,
   decompressBytes,
@@ -38,7 +39,6 @@ import {
   wrapAAD,
 } from "./vault-helpers";
 import { unlockWorkspaces } from "./workspaces";
-import { decryptItem } from "./items";
 export { encryptItem, decryptItem, encryptPageMetadata, decryptPageMetadata } from "./items";
 export { encode, decode, seal, open, derive, itemKey, type Unlocked } from "./primitives";
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
