@@ -1,0 +1,32 @@
+name: Generate quality tool lockfile (temporary)
+
+on:
+  pull_request:
+    types: [synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  lockfile:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'chore/continuous-code-quality'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --lockfile-only --ignore-scripts
+      - name: Print lockfile patch
+        run: |
+          echo 'LOCKFILE_PATCH_BEGIN'
+          git diff --no-color -- bun.lock
+          echo 'LOCKFILE_PATCH_END'
+      - run: bun install --frozen-lockfile
+      - run: bun run check:unused
+      - run: bun run check:duplicates
+        if: "!cancelled()"

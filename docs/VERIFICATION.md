@@ -58,7 +58,7 @@ bun audit
 
 - 開発中・コミット前は必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用し、PR CI はチェックのみを実行します。Git フックのインストールを前提としません。
 - `bun run check:unused`（Knip）と `bun run check:duplicates`（jscpd）は未使用ファイル・公開シンボル・依存関係と重複コードの候補を検出します。導入時は個別に実行し、TanStack の生成ルート、Worker のエントリ、動的ロード、テスト・設定ファイル由来の検出結果を実際の参照関係と照合します。公開契約・暗号処理・独立したテストの意図的な重複も考慮し、候補を機械的に削除・共通化することは避けます。検出条件は [knip.json](../knip.json) と [.jscpd.json](../.jscpd.json) が正本です。
-- 上記2ツールはバージョン指定付きの `bunx` で週次・手動実行とリリース前に検査します。テストの重複は `bun run check:duplicates:tests` と [.jscpd-tests.json](../.jscpd-tests.json) で別に検出します。推移依存の固定化と初回検出結果の確認は未完了のため、PR・自動デプロイの必須条件には含めません。重複率の上限は初回計測を確認してから設定します。
+- 上記2ツールはルートの開発依存関係として管理し、週次・手動実行とリリース前に検査します。テストの重複は `bun run check:duplicates:tests` と [.jscpd-tests.json](../.jscpd-tests.json) で別に検出します。初回検出結果を確認するまでは、PR・自動デプロイの必須条件には含めません。重複率の上限は初回計測を確認してから設定します。
 - 依存脆弱性は [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により main の依存設定変更時と週次、および手動で検査します。main の週次・手動実行では整形を適用し、`bun run check:static` に成功してから、追跡済みファイルに差分がある場合のみ GitHub Actions bot が main にコミット・push します。ブランチ保護や競合で push が拒否された場合は失敗として扱い、強制 push は行いません。アドバイザリを検出した場合は影響と修正版を調査し、修正は通常のPRで行います。
 - リリース候補のローカル検証は `bun run check:release` でまとめて実行できます。変異テストは独立した作業環境で別途実行し、性能に関係する変更は performance-verify Skill に従って同条件の変更前後を比較します。PR CI の重い検証は追加しません。
 
