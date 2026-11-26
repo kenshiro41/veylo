@@ -1,8 +1,8 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 import { deploymentConfigSchema } from "../../scripts/deploy-config";
 import { prerenderHeaders, pwa } from "./pwa";

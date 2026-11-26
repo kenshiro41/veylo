@@ -1,10 +1,10 @@
-import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
-import { type Workspace } from "@veylo/shared";
-import { requireValue } from "../../../tests/fixtures/required";
-import { expect, it } from "vite-plus/test";
-import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
-import { d1 } from "../../../tests/fixtures/d1";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
+import { expect, it } from "vite-plus/test";
+import { type Workspace } from "@veylo/shared";
+import { d1 } from "../../../tests/fixtures/d1";
+import { requireValue } from "../../../tests/fixtures/required";
+import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 registerFixtureHooks();
 it("keeps declared columns, indexes and foreign keys consistent with the applied migrations", async () => {
   for (const table of Object.values(schema)) {

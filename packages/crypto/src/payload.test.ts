@@ -1,5 +1,6 @@
-import { expect, it } from "vite-plus/test";
 import { deflateSync } from "fflate";
+import { expect, it } from "vite-plus/test";
+import { decryptItem, encryptItem, open, seal } from "./index";
 import {
   MAX_ITEM_PLAINTEXT_BYTES,
   compressBytes,
@@ -7,7 +8,6 @@ import {
   decompressBytes,
   encodeItemPayload,
 } from "./payload";
-import { decryptItem, encryptItem, open, seal } from "./index";
 
 async function itemCryptoKey() {
   return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);

@@ -1,6 +1,6 @@
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { deviceSocketMessageSchema } from "../../../packages/shared/src/index";
 import { workerEnv, unavailable } from "../../../tests/fixtures/cloudflare";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { type Env } from "./index";
 

@@ -1,8 +1,8 @@
-import { type getRouter } from "@/router";
-import { useEffect } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { idSchema } from "@veylo/shared";
+import { useEffect } from "react";
 import { report, switchWorkspace, useVault } from "@/application/vault.client";
+import { type getRouter } from "@/router";
+import { idSchema } from "@veylo/shared";
 
 function selectDefaultPage(
   state: ReturnType<typeof useVault.getState>,

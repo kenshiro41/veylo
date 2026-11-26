@@ -1,13 +1,13 @@
-import { type ChallengePurpose } from "@veylo/db";
+import { getCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import { randomToken, tokenHash } from "@veylo/auth";
 import {
   computeDeviceFingerprint,
   verifyDeviceGrantSignature,
   verifyDeviceProof,
 } from "@veylo/crypto";
+import { type ChallengePurpose } from "@veylo/db";
 import { type DeviceKeyGrant, type DeviceProof, type DeviceProofPurpose } from "@veylo/shared";
-import { randomToken, tokenHash } from "@veylo/auth";
-import { getCookie } from "hono/cookie";
-import { HTTPException } from "hono/http-exception";
 import { type Ctx, accounts, cookie, cookieName } from "./context";
 
 export async function issueChallenge(

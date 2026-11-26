@@ -1,17 +1,17 @@
-import { testSession } from "../../../../../tests/fixtures/session";
 import { vi, expect, it } from "vite-plus/test";
+import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, initial } from "@/application/account/vault-auth.fixture";
-import { requireValue } from "../../../../../tests/fixtures/required";
 import * as Y from "yjs";
-import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
-import { encryptItem } from "@veylo/crypto";
-import { createItem } from "@veylo/core";
+import { registerFixtureHooks, initial } from "@/application/account/vault-auth.fixture";
 import { loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import { db, pageDocument, syncNow, useVault } from "@/application/vault.client";
+import { createItem } from "@veylo/core";
+import { encryptItem } from "@veylo/crypto";
+import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
+import { requireValue } from "../../../../../tests/fixtures/required";
 registerFixtureHooks();
 it("releases temporary CRDT documents when unrelated conflict histories cannot merge", async () => {
   const item = createItem();

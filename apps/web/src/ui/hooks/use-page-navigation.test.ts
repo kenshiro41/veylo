@@ -1,12 +1,12 @@
-import { type Root, createRoot } from "react-dom/client";
-import { createElement } from "react";
-import { flushSync } from "react-dom";
 import type * as RouterModule from "@tanstack/react-router";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { createItem } from "@veylo/core";
 import { useVault } from "@/application/vault.client";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
+import { createItem } from "@veylo/core";
 const navigation = vi.hoisted(() => ({ switchWorkspace: vi.fn(), report: vi.fn() }));
 let history: ReturnType<typeof createMemoryHistory>;
 vi.mock("@tanstack/react-router", async (original) => ({

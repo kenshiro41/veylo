@@ -1,18 +1,18 @@
-import { testSession } from "../../../../../tests/fixtures/session";
-import { createElement, type ReactElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { flushSync } from "react-dom";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { page } from "vite-plus/test/browser";
+import { createElement, type ReactElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { db, lockVault, openVault, useVault } from "@/application/vault.client";
+import Gate from "@/ui/account/gate.client";
+import DeviceSettings, { DeviceApprovalDialog } from "@/ui/devices/devices.client";
+import { useAppLink } from "@/ui/hooks/use-app-link";
+import { createQueryClient } from "@/ui/query-client";
+import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
 import { formatVerificationCode } from "@veylo/shared";
-import DeviceSettings, { DeviceApprovalDialog } from "@/ui/devices/devices.client";
-import Gate from "@/ui/account/gate.client";
-import { createQueryClient } from "@/ui/query-client";
-import { db, lockVault, openVault, useVault } from "@/application/vault.client";
-import { useAppLink } from "@/ui/hooks/use-app-link";
-import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
+import { testSession } from "../../../../../tests/fixtures/session";
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({

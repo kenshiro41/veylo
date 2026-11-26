@@ -1,4 +1,3 @@
-import { version as defaultAppVersion } from "../../../../../package.json";
 import {
   ALLOWED_SCREENS,
   classifyFrontendError,
@@ -11,6 +10,7 @@ import {
   type ScreenCategory,
 } from "@/application/observability/error-tracking-sanitize.client";
 import { useVault } from "@/application/vault-state.client";
+import { version as defaultAppVersion } from "../../../../../package.json";
 
 export {
   classifyFrontendError,

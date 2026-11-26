@@ -1,7 +1,7 @@
 const dismissError = () => useVault.setState({ error: "" });
-import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
+import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/icon";
 export function Brand() {

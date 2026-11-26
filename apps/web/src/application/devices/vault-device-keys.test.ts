@@ -3,6 +3,41 @@ vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
+import { registerFixtureHooks, passkey } from "@/application/account/vault-auth.fixture";
+import {
+  claimDeviceAccessKey,
+  createGrantsForDevices,
+} from "@/application/devices/device-identity.client";
+import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
+import { encryptPage } from "@/application/sync/vault-stream.client";
+import {
+  addPasskey,
+  approveDevice,
+  attachmentUrl,
+  backup,
+  checkApproval,
+  connect,
+  connectKeys,
+  createSyncedVault,
+  createWorkspace,
+  db,
+  history,
+  joinWorkspace,
+  lockVault,
+  openVault,
+  recoverDevice,
+  registerRecoveryKey,
+  renameWorkspace,
+  revokePasskey,
+  rotate,
+  save,
+  switchWorkspace,
+  syncNow,
+  unlockWithPasskey,
+  uploadAttachment,
+  useVault,
+} from "@/application/vault.client";
+import { createItem, itemSchema, type Item } from "@veylo/core";
 import {
   decryptItem,
   derivePasskeyKey,
@@ -36,40 +71,8 @@ import {
   workspaceAccessSchema,
   workspaceSchema,
 } from "@veylo/shared";
-import { createItem, itemSchema, type Item } from "@veylo/core";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
-import { registerFixtureHooks, passkey } from "@/application/account/vault-auth.fixture";
-import { claimDeviceAccessKey, createGrantsForDevices } from "@/application/devices/device-identity.client";
-import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
-import { encryptPage } from "@/application/sync/vault-stream.client";
-import {
-  addPasskey,
-  approveDevice,
-  attachmentUrl,
-  backup,
-  checkApproval,
-  connect,
-  connectKeys,
-  createSyncedVault,
-  createWorkspace,
-  db,
-  history,
-  joinWorkspace,
-  lockVault,
-  openVault,
-  recoverDevice,
-  registerRecoveryKey,
-  renameWorkspace,
-  revokePasskey,
-  rotate,
-  save,
-  switchWorkspace,
-  syncNow,
-  unlockWithPasskey,
-  uploadAttachment,
-  useVault,
-} from "@/application/vault.client";
 
 registerFixtureHooks();
 const nativeFetch = globalThis.fetch.bind(globalThis);

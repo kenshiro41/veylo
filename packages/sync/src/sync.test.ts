@@ -1,11 +1,11 @@
 const fail = (key: string) => {
   if (key.startsWith("unverified:")) throw new Error("disk full");
 };
-import { registerFixtureHooks, vaultId, encrypted, server, store } from "./sync.fixture";
-import { type EncryptedItem } from "@veylo/shared";
 import { expect, it } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
+import { type EncryptedItem } from "@veylo/shared";
 import { applyReceivedEvent, synchronize } from "./index";
+import { registerFixtureHooks, vaultId, encrypted, server, store } from "./sync.fixture";
 registerFixtureHooks();
 it("records a receipt without replacing verified content and clears it after a valid repair", async () => {
   const db = store();

@@ -11,6 +11,8 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { REAUTH_LIFETIME } from "../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import { encryptedItem } from "../../../tests/fixtures/encrypted";
 import {
   registerFixtureHooks,
   accounts,
@@ -24,8 +26,6 @@ import {
   generateDeviceKeyPair,
   wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
-import { encryptedItem } from "../../../tests/fixtures/encrypted";
-import { REAUTH_LIFETIME } from "../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
 it("returns only the current account's keys, devices, and sessions", async () => {
   accounts.listDevices.mockResolvedValue([{ id: deviceId }]);

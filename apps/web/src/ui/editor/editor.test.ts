@@ -2,14 +2,14 @@ const render = (dark: boolean, readOnly = false) =>
   flushSync(() =>
     root.render(createElement(StrictMode, null, createElement(Editor, { item, dark, readOnly }))),
   );
-import { type PageDocument } from "@/application/pages/page-crdt.client";
-import { type Root, createRoot } from "react-dom/client";
 import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import * as Y from "yjs";
-import { createItem } from "@veylo/core";
+import { type PageDocument } from "@/application/pages/page-crdt.client";
 import Editor from "@/ui/editor/editor.client";
+import { createItem } from "@veylo/core";
 const lifecycle = vi.hoisted(() => ({
   page: vi.fn<() => PageDocument>(),
   onChange: vi.fn(() => () => {}),

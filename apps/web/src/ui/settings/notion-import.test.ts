@@ -1,8 +1,8 @@
 import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { page } from "vite-plus/test/browser";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import NotionImportForm from "@/ui/settings/notion-import.client";
 
 const actions = vi.hoisted(() => ({ prepare: vi.fn(), save: vi.fn(), report: vi.fn() }));

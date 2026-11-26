@@ -1,10 +1,5 @@
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
-import { unusedDatabase } from "../../../tests/fixtures/cloudflare";
 import { type MockInstance, afterEach, beforeEach, vi } from "vite-plus/test";
-import { app, type Env } from "./index";
-import legacy from "../../../tests/fixtures/legacy-backup.json";
-import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
-import { accounts, items, webauthn } from "./api-mocks";
 import {
   deriveRecoveryAuthKeyPair,
   type DeviceKeyPair,
@@ -14,6 +9,11 @@ import {
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
 import { type DeviceProofPurpose } from "@veylo/shared";
+import { unusedDatabase } from "../../../tests/fixtures/cloudflare";
+import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { accounts, items, webauthn } from "./api-mocks";
+import { app, type Env } from "./index";
 export const bundle = legacy.bundle;
 export const userId = bundle.id;
 export const deviceId = crypto.randomUUID();

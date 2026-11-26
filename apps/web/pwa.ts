@@ -1,5 +1,5 @@
-import { type Plugin } from "vite";
 import { createHash } from "node:crypto";
+import { type Plugin } from "vite";
 export function posthogConnectOrigin(host?: string) {
   if (!host) return "";
   try {

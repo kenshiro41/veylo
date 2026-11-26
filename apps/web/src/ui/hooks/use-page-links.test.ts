@@ -1,10 +1,10 @@
-import { type Root, createRoot } from "react-dom/client";
-import { requireValue } from "../../../../../tests/fixtures/required";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { createItem, type Item } from "@veylo/core";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
+import { createItem, type Item } from "@veylo/core";
+import { requireValue } from "../../../../../tests/fixtures/required";
 const vault = vi.hoisted(() => ({
   state: { items: [] as Item[], selected: null },
   set: vi.fn(),

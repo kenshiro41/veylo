@@ -1,6 +1,25 @@
-import { type SealedVak, type VaultRuntime, db, useVault } from "@/application/vault-state.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import {
+  assertPasskey,
+  registerPasskey,
+  reauthenticate,
+  withSessionChange,
+  type PasskeyKey,
+} from "@/application/account/passkeys.client";
+import {
+  createGrantsForDevices,
+  createSelfDeviceGrant,
+  loadDeviceIdentity,
+  openRuntimeVak,
+  sealRuntimeVak,
+  storeSelfDeviceGrant,
+} from "@/application/devices/device-identity.client";
+import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
+import { encryptPage } from "@/application/sync/vault-stream.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { type SealedVak, type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { ApiError, api } from "@veylo/api-client";
+import { createItem, itemSchema } from "@veylo/core";
 import {
   addPasskeyWrapWithAccessKey,
   decryptItem,
@@ -15,31 +34,7 @@ import {
   unwrapAccessKeyWithPasskey,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
-import { encryptPage } from "@/application/sync/vault-stream.client";
-import {
-  type KeyBundle,
-  type Session,
-  requireValue,
-} from "@veylo/shared";
-import { createItem, itemSchema } from "@veylo/core";
-import { ApiError, api } from "@veylo/api-client";
-import {
-  createGrantsForDevices,
-  createSelfDeviceGrant,
-  loadDeviceIdentity,
-  openRuntimeVak,
-  sealRuntimeVak,
-  storeSelfDeviceGrant,
-} from "@/application/devices/device-identity.client";
-import {
-  assertPasskey,
-  registerPasskey,
-  reauthenticate,
-  withSessionChange,
-  type PasskeyKey,
-} from "@/application/account/passkeys.client";
-
-import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
+import { type KeyBundle, type Session, requireValue } from "@veylo/shared";
 
 const set = useVault.setState;
 

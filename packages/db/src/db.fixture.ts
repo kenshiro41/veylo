@@ -1,10 +1,10 @@
-import { type Mutation, keyBundleSchema } from "@veylo/shared";
 import { afterAll, beforeAll, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
-import { D1AccountRepository, D1ItemRepository } from "./index";
+import { type Mutation, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
+import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { D1AccountRepository, D1ItemRepository } from "./index";
 const beforeAllFixture1 = async () => {
   await commands.d1("init");
 };

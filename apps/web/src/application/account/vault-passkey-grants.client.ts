@@ -1,13 +1,13 @@
-import { ApiError } from "@veylo/api-client";
-import { unwrapAccessKeyWithPasskey } from "@veylo/crypto";
-import type { KeyBundle, Session } from "@veylo/shared";
+import type { PasskeyKey } from "@/application/account/passkeys.client";
 import {
   claimDeviceAccessKey,
   loadDeviceIdentity,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
 import type { VaultRuntime } from "@/application/vault-state.client";
-import type { PasskeyKey } from "@/application/account/passkeys.client";
+import { ApiError } from "@veylo/api-client";
+import { unwrapAccessKeyWithPasskey } from "@veylo/crypto";
+import type { KeyBundle, Session } from "@veylo/shared";
 
 export async function tryClaimGrant(session: Session, expectedAccessKeyVersion?: number) {
   const identity = await loadDeviceIdentity();

@@ -1,3 +1,7 @@
+import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { Popover } from "@astryxdesign/core/Popover";
+import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
+import { pixel } from "@astryxdesign/core/Resizable/utils";
 import {
   type CSSProperties,
   type ReactNode,
@@ -6,13 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { type Panel } from "@/ui/panel";
-import { type Item } from "@veylo/core";
 import { useShallow } from "zustand/react/shallow";
-import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
-import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { Popover } from "@astryxdesign/core/Popover";
 import {
   useVault,
   syncNow,
@@ -20,11 +18,13 @@ import {
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
 import { SecurityIcon } from "@/ui/components.client";
-import { Icon } from "@/ui/icon";
+import Document from "@/ui/editor/document.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
+import { Icon } from "@/ui/icon";
 import Sidebar from "@/ui/pages/sidebar.client";
-import Document from "@/ui/editor/document.client";
+import { type Panel } from "@/ui/panel";
+import { type Item } from "@veylo/core";
 
 type WorkspaceProps = {
   dark: boolean;

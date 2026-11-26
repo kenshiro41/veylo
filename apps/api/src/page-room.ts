@@ -1,4 +1,12 @@
 import {
+  type Response as WorkerResponse,
+  type WebSocket,
+  type WebSocketPair as WorkerWebSocketPair,
+} from "@cloudflare/workers-types";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod"; // These globals exist in workerd; importing their types leaves browser/Bun globals intact.
+import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
+import {
   requireValue,
   type Mutation,
   type SyncEvent,
@@ -14,7 +22,6 @@ import {
   type StreamRequest,
   isRecord,
 } from "@veylo/shared";
-import { correlationId, logFailure, logOperation } from "./log-failure";
 import {
   handleDeviceRoomFetch,
   handleDeviceRoomMessage,
@@ -22,14 +29,7 @@ import {
   isDeviceSocketAttachment,
 } from "./device-room";
 import { type Env } from "./index";
-import {
-  type Response as WorkerResponse,
-  type WebSocket,
-  type WebSocketPair as WorkerWebSocketPair,
-} from "@cloudflare/workers-types";
-import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
-import { HTTPException } from "hono/http-exception";
-import { z } from "zod"; // These globals exist in workerd; importing their types leaves browser/Bun globals intact.
+import { correlationId, logFailure, logOperation } from "./log-failure";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
 type PageVault = NonNullable<

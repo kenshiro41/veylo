@@ -1,6 +1,6 @@
-import { registerFixtureHooks, initial, password } from "./crypto.fixture";
-import { requireValue } from "../../../tests/fixtures/required";
 import { expect, it } from "vite-plus/test";
+import { requireValue } from "../../../tests/fixtures/required";
+import { registerFixtureHooks, initial, password } from "./crypto.fixture";
 import {
   unlock,
   encryptItem,

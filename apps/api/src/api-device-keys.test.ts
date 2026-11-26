@@ -12,6 +12,14 @@ vi.mock("@veylo/db", async () => {
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import {
+  deviceRecoveryTranscript,
+  formatVerificationCode,
+  loginOptionsResponseSchema,
+  recoveryRegistrationTranscript,
+  registrationOptionsSchema,
+} from "@veylo/shared";
+import { REAUTH_LIFETIME, randomToken } from "../../../packages/auth/src/index";
+import {
   registerFixtureHooks,
   accounts,
   authLimit,
@@ -33,14 +41,6 @@ import {
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
-import {
-  deviceRecoveryTranscript,
-  formatVerificationCode,
-  loginOptionsResponseSchema,
-  recoveryRegistrationTranscript,
-  registrationOptionsSchema,
-} from "@veylo/shared";
-import { REAUTH_LIFETIME, randomToken } from "../../../packages/auth/src/index";
 import { assertDeviceProof } from "./device-proof";
 
 registerFixtureHooks();

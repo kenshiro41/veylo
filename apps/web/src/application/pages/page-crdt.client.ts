@@ -1,8 +1,7 @@
-import { prosemirrorToYXmlFragment } from "y-prosemirror";
-import { recordSchema, requireValue, encryptedItemSchema, idSchema, isRecord } from "@veylo/shared";
-import * as Y from "yjs";
 import { BlockNoteEditor } from "@blocknote/core";
 import { _blocksToProsemirrorNode, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
+import { prosemirrorToYXmlFragment } from "y-prosemirror";
+import * as Y from "yjs";
 import { itemSchema, type Item } from "@veylo/core";
 import {
   compressBytes,
@@ -12,6 +11,7 @@ import {
   encodeItemPayload,
   MAX_ITEM_PLAINTEXT_BYTES,
 } from "@veylo/crypto";
+import { recordSchema, requireValue, encryptedItemSchema, idSchema, isRecord } from "@veylo/shared";
 export interface PageDocument {
   doc: Y.Doc;
   id: string;

@@ -1,7 +1,7 @@
-import { D1DeviceRepository } from "./device-accounts";
-import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { sessionIdsCondition } from "./authorization";
+import { D1DeviceRepository } from "./device-accounts";
 import {
   users,
   devices,

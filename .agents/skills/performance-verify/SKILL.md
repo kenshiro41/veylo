@@ -32,14 +32,14 @@ PERF_MODE=profile bun run perf > /tmp/veylo-profile.json
 
 対象別には、必要なビルド・前提を各スクリプトで確認して次の既存コマンドを使う。
 
-| 対象 | スクリプト |
-| --- | --- |
-| 選択購読・WS 配信 | `scripts/performance/selective-sync.ts` |
-| 保存・再送 | `scripts/performance/sync-push.ts` |
-| 差分取得 | `scripts/performance/sync-pull.ts` |
+| 対象                    | スクリプト                                                 |
+| ----------------------- | ---------------------------------------------------------- |
+| 選択購読・WS 配信       | `scripts/performance/selective-sync.ts`                    |
+| 保存・再送              | `scripts/performance/sync-push.ts`                         |
+| 差分取得                | `scripts/performance/sync-pull.ts`                         |
 | D1 索引・履歴レイアウト | `scripts/performance/d1-indexes.ts` / `revision-layout.ts` |
-| IndexedDB 履歴 | `scripts/performance/local-revisions.ts` |
-| CRDT 圧縮・同期戦略 | `scripts/performance/crdt-sync-strategy.ts` |
+| IndexedDB 履歴          | `scripts/performance/local-revisions.ts`                   |
+| CRDT 圧縮・同期戦略     | `scripts/performance/crdt-sync-strategy.ts`                |
 
 workerd を用いる対象スクリプトは `bun --preload ./scripts/bun-compat.ts scripts/performance/<file>.ts` で実行する。過去版向けの比較経路は現行コードとの整合性を確認してから使う。
 

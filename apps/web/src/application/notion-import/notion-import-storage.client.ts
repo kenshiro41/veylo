@@ -1,9 +1,9 @@
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
-import { type Attachment, type EncryptedItem } from "@veylo/shared";
-import { type Item, assertParent, itemSchema } from "@veylo/core";
-import { type LocalStore } from "@veylo/storage";
-import { encryptAttachment } from "@veylo/crypto";
 import { encryptPage } from "@/application/sync/vault-stream.client";
+import { type Item, assertParent, itemSchema } from "@veylo/core";
+import { encryptAttachment } from "@veylo/crypto";
+import { type Attachment, type EncryptedItem } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 export async function persistNotionImport(
   db: LocalStore,
   data: NotionImport,

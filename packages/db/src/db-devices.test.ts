@@ -1,8 +1,8 @@
-import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
-import { requireValue } from "../../../tests/fixtures/required";
 import { expect, it, vi } from "vite-plus/test";
-import { database, schema } from "./index";
 import { d1 } from "../../../tests/fixtures/d1";
+import { requireValue } from "../../../tests/fixtures/required";
+import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import { database, schema } from "./index";
 registerFixtureHooks();
 it("preserves the last approved device and its sessions, including concurrent revocations", async () => {
   const input = await register();

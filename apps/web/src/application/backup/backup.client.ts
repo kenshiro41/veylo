@@ -1,4 +1,10 @@
 import {
+  isQuarantinableAttachmentFailure,
+  verifyAttachment,
+} from "@/application/attachments/attachment-validation.client";
+import { itemSchema } from "@veylo/core";
+import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
+import {
   type KeyBundle,
   type Backup,
   type Attachment,
@@ -6,13 +12,7 @@ import {
   workspaceSchema,
   navigationEventSchema,
 } from "@veylo/shared";
-import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
 import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
-import { itemSchema } from "@veylo/core";
-import {
-  isQuarantinableAttachmentFailure,
-  verifyAttachment,
-} from "@/application/attachments/attachment-validation.client";
 
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)

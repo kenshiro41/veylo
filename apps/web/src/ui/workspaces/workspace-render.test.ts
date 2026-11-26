@@ -1,16 +1,16 @@
-import { createItem } from "@veylo/core";
-import { type Root, createRoot } from "react-dom/client";
-import { type ComponentProps, createElement, Profiler } from "react";
-import { flushSync } from "react-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { Selector } from "@astryxdesign/core/Selector";
 import type * as Selectors from "@astryxdesign/core/Selector";
+import { type ComponentProps, createElement, Profiler } from "react";
+import { flushSync } from "react-dom";
+import { type Root, createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { useVault } from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
-import { page } from "vite-plus/test/browser";
-import { useVault } from "@/application/vault.client";
 import Workspace from "@/ui/workspaces/workspace.client";
+import { createItem } from "@veylo/core";
 const counters = vi.hoisted(() => ({
   document: 0,
   pageTree: 0,

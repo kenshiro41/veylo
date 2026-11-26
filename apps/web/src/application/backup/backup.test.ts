@@ -1,13 +1,13 @@
 const fail = () => {
   throw new Error("Attachment storage failed");
 };
-import { type Backup } from "@veylo/shared";
-import { requireValue } from "../../../../../tests/fixtures/required";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
-import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
+import { readBackup, restoreMissing, writeBackup } from "@/application/backup/backup.client";
 import { createItem } from "@veylo/core";
 import { setup, encryptItem, encryptAttachment, createBackup, encode } from "@veylo/crypto";
-import { readBackup, restoreMissing, writeBackup } from "@/application/backup/backup.client";
+import { type Backup } from "@veylo/shared";
+import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
+import { requireValue } from "../../../../../tests/fixtures/required";
 let initial: Awaited<ReturnType<typeof setup>>;
 let data: Backup;
 let db: LocalStore;

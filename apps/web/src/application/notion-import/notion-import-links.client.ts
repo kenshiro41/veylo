@@ -1,5 +1,5 @@
-import { recordSchema, requireValue } from "@veylo/shared";
 import type { Item } from "@veylo/core";
+import { recordSchema, requireValue } from "@veylo/shared";
 
 export const sourceId = (path: string) =>
   path

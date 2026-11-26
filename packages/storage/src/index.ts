@@ -1,3 +1,4 @@
+import { Dexie, type EntityTable } from "dexie";
 import {
   eventSchema,
   idSchema,
@@ -8,7 +9,6 @@ import {
   keyBundleSchema,
   recordSchema,
 } from "@veylo/shared";
-import { Dexie, type EntityTable } from "dexie";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 

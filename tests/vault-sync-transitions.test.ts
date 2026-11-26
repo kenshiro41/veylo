@@ -1,6 +1,5 @@
-import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, initial } from "./vault.fixture";
 import { expect, it, vi } from "vite-plus/test";
+import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
   db,
   lockVault,
@@ -22,9 +21,10 @@ import {
   type SyncEvent,
   type Workspace,
 } from "../packages/shared/src/index";
-import { requireValue } from "./fixtures/required";
-import { requestPath } from "./fixtures/http";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { requestPath } from "./fixtures/http";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
 import {
   FakeSocket,
   mountScopeWatcher,
@@ -32,11 +32,7 @@ import {
   personalWorkspace,
   statusFrame,
 } from "./fixtures/socket";
-import {
-  editPage,
-  loadPage,
-  snapshotPage,
-} from "@/application/pages/page-crdt.client";
+import { registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
 

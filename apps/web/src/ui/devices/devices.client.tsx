@@ -1,7 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@veylo/api-client";
-import { type Device, formatVerificationCode, normalizeVerificationCode } from "@veylo/shared";
 import { type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   addPasskey,
@@ -16,10 +14,12 @@ import {
 } from "@/application/vault.client";
 import { Field } from "@/ui/components.client";
 import { PendingDeviceApproval } from "@/ui/devices/device-approval.client";
-import { Icon } from "@/ui/icon";
 import { PasskeyMigration, PasskeySettings } from "@/ui/devices/passkeys-section.client";
-import { queryKeys } from "@/ui/query-client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Icon } from "@/ui/icon";
+import { queryKeys } from "@/ui/query-client";
+import { api } from "@veylo/api-client";
+import { type Device, formatVerificationCode, normalizeVerificationCode } from "@veylo/shared";
 
 export {
   DeviceApprovalBanner,

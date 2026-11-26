@@ -1,12 +1,12 @@
 const fail = () => {
   throw new Error("disk full");
 };
-import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { keyBundleSchema } from "@veylo/shared";
 import { type Attachment } from "@veylo/shared";
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
-import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "./index";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "./index";
 
 function fakeAttachment(overrides: Partial<Attachment> = {}): Attachment {
   return {

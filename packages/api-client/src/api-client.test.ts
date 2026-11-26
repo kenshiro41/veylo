@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import { api, ApiError, setTurnstileHandler } from "./index";
 import { request } from "./transport";
-import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

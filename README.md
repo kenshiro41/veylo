@@ -2,7 +2,7 @@
 
 メモのための、ブラウザ内で暗号化するローカルファーストのワークスペース。TanStack Start / React 19 / Astryx / BlockNote と Hono を、一つの Cloudflare Worker として動かします。
 
-開発・型チェック・ビルド・テスト・Wrangler は **Bun 1.4.3 以上**で実行します。Node.js のインストールは不要です。本番サーバーの実行環境は Cloudflare workerd、暗号処理の実行環境はブラウザです。
+開発・型チェック・ビルド・テスト・Wrangler は **Bun 1.4.5 以上**で実行します。Node.js のインストールは不要です。本番サーバーの実行環境は Cloudflare workerd、暗号処理の実行環境はブラウザです。
 
 型チェックは Bun 内蔵の `bun check` を使い、`typescript` パッケージのインストールは不要です。エディタはエディタ側の TypeScript を使用します。
 

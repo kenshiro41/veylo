@@ -1,4 +1,3 @@
-import { testSession } from "./fixtures/session";
 import { expect, it, vi } from "vite-plus/test";
 import {
   db,
@@ -20,6 +19,7 @@ import {
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
 import { initial, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();

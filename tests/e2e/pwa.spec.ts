@@ -1,8 +1,8 @@
-import { chooseLocalVault } from "./veylo.fixture";
-import { requireValue } from "../fixtures/required";
 import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
 import { notionZip } from "../fixtures/notion-export";
+import { requireValue } from "../fixtures/required";
+import { chooseLocalVault } from "./veylo.fixture";
 test("production assets preserve CSP and API navigation reaches the Worker", async ({
   page,
   request,

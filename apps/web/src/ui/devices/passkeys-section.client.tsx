@@ -1,7 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@veylo/api-client";
-import { type PasskeySummary } from "@veylo/shared";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   addPasskey,
@@ -11,8 +9,10 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { Field } from "@/ui/components.client";
-import { queryKeys } from "@/ui/query-client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
+import { queryKeys } from "@/ui/query-client";
+import { api } from "@veylo/api-client";
+import { type PasskeySummary } from "@veylo/shared";
 
 function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {
   const [key, setKey] = useState("");

@@ -1,10 +1,10 @@
 import { useEffect, useState, type CSSProperties, type ComponentProps } from "react";
-import { orderedPages, type Item } from "@veylo/core";
 import { matchesPageSearch } from "@/application/pages/page-search.client";
 import { useVault, movePage } from "@/application/vault.client";
-import { Icon } from "@/ui/icon";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameTreeItems, useVaultSelector } from "@/ui/hooks/use-vault-selector";
+import { Icon } from "@/ui/icon";
+import { orderedPages, type Item } from "@veylo/core";
 type Drop = { id: string; placement: "before" | "after" };
 type PageTreeProps = {
   readOnly?: boolean;

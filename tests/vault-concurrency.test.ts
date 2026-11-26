@@ -2,10 +2,8 @@ import { testSession } from "./fixtures/session";
 const failure = () => {
   throw new Error("storage unavailable");
 };
-import { registerFixtureHooks, initial, mockApi } from "./vault.fixture";
-import { requireValue } from "./fixtures/required";
-import { syncEvent } from "./fixtures/encrypted";
 import { expect, it, vi } from "vite-plus/test";
+import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
   switchWorkspace,
   db,
@@ -22,11 +20,9 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
-import {
-  editPage,
-  loadPage,
-  snapshotPage,
-} from "@/application/pages/page-crdt.client";
+import { syncEvent } from "./fixtures/encrypted";
+import { requireValue } from "./fixtures/required";
+import { registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("keeps pages created while a synchronization refresh reads older stored rows", async () => {
   const original = createItem();

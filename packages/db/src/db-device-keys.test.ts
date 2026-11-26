@@ -1,8 +1,8 @@
 import { expect, it } from "vite-plus/test";
 import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 import { accounts, mutation, register, registerFixtureHooks } from "./db.fixture";
+import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 
 registerFixtureHooks();
 

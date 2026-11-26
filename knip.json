@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/bun-compat.ts", "scripts/benchmark-hierarchy.ts", "scripts/**/*.test.ts"],
+      "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
+    },
+    "apps/web": {
+      "entry": ["src/router.tsx", "src/server.ts"],
+      "project": ["src/**/*.{ts,tsx}", "*.ts"]
+    },
+    "packages/*": {
+      "includeEntryExports": true,
+      "includeSubpathExports": true
+    }
+  }
+}
