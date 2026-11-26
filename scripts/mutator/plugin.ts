@@ -106,7 +106,7 @@ const numericBoundary = defineMutator({
   },
 });
 
-function isValibotCall(node: unknown, name: string): node is AstNode {
+function isValibotCall(node: unknown, name: string): boolean {
   if (!node || typeof node !== "object") return false;
   const call = node as AstNode;
   return (

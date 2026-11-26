@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
@@ -74,7 +75,7 @@ it.each(["retry", "logout"])(
         if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
         if (path === "/api/workspaces") return Response.json([]);
         if (path === "/api/sync" && init?.method === "POST") {
-          const mutation = mutationSchema.parse(jsonBody(init));
+          const mutation = vb.parse(mutationSchema, jsonBody(init));
           const event = { mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 };
           events.push(event);
           return Response.json(event);

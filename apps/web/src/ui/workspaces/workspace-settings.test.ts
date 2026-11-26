@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
@@ -15,7 +16,7 @@ import { testSession } from "../../../../../tests/fixtures/session";
 let root: Root;
 let container: HTMLDivElement;
 let queryClient: QueryClient;
-const bundle = keyBundleSchema.parse(legacy.bundle);
+const bundle = vb.parse(keyBundleSchema, legacy.bundle);
 const workspaceId = crypto.randomUUID();
 const workspace = {
   id: workspaceId,

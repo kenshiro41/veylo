@@ -1,9 +1,10 @@
+import * as vb from "valibot";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { backupSchema } from "@veylo/shared";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
 import { api } from "./index";
 
-const legacy = backupSchema.parse(legacyJson);
+const legacy = vb.parse(backupSchema, legacyJson);
 
 afterEach(() => {
   vi.unstubAllGlobals();
