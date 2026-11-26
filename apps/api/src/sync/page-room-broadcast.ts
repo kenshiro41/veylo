@@ -1,7 +1,15 @@
 import { D1AccountRepository } from "@veylo/db";
 import { type SyncEvent, navigationEvent } from "@veylo/shared";
-import { type Env } from "../index";
-import { type Connection, type RoomSocket, closeAccess, scopeRoom } from "./page-room-protocol";
+import { type Env } from "../context";
+import { logFailure } from "../observability/log-failure";
+import {
+  type Connection,
+  type RoomContext,
+  type RoomSocket,
+  closeAccess,
+  recipientConnection,
+  scopeRoom,
+} from "./page-room-protocol";
 
 function syncHint(pageId: string, cursor: number) {
   return { type: "sync" as const, pageId, cursor };
@@ -78,4 +86,38 @@ export function sendBroadcast(
     return;
   }
   socket.send(payload);
+}
+
+export async function broadcast(
+  { ctx, env }: { ctx: RoomContext; env: Env },
+  source: Connection,
+  update: { event?: SyncEvent; itemId?: string; cursor: number; previous?: number },
+  sender?: RoomSocket,
+) {
+  const delivery = deliveries(source, update);
+  const recipients = ctx.getWebSockets().flatMap((socket) => {
+    const connection = recipientConnection(socket);
+    if (socket === sender || !connection) return [];
+    return delivery(connection) ? [{ socket, connection }] : [];
+  });
+  if (!recipients.length) return true;
+  const ids = [...new Set(recipients.map(({ connection }) => connection.sessionId))];
+  const sessions = await authorizeBroadcast(env, source, ids, !sender);
+  if (!sender && !sessions.has(null)) return false;
+  const payloads = new Map<object, string>();
+  for (const { socket, connection } of recipients) {
+    try {
+      if (!canDeliver(socket, connection, source, sessions)) continue;
+      const current = recipientConnection(socket);
+      const message = current && delivery(current);
+      if (!message) continue;
+      const payload = payloads.get(message) ?? JSON.stringify(message);
+      payloads.set(message, payload);
+      sendBroadcast(socket, connection, message.type, payload);
+    } catch {
+      logFailure("WS_BROADCAST_FAILED", { appOrigin: env.APP_ORIGIN });
+      socket.close(1011, "CONNECTION_FAILED");
+    }
+  }
+  return true;
 }

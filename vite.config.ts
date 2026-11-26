@@ -48,7 +48,7 @@ export default defineConfig({
           functions: 100,
           lines: 100,
         },
-        "apps/api/src/{index,context,account/account-routes,auth/auth-routes,sync/sync-routes,workspaces/workspaces-routes,observability/log-failure}.ts":
+        "apps/api/src/{index,context,account/account-routes,account/key-update-validation,auth/auth-routes,auth/auth-assertion,auth/auth-session,auth/login-device,auth/session-middleware,auth/turnstile,sync/sync-routes,sync/attachment-routes,sync/sync-notification,sync/sync-socket,workspaces/workspaces-routes,workspaces/workspace-access,workspaces/workspace-notification,observability/log-failure}.ts":
           { statements: 100, branches: 100, functions: 100, lines: 100 },
         "packages/crypto/src/{index,primitives,workspaces}.ts": {
           statements: 100,

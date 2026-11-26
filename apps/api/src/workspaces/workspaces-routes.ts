@@ -1,8 +1,7 @@
-import type { Request as WorkerRequest } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { tokenHash } from "@veylo/auth";
-import { requireValue, idSchema, type WorkspaceAccess } from "@veylo/shared";
+import { idSchema } from "@veylo/shared";
 import {
   invitationTokenSchema,
   workspaceCreateSchema,
@@ -12,21 +11,15 @@ import {
   workspaceStopSharingSchema,
   workspaceUpdateSchema,
 } from "@veylo/shared/requests";
-import { currentSession, type AppEnv, type Ctx, accounts, recent } from "../context";
-import { logFailure } from "../observability/log-failure";
-import { roomName, scopeRoom } from "../sync/page-room";
-declare const Request: typeof WorkerRequest;
+import { currentSession, type AppEnv, accounts, recent } from "../context";
+import { requireWorkspaceOwner, validAccess } from "./workspace-access";
+import { notifyWorkspace } from "./workspace-notification";
+
 export const workspacesRoutes = new Hono<AppEnv>();
 workspacesRoutes.get("/api/workspaces", async (c) =>
   c.json(await accounts(c).listWorkspaces(currentSession(c).userId)),
 );
-async function requireWorkspaceOwner(c: Ctx, id: string) {
-  const userId = currentSession(c).userId;
-  const vault = await accounts(c).vault(userId, id);
-  if (vault?.kind !== "workspace" || vault.userId !== userId || vault.deleted)
-    throw new HTTPException(403);
-  return userId;
-}
+
 workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
   const id = idSchema.parse(c.req.param("id"));
   const userId = await requireWorkspaceOwner(c, id);
@@ -42,14 +35,7 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
-async function validAccess(c: Ctx, access: WorkspaceAccess) {
-  const account = await accounts(c).account(currentSession(c).userId);
-  const vault = requireValue(account).bundle.vaults.find(
-    (v) => v.id === access.vaultId && v.kind === "notes",
-  );
-  if (!vault || ![vault, ...vault.previous].some((v) => v.keyVersion === access.keyVersion))
-    throw new HTTPException(400, { message: "INVALID_WORKSPACE_KEY" });
-}
+
 workspacesRoutes.post("/api/workspaces", async (c) => {
   const workspace = workspaceCreateSchema.parse(await c.req.json());
   const userId = currentSession(c).userId;
@@ -89,31 +75,7 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
-async function notifyWorkspace(c: Ctx, workspaceId?: string) {
-  const { userId, id: sessionId, expiresAt: sessionExpiresAt } = currentSession(c);
-  const target = { userId, workspaceId, pageId: scopeRoom };
-  const context = {
-    appOrigin: c.env.APP_ORIGIN,
-    correlationId: c.get("correlationId"),
-  };
-  try {
-    const rooms = c.env.PAGES;
-    const response = await rooms.get(rooms.idFromName(roomName(target))).fetch(
-      new Request(`https://page.internal/${scopeRoom}`, {
-        method: "POST",
-        body: JSON.stringify({
-          ...target,
-          type: "workspace",
-          sessionId,
-          sessionExpiresAt,
-        }),
-      }),
-    );
-    if (!response.ok) logFailure("SYNC_NOTIFICATION_FAILED", context);
-  } catch {
-    logFailure("SYNC_NOTIFICATION_FAILED", context);
-  }
-}
+
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = idSchema.parse(c.req.param("id"));
   const { id, token, encryptedKey, keyVersion, role } =
