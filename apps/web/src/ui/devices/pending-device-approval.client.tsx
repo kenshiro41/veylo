@@ -1,0 +1,126 @@
+import { Button } from "@astryxdesign/core/Button";
+import { type ChangeEvent, type SubmitEvent, useState } from "react";
+import { deviceApprovalHashPrefix } from "@/application/app-link.client";
+import { formatApprovalRequest } from "@/application/devices/device-trust.client";
+import { confirmDeviceApproval, recoverDevice, renewDeviceApproval, useVault } from "@/application/vault.client";
+import { Field } from "@/ui/components.client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
+
+function usePendingDeviceApproval() {
+  const session = useVault((state) => state.session);
+  const request = useVault((state) => state.approvalRequest);
+  const [confirmation, setConfirmation] = useState("");
+  const { busy, message, perform } = useAsyncAction();
+  const token = request ? formatApprovalRequest(request) : "";
+  const copy = () =>
+    perform(
+      () => navigator.clipboard.writeText(`${location.origin}/${deviceApprovalHashPrefix}${token}`),
+      "承認リンクをコピーしました",
+    );
+  const renew = () => perform(renewDeviceApproval, "", () => setConfirmation(""));
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(() => confirmDeviceApproval(confirmation));
+  };
+  const changeConfirmation = (event: ChangeEvent<HTMLTextAreaElement>) =>
+    setConfirmation(event.target.value);
+  return { session, confirmation, changeConfirmation, token, busy, message, copy, renew, submit };
+}
+
+export function PendingDeviceApproval() {
+  const { session, confirmation, changeConfirmation, token, busy, message, copy, renew, submit } =
+    usePendingDeviceApproval();
+  return (
+    <>
+      <p>承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。</p>
+      <Button label="承認リンクをコピー" onClick={copy} isLoading={busy} isDisabled={!token} />
+      {message && <output className="success">{message}</output>}
+      <details className="gate-options">
+        <summary>リンクを開けない場合</summary>
+        <Field label="承認リクエスト">
+          <textarea readOnly value={token} rows={3} />
+        </Field>
+      </details>
+      <form onSubmit={submit}>
+        <Field label="承認確認情報">
+          <textarea
+            required
+            rows={3}
+            maxLength={600}
+            autoComplete="off"
+            spellCheck={false}
+            value={confirmation}
+            onChange={changeConfirmation}
+          />
+        </Field>
+        <div className="modal-actions">
+          <Button
+            label="確認して解除"
+            type="submit"
+            variant="primary"
+            isLoading={busy}
+            isDisabled={!token}
+          />
+          <Button
+            label="承認リンクを作り直す"
+            onClick={renew}
+            isLoading={busy}
+            isDisabled={!token}
+          />
+        </div>
+      </form>
+      {session?.hasRecoveryKey && !session.approved && <PendingDeviceRecovery />}
+    </>
+  );
+}
+
+function usePendingDeviceRecovery() {
+  const [recoveryKey, setRecoveryKey] = useState("");
+  const [revokeOthers, setRevokeOthers] = useState(true);
+  const { busy, perform } = useAsyncAction();
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(
+      () => recoverDevice(recoveryKey, revokeOthers),
+      "",
+      () => setRecoveryKey(""),
+    );
+  };
+  const changeRecoveryKey = (event: ChangeEvent<HTMLInputElement>) =>
+    setRecoveryKey(event.target.value);
+  const changeRevokeOthers = (event: ChangeEvent<HTMLInputElement>) =>
+    setRevokeOthers(event.target.checked);
+  return { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, submit };
+}
+
+function PendingDeviceRecovery() {
+  const { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, submit } =
+    usePendingDeviceRecovery();
+  return (
+    <details className="gate-options">
+      <summary>承認済み端末が使えない場合</summary>
+      <form onSubmit={submit}>
+        <Field label="復旧キー">
+          <input
+            type="password"
+            autoComplete="off"
+            required
+            value={recoveryKey}
+            onChange={changeRecoveryKey}
+            disabled={busy}
+          />
+        </Field>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={revokeOthers}
+            onChange={changeRevokeOthers}
+            disabled={busy}
+          />
+          他の端末をすべて失効させる
+        </label>
+        <Button label="復旧キーでこの端末を承認" type="submit" variant="primary" isLoading={busy} />
+      </form>
+    </details>
+  );
+}

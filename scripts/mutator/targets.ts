@@ -116,13 +116,13 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 18,
-    file: "packages/crypto/src/index.ts",
+    file: "packages/crypto/src/items.ts",
     legacyFrom: "e.updatedAt,",
     match: { mutator: "SecurityAndRegex", original: "e.updatedAt", replacement: "0" },
   },
   {
     id: 19,
-    file: "packages/crypto/src/index.ts",
+    file: "packages/crypto/src/items.ts",
     legacyFrom: "e.deleted,",
     match: { mutator: "SecurityAndRegex", original: "e.deleted", replacement: "false" },
   },
