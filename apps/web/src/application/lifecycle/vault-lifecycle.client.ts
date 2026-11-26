@@ -1,54 +1,42 @@
-import {
-  assertPasskey,
-  registerPasskey,
-  reauthenticate,
-  withSessionChange,
-} from "@/application/account/passkeys.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
-  createGrantsForDevices,
-  createSelfDeviceGrant,
   loadDeviceIdentity,
   openRuntimeVak,
   sealRuntimeVak,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
-import {
-  type RotationRecipients,
-  completeRevocationRotation,
-  requireCurrentRotationTargets,
-  verifyRotationRecipients,
-} from "@/application/devices/device-rotation.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
+import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
-import { type PageDocument } from "@/application/pages/page-crdt.client";
-import { encryptPage } from "@/application/sync/vault-stream.client";
+import { VaultRotation } from "@/application/lifecycle/vault-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, db, useVault } from "@/application/vault-state.client";
-import { ApiError, api } from "@veylo/api-client";
-import { createItem, itemSchema } from "@veylo/core";
+import { ApiError } from "@veylo/api-client";
 import {
-  addPasskeyWrapWithAccessKey,
-  decryptItem,
-  itemKey,
-  rotateVault,
-  rotateVaultWithNewAccessKey,
-  setup,
-  setupSyncedVault,
   type Unlocked,
   unlock,
   unlockWithAccessKey,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
-import { type KeyBundle, type KeyResponse, type Session, requireValue } from "@veylo/shared";
+import { type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
 
 const set = useVault.setState;
 
 export class VaultLifecycle {
+  createVault: VaultCreation["createVault"];
+  createSyncedVault: VaultCreation["createSyncedVault"];
+  rotate: VaultRotation["rotate"];
+
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
-  ) {}
+  ) {
+    const creation = new VaultCreation(runtime, actions);
+    const rotation = new VaultRotation(runtime, actions, this.lockVault);
+    this.createVault = creation.createVault;
+    this.createSyncedVault = creation.createSyncedVault;
+    this.rotate = rotation.rotate;
+  }
 
   initialize = () => {
     return (this.runtime.initializing ??= this.initializeVault().finally(() => {
@@ -100,140 +88,6 @@ export class VaultLifecycle {
       ...(identity?.fingerprint ? { deviceFingerprint: identity.fingerprint } : {}),
       phase: bundle || pendingKeys ? "locked" : "setup",
     });
-  }
-
-  createVault = (password: string) => this.createInitialVault(() => setup(password));
-
-  createSyncedVault = async (recoveryKey: string, passkeyName?: string) => {
-    if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
-    await withSessionChange(() =>
-      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName)),
-    );
-    this.runtime.lockChannel?.postMessage("session");
-    this.actions().syncInBackground();
-  };
-
-  private async registerNewVault(recoveryKey: string, passkeyName?: string) {
-    const initial = await setupSyncedVault(recoveryKey);
-    try {
-      const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
-      const { session, bundle, devicePair } = await registerPasskey(
-        initial.bundle,
-        async (credential, pair) => {
-          const finalBundle = credential
-            ? await addPasskeyWrapWithAccessKey(
-                initial.bundle,
-                initial.vakBytes,
-                credential,
-                initial.keys,
-              )
-            : initial.bundle;
-          const deviceGrant = await createSelfDeviceGrant(
-            pair,
-            initial.bundle.id,
-            initial.vakBytes,
-            1,
-          );
-          return {
-            bundle: finalBundle,
-            recoveryPublicKey: initial.recoveryPublicKey,
-            deviceGrant,
-          };
-        },
-        passkeyName,
-      );
-      if (session.userId !== initial.bundle.id || !session.approved)
-        throw new Error("登録したアカウントを確認できませんでした");
-      return {
-        ...initial,
-        bundle,
-        session,
-        sealedVak,
-        deviceFingerprint: devicePair.fingerprint,
-      };
-    } catch (error) {
-      initial.keys.clear();
-      throw error;
-    } finally {
-      initial.vakBytes.fill(0);
-    }
-  }
-
-  private async createInitialVault(
-    prepare: () => Promise<{
-      bundle: KeyBundle;
-      keys: Unlocked;
-      recoveryKey: string;
-      session?: Session;
-      sealedVak?: SealedVak;
-      deviceFingerprint?: string;
-    }>,
-  ) {
-    const epoch = this.runtime.lockGeneration;
-    await this.actions().acquireEditor(epoch);
-    let createdKeys: Unlocked | undefined;
-    let page: PageDocument | undefined;
-    try {
-      const existing = await db.bundle();
-      this.actions().assertNotLocked(epoch);
-      if (existing) {
-        set({ bundle: existing, phase: "locked" });
-        throw new Error("保管庫は既に作成されています。マスターパスワードで解除してください");
-      }
-      if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
-        throw new Error("端末の承認と保管庫の解除を完了してください");
-      const result = await prepare();
-      createdKeys = result.keys;
-      this.actions().assertNotLocked(epoch);
-      this.runtime.crdt = await import("@/application/pages/page-crdt.client");
-      const workspaces = await this.actions().workspaceState(
-        result.bundle,
-        result.keys,
-        await this.actions().cachedWorkspaces(),
-      );
-      const welcome = createWelcomePage();
-      page = requireValue(this.runtime.crdt).loadPage(welcome, welcome.id);
-      const vault = result.bundle.vaults[0];
-      const encrypted = await encryptPage(
-        requireValue(result.keys.get(vault.id)),
-        { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
-        requireValue(this.runtime.crdt).snapshotPage(page),
-      );
-      this.actions().assertNotLocked(epoch);
-      await db.transaction("rw", [db.meta, db.items, db.queue, db.revisions], async () => {
-        if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
-          throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
-        await db.meta.put({ key: "bundle", value: result.bundle });
-        if (result.session) {
-          await db.meta.put({ key: "userId", value: result.session.userId });
-          await db.meta.put({ key: "keyVersion", value: 1 });
-        }
-        await db.save(encrypted);
-      });
-      this.actions().assertNotLocked(epoch);
-      this.runtime.keys = result.keys;
-      this.runtime.sealedVak = result.sealedVak;
-      this.runtime.generation++;
-      this.runtime.pageDocuments.set(welcome.id, page);
-      set({
-        bundle: result.bundle,
-        ...(result.session ? { session: result.session, accountId: result.session.userId } : {}),
-        ...(result.deviceFingerprint ? { deviceFingerprint: result.deviceFingerprint } : {}),
-        phase: "open",
-        ...workspaces,
-        items: [welcome],
-        selected: welcome.id,
-        pending: 1,
-        approvalNotice: undefined,
-        error: "",
-      });
-      return result.recoveryKey;
-    } catch (error) {
-      createdKeys?.clear();
-      page?.doc.destroy();
-      if (epoch === this.runtime.lockGeneration) this.actions().releaseEditor();
-      throw error;
-    }
   }
 
   openVault = async (password: string, recovery = false, localOnly = false) => {
@@ -456,199 +310,4 @@ export class VaultLifecycle {
     });
     window.dispatchEvent(new Event("veylo:locked"));
   };
-
-  private async uploadSyncedRotation(
-    rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>,
-    confirmation: RotationRecipients,
-    recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>,
-    { epoch, previous }: { epoch: number; previous: KeyBundle },
-  ) {
-    const baseVersion = await db.transaction("r", db.meta, async () => {
-      if (JSON.stringify(await db.bundle()) !== JSON.stringify(previous))
-        throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
-      return Number((await db.meta.get("keyVersion"))?.value);
-    });
-    await requireCurrentRotationTargets(rotated.bundle.id, confirmation);
-    this.actions().assertNotLocked(epoch);
-    const grants = await createGrantsForDevices({
-      vakBytes: rotated.vakBytes,
-      userId: rotated.bundle.id,
-      approver: recipients.identity,
-      targets: recipients.targets,
-      accessKeyVersion: rotated.accessKeyVersion,
-    });
-    await requireCurrentRotationTargets(rotated.bundle.id, confirmation);
-    this.actions().assertNotLocked(epoch);
-    const result = await api.v1.keys.update({
-      bundle: rotated.bundle,
-      baseVersion,
-      nextAccessKeyVersion: rotated.accessKeyVersion,
-      grants,
-    });
-    return result.version;
-  }
-
-  private async publishSyncedRotation(params: {
-    bundle: KeyBundle;
-    vaultId: string;
-    recoveryKey: string;
-    confirmation: RotationRecipients;
-    epoch: number;
-  }) {
-    const { bundle, vaultId, recoveryKey, confirmation, epoch } = params;
-    const prfKey = await assertPasskey(true);
-    const recipients = await verifyRotationRecipients(bundle.id, confirmation);
-    this.actions().assertNotLocked(epoch);
-    const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
-    let opened: Unlocked | undefined;
-    try {
-      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
-      const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
-      this.actions().assertNotLocked(epoch);
-      const version = await this.uploadSyncedRotation(rotated, confirmation, recipients, {
-        epoch,
-        previous: bundle,
-      });
-      return { next: rotated.bundle, version, opened, sealedVak };
-    } catch (error) {
-      opened?.clear();
-      throw error;
-    } finally {
-      rotated.vakBytes.fill(0);
-    }
-  }
-
-  private async reencryptVaultItems(
-    vaultId: string,
-    keyVersion: number,
-    opened: Unlocked,
-    epoch: number,
-  ) {
-    for (const row of await db.items.toArray()) {
-      if (row.item.vaultId !== vaultId) continue;
-      this.actions().assertNotLocked(epoch);
-      const value = await decryptItem(itemKey(opened, row.item), row.item);
-      itemSchema.parse(value);
-      await db.save(
-        await encryptPage(
-          requireValue(opened.get(vaultId)),
-          { vaultId, keyVersion, id: row.id, deleted: row.item.deleted },
-          value,
-        ),
-      );
-    }
-  }
-
-  rotate = async (
-    vaultId: string,
-    password: string,
-    recoveryKey: string,
-    confirmation?: RotationRecipients,
-  ) => {
-    let epoch = this.runtime.lockGeneration;
-    await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
-    this.actions().assertNotLocked(epoch);
-    const state = useVault.getState();
-    const bundle = requireValue(state.bundle);
-    const followUp = state.revocationRotation;
-    const cloud = await this.actions().requireKeyChangeCloud();
-    if (bundle.passkeyAccess && !confirmation) throw new Error("配布先を確認してください");
-    window.dispatchEvent(new Event("veylo:flush"));
-    await this.runtime.writes;
-    this.actions().assertSaved();
-    this.actions().assertNotLocked(epoch);
-    epoch++;
-    await this.lockVault(true);
-    this.actions().assertNotLocked(epoch);
-    set({ phase: "loading" });
-    let opened: Unlocked | undefined;
-    try {
-      let next: KeyBundle;
-      let version: number | undefined;
-      let sealedVak: SealedVak | undefined;
-      if (bundle.passkeyAccess) {
-        const res = await this.publishSyncedRotation({
-          bundle,
-          vaultId,
-          recoveryKey,
-          confirmation: requireValue(confirmation),
-          epoch,
-        });
-        next = res.next;
-        version = res.version;
-        opened = res.opened;
-        sealedVak = res.sealedVak;
-      } else {
-        next = await rotateVault(bundle, vaultId, password, recoveryKey);
-        this.actions().assertNotLocked(epoch);
-        if (cloud) {
-          await reauthenticate();
-          const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
-          version = (await api.v1.keys.update({ bundle: next, baseVersion })).version;
-        }
-        opened = await unlock(next, password, false);
-      }
-      this.actions().assertNotLocked(epoch);
-      await this.actions().saveKeyBundle(next, version);
-      const vault = requireValue(next.vaults.find((v) => v.id === vaultId));
-      await this.reencryptVaultItems(vaultId, vault.keyVersion, opened, epoch);
-      this.actions().assertNotLocked(epoch);
-      completeRevocationRotation(followUp, confirmation, vault.keyVersion);
-      this.runtime.keys = opened;
-      this.runtime.sealedVak = sealedVak;
-      this.runtime.generation++;
-      set({ bundle: next, phase: "open" });
-      await this.actions().loadWorkspaces();
-      await this.actions().refresh();
-      await this.actions().syncNow();
-      this.actions().assertNotLocked(epoch);
-    } catch (error) {
-      opened?.clear();
-      if (epoch !== this.runtime.lockGeneration) throw error;
-      this.runtime.keys.clear();
-      this.runtime.sealedVak = undefined;
-      this.actions().clearPages();
-      this.runtime.generation++;
-      this.actions().releaseEditor();
-      set({
-        bundle: await db.bundle(),
-        phase: "locked",
-        items: [],
-        selected: null,
-        workspaces: [],
-        workspaceId: null,
-      });
-      throw error;
-    }
-  };
-}
-
-function createWelcomePage() {
-  const welcome = createItem();
-  welcome.title = "使い方";
-  welcome.icon = "🌿";
-  welcome.tags = ["はじめに"];
-  welcome.favorite = true;
-  welcome.blocks = [
-    {
-      type: "paragraph",
-      content:
-        "サイドバーの「＋」からページを作成できます。ページのタイトル、本文、タグを編集できます。",
-    },
-    { type: "heading", props: { level: 2 }, content: "ブロックの追加" },
-    {
-      type: "paragraph",
-      content: "「/」を入力すると、見出し、リスト、テーブルなどのブロックを追加できます。",
-    },
-    { type: "checkListItem", props: { checked: true }, content: "保管庫を作成する" },
-    { type: "checkListItem", props: { checked: false }, content: "ページを作成する" },
-    { type: "checkListItem", props: { checked: false }, content: "復旧キーを安全な場所に保管する" },
-    { type: "heading", props: { level: 2 }, content: "保存と同期" },
-    {
-      type: "paragraph",
-      content:
-        "変更は端末で暗号化して自動保存され、オフラインでも編集できます。パスキーを登録すると、承認した端末間で暗号化したメモを同期できます。",
-    },
-  ];
-  return welcome;
 }
