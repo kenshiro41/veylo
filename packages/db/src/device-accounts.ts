@@ -1,5 +1,5 @@
-import { type DeviceKeyGrant } from "@veylo/shared";
 import { and, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { type DeviceKeyGrant } from "@veylo/shared";
 import { deviceIdsCondition } from "./authorization";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 import { D1VaultRepository } from "./vaults";

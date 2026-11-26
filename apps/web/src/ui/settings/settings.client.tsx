@@ -1,25 +1,25 @@
-import { type SubmitEvent, type ComponentProps, useState } from "react";
-import { type Panel } from "../panel";
 import { Button } from "@astryxdesign/core/Button";
-import { version as appVersion } from "../../../../../package.json";
+import { type SubmitEvent, type ComponentProps, useState } from "react";
+import {
+  AUTO_LOCK_MINUTES,
+  parseAutoLockMinutes,
+  writeAutoLockMinutes,
+} from "@/application/lifecycle/auto-lock.client";
 import {
   useVault,
   updatePassword,
   backup,
   rotate,
   isWorkspaceReadOnly,
-} from "../../application/vault.client";
-import { Modal, Field } from "../components.client";
-import { Icon } from "../icon";
-import {
-  AUTO_LOCK_MINUTES,
-  parseAutoLockMinutes,
-  writeAutoLockMinutes,
-} from "../../application/lifecycle/auto-lock.client";
-import { useAutoLockMinutes } from "../hooks/use-auto-lock";
-import { useAsyncAction } from "../hooks/use-async-action";
-import DeviceSettings from "../devices/devices.client";
-import WorkspaceSettings from "../workspaces/workspace-settings.client";
+} from "@/application/vault.client";
+import { Modal, Field } from "@/ui/components.client";
+import DeviceSettings from "@/ui/devices/devices.client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
+import { Icon } from "@/ui/icon";
+import { type Panel } from "@/ui/panel";
+import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
+import { version as appVersion } from "../../../../../package.json";
 function useSettingsPanelModel({
   initialSection,
   close,

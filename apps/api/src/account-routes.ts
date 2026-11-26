@@ -1,5 +1,6 @@
-import { currentSession, type AppEnv, type Ctx, accounts, cookie, recent } from "./context";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
 import {
   type DeviceKeyGrant,
   deviceKeyGrantSchema,
@@ -10,8 +11,7 @@ import {
   recoveryPublicKeySchema,
   requireValue,
 } from "@veylo/shared";
-import { HTTPException } from "hono/http-exception";
-import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
+import { currentSession, type AppEnv, type Ctx, accounts, cookie, recent } from "./context";
 import { assertSignedGrant } from "./device-proof";
 
 export const accountRoutes = new Hono<AppEnv>();

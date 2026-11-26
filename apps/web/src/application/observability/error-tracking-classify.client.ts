@@ -1,13 +1,13 @@
-import { ApiError } from "@veylo/api-client";
-import { isRecord } from "@veylo/shared";
-import { ALLOWED_ERROR_TYPES } from "./error-tracking-allowlist.client";
+import { ALLOWED_ERROR_TYPES } from "@/application/observability/error-tracking-allowlist.client";
 import type {
   ErrorCategory,
   ErrorOperation,
   FrontendErrorCode,
   ErrorCaptureContext,
   MechanismType,
-} from "./error-tracking-types.client";
+} from "@/application/observability/error-tracking-types.client";
+import { ApiError } from "@veylo/api-client";
+import { isRecord } from "@veylo/shared";
 
 type MatchedRule = {
   category: ErrorCategory;

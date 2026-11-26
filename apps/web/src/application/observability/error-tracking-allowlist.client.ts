@@ -3,7 +3,7 @@ import type {
   ErrorOperation,
   FrontendErrorCode,
   ScreenCategory,
-} from "./error-tracking-types.client";
+} from "@/application/observability/error-tracking-types.client";
 
 export const ALLOWED_CATEGORIES: ReadonlySet<string> = new Set<ErrorCategory>([
   "runtime",

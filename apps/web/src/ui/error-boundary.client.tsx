@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { reportFrontendException } from "../application/observability/error-tracking.client";
-import { Brand } from "./components.client";
+import { reportFrontendException } from "@/application/observability/error-tracking.client";
+import { Brand } from "@/ui/components.client";
 
 interface ErrorBoundaryProps {
   children?: ReactNode;

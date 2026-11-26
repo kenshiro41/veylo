@@ -1,3 +1,4 @@
+import { api, ApiError } from "@veylo/api-client";
 import {
   type Mutation,
   pageSocketMessageSchema,
@@ -8,7 +9,6 @@ import {
   type StreamUpdate,
   navigationEvent,
 } from "@veylo/shared";
-import { api, ApiError } from "@veylo/api-client";
 
 type SocketMessage = ReturnType<typeof pageSocketMessageSchema.parse>;
 type History = StreamPage;

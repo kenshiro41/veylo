@@ -1,3 +1,12 @@
+import { type ScheduledController } from "@cloudflare/workers-types";
+import { type Next, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { getCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
+import { z } from "zod";
+import { tokenHash } from "@veylo/auth";
+import { D1AccountRepository } from "@veylo/db";
 import {
   currentSession,
   type Env,
@@ -10,23 +19,14 @@ import {
   cookie,
   assertRequestOrigin,
 } from "./context";
-import { correlationId, logFailure, logOperation, operationForPath } from "./log-failure";
-import { type Next, Hono } from "hono";
-import { D1AccountRepository } from "@veylo/db";
-import { type ScheduledController } from "@cloudflare/workers-types";
-import { tokenHash } from "@veylo/auth";
-import { bodyLimit } from "hono/body-limit";
-import { getCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
-import { HTTPException } from "hono/http-exception";
-import { secureHeaders } from "hono/secure-headers";
-import { z } from "zod";
 import { deviceName } from "./device-name"; // The internal Durable Object fetch uses the Worker's Request constructor.
+import { correlationId, logFailure, logOperation, operationForPath } from "./log-failure";
 export type { Env } from "./context";
-import { authRoutes } from "./auth-routes";
-import { workspacesRoutes } from "./workspaces-routes";
 import { accountRoutes } from "./account-routes";
+import { authRoutes } from "./auth-routes";
 import { deviceRoutes } from "./device-routes";
 import { syncRoutes } from "./sync-routes";
+import { workspacesRoutes } from "./workspaces-routes";
 export { PageRoom } from "./page-room";
 export const app = new Hono<AppEnv>();
 app.use("*", secureHeaders());

@@ -1,4 +1,29 @@
 import {
+  generateAuthenticationOptions,
+  verifyAuthenticationResponse,
+  type AuthenticationResponseJSON,
+  type RegistrationResponseJSON,
+} from "@simplewebauthn/server";
+import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
+import {
+  deviceKeyGrantSchema,
+  deviceProofSchema,
+  idSchema,
+  type KeyBundle,
+  keyBundleSchema,
+  recoveryPublicKeySchema,
+} from "@veylo/shared";
+import {
+  authPasskeyRoutes,
+  passkeyNameSchema,
+  registrationOptions,
+  verifiedCredential,
+} from "./auth-passkey-routes";
+import {
   currentSession,
   type AppEnv,
   type Ctx,
@@ -9,27 +34,7 @@ import {
   cookie,
   object,
 } from "./context";
-import { Hono } from "hono";
-import {
-  deviceKeyGrantSchema,
-  deviceProofSchema,
-  idSchema,
-  type KeyBundle,
-  keyBundleSchema,
-  recoveryPublicKeySchema,
-} from "@veylo/shared";
-import {
-  generateAuthenticationOptions,
-  verifyAuthenticationResponse,
-  type AuthenticationResponseJSON,
-  type RegistrationResponseJSON,
-} from "@simplewebauthn/server";
-import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
-import { getCookie } from "hono/cookie";
-import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { deviceName } from "./device-name";
-import { notifyDeviceRoom } from "./device-room";
 import {
   assertDeviceProof,
   assertSignedGrant,
@@ -38,12 +43,7 @@ import {
   findCookieDevice,
   issueChallenge,
 } from "./device-proof";
-import {
-  authPasskeyRoutes,
-  passkeyNameSchema,
-  registrationOptions,
-  verifiedCredential,
-} from "./auth-passkey-routes";
+import { notifyDeviceRoom } from "./device-room";
 
 export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);

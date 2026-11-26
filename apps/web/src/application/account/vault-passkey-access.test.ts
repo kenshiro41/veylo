@@ -1,20 +1,14 @@
 import { expect, it, vi } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
-  const { passkey } = await import("./passkey-mock");
+  const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { derivePasskeyKey, enablePasskeyAccess, generateRecoveryKey } from "@veylo/crypto";
 import {
-  type KeyBundle,
-  type Session,
-  type SyncEvent,
-  mutationSchema,
-  keyBundleSchema,
-} from "@veylo/shared";
-import { jsonBody } from "../../../../../tests/fixtures/http";
-import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
-import { testSession } from "../../../../../tests/fixtures/session";
-import { initial, passkey, password, registerFixtureHooks } from "./vault-auth.fixture";
+  initial,
+  passkey,
+  password,
+  registerFixtureHooks,
+} from "@/application/account/vault-auth.fixture";
 import {
   addPasskey,
   checkApproval,
@@ -28,7 +22,18 @@ import {
   revokePasskey,
   syncNow,
   useVault,
-} from "../vault.client";
+} from "@/application/vault.client";
+import { derivePasskeyKey, enablePasskeyAccess, generateRecoveryKey } from "@veylo/crypto";
+import {
+  type KeyBundle,
+  type Session,
+  type SyncEvent,
+  mutationSchema,
+  keyBundleSchema,
+} from "@veylo/shared";
+import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
+import { jsonBody } from "../../../../../tests/fixtures/http";
+import { testSession } from "../../../../../tests/fixtures/session";
 
 registerFixtureHooks();
 it("shows a retry message when the browser cancels the WebAuthn ceremony", () => {

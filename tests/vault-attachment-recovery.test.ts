@@ -1,5 +1,3 @@
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
-import { requireValue } from "./fixtures/required";
 import { expect, it, vi } from "vite-plus/test";
 import {
   attachmentUrl,
@@ -13,7 +11,7 @@ import {
   save,
   switchWorkspace,
   uploadAttachment,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
   encode,
@@ -24,6 +22,8 @@ import {
   unlock,
   unlockWorkspaces,
 } from "../packages/crypto/src/index";
+import { requireValue } from "./fixtures/required";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 
 registerFixtureHooks();
 

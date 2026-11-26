@@ -5,10 +5,9 @@ const tableSchema = z.object({
     rows: z.array(z.object({ cells: z.array(z.array(z.object({ text: z.string() }))) })),
   }),
 });
-import { requireValue } from "./fixtures/required";
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { Zip, ZipDeflate, zipSync, strToU8 } from "fflate";
-import { prepareNotionImport } from "../apps/web/src/application/notion-import/notion-import.client";
+import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import {
   createVault,
   db,
@@ -17,8 +16,9 @@ import {
   openVault,
   useVault,
   attachmentUrl,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { notionZip, png } from "./fixtures/notion-export";
+import { requireValue } from "./fixtures/required";
 const file = (bytes: Uint8Array, name = "notion.zip") => new File([new Uint8Array(bytes)], name);
 beforeEach(async () => {
   await db.open();

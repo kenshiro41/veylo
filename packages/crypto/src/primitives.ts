@@ -1,5 +1,5 @@
-import { kdfSchema, envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
 import { argon2id } from "hash-wasm";
+import { kdfSchema, envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
 export const encoder = new TextEncoder();
 export const encode = (bytes: Uint8Array) =>
   btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join(""))

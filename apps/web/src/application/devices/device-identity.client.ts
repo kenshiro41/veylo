@@ -1,3 +1,5 @@
+import { type SealedVak, db } from "@/application/vault-state.client";
+import { api } from "@veylo/api-client";
 import {
   type DeviceKeyPair,
   computeDeviceFingerprint,
@@ -15,8 +17,6 @@ import {
   type DeviceProof,
   type DeviceProofPurpose,
 } from "@veylo/shared";
-import { api } from "@veylo/api-client";
-import { type SealedVak, db } from "../vault-state.client";
 
 const DEVICE_IDENTITY_KEY = "deviceIdentity";
 const RUNTIME_VAK_AAD = "veylo:runtime-vak:1";

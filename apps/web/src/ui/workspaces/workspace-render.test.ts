@@ -1,16 +1,16 @@
-import { createItem } from "@veylo/core";
-import { type Root, createRoot } from "react-dom/client";
-import { type ComponentProps, createElement, Profiler } from "react";
-import { flushSync } from "react-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { Selector } from "@astryxdesign/core/Selector";
 import type * as Selectors from "@astryxdesign/core/Selector";
-import type * as DocumentModule from "../editor/document.client";
-import type * as PageTreeModule from "../pages/page-tree.client";
-import type * as SidebarModule from "../pages/sidebar.client";
+import { type ComponentProps, createElement, Profiler } from "react";
+import { flushSync } from "react-dom";
+import { type Root, createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { useVault } from "../../application/vault.client";
-import Workspace from "./workspace.client";
+import { useVault } from "@/application/vault.client";
+import type * as DocumentModule from "@/ui/editor/document.client";
+import type * as PageTreeModule from "@/ui/pages/page-tree.client";
+import type * as SidebarModule from "@/ui/pages/sidebar.client";
+import Workspace from "@/ui/workspaces/workspace.client";
+import { createItem } from "@veylo/core";
 const counters = vi.hoisted(() => ({
   document: 0,
   pageTree: 0,
@@ -25,7 +25,7 @@ vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
     ),
   };
 });
-vi.mock("../editor/document.client", async (importOriginal) => {
+vi.mock("@/ui/editor/document.client", async (importOriginal) => {
   const original = await importOriginal<typeof DocumentModule>();
   return {
     ...original,
@@ -35,7 +35,7 @@ vi.mock("../editor/document.client", async (importOriginal) => {
     },
   };
 });
-vi.mock("../pages/page-tree.client", async (importOriginal) => {
+vi.mock("@/ui/pages/page-tree.client", async (importOriginal) => {
   const original = await importOriginal<typeof PageTreeModule>();
   return {
     PageTree: (props: ComponentProps<typeof original.PageTree>) => {
@@ -44,7 +44,7 @@ vi.mock("../pages/page-tree.client", async (importOriginal) => {
     },
   };
 });
-vi.mock("../pages/sidebar.client", async (importOriginal) => {
+vi.mock("@/ui/pages/sidebar.client", async (importOriginal) => {
   const original = await importOriginal<typeof SidebarModule>();
   return {
     default: (props: ComponentProps<typeof original.default>) => {

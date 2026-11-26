@@ -1,5 +1,6 @@
-import { createVault } from "./veylo.fixture";
 import { type Page, expect } from "@playwright/test";
+import * as vault from "@/application/vault.client";
+import { createVault } from "./veylo.fixture";
 const sampleBlocks = [
   {
     type: "heading",
@@ -127,8 +128,6 @@ export async function openSample(page: Page) {
   await createVault(page);
   await expect(page.locator(".bn-editor")).toBeVisible();
   await page.evaluate(async (sample) => {
-    const modulePath = "/src/application/vault.client.ts";
-    const vault = (await import(modulePath)) as typeof import("@/application/vault.client");
     const item = vault.useVault.getState().items[0];
     const canvas = document.createElement("canvas");
     canvas.width = 960;

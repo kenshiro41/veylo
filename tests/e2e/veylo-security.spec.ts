@@ -1,6 +1,6 @@
-import { registerFixtureHooks, master, createVault, api, chooseLocalVault } from "./veylo.fixture";
-import { test, expect } from "@playwright/test";
 import { Buffer } from "node:buffer";
+import { test, expect } from "@playwright/test";
+import { registerFixtureHooks, master, createVault, api, chooseLocalVault } from "./veylo.fixture";
 registerFixtureHooks();
 test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ page }) => {
   await page.goto("/");

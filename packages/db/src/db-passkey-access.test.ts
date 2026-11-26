@@ -1,9 +1,9 @@
 import { expect, it } from "vite-plus/test";
 import { keyBundleSchema, type KeyBundle } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { D1AccountRepository } from "./index";
-import { accounts, register, registerFixtureHooks } from "./db.fixture";
 import { requireValue } from "../../../tests/fixtures/required";
+import { accounts, register, registerFixtureHooks } from "./db.fixture";
+import { D1AccountRepository } from "./index";
 
 registerFixtureHooks();
 const envelope = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };

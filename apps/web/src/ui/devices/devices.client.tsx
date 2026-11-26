@@ -1,7 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@veylo/api-client";
-import { type Device, formatVerificationCode, normalizeVerificationCode } from "@veylo/shared";
 import { type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   addPasskey,
@@ -13,20 +11,22 @@ import {
   revokeDevice,
   syncNow,
   useVault,
-} from "../../application/vault.client";
-import { Field } from "../components.client";
-import { PendingDeviceApproval } from "./device-approval.client";
-import { Icon } from "../icon";
-import { PasskeyMigration, PasskeySettings } from "./passkeys-section.client";
-import { queryKeys } from "../query-client";
-import { useAsyncAction } from "../hooks/use-async-action";
+} from "@/application/vault.client";
+import { Field } from "@/ui/components.client";
+import { PendingDeviceApproval } from "@/ui/devices/device-approval.client";
+import { PasskeyMigration, PasskeySettings } from "@/ui/devices/passkeys-section.client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Icon } from "@/ui/icon";
+import { queryKeys } from "@/ui/query-client";
+import { api } from "@veylo/api-client";
+import { type Device, formatVerificationCode, normalizeVerificationCode } from "@veylo/shared";
 
 export {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
   PendingDeviceApproval,
-} from "./device-approval.client";
+} from "@/ui/devices/device-approval.client";
 
 async function loadDeviceSettings(signal?: AbortSignal) {
   const devices = await api.v1.devices.list(signal);

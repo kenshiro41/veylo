@@ -1,14 +1,7 @@
-import { type SubmitEvent, type ChangeEvent, type ComponentProps, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  type Workspace,
-  type WorkspaceMember,
-  type WorkspaceRole,
-  workspaceRoleSchema,
-} from "@veylo/shared";
-import { api } from "@veylo/api-client";
-import { useShallow } from "zustand/react/shallow";
 import { Button } from "@astryxdesign/core/Button";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type SubmitEvent, type ChangeEvent, type ComponentProps, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   useVault,
   checkApproval,
@@ -18,11 +11,18 @@ import {
   inviteToWorkspace,
   joinWorkspace,
   stopSharing,
-} from "../../application/vault.client";
-import { invitationHashPrefix } from "../../application/workspaces/workspace-invitation.client";
-import { Field } from "../components.client";
-import { queryKeys } from "../query-client";
-import { useAsyncAction } from "../hooks/use-async-action";
+} from "@/application/vault.client";
+import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
+import { Field } from "@/ui/components.client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { queryKeys } from "@/ui/query-client";
+import { api } from "@veylo/api-client";
+import {
+  type Workspace,
+  type WorkspaceMember,
+  type WorkspaceRole,
+  workspaceRoleSchema,
+} from "@veylo/shared";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
     useShallow((candidateState) => ({

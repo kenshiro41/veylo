@@ -1,8 +1,8 @@
 import type { Page, BrowserContext, Request } from "@playwright/test";
-import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
-import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
 import { test, expect } from "@playwright/test";
+import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
 import { requireValue } from "../fixtures/required";
+import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
 registerFixtureHooks();
 test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
   page,

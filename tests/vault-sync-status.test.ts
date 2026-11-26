@@ -1,4 +1,3 @@
-import { testSession } from "./fixtures/session";
 import { expect, it, vi } from "vite-plus/test";
 import {
   db,
@@ -7,7 +6,7 @@ import {
   syncNow,
   useVault,
   watchVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
 import { encryptItem, encryptPageMetadata, newWorkspace } from "../packages/crypto/src/index";
 import {
@@ -20,6 +19,7 @@ import {
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
 import { initial, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();

@@ -1,6 +1,6 @@
 import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
-import { aes, itemKey, random, seal, type Unlocked } from "./primitives";
 import { deriveRecoveryPublicKey } from "./device-keys";
+import { aes, itemKey, random, seal, type Unlocked } from "./primitives";
 import {
   accessAAD,
   accessKeyBytes,

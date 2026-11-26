@@ -1,5 +1,5 @@
 import { QueryCache, QueryClient } from "@tanstack/react-query";
-import { report } from "../application/vault.client";
+import { report } from "@/application/vault.client";
 
 export const queryKeys = {
   devicesRoot: ["devices"] as const,

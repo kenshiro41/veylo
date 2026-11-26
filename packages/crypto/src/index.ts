@@ -11,6 +11,13 @@ import {
   type Workspace,
 } from "@veylo/shared";
 import {
+  compressBytes,
+  decodeItemPayload,
+  decompressBytes,
+  encodeItemPayload,
+  MAX_ITEM_PLAINTEXT_BYTES,
+} from "./payload";
+import {
   encoder,
   encode,
   random,
@@ -21,7 +28,6 @@ import {
   itemKey,
   type Unlocked,
 } from "./primitives";
-import { unlockWorkspaces } from "./workspaces";
 import {
   accessAAD,
   accessKeyBytes,
@@ -33,13 +39,7 @@ import {
   verifyKeysMatch,
   wrapAAD,
 } from "./vault-helpers";
-import {
-  compressBytes,
-  decodeItemPayload,
-  decompressBytes,
-  encodeItemPayload,
-  MAX_ITEM_PLAINTEXT_BYTES,
-} from "./payload";
+import { unlockWorkspaces } from "./workspaces";
 export { encode, decode, seal, open, derive, itemKey, type Unlocked } from "./primitives";
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";

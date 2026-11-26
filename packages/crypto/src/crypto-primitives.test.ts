@@ -15,7 +15,9 @@ it("opens a fixed AES-256-GCM ciphertext and rejects a different key or AAD", as
 });
 
 it("seals a message that an independent Web Crypto consumer can authenticate", async () => {
-  const key = await aes(new Uint8Array(32).fill(1));
+  const raw = new Uint8Array(32).fill(1);
+  const key = await aes(raw);
+  const independentKey = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
   const plaintext = new TextEncoder().encode("同期");
   const aad = "independent context";
   const envelope = await seal(key, plaintext, aad);
@@ -23,7 +25,7 @@ it("seals a message that an independent Web Crypto consumer can authenticate", a
     Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
   const result = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: decode(envelope.iv), additionalData: new TextEncoder().encode(aad) },
-    key,
+    independentKey,
     decode(envelope.data),
   );
   expect(new Uint8Array(result)).toEqual(plaintext);

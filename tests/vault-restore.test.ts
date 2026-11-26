@@ -1,8 +1,6 @@
 const fail = () => {
   throw new Error("disk full during conflict resolution");
 };
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
-import { requireValue } from "./fixtures/required";
 import { expect, it, vi } from "vite-plus/test";
 import {
   attachmentUrl,
@@ -23,7 +21,7 @@ import {
   uploadAttachment,
   useVault,
   verifyMaster,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
   createBackup,
@@ -35,6 +33,8 @@ import {
   unlock,
   encode,
 } from "../packages/crypto/src/index";
+import { requireValue } from "./fixtures/required";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("restores missing pages and attachments into an empty store and queues them for sync", async () => {
   const item = createItem();

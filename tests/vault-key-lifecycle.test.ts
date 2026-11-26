@@ -1,4 +1,4 @@
-import { testSession } from "./fixtures/session";
+import { expect, it, vi } from "vite-plus/test";
 import {
   report,
   attachmentUrl,
@@ -17,12 +17,12 @@ import {
   syncNow,
   uploadAttachment,
   useVault,
-} from "../apps/web/src/application/vault.client";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
-import { requireValue } from "./fixtures/required";
-import { expect, it, vi } from "vite-plus/test";
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace } from "../packages/crypto/src/index";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it.each(["unlock", "restore", "create", "rotate"] as const)(
   "does not reopen when locking interrupts %s",

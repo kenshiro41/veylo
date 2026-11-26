@@ -1,11 +1,11 @@
-import { type Root, createRoot } from "react-dom/client";
-import { jsonBody } from "../../../../../tests/fixtures/http";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
-import { page } from "vite-plus/test/browser";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import TurnstileChallenge from "@/ui/account/turnstile.client";
 import { api } from "@veylo/api-client";
-import TurnstileChallenge from "./turnstile.client";
+import { jsonBody } from "../../../../../tests/fixtures/http";
 let root: Root;
 let container: HTMLDivElement;
 let callbacks: Parameters<NonNullable<Window["turnstile"]>["render"]>[1];

@@ -1,8 +1,43 @@
 import { expect, it, vi } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
-  const { passkey } = await import("../account/passkey-mock");
+  const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
+import { registerFixtureHooks, passkey } from "@/application/account/vault-auth.fixture";
+import {
+  claimDeviceAccessKey,
+  createGrantsForDevices,
+} from "@/application/devices/device-identity.client";
+import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
+import { encryptPage } from "@/application/sync/vault-stream.client";
+import {
+  addPasskey,
+  approveDevice,
+  attachmentUrl,
+  backup,
+  checkApproval,
+  connect,
+  connectKeys,
+  createSyncedVault,
+  createWorkspace,
+  db,
+  history,
+  joinWorkspace,
+  lockVault,
+  openVault,
+  recoverDevice,
+  registerRecoveryKey,
+  renameWorkspace,
+  revokePasskey,
+  rotate,
+  save,
+  switchWorkspace,
+  syncNow,
+  unlockWithPasskey,
+  uploadAttachment,
+  useVault,
+} from "@/application/vault.client";
+import { createItem, itemSchema, type Item } from "@veylo/core";
 import {
   decryptItem,
   derivePasskeyKey,
@@ -36,40 +71,8 @@ import {
   workspaceAccessSchema,
   workspaceSchema,
 } from "@veylo/shared";
-import { createItem, itemSchema, type Item } from "@veylo/core";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
-import { registerFixtureHooks, passkey } from "../account/vault-auth.fixture";
-import { claimDeviceAccessKey, createGrantsForDevices } from "./device-identity.client";
-import { editPage, loadPage, snapshotPage } from "../pages/page-crdt.client";
-import { encryptPage } from "../sync/vault-stream.client";
-import {
-  addPasskey,
-  approveDevice,
-  attachmentUrl,
-  backup,
-  checkApproval,
-  connect,
-  connectKeys,
-  createSyncedVault,
-  createWorkspace,
-  db,
-  history,
-  joinWorkspace,
-  lockVault,
-  openVault,
-  recoverDevice,
-  registerRecoveryKey,
-  renameWorkspace,
-  revokePasskey,
-  rotate,
-  save,
-  switchWorkspace,
-  syncNow,
-  unlockWithPasskey,
-  uploadAttachment,
-  useVault,
-} from "../vault.client";
 
 registerFixtureHooks();
 const nativeFetch = globalThis.fetch.bind(globalThis);
@@ -486,7 +489,7 @@ it("rejects server-substituted target keys/fingerprints during device approval b
 
 it("refuses approving a pending device from a non-passkeyAccess vault", async () => {
   await resetToSetup();
-  const { createVault } = await import("../vault.client");
+  const { createVault } = await import("@/application/vault.client");
   await createVault("my very private master password");
   const approverId = crypto.randomUUID();
   const pendingId = crypto.randomUUID();

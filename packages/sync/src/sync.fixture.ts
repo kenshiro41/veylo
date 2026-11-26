@@ -1,9 +1,9 @@
-import { type Mutation, type SyncEvent } from "@veylo/shared";
-import { requireValue } from "../../../tests/fixtures/required";
 import { afterEach, vi } from "vite-plus/test";
-import { LocalStore } from "@veylo/storage";
 import { ApiError } from "@veylo/api-client";
+import { type Mutation, type SyncEvent } from "@veylo/shared";
+import { LocalStore } from "@veylo/storage";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
+import { requireValue } from "../../../tests/fixtures/required";
 export const vaultId = crypto.randomUUID();
 export const encrypted = (id: string = crypto.randomUUID()) =>
   encryptedItem({ id, vaultId, updatedAt: Date.now() });

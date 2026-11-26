@@ -1,10 +1,10 @@
-import { type getRouter } from "../../router";
-import { type Item } from "@veylo/core";
-import { type MouseEvent, type MouseEventHandler, useEffect, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
+import { type MouseEvent, type MouseEventHandler, useEffect, useState } from "react";
+import { attachmentUrl, report, useVault } from "@/application/vault.client";
+import { type getRouter } from "@/router";
+import { run } from "@/ui/hooks/use-async-action";
+import { type Item } from "@veylo/core";
 import { idSchema } from "@veylo/shared";
-import { attachmentUrl, report, useVault } from "../../application/vault.client";
-import { run } from "./use-async-action";
 function isPlainClick(event: MouseEvent<HTMLElement>, anchor: HTMLAnchorElement | null) {
   return (
     event.button === 0 &&

@@ -1,6 +1,6 @@
-import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
-import { deviceSchema } from "../../packages/shared/src/index";
 import { test, expect } from "@playwright/test";
+import { deviceSchema } from "../../packages/shared/src/index";
+import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
 registerFixtureHooks();
 test("メモ編集・階層・検索・暗号化保存・オフライン解除・履歴", async ({ page, context }) => {
   await createVault(page);

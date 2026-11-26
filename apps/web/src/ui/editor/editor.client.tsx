@@ -1,6 +1,9 @@
-import { type ChangeEvent, type ComponentProps, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { type Item } from "@veylo/core";
+import { components } from "@blocknote/ariakit";
+import { createExtension } from "@blocknote/core";
+import { SuggestionMenu } from "@blocknote/core/extensions";
+import { ja } from "@blocknote/core/locales";
+import { withCollaboration } from "@blocknote/core/yjs";
 import {
   BlockNoteViewRaw,
   type Components,
@@ -15,11 +18,8 @@ import {
   useExtension,
   useVirtualKeyboard,
 } from "@blocknote/react";
-import { components } from "@blocknote/ariakit";
-import { createExtension } from "@blocknote/core";
-import { SuggestionMenu } from "@blocknote/core/extensions";
-import { ja } from "@blocknote/core/locales";
-import { withCollaboration } from "@blocknote/core/yjs";
+import { type ChangeEvent, type ComponentProps, useEffect, useRef, useState } from "react";
+import { prepareBody } from "@/application/pages/page-crdt.client";
 import {
   updatePage,
   report,
@@ -28,10 +28,10 @@ import {
   pageDocument,
   useVault,
   markPageDirty,
-} from "../../application/vault.client";
-import { prepareBody } from "../../application/pages/page-crdt.client";
-import { Icon } from "../icon";
-import editorStyles from "./editor.css?url";
+} from "@/application/vault.client";
+import { Icon } from "@/ui/icon";
+import { type Item } from "@veylo/core";
+import editorStyles from "@/ui/editor/editor.css?url";
 
 function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));

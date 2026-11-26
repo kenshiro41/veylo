@@ -1,4 +1,20 @@
 import {
+  loginWithPasskey,
+  reauthenticate,
+  withSessionChange,
+} from "@/application/account/passkeys.client";
+import {
+  buildDeviceProof,
+  commitDeviceIdentity,
+  loadDeviceIdentity,
+  openRuntimeVak,
+  prepareDeviceIdentity,
+  storeSelfDeviceGrant,
+} from "@/application/devices/device-identity.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { api, ApiError } from "@veylo/api-client";
+import {
   computeDeviceFingerprint,
   deriveRecoveryPublicKey,
   signRecoveryChallenge,
@@ -13,18 +29,6 @@ import {
   recoveryRegistrationTranscript,
   requireValue,
 } from "@veylo/shared";
-import { api, ApiError } from "@veylo/api-client";
-import { type VaultActions } from "../vault-actions.client";
-import { type VaultRuntime, useVault } from "../vault-state.client";
-import {
-  buildDeviceProof,
-  commitDeviceIdentity,
-  loadDeviceIdentity,
-  openRuntimeVak,
-  prepareDeviceIdentity,
-  storeSelfDeviceGrant,
-} from "./device-identity.client";
-import { loginWithPasskey, reauthenticate, withSessionChange } from "../account/passkeys.client";
 
 export class VaultDevices {
   constructor(

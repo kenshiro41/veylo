@@ -1,23 +1,10 @@
-import { testSession } from "../../../../../tests/fixtures/session";
 import { vi, expect, it } from "vite-plus/test";
+import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
-  const { passkey } = await import("./passkey-mock");
+  const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, passkey, initial } from "./vault-auth.fixture";
-import {
-  type KeyBundle,
-  type SyncEvent,
-  keyBundleSchema,
-  mutationSchema,
-  workspaceAccessSchema,
-  envelopeSchema,
-} from "@veylo/shared";
-import { requireValue } from "../../../../../tests/fixtures/required";
-import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
-import { jsonBody } from "../../../../../tests/fixtures/http";
-import { newWorkspace, decryptItem, itemKey, unlockWorkspaces } from "@veylo/crypto";
-import { createItem } from "@veylo/core";
+import { registerFixtureHooks, passkey, initial } from "@/application/account/vault-auth.fixture";
 import {
   connect,
   disconnect,
@@ -29,7 +16,20 @@ import {
   useVault,
   stopSharing,
   switchWorkspace,
-} from "../vault.client";
+} from "@/application/vault.client";
+import { createItem } from "@veylo/core";
+import { newWorkspace, decryptItem, itemKey, unlockWorkspaces } from "@veylo/crypto";
+import {
+  type KeyBundle,
+  type SyncEvent,
+  keyBundleSchema,
+  mutationSchema,
+  workspaceAccessSchema,
+  envelopeSchema,
+} from "@veylo/shared";
+import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
+import { jsonBody } from "../../../../../tests/fixtures/http";
+import { requireValue } from "../../../../../tests/fixtures/required";
 registerFixtureHooks();
 const optionDeviceId = crypto.randomUUID();
 const authOpts = () => ({

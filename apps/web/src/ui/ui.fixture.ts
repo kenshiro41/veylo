@@ -1,13 +1,13 @@
-import { type Root, createRoot } from "react-dom/client";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
-import { page } from "vite-plus/test/browser";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, vi } from "vite-plus/test";
-import App from "./app.client";
-import { db, lockVault, openVault, save, useVault } from "../application/vault.client";
+import { page } from "vite-plus/test/browser";
+import { db, lockVault, openVault, save, useVault } from "@/application/vault.client";
+import App from "@/ui/app.client";
 import { createItem } from "@veylo/core";
 import { setup } from "@veylo/crypto";
-import css from "../styles.css?inline";
+import css from "@/styles.css?inline";
 let stylesheet: HTMLStyleElement;
 let root: Root;
 export let container: HTMLDivElement;

@@ -1,5 +1,14 @@
-import { expect, it, vi } from "vite-plus/test";
 import { deflateSync } from "fflate";
+import { expect, it, vi } from "vite-plus/test";
+import { readBackup, restoreMissing } from "@/application/backup/backup.client";
+import {
+  editPage,
+  loadPage,
+  prepareBody,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
+import { db, lockVault, openVault, save, syncNow, useVault } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
   MAX_ITEM_PLAINTEXT_BYTES,
@@ -19,26 +28,10 @@ import {
   mutationSchema,
   recordSchema,
 } from "../packages/shared/src/index";
-import {
-  editPage,
-  loadPage,
-  prepareBody,
-  readPage,
-  snapshotPage,
-} from "../apps/web/src/application/pages/page-crdt.client";
-import {
-  db,
-  lockVault,
-  openVault,
-  save,
-  syncNow,
-  useVault,
-} from "../apps/web/src/application/vault.client";
-import { readBackup, restoreMissing } from "../apps/web/src/application/backup/backup.client";
-import { testSession } from "./fixtures/session";
-import { requireValue } from "./fixtures/required";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
 import { initial, mockApi, password, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();

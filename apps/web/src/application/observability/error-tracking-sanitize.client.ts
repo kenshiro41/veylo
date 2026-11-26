@@ -4,29 +4,29 @@ import {
   ALLOWED_ERROR_CODES,
   ALLOWED_SCREENS,
   ALLOWED_ERROR_TYPES,
-} from "./error-tracking-allowlist.client";
-import { isValidStackFrame } from "./error-tracking-stack.client";
+} from "@/application/observability/error-tracking-allowlist.client";
+import { isValidStackFrame } from "@/application/observability/error-tracking-stack.client";
 import type {
   FrontendErrorCode,
   MechanismType,
   PostHogExceptionEntry,
   PostHogExceptionEvent,
   PostHogExceptionProperties,
-} from "./error-tracking-types.client";
+} from "@/application/observability/error-tracking-types.client";
 
 export {
   ALLOWED_CATEGORIES,
   ALLOWED_OPERATIONS,
   ALLOWED_ERROR_CODES,
   ALLOWED_SCREENS,
-} from "./error-tracking-allowlist.client";
-export { classifyFrontendError } from "./error-tracking-classify.client";
+} from "@/application/observability/error-tracking-allowlist.client";
+export { classifyFrontendError } from "@/application/observability/error-tracking-classify.client";
 export {
   parseStackLine,
   sanitizeFilename,
   sanitizeFunctionName,
   sanitizeStackFrames,
-} from "./error-tracking-stack.client";
+} from "@/application/observability/error-tracking-stack.client";
 export type {
   ErrorCategory,
   ErrorOperation,
@@ -38,7 +38,7 @@ export type {
   PostHogExceptionProperties,
   PostHogExceptionEvent,
   ErrorCaptureContext,
-} from "./error-tracking-types.client";
+} from "@/application/observability/error-tracking-types.client";
 
 const ALLOWED_MECHANISMS: ReadonlySet<string> = new Set<MechanismType>([
   "generic",

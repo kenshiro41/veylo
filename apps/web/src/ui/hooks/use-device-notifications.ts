@@ -1,9 +1,9 @@
 import { type QueryClient, QueryObserver } from "@tanstack/react-query";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { useVault, watchDevices } from "@/application/vault.client";
+import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
-import { useVault, watchDevices } from "../../application/vault.client";
-import { queryKeys } from "../query-client";
 
 type DeviceQuerySnapshot = {
   scope: string | null;

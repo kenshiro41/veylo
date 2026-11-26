@@ -23,6 +23,11 @@
     "lint:fix": "bun run lint:types --fix",
     "format": "bun scripts/run.ts format",
     "check:structure": "bun scripts/check-structure.ts",
+    "check:static": "bun run check:structure && bun run format --check && bun run lint && bun run lint:types && bun run typecheck",
+    "check:unused": "knip-bun --config knip.json",
+    "check:duplicates": "jscpd --config .jscpd.json",
+    "check:duplicates:tests": "jscpd --config .jscpd-tests.json",
+    "check:release": "bun run ci && bun run format --check && bun audit && bun run check:unused && bun run check:duplicates && bun run check:duplicates:tests && bun run test:coverage && bun run test:e2e && bun run test:pwa && bun run deploy:check",
     "ci": "bun run check:structure && bun run typecheck && bun run lint && bun run lint:types && bun run test:mutation:runner && bun run test:deploy && bun run test:cloudflare",
     "test:e2e": "bun scripts/run.ts e2e",
     "test:pwa": "bun run build && VEYLO_PWA_TEST=1 bun scripts/run.ts e2e tests/e2e/pwa.spec.ts",
@@ -46,6 +51,8 @@
     "drizzle-kit": "0.31.11",
     "fast-check": "4.10.2",
     "fflate": "0.8.3",
+    "jscpd": "5.0.16",
+    "knip": "6.45.1",
     "miniflare": "5.20261103.0-beta",
     "vite": "catalog:",
     "vite-plus": "catalog:",
@@ -59,9 +66,9 @@
     "vitest": "catalog:"
   },
   "engines": {
-    "bun": ">=1.4.3"
+    "bun": ">=1.4.5"
   },
-  "packageManager": "bun@1.4.3",
+  "packageManager": "bun@1.4.5",
   "catalog": {
     "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
     "vitest": "5.1.0",

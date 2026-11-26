@@ -1,15 +1,11 @@
-import { testSession } from "../../../../../tests/fixtures/session";
 import { vi, expect, it } from "vite-plus/test";
+import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
-  const { passkey } = await import("./passkey-mock");
+  const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, password, initial } from "./vault-auth.fixture";
-import { keyBundleSchema, type KeyBundle } from "@veylo/shared";
-import { jsonBody } from "../../../../../tests/fixtures/http";
-import { changePassword, derive, seal } from "@veylo/crypto";
-import { createItem } from "@veylo/core";
-import { readPage } from "../pages/page-crdt.client";
+import { registerFixtureHooks, password, initial } from "@/application/account/vault-auth.fixture";
+import { readPage } from "@/application/pages/page-crdt.client";
 import {
   db,
   initialize,
@@ -23,7 +19,11 @@ import {
   updatePassword,
   useVault,
   watchVault,
-} from "../vault.client";
+} from "@/application/vault.client";
+import { createItem } from "@veylo/core";
+import { changePassword, derive, seal } from "@veylo/crypto";
+import { keyBundleSchema, type KeyBundle } from "@veylo/shared";
+import { jsonBody } from "../../../../../tests/fixtures/http";
 registerFixtureHooks();
 it.each(["password", "recovery", "rotation", "sync"] as const)(
   "rolls back both local key records after a failed %s save and recovers through sync",

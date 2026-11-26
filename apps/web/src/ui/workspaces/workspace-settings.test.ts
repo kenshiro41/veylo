@@ -1,16 +1,16 @@
-import { testSession } from "../../../../../tests/fixtures/session";
-import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { flushSync } from "react-dom";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import { useVault, db } from "@/application/vault.client";
+import { createQueryClient } from "@/ui/query-client";
+import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { keyBundleSchema } from "@veylo/shared";
-import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { jsonBody } from "../../../../../tests/fixtures/http";
-import { useVault, db } from "../../application/vault.client";
-import { createQueryClient } from "../query-client";
-import WorkspaceSettings from "./workspace-settings.client";
+import legacy from "../../../../../tests/fixtures/legacy-backup.json";
+import { testSession } from "../../../../../tests/fixtures/session";
 
 let root: Root;
 let container: HTMLDivElement;

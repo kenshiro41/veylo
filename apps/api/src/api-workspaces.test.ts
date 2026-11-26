@@ -11,7 +11,10 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { recordSchema } from "@veylo/shared";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import { requireValue } from "../../../tests/fixtures/required";
 import {
   registerFixtureHooks,
   accounts,
@@ -25,10 +28,7 @@ import {
   call,
   result,
 } from "./api.fixture";
-import { type Request as WorkerRequest } from "@cloudflare/workers-types";
-import { requireValue } from "../../../tests/fixtures/required";
 import { app } from "./index";
-import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
 it.each(["notes", "workspace"])(
   "publishes a saved %s rename and tolerates notification failure",

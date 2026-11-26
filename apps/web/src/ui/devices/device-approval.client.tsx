@@ -1,20 +1,15 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ChangeEvent, type SubmitEvent, useEffect, useState } from "react";
+import { deviceApprovalHashPrefix } from "@/application/app-link.client";
+import { approveDevice, recoverDevice, rejectDevice, useVault } from "@/application/vault.client";
+import { Field, Modal } from "@/ui/components.client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Icon } from "@/ui/icon";
+import { queryKeys } from "@/ui/query-client";
 import { api, ApiError } from "@veylo/api-client";
 import { computeDeviceFingerprint } from "@veylo/crypto";
 import { type Device, formatVerificationCode } from "@veylo/shared";
-import { type ChangeEvent, type SubmitEvent, useEffect, useState } from "react";
-import {
-  approveDevice,
-  recoverDevice,
-  rejectDevice,
-  useVault,
-} from "../../application/vault.client";
-import { Field, Modal } from "../components.client";
-import { Icon } from "../icon";
-import { queryKeys } from "../query-client";
-import { deviceApprovalHashPrefix } from "../../application/app-link.client";
-import { useAsyncAction } from "../hooks/use-async-action";
 
 function usePendingDeviceApproval() {
   const id = useVault((state) => state.session?.deviceId);

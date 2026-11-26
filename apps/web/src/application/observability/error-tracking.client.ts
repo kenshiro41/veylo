@@ -1,4 +1,3 @@
-import { version as defaultAppVersion } from "../../../../../package.json";
 import {
   ALLOWED_SCREENS,
   classifyFrontendError,
@@ -9,8 +8,9 @@ import {
   type PostHogExceptionEvent,
   type PostHogStackFrame,
   type ScreenCategory,
-} from "./error-tracking-sanitize.client";
-import { useVault } from "../vault-state.client";
+} from "@/application/observability/error-tracking-sanitize.client";
+import { useVault } from "@/application/vault-state.client";
+import { version as defaultAppVersion } from "../../../../../package.json";
 
 export {
   classifyFrontendError,
@@ -29,7 +29,7 @@ export {
   type PostHogExceptionProperties,
   type PostHogStackFrame,
   type ScreenCategory,
-} from "./error-tracking-sanitize.client";
+} from "@/application/observability/error-tracking-sanitize.client";
 
 export interface PostHogErrorTrackingConfig {
   apiKey: string;

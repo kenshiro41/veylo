@@ -1,10 +1,8 @@
 import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { ApiError } from "@veylo/api-client";
-import { isRecord } from "@veylo/shared";
-import { version as appVersion } from "../../../../../package.json";
+import { registerServiceWorker } from "@/application/lifecycle/browser-lifecycle.client";
 import {
   captureFrontendException,
   classifyFrontendError,
@@ -16,10 +14,12 @@ import {
   sanitizeFunctionName,
   sanitizePostHogEvent,
   sanitizeStackFrames,
-} from "./error-tracking.client";
-import { AppErrorBoundary } from "../../ui/error-boundary.client";
-import { registerServiceWorker } from "../lifecycle/browser-lifecycle.client";
-import { useVault } from "../vault-state.client";
+} from "@/application/observability/error-tracking.client";
+import { useVault } from "@/application/vault-state.client";
+import { AppErrorBoundary } from "@/ui/error-boundary.client";
+import { ApiError } from "@veylo/api-client";
+import { isRecord } from "@veylo/shared";
+import { version as appVersion } from "../../../../../package.json";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let sentBodies: string[] = [];

@@ -1,8 +1,10 @@
-import { Hono } from "hono";
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+import { Hono } from "hono";
 declare const Request: typeof WorkerRequest;
-import { verifyRecoverySignature } from "@veylo/crypto";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
 import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
+import { verifyRecoverySignature } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
   deviceKeyGrantSchema,
@@ -15,8 +17,6 @@ import {
   requireValue,
   signatureSchema,
 } from "@veylo/shared";
-import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { type AppEnv, type Ctx, accounts, currentSession, recent } from "./context";
 import {
   assertDeviceProof,

@@ -1,9 +1,3 @@
-import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
-import { type SyncEvent, mutationSchema } from "../packages/shared/src/index";
-import { requireValue } from "./fixtures/required";
-import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
 import { expect, it, vi } from "vite-plus/test";
 import {
   connect,
@@ -17,7 +11,8 @@ import {
   updatePassword,
   useVault,
   verifyMaster,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
+import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import {
   encryptAttachment,
@@ -25,7 +20,12 @@ import {
   rotateVault,
   decryptAttachment,
 } from "../packages/crypto/src/index";
-import { ApiError } from "../packages/api-client/src/index";
+import { type SyncEvent, mutationSchema } from "../packages/shared/src/index";
+import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it.each([false, true])(
   "upgrades offline edits and attachments after rotation, including lost uploads: %s",

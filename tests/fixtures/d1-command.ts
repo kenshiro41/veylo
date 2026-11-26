@@ -1,6 +1,6 @@
 import { type D1Database } from "@cloudflare/workers-types";
-import { type BrowserCommandContext } from "vite-plus/test/node";
 import { Miniflare } from "miniflare";
+import { type BrowserCommandContext } from "vite-plus/test/node";
 import { applyMigrations } from "./d1-migrations";
 export interface Statement {
   sql: string;

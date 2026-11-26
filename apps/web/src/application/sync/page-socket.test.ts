@@ -1,7 +1,7 @@
-import { requireValue } from "../../../../../tests/fixtures/required";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { VaultSocket } from "./page-socket.client";
+import { VaultSocket } from "@/application/sync/page-socket.client";
 import { syncEvent } from "../../../../../tests/fixtures/encrypted";
+import { requireValue } from "../../../../../tests/fixtures/required";
 class Socket extends EventTarget {
   static OPEN = 1;
   static instances: Socket[] = [];

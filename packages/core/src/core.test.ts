@@ -1,5 +1,5 @@
-import type { Item } from "./index";
 import { expect, it } from "vite-plus/test";
+import type { Item } from "./index";
 import {
   assertParent,
   createItem,

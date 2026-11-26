@@ -1,16 +1,5 @@
-import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
-import { z } from "zod";
-import {
-  idSchema,
-  envelopeSchema,
-  type Envelope,
-  type Workspace,
-  workspaceSchema,
-} from "../packages/shared/src/index";
-import { requireValue } from "./fixtures/required";
-import { requestPath } from "./fixtures/http";
 import { expect, it, vi } from "vite-plus/test";
+import { z } from "zod";
 import {
   backup,
   createWorkspace,
@@ -26,7 +15,7 @@ import {
   syncNow,
   uploadAttachment,
   useVault,
-} from "../apps/web/src/application/vault.client";
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
   setup,
@@ -37,6 +26,17 @@ import {
   openWorkspaceInvitation,
   rotateWorkspace,
 } from "../packages/crypto/src/index";
+import {
+  idSchema,
+  envelopeSchema,
+  type Envelope,
+  type Workspace,
+  workspaceSchema,
+} from "../packages/shared/src/index";
+import { requestPath } from "./fixtures/http";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("renames the personal workspace, isolates offline workspace edits, and backs up their keys", async () => {
   await renameWorkspace("  自分のノート  ");

@@ -1,0 +1,20 @@
+{
+  "path": ["apps", "packages"],
+  "pattern": "**/*.{ts,tsx}",
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/routeTree.gen.ts",
+    "**/*.d.ts",
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "**/*.fixture.ts",
+    "**/*-mock.ts",
+    "**/*-mocks.ts"
+  ],
+  "minLines": 12,
+  "minTokens": 100,
+  "mode": "mild",
+  "reporters": ["console"]
+}

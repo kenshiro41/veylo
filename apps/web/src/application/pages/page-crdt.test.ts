@@ -1,3 +1,6 @@
+import * as fc from "fast-check";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as Y from "yjs";
 import {
   type PageDocument,
   clonePage,
@@ -8,11 +11,7 @@ import {
   prepareBody,
   readPage,
   snapshotPage,
-} from "./page-crdt.client";
-import { requireValue } from "../../../../../tests/fixtures/required";
-import { afterEach, describe, expect, it } from "vite-plus/test";
-import * as fc from "fast-check";
-import * as Y from "yjs";
+} from "@/application/pages/page-crdt.client";
 import { createItem } from "@veylo/core";
 import {
   MAX_ITEM_PLAINTEXT_BYTES,
@@ -23,6 +22,7 @@ import {
   encode,
   encryptItem,
 } from "@veylo/crypto";
+import { requireValue } from "../../../../../tests/fixtures/required";
 const documents: PageDocument[] = [];
 const load = (...args: Parameters<typeof loadPage>) => {
   const page = loadPage(...args);

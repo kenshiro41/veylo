@@ -1,11 +1,10 @@
-import { testSession } from "../../../../../tests/fixtures/session";
 import { vi, expect, it } from "vite-plus/test";
+import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
-  const { passkey } = await import("./passkey-mock");
+  const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, password, initial } from "./vault-auth.fixture";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { registerFixtureHooks, password, initial } from "@/application/account/vault-auth.fixture";
 import {
   connect,
   disconnect,
@@ -17,7 +16,8 @@ import {
   rotate,
   updatePassword,
   useVault,
-} from "../vault.client";
+} from "@/application/vault.client";
+import { jsonBody } from "../../../../../tests/fixtures/http";
 registerFixtureHooks();
 it("submits reauthentication responses and signed deviceProof to the bound session endpoint", async () => {
   const reauthDeviceId = crypto.randomUUID();

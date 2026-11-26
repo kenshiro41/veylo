@@ -1,0 +1,9 @@
+{
+  "path": ["apps", "packages", "scripts", "tests"],
+  "pattern": "**/*.{test,spec,fixture}.ts",
+  "ignore": ["**/node_modules/**", "**/dist/**", "**/coverage/**"],
+  "minLines": 12,
+  "minTokens": 100,
+  "mode": "mild",
+  "reporters": ["console"]
+}

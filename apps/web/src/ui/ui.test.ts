@@ -1,10 +1,10 @@
-import { registerFixtureHooks, container, initial, mount } from "./ui.fixture";
-import { requireValue } from "../../../../tests/fixtures/required";
-import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
-import { db, openVault, save, useVault } from "../application/vault.client";
+import { page } from "vite-plus/test/browser";
+import { db, openVault, save, useVault } from "@/application/vault.client";
+import { registerFixtureHooks, container, initial, mount } from "@/ui/ui.fixture";
 import { createItem } from "@veylo/core";
 import { encryptItem, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
+import { requireValue } from "../../../../tests/fixtures/required";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
 it("shows password mismatch errors, permits recovery, and clears secrets when locking", async () => {

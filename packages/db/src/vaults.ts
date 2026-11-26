@@ -1,7 +1,7 @@
-import { type Workspace, type WorkspaceRole, type Envelope, requireValue } from "@veylo/shared";
-import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
 import { type D1Database } from "@cloudflare/workers-types";
+import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import { type Workspace, type WorkspaceRole, type Envelope, requireValue } from "@veylo/shared";
 import { sessionCondition, sessionIdsCondition, vaultAccessCondition } from "./authorization";
 import {
   users,

@@ -1,9 +1,9 @@
-import { type NotionImport } from "./notion-import.client";
-import { type Attachment, type EncryptedItem } from "@veylo/shared";
+import { type NotionImport } from "@/application/notion-import/notion-import.client";
+import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type Item, assertParent, itemSchema } from "@veylo/core";
-import { type LocalStore } from "@veylo/storage";
 import { encryptAttachment } from "@veylo/crypto";
-import { encryptPage } from "../sync/vault-stream.client";
+import { type Attachment, type EncryptedItem } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 export async function persistNotionImport(
   db: LocalStore,
   data: NotionImport,
@@ -20,7 +20,7 @@ export async function persistNotionImport(
   },
 ) {
   assertOpen();
-  const crdt = await import("../pages/page-crdt.client");
+  const crdt = await import("@/application/pages/page-crdt.client");
   assertOpen();
   const links = new Map<string, string>();
   const attachments: { id: string; asset: Attachment; uploaded: number }[] = [];

@@ -1,8 +1,8 @@
-import { registerFixtureHooks, master, createVault } from "./veylo.fixture";
-import { test, expect } from "@playwright/test";
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
+import { test, expect } from "@playwright/test";
 import { notionZip } from "../fixtures/notion-export";
+import { registerFixtureHooks, master, createVault } from "./veylo.fixture";
 registerFixtureHooks();
 test("階層を開閉し、親子関係を保ってページ順を変更・保存する", async ({ page }) => {
   await createVault(page);
