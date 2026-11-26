@@ -18,6 +18,9 @@ declare const WebSocketPair: typeof WorkerWebSocketPair;
 export const deviceRoomPath = "/devices";
 export const deviceRoomName = (userId: string) => `devices:${userId}`;
 
+const MAX_DEVICE_MESSAGE_LENGTH = 64;
+const DEVICE_NOTIFY_BACKOFF_FACTOR = 3;
+
 const deviceRoleSchema = z.enum(["approved", "pending"]);
 
 const deviceConnectionSchema = z.object({
@@ -317,7 +320,7 @@ export async function handleDeviceRoomMessage(
     socket.close(1008, "SESSION_EXPIRED");
     return;
   }
-  if (typeof message !== "string" || message.length > 64) {
+  if (typeof message !== "string" || message.length > MAX_DEVICE_MESSAGE_LENGTH) {
     socket.close(1008, "INVALID_MESSAGE");
     return;
   }
@@ -387,7 +390,7 @@ export async function notifyDeviceRoom(
       logFailure("DEVICE_NOTIFICATION_FAILED", context);
       return false;
     }
-    await wait(DEVICE_NOTIFY_BASE_DELAY_MS * 3 ** (attempt - 1));
+    await wait(DEVICE_NOTIFY_BASE_DELAY_MS * DEVICE_NOTIFY_BACKOFF_FACTOR ** (attempt - 1));
   }
   return false;
 }
