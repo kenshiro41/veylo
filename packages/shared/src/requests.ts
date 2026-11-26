@@ -38,7 +38,7 @@ export type AuthVerifyBody = z.input<ReturnType<typeof authVerifyBodySchema<Pass
 export const registerOptionsSchema = z.object({ bundleId: idSchema });
 export type RegisterOptionsBody = z.input<typeof registerOptionsSchema>;
 
-export const syncedKeyBundleSchema = keyBundleSchema.refine(
+const syncedKeyBundleSchema = keyBundleSchema.refine(
   (
     bundle,
   ): bundle is KeyBundle & {
@@ -46,6 +46,8 @@ export const syncedKeyBundleSchema = keyBundleSchema.refine(
     passkeyAccess: NonNullable<KeyBundle["passkeyAccess"]>;
   } => bundle.kdf === null && Boolean(bundle.passkeyAccess),
 );
+
+export type SyncedKeyBundle = z.output<typeof syncedKeyBundleSchema>;
 
 export const registerVerifySchema = <T>() =>
   z.object({
@@ -79,9 +81,7 @@ export const passkeyUnlockBodySchema = <T>() =>
     baseVersion: z.number().int().positive(),
     passkeyName: passkeyNameSchema.optional(),
   });
-export type PasskeyUnlockBody = z.output<
-  ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>
->;
+export type PasskeyUnlockBody = z.output<ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>>;
 
 // Preserve the server's legacy/raw versus wrapped dispatch before applying
 // the branch-specific schema, including malformed bundle/baseVersion values.
@@ -138,7 +138,9 @@ export const workspaceCreateSchema = workspaceSchema
 export const workspaceUpdateSchema = z.object({ metadata: envelopeSchema });
 // The original client permits nullable metadata from cached Workspace values;
 // keep that public type while the server continues rejecting null.
-export type WorkspaceUpdateBody = z.input<typeof workspaceUpdateSchema> | { metadata: null };
+export type WorkspaceUpdateBody = {
+  metadata: z.input<typeof workspaceUpdateSchema>["metadata"] | null;
+};
 
 export const workspaceStopSharingSchema = z.object({
   access: workspaceAccessSchema,

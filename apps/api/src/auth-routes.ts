@@ -6,13 +6,9 @@ import {
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
-import { deviceProofSchema } from "@veylo/shared";
-import {
-  authVerifyBodySchema,
-  loginOptionsBodySchema,
-} from "@veylo/shared/requests";
+import { type DeviceProof } from "@veylo/shared";
+import { authVerifyBodySchema, loginOptionsBodySchema } from "@veylo/shared/requests";
 import { authPasskeyRoutes } from "./auth-passkey-routes";
 import { registerOptions, registerVerify } from "./auth-registration";
 import {
@@ -141,7 +137,7 @@ async function verifyAssertion(
 async function finishReauth(params: {
   c: Ctx;
   ch: { challenge: string };
-  deviceProof: z.infer<typeof deviceProofSchema>;
+  deviceProof: DeviceProof;
   credential: { id: string; counter: number };
   newCounter: number;
 }) {
@@ -219,7 +215,7 @@ async function prepareLoginDevice(params: {
   c: Ctx;
   userId: string;
   ch: { deviceId: string; challenge: string };
-  deviceProof: z.infer<typeof deviceProofSchema>;
+  deviceProof: DeviceProof;
 }) {
   const { c, userId, ch, deviceProof } = params;
   const rawCookie = await lookupCookieDevice(c);
@@ -265,7 +261,7 @@ async function loginSessionResponse(
 async function loginSession(params: {
   c: Ctx;
   ch: { deviceId: string; challenge: string };
-  deviceProof: z.infer<typeof deviceProofSchema>;
+  deviceProof: DeviceProof;
   credential: { id: string; userId: string; counter: number };
   newCounter: number;
 }) {

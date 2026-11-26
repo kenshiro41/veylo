@@ -3,9 +3,14 @@ import { currentSession, type AppEnv, type Ctx, accounts } from "./context";
 declare const Request: typeof WorkerRequest;
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { D1ItemRepository } from "@veylo/db";
-import { attachmentSchema, idSchema, mutationSchema, type SyncEvent } from "@veylo/shared";
+import {
+  type Attachment,
+  attachmentSchema,
+  idSchema,
+  mutationSchema,
+  type SyncEvent,
+} from "@veylo/shared";
 import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/shared/requests";
 import { logFailure, logOperation, type ObservabilityLogContext } from "./log-failure";
 import { pushPage, roomName, scopeRoom } from "./page-room";
@@ -140,7 +145,7 @@ async function storeImmutableAttachment(
   c: Ctx,
   id: string,
   objectKey: string,
-  asset: z.infer<typeof attachmentSchema>,
+  asset: Attachment,
 ) {
   let currentObjectKey = objectKey;
   const db = accounts(c);
@@ -164,7 +169,7 @@ async function storeImmutableAttachment(
 }
 async function uploadAttachment(
   c: Ctx,
-  asset: z.infer<typeof attachmentSchema>,
+  asset: Attachment,
   ownerId: string,
   objectKey: string,
 ) {

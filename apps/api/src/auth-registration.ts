@@ -1,12 +1,11 @@
 import { type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
 import {
   registerOptionsSchema,
   registerVerifySchema,
-  syncedKeyBundleSchema,
+  type SyncedKeyBundle,
 } from "@veylo/shared/requests";
 import { registrationOptions, verifiedCredential } from "./auth-passkey-routes";
 import { type Ctx, accounts, cookieName, cookie } from "./context";
@@ -21,7 +20,7 @@ import {
 const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>();
 
 function assertInitialPasskeyAccess(
-  bundle: z.infer<typeof syncedKeyBundleSchema>,
+  bundle: SyncedKeyBundle,
   credentialId: string,
 ) {
   const creds = bundle.passkeyAccess.credentials;

@@ -127,17 +127,17 @@ it("preserves raw and wrapped passkey requests and validates unlock inputs", () 
 it("keeps grant limits and optional/default device fields", () => {
   const keyUpdate = { bundle, baseVersion: 1, grants: [grant] };
   expect(keysUpdateSchema.parse(keyUpdate)).toEqual(keyUpdate);
-  expect(keysUpdateSchema.safeParse({ ...keyUpdate, grants: Array(65).fill(grant) }).success).toBe(
-    false,
-  );
+  expect(
+    keysUpdateSchema.safeParse({ ...keyUpdate, grants: Array<typeof grant>(65).fill(grant) }).success,
+  ).toBe(false);
   const approval = { targetKeyFingerprint: fingerprint, grant };
   expect(approveBodySchema.parse(approval)).toEqual({ ...approval, renewApproval: false });
   expect(approveBodySchema.safeParse({ ...approval, renewApproval: null }).success).toBe(false);
   const recovery = { deviceProof, recoverySignature: deviceProof.signature };
   expect(recoverVerifySchema.parse(recovery)).toEqual({ ...recovery, revokeOtherDevices: false });
-  expect(recoverVerifySchema.parse({ ...recovery, revokeOtherDevices: true }).revokeOtherDevices).toBe(
-    true,
-  );
+  expect(
+    recoverVerifySchema.parse({ ...recovery, revokeOtherDevices: true }).revokeOtherDevices,
+  ).toBe(true);
   expect(recoverVerifySchema.safeParse({ ...recovery, grant: null }).success).toBe(false);
   const registerRecovery = { ...recovery, recoveryPublicKey: fingerprint };
   expect(registerRecoveryVerifySchema.parse(registerRecovery)).toEqual(registerRecovery);

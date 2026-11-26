@@ -1,9 +1,8 @@
 import type { Request as WorkerRequest } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
 import { tokenHash } from "@veylo/auth";
-import { requireValue, idSchema, workspaceAccessSchema } from "@veylo/shared";
+import { requireValue, idSchema, type WorkspaceAccess } from "@veylo/shared";
 import {
   invitationTokenSchema,
   workspaceCreateSchema,
@@ -43,7 +42,7 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
-async function validAccess(c: Ctx, access: z.infer<typeof workspaceAccessSchema>) {
+async function validAccess(c: Ctx, access: WorkspaceAccess) {
   const account = await accounts(c).account(currentSession(c).userId);
   const vault = requireValue(account).bundle.vaults.find(
     (v) => v.id === access.vaultId && v.kind === "notes",
@@ -117,7 +116,8 @@ async function notifyWorkspace(c: Ctx, workspaceId?: string) {
 }
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = idSchema.parse(c.req.param("id"));
-  const { id, token, encryptedKey, keyVersion, role } = workspaceInvitationCreateSchema.parse(await c.req.json());
+  const { id, token, encryptedKey, keyVersion, role } =
+    workspaceInvitationCreateSchema.parse(await c.req.json());
   const userId = await requireWorkspaceOwner(c, workspaceId);
   const expiresAt = Date.now() + 7 * 86400000;
   const result = await accounts(c).addInvitation(

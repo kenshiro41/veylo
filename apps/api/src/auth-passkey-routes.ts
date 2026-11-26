@@ -17,15 +17,7 @@ import {
   passkeyUnlockBodySchema,
   passkeyVerifyBodySchema,
 } from "@veylo/shared/requests";
-import {
-  type AppEnv,
-  type Ctx,
-  accounts,
-  base64,
-  cookie,
-  currentSession,
-  recent,
-} from "./context";
+import { type AppEnv, type Ctx, accounts, base64, cookie, currentSession, recent } from "./context";
 import { consumeChallenge, issueChallenge } from "./device-proof";
 
 export const authPasskeyRoutes = new Hono<AppEnv>();

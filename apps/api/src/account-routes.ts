@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
 import {
   type DeviceKeyGrant,
   type KeyBundle,
@@ -9,7 +8,7 @@ import {
   preservesRecoveryKeys,
   requireValue,
 } from "@veylo/shared";
-import { keysUpdateSchema } from "@veylo/shared/requests";
+import { type KeysUpdateBody, keysUpdateSchema } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, type Ctx, accounts, cookie, recent } from "./context";
 import { assertSignedGrant } from "./device-proof";
 
@@ -81,7 +80,7 @@ function assertRecoveryKeyUnchanged(
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
 }
 
-function validateNextAccessKeyUpdate(input: z.infer<typeof keysUpdateSchema>, currentAkv: number) {
+function validateNextAccessKeyUpdate(input: KeysUpdateBody, currentAkv: number) {
   const access = input.bundle.passkeyAccess;
   const bundleAkv = access?.keyVersion ?? 1;
   if (
@@ -94,7 +93,7 @@ function validateNextAccessKeyUpdate(input: z.infer<typeof keysUpdateSchema>, cu
   return input.nextAccessKeyVersion;
 }
 
-function validateSameAccessKeyUpdate(input: z.infer<typeof keysUpdateSchema>, currentAkv: number) {
+function validateSameAccessKeyUpdate(input: KeysUpdateBody, currentAkv: number) {
   const access = input.bundle.passkeyAccess;
   if (access && (access.keyVersion ?? 1) !== currentAkv)
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
@@ -107,7 +106,7 @@ async function validateKeyUpdateOptions(
   params: {
     userId: string;
     current: { recoveryPublicKey?: string | null; accessKeyVersion?: number | null };
-    input: z.infer<typeof keysUpdateSchema>;
+    input: KeysUpdateBody;
   },
 ) {
   const { userId, current, input } = params;
