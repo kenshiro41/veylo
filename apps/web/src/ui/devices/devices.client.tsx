@@ -169,6 +169,19 @@ function createSessionActions({
   return { sync, logout, revokeAllSessions, registerSpare };
 }
 
+function useDeviceSettingsQueries(userId?: string, currentDeviceId?: string) {
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.deviceSettings(userId, currentDeviceId),
+    queryFn: ({ signal }) => loadDeviceSettings(userId, signal),
+  });
+  const approveMutation = useMutation({
+    mutationFn: ({ device, code }: { device: Device; code: string }) => approveDevice(device, code),
+  });
+  const rejectMutation = useMutation({ mutationFn: (id: string) => rejectDevice(id) });
+  const revokeMutation = useMutation({ mutationFn: (id: string) => revokeDevice(id) });
+  return { settingsQuery, approveMutation, rejectMutation, revokeMutation };
+}
+
 function useApprovedDevicesModel({
   close,
   perform,
@@ -182,15 +195,8 @@ function useApprovedDevicesModel({
   const [approvalInput, setApprovalInput] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const request = parseApprovalRequest(approvalInput);
-  const settingsQuery = useQuery({
-    queryKey: queryKeys.deviceSettings(userId, currentDeviceId),
-    queryFn: ({ signal }) => loadDeviceSettings(userId, signal),
-  });
-  const approveMutation = useMutation({
-    mutationFn: ({ device, code }: { device: Device; code: string }) => approveDevice(device, code),
-  });
-  const rejectMutation = useMutation({ mutationFn: (id: string) => rejectDevice(id) });
-  const revokeMutation = useMutation({ mutationFn: (id: string) => revokeDevice(id) });
+  const { settingsQuery, approveMutation, rejectMutation, revokeMutation } =
+    useDeviceSettingsQueries(userId, currentDeviceId);
   const data = settingsQuery.data ?? { devices: [], sessionCount: 0 };
   const sessionActions = createSessionActions({
     perform,
