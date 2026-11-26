@@ -1,17 +1,64 @@
-import { type D1PreparedStatement, type D1Result } from "@cloudflare/workers-types";
-import { commands } from "vite-plus/test/browser";
+import { type D1Database, type D1PreparedStatement } from "@cloudflare/workers-types";
+import { Miniflare } from "miniflare";
 import { unavailable } from "./cloudflare";
-import { type Statement } from "./d1-command";
+import { applyMigrations } from "./d1-migrations";
 import { requireValue } from "./required";
-declare module "vitest/internal/browser" {
-  interface BrowserCommands {
-    d1: {
-      (action: "init" | "dispose"): Promise<void>;
-      <T = unknown>(action: "batch", statements: Statement[]): Promise<D1Result<T>[]>;
-      <T = unknown[]>(action: "raw", statements: Statement[]): Promise<T[]>;
-    };
+
+let current: { runtime: Miniflare; database: D1Database } | undefined;
+
+async function initializeDatabase() {
+  const runtime = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "test",
+          compatibilityDate: "2026-11-03",
+          manifest: {
+            mainModule: "worker.js",
+            modules: {
+              "worker.js": {
+                type: "esm",
+                contents: "export default { fetch() { return new Response(null); } }",
+              },
+            },
+          },
+          env: { DB: { type: "d1", id: "test" } },
+        },
+      },
+    ],
+  });
+  try {
+    const database = await runtime.getD1Database("DB");
+    await applyMigrations(database);
+    return { runtime, database };
+  } catch (error) {
+    await runtime.dispose();
+    throw error;
   }
-} // Preserve D1's typed query contract while executing every statement on real workerd D1.
+}
+
+export async function initD1() {
+  await disposeD1();
+  current = await initializeDatabase();
+}
+
+export async function disposeD1() {
+  const existing = current;
+  current = undefined;
+  await existing?.runtime.dispose();
+}
+
+function getDatabase() {
+  if (!current) throw new Error("Test D1 was not initialized");
+  return current.database;
+}
+
+function prepareBound(database: D1Database, sql: string, params: unknown[]) {
+  if (params.length > 100) throw new Error("D1 supports at most 100 bound parameters");
+  return database.prepare(sql).bind(...params);
+}
+
+// Preserve D1's typed query contract while executing every statement on real workerd D1.
 class Query implements D1PreparedStatement {
   params: unknown[] = [];
   constructor(readonly sql: string) {}
@@ -20,9 +67,10 @@ class Query implements D1PreparedStatement {
     return this;
   }
   async run<T = Record<string, unknown>>() {
-    return requireValue(
-      (await commands.d1<T>("batch", [{ sql: this.sql, params: this.params }]))[0],
-    );
+    const results = await getDatabase().batch<T>([
+      prepareBound(getDatabase(), this.sql, this.params),
+    ]);
+    return requireValue(results[0]);
   }
   all<T = Record<string, unknown>>() {
     return this.run<T>();
@@ -33,17 +81,18 @@ class Query implements D1PreparedStatement {
   raw(options?: { columnNames?: boolean }): Promise<unknown[]> {
     if (options?.columnNames)
       return Promise.reject(new Error("Column headers are not used by the D1 fixture"));
-    return commands.d1("raw", [{ sql: this.sql, params: this.params }]);
+    return prepareBound(getDatabase(), this.sql, this.params).raw();
   }
 }
+
 export const d1 = {
   prepare: (sql: string) => new Query(sql),
   batch<T = unknown>(statements: D1PreparedStatement[]) {
-    return commands.d1<T>(
-      "batch",
+    const database = getDatabase();
+    return database.batch<T>(
       statements.map((statement) => {
         if (!(statement instanceof Query)) throw new Error("Expected a fixture query");
-        return { sql: statement.sql, params: statement.params };
+        return prepareBound(database, statement.sql, statement.params);
       }),
     );
   },

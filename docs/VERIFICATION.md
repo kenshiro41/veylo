@@ -18,11 +18,13 @@
 | ビルド・PWA・デプロイ・依存・品質設定              | 該当する設定・スクリプトのテスト             | `bun run ci`、影響する Browser Mode / E2E / PWA、ビルド・dry-run・依存監査                           |
 | 性能・通信量                                       | 同条件で変更前後を計測                       | [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従いローカルで計測・記録 |
 
-ソース・テスト・品質設定の変更では `bun run lint`、`bun run lint:types`、`bun run typecheck`、`bun run check:structure` と `bun run test:mutation --check` を実行します。実装を変更した場合は最終確認で全体の `bun run test:coverage` も実行します。影響が広い、境界が変わる、または影響を限定できない場合は全体検証を選択します。暗号・認可・鍵管理・永続化・同期では正常系に加え失敗時のデータ保持、権限境界、回復を必ず確認します。
+ソース・テスト・品質設定の変更では `bun run lint`、`bun run lint:types`、`bun run typecheck`、`bun run check:structure` と `bun run test:mutation:check` を実行します。実装を変更した場合は最終確認で全体の `bun run test:coverage` も実行します。影響が広い、境界が変わる、または影響を限定できない場合は全体検証を選択します。暗号・認可・鍵管理・永続化・同期では正常系に加え失敗時のデータ保持、権限境界、回復を必ず確認します。
 
 対象指定の例（既存コマンドを使用）:
 
 ```sh
+bun run test --project node
+bun run test --project browser
 bun run test apps/web/src/application/pages/page-crdt.test.ts
 bun run test packages/sync
 bun run test:e2e tests/e2e/veylo-security.spec.ts
@@ -44,14 +46,14 @@ bun run deploy:check
 bun audit
 ```
 
-リリース前は `bun run test:mutation` も実行します。このコマンドは実装を一時的に書き換えて復元するため、独立した作業環境で dev や他の検証と並行せずに実行します。`bun run test:mutation --check` は変異対象の一致検査であり、`bun run test:mutation:runner` は一致検査と不正な対象の拒否を検証します。いずれも変異の検出能力を検証したことにはなりません。E2E / PWA の前には起動中の dev / preview を終了してください。
+リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は重要変異104件と [mutator.accepted.json](../mutator.accepted.json) の一致検査であり、`bun run test:mutation:runner` は一致検査と不正な対象の拒否を検証します。いずれも変異の検出能力を検証したことにはなりません。E2E / PWA の前には起動中の dev / preview を終了してください。
 
 ## テストの役割とツール選定
 
-- `bun run test` は実 Chromium の Vitest Browser Mode で Web Crypto、IndexedDB、Yjs、UI を検証します。`test:coverage` は未読込の実装も含め、`coverage/index.html` と JSON を生成します。
+- `bun run test` は [vite.config.ts](../vite.config.ts) の Vitest Projects 構成で、`node` プロジェクト（純粋関数、スキーマ、API/Server ルート、直接 Miniflare D1 を使う DB テスト）と `browser` プロジェクト（実 Chromium の Vitest Browser Mode による Web Crypto、IndexedDB、Web Locks、Yjs/BlockNote、UI、実ブラウザ `fetch` 検証）を分離して実行します。`test:coverage` は未読込の実装も含め、`coverage/index.html` と JSON を生成します。
 - `test:cloudflare` は実 workerd / D1 / SQLite Durable Objects / R2 / WebSocket の永続化、冪等再送、Hibernation 復帰、端末失効を検証します。`test:deploy` はデプロイ処理、E2E は仮想 WebAuthn 認証器・D1・R2・実 UI、PWA は本番プレビューでオフライン再読込みを検証します。
-- `test:mutation` は重要条件の意味的変異を検証し、`mutation-results/summary.json` に検出・生存・等価判定の根拠を出力します。網羅的な Stryker スコアとは区別します。
-- Browser Mode との互換性の理由から現行の変異テストを使用します。`fast-check` の失敗は表示された `seed` と `path` で再現できます。CRDT の破損・切断・サイズ超過・欠落履歴・配信順序・同期回復は決定的テストでも確認します。暗号文・復号後のサイズ上限は現行の仕様・実装を参照し、生成テストは小さな有効ブロックに限定します。専用ファジング環境は [#19](https://github.com/kenshiro41/veylo/issues/19) の採用評価を参照してください。
+- `test:mutation` は `@mizchi/mutator`（設定は [mutator.config.ts](../mutator.config.ts)、カスタム変異は [scripts/mutator/plugin.ts](../scripts/mutator/plugin.ts)、Browser Mode 用 setup は [scripts/mutator/browser-setup-plugin.ts](../scripts/mutator/browser-setup-plugin.ts)、等価判定は [mutator.accepted.json](../mutator.accepted.json)）を使用し、`.mutator/report` に結果を出力します。`bun run test:mutation:targets` は重要変異104件を `--only` で検証します。
+- Browser Mode との互換性の理由から `scripts/mutator/browser-setup-plugin.ts` で Node 依存を置き換えています。`fast-check` の失敗は表示された `seed` と `path` で再現できます。CRDT の破損・切断・サイズ超過・欠落履歴・配信順序・同期回復は決定的テストでも確認します。暗号文・復号後のサイズ上限は現行の仕様・実装を参照し、生成テストは小さな有効ブロックに限定します。専用ファジング環境は [#19](https://github.com/kenshiro41/veylo/issues/19) の採用評価を参照してください。
 - ツール選定の詳細、固定 seed の反例・互換性調査、当時の監査結果は [過去の検証記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/VERIFICATION.md) に保存されています。
 
 ## 継続的な品質管理

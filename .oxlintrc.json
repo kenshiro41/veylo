@@ -15,7 +15,7 @@
   },
   "ignorePatterns": [
     "**/coverage/**",
-    "**/mutation-results/**",
+    "**/.mutator/**",
     "**/scripts/**",
     "**/node_modules/**",
     "**/build/**",

@@ -1,16 +1,15 @@
 import { afterAll, beforeAll, vi } from "vite-plus/test";
-import { commands } from "vite-plus/test/browser";
 import { type Mutation, keyBundleSchema } from "@veylo/shared";
-import { d1 } from "../../../tests/fixtures/d1";
+import { d1, disposeD1, initD1 } from "../../../tests/fixtures/d1";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import { D1AccountRepository, D1ItemRepository } from "./index";
 const beforeAllFixture1 = async () => {
-  await commands.d1("init");
+  await initD1();
 };
 const afterAllFixture2 = async () => {
   vi.restoreAllMocks();
-  await commands.d1("dispose");
+  await disposeD1();
 };
 export const accounts = new D1AccountRepository(d1);
 export const items = new D1ItemRepository(d1);

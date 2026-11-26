@@ -2,7 +2,9 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
 import oxlintConfig from "./.oxlintrc.json";
-import { d1Command } from "./tests/fixtures/d1-command";
+import { mutatorBrowserSetupPlugin } from "./scripts/mutator/browser-setup-plugin";
+
+const webAlias = fileURLToPath(new URL("./apps/web/src", import.meta.url));
 
 export default defineConfig({
   fmt: {
@@ -15,7 +17,7 @@ export default defineConfig({
       sortSideEffects: false,
     },
   },
-  resolve: { alias: { "@": fileURLToPath(new URL("./apps/web/src", import.meta.url)) } },
+  resolve: { alias: { "@": webAlias } },
   server: { preTransformRequests: false },
   optimizeDeps: {
     entries: ["apps/web/src/ui/**/*.tsx"],
@@ -23,7 +25,6 @@ export default defineConfig({
     include: ["fast-check"],
   },
   test: {
-    include: ["packages/**/*.test.ts", "apps/**/*.test.ts", "tests/**/*.test.ts"],
     testTimeout: 30000,
     coverage: {
       provider: "v8",
@@ -58,12 +59,47 @@ export default defineConfig({
         "packages/db/src/**/*.ts": { statements: 100, branches: 95, functions: 100, lines: 100 },
       },
     },
-    browser: {
-      enabled: true,
-      headless: true,
-      provider: playwright(),
-      instances: [{ browser: "chromium", viewport: { width: 1280, height: 900 } }],
-      commands: { d1: d1Command },
-    },
+    projects: [
+      {
+        resolve: { alias: { "@": webAlias } },
+        test: {
+          name: "node",
+          environment: "node",
+          testTimeout: 30000,
+          include: [
+            "apps/api/src/**/*.test.ts",
+            "apps/web/src/server.test.ts",
+            "packages/api-client/src/api-v1.test.ts",
+            "packages/{auth,core,db,shared}/src/**/*.test.ts",
+          ],
+        },
+      },
+      {
+        resolve: { alias: { "@": webAlias } },
+        plugins: [mutatorBrowserSetupPlugin()],
+        server: { preTransformRequests: false },
+        optimizeDeps: {
+          entries: ["apps/web/src/ui/**/*.tsx"],
+          exclude: ["@tanstack/react-start/server-entry"],
+          include: ["fast-check"],
+        },
+        test: {
+          name: "browser",
+          testTimeout: 30000,
+          include: [
+            "apps/web/src/{application,ui}/**/*.test.ts",
+            "packages/api-client/src/api-client.test.ts",
+            "packages/{crypto,storage,sync}/src/**/*.test.ts",
+            "tests/**/*.test.ts",
+          ],
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright(),
+            instances: [{ browser: "chromium", viewport: { width: 1280, height: 900 } }],
+          },
+        },
+      },
+    ],
   },
 });

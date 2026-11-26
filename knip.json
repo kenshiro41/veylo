@@ -2,7 +2,14 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/bun-compat.ts", "scripts/benchmark-hierarchy.ts", "scripts/**/*.test.ts"],
+      "entry": [
+        "mutator.config.ts",
+        "scripts/bun-compat.ts",
+        "scripts/benchmark-hierarchy.ts",
+        "scripts/mutator/cli.ts",
+        "scripts/mutator/plugin.ts",
+        "scripts/**/*.test.ts"
+      ],
       "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
     },
     "apps/web": {

@@ -9,6 +9,7 @@ const args = process.argv.slice(4);
 const tasks: Partial<Record<string, { cmd: string[]; cwd?: string }>> = {
   web: { cmd: ["vp", command ?? "dev", ...args], cwd: `${root}/apps/web` },
   test: { cmd: ["vp", "test", "run", "--config", "vite.config.ts", ...process.argv.slice(3)] },
+  mutator: { cmd: ["scripts/mutator/cli.ts", ...process.argv.slice(3)] },
   format: { cmd: ["vp", "fmt", ...process.argv.slice(3)] },
   lint: { cmd: ["vp", "lint", "--config", ".oxlintrc.json", ...process.argv.slice(3)] },
   e2e: { cmd: ["playwright", "test", ...process.argv.slice(3)] },
@@ -55,7 +56,9 @@ if (task === "deploy:check") {
   const status = await build.exited;
   if (status !== 0) process.exit(status);
 }
-const bin = resolve(root, "node_modules/.bin", selected.cmd[0]);
+const bin = selected.cmd[0].endsWith(".ts")
+  ? resolve(root, selected.cmd[0])
+  : resolve(root, "node_modules/.bin", selected.cmd[0]);
 const child = Bun.spawn(
   [
     process.execPath,
