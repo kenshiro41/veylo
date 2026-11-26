@@ -1,5 +1,10 @@
 import { argon2id } from "hash-wasm";
 import { kdfSchema, envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
+const AES_KEY_BYTES = 32;
+const AES_GCM_IV_BYTES = 12;
+const AES_GCM_TAG_BITS = 128;
+const KDF_SALT_BYTES = 16;
+
 export const encoder = new TextEncoder();
 export const encode = (bytes: Uint8Array) =>
   btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join(""))
@@ -16,7 +21,7 @@ export const decode = (value: string) => {
   }
   return bytes;
 };
-export const random = (length = 32) => crypto.getRandomValues(new Uint8Array(length));
+export const random = (length = AES_KEY_BYTES) => crypto.getRandomValues(new Uint8Array(length));
 export async function aes(bytes: Uint8Array | string) {
   const raw = typeof bytes === "string" ? decode(bytes) : new Uint8Array(bytes);
   try {
@@ -26,7 +31,7 @@ export async function aes(bytes: Uint8Array | string) {
   }
 }
 export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Promise<Envelope> {
-  const iv = random(12);
+  const iv = random(AES_GCM_IV_BYTES);
   const plaintext = new Uint8Array(bytes);
   try {
     return {
@@ -35,7 +40,7 @@ export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Prom
       data: encode(
         new Uint8Array(
           await crypto.subtle.encrypt(
-            { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: 128 },
+            { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: AES_GCM_TAG_BITS },
             key,
             plaintext,
           ),
@@ -53,7 +58,7 @@ export async function open(key: CryptoKey, input: unknown, aad: string) {
   const iv = decode(envelope.iv);
   return new Uint8Array(
     await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: 128 },
+      { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: AES_GCM_TAG_BITS },
       key,
       decode(envelope.data),
     ),
@@ -64,14 +69,14 @@ export async function derive(password: string, input: unknown) {
   if (!result.success) throw new Error("KDF パラメータが不正です");
   const kdf = result.data;
   const salt = decode(kdf.salt);
-  if (salt.length !== 16) throw new Error("KDF パラメータが不正です");
+  if (salt.length !== KDF_SALT_BYTES) throw new Error("KDF パラメータが不正です");
   const raw = await argon2id({
     password,
     salt,
     memorySize: kdf.memory,
     iterations: kdf.iterations,
     parallelism: kdf.parallelism,
-    hashLength: 32,
+    hashLength: AES_KEY_BYTES,
     outputType: "binary",
   });
   try {
