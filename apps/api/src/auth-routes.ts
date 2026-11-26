@@ -8,13 +8,8 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
-import {
-  deviceProofSchema,
-  idSchema,
-} from "@veylo/shared";
-import {
-  authPasskeyRoutes,
-} from "./auth-passkey-routes";
+import { deviceProofSchema, idSchema } from "@veylo/shared";
+import { authPasskeyRoutes } from "./auth-passkey-routes";
 import {
   currentSession,
   type AppEnv,

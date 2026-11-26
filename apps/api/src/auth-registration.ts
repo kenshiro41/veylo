@@ -14,7 +14,12 @@ import {
 import { passkeyNameSchema, registrationOptions, verifiedCredential } from "./auth-passkey-routes";
 import { type Ctx, accounts, cookieName, cookie, object } from "./context";
 import { deviceName } from "./device-name";
-import { assertDeviceProof, assertSignedGrant, consumeChallenge, issueChallenge } from "./device-proof";
+import {
+  assertDeviceProof,
+  assertSignedGrant,
+  consumeChallenge,
+  issueChallenge,
+} from "./device-proof";
 
 const syncedKeyBundleSchema = keyBundleSchema.refine(
   (

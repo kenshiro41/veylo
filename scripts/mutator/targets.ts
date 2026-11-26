@@ -501,7 +501,7 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 77,
-    file: "packages/db/src/accounts.ts",
+    file: "packages/db/src/passkey-accounts.ts",
     legacyFrom: "eq(users.bundleVersion, baseVersion),\n            this.authorized(userId)",
     match: { mutator: "DrizzlePredicates", original: "eq(users.bundleVersion, baseVersion)", replacement: "undefined" },
   },

@@ -3,7 +3,12 @@ import { type DrizzleD1Database } from "drizzle-orm/d1";
 import { deviceIdsCondition } from "./authorization";
 import { devices, sessions } from "./schema";
 
-export function deviceRoomSession(db: DrizzleD1Database, sessionId: string, userId: string, deviceId: string) {
+export function deviceRoomSession(
+  db: DrizzleD1Database,
+  sessionId: string,
+  userId: string,
+  deviceId: string,
+) {
   return db
     .select({
       status: devices.status,

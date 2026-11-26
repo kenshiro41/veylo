@@ -45,7 +45,13 @@ import {
   workspaceNotification,
 } from "./page-room-protocol";
 import { authorizeBroadcast, canDeliver, deliveries, sendBroadcast } from "./page-room-broadcast";
-export { type RoomContext, type RoomRequest, type RoomSocket, roomName, scopeRoom } from "./page-room-protocol";
+export {
+  type RoomContext,
+  type RoomRequest,
+  type RoomSocket,
+  roomName,
+  scopeRoom,
+} from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
 type PageVault = NonNullable<

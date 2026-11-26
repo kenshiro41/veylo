@@ -3,11 +3,16 @@ import { type SyncEvent, navigationEvent } from "@veylo/shared";
 import { type Env } from "./index";
 import { type Connection, type RoomSocket, closeAccess, scopeRoom } from "./page-room-protocol";
 
-function hint(pageId: string, cursor: number) {
+function syncHint(pageId: string, cursor: number) {
   return { type: "sync" as const, pageId, cursor };
 }
 
-export async function authorizeBroadcast(env: Env, source: Connection, ids: string[], fromHttp: boolean) {
+export async function authorizeBroadcast(
+  env: Env,
+  source: Connection,
+  ids: string[],
+  fromHttp: boolean,
+) {
   return new Set(
     (
       await new D1AccountRepository(env.DB).approvedRoomRecipients(
@@ -49,7 +54,7 @@ export function deliveries(
   }: { event?: SyncEvent; itemId?: string; cursor: number; previous?: number },
 ) {
   const pageId = event?.item.id ?? itemId ?? source.pageId;
-  const hint = hint(pageId, cursor);
+  const hint = syncHint(pageId, cursor);
   const legacy = source.pageId === scopeRoom || !event ? hint : { type: "event", event };
   const body = event && { type: "update", event, previous };
   const navigation =
@@ -61,7 +66,12 @@ export function deliveries(
     return connection.subscribedPage === pageId ? body : navigation;
   };
 }
-export function sendBroadcast(socket: RoomSocket, connection: Connection, type: string, payload: string) {
+export function sendBroadcast(
+  socket: RoomSocket,
+  connection: Connection,
+  type: string,
+  payload: string,
+) {
   if (type === "sync" && connection.pageId !== scopeRoom && !connection.cursorNotifications) {
     // Older clients pull on reconnect and cannot parse a cursor notification.
     socket.close(1012, "SYNC_REQUIRED");

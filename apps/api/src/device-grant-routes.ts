@@ -3,7 +3,13 @@ import { z } from "zod";
 import { randomToken } from "@veylo/auth";
 import { deviceKeyGrantSchema, deviceProofSchema, requireValue } from "@veylo/shared";
 import { type Ctx, accounts, currentSession, recent } from "./context";
-import { assertDeviceProof, assertSignedGrant, consumeChallenge, expectedDeviceKeys, issueChallenge } from "./device-proof";
+import {
+  assertDeviceProof,
+  assertSignedGrant,
+  consumeChallenge,
+  expectedDeviceKeys,
+  issueChallenge,
+} from "./device-proof";
 
 export async function grantOptions(c: Ctx) {
   recent(c);

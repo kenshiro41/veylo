@@ -1,5 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import { listDevicesAndRememberRevocations } from "@/application/devices/device-rotation.client";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
@@ -143,6 +143,32 @@ function deviceStatusLabel(status: Device["status"]) {
   return "失効済み";
 }
 
+function createSessionActions({
+  perform,
+  close,
+  queryClient,
+  userId,
+  currentDeviceId,
+}: {
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+  close: () => void;
+  queryClient: QueryClient;
+  userId: string | undefined;
+  currentDeviceId: string | undefined;
+}) {
+  const sync = () => perform(syncNow, "同期を実行しました");
+  const logout = () => perform(disconnect, "", close);
+  const revokeAllSessions = () => perform(() => disconnect(true), "", close);
+  const registerSpare = () =>
+    perform(async () => {
+      await addPasskey();
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.passkeys(userId, currentDeviceId),
+      });
+    }, "予備のパスキーを登録しました");
+  return { sync, logout, revokeAllSessions, registerSpare };
+}
+
 function useApprovedDevicesModel({
   close,
   perform,
@@ -166,16 +192,13 @@ function useApprovedDevicesModel({
   const rejectMutation = useMutation({ mutationFn: (id: string) => rejectDevice(id) });
   const revokeMutation = useMutation({ mutationFn: (id: string) => revokeDevice(id) });
   const data = settingsQuery.data ?? { devices: [], sessionCount: 0 };
-  const sync = () => perform(syncNow, "同期を実行しました");
-  const logout = () => perform(disconnect, "", close);
-  const revokeAllSessions = () => perform(() => disconnect(true), "", close);
-  const registerSpare = () =>
-    perform(async () => {
-      await addPasskey();
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.passkeys(userId, currentDeviceId),
-      });
-    }, "予備のパスキーを登録しました");
+  const sessionActions = createSessionActions({
+    perform,
+    close,
+    queryClient,
+    userId,
+    currentDeviceId,
+  });
   const changeApprovalInput = (event: ChangeEvent<HTMLTextAreaElement>) =>
     setApprovalInput(event.target.value);
   const clearApprovalInput = () => setApprovalInput("");
@@ -228,10 +251,7 @@ function useApprovedDevicesModel({
     approvalInput,
     confirmation,
     changeApprovalInput,
-    sync,
-    logout,
-    revokeAllSessions,
-    registerSpare,
+    ...sessionActions,
     rows,
   };
 }

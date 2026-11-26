@@ -2,7 +2,12 @@ import { Button } from "@astryxdesign/core/Button";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { deviceApprovalHashPrefix } from "@/application/app-link.client";
 import { formatApprovalRequest } from "@/application/devices/device-trust.client";
-import { confirmDeviceApproval, recoverDevice, renewDeviceApproval, useVault } from "@/application/vault.client";
+import {
+  confirmDeviceApproval,
+  recoverDevice,
+  renewDeviceApproval,
+  useVault,
+} from "@/application/vault.client";
 import { Field } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 
