@@ -17,6 +17,7 @@
     "test:coverage": "bun scripts/run.ts test --coverage",
     "perf": "VEYLO_PERFORMANCE=1 bun run build >&2 && bun --preload ./scripts/bun-compat.ts scripts/performance/run.ts",
     "test:mutation": "bun scripts/mutation-test.ts",
+    "test:mutation:node": "mutator",
     "test:mutation:runner": "bun test scripts/mutation-test.test.ts",
     "lint": "bun scripts/run.ts lint",
     "lint:types": "bun run lint --type-aware",
@@ -41,6 +42,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",
+    "@mizchi/mutator": "0.4.2",
     "@playwright/test": "1.65.1",
     "@types/bun": "1.4.4",
     "@types/node": "26.6.6",

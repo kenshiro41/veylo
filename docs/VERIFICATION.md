@@ -28,7 +28,7 @@ bun run test packages/sync
 bun run test:e2e tests/e2e/veylo-security.spec.ts
 ```
 
-対象指定で実行件数がゼロの場合は成功扱いせず、対象パスとランナー設定を確認します。ファイル指定は依存先の全テストを自動選択する仕組みではありません。CI の全 Browser Mode テストと既存の品質基準は維持します。
+対象指定で実行件数がゼロの場合は成功扱いせず、対象パスとランナー設定を確認します。ファイル指定は依存先の全テストを自動選択する仕組みではありません。CI は Node.js と Browser Mode の両プロジェクトを実行し、既存の品質基準を維持します。
 
 ## 全体検証・リリース
 
@@ -48,10 +48,10 @@ bun audit
 
 ## テストの役割とツール選定
 
-- `bun run test` は実 Chromium の Vitest Browser Mode で Web Crypto、IndexedDB、Yjs、UI を検証します。`test:coverage` は未読込の実装も含め、`coverage/index.html` と JSON を生成します。
+- `bun run test` は Vitest Projects で Node.js と実 Chromium を使い分けます。Node.js 対象は [vitest.node.config.ts](../vitest.node.config.ts) で定義し、Browser Mode で Web Crypto、IndexedDB、Yjs、UI と D1 のブラウザコマンドを維持します。対象を限定する場合は `bun run test --project node` / `bun run test --project browser` を使います。`test:coverage` は未読込の実装も含め、`coverage/index.html` と JSON を生成します。
 - `test:cloudflare` は実 workerd / D1 / SQLite Durable Objects / R2 / WebSocket の永続化、冪等再送、Hibernation 復帰、端末失効を検証します。`test:deploy` はデプロイ処理、E2E は仮想 WebAuthn 認証器・D1・R2・実 UI、PWA は本番プレビューでオフライン再読込みを検証します。
 - `test:mutation` は重要条件の意味的変異を検証し、`mutation-results/summary.json` に検出・生存・等価判定の根拠を出力します。網羅的な Stryker スコアとは区別します。
-- Browser Mode との互換性の理由から現行の変異テストを使用します。`fast-check` の失敗は表示された `seed` と `path` で再現できます。CRDT の破損・切断・サイズ超過・欠落履歴・配信順序・同期回復は決定的テストでも確認します。暗号文・復号後のサイズ上限は現行の仕様・実装を参照し、生成テストは小さな有効ブロックに限定します。専用ファジング環境は [#19](https://github.com/kenshiro41/veylo/issues/19) の採用評価を参照してください。
+- Mutator 移行中は既存の `test:mutation` を維持し、Node.js 向けの試験導入として `bun run test:mutation:node`（Node.js 24 以上）を追加します。設定は [mutator.config.json](../mutator.config.json) を参照してください。既存の意味的変異との対応・Browser Mode の互換性・検出結果を確認するまでは旧ランナーを代替しません。`fast-check` の失敗は表示された `seed` と `path` で再現できます。CRDT の破損・切断・サイズ超過・欠落履歴・配信順序・同期回復は決定的テストでも確認します。暗号文・復号後のサイズ上限は現行の仕様・実装を参照し、生成テストは小さな有効ブロックに限定します。専用ファジング環境は [#19](https://github.com/kenshiro41/veylo/issues/19) の採用評価を参照してください。
 - ツール選定の詳細、固定 seed の反例・互換性調査、当時の監査結果は [過去の検証記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/VERIFICATION.md) に保存されています。
 
 ## 継続的な品質管理

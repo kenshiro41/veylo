@@ -1,8 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
+import { configDefaults } from "vitest/config";
 import oxlintConfig from "./.oxlintrc.json";
 import { d1Command } from "./tests/fixtures/d1-command";
+import { nodeTestFiles } from "./vitest.node.config";
 
 export default defineConfig({
   fmt: {
@@ -23,7 +25,6 @@ export default defineConfig({
     include: ["fast-check"],
   },
   test: {
-    include: ["packages/**/*.test.ts", "apps/**/*.test.ts", "tests/**/*.test.ts"],
     testTimeout: 30000,
     coverage: {
       provider: "v8",
@@ -58,12 +59,30 @@ export default defineConfig({
         "packages/db/src/**/*.ts": { statements: 100, branches: 95, functions: 100, lines: 100 },
       },
     },
-    browser: {
-      enabled: true,
-      headless: true,
-      provider: playwright(),
-      instances: [{ browser: "chromium", viewport: { width: 1280, height: 900 } }],
-      commands: { d1: d1Command },
-    },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node",
+          environment: "node",
+          include: nodeTestFiles,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "browser",
+          include: ["packages/**/*.test.ts", "apps/**/*.test.ts", "tests/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, ...nodeTestFiles],
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright(),
+            instances: [{ browser: "chromium", viewport: { width: 1280, height: 900 } }],
+            commands: { d1: d1Command },
+          },
+        },
+      },
+    ],
   },
 });

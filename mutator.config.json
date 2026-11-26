@@ -1,0 +1,22 @@
+{
+  "runner": "vitest",
+  "vitestConfig": "vitest.node.config.ts",
+  "include": [
+    "apps/api/src/device-name.ts",
+    "apps/api/src/log-failure.ts",
+    "packages/core/src/index.ts",
+    "packages/shared/src/**/*.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts"
+  ],
+  "reporters": [
+    "text",
+    "json"
+  ],
+  "reportDir": "mutation-results/node",
+  "fullDryRun": true,
+  "failOnSurvived": true,
+  "weakMutation": false,
+  "arid": false
+}

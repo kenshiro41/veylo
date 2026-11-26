@@ -13,5 +13,6 @@ playwright-report/
 .vitest/
 coverage/
 mutation-results/
+.mutator/
 .tanstack/
 *.tsbuildinfo

@@ -66,7 +66,7 @@ Turnstile はボット判定を追加する仕組みで、すべての自動化�
 
 ## 確認コマンド
 
-変更範囲別の検証、初回セットアップ、全体検証、テストの実行条件は [docs/VERIFICATION.md](docs/VERIFICATION.md) を参照してください。PR の Browser Mode テストは [.github/workflows/pr-tests.yml](.github/workflows/pr-tests.yml)、Cloudflare Builds の検証は `bun run ci` が正本です。
+変更範囲別の検証、初回セットアップ、全体検証、テストの実行条件は [docs/VERIFICATION.md](docs/VERIFICATION.md) を参照してください。PR の Node.js / Browser Mode テストは [.github/workflows/pr-tests.yml](.github/workflows/pr-tests.yml)、Cloudflare Builds の検証は `bun run ci` が正本です。
 
 ## バージョンと修正リリース
 
@@ -130,7 +130,7 @@ CI/CD は Cloudflare 側で実行します。初回デプロイ後、Cloudflare 
 
 Workers Builds がデプロイコマンドに渡す `CLOUDFLARE_API_TOKEN` を使います。自動生成トークンを選ぶ場合は **D1: Edit** を追加してください。ビルド用の認証情報はランタイムの Variables & Secrets へは設定しません。Bun のバージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)・[ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 
-Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint（通常・型情報付き）→ デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。Chromium を使う Browser Mode テストは GitHub の PR workflow で実行します。E2E・PWA・カバレッジ等は [VERIFICATION.md](docs/VERIFICATION.md) に従って別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
+Cloudflare 側の設定を保存し、この変更を main に反映すると、以降は main への push / マージを Cloudflare が検知し、型チェック → lint（通常・型情報付き）→ デプロイ処理のテスト → 実 workerd のテスト → 本番ビルド → D1 移行 → 公開を実行します。検証やビルドが失敗した場合、D1 移行と公開は行いません。Node.js と Chromium を使うテストは GitHub の PR workflow で実行します。E2E・PWA・カバレッジ等は [VERIFICATION.md](docs/VERIFICATION.md) に従って別途実行します。ビルドログと実行結果は Cloudflare の Builds 画面で確認できます。
 
 同期ルームの `PageRoom` は `PAGES` Durable Object binding と `page-rooms-v1` の SQLite クラス移行で作成します。クラスは Web と同じ Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は引き続き D1 に永続化します。サーバーでは CRDT を復号・統合しません。ページ状態は本文と一緒に暗号化して IndexedDB / D1 / バックアップへ保存し、解除中のブラウザが統合します。
 
