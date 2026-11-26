@@ -5,7 +5,6 @@ import {
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import {
   credentialIdSchema,
   type KeyBundle,
@@ -14,20 +13,18 @@ import {
   requireValue,
 } from "@veylo/shared";
 import {
-  type AppEnv,
-  type Ctx,
-  accounts,
-  base64,
-  cookie,
-  currentSession,
-  object,
-  recent,
-} from "../context";
+  passkeyAddBodySchema,
+  passkeyUnlockBodySchema,
+  passkeyVerifyBodySchema,
+} from "@veylo/shared/requests";
+import { type AppEnv, type Ctx, accounts, base64, cookie, currentSession, recent } from "../context";
 import { consumeChallenge, issueChallenge } from "../devices/device-proof";
 
 export const authPasskeyRoutes = new Hono<AppEnv>();
 
-export const passkeyNameSchema = z.string().trim().max(100);
+const addPasskeySchema = passkeyAddBodySchema<RegistrationResponseJSON>();
+const unlockPasskeySchema = passkeyUnlockBodySchema<RegistrationResponseJSON>();
+const verifyPasskeySchema = passkeyVerifyBodySchema<RegistrationResponseJSON>();
 
 export function registrationOptions(c: Ctx, userId: string, excludeCredentials?: { id: string }[]) {
   return generateRegistrationOptions({
@@ -90,14 +87,7 @@ function addsCredential(previous: KeyBundle, next: KeyBundle, credentialId: stri
 }
 
 async function addUnlockPasskey(c: Ctx, userId: string, expectedChallenge: string, input: unknown) {
-  const { response, bundle, baseVersion, passkeyName } = z
-    .object({
-      response: object<RegistrationResponseJSON>(),
-      bundle: keyBundleSchema,
-      baseVersion: z.number().int().positive(),
-      passkeyName: passkeyNameSchema.optional(),
-    })
-    .parse(input);
+  const { response, bundle, baseVersion, passkeyName } = unlockPasskeySchema.parse(input);
   const credential = await verifiedCredential(c, response, expectedChallenge);
   const db = accounts(c, true);
   const current = await db.account(userId);
@@ -130,25 +120,12 @@ authPasskeyRoutes.post("/api/auth/passkeys/verify", async (c) => {
   const { userId, id: sessionId } = currentSession(c);
   const ch = await consumeChallenge(c, "add-passkey");
   if (ch.sessionId !== sessionId || ch.userId !== userId) throw new HTTPException(400);
-  const body = object<
-    | RegistrationResponseJSON
-    | {
-        response: RegistrationResponseJSON;
-        passkeyName?: string;
-        bundle?: unknown;
-        baseVersion?: unknown;
-      }
-  >().parse(await c.req.json());
+  const body = verifyPasskeySchema.parse(await c.req.json());
   if ("bundle" in body && body.bundle !== undefined)
     return addUnlockPasskey(c, userId, ch.challenge, body);
   const parsed =
     "response" in body && !("id" in body)
-      ? z
-          .object({
-            response: object<RegistrationResponseJSON>(),
-            passkeyName: passkeyNameSchema.optional(),
-          })
-          .parse(body)
+      ? addPasskeySchema.parse(body)
       : { response: body, passkeyName: undefined };
   const credential = await verifiedCredential(c, parsed.response, ch.challenge);
   if (

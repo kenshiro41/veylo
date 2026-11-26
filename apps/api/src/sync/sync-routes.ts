@@ -3,24 +3,23 @@ import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 declare const Request: typeof WorkerRequest;
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { D1ItemRepository } from "@veylo/db";
-import { attachmentSchema, idSchema, mutationSchema, type SyncEvent } from "@veylo/shared";
+import {
+  type Attachment,
+  attachmentSchema,
+  idSchema,
+  mutationSchema,
+  type SyncEvent,
+} from "@veylo/shared";
+import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/shared/requests";
 import { logFailure, logOperation, type ObservabilityLogContext } from "../observability/log-failure";
 import { pushPage, roomName, scopeRoom } from "./page-room";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
-  const workspaceId = idSchema.optional().parse(c.req.query("workspace"));
+  const workspaceId = syncWorkspaceSchema.parse(c.req.query("workspace"));
   const { userId, id: sessionId } = currentSession(c);
-  const cursor = z.coerce
-    .number()
-    .int()
-    .nonnegative()
-    .parse(c.req.query("cursor") ?? "0");
-  const stream = z
-    .union([z.literal("navigation"), idSchema])
-    .optional()
-    .parse(c.req.query("stream"));
+  const cursor = syncCursorSchema.parse(c.req.query("cursor") ?? "0");
+  const stream = syncStreamSchema.parse(c.req.query("stream"));
   const items = new D1ItemRepository(c.env.DB, sessionId);
   const logPull = () =>
     logOperation("sync_pull", null, {
@@ -107,7 +106,7 @@ async function upgradeSocket(c: Ctx, pageId: string) {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
     return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
   const session = currentSession(c);
-  const workspaceId = idSchema.optional().parse(c.req.query("workspace"));
+  const workspaceId = syncWorkspaceSchema.parse(c.req.query("workspace"));
   if (workspaceId) {
     const vault = await accounts(c).vault(session.userId, workspaceId);
     if (!vault || vault.deleted || vault.kind !== "workspace") throw new HTTPException(404);
@@ -146,7 +145,7 @@ async function storeImmutableAttachment(
   c: Ctx,
   id: string,
   objectKey: string,
-  asset: z.infer<typeof attachmentSchema>,
+  asset: Attachment,
 ) {
   let currentObjectKey = objectKey;
   const db = accounts(c);
@@ -170,7 +169,7 @@ async function storeImmutableAttachment(
 }
 async function uploadAttachment(
   c: Ctx,
-  asset: z.infer<typeof attachmentSchema>,
+  asset: Attachment,
   ownerId: string,
   objectKey: string,
 ) {
