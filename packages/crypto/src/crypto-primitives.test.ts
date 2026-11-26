@@ -1,6 +1,12 @@
 import { expect, it } from "vite-plus/test";
 import { aes, open, seal } from "./primitives";
 
+function decodeBase64Url(value: string) {
+  return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+    c.charCodeAt(0),
+  );
+}
+
 it("opens a fixed AES-256-GCM ciphertext and rejects a different key or AAD", async () => {
   const key = await aes(new Uint8Array(32));
   const envelope = {
@@ -21,12 +27,14 @@ it("seals a message that an independent Web Crypto consumer can authenticate", a
   const plaintext = new TextEncoder().encode("同期");
   const aad = "independent context";
   const envelope = await seal(key, plaintext, aad);
-  const decode = (value: string) =>
-    Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
   const result = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: decode(envelope.iv), additionalData: new TextEncoder().encode(aad) },
+    {
+      name: "AES-GCM",
+      iv: decodeBase64Url(envelope.iv),
+      additionalData: new TextEncoder().encode(aad),
+    },
     independentKey,
-    decode(envelope.data),
+    decodeBase64Url(envelope.data),
   );
   expect(new Uint8Array(result)).toEqual(plaintext);
 });
