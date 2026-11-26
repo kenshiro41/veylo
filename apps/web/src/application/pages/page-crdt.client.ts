@@ -12,7 +12,7 @@ import {
   encodeItemPayload,
   MAX_ITEM_PLAINTEXT_BYTES,
 } from "@veylo/crypto";
-import { recordSchema, requireValue, encryptedItemSchema, idSchema, isRecord } from "@veylo/shared";
+import { recordSchema, encryptedItemSchema, idSchema, isRecord } from "@veylo/shared";
 export interface PageDocument {
   doc: Y.Doc;
   id: string;
