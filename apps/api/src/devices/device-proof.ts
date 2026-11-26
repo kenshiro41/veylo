@@ -8,7 +8,7 @@ import {
 } from "@veylo/crypto";
 import { type ChallengePurpose } from "@veylo/db";
 import { type DeviceKeyGrant, type DeviceProof, type DeviceProofPurpose } from "@veylo/shared";
-import { type Ctx, accounts, cookie, cookieName } from "./context";
+import { type Ctx, accounts, cookie, cookieName } from "../context";
 
 export async function issueChallenge(
   c: Ctx,

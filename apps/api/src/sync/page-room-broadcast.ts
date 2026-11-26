@@ -1,6 +1,6 @@
 import { D1AccountRepository } from "@veylo/db";
 import { type SyncEvent, navigationEvent } from "@veylo/shared";
-import { type Env } from "./index";
+import { type Env } from "../index";
 import { type Connection, type RoomSocket, closeAccess, scopeRoom } from "./page-room-protocol";
 
 function syncHint(pageId: string, cursor: number) {

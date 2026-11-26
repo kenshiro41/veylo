@@ -20,15 +20,15 @@ import {
   cookie,
   assertRequestOrigin,
 } from "./context";
-import { deviceName } from "./device-name"; // The internal Durable Object fetch uses the Worker's Request constructor.
-import { correlationId, logFailure, logOperation, operationForPath } from "./log-failure";
+import { deviceName } from "./devices/device-name"; // The internal Durable Object fetch uses the Worker's Request constructor.
+import { correlationId, logFailure, logOperation, operationForPath } from "./observability/log-failure";
 export type { Env } from "./context";
-import { accountRoutes } from "./account-routes";
-import { authRoutes } from "./auth-routes";
-import { deviceRoutes } from "./device-routes";
-import { syncRoutes } from "./sync-routes";
-import { workspacesRoutes } from "./workspaces-routes";
-export { PageRoom } from "./page-room";
+import { accountRoutes } from "./account/account-routes";
+import { authRoutes } from "./auth/auth-routes";
+import { deviceRoutes } from "./devices/device-routes";
+import { syncRoutes } from "./sync/sync-routes";
+import { workspacesRoutes } from "./workspaces/workspaces-routes";
+export { PageRoom } from "./sync/page-room";
 export const app = new Hono<AppEnv>();
 app.use("*", secureHeaders());
 app.use("*", (c: Ctx, next: Next) =>

@@ -8,14 +8,14 @@ import {
   type SyncedKeyBundle,
 } from "@veylo/shared/requests";
 import { registrationOptions, verifiedCredential } from "./auth-passkey-routes";
-import { type Ctx, accounts, cookieName, cookie } from "./context";
-import { deviceName } from "./device-name";
+import { type Ctx, accounts, cookieName, cookie } from "../context";
+import { deviceName } from "../devices/device-name";
 import {
   assertDeviceProof,
   assertSignedGrant,
   consumeChallenge,
   issueChallenge,
-} from "./device-proof";
+} from "../devices/device-proof";
 
 const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>();
 

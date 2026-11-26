@@ -1,5 +1,5 @@
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
-import { currentSession, type AppEnv, type Ctx, accounts } from "./context";
+import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 declare const Request: typeof WorkerRequest;
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -12,7 +12,7 @@ import {
   type SyncEvent,
 } from "@veylo/shared";
 import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/shared/requests";
-import { logFailure, logOperation, type ObservabilityLogContext } from "./log-failure";
+import { logFailure, logOperation, type ObservabilityLogContext } from "../observability/log-failure";
 import { pushPage, roomName, scopeRoom } from "./page-room";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {

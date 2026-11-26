@@ -1,8 +1,8 @@
 import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { deviceSocketMessageSchema } from "../../../packages/shared/src/index";
-import { workerEnv, unavailable } from "../../../tests/fixtures/cloudflare";
-import legacy from "../../../tests/fixtures/legacy-backup.json";
-import { type Env } from "./index";
+import { deviceSocketMessageSchema } from "../../../../packages/shared/src/index";
+import { workerEnv, unavailable } from "../../../../tests/fixtures/cloudflare";
+import legacy from "../../../../tests/fixtures/legacy-backup.json";
+import { type Env } from "../index";
 
 const userId = legacy.bundle.id;
 const approvedDeviceId = crypto.randomUUID();
@@ -26,7 +26,7 @@ vi.mock("@veylo/db", () => ({
 }));
 
 const { notifyDeviceRoom } = await import("./device-room");
-const { PageRoom } = await import("./page-room");
+const { PageRoom } = await import("../sync/page-room");
 
 function makeSocket(
   role: "approved" | "pending",

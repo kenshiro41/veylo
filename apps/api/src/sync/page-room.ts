@@ -24,9 +24,9 @@ import {
   handleDeviceRoomMessage,
   isDeviceRoomRequest,
   isDeviceSocketAttachment,
-} from "./device-room";
-import { type Env } from "./index";
-import { correlationId, logFailure, logOperation } from "./log-failure";
+} from "../devices/device-room";
+import { type Env } from "../index";
+import { correlationId, logFailure, logOperation } from "../observability/log-failure";
 import { authorizeBroadcast, canDeliver, deliveries, sendBroadcast } from "./page-room-broadcast";
 import {
   type Connection,

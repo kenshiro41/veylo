@@ -20,16 +20,16 @@ import {
   base64,
   cookieName,
   cookie,
-} from "./context";
-import { deviceName } from "./device-name";
+} from "../context";
+import { deviceName } from "../devices/device-name";
 import {
   assertDeviceProof,
   consumeChallenge,
   expectedDeviceKeys,
   findCookieDevice,
   issueChallenge,
-} from "./device-proof";
-import { notifyDeviceRoom } from "./device-room";
+} from "../devices/device-proof";
+import { notifyDeviceRoom } from "../devices/device-room";
 
 export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);

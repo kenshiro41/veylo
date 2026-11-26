@@ -11,7 +11,7 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
-import { tokenHash } from "../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import { tokenHash } from "../../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
   registerFixtureHooks,
   accounts,
@@ -29,7 +29,7 @@ import {
   result,
   cookies,
 } from "./api.fixture";
-import { app } from "./index";
+import { app } from "../index";
 registerFixtureHooks();
 it.each<Record<string, string>>([
   { Origin: "https://evil.example" },

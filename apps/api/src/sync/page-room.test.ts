@@ -1,11 +1,11 @@
 import { beforeEach, expect, vi, test } from "vite-plus/test";
-import { type D1ItemRepository } from "../../../packages/db/src/index";
-import { pageSocketMessageSchema, pageMetadataSchema } from "../../../packages/shared/src/index";
-import { workerEnv, unavailable } from "../../../tests/fixtures/cloudflare";
-import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-import legacy from "../../../tests/fixtures/legacy-backup.json";
-import { requireValue } from "../../../tests/fixtures/required";
-import { type Env } from "./index";
+import { type D1ItemRepository } from "../../../../packages/db/src/index";
+import { pageSocketMessageSchema, pageMetadataSchema } from "../../../../packages/shared/src/index";
+import { workerEnv, unavailable } from "../../../../tests/fixtures/cloudflare";
+import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted";
+import legacy from "../../../../tests/fixtures/legacy-backup.json";
+import { requireValue } from "../../../../tests/fixtures/required";
+import { type Env } from "../index";
 const userId = legacy.bundle.id;
 const pageId = crypto.randomUUID();
 const session = vi.fn(async (id: string) => id === "approved");
