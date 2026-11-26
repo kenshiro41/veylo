@@ -94,8 +94,7 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
   - Workers Free: **200,000 テレメトリイベント / 日**（超過時は翌日まで新規イベント収集が停止し、自動課金は発生しません）。
   - Workers Paid: **20,000,000 イベント / 月**が含まれ、超過分は $0.60 / 100万イベント。
 - **保持期間**:
-  - Workers Free: **7日間**
-  - Workers Paid: **30日間**
+  - Workers Logs は Free **3日間**、Paid **7日間**。料金は 2026-12-01 に Cloudflare Observability の体系へ移行予定。[Workers Logs の料金と保持期間](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#pricing)
 - **監視・課金管理**:
   - Cloudflare ダッシュボードの **Workers & Pages → Observability** で `error_code != null`、`operation`、`app_version`、`duration_ms` をクエリして障害と同期遅延を確認します。
   - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `wrangler.prod.jsonc` の `traces.head_sampling_rate`（現在 `0.1`）または `logs.invocation_logs: false` に調整します。
@@ -109,3 +108,15 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 - **監視・超過課金防止**:
   - PostHog ダッシュボードの **Organization Settings → Billing → Billing limits** で Error Tracking の月次上限（または無料枠内のハードキャップ）と 80% 到達時のメール通知を設定します。
   - PostHog の **Project Settings → Error Tracking** で Autocapture / Session Replay / Console log capture のリモート設定も無効のまま維持し、**Data Management** で不要な GeoIP / Person Profile 作成が無効であることを確認します。
+
+### 保存容量と接続の予算
+
+公開前に対象アカウントのプラン、DB ごとの容量上限、共有の利用枠、承認済みの月額予算を記録します。各メーターの予算はサービス上限と承認済みの枠から小さい方を取り、承認された超過枠がない R2 Standard は無料枠を使います。初期の運用目安は **60% で警告、80% で対処**。直近 7 日の増加率から 14 日以内に容量へ達する見込みでも警告します。使用率は日次で確認し、警告後は当日の残余と翌日以降の見通しを確認します。
+
+| 対象    | 確認方法                                                                                                                                                                   | 警告時の調査                                                                                                                                                                                                                        |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1      | DB の実サイズ、D1 Row Metrics の読み取り・書き込み。DB 個別とアカウント全体、日次または月次の枠をそれぞれ照合する。アプリログの `d1_writes` は索引を含む課金行数と別の値。 | 履歴増加と失敗率を確認し、利用拡大・追加インポートの見直しや容量の確保を優先する。既存の同期履歴は保持する。                                                                                                                        |
+| R2      | バケットの保存バイト、日次ピークから計算した GB-month、Class A/B。棚卸し時は D1 と R2 の差分件数・バイトのみ記録する。                                                     | 未登録候補と登録済みの実体欠落を区別する。欠落は整合する D1/R2 の検証済みバックアップからの復元対象とする。孤立候補は作成直後の登録と競合し得るので読み取り専用で調査する。                                                         |
+| DO / WS | namespace のリクエスト・実行時間、ハイバネーション中の受信イベント、接続失敗と再接続率。接続ログは同時接続数の代わりに使わない。                                           | 個別ルームのピークは現在のアプリでは集計していない。接続上限を決める前に、隔離したルームでピークと配信/照合時の CPU・遅延を測定する。上限を導入する場合は既存ソケットを維持し、拒否された接続で HTTP 同期と outbox 再送を確認する。 |
+
+ローカル検証には合成データと `bun run test:cloudflare` を使います。閾値の判定は 59%・60%・79%・80%、日次と月次の切り替わり、メトリクス欠落を確認し、個別ルームの確認には同期・再接続ケースを使います。棚卸しを検証する場合はローカルの D1/R2 に登録済み・未登録・実体欠落を各 1 件用意し、差分件数とバイト、およびオブジェクトが保存されたままであることを確認します。運用閾値は検証開始時の目安で、ダッシュボードでの通知設定と本番での発報は未検証です。容量・課金の根拠は [#17 のモデル](performance-history/2026-11-26-storage-capacity.md) を参照してください。[D1 Row Metrics](https://developers.cloudflare.com/d1/platform/pricing/#billing-metrics) · [R2 Metrics](https://developers.cloudflare.com/r2/platform/metrics-analytics/) · [DO Metrics](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)
