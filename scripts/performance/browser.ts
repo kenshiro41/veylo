@@ -139,8 +139,8 @@ export async function authorizeBrowser(
   if (!(await checked).ok()) throw new Error("PERF could not load vault keys");
 }
 
-export const synced = (page: Page) =>
-  expect(page.locator(".sync-button")).toHaveText("同期済み", { timeout: 120_000 });
+export const synced = (page: Page, timeout = 120_000) =>
+  expect(page.locator(".sync-button")).toHaveText("同期済み", { timeout });
 
 export async function unlock(page: Page) {
   await page.getByLabel("マスターパスワード", { exact: true }).fill(password);

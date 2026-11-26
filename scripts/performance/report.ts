@@ -144,3 +144,40 @@ export function summary(runs: Result[][], details: boolean) {
     ]),
   );
 }
+
+export type FailureSummary = {
+  sample: number;
+  operation?: string;
+  message: string;
+};
+
+export function firstErrorLine(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.split(/\r?\n/u, 1)[0]?.trim() || "Unknown error";
+}
+
+export function buildReport<TConfig, TEnvironment>({
+  config,
+  environment,
+  runs,
+  details,
+  failure,
+}: {
+  config: TConfig;
+  environment: TEnvironment;
+  runs: Result[][];
+  details: boolean;
+  failure?: FailureSummary;
+}) {
+  const base = {
+    config,
+    environment,
+    summary: summary(runs, details),
+  };
+  if (!failure) return base;
+  return {
+    ...base,
+    completedSamples: Math.max(0, failure.sample - 1),
+    failure,
+  };
+}

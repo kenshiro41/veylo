@@ -16,7 +16,13 @@ import {
   synced,
   unlock,
 } from "./browser";
-import { summary, type HttpSample, type Result } from "./report";
+import {
+  buildReport,
+  firstErrorLine,
+  type FailureSummary,
+  type HttpSample,
+  type Result,
+} from "./report";
 import { buildWorker, createRuntime, type Metric, origin, password, seed } from "./runtime";
 
 const options = z.object({
@@ -46,6 +52,17 @@ const config = options.parse({
   legacySocket: process.env.PERF_PAGE_WS === "1",
   longIdle: process.env.PERF_LONG_IDLE === "1",
 });
+
+const syncTimeout = config.items >= 10_000 ? 300_000 : 120_000;
+
+class OperationError extends Error {
+  constructor(
+    readonly operation: string,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
 
 const measuredRoutes = new Set([
   "GET /api/me",
@@ -125,7 +142,7 @@ function createMeasure(
       await action();
     } catch (error) {
       console.error(`PERF operation failed: ${operation}`);
-      throw error;
+      throw error instanceof OperationError ? error : new OperationError(operation, error);
     }
     const ms = performance.now() - clock;
     const end = Date.now();
@@ -162,7 +179,7 @@ async function afterPull(
   await expect
     .poll(() => pulledCursors.size, { timeout: 120_000, intervals: [25, 50, 100] })
     .toBeGreaterThan(before);
-  await synced(page);
+  await synced(page, syncTimeout);
 }
 
 async function afterSave(page: Page, fixture: Setup, action: () => Promise<unknown>) {
@@ -171,12 +188,15 @@ async function afterSave(page: Page, fixture: Setup, action: () => Promise<unkno
   await expect
     .poll(fixture.hotVersion, { timeout: 30000, intervals: [25, 50, 100] })
     .toBeGreaterThan(before);
-  await synced(page);
+  await synced(page, syncTimeout);
 }
 
 function assertPulled(operation: string, pulledCount: number, expected: number) {
   if (pulledCount !== expected)
-    throw new Error(`PERF unexpected sync event count for ${operation}: ${pulledCount}`);
+    throw new OperationError(
+      operation,
+      new Error(`PERF unexpected sync event count for ${operation}: ${pulledCount}`),
+    );
 }
 
 async function loadAndEdit(
@@ -184,8 +204,8 @@ async function loadAndEdit(
   fixture: Setup,
   measure: Measure,
   pulledCursors: Set<number>,
+  results: Result[],
 ) {
-  const results: Result[] = [];
   results.push(
     await measure("firstStartup", [page], async () => {
       await page.goto(origin);
@@ -198,17 +218,16 @@ async function loadAndEdit(
     Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
   });
   results.push(await measure("unlock", [page], () => unlock(page)));
-  results.push(
-    await measure("initialSync", [page], async () => {
-      await page.evaluate(() => {
-        Reflect.deleteProperty(navigator, "onLine");
-        window.dispatchEvent(new Event("online"));
-      });
-      await synced(page);
-      await expect(menu(page).getByText("Performance note", { exact: true })).toBeVisible();
-    }),
-  );
+  const initialSync = await measure("initialSync", [page], async () => {
+    await page.evaluate(() => {
+      Reflect.deleteProperty(navigator, "onLine");
+      window.dispatchEvent(new Event("online"));
+    });
+    await synced(page, syncTimeout);
+    await expect(menu(page).getByText("Performance note", { exact: true })).toBeVisible();
+  });
   assertPulled("initialSync", pulledCursors.size, config.items + config.history - 1);
+  results.push(initialSync);
   await fixture.insert(100, "delta");
   const delta = await measure("deltaSync100", [page], () =>
     afterPull(page, pulledCursors, () => page.locator(".sync-button").click()),
@@ -217,7 +236,7 @@ async function loadAndEdit(
   results.push(delta);
   results.push(
     await measure("memoList", [page], async () => {
-      const search = page.getByLabel("ページを検索");
+      const search = page.locator(".sidebar-header").getByLabel("ページを検索");
       await search.fill("Performance note 2");
       await expect(menu(page).getByText("Performance note", { exact: true })).toHaveCount(0);
       await search.fill("");
@@ -225,10 +244,12 @@ async function loadAndEdit(
     }),
   );
   await menu(page).getByText("Performance note 2", { exact: true }).click();
-  await expect(page.getByLabel("ページタイトル")).toHaveValue("Performance note 2");
+  await expect(page.locator("main").getByLabel("ページタイトル")).toHaveValue(
+    "Performance note 2",
+  );
   results.push(await measure("openMemo", [page], () => openMemo(page)));
-  await synced(page);
-  const title = page.getByLabel("ページタイトル");
+  await synced(page, syncTimeout);
+  const title = page.locator("main").getByLabel("ページタイトル");
   const save = await measure("saveMemo", [page], () =>
     afterSave(page, fixture, () => title.fill("Performance note saved")),
   );
@@ -239,7 +260,6 @@ async function loadAndEdit(
     afterSave(page, fixture, () => edit(page, "edit ".repeat(20), 8)),
   );
   results.push({ ...typing, yjsBytes: await fixture.updateBytes() });
-  return results;
 }
 
 async function connectPeers(runtime: Runtime, fixture: Setup) {
@@ -278,8 +298,13 @@ async function reconnectSocket(page: Page, fixture: Setup, runtime: Runtime) {
   });
 }
 
-async function realtime(page: Page, fixture: Setup, runtime: Runtime, measure: Measure) {
-  const results: Result[] = [];
+async function realtime(
+  page: Page,
+  fixture: Setup,
+  runtime: Runtime,
+  measure: Measure,
+  results: Result[],
+) {
   const peers = await connectPeers(runtime, fixture);
   try {
     results.push(await measure("idle", [page], () => Bun.sleep(config.idleMs)));
@@ -320,7 +345,6 @@ async function realtime(page: Page, fixture: Setup, runtime: Runtime, measure: M
   } finally {
     for (const peer of peers) peer.close(1000);
   }
-  return results;
 }
 
 async function collaboration(
@@ -334,7 +358,7 @@ async function collaboration(
   await initial(peer);
   await loadDevice(peer, fixture, 1);
   await unlock(peer);
-  await synced(peer);
+  await synced(peer, syncTimeout);
   await menu(peer).getByText("Performance note saved", { exact: true }).click();
   await peer.locator(".bn-editor").waitFor();
   const left = "collaboration-left";
@@ -395,7 +419,7 @@ async function longIdle(page: Page, measure: Measure) {
   return [first, second];
 }
 
-async function run(browser: Browser, worker: string) {
+async function run(browser: Browser, worker: string, results: Result[]) {
   const workerMetrics: Metric[] = [];
   const http: Promise<HttpSample>[] = [];
   const pulledCursors = new Set<number>();
@@ -412,8 +436,8 @@ async function run(browser: Browser, worker: string) {
     if (config.longIdle) await page.clock.install();
     observeHttp(page, http, pulledCursors);
     const measure = createMeasure(workerMetrics, http, pulledCursors);
-    const results = await loadAndEdit(page, fixture, measure, pulledCursors);
-    results.push(...(await realtime(page, fixture, runtime, measure)));
+    await loadAndEdit(page, fixture, measure, pulledCursors, results);
+    await realtime(page, fixture, runtime, measure, results);
     if (config.devices > 1) {
       const peer = await openBrowser(browser, details, config.latency);
       pages.push(peer);
@@ -422,7 +446,6 @@ async function run(browser: Browser, worker: string) {
     }
     results.push(await secondTab(page, http, pulledCursors, measure));
     if (config.longIdle) results.push(...(await longIdle(page, measure)));
-    return results;
   } finally {
     await Promise.all(pages.map((page) => page.context().close()));
     await runtime.dispose();
@@ -436,13 +459,31 @@ const main = async () => {
   });
   try {
     const runs: Result[][] = [];
+    let failure: FailureSummary | undefined;
     for (let index = 0; index < config.samples; index++) {
       console.error(`PERF-01 ${config.mode} ${index + 1}/${config.samples}`);
-      runs.push(await run(browser, worker));
+      const results: Result[] = [];
+      runs.push(results);
+      try {
+        await run(browser, worker, results);
+      } catch (error) {
+        const operation = error instanceof OperationError ? error.operation : undefined;
+        failure = {
+          sample: index + 1,
+          ...(operation ? { operation } : {}),
+          message: firstErrorLine(error),
+        };
+        console.error(
+          "PERF-01 failed. Check the last completed operation and the local test prerequisites.",
+          error instanceof Error ? error.message : String(error),
+        );
+        process.exitCode = 1;
+        break;
+      }
     }
     console.log(
       JSON.stringify(
-        {
+        buildReport({
           config,
           environment: {
             revision: Bun.spawnSync(["git", "rev-parse", "HEAD"], { stderr: "ignore" })
@@ -453,8 +494,10 @@ const main = async () => {
             bun: Bun.version,
             chromium: browser.version(),
           },
-          summary: summary(runs, config.mode === "profile"),
-        },
+          runs,
+          details: config.mode === "profile",
+          failure,
+        }),
         null,
         2,
       ),
