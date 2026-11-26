@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
+import { type ApprovalRequest } from "@/application/devices/device-trust.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type VaultSocket } from "@/application/sync/page-socket.client";
@@ -39,6 +40,7 @@ export interface VaultState {
   accountId?: string;
   deviceFingerprint?: string;
   approvalNotice?: string;
+  approvalRequest?: ApprovalRequest;
   error: string;
   workspaces: (Workspace & { name: string })[];
   workspaceId: string | null;

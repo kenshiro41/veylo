@@ -113,7 +113,27 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
     targetSignPublicKey: pub,
   });
 
+  const renewal = {
+    approverDeviceId: user.deviceId,
+    targetKeyFingerprint: pendingFp,
+    expectedAccessKeyVersion: 1,
+    grant: makeGrant(pendingId, user.deviceId),
+  };
+  expect(await db.approveDevice(user.bundle.id, pendingId, renewal)).toBe(false);
+  expect(await db.getDeviceGrant(user.bundle.id, pendingId)).toMatchObject({
+    grant: { id: grant.id },
+  });
+  expect(
+    await db.approveDevice(user.bundle.id, pendingId, { ...renewal, renewApproval: true }),
+  ).toBe(true);
+  expect(await db.getDeviceGrant(user.bundle.id, pendingId)).toMatchObject({
+    grant: { id: renewal.grant.id },
+  });
+
   expect(await db.changeDevice(user.bundle.id, pendingId, "revoke")).toBe(true);
+  expect(
+    await db.approveDevice(user.bundle.id, pendingId, { ...renewal, renewApproval: true }),
+  ).toBe(false);
   expect(await db.hasDeviceGrant(user.bundle.id, pendingId)).toBe(false);
   expect(await db.session(pendingSession)).toBeUndefined();
 

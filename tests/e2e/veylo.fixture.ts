@@ -1,4 +1,5 @@
 import { type BrowserContext, type TestInfo, type Page, test, expect } from "@playwright/test";
+import { humanCookie } from "../fixtures/human";
 export const master = "my very private master password";
 const beforeEachFixture1 = async ({ context }: { context: BrowserContext }, info: TestInfo) => {
   // Each scenario represents a different client, so its auth attempts have an independent limit.
@@ -23,6 +24,19 @@ export async function createVault(page: Page) {
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   return recoveryKey;
 }
+
+export async function human(page: Page) {
+  const cookie = await humanCookie("1x0000000000000000000000000000000AA", false);
+  await page.context().addCookies([
+    {
+      name: "veylo_human",
+      value: cookie.slice(cookie.indexOf("=") + 1),
+      url: new URL("/", page.url()).href,
+      httpOnly: true,
+    },
+  ]);
+}
+
 export async function api(
   page: Page,
   path: string,
@@ -62,6 +76,42 @@ export async function passkey(page: Page, hasPrf = false) {
   });
   return { cdp, authenticatorId };
 }
+
+export async function copyDeviceApprovalLink(page: Page) {
+  const origin = new URL(page.url()).origin;
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
+  await expect(page.getByText("承認リンクをコピーしました", { exact: true })).toBeVisible();
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
+export async function openDeviceApprovalLink(page: Page, link: string, unlock = true) {
+  await page.goto(link);
+  const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
+  if (unlock) {
+    const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
+    await expect(dialog.or(unlockButton)).toBeVisible();
+    if (await unlockButton.isVisible()) await unlockButton.click();
+  }
+  return dialog;
+}
+
+export async function approveDeviceFromLink(page: Page, link: string) {
+  const dialog = await openDeviceApprovalLink(page, link);
+  await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
+  const confirmation = await dialog
+    .getByRole("textbox", { name: "承認確認情報", exact: true })
+    .inputValue();
+  expect(confirmation).toBeTruthy();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  return confirmation;
+}
+
+export async function confirmDeviceApproval(page: Page, confirmation: string) {
+  await page.getByRole("textbox", { name: "承認確認情報", exact: true }).fill(confirmation);
+  await page.getByRole("button", { name: "確認して解除", exact: true }).click();
+}
+
 export async function register(page: Page, recoveryKey: string) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();

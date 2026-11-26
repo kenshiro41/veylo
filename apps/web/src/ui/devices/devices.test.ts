@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import { formatApprovalRequest } from "@/application/devices/device-trust.client";
 import { db, lockVault, openVault, useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import DeviceSettings, { DeviceApprovalDialog } from "@/ui/devices/devices.client";
@@ -11,7 +12,7 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
-import { formatVerificationCode } from "@veylo/shared";
+import { type Session } from "@veylo/shared";
 import { testSession } from "../../../../../tests/fixtures/session";
 
 vi.mock("@simplewebauthn/browser", () => ({
@@ -80,12 +81,23 @@ async function openSyncedApprover(approverId: string) {
   await db.meta.put({ key: "bundle", value: synced.bundle });
   await db.meta.put({ key: "userId", value: synced.bundle.id });
   await db.meta.put({ key: "deviceIdentity", value: approverPair });
+  await db.meta.put({ key: "keyVersion", value: 1 });
   await openVault(recovery, true);
-  flushSync(() =>
-    useVault.setState({
-      session: { ...testSession(true), userId: synced.bundle.id, deviceId: approverId },
-    }),
-  );
+  const session = { ...testSession(true), userId: synced.bundle.id, deviceId: approverId };
+  flushSync(() => useVault.setState({ session }));
+  return session;
+}
+
+function textareaValue(value: HTMLElement | SVGElement) {
+  if (value instanceof HTMLTextAreaElement) return value.value;
+  throw new Error("Expected textarea");
+}
+
+function approvalRequest(
+  session: Pick<Session, "userId" | "deviceId">,
+  fingerprint = "A".repeat(43),
+) {
+  return { userId: session.userId, deviceId: session.deviceId, fingerprint, nonce: "B".repeat(43) };
 }
 
 it("requests no device data before login and device approval", async () => {
@@ -97,34 +109,34 @@ it("requests no device data before login and device approval", async () => {
 });
 
 it.each(["gate", "settings"])(
-  "shows the pending browser's full approval ID in %s",
+  "shows and copies the pending browser's full approval request in %s",
   async (screen) => {
-    const id = crypto.randomUUID();
-    useVault.setState({ session: testSession(false, id) });
+    const session = testSession(false);
+    const request = approvalRequest(session);
+    const token = formatApprovalRequest(request);
+    useVault.setState({ session, approvalRequest: request });
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     renderWithQuery(
       screen === "gate"
         ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true })
         : createElement(DeviceSettings, { close: vi.fn() }),
     );
-    await expect.element(page.getByLabelText("この端末の承認ID")).toHaveValue(id);
-    expect(page.getByLabelText("この端末の承認ID").element()).toHaveAttribute("readonly");
-    await expect.element(page.getByRole("button", { name: "承認リンクをコピー" })).toBeEnabled();
+    await page.getByText("リンクを開けない場合", { exact: true }).click();
+    const input = page.getByRole("textbox", { name: "承認リクエスト", exact: true });
+    await expect.element(input).toHaveValue(token);
+    expect(input.element()).toHaveAttribute("readonly");
+    await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
+    await expect
+      .element(page.getByText("承認リンクをコピーしました", { exact: true }))
+      .toBeVisible();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      `${location.origin}/#approve-device=${token}`,
+    );
     expect(fetch).not.toHaveBeenCalled();
   },
 );
 
-it("copies only the pending device ID as a same-origin approval link", async () => {
-  const id = crypto.randomUUID();
-  useVault.setState({ session: testSession(false, id) });
-  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  mount();
-  await page.getByRole("button", { name: "承認リンクをコピー" }).click();
-  await expect.element(page.getByText("承認リンクをコピーしました", { exact: true })).toBeVisible();
-  expect(writeText).toHaveBeenCalledExactlyOnceWith(`${location.origin}/#approve-device=${id}`);
-  expect(fetch).not.toHaveBeenCalled();
-});
-
-it.each(["approved", "revoked", "unmatched"] as const)(
+it.each(["revoked", "unmatched"] as const)(
   "offers no approval for a link to an %s device",
   async (status) => {
     const row = device(status === "unmatched" ? "pending" : status);
@@ -138,7 +150,7 @@ it.each(["approved", "revoked", "unmatched"] as const)(
       }),
     );
     await expect
-      .element(page.getByText("このアカウントに該当する承認待ちの端末がありません。"))
+      .element(page.getByText("このアカウントに該当する端末がありません。"))
       .toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "この端末を承認" }))
@@ -158,6 +170,7 @@ function DialogFromLocation() {
     });
   return createElement(DeviceApprovalDialog, {
     id: link.deviceId,
+    request: link.request,
     close: dismiss,
     devices: dismiss,
   });
@@ -167,6 +180,11 @@ it("uses an approval link only to select the exact pending device before confirm
   const approverId = crypto.randomUUID();
   const decoy = await enrolledDevice("pending");
   const target = await enrolledDevice("pending");
+  const session = await openSyncedApprover(approverId);
+  useVault.setState({ session: null });
+  const request = formatApprovalRequest(
+    approvalRequest({ userId: session.userId, deviceId: target.id }, target.keyFingerprint),
+  );
   const originalUrl = location.href;
   window.history.replaceState(window.history.state, "", "/#page=unrelated");
   fetch.mockImplementation(async (url) =>
@@ -177,25 +195,31 @@ it("uses an approval link only to select the exact pending device before confirm
   try {
     renderWithQuery(createElement(DialogFromLocation));
     expect(location.hash).toBe("#page=unrelated");
-    window.history.replaceState(window.history.state, "", `/#approve-device=${target.id}`);
+    window.history.replaceState(window.history.state, "", `/#approve-device=${request}`);
     flushSync(() => window.dispatchEvent(new PopStateEvent("popstate")));
     expect(location.hash).toBe("");
     await expect
       .element(page.getByText("このアカウントの承認済み端末でログインしてください。"))
       .toBeVisible();
     expect(fetch).not.toHaveBeenCalled();
-    await openSyncedApprover(approverId);
-    await expect.element(page.getByLabelText("承認対象の端末ID")).toHaveValue(target.id);
+    flushSync(() => useVault.setState({ session }));
+    await expect
+      .element(page.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"))
+      .toBeVisible();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
-    await page.getByLabelText("確認コード").fill(formatVerificationCode(target.keyFingerprint));
     await page.getByRole("button", { name: "この端末を承認" }).click();
-    await expect.element(page.getByText("端末を承認しました", { exact: true })).toBeVisible();
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "/api/devices",
-      "/api/auth/reauth/options",
-      "/api/auth/reauth/verify",
-      `/api/devices/${target.id}/approve`,
-    ]);
+    const confirmation = page.getByRole("textbox", { name: "承認確認情報", exact: true });
+    await expect.element(confirmation).toBeVisible();
+    expect(textareaValue(confirmation.element())).toMatch(/^.+\..+\..+\..+$/);
+    await expect
+      .poll(() => fetch.mock.calls.map(([url]) => url))
+      .toEqual([
+        "/api/devices",
+        "/api/auth/reauth/options",
+        "/api/auth/reauth/verify",
+        `/api/devices/${target.id}/approve`,
+        "/api/devices",
+      ]);
     await page.getByRole("button", { name: "閉じる", exact: true }).click();
     await expect
       .element(page.getByRole("dialog", { name: "新しい端末の承認" }))
@@ -239,11 +263,11 @@ it("still opens workspace invitations in the workspace confirmation dialog", asy
   }
 });
 
-it("approves only the pending browser whose full verification code was entered, even when names and prefixes match", async () => {
+it("approves only the pending browser whose full request was entered, even when names and prefixes match", async () => {
   const first = await enrolledDevice("pending", "aaaaaaaa-aaaa-4aaa-8aaa-000000000001");
   const second = await enrolledDevice("pending", "aaaaaaaa-aaaa-4aaa-8aaa-000000000002");
   const current = await enrolledDevice("approved");
-  await openSyncedApprover(current.id);
+  const session = await openSyncedApprover(current.id);
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, first, second]);
     if (url === "/api/sessions") return Response.json([{}]);
@@ -255,20 +279,27 @@ it("approves only the pending browser whose full verification code was entered, 
   const approveSecond = page.getByRole("button", { name: "承認", exact: true }).nth(1);
   await expect.element(approveFirst).toBeDisabled();
   await expect.element(approveSecond).toBeDisabled();
-  const firstCode = formatVerificationCode(first.keyFingerprint);
-  const secondCode = formatVerificationCode(second.keyFingerprint);
-  const input = page.getByLabelText("新しい端末の確認コード");
-  await input.fill(firstCode.slice(0, 9));
+  const firstRequest = formatApprovalRequest(
+    approvalRequest({ userId: session.userId, deviceId: first.id }, first.keyFingerprint),
+  );
+  const secondRequest = formatApprovalRequest(
+    approvalRequest({ userId: session.userId, deviceId: second.id }, second.keyFingerprint),
+  );
+  const input = page.getByRole("textbox", { name: "承認リクエスト", exact: true });
+  await input.fill(firstRequest.slice(0, -1));
   await expect.element(approveFirst).toBeDisabled();
   await expect.element(approveSecond).toBeDisabled();
-  await input.fill(firstCode);
+  await input.fill(firstRequest);
   await expect.element(approveFirst).toBeEnabled();
   await expect.element(approveSecond).toBeDisabled();
-  await input.fill(secondCode);
+  await input.fill(secondRequest);
   await expect.element(approveFirst).toBeDisabled();
   await expect.element(approveSecond).toBeEnabled();
   await approveSecond.click();
   await expect.element(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  const confirmation = page.getByRole("textbox", { name: "承認確認情報", exact: true });
+  await expect.element(confirmation).toBeVisible();
+  expect(textareaValue(confirmation.element())).toMatch(/^.+\..+\..+\..+$/);
   await expect.element(input).toHaveValue("");
   await expect.element(approveFirst).toBeDisabled();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([

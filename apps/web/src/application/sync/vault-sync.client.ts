@@ -358,6 +358,7 @@ export class VaultSync {
     return (
       this.runtime.syncAgain &&
       state.session?.approved &&
+      !state.approvalRequest &&
       navigator.onLine &&
       !this.runtime.changingWorkspace
     );
@@ -371,10 +372,15 @@ export class VaultSync {
       current.deviceId === session.deviceId,
     );
   }
+  private isVaultOpenForSync() {
+    const { phase, approvalRequest } = useVault.getState();
+    return phase === "open" && !approvalRequest;
+  }
+
   private assertOpenSyncScope(lockEpoch: number, epoch?: number) {
     if (
       lockEpoch !== this.runtime.lockGeneration ||
-      useVault.getState().phase !== "open" ||
+      !this.isVaultOpenForSync() ||
       (epoch !== undefined && epoch !== this.runtime.generation)
     )
       throw new Error("保管庫はロックされています");
@@ -388,7 +394,7 @@ export class VaultSync {
     await this.runtime.writes.catch(() => {});
     if (work.keys) await this.actions().connectKeys();
     if (!this.isSameApprovedSession(session)) return false;
-    if (useVault.getState().phase !== "open") {
+    if (!this.isVaultOpenForSync()) {
       if (lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys)
         throw new Error("保管庫はロックされています");
       set({ syncStatus: "保管庫を解除して同期してください" });

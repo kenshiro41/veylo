@@ -4,6 +4,10 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import {
+  formatApprovalRequest,
+  prepareApprovalRequest,
+} from "@/application/devices/device-trust.client";
 import { db, useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import DeviceSettings, {
@@ -14,7 +18,6 @@ import DeviceSettings, {
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import { generateDeviceKeyPair, generateRecoveryKey, setup, setupSyncedVault } from "@veylo/crypto";
-import { formatVerificationCode } from "@veylo/shared";
 import { testSession } from "../../../../../tests/fixtures/session";
 
 vi.mock("@simplewebauthn/browser", () => ({
@@ -64,7 +67,7 @@ function DialogFromLocation() {
   if (!link || link.kind !== "device-approval") return null;
   return createElement(DeviceApprovalDialog, {
     id: link.deviceId,
-    fingerprint: link.fingerprint,
+    request: link.request,
     close: dismiss,
     devices: dismiss,
   });
@@ -80,17 +83,20 @@ it("surfaces existing-account login cleanly at top level on new setup gate", asy
     .toBeVisible();
 });
 
-it("displays verification code and full approval link on pending devices and supports 2FA recovery", async () => {
+it("displays a full approval link on pending devices and supports 2FA recovery", async () => {
   const recovery = generateRecoveryKey();
   const synced = await setupSyncedVault(recovery);
   const deviceId = crypto.randomUUID();
   const pair = await generateDeviceKeyPair(deviceId);
-  const code = formatVerificationCode(pair.fingerprint);
+  const session = {
+    ...testSession(false, deviceId),
+    userId: synced.bundle.id,
+    hasRecoveryKey: true,
+  };
+  const request = await prepareApprovalRequest(session, pair);
+  await db.meta.put({ key: "deviceIdentity", value: pair });
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  useVault.setState({
-    session: { ...testSession(false, deviceId), userId: synced.bundle.id, hasRecoveryKey: true },
-    deviceFingerprint: pair.fingerprint,
-  });
+  useVault.setState({ session, approvalRequest: request });
   let approved = false;
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices/recover/options") return Response.json({ challenge: "c", deviceId });
@@ -112,11 +118,9 @@ it("displays verification code and full approval link on pending devices and sup
   });
 
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
-  await expect.element(page.getByLabelText("確認コード")).toHaveValue(code);
-  await page.getByText("承認リンク・IDで承認する", { exact: true }).click();
-  await page.getByRole("button", { name: "承認リンクをコピー" }).click();
+  await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(
-    `${location.origin}/#approve-device=${deviceId}.${pair.fingerprint}`,
+    `${location.origin}/#approve-device=${request && formatApprovalRequest(request)}`,
   );
   await page.getByText("承認済み端末が使えない場合", { exact: true }).click();
   await page.getByLabelText("復旧キー", { exact: true }).fill(recovery);
@@ -124,12 +128,18 @@ it("displays verification code and full approval link on pending devices and sup
   await expect.poll(() => useVault.getState().session?.approved).toBe(true);
 });
 
-it("pre-fills verification code from #approve-device link and rejects unknown pending devices", async () => {
+it("reads the full approval request from a link and supports rejection", async () => {
   const pendingId = crypto.randomUUID();
   const pendingPair = await generateDeviceKeyPair(pendingId);
-  const code = formatVerificationCode(pendingPair.fingerprint);
+  const session = testSession();
+  const request = formatApprovalRequest({
+    userId: session.userId,
+    deviceId: pendingId,
+    fingerprint: pendingPair.fingerprint,
+    nonce: "B".repeat(43),
+  });
   const originalUrl = location.href;
-  useVault.setState({ session: testSession() });
+  useVault.setState({ session });
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices")
       return Response.json([
@@ -148,14 +158,13 @@ it("pre-fills verification code from #approve-device link and rejects unknown pe
       return Response.json({ challenge: "ch", deviceId: crypto.randomUUID() });
     return Response.json({ ok: true });
   });
-  window.history.replaceState(
-    window.history.state,
-    "",
-    `/#approve-device=${pendingId}.${pendingPair.fingerprint}`,
-  );
+  window.history.replaceState(window.history.state, "", `/#approve-device=${request}`);
   try {
     renderWithQuery(createElement(DialogFromLocation));
-    await expect.element(page.getByLabelText("確認コード")).toHaveValue(code);
+    await expect.element(page.getByText("Unknown PC", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "この端末を承認", exact: true }))
+      .toBeEnabled();
     await page.getByRole("button", { name: "拒否", exact: true }).click();
     await expect.element(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
     expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pendingId}/reject`)).toBe(true);
@@ -198,11 +207,10 @@ it("renders deviceType badges and lets unlocked synced users revoke any passkey 
   await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeEnabled();
 });
 
-it("renders in-app approval banner and requires code confirmation + Passkey reauth in PendingApprovalModal", async () => {
+it("renders the in-app approval banner and clears the request when the selected device changes", async () => {
   const recovery = generateRecoveryKey();
   const synced = await setupSyncedVault(recovery);
   const approverId = crypto.randomUUID();
-  const approverPair = await generateDeviceKeyPair(approverId);
   const pending1Id = crypto.randomUUID();
   const pending1Pair = await generateDeviceKeyPair(pending1Id);
   const pending2Id = crypto.randomUUID();
@@ -258,25 +266,22 @@ it("renders in-app approval banner and requires code confirmation + Passkey reau
     }),
   );
 
-  // Code confirmation checkbox starts unchecked; approve button is disabled until checked
-  const approveButton = page.getByRole("button", { name: "パスキーで確認して承認", exact: true });
-  const confirmCheckbox = page.getByRole("checkbox", {
-    name: "新しい端末に表示されている確認コードと一致することを確認しました",
-  });
-  await expect
-    .element(page.getByLabelText("照合用確認コード"))
-    .toHaveTextContent(formatVerificationCode(pending1Pair.fingerprint));
-  await expect.element(confirmCheckbox).not.toBeChecked();
+  const approveButton = page.getByRole("button", { name: "この端末を承認", exact: true });
+  const request = page.getByRole("textbox", { name: "承認リクエスト", exact: true });
+  await expect.element(request).toHaveValue("");
   await expect.element(approveButton).toBeDisabled();
 
-  // Check confirmation, then switch to second pending device -> confirmation resets
-  await confirmCheckbox.click();
+  await request.fill(
+    formatApprovalRequest({
+      userId: synced.bundle.id,
+      deviceId: pending1Id,
+      fingerprint: pending1Pair.fingerprint,
+      nonce: "B".repeat(43),
+    }),
+  );
   await expect.element(approveButton).toBeEnabled();
   await page.getByRole("button", { name: /Linux · Firefox/ }).click();
-  await expect
-    .element(page.getByLabelText("照合用確認コード"))
-    .toHaveTextContent(formatVerificationCode(pending2Pair.fingerprint));
-  await expect.element(confirmCheckbox).not.toBeChecked();
+  await expect.element(request).toHaveValue("");
   await expect.element(approveButton).toBeDisabled();
 
   // Reject second device -> calls /api/devices/:id/reject after Passkey reauth
@@ -290,22 +295,6 @@ it("renders in-app approval banner and requires code confirmation + Passkey reau
   await page.getByRole("button", { name: "拒否", exact: true }).click();
   await expect.element(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
   expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pending2Id}/reject`)).toBe(true);
-
-  // Tampered key fingerprint blocks approval but still permits rejection
-  const tampered = { ...pending1, encryptPublicKey: pending2Pair.encryptPublicKey };
-  renderWithQuery(
-    createElement(PendingApprovalModal, {
-      pendingDevices: [tampered],
-      isLoading: false,
-      close: vi.fn(),
-    }),
-  );
-  await expect
-    .element(page.getByText("承認対象端末の公開鍵とフィンガープリントが一致しません"))
-    .toBeVisible();
-  await expect.element(approveButton).toBeDisabled();
-  await expect.element(page.getByRole("button", { name: "拒否", exact: true })).toBeEnabled();
-  expect(approverPair.deviceId).toBe(approverId);
 });
 
 it("keeps pending device unchanged when Passkey reauthentication is cancelled", async () => {
@@ -344,15 +333,22 @@ it("keeps pending device unchanged when Passkey reauthentication is cancelled", 
       close: vi.fn(),
     }),
   );
-  await page
-    .getByRole("checkbox", {
-      name: "新しい端末に表示されている確認コードと一致することを確認しました",
-    })
-    .click();
-  await page.getByRole("button", { name: "パスキーで確認して承認", exact: true }).click();
+  await page.getByRole("textbox", { name: "承認リクエスト", exact: true }).fill(
+    formatApprovalRequest({
+      userId: synced.bundle.id,
+      deviceId: pendingId,
+      fingerprint: pendingPair.fingerprint,
+      nonce: "B".repeat(43),
+    }),
+  );
+  await page.getByRole("button", { name: "この端末を承認", exact: true }).click();
   await expect
-    .poll(() => useVault.getState().error)
-    .toContain("パスキーの確認が完了しませんでした");
+    .element(
+      page.getByRole("alert").filter({ hasText: "パスキーの確認が完了しませんでした" }).first(),
+    )
+    .toHaveTextContent(
+      "パスキーの確認が完了しませんでした。パスキーを選び直して再試行してください",
+    );
   expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pendingId}/approve`)).toBe(false);
 });
 
@@ -385,7 +381,7 @@ it("blocks approval of unkeyed pending devices and omits legacy sync registratio
     .element(page.getByText("承認対象端末の公開鍵が登録されていません", { exact: true }))
     .toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "パスキーで確認して承認", exact: true }))
+    .element(page.getByRole("button", { name: "この端末を承認", exact: true }))
     .toBeDisabled();
   await expect.element(page.getByRole("button", { name: "拒否", exact: true })).toBeEnabled();
 

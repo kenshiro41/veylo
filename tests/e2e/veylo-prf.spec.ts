@@ -6,22 +6,20 @@ import {
   recordSchema,
   sessionSchema,
 } from "../../packages/shared/src/index";
-import { humanCookie } from "../fixtures/human";
-import { api, createVault, master, passkey, registerFixtureHooks } from "./veylo.fixture";
+import {
+  api,
+  approveDeviceFromLink,
+  confirmDeviceApproval,
+  copyDeviceApprovalLink,
+  createVault,
+  master,
+  human,
+  passkey,
+  registerFixtureHooks,
+} from "./veylo.fixture";
 
 registerFixtureHooks();
 
-async function human(page: Page) {
-  const cookie = await humanCookie("1x0000000000000000000000000000000AA", false);
-  await page.context().addCookies([
-    {
-      name: "veylo_human",
-      value: cookie.slice(cookie.indexOf("=") + 1),
-      url: new URL("/", page.url()).href,
-      httpOnly: true,
-    },
-  ]);
-}
 async function settings(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
@@ -251,7 +249,7 @@ test("enabling sync migrates local password vaults to VAK and refuses password d
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
 
-test("a new browser identity waits for approval and finishes the original assertion", async ({
+test("a new browser identity waits for mutual approval and unlocks with its passkey", async ({
   page,
   browser,
 }) => {
@@ -283,7 +281,7 @@ test("a new browser identity waits for approval and finishes the original assert
   await expect(secondPage.getByRole("heading", { name: "この端末を承認する" })).toBeVisible();
   expect((await api(secondPage, "/keys")).status).toBe(403);
   expect((await api(secondPage, "/sync?cursor=0")).status).toBe(403);
-  const code = await secondPage.getByLabel("確認コード").inputValue();
+  const approvalLink = await copyDeviceApprovalLink(secondPage);
 
   const updated = await secondAuth.cdp.send("WebAuthn.getCredentials", {
     authenticatorId: secondAuth.authenticatorId,
@@ -296,10 +294,20 @@ test("a new browser identity waits for approval and finishes the original assert
       authenticatorId: firstAuth.authenticatorId,
       credential,
     });
-  await settings(page);
-  await page.getByLabel("新しい端末の確認コード").fill(code);
-  await page.getByRole("button", { name: "承認", exact: true }).click();
-  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  const confirmation = await approveDeviceFromLink(page, approvalLink);
+  await expect(secondPage.getByLabel("ページタイトル")).toHaveCount(0);
+  const approved = await firstAuth.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: firstAuth.authenticatorId,
+  });
+  await secondAuth.cdp.send("WebAuthn.clearCredentials", {
+    authenticatorId: secondAuth.authenticatorId,
+  });
+  for (const credential of approved.credentials)
+    await secondAuth.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: secondAuth.authenticatorId,
+      credential,
+    });
+  await confirmDeviceApproval(secondPage, confirmation);
   await expect(secondPage.getByLabel("ページタイトル")).toHaveValue("使い方");
   await second.close();
 });

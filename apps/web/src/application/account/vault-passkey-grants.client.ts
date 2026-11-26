@@ -4,12 +4,11 @@ import {
   loadDeviceIdentity,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
-import type { VaultRuntime } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import { unwrapAccessKeyWithPasskey } from "@veylo/crypto";
 import type { KeyBundle, Session } from "@veylo/shared";
 
-export async function tryClaimGrant(session: Session, expectedAccessKeyVersion?: number) {
+async function tryClaimGrant(session: Session, expectedAccessKeyVersion?: number) {
   const identity = await loadDeviceIdentity();
   if (!identity || identity.deviceId !== session.deviceId) return;
   try {
@@ -20,41 +19,30 @@ export async function tryClaimGrant(session: Session, expectedAccessKeyVersion?:
   }
 }
 
-async function maybeUploadSelfGrant(
+export async function maybeUploadSelfGrant(
   session: Session,
   vakBytes: Uint8Array,
-  accessKeyVersion: number,
+  accessKeyVersion = 1,
+  replace = false,
 ) {
-  if (session.hasGrant) return;
+  if (session.hasGrant && !replace) return;
   const identity = await loadDeviceIdentity();
   if (!identity || identity.deviceId !== session.deviceId) return;
   await storeSelfDeviceGrant(identity, session.userId, vakBytes, accessKeyVersion).catch(() => {});
 }
 
-async function unwrapViaPasskeyAndUploadGrant(
-  target: KeyBundle,
-  credential: PasskeyKey,
-  session: Session,
-  expectedVersion: number,
-) {
-  const vakBytes = await unwrapAccessKeyWithPasskey(target, credential);
-  try {
-    await maybeUploadSelfGrant(session, vakBytes, expectedVersion);
-    return vakBytes;
-  } catch (error) {
-    vakBytes.fill(0);
-    throw error;
-  }
-}
-
 export async function unwrapWithPrfOrGrant(
   target: KeyBundle,
-  credential: PasskeyKey,
+  credential: PasskeyKey | undefined,
   session: Session,
+  localBundle?: KeyBundle,
 ) {
   const expectedVersion = target.passkeyAccess?.keyVersion ?? 1;
+  // A newer VAK must have a signed Grant from a pinned device, even with a usable PRF wrap.
+  if (!credential || rotatedSince(localBundle, expectedVersion))
+    return tryClaimGrant(session, expectedVersion);
   try {
-    return await unwrapViaPasskeyAndUploadGrant(target, credential, session, expectedVersion);
+    return await unwrapAccessKeyWithPasskey(target, credential);
   } catch (error) {
     if (session.hasGrant !== false) {
       const claimed = await tryClaimGrant(session, expectedVersion);
@@ -64,11 +52,7 @@ export async function unwrapWithPrfOrGrant(
   }
 }
 
-export async function unwrapForOpen(
-  target: KeyBundle,
-  proof: NonNullable<VaultRuntime["pendingPasskey"]>,
-  session: Session,
-) {
-  if (proof.credential) return unwrapWithPrfOrGrant(target, proof.credential, session);
-  return tryClaimGrant(session, target.passkeyAccess?.keyVersion ?? 1);
+function rotatedSince(localBundle: KeyBundle | undefined, expectedVersion: number) {
+  const access = localBundle?.passkeyAccess;
+  return access && expectedVersion > (access.keyVersion ?? 1);
 }

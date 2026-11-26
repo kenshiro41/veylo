@@ -1,3 +1,4 @@
+import { parseApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   invitationHashPrefix,
   parseWorkspaceInvitation,
@@ -8,17 +9,18 @@ export const deviceApprovalHashPrefix = "#approve-device=";
 
 export type AppLink =
   | { kind: "workspace-invitation"; code: string }
-  | { kind: "device-approval"; deviceId: string; fingerprint?: string };
+  | { kind: "device-approval"; deviceId: string; request?: string };
 
 function readDeviceApprovalLink(raw: string): AppLink | undefined {
+  const request = parseApprovalRequest(raw);
+  if (request) return { kind: "device-approval", deviceId: request.deviceId, request: raw };
   const parts = raw.split(".");
-  if (parts.length > 2) return;
-  const id = idSchema.safeParse(parts[0]);
-  if (!id.success) return;
-  if (parts.length === 1) return { kind: "device-approval", deviceId: id.data };
-  const fp = fingerprintSchema.safeParse(parts[1]);
-  if (!fp.success) return;
-  return { kind: "device-approval", deviceId: id.data, fingerprint: fp.data };
+  const [id, fingerprint] = parts;
+  if (
+    idSchema.safeParse(id).success &&
+    (parts.length === 1 || (parts.length === 2 && fingerprintSchema.safeParse(fingerprint).success))
+  )
+    return { kind: "device-approval", deviceId: id };
 }
 
 export function readAppLink(url: URL): AppLink | undefined {

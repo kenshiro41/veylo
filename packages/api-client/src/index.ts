@@ -128,6 +128,7 @@ export const api = {
         body: {
           targetKeyFingerprint: string;
           expectedAccessKeyVersion?: number;
+          renewApproval?: boolean;
           grant: DeviceKeyGrant;
         },
       ) => {

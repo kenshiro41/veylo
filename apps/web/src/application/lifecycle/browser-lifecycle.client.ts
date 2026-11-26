@@ -114,7 +114,11 @@ export function subscribeBrowserLifecycle() {
 }
 
 const scope = (state: ReturnType<typeof useVault.getState>) =>
-  state.phase === "open" && state.session?.approved && !state.pendingKeys && state.workspaceId
+  state.phase === "open" &&
+  state.session?.approved &&
+  !state.approvalRequest &&
+  !state.pendingKeys &&
+  state.workspaceId
     ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
     : null;
 export function subscribeVaultConnection() {

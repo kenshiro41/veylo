@@ -5,6 +5,8 @@ export const queryKeys = {
   devicesRoot: ["devices"] as const,
   workspacesRoot: ["workspaces"] as const,
   devices: (userId?: string, deviceId?: string) => ["devices", "list", userId, deviceId] as const,
+  deviceApproval: (userId?: string, deviceId?: string) =>
+    ["devices", "approval", userId, deviceId] as const,
   deviceSettings: (userId?: string, deviceId?: string) =>
     ["devices", "settings", userId, deviceId] as const,
   passkeys: (userId?: string, deviceId?: string) => ["auth", "passkeys", userId, deviceId] as const,

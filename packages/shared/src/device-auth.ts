@@ -15,6 +15,25 @@ export const signatureSchema = z
 
 export const fingerprintSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
+export const approvalRequestSchema = z.object({
+  userId: idSchema,
+  deviceId: idSchema,
+  fingerprint: fingerprintSchema,
+  nonce: fingerprintSchema,
+});
+
+const devicePinSchema = z.object({
+  id: idSchema,
+  signPublicKey: devicePublicKeySchema,
+  encryptPublicKey: devicePublicKeySchema,
+  keyFingerprint: fingerprintSchema,
+});
+
+export const deviceTrustSchema = z.object({
+  pins: z.array(devicePinSchema),
+  revoked: z.array(idSchema),
+});
+
 export const recoveryPublicKeySchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 export const deviceStatusSchema = z.enum(["pending", "approved", "revoked", "rejected"]);

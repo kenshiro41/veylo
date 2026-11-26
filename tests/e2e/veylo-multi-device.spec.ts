@@ -2,27 +2,25 @@ import { type Browser, type CDPSession, expect, type Page, test } from "@playwri
 import {
   deviceGrantClaimResponseSchema,
   deviceSchema,
+  formatVerificationCode,
   keyResponseSchema,
   sessionSchema,
 } from "../../packages/shared/src/index";
-import { humanCookie } from "../fixtures/human";
-import { api, passkey, registerFixtureHooks } from "./veylo.fixture";
+import { requireValue } from "../fixtures/required";
+import {
+  api,
+  approveDeviceFromLink,
+  confirmDeviceApproval,
+  copyDeviceApprovalLink,
+  openDeviceApprovalLink,
+  human,
+  passkey,
+  registerFixtureHooks,
+} from "./veylo.fixture";
 
 registerFixtureHooks();
 
 type AuthHandle = { cdp: CDPSession; authenticatorId: string };
-
-async function human(page: Page) {
-  const cookie = await humanCookie("1x0000000000000000000000000000000AA", false);
-  await page.context().addCookies([
-    {
-      name: "veylo_human",
-      value: cookie.slice(cookie.indexOf("=") + 1),
-      url: new URL("/", page.url()).href,
-      httpOnly: true,
-    },
-  ]);
-}
 
 async function createSyncedAccount(page: Page, hasPrf = true) {
   await page.goto("/");
@@ -71,8 +69,8 @@ async function openNewDeviceContext(
   await expect(
     page.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
-  const code = await page.getByLabel("確認コード").inputValue();
   const session = sessionSchema.parse((await api(page, "/me")).body);
+  const code = formatVerificationCode(requireValue(session.keyFingerprint));
   expect(session.approved).toBe(false);
   expect((await api(page, "/keys")).status).toBe(403);
   expect((await api(page, "/sync?cursor=0")).status).toBe(403);
@@ -106,16 +104,8 @@ async function rejectPendingDevice(page: Page, deviceId: string) {
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
 }
 
-async function approveDeviceByCode(page: Page, code: string, deviceId: string) {
-  await openDeviceSettings(page);
-  await page.getByLabel("新しい端末の確認コード").fill(code);
-  await page
-    .locator(".device-row")
-    .filter({ hasText: deviceId.slice(0, 8) })
-    .getByRole("button", { name: "承認", exact: true })
-    .click();
-  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+async function approveDeviceRequest(page: Page, device: { page: Page }) {
+  return approveDeviceFromLink(page, await copyDeviceApprovalLink(device.page));
 }
 
 async function addLocalPasskey(page: Page, auth: AuthHandle, name: string, hasPrf = false) {
@@ -157,7 +147,7 @@ async function addLocalPasskey(page: Page, auth: AuthHandle, name: string, hasPr
   return restored;
 }
 
-test("synced passkey multi-device login, rejection, code approval, per-device passkey and realtime sync", async ({
+test("synced passkey multi-device login, rejection, mutual approval, per-device passkey and realtime sync", async ({
   page,
   browser,
 }) => {
@@ -173,8 +163,9 @@ test("synced passkey multi-device login, rejection, code approval, per-device pa
 
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
-  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  const confirmation = await approveDeviceRequest(page, device2);
   await copyCredentials(initialAuth, device2.auth);
+  await confirmDeviceApproval(device2.page, confirmation);
 
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("既存暗号化メモ");
   device2.auth = await addLocalPasskey(device2.page, device2.auth, "端末固有キー", false);
@@ -317,18 +308,18 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
     await route.fulfill({ response, json: tampered });
   });
 
-  await openDeviceSettings(page);
-  await page.getByLabel("新しい端末の確認コード").fill(device2.code);
-  await page
-    .locator(".device-row")
-    .filter({ hasText: device2.deviceId.slice(0, 8) })
-    .getByRole("button", { name: "承認", exact: true })
-    .click();
-  await expect(page.getByRole("alert")).toContainText("公開鍵とフィンガープリントが一致しません");
+  const link = await copyDeviceApprovalLink(device2.page);
+  const dialog = await openDeviceApprovalLink(page, link);
+  await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
+  await expect(
+    dialog
+      .getByRole("alert")
+      .filter({ hasText: /公開鍵と確認コードが一致しません/ })
+      .first(),
+  ).toBeVisible();
   expect(approvePosts).toBe(0);
-  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
 
-  // Register /claim tamper before approval because device2 polls approval every 5s.
   let tamperClaim = true;
   let claimAttempts = 0;
   await device2.page.route("**/api/devices/grant/claim", async (route) => {
@@ -347,18 +338,18 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
   });
 
   await page.unroute("**/api/devices");
-  await page.getByRole("button", { name: "閉じる", exact: true }).click();
-  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  const confirmation = await approveDeviceRequest(page, device2);
   expect(approvePosts).toBe(1);
   await copyCredentials(initialAuth, device2.auth);
 
-  await expect(device2.page.getByRole("alert")).toContainText("署名を検証できませんでした");
+  await confirmDeviceApproval(device2.page, confirmation);
+  await expect(device2.page.getByRole("alert")).toContainText(/一致しません|検証できません/);
   expect(claimAttempts).toBeGreaterThanOrEqual(1);
   await expect(device2.page.getByLabel("ページタイトル")).toHaveCount(0);
   await device2.page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
 
   tamperClaim = false;
-  await device2.page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await confirmDeviceApproval(device2.page, confirmation);
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("鍵共有負例テスト");
   await device2.ctx.close();
 });
@@ -408,8 +399,9 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
 
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
-  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  const confirmation = await approveDeviceRequest(page, device2);
   await copyCredentials(initialAuth, device2.auth);
+  await confirmDeviceApproval(device2.page, confirmation);
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("ローテーション前メモ");
 
   // Give both devices independent native PRF passkeys (CDP addCredential does not carry PRF secrets).
@@ -428,6 +420,9 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("詳細設定", { exact: true }).click();
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await expect(page.getByRole("button", { name: "メモの鍵を更新", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: device2.code })).toBeVisible();
   await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
@@ -451,7 +446,7 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   await device2.ctx.close();
 });
 
-test("in-app WebSocket approval notification, code verification, multi-pending distinction, and zero-polling auto-unlock", async ({
+test("in-app WebSocket approval notification, multi-pending distinction, and explicit mutual confirmation", async ({
   page,
   browser,
 }) => {
@@ -480,8 +475,9 @@ test("in-app WebSocket approval notification, code verification, multi-pending d
   await expect(options).toHaveCount(2);
 
   // Reject device3 after selecting its entry
-  await options.filter({ hasText: device3.deviceId.slice(0, 8) }).click();
-  await expect(dialog.getByLabel("照合用確認コード")).toHaveText(device3.code);
+  const rejectedOption = options.filter({ hasText: device3.deviceId.slice(0, 8) });
+  await rejectedOption.click();
+  await expect(rejectedOption).toHaveAttribute("aria-pressed", "true");
   await dialog.getByRole("button", { name: "拒否", exact: true }).click();
   await expect(dialog.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
 
@@ -497,51 +493,56 @@ test("in-app WebSocket approval notification, code verification, multi-pending d
   await device2.page.waitForTimeout(6000);
   expect(pendingMePolls).toBe(0);
 
-  // Now approve device2 via code confirmation + Passkey reauth
-  await expect(dialog.getByLabel("照合用確認コード")).toHaveText(device2.code);
-  const approveButton = dialog.getByRole("button", { name: "パスキーで確認して承認", exact: true });
-  await expect(approveButton).toBeDisabled();
-  await dialog
-    .getByRole("checkbox", {
-      name: "新しい端末に表示されている確認コードと一致することを確認しました",
-    })
-    .click();
-  await expect(approveButton).toBeEnabled();
-  await approveButton.click();
-  await expect(dialog.getByText("端末を承認しました", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  const confirmation = await approveDeviceRequest(page, device2);
   await expect(banner).toHaveCount(0);
 
-  // device2 receives WS approval outcome, claims DeviceKeyGrant, unlocks and syncs automatically
+  // Server approval alone leaves the vault locked until the confirmation is entered.
   await copyCredentials(initialAuth, device2.auth);
+  await expect(
+    device2.page.getByRole("textbox", { name: "承認確認情報", exact: true }),
+  ).toHaveValue("");
+  await expect(device2.page.getByLabel("ページタイトル")).toHaveCount(0);
+  await confirmDeviceApproval(device2.page, confirmation);
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
 
-  // Reloading a pending device clears its in-memory pendingPasskey -> approval shows Passkey unlock guidance
+  // Reloading the pending device preserves its local request.
   const device4 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device4.auth, initialAuth);
+  const device4Link = await copyDeviceApprovalLink(device4.page);
   await device4.page.reload();
   await human(device4.page);
   await expect(
     device4.page.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
   await expect(banner).toBeVisible();
-  await banner.getByRole("button", { name: "確認する", exact: true }).click();
-  await expect(dialog.getByLabel("照合用確認コード")).toHaveText(device4.code);
-  await dialog
-    .getByRole("checkbox", {
-      name: "新しい端末に表示されている確認コードと一致することを確認しました",
-    })
-    .click();
-  await dialog.getByRole("button", { name: "パスキーで確認して承認", exact: true }).click();
-  await expect(dialog.getByText("端末を承認しました", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
-  await expect(
-    device4.page.getByText(
-      "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
-    ),
-  ).toBeVisible();
+  const staleConfirmation = await approveDeviceFromLink(page, device4Link);
   await copyCredentials(initialAuth, device4.auth);
-  await device4.page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+
+  const keys = keyResponseSchema.parse((await api(page, "/keys")).body);
+  expect(
+    (await api(page, "/keys", { bundle: keys.bundle, baseVersion: keys.version })).status,
+  ).toBe(200);
+  await confirmDeviceApproval(device4.page, staleConfirmation);
+  await expect(device4.page.getByRole("alert")).toContainText("承認確認情報が古いか一致しません");
+  await expect(device4.page.getByLabel("ページタイトル")).toHaveCount(0);
+  await device4.page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+
+  await device4.page.getByRole("button", { name: "承認リンクを作り直す", exact: true }).click();
+  await expect(
+    device4.page.getByRole("textbox", { name: "承認確認情報", exact: true }),
+  ).toHaveValue("");
+  const renewedLink = await copyDeviceApprovalLink(device4.page);
+  expect(renewedLink).not.toBe(device4Link);
+  await copyCredentials(device4.auth, initialAuth);
+  const syncedKeys = page.waitForResponse(
+    (response) => response.url().endsWith("/api/keys") && response.request().method() === "GET",
+  );
+  await page.locator(".sync-button").click();
+  expect((await syncedKeys).ok()).toBe(true);
+  const renewedConfirmation = await approveDeviceFromLink(page, renewedLink);
+  await copyCredentials(initialAuth, device4.auth);
+  await confirmDeviceApproval(device4.page, renewedConfirmation);
   await expect(device4.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
 
   // Lock device4 and verify lock screen clears notification state and unlocks with Passkey
@@ -567,14 +568,16 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   // Approve Device 2 and Device 3
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
-  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  const device2Confirmation = await approveDeviceRequest(page, device2);
   await copyCredentials(initialAuth, device2.auth);
+  await confirmDeviceApproval(device2.page, device2Confirmation);
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("端末失効ロックテスト");
 
   const device3 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device3.auth, initialAuth);
-  await approveDeviceByCode(page, device3.code, device3.deviceId);
+  const device3Confirmation = await approveDeviceRequest(page, device3);
   await copyCredentials(initialAuth, device3.auth);
+  await confirmDeviceApproval(device3.page, device3Confirmation);
   await expect(device3.page.getByLabel("ページタイトル")).toHaveValue("端末失効ロックテスト");
 
   // Open a sibling tab in Device 2's browser context (Gate shows locked passkey unlock while session is active)
@@ -662,8 +665,9 @@ test("recovers cleanly from pending manual check, transient /api/me 503 after ap
     }
     await route.continue();
   });
-  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  const confirmation = await approveDeviceRequest(page, device2);
   await copyCredentials(initialAuth, device2.auth);
+  await confirmDeviceApproval(device2.page, confirmation);
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("WS復旧収束テスト");
 
   // 3. Multi-tab 2FA recovery notifies sibling pending tab and revokes peer devices
@@ -812,8 +816,9 @@ test("full total-device-loss 2FA recovery, negative checks, interrupted grant re
   // Approve Device 2 so multiple approved devices exist before total loss
   const device2 = await openNewDeviceContext(browser, auth1, false);
   await copyCredentials(device2.auth, auth1);
-  await approveDeviceByCode(page, device2.code, device2.deviceId);
+  const confirmation = await approveDeviceRequest(page, device2);
   await copyCredentials(auth1, device2.auth);
+  await confirmDeviceApproval(device2.page, confirmation);
   await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
 
   // Device 3 (non-PRF) runs negative checks then interrupted recovery + self-grant re-issuance

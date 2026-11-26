@@ -11,7 +11,18 @@ import {
   pageSocketMessageSchema,
 } from "../../packages/shared/src/index";
 import { requireValue } from "../fixtures/required";
-import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
+import {
+  api,
+  approveDeviceFromLink,
+  confirmDeviceApproval,
+  copyDeviceApprovalLink,
+  createVault,
+  human,
+  openDeviceApprovalLink,
+  passkey,
+  register,
+  registerFixtureHooks,
+} from "./veylo.fixture";
 registerFixtureHooks();
 async function copyPasskey(
   source: { cdp: CDPSession; authenticatorId: string },
@@ -28,19 +39,6 @@ async function copyPasskey(
       authenticatorId: destination.authenticatorId,
       credential,
     });
-}
-async function approveReplacementViaCode(page: Page, newPage: Page, replacementId: string) {
-  const replacementCode = await newPage.getByLabel("確認コード").inputValue();
-  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
-  await page.getByLabel("新しい端末の確認コード").fill(replacementCode);
-  await page
-    .locator(".device-row")
-    .filter({ hasText: replacementId.slice(0, 8) })
-    .getByRole("button", { name: "承認", exact: true })
-    .click();
-  await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "閉じる", exact: true }).click();
 }
 test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({ page, browser }) => {
   const { recovery, auth, mutation, keyResponse, bundle, asset } = await publishEncryptedPage(page);
@@ -74,8 +72,12 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   expect(replacement.id).not.toBe(pending.id);
   expect((await api(newPage, "/keys")).status).toBe(403);
   await copyPasskey(otherAuth, auth);
-  await approveReplacementViaCode(page, newPage, replacement.id);
+  const replacementConfirmation = await approveDeviceFromLink(
+    page,
+    await copyDeviceApprovalLink(newPage),
+  );
   await copyPasskey(auth, otherAuth);
+  await confirmDeviceApproval(newPage, replacementConfirmation);
   await expect(newPage.locator(".bn-editor")).toBeVisible();
   await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await newPage.getByRole("button", { name: "アカウントと端末", exact: true }).click();
@@ -101,9 +103,12 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     data: {},
   });
   expect(csrf.status()).toBe(403);
-  const anonRecovery = await createVault(anon);
+  await human(anon);
   await passkey(anon);
-  await register(anon, anonRecovery);
+  await anon.getByRole("button", { name: "新しく始める", exact: true }).click();
+  await anon.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+  await anon.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+  await expect(anon.getByLabel("ページタイトル")).toHaveValue("使い方");
   expect((await api(anon, "/sync", mutation)).status).toBe(404);
   expect((await api(anon, `/files/${asset.id}`)).status).toBe(404);
   expect((await api(anon, `/devices/${pending.id}/approve`, approvePayload)).status).toBe(404);
@@ -148,6 +153,7 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
 
 async function publishEncryptedPage(page: Page) {
   const recovery = await createVault(page);
+  await human(page);
   const auth = await passkey(page);
   const verification = await register(page, recovery);
   expect(
@@ -215,52 +221,52 @@ async function approveSecondDevice(
   const second = await browser.newContext();
   const newPage = await second.newPage();
   await newPage.goto("/");
+  await human(newPage);
   const otherAuth = await passkey(newPage); // The emulated security key moves between browsers; keep its signature counter in sync.
   await copyPasskey(auth, otherAuth);
   await newPage.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
   await expect(
     newPage.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
-  await newPage.getByText("承認リンク・IDで承認する", { exact: true }).click();
-  await expect(
-    newPage.getByRole("button", { name: "承認リンクをコピー", exact: true }),
-  ).toBeVisible();
+  const link = await copyDeviceApprovalLink(newPage);
   expect((await api(newPage, "/keys")).status).toBe(403);
   expect((await api(newPage, "/sync?cursor=0")).status).toBe(403);
   const list = deviceSchema.array().parse((await api(page, "/devices")).body);
   const pending = requireValue(list.find((d) => d.status === "pending"));
   expect(pending).toBeTruthy();
-  await expect(newPage.getByLabel("この端末の承認ID")).toHaveValue(pending.id);
   const pageSockets: string[] = [];
   newPage.on("websocket", (socket) => pageSockets.push(new URL(socket.url()).pathname));
   await copyPasskey(otherAuth, auth);
-  const approvePayload = await approveFromLink(page, newPage, pending.id);
+  const { approvePayload, confirmation } = await approveFromLink(page, newPage, pending.id, link);
   expect((await api(newPage, `/devices/${pending.id}/approve`, approvePayload)).status).toBe(409);
   await copyPasskey(auth, otherAuth);
   expect((await api(page, `/devices/${pending.id}/approve`, {})).status).toBe(400);
   expect((await api(page, `/devices/${pending.id}/approve`, approvePayload)).status).toBe(409);
+  await expect(newPage.getByRole("textbox", { name: "承認確認情報", exact: true })).toHaveValue("");
+  await expect(newPage.getByLabel("ページタイトル")).toHaveCount(0);
+  expect(pageSockets).not.toContain("/api/sync/socket");
+  await confirmDeviceApproval(newPage, confirmation);
   await expect(newPage.getByLabel("ページタイトル")).toHaveValue("Cross-device secret");
   await expect(newPage.locator(".bn-editor")).toBeVisible();
   await expect.poll(() => pageSockets.includes("/api/sync/socket")).toBe(true);
   return { second, newPage, pending, otherAuth, approvePayload };
 }
 
-async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) {
+async function approveFromLink(page: Page, pendingPage: Page, deviceId: string, link: string) {
   const origin = new URL(pendingPage.url()).origin;
-  await pendingPage.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
-  await pendingPage.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
-  await expect(pendingPage.getByText("承認リンクをコピーしました", { exact: true })).toBeVisible();
-  const link = await pendingPage.evaluate(() => navigator.clipboard.readText());
-  expect(link).toMatch(new RegExp(`^${origin}/#approve-device=${deviceId}\\.[A-Za-z0-9_-]{43}$`));
-  await page.goto(link);
+  expect(new URL(link).origin).toBe(origin);
+  expect(new URL(link).hash).toMatch(
+    new RegExp(
+      `^#approve-device=[a-f0-9-]+\\.${deviceId}\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}$`,
+    ),
+  );
+  const dialog = await openDeviceApprovalLink(page, link, false);
   await expect(page).toHaveURL(`${origin}/`);
   await expect(page.getByText("保管庫を開くと承認する端末を確認できます。")).toBeVisible();
   await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
-  await expect(dialog.getByLabel("承認対象の端末ID")).toHaveValue(deviceId);
-  await expect(dialog.getByLabel("確認コード")).toHaveValue(
-    /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/,
-  );
+  await expect(
+    dialog.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"),
+  ).toBeVisible();
   expect((await api(pendingPage, "/keys")).status).toBe(403);
   const verification = page.waitForResponse((response) =>
     response.url().endsWith("/api/auth/reauth/verify"),
@@ -271,9 +277,11 @@ async function approveFromLink(page: Page, pendingPage: Page, deviceId: string) 
   await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
   expect((await verification).ok()).toBe(true);
   const approvePayload: unknown = (await approvalReq).postDataJSON();
-  await expect(dialog.getByText("端末を承認しました", { exact: true })).toBeVisible();
+  const confirmation = await dialog
+    .getByRole("textbox", { name: "承認確認情報", exact: true })
+    .inputValue();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
-  return approvePayload;
+  return { approvePayload, confirmation };
 }
 
 async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: BrowserContext) {

@@ -1,8 +1,8 @@
 import { type QueryClient, QueryObserver } from "@tanstack/react-query";
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { listDevicesAndRememberRevocations } from "@/application/devices/device-rotation.client";
 import { useVault, watchDevices } from "@/application/vault.client";
 import { queryKeys } from "@/ui/query-client";
-import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";
 
 type DeviceQuerySnapshot = {
@@ -73,7 +73,7 @@ function usePendingDevicesObserver(
     if (!activeScope || !userId || !deviceId) return;
     const observer = new QueryObserver<Device[]>(queryClient, {
       queryKey: queryKeys.devices(userId, deviceId),
-      queryFn: ({ signal }) => api.v1.devices.list(signal),
+      queryFn: ({ signal }) => listDevicesAndRememberRevocations(userId, signal),
     });
     const unsubscribe = observer.subscribe((result) => {
       setSnapshot({

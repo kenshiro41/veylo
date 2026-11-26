@@ -12,13 +12,13 @@ import {
   disconnect,
 } from "@/application/vault.client";
 import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "@/ui/components.client";
-import { PendingDeviceApproval } from "@/ui/devices/devices.client";
+import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/icon";
 
 type GateStep = "approval" | "new" | "passkey" | "password";
 function gateStep(state: ReturnType<typeof useVault.getState>): GateStep {
-  if (state.session?.approved === false) return "approval";
+  if (state.approvalRequest || state.session?.approved === false) return "approval";
   const bundle = state.pendingKeys?.bundle ?? state.bundle;
   if (bundle) return bundle.passkeyAccess ? "passkey" : "password";
   return state.accountId || state.session ? "passkey" : "new";
@@ -233,7 +233,6 @@ function GateContent({
           この端末を承認する
         </h2>
         <PendingDeviceApproval />
-        <output>承認を待っています。確認できると自動で続行します。</output>
         <Button label="端末の承認を確認する" onClick={confirmApproval} isLoading={busy} />
       </>
     );
@@ -281,6 +280,7 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
         isDisabled={!online}
         onClick={signedIn ? unlockPasskey : signIn}
       />
+      {signedIn && <DevicePairing />}
       {!online && <p className="notice">オフラインです。保存済みの保管庫は復旧キーで開けます。</p>}
     </>
   );

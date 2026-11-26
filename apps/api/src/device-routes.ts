@@ -33,6 +33,7 @@ export const deviceRoutes = new Hono<AppEnv>();
 const approveBodySchema = z.object({
   targetKeyFingerprint: fingerprintSchema,
   expectedAccessKeyVersion: z.number().int().positive().optional(),
+  renewApproval: z.boolean().default(false),
   grant: deviceKeyGrantSchema,
 });
 
@@ -357,17 +358,19 @@ async function approveKeyEnrolledDevice(
     approverDeviceId,
     targetKeyFingerprint: target.keyFingerprint,
     expectedAccessKeyVersion: currentAkv,
+    ...(body.renewApproval ? { renewApproval: true } : {}),
     grant: body.grant,
   });
 }
 
 async function handleApprove(c: Ctx, targetId: string) {
-  const { userId } = currentSession(c);
+  const { userId, deviceId } = currentSession(c);
   const body = approveBodySchema.parse(await c.req.json());
   const db = accounts(c, true);
   const target = await db.deviceById(userId, targetId);
   if (!target) throw new HTTPException(404);
-  if (target.status !== "pending")
+  const expectedStatus = body.renewApproval ? "approved" : "pending";
+  if (targetId === deviceId || target.status !== expectedStatus)
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
   if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey)
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });

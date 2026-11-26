@@ -1,6 +1,10 @@
 import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
 import {
+  type RotationRecipients,
+  rotationRecipients,
+} from "@/application/devices/device-rotation.client";
+import {
   AUTO_LOCK_MINUTES,
   parseAutoLockMinutes,
   writeAutoLockMinutes,
@@ -19,6 +23,7 @@ import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
 import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
+import { formatVerificationCode } from "@veylo/shared";
 import { version as appVersion } from "../../../../../package.json";
 function useSettingsPanelModel({
   initialSection,
@@ -290,6 +295,8 @@ function useRotationSettingsModel({
   const bundle = useVault((state) => state.bundle);
   const [password, setPassword] = useState("");
   const [recoveryKey, setRecoveryKey] = useState("");
+  const [confirmation, setConfirmation] = useState<RotationRecipients>();
+  const reviewRecipients = () => perform(rotationRecipients, "", setConfirmation);
   const handleChange5: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setPassword(e.target.value);
   const handleChange6: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
@@ -302,8 +309,14 @@ function useRotationSettingsModel({
     .filter((vault) => vault.kind === "notes")
     .map((vault) => ({
       id: vault.id,
-      submit: () =>
-        perform(() => rotate(vault.id, password, recoveryKey), "鍵を更新しました", clearInputs),
+      submit: () => {
+        setConfirmation(undefined);
+        return perform(
+          () => rotate(vault.id, password, recoveryKey, confirmation),
+          "鍵を更新しました",
+          clearInputs,
+        );
+      },
     }));
   return {
     rotations,
@@ -312,6 +325,8 @@ function useRotationSettingsModel({
     recoveryKey,
     handleChange6: handleChange6,
     bundle,
+    confirmation,
+    reviewRecipients,
     perform,
     setPassword,
     setRecoveryKey,
@@ -322,8 +337,16 @@ function RotationSettings({
   busy,
   perform,
 }: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const { password, handleChange5, recoveryKey, handleChange6, rotations, bundle } =
-    useRotationSettingsModel({ busy, perform });
+  const {
+    password,
+    handleChange5,
+    recoveryKey,
+    handleChange6,
+    rotations,
+    bundle,
+    confirmation,
+    reviewRecipients,
+  } = useRotationSettingsModel({ busy, perform });
   return (
     <>
       <h3 className="settings-heading">個人保管庫の鍵をローテーション</h3>
@@ -336,9 +359,31 @@ function RotationSettings({
       <Field label="復旧キー">
         <input type="password" value={recoveryKey} onChange={handleChange6} />
       </Field>
+      {bundle?.passkeyAccess && !confirmation && (
+        <Button label="配布先を確認" isLoading={busy} onClick={reviewRecipients} />
+      )}
+      {confirmation && (
+        <>
+          <p>次の端末に新しい保管庫の鍵を配布します。</p>
+          <ul>
+            {confirmation.recipients.map(({ id, keyFingerprint }) => (
+              <li key={id}>
+                {id === confirmation.deviceId && "この端末 · "}
+                {formatVerificationCode(keyFingerprint)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <div className="modal-actions">
         {rotations?.map(({ id, submit }) => (
-          <Button key={id} label="メモの鍵を更新" isLoading={busy} onClick={submit} />
+          <Button
+            key={id}
+            label="メモの鍵を更新"
+            isDisabled={Boolean(bundle?.passkeyAccess && !confirmation)}
+            isLoading={busy}
+            onClick={submit}
+          />
         ))}
       </div>
     </>

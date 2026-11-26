@@ -348,9 +348,9 @@ function AppLinkDialog({
     return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
   return (
     <DeviceApprovalDialog
-      key={link.deviceId}
+      key={link.request ?? link.deviceId}
       id={link.deviceId}
-      fingerprint={link.fingerprint}
+      request={link.request}
       close={close}
       devices={devices}
     />

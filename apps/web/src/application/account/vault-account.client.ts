@@ -8,17 +8,28 @@ import {
   type PasskeyKey,
 } from "@/application/account/passkeys.client";
 import {
-  tryClaimGrant,
-  unwrapForOpen,
+  maybeUploadSelfGrant,
   unwrapWithPrfOrGrant,
 } from "@/application/account/vault-passkey-grants.client";
 import { writeBackup, readBackup, restoreMissing } from "@/application/backup/backup.client";
 import {
+  type ApprovalCommit,
+  verifyApprovalConfirmation,
+} from "@/application/devices/device-approval.client";
+import {
+  claimDeviceGrant,
   createSelfDeviceGrant,
   loadDeviceIdentity,
   openRuntimeVak,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
+import {
+  type ApprovalRequest,
+  consumeApprovalRequest,
+  loadApprovalRequest,
+  prepareApprovalRequest,
+  rememberRevokedDevices,
+} from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
   DEVICE_REVOKED_NOTICE,
@@ -34,11 +45,14 @@ import {
 } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import {
+  type DeviceKeyPair,
   addPasskeyWrapWithAccessKey,
   changePassword,
   enableDeviceKeyAccess,
   unlock,
+  unwrapAccessKeyWithPasskey,
   unwrapAccessKeyWithRecovery,
+  unwrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
@@ -56,6 +70,7 @@ const MISSING_GRANT_MESSAGE =
   "この端末の鍵共有がまだありません。復旧キーで保管庫を開いてください（解除後はパスキーだけで開けます）";
 const APPROVAL_INVALID_NOTICE =
   "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。";
+const APPROVAL_CONFIRMATION_REQUIRED = "承認済み端末から受け取った承認確認情報を入力してください";
 const APPROVED_PASSKEY_NOTICE =
   "この端末が承認されました。パスキーで再認証して保管庫を解除してください。";
 const APPROVED_MISSING_GRANT_NOTICE =
@@ -102,18 +117,18 @@ export class VaultAccount {
   private async unlockApprovedSession(epoch: number) {
     const session = useVault.getState().session;
     if (!session?.approved) throw new Error("同期にはパスキーでログインしてください");
+    if (await this.requiresApproval(session)) throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
     const credential = await this.reauthenticateAndSyncKeys(epoch);
     this.actions().assertNotLocked(epoch);
     const { pendingKeys, bundle } = useVault.getState();
     const target = pendingKeys?.bundle ?? bundle;
     if (!target?.passkeyAccess) throw new Error("パスキー解除に対応していない保管庫です");
-    const vakBytes = credential
-      ? await unwrapWithPrfOrGrant(target, credential, session)
-      : await tryClaimGrant(session, target.passkeyAccess.keyVersion ?? 1);
+    const vakBytes = await unwrapWithPrfOrGrant(target, credential, session, bundle);
     if (!vakBytes) throw new Error(MISSING_GRANT_MESSAGE);
     try {
       this.actions().assertNotLocked(epoch);
-      await this.actions().openWithAccessKey(vakBytes, epoch);
+      await this.actions().openWithAccessKey(vakBytes, epoch, pendingKeys);
+      await maybeUploadSelfGrant(session, vakBytes, target.passkeyAccess.keyVersion);
     } finally {
       vakBytes.fill(0);
     }
@@ -123,10 +138,7 @@ export class VaultAccount {
     await this.runtime.initializing;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
     if (!navigator.onLine) throw new Error("パスキーで解除するにはインターネット接続が必要です");
-    if (this.runtime.pendingPasskey && useVault.getState().session?.approved) {
-      await this.finishLogin();
-      return;
-    }
+    if (await this.resumePendingUnlock()) return;
     const epoch = this.runtime.lockGeneration;
     try {
       await withSessionChange(() => this.unlockApprovedSession(epoch));
@@ -138,7 +150,19 @@ export class VaultAccount {
     this.actions().syncInBackground();
   };
 
-  private applyConnectedSession(session: Session, deviceFingerprint: string | undefined) {
+  private async resumePendingUnlock() {
+    const { session } = useVault.getState();
+    if (!this.runtime.pendingPasskey || !session?.approved) return false;
+    if (await this.requiresApproval(session)) throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    await this.finishLogin();
+    return true;
+  }
+
+  private applyConnectedSession(
+    session: Session,
+    deviceFingerprint: string | undefined,
+    approvalRequest: ApprovalRequest | undefined,
+  ) {
     const previous = useVault.getState().session;
     this.runtime.sessionGeneration++;
     this.runtime.approvalCheck = undefined;
@@ -152,6 +176,7 @@ export class VaultAccount {
       session,
       accountId: session.userId,
       ...(deviceFingerprint ? { deviceFingerprint } : {}),
+      approvalRequest,
       approvalNotice: undefined,
       error: "",
     });
@@ -164,6 +189,7 @@ export class VaultAccount {
     epoch: number,
   ) {
     this.clearPendingPasskey();
+    const priorIdentity = mode === "login" ? await loadDeviceIdentity() : undefined;
     const { session, key, bundle, deviceFingerprint } = await this.authenticateVault(
       mode,
       recoveryKey,
@@ -180,7 +206,9 @@ export class VaultAccount {
       await this.saveKeyBundle(bundle, 1);
       set({ bundle });
     }
-    this.applyConnectedSession(session, deviceFingerprint);
+    const approvalRequest =
+      mode === "login" ? (await this.sessionApproval(session, priorIdentity)).request : undefined;
+    this.applyConnectedSession(session, deviceFingerprint, approvalRequest);
     if (mode === "login" && epoch === this.runtime.lockGeneration)
       this.rememberPendingUnlock(session, epoch, key);
     this.runtime.lockChannel?.postMessage("session");
@@ -263,34 +291,135 @@ export class VaultAccount {
   private async unwrapForAutoOpen(
     ready: NonNullable<ReturnType<VaultAccount["canAutoOpen"]>>,
     explicit: boolean,
+    localBundle?: KeyBundle,
   ) {
     try {
-      return await unwrapForOpen(ready.target, ready.proof, ready.session);
+      return await unwrapWithPrfOrGrant(
+        ready.target,
+        ready.proof.credential,
+        ready.session,
+        localBundle,
+      );
     } catch (error) {
       if (!explicit && isReauthRequiredError(error)) return;
       throw error;
     }
   }
 
+  private async requiresApproval(session: Session) {
+    return Boolean((await loadApprovalRequest(session)) || !(await db.bundle()));
+  }
+
   private async continuePasskeyOpen(explicit = false) {
+    const { session } = useVault.getState();
+    if (!session || (await this.requiresApproval(session))) return;
     const proof = this.runtime.pendingPasskey;
     this.clearPendingPasskey();
     const state = useVault.getState();
     const ready = this.canAutoOpen(state, proof);
     if (!ready) return;
     this.actions().assertNotLocked(ready.proof.epoch);
-    const vakBytes = await this.unwrapForAutoOpen(ready, explicit);
+    const vakBytes = await this.unwrapForAutoOpen(ready, explicit, state.bundle);
     if (!vakBytes) {
       if (explicit) throw new Error(MISSING_GRANT_MESSAGE);
       return;
     }
     try {
       this.actions().assertNotLocked(ready.proof.epoch);
-      await this.actions().openWithAccessKey(vakBytes, ready.proof.epoch);
+      await this.actions().openWithAccessKey(vakBytes, ready.proof.epoch, state.pendingKeys);
+      await maybeUploadSelfGrant(ready.session, vakBytes, ready.target.passkeyAccess?.keyVersion);
     } finally {
       vakBytes.fill(0);
     }
     this.actions().syncInBackground();
+  }
+
+  renewDeviceApproval = async () => {
+    const { session } = useVault.getState();
+    const identity = await loadDeviceIdentity();
+    if (!session || !identity || !(await loadApprovalRequest(session)))
+      throw new Error("端末の承認を開始するにはログインしてください");
+    const approvalRequest = await prepareApprovalRequest(session, identity, "renew");
+    if (useVault.getState().session === session)
+      set({ approvalRequest, approvalNotice: undefined });
+  };
+
+  confirmDeviceApproval = async (confirmation: string) => {
+    if (!confirmation.trim()) throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    await this.refreshSession();
+    const { session } = useVault.getState();
+    if (!session?.approved) throw new Error("承認済みの端末でこの端末を承認してください");
+    const epoch = this.runtime.lockGeneration;
+    try {
+      await withSessionChange(() => this.openConfirmedDevice(session, confirmation, epoch));
+      this.actions().syncInBackground();
+    } catch (error) {
+      if (isDeviceRevokedError(error)) await this.lockRevokedDevice(true);
+      throw error;
+    }
+  };
+
+  private async openConfirmedDevice(session: Session, confirmation: string, epoch: number) {
+    const request = await loadApprovalRequest(session);
+    if (!request) throw new Error("この端末の承認リクエストは確認済みか、有効ではありません");
+    const credential = await this.approvalCredential(session, epoch);
+    this.actions().assertNotLocked(epoch);
+    await this.actions().connectKeys();
+    this.actions().assertNotLocked(epoch);
+    const { keys, identity } = await this.confirmationTarget(session, request);
+    const keyVersion = requireValue(keys.bundle.passkeyAccess).keyVersion ?? 1;
+    const claimed = await claimDeviceGrant(identity, keyVersion);
+    const pin = await verifyApprovalConfirmation(request, confirmation, claimed, keys);
+    const vakBytes = await unwrapVaultAccessKeyForDevice({
+      grant: claimed.grant,
+      userId: request.userId,
+      approverPublicKey: pin.signPublicKey,
+      targetDevice: identity,
+      expectedAccessKeyVersion: keyVersion,
+    });
+    try {
+      if (credential) await this.verifyApprovalPrf(keys.bundle, credential, vakBytes);
+      this.actions().assertNotLocked(epoch);
+      await this.actions().openWithAccessKey(vakBytes, epoch, keys, { request, pin });
+      await maybeUploadSelfGrant(session, vakBytes, claimed.grant.accessKeyVersion, true);
+    } finally {
+      vakBytes.fill(0);
+    }
+  }
+
+  private async approvalCredential(session: Session, epoch: number) {
+    const proof = this.runtime.pendingPasskey;
+    if (
+      proof?.epoch === epoch &&
+      proof.session.deviceId === session.deviceId &&
+      proof.session.userId === session.userId
+    )
+      return proof.credential;
+    return assertPasskey(true);
+  }
+
+  private async confirmationTarget(session: Session, request: ApprovalRequest) {
+    const keys = await this.pendingKeys();
+    const identity = await loadDeviceIdentity();
+    if (
+      !keys ||
+      identity?.deviceId !== request.deviceId ||
+      identity.fingerprint !== request.fingerprint ||
+      useVault.getState().session !== session
+    )
+      throw new Error("端末の承認リクエストまたは鍵が変更されました");
+    return { keys, identity };
+  }
+
+  private async verifyApprovalPrf(bundle: KeyBundle, credential: PasskeyKey, vakBytes: Uint8Array) {
+    const prfVak = await unwrapAccessKeyWithPasskey(bundle, credential).catch(() => null);
+    if (!prfVak) return; // A passkey without a wrap for this generation uses the verified Grant.
+    try {
+      if (!prfVak.every((value, index) => value === vakBytes[index]))
+        throw new Error("パスキーと端末の鍵共有が一致しません");
+    } finally {
+      prfVak.fill(0);
+    }
   }
 
   private canAutoOpen(
@@ -456,8 +585,16 @@ export class VaultAccount {
     });
   }
 
-  private syncSessionState(session: Session, fp: string | undefined) {
-    const { session: previous, deviceFingerprint } = useVault.getState();
+  private syncSessionState(
+    session: Session,
+    fp: string | undefined,
+    approvalRequest?: ApprovalRequest,
+  ) {
+    const {
+      session: previous,
+      deviceFingerprint,
+      approvalRequest: previousRequest,
+    } = useVault.getState();
     if (
       previous &&
       (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
@@ -466,11 +603,17 @@ export class VaultAccount {
       this.actions().resetSyncQueue();
     }
     const updatedSession = sessionChanged(previous, session);
-    if (!updatedSession && fp === deviceFingerprint) return;
+    if (
+      !updatedSession &&
+      fp === deviceFingerprint &&
+      previousRequest?.nonce === approvalRequest?.nonce
+    )
+      return;
     set({
       session: updatedSession ? session : previous,
       accountId: session.userId,
-      ...(fp ? { deviceFingerprint: fp } : {}),
+      approvalRequest,
+      deviceFingerprint: fp,
     });
   }
 
@@ -481,9 +624,14 @@ export class VaultAccount {
     );
   }
 
-  private async resolveDeviceFingerprint(session: Session) {
+  private async sessionApproval(session: Session, priorIdentity?: DeviceKeyPair) {
     const identity = await loadDeviceIdentity();
-    return identity?.fingerprint ?? session.keyFingerprint ?? undefined;
+    const changed = priorIdentity && identity && priorIdentity.fingerprint !== identity.fingerprint;
+    const request =
+      identity?.deviceId === session.deviceId
+        ? await prepareApprovalRequest(session, identity, changed ? "changed-identity" : undefined)
+        : await loadApprovalRequest(session);
+    return { fingerprint: identity?.fingerprint ?? session.keyFingerprint ?? undefined, request };
   }
 
   private async applyRefreshedSession(
@@ -496,9 +644,9 @@ export class VaultAccount {
       if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
       throw new Error("このローカル保管庫は別のアカウントに接続されています");
     }
-    const fingerprint = await this.resolveDeviceFingerprint(session);
+    const { fingerprint, request } = await this.sessionApproval(session);
     if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return { status: "stale" };
-    this.syncSessionState(session, fingerprint);
+    this.syncSessionState(session, fingerprint, request);
     return { status: session.approved ? "approved" : "pending", session };
   }
 
@@ -535,18 +683,41 @@ export class VaultAccount {
     return result.status === "approved" || result.status === "pending" ? result.session : null;
   };
 
-  saveKeyBundle = async (bundle: KeyBundle, version?: number, verified?: KeyResponse) => {
+  saveKeyBundle = async (
+    bundle: KeyBundle,
+    version?: number,
+    verified?: KeyResponse,
+    approval?: ApprovalCommit,
+  ) => {
     await db.transaction("rw", db.meta, async () => {
       if (version !== undefined)
         await this.validateRemoteBundle(bundle, version, await db.bundle());
       if (verified && JSON.stringify(await this.pendingKeys()) !== JSON.stringify(verified))
         throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+      if (approval) {
+        if (approval.request.userId !== bundle.id) throw new Error("アカウントと鍵が一致しません");
+        await this.assertApprovalSession(approval.request);
+        await consumeApprovalRequest(approval.request, approval.pin);
+      }
       await db.meta.put({ key: "bundle", value: bundle });
       if (version !== undefined) await db.meta.put({ key: "keyVersion", value: version });
       await db.meta.delete("pendingKeys");
     });
-    set({ pendingKeys: undefined });
+    set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
   };
+
+  private async assertApprovalSession(request: ApprovalRequest) {
+    const { session } = useVault.getState();
+    const identity = await loadDeviceIdentity();
+    if (
+      !session?.approved ||
+      session.userId !== request.userId ||
+      session.deviceId !== request.deviceId ||
+      identity?.deviceId !== request.deviceId ||
+      identity.fingerprint !== request.fingerprint
+    )
+      throw new Error("端末の承認リクエストまたは鍵が変更されました");
+  }
 
   private async validateRemoteBundle(
     bundle: KeyBundle,
@@ -580,7 +751,8 @@ export class VaultAccount {
       if (bound && bound !== remote.bundle.id) throw new Error("アカウントと鍵が一致しません");
       const local = await db.bundle();
       const update = await this.validateRemoteBundle(remote.bundle, remote.version, local);
-      if (JSON.stringify(local) === JSON.stringify(remote.bundle)) {
+      const approval = session && (await loadApprovalRequest(session));
+      if (!approval && JSON.stringify(local) === JSON.stringify(remote.bundle)) {
         if (update) await db.meta.put({ key: "keyVersion", value: remote.version });
         await db.meta.delete("pendingKeys");
         return;
@@ -604,6 +776,10 @@ export class VaultAccount {
     const state = useVault.getState();
     if (state.phase === "open") {
       if (state.approvalNotice) set({ approvalNotice: undefined });
+      return;
+    }
+    if (state.approvalRequest) {
+      set({ approvalNotice: APPROVAL_CONFIRMATION_REQUIRED });
       return;
     }
     if (wasPending) {
@@ -785,12 +961,22 @@ export class VaultAccount {
     });
   }
 
-  private async performRevokedDeviceLock(broadcast: boolean) {
+  private async rememberLocalRevocation(session: Session | null, accountId?: string) {
+    const account = session?.userId ?? accountId;
+    const identity = session ?? (await loadDeviceIdentity());
+    if (account && identity) await rememberRevokedDevices(account, [identity.deviceId]);
+  }
+
+  private async performRevokedDeviceLock(broadcast: boolean, remember: boolean) {
+    const { session, accountId } = useVault.getState();
     if (broadcast) this.runtime.lockChannel?.postMessage("device-revoked");
     this.clearCloudSession();
     const locking = this.actions().lockVault(false, false);
     const epoch = this.runtime.lockGeneration;
-    await locking;
+    await Promise.all([
+      locking,
+      remember ? this.rememberLocalRevocation(session, accountId) : undefined,
+    ]);
     await this.cleanupUnboundAccountId();
     if (
       epoch === this.runtime.lockGeneration &&
@@ -801,9 +987,9 @@ export class VaultAccount {
     }
   }
 
-  lockRevokedDevice = (broadcast = true): Promise<void> => {
+  lockRevokedDevice = (broadcast = true, remember = true): Promise<void> => {
     if (this.runtime.revokingLock) return this.runtime.revokingLock;
-    const task = this.performRevokedDeviceLock(broadcast).finally(() => {
+    const task = this.performRevokedDeviceLock(broadcast, remember).finally(() => {
       if (this.runtime.revokingLock === task) this.runtime.revokingLock = undefined;
     });
     this.runtime.revokingLock = task;
@@ -840,6 +1026,7 @@ export class VaultAccount {
     const state = useVault.getState();
     set({
       session: null,
+      approvalRequest: undefined,
       syncStatus: "この端末に保存",
       approvalNotice,
       ...(!state.bundle && !state.pendingKeys ? { accountId: undefined } : {}),

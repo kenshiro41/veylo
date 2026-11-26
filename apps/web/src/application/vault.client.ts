@@ -31,7 +31,6 @@ const actions: VaultActions = {
   createVault: lifecycleActions.createVault,
   createSyncedVault: lifecycleActions.createSyncedVault,
   openVault: lifecycleActions.openVault,
-  openWithPasskey: lifecycleActions.openWithPasskey,
   openWithAccessKey: lifecycleActions.openWithAccessKey,
   lockVault: lifecycleActions.lockVault,
   rotate: lifecycleActions.rotate,
@@ -86,6 +85,10 @@ const actions: VaultActions = {
   connect: accountActions.connect,
   unlockWithPasskey: accountActions.unlockWithPasskey,
   approveDevice: devicesActions.approveDevice,
+  confirmDeviceApproval: accountActions.confirmDeviceApproval,
+  renewDeviceApproval: accountActions.renewDeviceApproval,
+  devicePairingCode: devicesActions.devicePairingCode,
+  pinPeerDevice: devicesActions.pinPeerDevice,
   rejectDevice: devicesActions.rejectDevice,
   revokeDevice: devicesActions.revokeDevice,
   recoverDevice: devicesActions.recoverDevice,
@@ -172,6 +175,10 @@ export const {
   connect,
   unlockWithPasskey,
   approveDevice,
+  confirmDeviceApproval,
+  renewDeviceApproval,
+  devicePairingCode,
+  pinPeerDevice,
   rejectDevice,
   revokeDevice,
   recoverDevice,
@@ -199,5 +206,6 @@ export const {
 runtime.lockChannel?.addEventListener("message", (event) => {
   if (event.data === "lock") actions.lockVault(false, false).catch(actions.report);
   if (event.data === "session") actions.checkApproval().catch(actions.report);
-  if (event.data === "device-revoked") actions.lockRevokedDevice(false).catch(actions.report);
+  if (event.data === "device-revoked")
+    actions.lockRevokedDevice(false, false).catch(actions.report);
 });

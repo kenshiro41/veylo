@@ -3,8 +3,8 @@ import {
   registerPasskey,
   reauthenticate,
   withSessionChange,
-  type PasskeyKey,
 } from "@/application/account/passkeys.client";
+import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
   createGrantsForDevices,
   createSelfDeviceGrant,
@@ -13,6 +13,12 @@ import {
   sealRuntimeVak,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
+import {
+  type RotationRecipients,
+  requireCurrentRotationTargets,
+  verifyRotationRecipients,
+} from "@/application/devices/device-rotation.client";
+import { loadApprovalRequest } from "@/application/devices/device-trust.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
@@ -31,10 +37,9 @@ import {
   type Unlocked,
   unlock,
   unlockWithAccessKey,
-  unwrapAccessKeyWithPasskey,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
-import { type KeyBundle, type Session, requireValue } from "@veylo/shared";
+import { type KeyBundle, type KeyResponse, type Session, requireValue } from "@veylo/shared";
 
 const set = useVault.setState;
 
@@ -231,26 +236,40 @@ export class VaultLifecycle {
   }
 
   openVault = async (password: string, recovery = false, localOnly = false) => {
-    await this.openBundle(async (bundle) => {
-      if (recovery && bundle.passkeyAccess) {
-        const vakBytes = await unwrapAccessKeyWithRecovery(bundle, password);
-        try {
-          const opened = await unlockWithAccessKey(bundle, vakBytes);
-          const sealedVak = await sealRuntimeVak(vakBytes, bundle.passkeyAccess.keyVersion ?? 1);
-          return { opened, sealedVak };
-        } finally {
-          vakBytes.fill(0);
+    const approval = recovery && !localOnly ? await this.recoveryApproval() : undefined;
+    await this.openBundle(
+      async (bundle) => {
+        if (recovery && bundle.passkeyAccess) {
+          const vakBytes = await unwrapAccessKeyWithRecovery(bundle, password);
+          try {
+            const opened = await unlockWithAccessKey(bundle, vakBytes);
+            const sealedVak = await sealRuntimeVak(vakBytes, bundle.passkeyAccess.keyVersion ?? 1);
+            return { opened, sealedVak };
+          } finally {
+            vakBytes.fill(0);
+          }
         }
-      }
-      return { opened: await unlock(bundle, password, recovery) };
-    }, localOnly);
+        return { opened: await unlock(bundle, password, recovery) };
+      },
+      {
+        localOnly,
+        approval,
+      },
+    );
     if (recovery && !localOnly) await this.maybeStoreRecoverySelfGrant();
   };
 
+  private async recoveryApproval(): Promise<ApprovalCommit | undefined> {
+    const { session } = useVault.getState();
+    if (!session?.approved || !(await this.actions().pendingKeys())) return;
+    const request = await loadApprovalRequest(session);
+    if (request) return { request };
+  }
+
   private async maybeStoreRecoverySelfGrant() {
     const sealed = this.runtime.sealedVak;
-    const session = useVault.getState().session;
-    if (!sealed || !navigator.onLine || !session?.approved || session.hasGrant) return;
+    const { session, approvalRequest } = useVault.getState();
+    if (!sealed || !navigator.onLine || !session?.approved || approvalRequest) return;
     const identity = await loadDeviceIdentity();
     if (!identity || identity.deviceId !== session.deviceId) return;
     const vakBytes = await openRuntimeVak(sealed);
@@ -265,44 +284,60 @@ export class VaultLifecycle {
     }
   }
 
-  openWithPasskey = (credential: PasskeyKey) =>
-    this.openBundle(async (bundle) => {
-      const vakBytes = await unwrapAccessKeyWithPasskey(bundle, credential);
-      try {
-        const opened = await unlockWithAccessKey(bundle, vakBytes);
-        const sealedVak = await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1);
-        return { opened, sealedVak };
-      } finally {
-        vakBytes.fill(0);
-      }
-    });
-
-  openWithAccessKey = (vakBytes: Uint8Array, epoch?: number) =>
+  openWithAccessKey = (
+    vakBytes: Uint8Array,
+    epoch = this.runtime.lockGeneration,
+    expectedKeys?: KeyResponse,
+    approval?: ApprovalCommit,
+  ) =>
     this.openBundle(
-      async (bundle) => ({
-        opened: await unlockWithAccessKey(bundle, vakBytes),
-        sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
-      }),
-      false,
-      epoch,
+      async (bundle, pending) => {
+        if (JSON.stringify(pending) !== JSON.stringify(expectedKeys))
+          throw new Error("鍵が更新されました。もう一度解除してください");
+        return {
+          opened: await unlockWithAccessKey(bundle, vakBytes),
+          sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
+        };
+      },
+      { epoch, approval },
     );
 
   private async openBundle(
-    open: (bundle: KeyBundle) => Promise<{ opened: Unlocked; sealedVak?: SealedVak }>,
-    localOnly = false,
-    epoch = this.runtime.lockGeneration,
+    open: (
+      bundle: KeyBundle,
+      pending?: KeyResponse,
+    ) => Promise<{ opened: Unlocked; sealedVak?: SealedVak }>,
+    {
+      localOnly = false,
+      epoch = this.runtime.lockGeneration,
+      approval,
+    }: {
+      localOnly?: boolean;
+      epoch?: number;
+      approval?: ApprovalCommit;
+    } = {},
   ) {
     this.actions().assertNotLocked(epoch);
-    const remote = await this.actions().pendingKeys();
-    this.actions().assertNotLocked(epoch);
-    if (localOnly && remote?.bundle.passkeyAccess)
-      throw new Error("パスキーまたは復旧キーで開いてください");
-    const pending = localOnly ? undefined : remote;
+    const pending = await this.openTarget(localOnly, approval);
     const bundle = pending?.bundle ?? (await db.bundle());
     this.actions().assertNotLocked(epoch);
     if (!bundle) return;
-    const { opened, sealedVak } = await open(bundle);
-    await this.activateVault(bundle, opened, { pending, epoch, localOnly, sealedVak });
+    const { opened, sealedVak } = await open(bundle, pending);
+    await this.activateVault(bundle, opened, { pending, epoch, localOnly, sealedVak, approval });
+  }
+
+  private async openTarget(localOnly: boolean, approval?: ApprovalCommit) {
+    const pending = await this.actions().pendingKeys();
+    if (localOnly) {
+      if (pending?.bundle.passkeyAccess) throw new Error("パスキーまたは復旧キーで開いてください");
+      return;
+    }
+    const { session } = useVault.getState();
+    if (approval) return requireValue(pending);
+    if (pending && session && (await loadApprovalRequest(session))) {
+      throw new Error("承認確認情報を入力するか、復旧キーを使ってください");
+    }
+    return pending;
   }
 
   private async activateVault(
@@ -313,11 +348,13 @@ export class VaultLifecycle {
       epoch,
       localOnly,
       sealedVak,
+      approval,
     }: {
       pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
       epoch: number;
       localOnly: boolean;
       sealedVak?: SealedVak;
+      approval?: ApprovalCommit;
     },
   ) {
     try {
@@ -326,7 +363,7 @@ export class VaultLifecycle {
       if (pending) {
         await verifyLocalKeys(bundle, opened, await this.actions().cachedWorkspaces());
         this.actions().assertNotLocked(epoch);
-        await this.actions().saveKeyBundle(bundle, pending.version, pending);
+        await this.actions().saveKeyBundle(bundle, pending.version, pending, approval);
       }
       this.actions().assertNotLocked(epoch);
       this.actions().clearPendingPasskey();
@@ -421,18 +458,26 @@ export class VaultLifecycle {
 
   private async uploadSyncedRotation(
     rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>,
+    confirmation: RotationRecipients,
+    recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>,
+    { epoch, previous }: { epoch: number; previous: KeyBundle },
   ) {
-    const identity = await loadDeviceIdentity();
-    const grants = identity
-      ? await createGrantsForDevices({
-          vakBytes: rotated.vakBytes,
-          userId: rotated.bundle.id,
-          approver: identity,
-          targets: await api.v1.devices.list(),
-          accessKeyVersion: rotated.accessKeyVersion,
-        })
-      : [];
-    const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
+    const baseVersion = await db.transaction("r", db.meta, async () => {
+      if (JSON.stringify(await db.bundle()) !== JSON.stringify(previous))
+        throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
+      return Number((await db.meta.get("keyVersion"))?.value);
+    });
+    await requireCurrentRotationTargets(rotated.bundle.id, confirmation);
+    this.actions().assertNotLocked(epoch);
+    const grants = await createGrantsForDevices({
+      vakBytes: rotated.vakBytes,
+      userId: rotated.bundle.id,
+      approver: recipients.identity,
+      targets: recipients.targets,
+      accessKeyVersion: rotated.accessKeyVersion,
+    });
+    await requireCurrentRotationTargets(rotated.bundle.id, confirmation);
+    this.actions().assertNotLocked(epoch);
     const result = await api.v1.keys.update({
       bundle: rotated.bundle,
       baseVersion,
@@ -446,18 +491,23 @@ export class VaultLifecycle {
     bundle: KeyBundle;
     vaultId: string;
     recoveryKey: string;
-    cloud: boolean;
+    confirmation: RotationRecipients;
     epoch: number;
   }) {
-    const { bundle, vaultId, recoveryKey, cloud, epoch } = params;
-    const prfKey = cloud ? await assertPasskey(true) : undefined;
+    const { bundle, vaultId, recoveryKey, confirmation, epoch } = params;
+    const prfKey = await assertPasskey(true);
+    const recipients = await verifyRotationRecipients(bundle.id, confirmation);
+    this.actions().assertNotLocked(epoch);
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
     let opened: Unlocked | undefined;
     try {
       opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       this.actions().assertNotLocked(epoch);
-      const version = cloud ? await this.uploadSyncedRotation(rotated) : undefined;
+      const version = await this.uploadSyncedRotation(rotated, confirmation, recipients, {
+        epoch,
+        previous: bundle,
+      });
       return { next: rotated.bundle, version, opened, sealedVak };
     } catch (error) {
       opened?.clear();
@@ -488,12 +538,18 @@ export class VaultLifecycle {
     }
   }
 
-  rotate = async (vaultId: string, password: string, recoveryKey: string) => {
+  rotate = async (
+    vaultId: string,
+    password: string,
+    recoveryKey: string,
+    confirmation?: RotationRecipients,
+  ) => {
     let epoch = this.runtime.lockGeneration;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
     this.actions().assertNotLocked(epoch);
     const bundle = requireValue(useVault.getState().bundle);
     const cloud = await this.actions().requireKeyChangeCloud();
+    if (bundle.passkeyAccess && !confirmation) throw new Error("配布先を確認してください");
     window.dispatchEvent(new Event("veylo:flush"));
     await this.runtime.writes;
     this.actions().assertSaved();
@@ -512,7 +568,7 @@ export class VaultLifecycle {
           bundle,
           vaultId,
           recoveryKey,
-          cloud,
+          confirmation: requireValue(confirmation),
           epoch,
         });
         next = res.next;

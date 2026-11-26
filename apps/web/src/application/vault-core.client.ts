@@ -179,6 +179,7 @@ export class VaultCore {
     if (
       !state.session?.approved ||
       state.pendingKeys ||
+      state.approvalRequest ||
       state.phase !== "open" ||
       !state.workspaceId
     )

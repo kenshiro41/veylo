@@ -96,10 +96,12 @@ export class D1DeviceRepository extends D1VaultRepository {
       approverDeviceId: string;
       targetKeyFingerprint: string;
       expectedAccessKeyVersion: number;
+      renewApproval?: boolean;
       grant: DeviceKeyGrant;
     },
   ) {
     if (
+      targetDeviceId === input.approverDeviceId ||
       !grantMatchesApproval(
         input.grant,
         targetDeviceId,
@@ -115,16 +117,16 @@ export class D1DeviceRepository extends D1VaultRepository {
         : sql`exists (select 1 from sessions s where s.id = ${this.sessionId} and s.user_id = ${userId} and s.device_id = ${input.approverDeviceId})`;
     const updateStmt = this.db
       .update(devices)
-      .set({
-        status: "approved",
-        approvedAt: now,
-        approvedByDeviceId: input.approverDeviceId,
-      })
+      .set(
+        input.renewApproval
+          ? { approvedByDeviceId: input.approverDeviceId }
+          : { status: "approved", approvedAt: now, approvedByDeviceId: input.approverDeviceId },
+      )
       .where(
         and(
           eq(devices.id, targetDeviceId),
           eq(devices.userId, userId),
-          eq(devices.status, "pending"),
+          eq(devices.status, input.renewApproval ? "approved" : "pending"),
           eq(devices.keyFingerprint, input.targetKeyFingerprint),
           isNotNull(devices.signPublicKey),
           isNotNull(devices.encryptPublicKey),
