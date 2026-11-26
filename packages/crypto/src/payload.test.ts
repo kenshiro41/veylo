@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { deflateSync } from "fflate";
 import { expect, it } from "vite-plus/test";
 import { decryptItem, encryptItem, open, seal } from "./index";
@@ -16,11 +17,11 @@ async function itemCryptoKey() {
 function incompressibleString(bytes: number) {
   const alphabet =
     "!#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~";
-  const raw = new Uint8Array(bytes);
-  for (let offset = 0; offset < bytes; offset += 65_536) {
-    crypto.getRandomValues(raw.subarray(offset, Math.min(offset + 65_536, bytes)));
-  }
-  return Array.from(raw, (byte) => alphabet[byte % alphabet.length]).join("");
+  let state = 0x12345678;
+  return Array.from({ length: bytes }, () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return alphabet[(state >>> 16) % alphabet.length];
+  }).join("");
 }
 
 it("round-trips small payloads uncompressed and larger payloads with deflate framing", () => {
@@ -44,7 +45,7 @@ it("round-trips high-entropy payloads and raw incompressible byte buffers", () =
   expect(encoded.byteLength).toBeLessThanOrEqual(rawJson.byteLength);
   expect(decodeItemPayload(encoded)).toEqual(randomPayload);
 
-  const randomBytes = crypto.getRandomValues(new Uint8Array(256));
+  const randomBytes = Uint8Array.from({ length: 256 }, (_, index) => index);
   expect(decompressBytes(compressBytes(randomBytes))).toEqual(randomBytes);
 });
 
@@ -155,4 +156,34 @@ it("rejects malformed payload markers, truncated deflate, garbage, and decompres
 
 it("rejects plaintext payloads exceeding MAX_ITEM_PLAINTEXT_BYTES", () => {
   expect(() => encodeItemPayload("a".repeat(MAX_ITEM_PLAINTEXT_BYTES))).toThrow("大きすぎ");
+});
+
+it("round-trips bounded Unicode and nested JSON with a reproducible seed", () => {
+  const text = fc.string({
+    unit: fc.constantFrom("a", "界", "🧪", "e\u0301", "\n", "\u0000", '"', "\\"),
+    maxLength: 400,
+  });
+  fc.assert(
+    fc.property(fc.record({ title: text, body: fc.array(text, { maxLength: 4 }) }), (value) => {
+      expect(decodeItemPayload(encodeItemPayload(value))).toEqual(value);
+    }),
+    { seed: 20261126, numRuns: 40 },
+  );
+});
+
+it("accepts the exact plaintext byte limit and rejects one additional UTF-8 byte", () => {
+  const value = "界".repeat(Math.floor((MAX_ITEM_PLAINTEXT_BYTES - 2) / 3));
+  const remaining = MAX_ITEM_PLAINTEXT_BYTES - 2 - new TextEncoder().encode(value).byteLength;
+  const atLimit = value + "a".repeat(remaining);
+  const encoded = encodeItemPayload(atLimit);
+  expect(encoded[0]).toBe(0x00);
+  expect(decodeItemPayload(encoded)).toBe(atLimit);
+  expect(() => encodeItemPayload(atLimit + "a")).toThrow("大きすぎ");
+});
+
+it("accepts an exact decompression budget but rejects a one-byte overflow", () => {
+  const bytes = new Uint8Array(1024).fill(7);
+  const compressed = compressBytes(bytes);
+  expect(decompressBytes(compressed, bytes.length)).toEqual(bytes);
+  expect(() => decompressBytes(compressed, bytes.length - 1)).toThrow(SyntaxError);
 });

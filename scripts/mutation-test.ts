@@ -64,6 +64,24 @@ const groups: [string, string, [string, string][]][] = [
     ],
   ],
   [
+    "packages/crypto/src/payload.ts",
+    "packages/crypto/src/payload.test.ts",
+    [
+      ["json.byteLength > MAX_ITEM_PLAINTEXT_BYTES", "json.byteLength >= MAX_ITEM_PLAINTEXT_BYTES"],
+      ["state.total > maxBytes", "state.total >= maxBytes"],
+    ],
+  ],
+  [
+    "packages/sync/src/index.ts",
+    "packages/sync/src/sync-batch-recovery.test.ts",
+    [
+      [
+        "// Keep the verified prefix without advancing the page checkpoint.\n      await applyValidatedEvents(db, pending);",
+        "// Discard the verified prefix on failure.",
+      ],
+    ],
+  ],
+  [
     "packages/shared/src/index.ts",
     "packages/shared/src/shared.test.ts",
     [
@@ -332,8 +350,15 @@ async function run(test: string | undefined, name: string) {
   } catch {
     return "error";
   }
-  if (code === 0 && data.success && data.numTotalTests > 0) return "survived";
-  return data.numFailedTests > 0 && !data.numRuntimeErrorTestSuites ? "killed" : "error";
+  if (code === 0 && data.success && data.numTotalTests > 0 && data.numFailedTests === 0)
+    return "survived";
+  return code !== 0 &&
+    !data.success &&
+    data.numTotalTests > 0 &&
+    data.numFailedTests > 0 &&
+    !data.numRuntimeErrorTestSuites
+    ? "killed"
+    : "error";
 }
 async function requirePassingSuite(name: "baseline" | "restored") {
   const outcome = await run(undefined, name);

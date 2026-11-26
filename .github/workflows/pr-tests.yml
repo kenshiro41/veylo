@@ -91,7 +91,7 @@ jobs:
         if: steps.changes.outputs.run == 'true'
       - run: bun run typecheck
         if: steps.changes.outputs.run == 'true'
-      - run: bun run test:mutation --check
+      - run: bun run test:mutation:runner
         if: steps.changes.outputs.run == 'true'
       - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
         if: steps.changes.outputs.run == 'true'
