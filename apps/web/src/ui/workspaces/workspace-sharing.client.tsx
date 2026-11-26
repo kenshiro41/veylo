@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, useState } from "react";
@@ -44,12 +45,12 @@ function useWorkspaceSharingModel({
       await membersQuery.refetch();
     });
   const changeInviteRole: NonNullable<ComponentProps<"select">["onChange"]> = (event) => {
-    setRole(workspaceRoleSchema.parse(event.target.value));
+    setRole(vb.parse(workspaceRoleSchema, event.target.value));
     setInvitation("");
   };
   const rows = members.map((member) => {
     const changeRole = (event: ChangeEvent<HTMLSelectElement>) => {
-      const next = workspaceRoleSchema.parse(event.target.value);
+      const next = vb.parse(workspaceRoleSchema, event.target.value);
       return perform(
         () => updateRoleMutation.mutateAsync({ memberId: member.id, role: next }),
         "メンバーの権限を変更しました",

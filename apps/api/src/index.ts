@@ -1,10 +1,11 @@
+import { checkedObject } from "@veylo/shared/validation";
 import { type ScheduledController } from "@cloudflare/workers-types";
 import { type Next, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
-import { z } from "zod";
+import * as vb from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
 import { turnstileVerifySchema } from "@veylo/shared/requests";
@@ -97,7 +98,7 @@ app.onError((error, c) => {
     logOperation(context.operation, code, { ...context, status });
     return c.json({ error: code }, status);
   }
-  if (error instanceof z.ZodError || error instanceof SyntaxError) {
+  if (error instanceof vb.ValiError || error instanceof SyntaxError) {
     logOperation(context.operation, "INVALID_REQUEST", { ...context, status: 400 });
     return c.json({ error: "INVALID_REQUEST" }, 400);
   }
@@ -106,7 +107,7 @@ app.onError((error, c) => {
 });
 app.get("/api/health", (c) => c.json({ ok: true }));
 app.post("/api/turnstile/verify", async (c) => {
-  const { token } = turnstileVerifySchema.parse(await c.req.json());
+  const { token } = vb.parse(turnstileVerifySchema, await c.req.json());
   const origin = new URL(c.env.APP_ORIGIN);
   const testKey = c.env.TURNSTILE_SECRET_KEY === "1x0000000000000000000000000000000AA";
   if (!turnstileConfigured(c))
@@ -124,14 +125,11 @@ app.post("/api/turnstile/verify", async (c) => {
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error("Siteverify failed");
-    verification = z
-      .object({
-        success: z.boolean().optional(),
-        hostname: z.string().optional(),
-        action: z.string().optional(),
-      })
-      .nullable()
-      .parse(await response.json());
+    verification = vb.parse(vb.nullable(checkedObject({
+        success: vb.optional(vb.boolean()),
+        hostname: vb.optional(vb.string()),
+        action: vb.optional(vb.string()),
+      })), await response.json());
   } catch {
     throw new HTTPException(503, { message: "TURNSTILE_UNAVAILABLE" });
   }

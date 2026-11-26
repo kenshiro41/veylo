@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { api, ApiError } from "@veylo/api-client";
 import { type DeviceSocketMessage, deviceSocketMessageSchema, isRecord } from "@veylo/shared";
 
@@ -139,7 +140,7 @@ export class DeviceSocket {
       return;
     }
     try {
-      const message = deviceSocketMessageSchema.parse(JSON.parse(data));
+      const message = vb.parse(deviceSocketMessageSchema, JSON.parse(data));
       this.dispatch(message);
     } catch {
       socket.close();

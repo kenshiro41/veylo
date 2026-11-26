@@ -98,12 +98,12 @@ export async function connect(token: string, path = "/sync/socket") {
   return socket;
 }
 export function eventMessage(message: string) {
-  const parsed = pageSocketMessageSchema.parse(JSON.parse(message));
+  const parsed = v.parse(pageSocketMessageSchema, JSON.parse(message));
   if (parsed.type !== "ack" && parsed.type !== "event") throw new Error("Expected a sync event");
   return parsed.event;
 }
 export function errorMessage(message: string) {
-  const parsed = pageSocketMessageSchema.parse(JSON.parse(message));
+  const parsed = v.parse(pageSocketMessageSchema, JSON.parse(message));
   if (parsed.type !== "error") throw new Error("Expected a sync error");
   return parsed;
 }
@@ -112,7 +112,7 @@ export function receive(socket: Awaited<ReturnType<typeof connect>>, type: strin
     const listener = (event: { data: unknown }) => {
       const data = String(event.data);
       if (
-        (data === "pong" ? "pong" : pageSocketMessageSchema.parse(JSON.parse(data)).type) !== type
+        (data === "pong" ? "pong" : v.parse(pageSocketMessageSchema, JSON.parse(data)).type) !== type
       )
         return;
       socket.removeEventListener("message", listener);

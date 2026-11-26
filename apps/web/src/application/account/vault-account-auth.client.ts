@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import {
   assertPasskey,
   loginWithPasskey,
@@ -158,7 +159,7 @@ export class VaultAccountAuth {
     const local = await db.bundle();
     if (mode === "login") {
       const expectedUserId =
-        local?.id ?? idSchema.optional().parse((await db.meta.get("userId"))?.value);
+        local?.id ?? vb.parse(vb.optional(idSchema), (await db.meta.get("userId"))?.value);
       const res = await loginWithPasskey(expectedUserId);
       return { session: res.session, key: res.key, deviceFingerprint: res.devicePair.fingerprint };
     }

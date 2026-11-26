@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 declare const Request: typeof WorkerRequest;
@@ -16,10 +17,10 @@ import { logFailure, logOperation, type ObservabilityLogContext } from "../obser
 import { pushPage, roomName, scopeRoom } from "./page-room";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
-  const workspaceId = syncWorkspaceSchema.parse(c.req.query("workspace"));
+  const workspaceId = vb.parse(syncWorkspaceSchema, c.req.query("workspace"));
   const { userId, id: sessionId } = currentSession(c);
-  const cursor = syncCursorSchema.parse(c.req.query("cursor") ?? "0");
-  const stream = syncStreamSchema.parse(c.req.query("stream"));
+  const cursor = vb.parse(syncCursorSchema, c.req.query("cursor") ?? "0");
+  const stream = vb.parse(syncStreamSchema, c.req.query("stream"));
   const items = new D1ItemRepository(c.env.DB, sessionId);
   const logPull = () =>
     logOperation("sync_pull", null, {
@@ -44,7 +45,7 @@ syncRoutes.get("/api/sync", async (c) => {
   return c.json(page);
 });
 syncRoutes.post("/api/sync", async (c) => {
-  const mutation = mutationSchema.parse(await c.req.json());
+  const mutation = vb.parse(mutationSchema, await c.req.json());
   const { userId, id: sessionId, expiresAt: sessionExpiresAt } = currentSession(c);
   const { result, vault } = await pushPage(
     c.env,
@@ -106,7 +107,7 @@ async function upgradeSocket(c: Ctx, pageId: string) {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
     return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
   const session = currentSession(c);
-  const workspaceId = syncWorkspaceSchema.parse(c.req.query("workspace"));
+  const workspaceId = vb.parse(syncWorkspaceSchema, c.req.query("workspace"));
   if (workspaceId) {
     const vault = await accounts(c).vault(session.userId, workspaceId);
     if (!vault || vault.deleted || vault.kind !== "workspace") throw new HTTPException(404);
@@ -139,7 +140,7 @@ async function upgradeSocket(c: Ctx, pageId: string) {
   };
   return new Response(response.body, init);
 }
-syncRoutes.get("/api/pages/:id/socket", (c) => upgradeSocket(c, idSchema.parse(c.req.param("id"))));
+syncRoutes.get("/api/pages/:id/socket", (c) => upgradeSocket(c, vb.parse(idSchema, c.req.param("id"))));
 syncRoutes.get("/api/sync/socket", (c) => upgradeSocket(c, scopeRoom));
 async function storeImmutableAttachment(
   c: Ctx,
@@ -204,8 +205,8 @@ async function uploadAttachment(
   }
 }
 syncRoutes.put("/api/files/:id", async (c) => {
-  const asset = attachmentSchema.parse(await c.req.json());
-  const id = idSchema.parse(c.req.param("id"));
+  const asset = vb.parse(attachmentSchema, await c.req.json());
+  const id = vb.parse(idSchema, c.req.param("id"));
   const userId = currentSession(c).userId;
   const db = accounts(c);
   const vault = await db.vault(userId, asset.vaultId);
@@ -220,12 +221,12 @@ syncRoutes.put("/api/files/:id", async (c) => {
   return c.json({ id });
 });
 syncRoutes.get("/api/files/:id", async (c) => {
-  const id = idSchema.parse(c.req.param("id"));
+  const id = vb.parse(idSchema, c.req.param("id"));
   const db = accounts(c);
   const userId = currentSession(c).userId;
   const attachment = await db.attachment(id);
   if (!attachment || !(await db.vault(userId, attachment.vaultId))) throw new HTTPException(404);
   const file = await c.env.FILES.get(attachment.objectKey);
   if (!file) throw new HTTPException(404);
-  return c.json(attachmentSchema.parse(JSON.parse(await file.text())));
+  return c.json(vb.parse(attachmentSchema, JSON.parse(await file.text())));
 });

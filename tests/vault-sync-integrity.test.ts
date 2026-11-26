@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
@@ -47,7 +48,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       if (path === "/api/sync") {
-        const mutation = mutationSchema.parse(jsonBody(init));
+        const mutation = vb.parse(mutationSchema, jsonBody(init));
         if (mutation.baseVersion !== version)
           return Response.json({ item: remote, version }, { status: 409 });
         remote = mutation.item;
@@ -156,7 +157,7 @@ it.each([
         if (path === "/api/workspaces") return Response.json([]);
         if (path === "/api/turnstile/status") return Response.json({ ok: true });
         if (path === "/api/sync") {
-          const mutation = mutationSchema.parse(jsonBody(init));
+          const mutation = vb.parse(mutationSchema, jsonBody(init));
           if (mutation.baseVersion !== version)
             return Response.json({ item: remote, version }, { status: 409 });
           remote = mutation.item;
@@ -292,8 +293,8 @@ it.each([false, true])(
 );
 
 async function invalidPageSnapshot(key: CryptoKey, good: EncryptedItem, invalid: string) {
-  const value = recordSchema.parse(await decryptItem(key, good));
-  if (invalid === "crdt") value.crdt = { ...recordSchema.parse(value.crdt), state: "AAAA" };
+  const value = vb.parse(recordSchema, await decryptItem(key, good));
+  if (invalid === "crdt") value.crdt = { ...vb.parse(recordSchema, value.crdt), state: "AAAA" };
   if (invalid === "payload-id") value.id = crypto.randomUUID();
   if (invalid === "schema") value.title = 123;
   const bad = await encryptItem(

@@ -69,32 +69,32 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 10,
     file: "packages/shared/src/primitives.ts",
-    legacyFrom: "v: z.literal(1),",
-    match: { mutator: "ZodContracts", original: "z.literal(1)", replacement: "z.number()" },
+    legacyFrom: "v: vb.literal(1),",
+    match: { mutator: "ValibotContracts", original: "vb.literal(1)", replacement: "vb.pipe(vb.number(), vb.finite())" },
   },
   {
     id: 11,
     file: "packages/shared/src/primitives.ts",
-    legacyFrom: "iv: b64.length(16)",
-    match: { mutator: "ZodContracts", original: "b64.length(16)", replacement: "b64" },
+    legacyFrom: "iv: vb.pipe(b64, vb.length(16))",
+    match: { mutator: "ValibotContracts", original: "vb.pipe(b64, vb.length(16))", replacement: "b64" },
   },
   {
     id: 12,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "memory: z.literal(65536)",
-    match: { mutator: "ZodContracts", original: "z.literal(65536)", replacement: "z.number()" },
+    legacyFrom: "memory: vb.literal(65536)",
+    match: { mutator: "ValibotContracts", original: "vb.literal(65536)", replacement: "vb.pipe(vb.number(), vb.finite())" },
   },
   {
     id: 13,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "iterations: z.literal(3)",
-    match: { mutator: "ZodContracts", original: "z.literal(3)", replacement: "z.number()" },
+    legacyFrom: "iterations: vb.literal(3)",
+    match: { mutator: "ValibotContracts", original: "vb.literal(3)", replacement: "vb.pipe(vb.number(), vb.finite())" },
   },
   {
     id: 14,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "parallelism: z.literal(1)",
-    match: { mutator: "ZodContracts", original: "z.literal(1)", replacement: "z.number()" },
+    legacyFrom: "parallelism: vb.literal(1)",
+    match: { mutator: "ValibotContracts", original: "vb.literal(1)", replacement: "vb.pipe(vb.number(), vb.finite())" },
   },
   {
     id: 15,
@@ -193,13 +193,13 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 29,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "b64.max(1_000_000,",
+    legacyFrom: "vb.maxLength(1_000_000,",
     match: { mutator: "NumericBoundary", original: "1_000_000", replacement: "1000001" },
   },
   {
     id: 30,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "z.array(encryptedItemSchema).max(10000)",
+    legacyFrom: "vb.pipe(vb.array(encryptedItemSchema), vb.maxLength(10000))",
     match: { mutator: "NumericBoundary", original: "10000", replacement: "10001" },
   },
   {
@@ -342,14 +342,14 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 51,
     file: "packages/api-client/src/index.ts",
-    legacyFrom: "pullSchema.parse(await request(path))",
-    match: { mutator: "ZodContracts", original: "pullSchema.parse(await request(path))", replacement: "await request(path)" },
+    legacyFrom: "vb.parse(pullSchema, await request(path))",
+    match: { mutator: "ValibotContracts", original: "vb.parse(pullSchema, await request(path))", replacement: "await request(path)" },
   },
   {
     id: 52,
     file: "packages/api-client/src/index.ts",
-    legacyFrom: 'eventSchema.parse(await request("/sync", mutation))',
-    match: { mutator: "ZodContracts", original: 'eventSchema.parse(await request("/sync", mutation))', replacement: 'await request("/sync", mutation)' },
+    legacyFrom: 'vb.parse(eventSchema, await request("/sync", mutation))',
+    match: { mutator: "ValibotContracts", original: 'vb.parse(eventSchema, await request("/sync", mutation))', replacement: 'await request("/sync", mutation)' },
   },
   {
     id: 53,
@@ -650,8 +650,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 96,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "version: z.number().int().nonnegative()",
-    match: { mutator: "ZodContracts", original: "z.number().int()", replacement: "z.number()" },
+    legacyFrom: "version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))",
+    match: { mutator: "ValibotContracts", original: "vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))", replacement: "vb.pipe(vb.number(), vb.finite(), vb.minValue(0))" },
   },
   {
     id: 97,

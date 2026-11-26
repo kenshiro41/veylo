@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { expect, it } from "vite-plus/test";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
 import { backupSchema, type PasskeyResponse } from "./index";
@@ -28,7 +29,7 @@ import {
   workspaceUpdateSchema,
 } from "./requests";
 
-const { bundle, manifest } = backupSchema.parse(legacyJson);
+const { bundle, manifest } = vb.parse(backupSchema, legacyJson);
 const id = bundle.id;
 const fingerprint = "A".repeat(43);
 const deviceProof = {
@@ -59,25 +60,25 @@ const access = { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: manife
 const invitation = { id, token: fingerprint };
 
 it("preserves optional and explicitly null login device IDs", () => {
-  expect(loginOptionsBodySchema.parse({ extra: true })).toEqual({});
-  expect(loginOptionsBodySchema.parse({ expectedUserId: id, knownDeviceId: null })).toEqual({
+  expect(vb.parse(loginOptionsBodySchema, { extra: true })).toEqual({});
+  expect(vb.parse(loginOptionsBodySchema, { expectedUserId: id, knownDeviceId: null })).toEqual({
     expectedUserId: id,
     knownDeviceId: null,
   });
-  expect(loginOptionsBodySchema.parse({ knownDeviceId: id })).toEqual({ knownDeviceId: id });
-  expect(loginOptionsBodySchema.safeParse({ expectedUserId: null }).success).toBe(false);
-  expect(loginOptionsBodySchema.safeParse({ knownDeviceId: "invalid" }).success).toBe(false);
-  expect(registerOptionsSchema.parse({ bundleId: id })).toEqual({ bundleId: id });
-  expect(registerOptionsSchema.safeParse({ bundleId: null }).success).toBe(false);
+  expect(vb.parse(loginOptionsBodySchema, { knownDeviceId: id })).toEqual({ knownDeviceId: id });
+  expect(vb.safeParse(loginOptionsBodySchema, { expectedUserId: null }).success).toBe(false);
+  expect(vb.safeParse(loginOptionsBodySchema, { knownDeviceId: "invalid" }).success).toBe(false);
+  expect(vb.parse(registerOptionsSchema, { bundleId: id })).toEqual({ bundleId: id });
+  expect(vb.safeParse(registerOptionsSchema, { bundleId: null }).success).toBe(false);
 });
 
 it("keeps WebAuthn JSON opaque until ceremony verification", () => {
   const schema = authVerifyBodySchema<PasskeyResponse>();
-  expect(schema.parse({ response, deviceProof })).toEqual({ response, deviceProof });
-  expect(schema.safeParse({ response: {}, deviceProof }).success).toBe(true);
+  expect(vb.parse(schema, { response, deviceProof })).toEqual({ response, deviceProof });
+  expect(vb.safeParse(schema, { response: {}, deviceProof }).success).toBe(true);
   for (const invalid of [null, [], "response", 0])
-    expect(schema.safeParse({ response: invalid, deviceProof }).success).toBe(false);
-  expect(schema.safeParse({ response, deviceProof: {} }).success).toBe(false);
+    expect(vb.safeParse(schema, { response: invalid, deviceProof }).success).toBe(false);
+  expect(vb.safeParse(schema, { response, deviceProof: {} }).success).toBe(false);
 });
 
 it("preserves the registration bundle refinement and trimmed passkey name", () => {
@@ -99,93 +100,93 @@ it("preserves the registration bundle refinement and trimmed passkey name", () =
     deviceGrant: grant,
     passkeyName: " Browser ",
   };
-  expect(schema.parse(input)).toEqual({ ...input, passkeyName: "Browser" });
-  expect(schema.safeParse({ ...input, bundle }).success).toBe(false);
-  expect(schema.safeParse({ ...input, passkeyName: null }).success).toBe(false);
-  expect(schema.safeParse({ ...input, passkeyName: "x".repeat(101) }).success).toBe(false);
+  expect(vb.parse(schema, input)).toEqual({ ...input, passkeyName: "Browser" });
+  expect(vb.safeParse(schema, { ...input, bundle }).success).toBe(false);
+  expect(vb.safeParse(schema, { ...input, passkeyName: null }).success).toBe(false);
+  expect(vb.safeParse(schema, { ...input, passkeyName: "x".repeat(101) }).success).toBe(false);
 });
 
 it("preserves raw and wrapped passkey requests and validates unlock inputs", () => {
   const dispatch = passkeyVerifyBodySchema<PasskeyResponse>();
-  expect(dispatch.parse(response)).toEqual(response);
+  expect(vb.parse(dispatch, response)).toEqual(response);
   const input = { response, passkeyName: " Key " };
-  expect(dispatch.parse(input)).toEqual(input);
-  expect(passkeyAddBodySchema<PasskeyResponse>().parse(input)).toEqual({
+  expect(vb.parse(dispatch, input)).toEqual(input);
+  expect(vb.parse(passkeyAddBodySchema<PasskeyResponse>(), input)).toEqual({
     response,
     passkeyName: "Key",
   });
   const unlock = passkeyUnlockBodySchema<PasskeyResponse>();
-  expect(unlock.parse({ response, bundle, baseVersion: 1 })).toEqual({
+  expect(vb.parse(unlock, { response, bundle, baseVersion: 1 })).toEqual({
     response,
     bundle,
     baseVersion: 1,
   });
-  expect(unlock.safeParse({ response, bundle, baseVersion: 0 }).success).toBe(false);
-  expect(dispatch.safeParse([]).success).toBe(false);
+  expect(vb.safeParse(unlock, { response, bundle, baseVersion: 0 }).success).toBe(false);
+  expect(vb.safeParse(dispatch, []).success).toBe(false);
 });
 
 it("keeps grant limits and optional/default device fields", () => {
   const keyUpdate = { bundle, baseVersion: 1, grants: [grant] };
-  expect(keysUpdateSchema.parse(keyUpdate)).toEqual(keyUpdate);
+  expect(vb.parse(keysUpdateSchema, keyUpdate)).toEqual(keyUpdate);
   expect(
-    keysUpdateSchema.safeParse({ ...keyUpdate, grants: Array<typeof grant>(65).fill(grant) }).success,
+    vb.safeParse(keysUpdateSchema, { ...keyUpdate, grants: Array<typeof grant>(65).fill(grant) }).success,
   ).toBe(false);
   const approval = { targetKeyFingerprint: fingerprint, grant };
-  expect(approveBodySchema.parse(approval)).toEqual({ ...approval, renewApproval: false });
-  expect(approveBodySchema.safeParse({ ...approval, renewApproval: null }).success).toBe(false);
+  expect(vb.parse(approveBodySchema, approval)).toEqual({ ...approval, renewApproval: false });
+  expect(vb.safeParse(approveBodySchema, { ...approval, renewApproval: null }).success).toBe(false);
   const recovery = { deviceProof, recoverySignature: deviceProof.signature };
-  expect(recoverVerifySchema.parse(recovery)).toEqual({ ...recovery, revokeOtherDevices: false });
+  expect(vb.parse(recoverVerifySchema, recovery)).toEqual({ ...recovery, revokeOtherDevices: false });
   expect(
-    recoverVerifySchema.parse({ ...recovery, revokeOtherDevices: true }).revokeOtherDevices,
+    vb.parse(recoverVerifySchema, { ...recovery, revokeOtherDevices: true }).revokeOtherDevices,
   ).toBe(true);
-  expect(recoverVerifySchema.safeParse({ ...recovery, grant: null }).success).toBe(false);
+  expect(vb.safeParse(recoverVerifySchema, { ...recovery, grant: null }).success).toBe(false);
   const registerRecovery = { ...recovery, recoveryPublicKey: fingerprint };
-  expect(registerRecoveryVerifySchema.parse(registerRecovery)).toEqual(registerRecovery);
+  expect(vb.parse(registerRecoveryVerifySchema, registerRecovery)).toEqual(registerRecovery);
   expect(
-    registerRecoveryVerifySchema.safeParse({ ...registerRecovery, recoveryPublicKey: "" }).success,
+    vb.safeParse(registerRecoveryVerifySchema, { ...registerRecovery, recoveryPublicKey: "" }).success,
   ).toBe(false);
-  expect(claimGrantSchema.parse({ deviceProof })).toEqual({ deviceProof });
-  expect(claimGrantSchema.safeParse({}).success).toBe(false);
-  expect(selfGrantSchema.parse({ grant })).toEqual({ grant });
-  expect(selfGrantSchema.safeParse({ grant: null }).success).toBe(false);
+  expect(vb.parse(claimGrantSchema, { deviceProof })).toEqual({ deviceProof });
+  expect(vb.safeParse(claimGrantSchema, {}).success).toBe(false);
+  expect(vb.parse(selfGrantSchema, { grant })).toEqual({ grant });
+  expect(vb.safeParse(selfGrantSchema, { grant: null }).success).toBe(false);
 });
 
 it("preserves stricter workspace requests and invitation defaults", () => {
   const workspace = { id, ownerId: id, access, metadata: manifest };
-  expect(workspaceCreateSchema.parse({ ...workspace, role: "viewer" })).toEqual(workspace);
-  expect(workspaceCreateSchema.safeParse({ ...workspace, access: undefined }).success).toBe(false);
-  expect(workspaceUpdateSchema.parse({ metadata: manifest })).toEqual({ metadata: manifest });
-  expect(workspaceUpdateSchema.safeParse({ metadata: null }).success).toBe(false);
+  expect(vb.parse(workspaceCreateSchema, { ...workspace, role: "viewer" })).toEqual(workspace);
+  expect(vb.safeParse(workspaceCreateSchema, { ...workspace, access: undefined }).success).toBe(false);
+  expect(vb.parse(workspaceUpdateSchema, { metadata: manifest })).toEqual({ metadata: manifest });
+  expect(vb.safeParse(workspaceUpdateSchema, { metadata: null }).success).toBe(false);
   const stop = { access, metadata: manifest, baseVersion: 100 };
-  expect(workspaceStopSharingSchema.parse(stop)).toEqual(stop);
-  expect(workspaceStopSharingSchema.safeParse({ ...stop, baseVersion: 101 }).success).toBe(false);
-  expect(workspaceMemberUpdateSchema.parse({ role: "viewer" })).toEqual({ role: "viewer" });
-  expect(workspaceMemberUpdateSchema.safeParse({ role: "owner" }).success).toBe(false);
-  expect(invitationTokenSchema.parse(invitation)).toEqual(invitation);
-  expect(invitationTokenSchema.safeParse({ ...invitation, token: "" }).success).toBe(false);
-  expect(workspaceJoinSchema.parse({ ...invitation, access })).toEqual({ ...invitation, access });
+  expect(vb.parse(workspaceStopSharingSchema, stop)).toEqual(stop);
+  expect(vb.safeParse(workspaceStopSharingSchema, { ...stop, baseVersion: 101 }).success).toBe(false);
+  expect(vb.parse(workspaceMemberUpdateSchema, { role: "viewer" })).toEqual({ role: "viewer" });
+  expect(vb.safeParse(workspaceMemberUpdateSchema, { role: "owner" }).success).toBe(false);
+  expect(vb.parse(invitationTokenSchema, invitation)).toEqual(invitation);
+  expect(vb.safeParse(invitationTokenSchema, { ...invitation, token: "" }).success).toBe(false);
+  expect(vb.parse(workspaceJoinSchema, { ...invitation, access })).toEqual({ ...invitation, access });
   const create = { ...invitation, encryptedKey: manifest };
-  expect(workspaceInvitationCreateSchema.parse(create)).toEqual({
+  expect(vb.parse(workspaceInvitationCreateSchema, create)).toEqual({
     ...create,
     keyVersion: 1,
     role: "editor",
   });
-  expect(workspaceInvitationCreateSchema.safeParse({ ...create, role: null }).success).toBe(false);
+  expect(vb.safeParse(workspaceInvitationCreateSchema, { ...create, role: null }).success).toBe(false);
 });
 
 it("preserves Turnstile limits and sync query coercion", () => {
-  expect(turnstileVerifySchema.parse({ token: "x" })).toEqual({ token: "x" });
-  expect(turnstileVerifySchema.safeParse({ token: "" }).success).toBe(false);
-  expect(turnstileVerifySchema.safeParse({ token: "x".repeat(2049) }).success).toBe(false);
-  expect(syncCursorSchema.parse("0")).toBe(0);
-  expect(syncCursorSchema.parse("12")).toBe(12);
-  expect(syncCursorSchema.safeParse("-1").success).toBe(false);
-  expect(syncCursorSchema.safeParse("1.5").success).toBe(false);
-  expect(syncStreamSchema.parse(undefined)).toBeUndefined();
-  expect(syncStreamSchema.parse("navigation")).toBe("navigation");
-  expect(syncStreamSchema.parse(id)).toBe(id);
-  expect(syncStreamSchema.safeParse("invalid").success).toBe(false);
-  expect(syncWorkspaceSchema.parse(undefined)).toBeUndefined();
-  expect(syncWorkspaceSchema.parse(id)).toBe(id);
-  expect(syncWorkspaceSchema.safeParse(null).success).toBe(false);
+  expect(vb.parse(turnstileVerifySchema, { token: "x" })).toEqual({ token: "x" });
+  expect(vb.safeParse(turnstileVerifySchema, { token: "" }).success).toBe(false);
+  expect(vb.safeParse(turnstileVerifySchema, { token: "x".repeat(2049) }).success).toBe(false);
+  expect(vb.parse(syncCursorSchema, "0")).toBe(0);
+  expect(vb.parse(syncCursorSchema, "12")).toBe(12);
+  expect(vb.safeParse(syncCursorSchema, "-1").success).toBe(false);
+  expect(vb.safeParse(syncCursorSchema, "1.5").success).toBe(false);
+  expect(vb.parse(syncStreamSchema, undefined)).toBeUndefined();
+  expect(vb.parse(syncStreamSchema, "navigation")).toBe("navigation");
+  expect(vb.parse(syncStreamSchema, id)).toBe(id);
+  expect(vb.safeParse(syncStreamSchema, "invalid").success).toBe(false);
+  expect(vb.parse(syncWorkspaceSchema, undefined)).toBeUndefined();
+  expect(vb.parse(syncWorkspaceSchema, id)).toBe(id);
+  expect(vb.safeParse(syncWorkspaceSchema, null).success).toBe(false);
 });

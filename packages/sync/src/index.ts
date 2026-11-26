@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { api, ApiError } from "@veylo/api-client";
 import {
   type EncryptedItem,
@@ -18,8 +19,8 @@ function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
     event.item.revisionId !== queued.id ||
     event.item.id !== queued.item.id ||
     event.version !== queued.baseVersion + 1 ||
-    JSON.stringify(encryptedItemSchema.parse(event.item)) !==
-      JSON.stringify(encryptedItemSchema.parse(queued.item))
+    JSON.stringify(vb.parse(encryptedItemSchema, event.item)) !==
+      JSON.stringify(vb.parse(encryptedItemSchema, queued.item))
   )
     throw new Error("同期応答が送信した変更と一致しません");
 }
@@ -68,7 +69,7 @@ async function recordConflict(
   validate?: ValidateItem,
 ) {
   if (!(error instanceof ApiError) || error.status !== 409) throw error;
-  const conflict = conflictSchema.parse(error.data);
+  const conflict = vb.parse(conflictSchema, error.data);
   const remote = conflict.item;
   if (remote.id !== mutation.item.id || remote.vaultId !== mutation.item.vaultId)
     throw new Error("同期応答が送信した変更と一致しません");

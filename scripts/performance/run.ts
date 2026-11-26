@@ -84,9 +84,9 @@ function observeHttp(page: Page, http: Promise<HttpSample>[], pulledCursors: Set
   page.on("websocket", (socket) => {
     socket.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string") return;
-      const parsed = pageSocketMessageSchema.safeParse(JSON.parse(payload));
-      if (!parsed.success || parsed.data.type !== "history") return;
-      for (const event of parsed.data.history.events) pulledCursors.add(event.cursor);
+      const parsed = v.safeParse(pageSocketMessageSchema, JSON.parse(payload));
+      if (!parsed.success || parsed.output.type !== "history") return;
+      for (const event of parsed.output.history.events) pulledCursors.add(event.cursor);
     });
   });
   page.on("requestfinished", (request) => {
@@ -107,7 +107,7 @@ function observeHttp(page: Page, http: Promise<HttpSample>[], pulledCursors: Set
         }
         if (request.method() === "GET" && url.pathname === "/api/sync" && response.ok()) {
           const schema = url.searchParams.has("stream") ? streamPageSchema : pullSchema;
-          const pulled = schema.parse(await response.json());
+          const pulled = v.parse(schema, await response.json());
           sample.events = pulled.events.length;
           for (const event of pulled.events) pulledCursors.add(event.cursor);
         }

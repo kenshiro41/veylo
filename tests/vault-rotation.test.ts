@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   connect,
@@ -55,7 +56,7 @@ it.each([false, true])(
         return Response.json({ id: original.id });
       }
       if (init?.method === "POST") {
-        const body = mutationSchema.parse(jsonBody(init));
+        const body = vb.parse(mutationSchema, jsonBody(init));
         expect(body.item.keyVersion).toBe(2);
         const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
         events.push(event);
@@ -105,7 +106,7 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
     if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
     if (path === "/api/workspaces") return Response.json([]);
     if (init?.method === "POST") {
-      const body = mutationSchema.parse(jsonBody(init));
+      const body = vb.parse(mutationSchema, jsonBody(init));
       expect(body.item.keyVersion).toBe(2);
       if (body.baseVersion === 0)
         return Response.json({ item: original, version: 1 }, { status: 409 });

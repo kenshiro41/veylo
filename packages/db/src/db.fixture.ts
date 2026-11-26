@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { afterAll, beforeAll, vi } from "vite-plus/test";
 import { type Mutation, keyBundleSchema } from "@veylo/shared";
 import { d1, disposeD1, initD1 } from "../../../tests/fixtures/d1";
@@ -14,7 +15,7 @@ const afterAllFixture2 = async () => {
 export const accounts = new D1AccountRepository(d1);
 export const items = new D1ItemRepository(d1);
 export async function register(history = 0) {
-  const bundle = keyBundleSchema.parse({
+  const bundle = vb.parse(keyBundleSchema, {
     ...legacy.bundle,
     id: crypto.randomUUID(),
     vaults: legacy.bundle.vaults.map((v) => ({

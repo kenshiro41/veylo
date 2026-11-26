@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
@@ -159,9 +160,9 @@ export class VaultCore {
   private watchSelection(connection: VaultSocket, vaultId: string) {
     return useVault.subscribe((next, previous) => {
       const currentSelected =
-        next.selected && idSchema.safeParse(next.selected).success ? next.selected : null;
+        next.selected && vb.safeParse(idSchema, next.selected).success ? next.selected : null;
       const prevSelected =
-        previous.selected && idSchema.safeParse(previous.selected).success
+        previous.selected && vb.safeParse(idSchema, previous.selected).success
           ? previous.selected
           : null;
       if (

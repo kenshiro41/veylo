@@ -1,5 +1,6 @@
+import { checkedObject } from "@veylo/shared/validation";
 import { expect, it, vi } from "vite-plus/test";
-import { z } from "zod";
+import * as vb from "valibot";
 import {
   backup,
   createWorkspace,
@@ -44,7 +45,7 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   const item = { ...createItem(), title: "personal only" };
   await save(item);
   const shared = await newWorkspace(initial.bundle, initial.keys, "チーム");
-  const cached = workspaceSchema.array().parse(requireValue(await db.meta.get("workspaces")).value);
+  const cached = vb.parse(vb.array(workspaceSchema), requireValue(await db.meta.get("workspaces")).value);
   await db.meta.put({ key: "workspaces", value: [...cached, shared] });
   await lockVault();
   expect(useVault.getState().workspaces).toEqual([]);
@@ -255,11 +256,9 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   const fetch = mockApi((path, body) => {
     if (path === "/api/keys") return { bundle: useVault.getState().bundle, version: 1 };
     if (path.startsWith("/api/sync")) return { events: [], cursor: 0, more: false };
-    if (path === "/api/workspaces") created = workspaceSchema.parse(body);
+    if (path === "/api/workspaces") created = vb.parse(workspaceSchema, body);
     if (path.endsWith("/invitations"))
-      invitation = z
-        .object({ id: idSchema, token: z.string(), encryptedKey: envelopeSchema })
-        .parse(body);
+      invitation = vb.parse(checkedObject({ id: idSchema, token: vb.string(), encryptedKey: envelopeSchema }), body);
     if (path === "/api/workspaces/invitations/preview")
       return { ...created, encryptedKey: requireValue(invitation).encryptedKey };
     return {};

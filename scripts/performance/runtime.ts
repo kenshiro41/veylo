@@ -238,7 +238,7 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
       .first<string>("ciphertext");
     const value = await decryptItem(
       key,
-      encryptedItemSchema.parse(JSON.parse(requireValue(ciphertext))),
+      v.parse(encryptedItemSchema, JSON.parse(requireValue(ciphertext))),
     );
     const crdtFieldsSchema = v.object({ crdt: v.optional(v.object({ state: v.string() })) });
     const { crdt } = v.parse(

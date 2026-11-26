@@ -1,48 +1,41 @@
-import { z } from "zod";
+import { checkedObject, checkedVariant } from "./validation";
+import * as vb from "valibot";
 import { type Envelope, envelopeSchema, idSchema } from "./primitives";
 
-export const devicePublicKeySchema = z
-  .string()
-  .min(40)
-  .max(256)
-  .regex(/^[A-Za-z0-9_-]+$/);
+export const devicePublicKeySchema = vb.pipe(vb.string(), vb.minLength(40), vb.maxLength(256), vb.regex(/^[A-Za-z0-9_-]+$/));
 
-export const signatureSchema = z
-  .string()
-  .min(64)
-  .max(160)
-  .regex(/^[A-Za-z0-9_-]+$/);
+export const signatureSchema = vb.pipe(vb.string(), vb.minLength(64), vb.maxLength(160), vb.regex(/^[A-Za-z0-9_-]+$/));
 
-export const fingerprintSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const fingerprintSchema = vb.pipe(vb.string(), vb.regex(/^[A-Za-z0-9_-]{43}$/));
 
-export const approvalRequestSchema = z.object({
+export const approvalRequestSchema = checkedObject({
   userId: idSchema,
   deviceId: idSchema,
   fingerprint: fingerprintSchema,
   nonce: fingerprintSchema,
 });
 
-const devicePinSchema = z.object({
+const devicePinSchema = checkedObject({
   id: idSchema,
   signPublicKey: devicePublicKeySchema,
   encryptPublicKey: devicePublicKeySchema,
   keyFingerprint: fingerprintSchema,
 });
 
-export const deviceTrustSchema = z.object({
-  pins: z.array(devicePinSchema),
-  revoked: z.array(idSchema),
+export const deviceTrustSchema = checkedObject({
+  pins: vb.array(devicePinSchema),
+  revoked: vb.array(idSchema),
 });
 
-export const recoveryPublicKeySchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const recoveryPublicKeySchema = vb.pipe(vb.string(), vb.regex(/^[A-Za-z0-9_-]{43}$/));
 
-export const deviceStatusSchema = z.enum(["pending", "approved", "revoked", "rejected"]);
-export type DeviceStatus = z.infer<typeof deviceStatusSchema>;
+export const deviceStatusSchema = vb.picklist(["pending", "approved", "revoked", "rejected"]);
+export type DeviceStatus = vb.InferOutput<typeof deviceStatusSchema>;
 
-export const passkeyDeviceTypeSchema = z.enum(["singleDevice", "multiDevice"]).nullable();
-export type PasskeyDeviceType = z.infer<typeof passkeyDeviceTypeSchema>;
+export const passkeyDeviceTypeSchema = vb.nullable(vb.picklist(["singleDevice", "multiDevice"]));
+export type PasskeyDeviceType = vb.InferOutput<typeof passkeyDeviceTypeSchema>;
 
-export const deviceProofPurposeSchema = z.enum([
+export const deviceProofPurposeSchema = vb.picklist([
   "register",
   "login",
   "reauth",
@@ -51,79 +44,79 @@ export const deviceProofPurposeSchema = z.enum([
   "device-enroll",
   "register-recovery",
 ]);
-export type DeviceProofPurpose = z.infer<typeof deviceProofPurposeSchema>;
+export type DeviceProofPurpose = vb.InferOutput<typeof deviceProofPurposeSchema>;
 
-export const deviceProofSchema = z.object({
+export const deviceProofSchema = checkedObject({
   deviceId: idSchema,
   signPublicKey: devicePublicKeySchema,
   encryptPublicKey: devicePublicKeySchema,
   signature: signatureSchema,
 });
-export type DeviceProof = z.infer<typeof deviceProofSchema>;
+export type DeviceProof = vb.InferOutput<typeof deviceProofSchema>;
 
-export const deviceKeyGrantSchema = z.object({
+export const deviceKeyGrantSchema = checkedObject({
   id: idSchema,
   targetDeviceId: idSchema,
   approverDeviceId: idSchema,
-  approverKind: z.enum(["device", "recovery"]),
-  accessKeyVersion: z.number().int().positive(),
+  approverKind: vb.picklist(["device", "recovery"]),
+  accessKeyVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
   ephemeralPublicKey: devicePublicKeySchema,
   wrappedKey: envelopeSchema,
   signature: signatureSchema,
-  createdAt: z.number().int().nonnegative(),
+  createdAt: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)),
 });
-export type DeviceKeyGrant = z.infer<typeof deviceKeyGrantSchema>;
+export type DeviceKeyGrant = vb.InferOutput<typeof deviceKeyGrantSchema>;
 
-export const deviceGrantClaimResponseSchema = z.object({
+export const deviceGrantClaimResponseSchema = checkedObject({
   grant: deviceKeyGrantSchema,
-  approverSignPublicKey: devicePublicKeySchema.nullable(),
-  recoveryPublicKey: recoveryPublicKeySchema.nullable(),
+  approverSignPublicKey: vb.nullable(devicePublicKeySchema),
+  recoveryPublicKey: vb.nullable(recoveryPublicKeySchema),
   targetSignPublicKey: devicePublicKeySchema,
   targetEncryptPublicKey: devicePublicKeySchema,
 });
-export type DeviceGrantClaimResponse = z.infer<typeof deviceGrantClaimResponseSchema>;
+export type DeviceGrantClaimResponse = vb.InferOutput<typeof deviceGrantClaimResponseSchema>;
 
-export const deviceChallengeSchema = z.object({
-  challenge: z.string().min(1),
+export const deviceChallengeSchema = checkedObject({
+  challenge: vb.pipe(vb.string(), vb.minLength(1)),
   deviceId: idSchema,
-  enrollDeviceKey: z.boolean().optional(),
+  enrollDeviceKey: vb.optional(vb.boolean()),
 });
-export type DeviceChallenge = z.infer<typeof deviceChallengeSchema>;
+export type DeviceChallenge = vb.InferOutput<typeof deviceChallengeSchema>;
 
-export const passkeyRevokeResponseSchema = z.object({
-  ok: z.literal(true).optional(),
-  sessionEnded: z.boolean().optional(),
+export const passkeyRevokeResponseSchema = checkedObject({
+  ok: vb.optional(vb.literal(true)),
+  sessionEnded: vb.optional(vb.boolean()),
 });
-export type PasskeyRevokeResponse = z.infer<typeof passkeyRevokeResponseSchema>;
+export type PasskeyRevokeResponse = vb.InferOutput<typeof passkeyRevokeResponseSchema>;
 
-export const deviceRecoverResponseSchema = z.object({
-  approved: z.literal(true),
-  revokedOtherDevices: z.boolean(),
+export const deviceRecoverResponseSchema = checkedObject({
+  approved: vb.literal(true),
+  revokedOtherDevices: vb.boolean(),
 });
-export type DeviceRecoverResponse = z.infer<typeof deviceRecoverResponseSchema>;
+export type DeviceRecoverResponse = vb.InferOutput<typeof deviceRecoverResponseSchema>;
 
-export const deviceSocketMessageSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("status"),
-    role: z.enum(["approved", "pending"]),
-    hasPending: z.boolean().optional(),
-    status: deviceStatusSchema.optional(),
+export const deviceSocketMessageSchema = checkedVariant("type", [
+  vb.object({
+    type: vb.literal("status"),
+    role: vb.picklist(["approved", "pending"]),
+    hasPending: vb.optional(vb.boolean()),
+    status: vb.optional(deviceStatusSchema),
   }),
-  z.object({
-    type: z.literal("devices"),
-    hasPending: z.boolean(),
+  vb.object({
+    type: vb.literal("devices"),
+    hasPending: vb.boolean(),
   }),
-  z.object({
-    type: z.literal("approval"),
-    status: z.enum(["approved", "rejected", "revoked"]),
+  vb.object({
+    type: vb.literal("approval"),
+    status: vb.picklist(["approved", "rejected", "revoked"]),
   }),
 ]);
-export type DeviceSocketMessage = z.infer<typeof deviceSocketMessageSchema>;
+export type DeviceSocketMessage = vb.InferOutput<typeof deviceSocketMessageSchema>;
 
 const VERIFICATION_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export function formatVerificationCode(fingerprint: string): string {
-  const parsed = fingerprintSchema.parse(fingerprint);
+  const parsed = vb.parse(fingerprintSchema, fingerprint);
   const bin = atob(parsed.replace(/-/g, "+").replace(/_/g, "/"));
   let bits = 0;
   let value = 0;

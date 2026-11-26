@@ -1,6 +1,7 @@
+import { checkedObject } from "@veylo/shared/validation";
 import { type WebSocket } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
+import * as vb from "valibot";
 import { type Mutation, eventSchema, idSchema } from "@veylo/shared";
 
 export interface RoomSocket {
@@ -14,31 +15,29 @@ export interface RoomContext {
   acceptWebSocket(socket: WebSocket): void;
   getWebSockets(): RoomSocket[];
 }
-export const connectionSchema = z.object({
-  sessionId: z.string(),
-  userId: z.string(),
-  pageId: z.string(),
-  workspaceId: z.string().optional(),
-  sessionExpiresAt: z.number(),
-  cursorNotifications: z.boolean().optional(),
-  selective: z.boolean().optional(),
-  subscribedPage: idSchema.nullable().optional(),
-  selection: z.number().int().positive().optional(),
+export const connectionSchema = checkedObject({
+  sessionId: vb.string(),
+  userId: vb.string(),
+  pageId: vb.string(),
+  workspaceId: vb.optional(vb.string()),
+  sessionExpiresAt: vb.pipe(vb.number(), vb.finite()),
+  cursorNotifications: vb.optional(vb.boolean()),
+  selective: vb.optional(vb.boolean()),
+  subscribedPage: vb.optional(vb.nullable(idSchema)),
+  selection: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1))),
 });
-export const notificationSchema = connectionSchema.extend({
-  cursor: z.number().int().positive(),
-  itemId: idSchema.optional(),
-  event: eventSchema.optional(),
-  previous: z.number().int().nonnegative().optional(),
-});
-export const workspaceNotification = connectionSchema.extend({ type: z.literal("workspace") });
+export const notificationSchema = checkedObject({ ...connectionSchema.pipe[1].entries, cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  itemId: vb.optional(idSchema),
+  event: vb.optional(eventSchema),
+  previous: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))), });
+export const workspaceNotification = checkedObject({ ...connectionSchema.pipe[1].entries, type: vb.literal("workspace") });
 export type RoomRequest = {
   url: string;
   method: string;
   headers: Pick<Headers, "get">;
   json(): Promise<unknown>;
 };
-export type Connection = z.infer<typeof connectionSchema>;
+export type Connection = vb.InferOutput<typeof connectionSchema>;
 export const scopeRoom = "scope";
 export function roomName({
   userId,
@@ -50,7 +49,7 @@ export function roomName({
 }
 export function recipientConnection(socket: RoomSocket) {
   try {
-    return connectionSchema.parse(socket.deserializeAttachment());
+    return vb.parse(connectionSchema, socket.deserializeAttachment());
   } catch {
     return null;
   }
@@ -83,7 +82,7 @@ const repositoryErrorStatus = new Map([
 ]);
 export function syncErrorStatus(error: unknown) {
   if (error instanceof HTTPException) return error.status;
-  if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
+  if (error instanceof vb.ValiError || error instanceof SyntaxError) return 400;
   return (error instanceof Error && repositoryErrorStatus.get(error.message)) || 500;
 }
 export function syncErrorCode(error: unknown) {

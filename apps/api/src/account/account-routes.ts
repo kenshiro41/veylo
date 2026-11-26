@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import {
@@ -139,13 +140,13 @@ accountRoutes.get("/api/keys", async (c) => {
 
 accountRoutes.post("/api/keys", async (c) => {
   recent(c);
-  const input = keysUpdateSchema.parse(await c.req.json());
+  const input = vb.parse(keysUpdateSchema, await c.req.json());
   const db = accounts(c, true);
   const userId = currentSession(c).userId;
   const current = await db.account(userId);
   if (!current || current.bundleVersion !== input.baseVersion)
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
-  const previous = keyBundleSchema.parse(current.bundle);
+  const previous = vb.parse(keyBundleSchema, current.bundle);
   if (!validKeyBundleTransition(userId, previous, input.bundle))
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
   await validateKeyUpdateOptions(c, { userId, current, input });

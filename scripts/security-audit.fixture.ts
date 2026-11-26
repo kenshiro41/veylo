@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { type D1Database } from "@cloudflare/workers-types";
 import { requireValue } from "../tests/fixtures/required";
 import { afterAll, beforeAll, expect } from "bun:test";
@@ -62,7 +63,7 @@ const afterAllFixture2 = async () => {
   await runtime?.dispose();
 };
 export async function register(publicKey = "AAAA", credentialId = randomToken()) {
-  const bundle = keyBundleSchema.parse({
+  const bundle = vb.parse(keyBundleSchema, {
     ...legacy.bundle,
     id: crypto.randomUUID(),
     vaults: [{ ...legacy.bundle.vaults[0], id: crypto.randomUUID() }],

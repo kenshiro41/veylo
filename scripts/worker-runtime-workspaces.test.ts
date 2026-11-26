@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import {
   registerFixtureHooks,
   db,
@@ -54,7 +55,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
     });
     const status = receive(member, "status");
     member.send("ping");
-    const initialStatus = syncStatusSchema.parse(JSON.parse(await status));
+    const initialStatus = vb.parse(syncStatusSchema, JSON.parse(await status));
     expect(initialStatus.cursor).toBeGreaterThan(0);
     await confirmDowngrade(memberPath, { item, asset, member, memberHeaders });
     const unused = await rotateWorkspaceAfterRevocation({
@@ -201,12 +202,10 @@ async function confirmViewerAndGrantEdit(
   headers: { Cookie: string },
   envelope: (typeof legacy.bundle.vaults)[number]["master"],
 ) {
-  const workspaces = workspaceSchema
-    .array()
-    .parse(await (await request("/workspaces", { headers })).json());
+  const workspaces = vb.parse(vb.array(workspaceSchema), await (await request("/workspaces", { headers })).json());
   expect(workspaces.find((w) => w.id === workspaceId)?.role).toBe("viewer");
   const path = `/workspaces/${workspaceId}/members`;
-  const rows = workspaceMemberSchema.array().parse(await (await request(path)).json());
+  const rows = vb.parse(vb.array(workspaceMemberSchema), await (await request(path)).json());
   const memberPath = `${path}/${requireValue(rows[0]).id}`;
   expect((await request(path, { headers })).status).toBe(403);
   const update = { method: "PUT", body: JSON.stringify({ role: "editor" }) };
@@ -289,16 +288,18 @@ async function confirmSharedPageAndAttachment({
   member.send(JSON.stringify({ id: item.revisionId, baseVersion: 0, item }));
   const saved = eventMessage(await ack);
   expect(saved.item).toEqual(item);
-  expect(pageSocketMessageSchema.parse(JSON.parse(await event))).toEqual({
+  expect(vb.parse(pageSocketMessageSchema, JSON.parse(await event))).toEqual({
     type: "sync",
     pageId: sharedPage,
     cursor: saved.cursor,
   });
-  const shared = pullSchema.parse(
+  const shared = vb.parse(
+    pullSchema,
     await (await request(`/sync?workspace=${workspaceId}`, { headers: memberHeaders })).json(),
   );
   expect(shared.events.map((e) => e.item)).toEqual([item]);
-  const personal = pullSchema.parse(
+  const personal = vb.parse(
+    pullSchema,
     await (await request("/sync", { headers: memberHeaders })).json(),
   );
   expect(personal.events).toEqual([]);

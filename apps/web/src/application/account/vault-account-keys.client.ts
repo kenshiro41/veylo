@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import {
   assertPasskey,
   reauthenticate,
@@ -227,7 +228,7 @@ export class VaultAccountKeys {
   }
 
   pendingKeys = async () =>
-    keyResponseSchema.optional().parse((await db.meta.get("pendingKeys"))?.value);
+    vb.parse(vb.optional(keyResponseSchema), (await db.meta.get("pendingKeys"))?.value);
 
   connectKeys = async () => {
     const session = useVault.getState().session;

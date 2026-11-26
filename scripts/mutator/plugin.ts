@@ -93,7 +93,9 @@ const numericBoundary = defineMutator({
     }
     if (
       node.type === "CallExpression" &&
-      isMemberProperty(node.callee, "max") &&
+      (isMemberProperty(node.callee, "max") ||
+        isValibotCall(node, "maxLength") ||
+        isValibotCall(node, "maxValue")) &&
       Array.isArray(node.arguments) &&
       isNumericLiteral(node.arguments[0]) &&
       Number.isInteger(node.arguments[0].value) &&
@@ -104,42 +106,42 @@ const numericBoundary = defineMutator({
   },
 });
 
-const zodContracts = defineMutator({
-  name: "ZodContracts",
+function isValibotCall(node: unknown, name: string): node is AstNode {
+  if (!node || typeof node !== "object") return false;
+  const call = node as AstNode;
+  return (
+    call.type === "CallExpression" &&
+    isMemberProperty(call.callee, name) &&
+    (isIdentifier(call.callee.object, "vb") || isIdentifier(call.callee.object, "v"))
+  );
+}
+
+const valibotContracts = defineMutator({
+  name: "ValibotContracts",
   visit(node, ctx) {
     if (node.type !== "CallExpression") return;
-    const args = Array.isArray(node.arguments) ? node.arguments : [];
-    if (
-      isMemberProperty(node.callee, "literal") &&
-      isIdentifier(node.callee.object, "z") &&
-      args.length === 1 &&
-      isNumericLiteral(args[0])
-    ) {
-      return [{ replacement: "z.number()" }];
+    const args = Array.isArray(node.arguments) ? (node.arguments as AstNode[]) : [];
+    if (isValibotCall(node, "literal") && args.length === 1 && isNumericLiteral(args[0])) {
+      const namespace = ctx.text((node.callee as AstNode).object as AstNode);
+      return [{ replacement: `${namespace}.pipe(${namespace}.number(), ${namespace}.finite())` }];
+    }
+    if (isValibotCall(node, "pipe") && args.length > 1) {
+      if (args.length === 2 && isIdentifier(args[0], "b64") && isValibotCall(args[1], "length")) {
+        return [{ replacement: "b64" }];
+      }
+      const integer = args.findIndex((arg) => isValibotCall(arg, "safeInteger"));
+      if (integer > 0) {
+        const remaining = args.filter((_, index) => index !== integer).map((arg) => ctx.text(arg));
+        return [{ replacement: `${ctx.text(node.callee as AstNode)}(${remaining.join(", ")})` }];
+      }
     }
     if (
-      isMemberProperty(node.callee, "int") &&
-      args.length === 0 &&
-      node.callee.object &&
-      typeof node.callee.object === "object"
+      isValibotCall(node, "parse") &&
+      args.length === 2 &&
+      isIdentifier(args[0]) &&
+      String(args[0].name).endsWith("Schema")
     ) {
-      return [{ replacement: ctx.text(node.callee.object as AstNode) }];
-    }
-    if (
-      isMemberProperty(node.callee, "length") &&
-      args.length === 1 &&
-      isNumericLiteral(args[0]) &&
-      isIdentifier(node.callee.object, "b64")
-    ) {
-      return [{ replacement: ctx.text(node.callee.object) }];
-    }
-    if (
-      isMemberProperty(node.callee, "parse") &&
-      args.length === 1 &&
-      isIdentifier(node.callee.object) &&
-      String(node.callee.object.name).endsWith("Schema")
-    ) {
-      return [{ replacement: ctx.text(args[0] as AstNode) }];
+      return [{ replacement: ctx.text(args[1]) }];
     }
   },
 });
@@ -321,7 +323,7 @@ export default definePlugin({
   mutators: [
     comparatorSwap,
     numericBoundary,
-    zodContracts,
+    valibotContracts,
     drizzlePredicates,
     sqlTemplatePredicates,
     awaitAndPromiseControl,

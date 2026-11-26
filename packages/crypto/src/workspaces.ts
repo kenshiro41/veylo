@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import {
   requireValue,
   type KeyBundle,
@@ -62,7 +63,7 @@ export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, worksp
   }
 }
 export async function encryptWorkspaceName(key: CryptoKey, id: string, name: string) {
-  return seal(key, encoder.encode(workspaceNameSchema.parse(name)), workspaceAAD(id, "name"));
+  return seal(key, encoder.encode(vb.parse(workspaceNameSchema, name)), workspaceAAD(id, "name"));
 }
 export async function decryptWorkspaceName(
   key: CryptoKey,
@@ -72,7 +73,8 @@ export async function decryptWorkspaceName(
   if (!workspace.metadata) return "マイワークスペース"; // v1 names have no keyVersion; retained VMKs also recover names made before rotation.
   for (let index = 0; ; index++) {
     try {
-      return workspaceNameSchema.parse(
+      return vb.parse(
+        workspaceNameSchema,
         new TextDecoder().decode(
           await open(
             index === 0 ? key : previous[index - 1],

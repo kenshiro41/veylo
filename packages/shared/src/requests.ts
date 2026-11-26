@@ -1,4 +1,5 @@
-import { z } from "zod";
+import { checkedObject } from "./validation";
+import * as vb from "valibot";
 import {
   deviceKeyGrantSchema,
   deviceProofSchema,
@@ -19,164 +20,159 @@ import { envelopeSchema, idSchema } from "./primitives";
 // WebAuthn's ceremony-specific verification remains on the server. This guard
 // preserves the existing opaque JSON object check without importing its SDK.
 const passkeyResponseSchema = <T>() =>
-  z.custom<T>((v) => !!v && typeof v === "object" && !Array.isArray(v));
-const passkeyNameSchema = z.string().trim().max(100);
+  vb.custom<T>((v) => !!v && typeof v === "object" && !Array.isArray(v));
+const passkeyNameSchema = vb.pipe(vb.string(), vb.trim(), vb.maxLength(100));
 
-export const turnstileVerifySchema = z.object({ token: z.string().min(1).max(2048) });
-export type TurnstileVerifyBody = z.input<typeof turnstileVerifySchema>;
+export const turnstileVerifySchema = checkedObject({ token: vb.pipe(vb.string(), vb.minLength(1), vb.maxLength(2048)) });
+export type TurnstileVerifyBody = vb.InferInput<typeof turnstileVerifySchema>;
 
-export const loginOptionsBodySchema = z.object({
-  expectedUserId: idSchema.optional(),
-  knownDeviceId: idSchema.nullable().optional(),
+export const loginOptionsBodySchema = checkedObject({
+  expectedUserId: vb.optional(idSchema),
+  knownDeviceId: vb.optional(vb.nullable(idSchema)),
 });
-export type LoginOptionsBody = z.input<typeof loginOptionsBodySchema>;
+export type LoginOptionsBody = vb.InferInput<typeof loginOptionsBodySchema>;
 
 export const authVerifyBodySchema = <T>() =>
-  z.object({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
-export type AuthVerifyBody = z.input<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
+  checkedObject({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
+export type AuthVerifyBody = vb.InferInput<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
 
-export const registerOptionsSchema = z.object({ bundleId: idSchema });
-export type RegisterOptionsBody = z.input<typeof registerOptionsSchema>;
+export const registerOptionsSchema = checkedObject({ bundleId: idSchema });
+export type RegisterOptionsBody = vb.InferInput<typeof registerOptionsSchema>;
 
-const syncedKeyBundleSchema = keyBundleSchema.refine(
-  (
-    bundle,
-  ): bundle is KeyBundle & {
-    kdf: null;
-    passkeyAccess: NonNullable<KeyBundle["passkeyAccess"]>;
-  } => bundle.kdf === null && Boolean(bundle.passkeyAccess),
+export type SyncedKeyBundle = KeyBundle & {
+  kdf: null;
+  passkeyAccess: NonNullable<KeyBundle["passkeyAccess"]>;
+};
+const syncedKeyBundleSchema = vb.pipe(
+  keyBundleSchema,
+  vb.check((bundle) => bundle.kdf === null && Boolean(bundle.passkeyAccess)),
+  vb.transform((bundle) => bundle as SyncedKeyBundle),
 );
 
-export type SyncedKeyBundle = z.output<typeof syncedKeyBundleSchema>;
-
 export const registerVerifySchema = <T>() =>
-  z.object({
+  checkedObject({
     response: passkeyResponseSchema<T>(),
     bundle: syncedKeyBundleSchema,
     deviceProof: deviceProofSchema,
     recoveryPublicKey: recoveryPublicKeySchema,
-    passkeyName: passkeyNameSchema.optional(),
+    passkeyName: vb.optional(passkeyNameSchema),
     deviceGrant: deviceKeyGrantSchema,
   });
 // Existing callers send a normalized KeyBundle. The server additionally
 // enforces the registration-only synchronized bundle refinement.
 export type RegisterVerifyBody = Omit<
-  z.input<ReturnType<typeof registerVerifySchema<PasskeyResponse>>>,
+  vb.InferInput<ReturnType<typeof registerVerifySchema<PasskeyResponse>>>,
   "bundle"
 > & { bundle: KeyBundle };
 
 export const passkeyAddBodySchema = <T>() =>
-  z.object({
+  checkedObject({
     response: passkeyResponseSchema<T>(),
-    passkeyName: passkeyNameSchema.optional(),
+    passkeyName: vb.optional(passkeyNameSchema),
   });
 export type PasskeyAddBody =
   | PasskeyResponse
-  | z.input<ReturnType<typeof passkeyAddBodySchema<PasskeyResponse>>>;
+  | vb.InferInput<ReturnType<typeof passkeyAddBodySchema<PasskeyResponse>>>;
 
 export const passkeyUnlockBodySchema = <T>() =>
-  z.object({
+  checkedObject({
     response: passkeyResponseSchema<T>(),
     bundle: keyBundleSchema,
-    baseVersion: z.number().int().positive(),
-    passkeyName: passkeyNameSchema.optional(),
+    baseVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+    passkeyName: vb.optional(passkeyNameSchema),
   });
-export type PasskeyUnlockBody = z.output<ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>>;
+export type PasskeyUnlockBody = vb.InferOutput<ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>>;
 
 // Preserve the server's legacy/raw versus wrapped dispatch before applying
 // the branch-specific schema, including malformed bundle/baseVersion values.
 export const passkeyVerifyBodySchema = <T>() =>
   passkeyResponseSchema<
-    T | (z.input<ReturnType<typeof passkeyAddBodySchema<T>>> & {
+    T | (vb.InferInput<ReturnType<typeof passkeyAddBodySchema<T>>> & {
       bundle?: unknown;
       baseVersion?: unknown;
     })
   >();
 
-export const keysUpdateSchema = z.object({
+export const keysUpdateSchema = checkedObject({
   bundle: keyBundleSchema,
-  baseVersion: z.number().int().positive(),
-  recoveryPublicKey: recoveryPublicKeySchema.optional(),
-  nextAccessKeyVersion: z.number().int().positive().optional(),
-  grants: z.array(deviceKeyGrantSchema).max(64).optional(),
+  baseVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  recoveryPublicKey: vb.optional(recoveryPublicKeySchema),
+  nextAccessKeyVersion: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1))),
+  grants: vb.optional(vb.pipe(vb.array(deviceKeyGrantSchema), vb.maxLength(64))),
 });
-export type KeysUpdateBody = z.output<typeof keysUpdateSchema>;
+export type KeysUpdateBody = vb.InferOutput<typeof keysUpdateSchema>;
 
-export const approveBodySchema = z.object({
+export const approveBodySchema = checkedObject({
   targetKeyFingerprint: fingerprintSchema,
-  expectedAccessKeyVersion: z.number().int().positive().optional(),
-  renewApproval: z.boolean().default(false),
+  expectedAccessKeyVersion: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1))),
+  renewApproval: vb.optional(vb.boolean(), false),
   grant: deviceKeyGrantSchema,
 });
-export type ApproveBody = z.input<typeof approveBodySchema>;
+export type ApproveBody = vb.InferInput<typeof approveBodySchema>;
 
-export const recoverVerifySchema = z.object({
+export const recoverVerifySchema = checkedObject({
   deviceProof: deviceProofSchema,
   recoverySignature: signatureSchema,
-  revokeOtherDevices: z.boolean().default(false),
-  grant: deviceKeyGrantSchema.optional(),
+  revokeOtherDevices: vb.optional(vb.boolean(), false),
+  grant: vb.optional(deviceKeyGrantSchema),
 });
-export type RecoverVerifyBody = z.input<typeof recoverVerifySchema>;
+export type RecoverVerifyBody = vb.InferInput<typeof recoverVerifySchema>;
 
-export const registerRecoveryVerifySchema = z.object({
+export const registerRecoveryVerifySchema = checkedObject({
   recoveryPublicKey: recoveryPublicKeySchema,
   deviceProof: deviceProofSchema,
   recoverySignature: signatureSchema,
 });
-export type RegisterRecoveryVerifyBody = z.input<typeof registerRecoveryVerifySchema>;
+export type RegisterRecoveryVerifyBody = vb.InferInput<typeof registerRecoveryVerifySchema>;
 
-export const claimGrantSchema = z.object({ deviceProof: deviceProofSchema });
-export type ClaimGrantBody = z.input<typeof claimGrantSchema>;
+export const claimGrantSchema = checkedObject({ deviceProof: deviceProofSchema });
+export type ClaimGrantBody = vb.InferInput<typeof claimGrantSchema>;
 
-export const selfGrantSchema = z.object({ grant: deviceKeyGrantSchema });
-export type SelfGrantBody = z.input<typeof selfGrantSchema>;
+export const selfGrantSchema = checkedObject({ grant: deviceKeyGrantSchema });
+export type SelfGrantBody = vb.InferInput<typeof selfGrantSchema>;
 
-export const workspaceCreateSchema = workspaceSchema
-  .pick({ id: true, ownerId: true })
-  .extend({ access: workspaceAccessSchema, metadata: envelopeSchema });
+export const workspaceCreateSchema = checkedObject({ ...vb.pick(workspaceSchema.pipe[1], ["id", "ownerId"]).entries, access: workspaceAccessSchema, metadata: envelopeSchema });
 
-export const workspaceUpdateSchema = z.object({ metadata: envelopeSchema });
+export const workspaceUpdateSchema = checkedObject({ metadata: envelopeSchema });
 // The original client permits nullable metadata from cached Workspace values;
 // keep that public type while the server continues rejecting null.
 export type WorkspaceUpdateBody = {
-  metadata: z.input<typeof workspaceUpdateSchema>["metadata"] | null;
+  metadata: vb.InferInput<typeof workspaceUpdateSchema>["metadata"] | null;
 };
 
-export const workspaceStopSharingSchema = z.object({
+export const workspaceStopSharingSchema = checkedObject({
   access: workspaceAccessSchema,
   metadata: envelopeSchema,
-  baseVersion: z.number().int().min(1).max(100),
+  baseVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1), vb.maxValue(100)),
 });
-export type WorkspaceStopSharingBody = z.input<typeof workspaceStopSharingSchema>;
+export type WorkspaceStopSharingBody = vb.InferInput<typeof workspaceStopSharingSchema>;
 
-export const workspaceMemberUpdateSchema = z.object({ role: workspaceRoleSchema });
-export type WorkspaceMemberUpdateBody = z.input<typeof workspaceMemberUpdateSchema>;
+export const workspaceMemberUpdateSchema = checkedObject({ role: workspaceRoleSchema });
+export type WorkspaceMemberUpdateBody = vb.InferInput<typeof workspaceMemberUpdateSchema>;
 
-export const invitationTokenSchema = z.object({
+export const invitationTokenSchema = checkedObject({
   id: idSchema,
-  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  token: vb.pipe(vb.string(), vb.regex(/^[A-Za-z0-9_-]{43}$/)),
 });
-export type InvitationTokenBody = z.input<typeof invitationTokenSchema>;
+export type InvitationTokenBody = vb.InferInput<typeof invitationTokenSchema>;
 
-export const workspaceInvitationCreateSchema = invitationTokenSchema.extend({
-  encryptedKey: envelopeSchema,
-  keyVersion: z.number().int().positive().default(1),
-  role: workspaceRoleSchema.default("editor"),
-});
+export const workspaceInvitationCreateSchema = checkedObject({ ...invitationTokenSchema.pipe[1].entries, encryptedKey: envelopeSchema,
+  keyVersion: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)), 1),
+  role: vb.optional(workspaceRoleSchema, "editor"), });
 // Keep the client's explicit keyVersion/role while accepting legacy omissions
 // at the server boundary.
-export type WorkspaceInvitationCreateBody = z.output<typeof workspaceInvitationCreateSchema>;
+export type WorkspaceInvitationCreateBody = vb.InferOutput<typeof workspaceInvitationCreateSchema>;
 
-export const workspaceJoinSchema = invitationTokenSchema.extend({ access: workspaceAccessSchema });
-export type WorkspaceJoinBody = z.input<typeof workspaceJoinSchema>;
+export const workspaceJoinSchema = checkedObject({ ...invitationTokenSchema.pipe[1].entries, access: workspaceAccessSchema });
+export type WorkspaceJoinBody = vb.InferInput<typeof workspaceJoinSchema>;
 
-export const syncCursorSchema = z.coerce.number().int().nonnegative();
-export const syncStreamSchema = z.union([z.literal("navigation"), idSchema]).optional();
-export const syncWorkspaceSchema = idSchema.optional();
-export type SyncCursor = z.output<typeof syncCursorSchema>;
-export type SyncWorkspace = z.output<typeof syncWorkspaceSchema>;
+export const syncCursorSchema = vb.pipe(vb.unknown(), vb.transform((input) => { try { return Number(input); } catch { return NaN; } }), vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0));
+export const syncStreamSchema = vb.optional(vb.union([vb.literal("navigation"), idSchema]));
+export const syncWorkspaceSchema = vb.optional(idSchema);
+export type SyncCursor = vb.InferOutput<typeof syncCursorSchema>;
+export type SyncWorkspace = vb.InferOutput<typeof syncWorkspaceSchema>;
 export type SyncStreamBody = {
   cursor: SyncCursor;
-  stream: NonNullable<z.output<typeof syncStreamSchema>>;
+  stream: NonNullable<vb.InferOutput<typeof syncStreamSchema>>;
   workspaceId?: SyncWorkspace;
 };

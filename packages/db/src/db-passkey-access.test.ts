@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { expect, it } from "vite-plus/test";
 import { keyBundleSchema, type KeyBundle } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
@@ -8,7 +9,7 @@ import { D1AccountRepository } from "./index";
 registerFixtureHooks();
 const envelope = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
 function withPasskeys(bundle: KeyBundle, ...ids: string[]) {
-  return keyBundleSchema.parse({
+  return vb.parse(keyBundleSchema, {
     ...bundle,
     kdf: null,
     passkeyAccess: {

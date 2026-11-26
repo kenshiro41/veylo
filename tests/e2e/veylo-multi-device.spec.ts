@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { type Browser, type CDPSession, expect, type Page, test } from "@playwright/test";
 import {
   deviceGrantClaimResponseSchema,
@@ -70,7 +71,7 @@ async function openNewDeviceContext(
   await expect(
     page.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
-  const session = sessionSchema.parse((await api(page, "/me")).body);
+  const session = vb.parse(sessionSchema, (await api(page, "/me")).body);
   const code = formatVerificationCode(requireValue(session.keyFingerprint));
   expect(session.approved).toBe(false);
   expect((await api(page, "/keys")).status).toBe(403);
@@ -179,9 +180,7 @@ test("synced passkey multi-device login, rejection, mutual approval, per-device 
   await expect(page.locator(".bn-editor")).toContainText("端末2リアルタイム");
 
   expect(
-    deviceSchema
-      .array()
-      .parse((await api(page, "/devices")).body)
+    vb.parse(vb.array(deviceSchema), (await api(page, "/devices")).body)
       .some((d) => d.id === rejected.deviceId && d.status === "rejected"),
   ).toBe(true);
   await device2.ctx.close();
@@ -302,7 +301,7 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
   });
   await page.route("**/api/devices", async (route) => {
     const response = await route.fetch();
-    const list = deviceSchema.array().parse(await response.json());
+    const list = vb.parse(vb.array(deviceSchema), await response.json());
     const tampered = list.map((d) =>
       d.id === device2.deviceId ? { ...d, encryptPublicKey: decoySpki } : d,
     );
@@ -330,7 +329,7 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
       await route.fulfill({ response });
       return;
     }
-    const payload = deviceGrantClaimResponseSchema.parse(await response.json());
+    const payload = vb.parse(deviceGrantClaimResponseSchema, await response.json());
     const tamperedPayload = {
       ...payload,
       grant: { ...payload.grant, signature: "A".repeat(86) },
@@ -428,7 +427,7 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
 
-  const keysAfter = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const keysAfter = vb.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(keysAfter.bundle.vaults[0]?.keyVersion).toBe(2);
   expect(keysAfter.bundle.passkeyAccess?.keyVersion).toBe(2);
   expect(keysAfter.bundle.passkeyAccess?.credentials).toHaveLength(1);
@@ -520,7 +519,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   const staleConfirmation = await approveDeviceFromLink(page, device4Link);
   await copyCredentials(initialAuth, device4.auth);
 
-  const keys = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const keys = vb.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(
     (await api(page, "/keys", { bundle: keys.bundle, baseVersion: keys.version })).status,
   ).toBe(200);
@@ -614,7 +613,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   await expect(rotation.getByRole("listitem").filter({ hasText: device2.code })).toHaveCount(0);
   await rotation.getByRole("button", { name: "メモの鍵を更新" }).click();
   await expect(page.getByText("個人保管庫の鍵を更新しました", { exact: true })).toBeVisible();
-  const keys = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const keys = vb.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(keys.bundle.passkeyAccess?.keyVersion).toBe(2);
   expect(keys.bundle.vaults.find((vault) => vault.kind === "notes")?.keyVersion).toBe(2);
 
@@ -623,7 +622,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   await expect(page.locator(".workspace-select button")).toHaveText("鍵を更新するチーム");
   await page.getByRole("button", { name: "全員への共有を停止して鍵を更新" }).click();
   await expect(page.getByText("共有を停止して鍵を更新しました", { exact: true })).toBeVisible();
-  const shared = workspaceSchema.array().parse((await api(page, "/workspaces")).body);
+  const shared = vb.parse(vb.array(workspaceSchema), (await api(page, "/workspaces")).body);
   expect(shared.find((workspace) => workspace.access)).toMatchObject({
     keyVersion: 2,
     access: { keyVersion: 2 },
@@ -809,7 +808,7 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   // Reloading device3 after interrupted self-grant leaves hasGrant: false; non-PRF Passkey unlock guides to recovery unlock
   await device3Page.reload();
   await human(device3Page);
-  expect(sessionSchema.parse((await api(device3Page, "/me")).body).hasGrant).toBe(false);
+  expect(vb.parse(sessionSchema, (await api(device3Page, "/me")).body).hasGrant).toBe(false);
   await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(device3Page.getByRole("alert")).toContainText("この端末の鍵共有がまだありません");
   await device3Page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
@@ -821,7 +820,7 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   await device3Page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
   await expect
-    .poll(async () => sessionSchema.parse((await api(device3Page, "/me")).body).hasGrant)
+    .poll(async () => vb.parse(sessionSchema, (await api(device3Page, "/me")).body).hasGrant)
     .toBe(true);
 
   await device3Page.getByRole("button", { name: "ロック", exact: true }).click();

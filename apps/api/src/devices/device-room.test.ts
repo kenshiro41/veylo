@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { deviceSocketMessageSchema } from "../../../../packages/shared/src/index";
 import { workerEnv, unavailable } from "../../../../tests/fixtures/cloudflare";
@@ -53,7 +54,7 @@ function makeSocket(
 }
 
 function parseDeviceMsg(raw: string) {
-  return deviceSocketMessageSchema.parse(JSON.parse(raw));
+  return vb.parse(deviceSocketMessageSchema, JSON.parse(raw));
 }
 
 let rateLimit: ReturnType<typeof vi.fn<() => Promise<{ success: boolean }>>>;

@@ -90,7 +90,7 @@ export const ALLOWED_ERROR_TYPES: ReadonlySet<string> = new Set([
   "URIError",
   "DOMException",
   "ApiError",
-  "ZodError",
+  "ValiError",
   "OperationError",
   "QuotaExceededError",
   "TransactionInactiveError",

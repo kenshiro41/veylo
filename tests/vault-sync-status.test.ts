@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   db,
@@ -32,7 +33,7 @@ async function status(cursor: number, workspaces: Workspace[], version = 1) {
   return {
     type: "status",
     cursor,
-    keys: await syncFingerprint([version, keyBundleSchema.parse(initial.bundle)]),
+    keys: await syncFingerprint([version, vb.parse(keyBundleSchema, initial.bundle)]),
     workspaces: await workspaceFingerprint(workspaces),
   };
 }
@@ -70,7 +71,7 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
   const remote = { ...createItem(), title: "From another page" };
   const key = requireValue(initial.keys.get(vaultId));
   const ref = { id: remote.id, vaultId, keyVersion: 1, deleted: false };
-  const navigation = await encryptPageMetadata(key, ref, pageMetadata.parse(remote));
+  const navigation = await encryptPageMetadata(key, ref, vb.parse(pageMetadata, remote));
   const events = await Promise.all(
     [1, 2, 3].map(async (version) =>
       syncEvent(
@@ -92,7 +93,7 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
   const fetch = vi.fn(async () => Response.json({}, { status: 500 }));
   vi.stubGlobal("fetch", fetch);
   const socket = watch((message) => {
-    const read = streamRequestSchema.parse(JSON.parse(message));
+    const read = vb.parse(streamRequestSchema, JSON.parse(message));
     const eventsForPage = read.pageId === remote.id ? events.slice(read.cursor, remoteHead) : [];
     socket.send({
       type: "history",

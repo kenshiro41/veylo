@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { encryptedItemSchema, type EncryptedItem, type Envelope } from "@veylo/shared";
 import { decodeItemPayload, encodeItemPayload } from "./payload";
 import { encoder, random, aes, seal, open } from "./primitives";
@@ -56,7 +57,7 @@ export async function encryptItem(
   try {
     const key = await aes(raw);
     payload = encodeItemPayload(value);
-    return encryptedItemSchema.parse({
+    return vb.parse(encryptedItemSchema, {
       ...meta,
       ...(navigation ? { navigation } : {}),
       wrappedKey: await seal(vmk, raw, itemAAD(meta, "item-key")),
@@ -68,7 +69,7 @@ export async function encryptItem(
   }
 }
 export async function decryptItem(vmk: CryptoKey, input: unknown): Promise<unknown> {
-  const e = encryptedItemSchema.parse(input);
+  const e = vb.parse(encryptedItemSchema, input);
   const raw = await open(vmk, e.wrappedKey, itemAAD(e, "item-key"));
   try {
     const decrypted = await open(await aes(raw), e.content, itemAAD(e, "content"));

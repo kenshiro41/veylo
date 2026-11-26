@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { HTTPException } from "hono/http-exception";
 import { randomToken } from "@veylo/auth";
 import { requireValue } from "@veylo/shared";
@@ -25,7 +26,7 @@ export async function claimGrant(c: Ctx) {
   const ch = await consumeChallenge(c, "device-grant");
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
     throw new HTTPException(400);
-  const { deviceProof } = claimGrantSchema.parse(await c.req.json());
+  const { deviceProof } = vb.parse(claimGrantSchema, await c.req.json());
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);
   if (!device || device.status !== "approved")
@@ -45,7 +46,7 @@ export async function claimGrant(c: Ctx) {
 
 export async function selfGrant(c: Ctx) {
   recent(c);
-  const { grant } = selfGrantSchema.parse(await c.req.json());
+  const { grant } = vb.parse(selfGrantSchema, await c.req.json());
   const { userId, deviceId } = currentSession(c);
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);

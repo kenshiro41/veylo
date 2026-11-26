@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
@@ -61,7 +62,7 @@ it("SA-02: preserves pending shared edits and merges a valid repair after key ro
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([rotated]);
       if (init?.method === "POST") {
-        const mutation = mutationSchema.parse(jsonBody(init));
+        const mutation = vb.parse(mutationSchema, jsonBody(init));
         const head = requireValue(events.filter((event) => event.item.id === page.id).at(-1));
         if (mutation.baseVersion !== head.version)
           return Response.json({ item: head.item, version: head.version }, { status: 409 });

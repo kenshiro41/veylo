@@ -1,3 +1,4 @@
+import * as vb from "valibot";
 import { test, expect } from "@playwright/test";
 import { deviceSchema } from "../../packages/shared/src/index";
 import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
@@ -93,7 +94,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   await page.getByLabel("ページタイトル").fill("再ログイン後も残るメモ");
   await page.locator(".sync-button").click();
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
-  const devices = deviceSchema.array().parse((await api(page, "/devices")).body);
+  const devices = vb.parse(vb.array(deviceSchema), (await api(page, "/devices")).body);
   expect(await api(page, `/devices/${devices[0].id}/revoke`, {})).toEqual({
     status: 409,
     body: { error: "LAST_APPROVED_DEVICE" },
