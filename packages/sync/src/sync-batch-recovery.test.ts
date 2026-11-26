@@ -15,7 +15,7 @@ it("keeps the verified prefix and replays the uncommitted page safely", async ()
   await transport.push({ id: first.revisionId, item: first, baseVersion: 0 });
   await transport.push({ id: second.revisionId, item: second, baseVersion: 0 });
   await db.meta.put({ key: "cursor", value: 0 });
-  const pullOnly = { pull: transport.pull };
+  const pullOnly = { pull: transport.pull.bind(transport) };
 
   await expect(
     synchronize(db, pullOnly, undefined, async (item) => {
