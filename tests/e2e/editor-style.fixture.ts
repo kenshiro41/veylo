@@ -1,5 +1,5 @@
 import { type Page, expect } from "@playwright/test";
-import * as vault from "@/application/vault.client";
+import type * as VaultClient from "@/application/vault.client";
 import { createVault } from "./veylo.fixture";
 const sampleBlocks = [
   {
@@ -127,40 +127,56 @@ const sampleBlocks = [
 export async function openSample(page: Page) {
   await createVault(page);
   await expect(page.locator(".bn-editor")).toBeVisible();
-  await page.evaluate(async (sample) => {
-    const item = vault.useVault.getState().items[0];
-    const canvas = document.createElement("canvas");
-    canvas.width = 960;
-    canvas.height = 240;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Canvas is unavailable");
-    context.fillStyle = "#dbeafe";
-    context.fillRect(0, 0, 960, 240);
-    const blob = await new Promise<Blob>((resolve) =>
-      canvas.toBlob((value) => resolve(value ?? new Blob()), "image/png"),
-    );
-    const image = await vault.uploadAttachment(
-      new File([blob], "sample.png", { type: "image/png" }),
-      item,
-    );
-    const file = await vault.uploadAttachment(
-      new File(["attachment"], "sample.pdf", { type: "application/pdf" }),
-      item,
-    );
-    await vault.updatePage(item.id, {
-      title: "エディタの表示確認",
-      blocks: [
-        ...sample,
-        {
-          type: "image",
-          props: { url: image, name: "sample.png", caption: "画像の説明", previewWidth: 960 },
-        },
-        { type: "file", props: { url: file, name: `${"長いファイル名".repeat(12)}.pdf` } },
-        { type: "divider" },
-        { type: "paragraph", content: "最後の段落" },
-      ],
-    });
-  }, sampleBlocks);
+  await page.evaluate(
+    async ({ sample, modulePath }) => {
+      // Load inside the browser context because Playwright cannot serialize Node module bindings.
+      const imported: unknown = await import(modulePath);
+      function assertVaultClient(value: unknown): asserts value is typeof VaultClient {
+        if (
+          typeof value !== "object" ||
+          value === null ||
+          !("useVault" in value) ||
+          !("uploadAttachment" in value) ||
+          !("updatePage" in value)
+        )
+          throw new Error(`Vault module ${modulePath} is unavailable`);
+      }
+      assertVaultClient(imported);
+      const item = imported.useVault.getState().items[0];
+      const canvas = document.createElement("canvas");
+      canvas.width = 960;
+      canvas.height = 240;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas is unavailable");
+      context.fillStyle = "#dbeafe";
+      context.fillRect(0, 0, 960, 240);
+      const blob = await new Promise<Blob>((resolve) =>
+        canvas.toBlob((value) => resolve(value ?? new Blob()), "image/png"),
+      );
+      const image = await imported.uploadAttachment(
+        new File([blob], "sample.png", { type: "image/png" }),
+        item,
+      );
+      const file = await imported.uploadAttachment(
+        new File(["attachment"], "sample.pdf", { type: "application/pdf" }),
+        item,
+      );
+      await imported.updatePage(item.id, {
+        title: "エディタの表示確認",
+        blocks: [
+          ...sample,
+          {
+            type: "image",
+            props: { url: image, name: "sample.png", caption: "画像の説明", previewWidth: 960 },
+          },
+          { type: "file", props: { url: file, name: `${"長いファイル名".repeat(12)}.pdf` } },
+          { type: "divider" },
+          { type: "paragraph", content: "最後の段落" },
+        ],
+      });
+    },
+    { sample: sampleBlocks, modulePath: "/src/application/vault.client.ts" },
+  );
   await expect(page.locator('.bn-editor [data-content-type="table"]')).toBeVisible();
   await expect
     .poll(() =>
