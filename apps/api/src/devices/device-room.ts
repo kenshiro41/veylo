@@ -7,9 +7,9 @@ import {
 import { z } from "zod";
 import { D1AccountRepository } from "@veylo/db";
 import { type DeviceSocketMessage, idSchema, requireValue } from "@veylo/shared";
-import { type Env } from "./index";
-import { logFailure, type ObservabilityLogContext } from "./log-failure";
-import { type RoomContext, type RoomRequest, type RoomSocket } from "./page-room";
+import { type Env } from "../index";
+import { logFailure, type ObservabilityLogContext } from "../observability/log-failure";
+import { type RoomContext, type RoomRequest, type RoomSocket } from "../sync/page-room";
 
 declare const Request: typeof WorkerRequest;
 declare const Response: typeof WorkerResponse;

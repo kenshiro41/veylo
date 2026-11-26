@@ -11,8 +11,8 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
-import { jsonBody } from "../../../tests/fixtures/http";
-import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import { jsonBody } from "../../../../tests/fixtures/http";
+import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
   registerFixtureHooks,
   accounts,
@@ -23,7 +23,7 @@ import {
   cookies,
   webauthn,
 } from "./api.fixture";
-import { scheduled } from "./index";
+import { scheduled } from "../index";
 registerFixtureHooks();
 it("waits for scheduled auth cleanup and reports database failures", async () => {
   const cleanup = Promise.withResolvers<void>();

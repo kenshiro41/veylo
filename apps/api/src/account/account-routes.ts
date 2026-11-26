@@ -9,8 +9,8 @@ import {
   requireValue,
 } from "@veylo/shared";
 import { type KeysUpdateBody, keysUpdateSchema } from "@veylo/shared/requests";
-import { currentSession, type AppEnv, type Ctx, accounts, cookie, recent } from "./context";
-import { assertSignedGrant } from "./device-proof";
+import { currentSession, type AppEnv, type Ctx, accounts, cookie, recent } from "../context";
+import { assertSignedGrant } from "../devices/device-proof";
 
 export const accountRoutes = new Hono<AppEnv>();
 

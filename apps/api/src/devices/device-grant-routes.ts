@@ -2,7 +2,7 @@ import { HTTPException } from "hono/http-exception";
 import { randomToken } from "@veylo/auth";
 import { requireValue } from "@veylo/shared";
 import { claimGrantSchema, selfGrantSchema } from "@veylo/shared/requests";
-import { type Ctx, accounts, currentSession, recent } from "./context";
+import { type Ctx, accounts, currentSession, recent } from "../context";
 import {
   assertDeviceProof,
   assertSignedGrant,
