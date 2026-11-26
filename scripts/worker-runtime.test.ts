@@ -23,7 +23,9 @@ import {
   pullSchema,
 } from "../packages/shared/src/index";
 import {
+  decryptItem,
   encryptAttachment,
+  encryptItem,
   generateDeviceKeyPair,
   generateRecoveryKey,
   rotateVaultWithNewAccessKey,
@@ -549,6 +551,15 @@ test("workerd enforces VAK+VMK rotation across D1, R2, WebSocket, grants, and re
       expectedAccessKeyVersion: 2,
     });
     expect(unwrappedVak).toEqual(rotated.vakBytes);
+    await expect(
+      unwrapVaultAccessKeyForDevice({
+        grant: claimed.grant,
+        userId: synced.bundle.id,
+        approverPublicKey: dev1.signPublicKey,
+        targetDevice: dev3,
+        expectedAccessKeyVersion: 2,
+      }),
+    ).rejects.toThrow();
 
     const staleSelf = await wrapVaultAccessKeyForDevice({
       vakBytes: synced.vakBytes,
@@ -584,10 +595,16 @@ test("workerd enforces VAK+VMK rotation across D1, R2, WebSocket, grants, and re
     ).toBe(422);
 
     const v2Keys = await unlockWithAccessKey(rotated.bundle, unwrappedVak);
-    const v2Item = { ...v1Item, revisionId: crypto.randomUUID(), keyVersion: 2 };
+    const v2Content = { title: "After rotation" };
+    const v2Item = await encryptItem(requireValue(v2Keys.get(vaultId)), vaultId, 2, v1Item.id, v2Content);
     expect(
       (await request("/sync", { method: "POST", headers: h1, body: JSON.stringify({ id: v2Item.revisionId, baseVersion: 1, item: v2Item }) })).status,
     ).toBe(200);
+    await expect(unlockWithAccessKey(rotated.bundle, synced.vakBytes)).rejects.toThrow();
+    await expect(decryptItem(requireValue(synced.keys.get(vaultId)), v2Item)).rejects.toThrow();
+    expect(await decryptItem(requireValue(v2Keys.get(vaultId)), v2Item)).toEqual(v2Content);
+    expect((await request("/sync?cursor=0", { headers: h3 })).status).toBe(401);
+    expect((await request("/devices/grant/options", { method: "POST", headers: h3, body: "{}" })).status).toBe(401);
     const wsItem = { ...v1Item, revisionId: crypto.randomUUID(), keyVersion: 2 };
     const wsAck = receive(dev2Ws, "ack");
     dev2Ws.send(JSON.stringify({ id: wsItem.revisionId, baseVersion: 2, item: wsItem }));

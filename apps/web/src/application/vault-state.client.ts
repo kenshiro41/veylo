@@ -41,6 +41,7 @@ export interface VaultState {
   deviceFingerprint?: string;
   approvalNotice?: string;
   approvalRequest?: ApprovalRequest;
+  revocationRotation?: { userId: string; deviceId: string; notesKeyVersion?: number };
   error: string;
   workspaces: (Workspace & { name: string })[];
   workspaceId: string | null;

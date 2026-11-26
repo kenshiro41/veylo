@@ -1,29 +1,19 @@
 import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
 import {
-  type RotationRecipients,
-  rotationRecipients,
-} from "@/application/devices/device-rotation.client";
-import {
   AUTO_LOCK_MINUTES,
   parseAutoLockMinutes,
   writeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
-import {
-  useVault,
-  updatePassword,
-  backup,
-  rotate,
-  isWorkspaceReadOnly,
-} from "@/application/vault.client";
+import { useVault, updatePassword, backup, isWorkspaceReadOnly } from "@/application/vault.client";
 import { Modal, Field } from "@/ui/components.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
 import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
+import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
-import { formatVerificationCode } from "@veylo/shared";
 import { version as appVersion } from "../../../../../package.json";
 function useSettingsPanelModel({
   initialSection,
@@ -36,6 +26,7 @@ function useSettingsPanelModel({
 }) {
   const [section, setSection] = useState(initialSection);
   const openDevices = () => setSection("devices");
+  const reviewRotation = () => open("rotation");
   const rows = [
     ["devices", "アカウントと端末"],
     ["security", "セキュリティと復旧"],
@@ -45,7 +36,7 @@ function useSettingsPanelModel({
     const handleClick = () => setSection(id);
     return { id, handleClick, label };
   });
-  return { close, setSection, section, openDevices, open, rows };
+  return { close, setSection, section, openDevices, open, reviewRotation, rows };
 }
 export default function SettingsPanel({
   initialSection,
@@ -56,7 +47,11 @@ export default function SettingsPanel({
   close: () => void;
   open: (panel: Panel) => void;
 }) {
-  const { section, openDevices, rows } = useSettingsPanelModel({ initialSection, close, open });
+  const { section, openDevices, reviewRotation, rows } = useSettingsPanelModel({
+    initialSection,
+    close,
+    open,
+  });
   return (
     <Modal title="設定とセキュリティ" close={close}>
       <div className="settings-tabs">
@@ -74,7 +69,10 @@ export default function SettingsPanel({
       {section === "workspaces" ? (
         <WorkspaceSettings devices={openDevices} />
       ) : section === "devices" ? (
-        <DeviceSettings close={close} />
+        <>
+          <RevocationRotationNotice onReview={reviewRotation} />
+          <DeviceSettings close={close} />
+        </>
       ) : section === "general" ? (
         <GeneralSettings open={open} />
       ) : (
@@ -83,6 +81,7 @@ export default function SettingsPanel({
     </Modal>
   );
 }
+
 function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
   const [password, setPassword] = useState("");
   const [recoverySelected, setRecovery] = useState(false);
@@ -285,107 +284,6 @@ function PasswordSettings({
         </Field>
         <Button label="パスワードを変更" variant="primary" type="submit" isLoading={busy} />
       </form>
-    </>
-  );
-}
-function useRotationSettingsModel({
-  busy,
-  perform,
-}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const bundle = useVault((state) => state.bundle);
-  const [password, setPassword] = useState("");
-  const [recoveryKey, setRecoveryKey] = useState("");
-  const [confirmation, setConfirmation] = useState<RotationRecipients>();
-  const reviewRecipients = () => perform(rotationRecipients, "", setConfirmation);
-  const handleChange5: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setPassword(e.target.value);
-  const handleChange6: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setRecoveryKey(e.target.value);
-  const clearInputs = () => {
-    setPassword("");
-    setRecoveryKey("");
-  };
-  const rotations = bundle?.vaults
-    .filter((vault) => vault.kind === "notes")
-    .map((vault) => ({
-      id: vault.id,
-      submit: () => {
-        setConfirmation(undefined);
-        return perform(
-          () => rotate(vault.id, password, recoveryKey, confirmation),
-          "鍵を更新しました",
-          clearInputs,
-        );
-      },
-    }));
-  return {
-    rotations,
-    password,
-    handleChange5: handleChange5,
-    recoveryKey,
-    handleChange6: handleChange6,
-    bundle,
-    confirmation,
-    reviewRecipients,
-    perform,
-    setPassword,
-    setRecoveryKey,
-    busy,
-  };
-}
-function RotationSettings({
-  busy,
-  perform,
-}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const {
-    password,
-    handleChange5,
-    recoveryKey,
-    handleChange6,
-    rotations,
-    bundle,
-    confirmation,
-    reviewRecipients,
-  } = useRotationSettingsModel({ busy, perform });
-  return (
-    <>
-      <h3 className="settings-heading">個人保管庫の鍵をローテーション</h3>
-      <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
-      {!bundle?.passkeyAccess && (
-        <Field label="マスターパスワード">
-          <input type="password" value={password} onChange={handleChange5} />
-        </Field>
-      )}
-      <Field label="復旧キー">
-        <input type="password" value={recoveryKey} onChange={handleChange6} />
-      </Field>
-      {bundle?.passkeyAccess && !confirmation && (
-        <Button label="配布先を確認" isLoading={busy} onClick={reviewRecipients} />
-      )}
-      {confirmation && (
-        <>
-          <p>次の端末に新しい保管庫の鍵を配布します。</p>
-          <ul>
-            {confirmation.recipients.map(({ id, keyFingerprint }) => (
-              <li key={id}>
-                {id === confirmation.deviceId && "この端末 · "}
-                {formatVerificationCode(keyFingerprint)}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <div className="modal-actions">
-        {rotations?.map(({ id, submit }) => (
-          <Button
-            key={id}
-            label="メモの鍵を更新"
-            isDisabled={Boolean(bundle?.passkeyAccess && !confirmation)}
-            isLoading={busy}
-            onClick={submit}
-          />
-        ))}
-      </div>
     </>
   );
 }

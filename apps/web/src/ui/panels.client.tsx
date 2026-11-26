@@ -14,6 +14,7 @@ import { Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";
 import RestoreDialog from "@/ui/settings/restore.client";
+import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
@@ -34,6 +35,7 @@ export default function Panels({
       </Modal>
     );
   if (panel === "restore") return <RestoreDialog close={close} />;
+  if (panel === "rotation") return <RevocationRotationPanel close={close} open={open} />;
   if (panel === "delete") return <DeleteDialog close={close} />;
   if (panel === "history") return <PageHistory close={close} />;
   if (panel === "conflicts") return <ConflictsDialog close={close} />;

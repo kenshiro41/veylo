@@ -15,6 +15,7 @@ import {
 } from "@/application/devices/device-identity.client";
 import {
   type RotationRecipients,
+  completeRevocationRotation,
   requireCurrentRotationTargets,
   verifyRotationRecipients,
 } from "@/application/devices/device-rotation.client";
@@ -547,7 +548,9 @@ export class VaultLifecycle {
     let epoch = this.runtime.lockGeneration;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
     this.actions().assertNotLocked(epoch);
-    const bundle = requireValue(useVault.getState().bundle);
+    const state = useVault.getState();
+    const bundle = requireValue(state.bundle);
+    const followUp = state.revocationRotation;
     const cloud = await this.actions().requireKeyChangeCloud();
     if (bundle.passkeyAccess && !confirmation) throw new Error("配布先を確認してください");
     window.dispatchEvent(new Event("veylo:flush"));
@@ -590,6 +593,7 @@ export class VaultLifecycle {
       const vault = requireValue(next.vaults.find((v) => v.id === vaultId));
       await this.reencryptVaultItems(vaultId, vault.keyVersion, opened, epoch);
       this.actions().assertNotLocked(epoch);
+      completeRevocationRotation(followUp, confirmation, vault.keyVersion);
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;
       this.runtime.generation++;

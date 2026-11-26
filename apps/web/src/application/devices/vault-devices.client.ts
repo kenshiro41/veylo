@@ -198,14 +198,18 @@ export class VaultDevices {
   };
 
   revokeDevice = async (deviceId: string) => {
-    const { userId } = requireValue(useVault.getState().session);
+    const { userId, deviceId: currentDeviceId } = requireValue(useVault.getState().session);
     await reauthenticate();
     if (useVault.getState().session?.deviceId === deviceId) {
       await this.revokeSelfDevice(deviceId);
       return;
     }
     await api.v1.devices.revoke(deviceId);
-    await rememberRevokedDevices(userId, [deviceId]);
+    try {
+      await rememberRevokedDevices(userId, [deviceId]);
+    } finally {
+      useVault.setState({ revocationRotation: { userId, deviceId: currentDeviceId } });
+    }
   };
 
   private consumeDeferredSelfRevocation(revoked: boolean) {
@@ -270,11 +274,15 @@ export class VaultDevices {
           revokeOtherDevices,
         }),
       );
-      await api.v1.devices.recover.verify({
+      const result = await api.v1.devices.recover.verify({
         deviceProof,
         recoverySignature,
         revokeOtherDevices,
       });
+      if (revokeOtherDevices && result.revokedOtherDevices)
+        useVault.setState({
+          revocationRotation: { userId: session.userId, deviceId: nextPair.deviceId },
+        });
       await commitDeviceIdentity(nextPair);
       this.runtime.stopWatchingDevices?.();
       this.runtime.sessionGeneration++;

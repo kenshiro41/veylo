@@ -533,6 +533,21 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
   const rotatedShared = await rotateWorkspace(rotated3.bundle, keys3, shared);
   expect(rotatedShared.access.keyVersion).toBe(3);
   expect(rotatedShared.keyVersion).toBe(2);
+  await unlockWorkspaces(created.keys, created.bundle, [shared]);
+  await expect(unlockWorkspaces(created.keys, created.bundle, [rotatedShared])).rejects.toThrow();
+  await unlockWorkspaces(keys3, rotated3.bundle, [rotatedShared]);
+  const sharedContent = { title: "New shared note" };
+  const sharedItem = await encryptItem(
+    requireValue(keys3.get(shared.id)),
+    shared.id,
+    2,
+    crypto.randomUUID(),
+    sharedContent,
+  );
+  await expect(
+    decryptItem(requireValue(created.keys.get(shared.id)), sharedItem),
+  ).rejects.toThrow();
+  expect(await decryptItem(itemKey(keys3, sharedItem), sharedItem)).toEqual(sharedContent);
 
   const backup = await createBackup(
     rotated3.bundle,

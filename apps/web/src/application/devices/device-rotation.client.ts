@@ -5,7 +5,7 @@ import {
   loadDeviceTrust,
   rememberRevokedDevices,
 } from "@/application/devices/device-trust.client";
-import { useVault } from "@/application/vault-state.client";
+import { type VaultState, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 
 export type RotationRecipients = {
@@ -13,6 +13,21 @@ export type RotationRecipients = {
   deviceId: string;
   recipients: Pick<DevicePin, "id" | "keyFingerprint">[];
 };
+
+export function completeRevocationRotation(
+  followUp: VaultState["revocationRotation"],
+  confirmation: RotationRecipients | undefined,
+  notesKeyVersion: number,
+) {
+  if (
+    confirmation &&
+    followUp?.userId === confirmation.userId &&
+    followUp.deviceId === confirmation.deviceId &&
+    followUp.notesKeyVersion === undefined &&
+    useVault.getState().revocationRotation === followUp
+  )
+    useVault.setState({ revocationRotation: { ...followUp, notesKeyVersion } });
+}
 
 const recipientsChanged =
   "配布先が一致しません。端末の状態と確認コードを照合し、配布先を確認し直してください";

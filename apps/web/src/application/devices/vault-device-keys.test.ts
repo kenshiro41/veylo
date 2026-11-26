@@ -1233,13 +1233,19 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   await connect("login");
   expect((await db.bundle())?.vaults[0].keyVersion).toBe(2);
 
-  // 4. Sync failure after local saveKeyBundle keeps v2 bundle + v2 outbox and syncs on retry
+  // 4. A later sync failure keeps the committed rotation and v3 outbox for retry.
+  const revocationRotation = { userId: state.bundle.id, deviceId: dev1 };
+  useVault.setState({ revocationRotation });
   state.nextSyncError = new TypeError("sync interrupted");
   await expect(rotate(vaultId, "", recovery, await rotationRecipients())).rejects.toThrow(
     "sync interrupted",
   );
   expect((await db.bundle())?.vaults[0].keyVersion).toBe(3);
   expect((await db.queue.toArray())[0]?.item.keyVersion).toBe(3);
+  expect(useVault.getState().revocationRotation).toEqual({
+    ...revocationRotation,
+    notesKeyVersion: 3,
+  });
   await openVault(recovery, true);
   await syncNow();
   expect(await db.queue.count()).toBe(0);

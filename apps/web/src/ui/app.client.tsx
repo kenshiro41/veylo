@@ -232,7 +232,10 @@ function useAppModel(queryClient: QueryClient) {
     recovery,
     setUpSync,
     panel: currentPanel,
-    workspaceId,
+    panelKey:
+      currentPanel === "restore" || currentPanel === "rotation"
+        ? currentPanel
+        : `${currentPanel}:${workspaceId}`,
     closeDialog2: close2,
     linkNotice,
     activeLink,
@@ -257,7 +260,7 @@ function AppShell() {
     recovery,
     setUpSync,
     panel,
-    workspaceId,
+    panelKey,
     closeDialog2,
     linkNotice,
     activeLink,
@@ -294,14 +297,7 @@ function AppShell() {
             </div>
           </Modal>
         )}
-        {panel && (
-          <Panels
-            key={panel === "restore" ? panel : `${panel}:${workspaceId}`}
-            panel={panel}
-            close={closeDialog2}
-            open={setPanel}
-          />
-        )}
+        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
         {activeLink && (
           <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
         )}

@@ -24,6 +24,7 @@ import { usePageLinks } from "@/ui/hooks/use-page-links";
 import { Icon } from "@/ui/icon";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type Panel } from "@/ui/panel";
+import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
 import { type Item } from "@veylo/core";
 
 type WorkspaceProps = {
@@ -74,13 +75,15 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
     panel(next);
   };
   const followLink = usePageLinks(choose);
+  const reviewRotation = () => panel("rotation");
   const style: CSSProperties & { "--sidebar-width": string } = {
     "--sidebar-width": `${sidebar.size}px`,
   };
-  return { sidebar, menu, choose, openPanel, followLink, style };
+  return { sidebar, menu, choose, openPanel, followLink, reviewRotation, style };
 }
 export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
-  const { sidebar, menu, choose, openPanel, followLink, style } = useWorkspaceLayout(panel);
+  const { sidebar, menu, choose, openPanel, followLink, reviewRotation, style } =
+    useWorkspaceLayout(panel);
   const { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu } = menu;
   const menuTrigger = compact && (
     <button
@@ -130,7 +133,13 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
         />
       )}
       <main className="main" inert={menuOpen} onClickCapture={followLink}>
-        <WorkspaceDocument compact={compact} menuTrigger={menuTrigger} panel={panel} dark={dark} />
+        <WorkspaceDocument
+          compact={compact}
+          menuTrigger={menuTrigger}
+          panel={panel}
+          dark={dark}
+          reviewRotation={reviewRotation}
+        />
       </main>
     </div>
   );
@@ -146,9 +155,11 @@ function WorkspaceDocument({
   menuTrigger,
   panel,
   dark,
+  reviewRotation,
 }: Omit<WorkspaceProps, "toggleDark"> & {
   compact: boolean;
   menuTrigger: ReactNode;
+  reviewRotation: () => void;
 }) {
   const selectedId = useVault((state) => state.selected);
   const selected = useVault(useShallow(selectDocumentItem));
@@ -169,6 +180,7 @@ function WorkspaceDocument({
         </div>
         <SyncStatus panel={panel} compact={compact} />
       </header>
+      <RevocationRotationNotice onReview={reviewRotation} />
       <Document item={selected} missing={selectedId !== null} dark={dark} panel={panel} />
     </>
   );

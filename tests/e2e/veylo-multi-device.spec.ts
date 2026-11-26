@@ -5,6 +5,7 @@ import {
   formatVerificationCode,
   keyResponseSchema,
   sessionSchema,
+  workspaceSchema,
 } from "../../packages/shared/src/index";
 import { requireValue } from "../fixtures/required";
 import {
@@ -588,6 +589,14 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
     device2Sibling.getByRole("button", { name: "パスキーで解除", exact: true }),
   ).toBeVisible();
 
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByLabel("新しいワークスペース名").fill("鍵を更新するチーム");
+  await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+  await expect(page.locator(".workspace-select button")).toHaveText("鍵を更新するチーム");
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+  await page.getByRole("option", { name: "マイワークスペース", exact: true }).click();
+
   // Revoke Device 2 from Device 1 -> Device 2 locks immediately and sibling tab clears its session
   await openDeviceSettings(page);
   await page
@@ -596,7 +605,31 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
     .getByRole("button", { name: "失効", exact: true })
     .click();
   await expect(page.getByText("端末を更新しました", { exact: true })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "鍵の更新を確認" }).click();
+  const rotation = page.getByRole("dialog", { name: "端末失効後の鍵更新" });
+  await expect(rotation.getByRole("button", { name: "鍵を更新するチーム" })).toHaveCount(0);
+  await rotation.getByLabel("復旧キー", { exact: true }).fill(recovery);
+  await rotation.getByRole("button", { name: "配布先を確認" }).click();
+  await expect(rotation.getByRole("listitem").filter({ hasText: device3.code })).toBeVisible();
+  await expect(rotation.getByRole("listitem").filter({ hasText: device2.code })).toHaveCount(0);
+  await rotation.getByRole("button", { name: "メモの鍵を更新" }).click();
+  await expect(page.getByText("個人保管庫の鍵を更新しました", { exact: true })).toBeVisible();
+  const keys = keyResponseSchema.parse((await api(page, "/keys")).body);
+  expect(keys.bundle.passkeyAccess?.keyVersion).toBe(2);
+  expect(keys.bundle.vaults.find((vault) => vault.kind === "notes")?.keyVersion).toBe(2);
+
+  await page.getByRole("button", { name: "鍵の更新を確認" }).click();
+  await rotation.getByRole("button", { name: "鍵を更新するチーム", exact: true }).click();
+  await expect(page.locator(".workspace-select button")).toHaveText("鍵を更新するチーム");
+  await page.getByRole("button", { name: "全員への共有を停止して鍵を更新" }).click();
+  await expect(page.getByText("共有を停止して鍵を更新しました", { exact: true })).toBeVisible();
+  const shared = workspaceSchema.array().parse((await api(page, "/workspaces")).body);
+  expect(shared.find((workspace) => workspace.access)).toMatchObject({
+    keyVersion: 2,
+    access: { keyVersion: 2 },
+  });
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(page.getByRole("button", { name: "鍵の更新を確認" })).toHaveCount(0);
 
   await expect(
     device2.page.getByRole("heading", { name: "保管庫にログイン", exact: true }),
@@ -752,6 +785,12 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   await device3Page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
   await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
   await expect(device3Page.locator(".bn-editor")).toContainText("復旧で復号される本文");
+  await device3Page.getByRole("button", { name: "鍵の更新を確認" }).click();
+  const rotation = device3Page.getByRole("dialog", { name: "端末失効後の鍵更新" });
+  await expect(rotation.getByLabel("復旧キー", { exact: true })).toHaveValue("");
+  await rotation.getByRole("button", { name: "配布先を確認" }).click();
+  await expect(rotation.getByRole("listitem")).toHaveCount(1);
+  await rotation.getByRole("button", { name: "閉じる", exact: true }).click();
 
   // Both previous approved devices are revoked and locked cleanly
   for (const lostPage of [page, device2Page]) {
@@ -843,6 +882,7 @@ test("full total-device-loss 2FA recovery, negative checks, interrupted grant re
   await device4.page.getByLabel("復旧キー", { exact: true }).fill(recovery);
   await device4.page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
   await expect(device4.page.getByLabel("ページタイトル")).toHaveValue("復旧後更新メモ");
+  await expect(device4.page.getByRole("button", { name: "鍵の更新を確認" })).toHaveCount(0);
   expect((await api(device3.page, "/me")).status).toBe(200);
 
   await device2.ctx.close();
