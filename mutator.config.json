@@ -10,6 +10,7 @@
   "exclude": ["**/*.test.ts"],
   "reporters": ["text", "json"],
   "reportDir": "mutation-results/unit",
+  "plugins": ["./scripts/mutator-plugin.ts"],
   "fullDryRun": true,
   "failOnSurvived": true,
   "weakMutation": false,
