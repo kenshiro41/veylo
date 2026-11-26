@@ -13,12 +13,18 @@ const mteMutantSchema = v.object({
   statusReason: v.optional(v.string()),
 });
 
+const reportFilesSchema = v.record(
+  v.string(),
+  v.object({
+    mutants: v.array(mteMutantSchema),
+  }),
+  );
 const mteReportSchema = v.object({
-  files: v.record(
-    v.string(),
-    v.object({
-      mutants: v.array(mteMutantSchema),
-    }),
+  files: v.pipe(
+    v.custom<v.InferInput<typeof reportFilesSchema>>(
+      (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+    ),
+    reportFilesSchema,
   ),
 });
 

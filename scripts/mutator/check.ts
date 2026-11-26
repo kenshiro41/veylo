@@ -30,7 +30,16 @@ export interface ResolvedTarget {
   mutant: CoreMutant;
 }
 
-const acceptedSchema = v.record(v.string(), v.object({ reason: v.pipe(v.string(), v.minLength(1)) }));
+const acceptedEntriesSchema = v.record(
+  v.string(),
+  v.object({ reason: v.pipe(v.string(), v.minLength(1)) }),
+);
+const acceptedSchema = v.pipe(
+  v.custom<v.InferInput<typeof acceptedEntriesSchema>>(
+    (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+  ),
+  acceptedEntriesSchema,
+);
 
 function loadCore(): CoreModule {
   const requireHere = createRequire(import.meta.url);

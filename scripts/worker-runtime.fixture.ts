@@ -15,7 +15,8 @@ export let db: D1Database;
 export let peerDevice: string;
 export const runtimeLogs: string[] = [];
 const beforeAllFixture1 = async () => {
-  const config = v.parse(workerRuntimeConfigSchema,
+  const config = v.parse(
+    workerRuntimeConfigSchema,
     Bun.JSONC.parse(
       await Bun.file(new URL("../apps/web/wrangler.prod.jsonc", import.meta.url)).text(),
     ),

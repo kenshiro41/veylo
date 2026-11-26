@@ -123,7 +123,8 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   responses.set(databaseSearch, { result: [] });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
   await deploy(root);
-  const generated = v.parse(deploymentConfigSchema,
+  const generated = v.parse(
+    deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
   );
   expect(generated.vars).toEqual({
@@ -184,7 +185,8 @@ test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
     await deploy(root);
     expect(fetchMock.mock.calls).toHaveLength(8);
     expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
-    const generated = v.parse(deploymentConfigSchema,
+    const generated = v.parse(
+      deploymentConfigSchema,
       await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
     );
     expect(generated.d1_databases[0].database_id).toBe(dbId);
@@ -201,7 +203,8 @@ test("resolves an exact database name on a later search page", async () => {
     result: [{ name: "veylo-db", uuid: dbId }],
   });
   await deploy(root);
-  const generated = v.parse(deploymentConfigSchema,
+  const generated = v.parse(
+    deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
   );
   expect(generated.d1_databases[0].database_id).toBe(dbId);
@@ -216,7 +219,8 @@ test("creates a database when the search only returns different names", async ()
       .filter(([, init]) => init?.method === "POST")
       .map(([, init]) => jsonBody(init)),
   ).toEqual([{ name: "veylo-db" }]);
-  const generated = v.parse(deploymentConfigSchema,
+  const generated = v.parse(
+    deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
   );
   expect(generated.d1_databases[0].database_id).toBe(dbId);
@@ -230,7 +234,8 @@ test("repeated deploys reuse existing resources and respect a configured databas
   await deploy(root);
   expect(fetchMock.mock.calls).toHaveLength(8);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
-  const generated = v.parse(deploymentConfigSchema,
+  const generated = v.parse(
+    deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
   );
   expect(generated.vars).toEqual({ ...config.vars, TURNSTILE_SITE_KEY: widget.sitekey });
@@ -238,7 +243,8 @@ test("repeated deploys reuse existing resources and respect a configured databas
 test("production settings are used even if the shell contains a development origin", async () => {
   process.env.APP_ORIGIN = "http://localhost:4317";
   await deploy(root);
-  const generated = v.parse(deploymentConfigSchema,
+  const generated = v.parse(
+    deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
   );
   expect(generated.vars).toEqual({
@@ -325,6 +331,13 @@ test("preserves unknown Wrangler fields and rejects invalid required configurati
     workers_dev: false,
   };
   expect(v.parse(deploymentConfigSchema, input)).toEqual(input);
-  expect(v.safeParse(deploymentConfigSchema, { ...input, vars: { RP_ID: "test.invalid" } }).success).toBe(false);
-  expect(v.safeParse(deploymentConfigSchema, { ...input, d1_databases: [{ binding: "DB", database_name: "test", database_id: null }] }).success).toBe(false);
+  expect(
+    v.safeParse(deploymentConfigSchema, { ...input, vars: { RP_ID: "test.invalid" } }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(deploymentConfigSchema, {
+      ...input,
+      d1_databases: [{ binding: "DB", database_name: "test", database_id: null }],
+    }).success,
+  ).toBe(false);
 });

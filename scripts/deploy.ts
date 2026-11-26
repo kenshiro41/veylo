@@ -10,7 +10,13 @@ const widgetSchema = v.object({
   secret: v.optional(v.string()),
   domains: v.array(v.string()),
 });
-const databaseSchema = v.object({ uuid: v.optional(v.string()), name: v.optional(v.string()) });
+const databaseFieldsSchema = v.object({ uuid: v.optional(v.string()), name: v.optional(v.string()) });
+const databaseSchema = v.pipe(
+  v.custom<v.InferInput<typeof databaseFieldsSchema>>(
+    (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+  ),
+  databaseFieldsSchema,
+);
 type Config = {
   name: string;
   vars: { APP_ORIGIN: string; RP_ID: string; TURNSTILE_SITE_KEY?: string };
@@ -109,7 +115,8 @@ export async function deploy(root: string) {
     );
   if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
   const api = cloudflareApi(accountId, token);
-  const config = v.parse(deploymentConfigSchema,
+  const config = v.parse(
+    deploymentConfigSchema,
     Bun.JSONC.parse(await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text()),
   );
   const origin = productionOrigin(config.vars.APP_ORIGIN);
