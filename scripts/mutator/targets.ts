@@ -614,7 +614,7 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 91,
-    file: "apps/web/src/application/account/vault-account.client.ts",
+    file: "apps/web/src/application/account/vault-account-keys.client.ts",
     legacyFrom: "if (version < localVersion)",
     match: { mutator: "ConditionalExpression", original: "version < localVersion", replacement: "false" },
   },
@@ -655,7 +655,7 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 97,
-    file: "apps/web/src/application/account/vault-account.client.ts",
+    file: "apps/web/src/application/account/vault-account-session.client.ts",
     legacyFrom: "bound !== session.userId",
     match: {
       mutator: "ConditionalExpression",
@@ -666,7 +666,7 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 98,
-    file: "apps/web/src/application/account/vault-account.client.ts",
+    file: "apps/web/src/application/account/vault-account-session.client.ts",
     legacyFrom: "bundle.id !== session.userId",
     match: {
       mutator: "ConditionalExpression",
@@ -677,7 +677,7 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 99,
-    file: "apps/web/src/application/account/vault-account.client.ts",
+    file: "apps/web/src/application/account/vault-account-auth.client.ts",
     legacyFrom: "if (!connected.approved) return;",
     match: { mutator: "ConditionalExpression", original: "!connected.approved", replacement: "false" },
   },
