@@ -6,10 +6,9 @@ import {
 import { type Context } from "hono";
 import { setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
 import { REAUTH_LIFETIME } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
-import { idSchema, requireValue } from "@veylo/shared";
+import { requireValue } from "@veylo/shared";
 export declare const Request: typeof WorkerRequest;
 export interface Env {
   DB: D1Database;
@@ -90,8 +89,6 @@ export function recent(c: Ctx) {
   if (Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME)
     throw new HTTPException(403, { message: "REAUTH_REQUIRED" });
 }
-export const object = <T>() =>
-  z.custom<T>((v) => !!v && typeof v === "object" && !Array.isArray(v));
 export function assertRequestOrigin(c: Ctx) {
   if (
     !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
@@ -101,8 +98,4 @@ export function assertRequestOrigin(c: Ctx) {
   )
     throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
 }
-export const invitationTokenSchema = z.object({
-  id: idSchema,
-  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-});
 export const currentSession = (c: Ctx): Session => requireValue(c.get("session"));

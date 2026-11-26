@@ -7,16 +7,16 @@ import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
 import { verifyRecoverySignature } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
-  deviceKeyGrantSchema,
-  deviceProofSchema,
   deviceRecoveryTranscript,
-  fingerprintSchema,
   idSchema,
-  recoveryPublicKeySchema,
   recoveryRegistrationTranscript,
   requireValue,
-  signatureSchema,
 } from "@veylo/shared";
+import {
+  approveBodySchema,
+  recoverVerifySchema,
+  registerRecoveryVerifySchema,
+} from "@veylo/shared/requests";
 import { type AppEnv, type Ctx, accounts, currentSession, recent } from "./context";
 import { grantOptions, claimGrant, selfGrant } from "./device-grant-routes";
 import {
@@ -30,26 +30,6 @@ import { deviceRoomName, deviceRoomPath, notifyDeviceRoom } from "./device-room"
 import { logOperation } from "./log-failure";
 
 export const deviceRoutes = new Hono<AppEnv>();
-
-const approveBodySchema = z.object({
-  targetKeyFingerprint: fingerprintSchema,
-  expectedAccessKeyVersion: z.number().int().positive().optional(),
-  renewApproval: z.boolean().default(false),
-  grant: deviceKeyGrantSchema,
-});
-
-const recoverVerifySchema = z.object({
-  deviceProof: deviceProofSchema,
-  recoverySignature: signatureSchema,
-  revokeOtherDevices: z.boolean().default(false),
-  grant: deviceKeyGrantSchema.optional(),
-});
-
-const registerRecoveryVerifySchema = z.object({
-  recoveryPublicKey: recoveryPublicKeySchema,
-  deviceProof: deviceProofSchema,
-  recoverySignature: signatureSchema,
-});
 
 deviceRoutes.get("/api/devices", async (c) =>
   c.json(await accounts(c).listDevices(currentSession(c).userId)),

@@ -7,6 +7,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import { tokenHash } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
+import { turnstileVerifySchema } from "@veylo/shared/requests";
 import {
   currentSession,
   type Env,
@@ -105,7 +106,7 @@ app.onError((error, c) => {
 });
 app.get("/api/health", (c) => c.json({ ok: true }));
 app.post("/api/turnstile/verify", async (c) => {
-  const { token } = z.object({ token: z.string().min(1).max(2048) }).parse(await c.req.json());
+  const { token } = turnstileVerifySchema.parse(await c.req.json());
   const origin = new URL(c.env.APP_ORIGIN);
   const testKey = c.env.TURNSTILE_SECRET_KEY === "1x0000000000000000000000000000000AA";
   if (!turnstileConfigured(c))

@@ -3,26 +3,17 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
 import {
   type DeviceKeyGrant,
-  deviceKeyGrantSchema,
   type KeyBundle,
   keyBundleSchema,
   preservesPasskeyAccess,
   preservesRecoveryKeys,
-  recoveryPublicKeySchema,
   requireValue,
 } from "@veylo/shared";
+import { keysUpdateSchema } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, type Ctx, accounts, cookie, recent } from "./context";
 import { assertSignedGrant } from "./device-proof";
 
 export const accountRoutes = new Hono<AppEnv>();
-
-const keysUpdateSchema = z.object({
-  bundle: keyBundleSchema,
-  baseVersion: z.number().int().positive(),
-  recoveryPublicKey: recoveryPublicKeySchema.optional(),
-  nextAccessKeyVersion: z.number().int().positive().optional(),
-  grants: z.array(deviceKeyGrantSchema).max(64).optional(),
-});
 
 async function requireApproverPublicKey(c: Ctx, userId: string, deviceId: string) {
   const approver = await accounts(c, true).deviceById(userId, deviceId);

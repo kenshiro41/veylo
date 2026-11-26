@@ -1,14 +1,7 @@
 import {
   type Attachment,
-  type DeviceKeyGrant,
-  type DeviceProof,
-  type Envelope,
-  type KeyBundle,
   type Mutation,
-  type PasskeyResponse,
   type Workspace,
-  type WorkspaceAccess,
-  type WorkspaceRole,
   accountPasskeysSchema,
   attachmentSchema,
   deviceChallengeSchema,
@@ -31,6 +24,30 @@ import {
   workspaceMemberSchema,
   workspaceSchema,
 } from "@veylo/shared";
+import type {
+  ApproveBody,
+  AuthVerifyBody,
+  ClaimGrantBody,
+  InvitationTokenBody,
+  KeysUpdateBody,
+  LoginOptionsBody,
+  PasskeyAddBody,
+  PasskeyUnlockBody,
+  RecoverVerifyBody,
+  RegisterOptionsBody,
+  RegisterRecoveryVerifyBody,
+  RegisterVerifyBody,
+  SelfGrantBody,
+  SyncCursor,
+  SyncStreamBody,
+  SyncWorkspace,
+  TurnstileVerifyBody,
+  WorkspaceInvitationCreateBody,
+  WorkspaceJoinBody,
+  WorkspaceMemberUpdateBody,
+  WorkspaceStopSharingBody,
+  WorkspaceUpdateBody,
+} from "@veylo/shared/requests";
 import { ApiError, get, request, setTurnstileHandler } from "./transport";
 
 export { ApiError, setTurnstileHandler };
@@ -45,33 +62,27 @@ export const api = {
       status: async (signal?: AbortSignal) => {
         await get("/turnstile/status", signal);
       },
-      verify: async (body: { token: string }) => {
+      verify: async (body: TurnstileVerifyBody) => {
         await request("/turnstile/verify", body);
       },
     },
     auth: {
       login: {
-        options: async (body: { expectedUserId?: string; knownDeviceId?: string | null }) =>
+        options: async (body: LoginOptionsBody) =>
           loginOptionsResponseSchema.parse(await request("/auth/login/options", body)),
-        verify: async (body: { response: PasskeyResponse; deviceProof: DeviceProof }) =>
+        verify: async (body: AuthVerifyBody) =>
           sessionSchema.parse(await request("/auth/login/verify", body)),
       },
       register: {
-        options: async (body: { bundleId: string }) =>
+        options: async (body: RegisterOptionsBody) =>
           registerOptionsResponseSchema.parse(await request("/auth/register/options", body)),
-        verify: async (body: {
-          response: PasskeyResponse;
-          bundle: KeyBundle;
-          deviceProof: DeviceProof;
-          recoveryPublicKey: string;
-          passkeyName?: string;
-          deviceGrant: DeviceKeyGrant;
-        }) => sessionSchema.parse(await request("/auth/register/verify", body)),
+        verify: async (body: RegisterVerifyBody) =>
+          sessionSchema.parse(await request("/auth/register/verify", body)),
       },
       reauth: {
         options: async () =>
           reauthOptionsResponseSchema.parse(await request("/auth/reauth/options", {})),
-        verify: async (body: { response: PasskeyResponse; deviceProof: DeviceProof }) => {
+        verify: async (body: AuthVerifyBody) => {
           await request("/auth/reauth/verify", body);
         },
       },
@@ -80,17 +91,11 @@ export const api = {
           accountPasskeysSchema.parse(await get("/auth/passkeys", signal)),
         options: async () =>
           registrationOptionsSchema.parse(await request("/auth/passkeys/options", {})),
-        verify: async (
-          body: PasskeyResponse | { response: PasskeyResponse; passkeyName?: string },
-        ) => {
+        verify: async (body: PasskeyAddBody) => {
           await request("/auth/passkeys/verify", body);
         },
-        verifyUnlock: async (body: {
-          response: PasskeyResponse;
-          bundle: KeyBundle;
-          baseVersion: number;
-          passkeyName?: string;
-        }) => keyVersionSchema.parse(await request("/auth/passkeys/verify", body)),
+        verifyUnlock: async (body: PasskeyUnlockBody) =>
+          keyVersionSchema.parse(await request("/auth/passkeys/verify", body)),
         revoke: async (id: string) =>
           passkeyRevokeResponseSchema.parse(
             await request(`/auth/passkeys/${encodeURIComponent(id)}/revoke`, {}),
@@ -101,37 +106,20 @@ export const api = {
       recoveryKey: {
         options: async () =>
           deviceChallengeSchema.parse(await request("/account/recovery-key/options", {})),
-        verify: async (body: {
-          recoveryPublicKey: string;
-          deviceProof: DeviceProof;
-          recoverySignature: string;
-        }) => {
+        verify: async (body: RegisterRecoveryVerifyBody) => {
           await request("/account/recovery-key/verify", body);
         },
       },
     },
     keys: {
       get: async (signal?: AbortSignal) => keyResponseSchema.parse(await get("/keys", signal)),
-      update: async (body: {
-        bundle: KeyBundle;
-        baseVersion: number;
-        recoveryPublicKey?: string;
-        nextAccessKeyVersion?: number;
-        grants?: DeviceKeyGrant[];
-      }) => keyVersionSchema.parse(await request("/keys", body)),
+      update: async (body: KeysUpdateBody) =>
+        keyVersionSchema.parse(await request("/keys", body)),
     },
     devices: {
       list: async (signal?: AbortSignal) =>
         deviceSchema.array().parse(await get("/devices", signal)),
-      approve: async (
-        id: string,
-        body: {
-          targetKeyFingerprint: string;
-          expectedAccessKeyVersion?: number;
-          renewApproval?: boolean;
-          grant: DeviceKeyGrant;
-        },
-      ) => {
+      approve: async (id: string, body: ApproveBody) => {
         await request(`/devices/${id}/approve`, body);
       },
       reject: async (id: string) => {
@@ -143,21 +131,17 @@ export const api = {
       grant: {
         options: async () =>
           deviceChallengeSchema.parse(await request("/devices/grant/options", {})),
-        claim: async (body: { deviceProof: DeviceProof }) =>
+        claim: async (body: ClaimGrantBody) =>
           deviceGrantClaimResponseSchema.parse(await request("/devices/grant/claim", body)),
-        storeSelf: async (body: { grant: DeviceKeyGrant }) => {
+        storeSelf: async (body: SelfGrantBody) => {
           await request("/devices/grant/self", body);
         },
       },
       recover: {
         options: async () =>
           deviceChallengeSchema.parse(await request("/devices/recover/options", {})),
-        verify: async (body: {
-          deviceProof: DeviceProof;
-          recoverySignature: string;
-          revokeOtherDevices?: boolean;
-          grant?: DeviceKeyGrant;
-        }) => deviceRecoverResponseSchema.parse(await request("/devices/recover/verify", body)),
+        verify: async (body: RecoverVerifyBody) =>
+          deviceRecoverResponseSchema.parse(await request("/devices/recover/verify", body)),
       },
     },
     sessions: {
@@ -167,21 +151,13 @@ export const api = {
       },
     },
     sync: {
-      pull: async (cursor: number, workspaceId?: string) => {
+      pull: async (cursor: SyncCursor, workspaceId?: SyncWorkspace) => {
         const path = workspaceId
           ? `/sync?workspace=${workspaceId}&cursor=${cursor}`
           : `/sync?cursor=${cursor}`;
         return pullSchema.parse(await request(path));
       },
-      stream: async ({
-        cursor,
-        stream,
-        workspaceId,
-      }: {
-        cursor: number;
-        stream: string;
-        workspaceId?: string;
-      }) => {
+      stream: async ({ cursor, stream, workspaceId }: SyncStreamBody) => {
         const query = new URLSearchParams({ cursor: String(cursor), stream });
         if (workspaceId) query.set("workspace", workspaceId);
         return streamPageSchema.parse(await request(`/sync?${query}`));
@@ -201,16 +177,13 @@ export const api = {
       create: async (workspace: Workspace) => {
         await request("/workspaces", workspace);
       },
-      update: async (id: string, body: { metadata: Envelope | null }) => {
+      update: async (id: string, body: WorkspaceUpdateBody) => {
         await request(`/workspaces/${id}`, body, "PUT");
       },
-      stopSharing: async (
-        id: string,
-        body: { access: WorkspaceAccess; metadata: Envelope; baseVersion: number },
-      ) => {
+      stopSharing: async (id: string, body: WorkspaceStopSharingBody) => {
         await request(`/workspaces/${id}/stop-sharing`, body);
       },
-      join: async (body: { id: string; token: string; access: WorkspaceAccess }) => {
+      join: async (body: WorkspaceJoinBody) => {
         await request("/workspaces/join", body);
       },
       members: {
@@ -218,24 +191,15 @@ export const api = {
           workspaceMemberSchema
             .array()
             .parse(await get(`/workspaces/${workspaceId}/members`, signal)),
-        update: async (workspaceId: string, memberId: string, body: { role: WorkspaceRole }) => {
+        update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },
       },
       invitations: {
-        create: async (
-          workspaceId: string,
-          body: {
-            id: string;
-            token: string;
-            encryptedKey: Envelope;
-            keyVersion: number;
-            role: WorkspaceRole;
-          },
-        ) => {
+        create: async (workspaceId: string, body: WorkspaceInvitationCreateBody) => {
           await request(`/workspaces/${workspaceId}/invitations`, body);
         },
-        preview: async (body: { id: string; token: string }) =>
+        preview: async (body: InvitationTokenBody) =>
           workspaceInvitationPreviewSchema.parse(
             await request("/workspaces/invitations/preview", body),
           ),

@@ -4,15 +4,12 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
 import {
-  deviceKeyGrantSchema,
-  deviceProofSchema,
-  idSchema,
-  type KeyBundle,
-  keyBundleSchema,
-  recoveryPublicKeySchema,
-} from "@veylo/shared";
-import { passkeyNameSchema, registrationOptions, verifiedCredential } from "./auth-passkey-routes";
-import { type Ctx, accounts, cookieName, cookie, object } from "./context";
+  registerOptionsSchema,
+  registerVerifySchema,
+  syncedKeyBundleSchema,
+} from "@veylo/shared/requests";
+import { registrationOptions, verifiedCredential } from "./auth-passkey-routes";
+import { type Ctx, accounts, cookieName, cookie } from "./context";
 import { deviceName } from "./device-name";
 import {
   assertDeviceProof,
@@ -21,23 +18,7 @@ import {
   issueChallenge,
 } from "./device-proof";
 
-const syncedKeyBundleSchema = keyBundleSchema.refine(
-  (
-    bundle,
-  ): bundle is KeyBundle & {
-    kdf: null;
-    passkeyAccess: NonNullable<KeyBundle["passkeyAccess"]>;
-  } => bundle.kdf === null && Boolean(bundle.passkeyAccess),
-);
-
-const registerVerifySchema = z.object({
-  response: object<RegistrationResponseJSON>(),
-  bundle: syncedKeyBundleSchema,
-  deviceProof: deviceProofSchema,
-  recoveryPublicKey: recoveryPublicKeySchema,
-  passkeyName: passkeyNameSchema.optional(),
-  deviceGrant: deviceKeyGrantSchema,
-});
+const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>();
 
 function assertInitialPasskeyAccess(
   bundle: z.infer<typeof syncedKeyBundleSchema>,
@@ -49,7 +30,7 @@ function assertInitialPasskeyAccess(
 }
 
 export async function registerOptions(c: Ctx) {
-  const { bundleId } = z.object({ bundleId: idSchema }).parse(await c.req.json());
+  const { bundleId } = registerOptionsSchema.parse(await c.req.json());
   if (await accounts(c).account(bundleId))
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
   const options = await registrationOptions(c, bundleId);
@@ -60,7 +41,7 @@ export async function registerOptions(c: Ctx) {
 export async function registerVerify(c: Ctx) {
   const ch = await consumeChallenge(c, "register");
   const { response, bundle, deviceProof, recoveryPublicKey, passkeyName, deviceGrant } =
-    registerVerifySchema.parse(await c.req.json());
+    registrationVerifySchema.parse(await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
   const credential = await verifiedCredential(c, response, ch.challenge);
   assertInitialPasskeyAccess(bundle, credential.id);
