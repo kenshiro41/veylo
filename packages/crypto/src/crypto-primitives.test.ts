@@ -2,9 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { aes, open, seal } from "./primitives";
 
 function decodeBase64Url(value: string) {
-  return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
-    c.charCodeAt(0),
-  );
+  return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 }
 
 it("opens a fixed AES-256-GCM ciphertext and rejects a different key or AAD", async () => {
