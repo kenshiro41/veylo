@@ -24,7 +24,7 @@ import {
 import { requireValue } from "../tests/fixtures/required";
 import { expect, spyOn, test } from "bun:test";
 import { app } from "../apps/api/src/index";
-import { PageRoom } from "../apps/api/src/page-room";
+import { PageRoom } from "../apps/api/src/sync/page-room";
 import { D1AccountRepository, D1ItemRepository } from "../packages/db/src/index";
 import { randomToken, tokenHash } from "../packages/auth/src/index";
 import { encode, decode } from "../packages/crypto/src/index";

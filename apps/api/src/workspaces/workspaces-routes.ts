@@ -18,9 +18,9 @@ import {
   accounts,
   recent,
   invitationTokenSchema,
-} from "./context";
-import { logFailure } from "./log-failure";
-import { roomName, scopeRoom } from "./page-room";
+} from "../context";
+import { logFailure } from "../observability/log-failure";
+import { roomName, scopeRoom } from "../sync/page-room";
 declare const Request: typeof WorkerRequest;
 export const workspacesRoutes = new Hono<AppEnv>();
 workspacesRoutes.get("/api/workspaces", async (c) =>

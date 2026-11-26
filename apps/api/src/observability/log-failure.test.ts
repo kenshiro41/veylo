@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { version as appVersion } from "../../../package.json";
+import { version as appVersion } from "../../../../package.json";
 import {
   buildLogEntry,
   correlationId,

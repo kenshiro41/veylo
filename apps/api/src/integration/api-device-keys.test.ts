@@ -18,7 +18,7 @@ import {
   recoveryRegistrationTranscript,
   registrationOptionsSchema,
 } from "@veylo/shared";
-import { REAUTH_LIFETIME, randomToken } from "../../../packages/auth/src/index";
+import { REAUTH_LIFETIME, randomToken } from "../../../../packages/auth/src/index";
 import {
   registerFixtureHooks,
   accounts,
@@ -41,7 +41,7 @@ import {
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
-import { assertDeviceProof } from "./device-proof";
+import { assertDeviceProof } from "../devices/device-proof";
 
 registerFixtureHooks();
 

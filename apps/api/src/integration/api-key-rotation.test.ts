@@ -12,7 +12,7 @@ vi.mock("@veylo/db", async () => {
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import { tokenHash } from "@veylo/auth";
-import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
+import { encryptedItem } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
   registerFixtureHooks,
   accounts,

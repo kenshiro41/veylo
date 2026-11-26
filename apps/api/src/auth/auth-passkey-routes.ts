@@ -22,8 +22,8 @@ import {
   currentSession,
   object,
   recent,
-} from "./context";
-import { consumeChallenge, issueChallenge } from "./device-proof";
+} from "../context";
+import { consumeChallenge, issueChallenge } from "../devices/device-proof";
 
 export const authPasskeyRoutes = new Hono<AppEnv>();
 
