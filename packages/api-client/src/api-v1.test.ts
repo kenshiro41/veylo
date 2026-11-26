@@ -297,3 +297,20 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ invalid: true })));
   await expect(api.v1.me()).rejects.toThrow();
 });
+
+it("preserves client wire payloads without applying server defaults or transforms", async () => {
+  const f = createEndpointFixtures();
+  stubApiRoutes(f);
+  const fetch = vi.mocked(globalThis.fetch);
+
+  await api.v1.auth.login.options({ knownDeviceId: null });
+  await api.v1.auth.passkeys.verify({ response: f.passkeyResponse, passkeyName: " Browser " });
+  const approval = { targetKeyFingerprint: f.fp, grant: f.grant };
+  await api.v1.devices.approve(f.deviceId, approval);
+
+  expect(fetch.mock.calls.map(([, init]) => init?.body)).toEqual([
+    JSON.stringify({ knownDeviceId: null }),
+    JSON.stringify({ response: f.passkeyResponse, passkeyName: " Browser " }),
+    JSON.stringify(approval),
+  ]);
+});

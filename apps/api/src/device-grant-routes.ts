@@ -1,7 +1,7 @@
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { randomToken } from "@veylo/auth";
-import { deviceKeyGrantSchema, deviceProofSchema, requireValue } from "@veylo/shared";
+import { requireValue } from "@veylo/shared";
+import { claimGrantSchema, selfGrantSchema } from "@veylo/shared/requests";
 import { type Ctx, accounts, currentSession, recent } from "./context";
 import {
   assertDeviceProof,
@@ -25,7 +25,7 @@ export async function claimGrant(c: Ctx) {
   const ch = await consumeChallenge(c, "device-grant");
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
     throw new HTTPException(400);
-  const { deviceProof } = z.object({ deviceProof: deviceProofSchema }).parse(await c.req.json());
+  const { deviceProof } = claimGrantSchema.parse(await c.req.json());
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);
   if (!device || device.status !== "approved")
@@ -45,7 +45,7 @@ export async function claimGrant(c: Ctx) {
 
 export async function selfGrant(c: Ctx) {
   recent(c);
-  const { grant } = z.object({ grant: deviceKeyGrantSchema }).parse(await c.req.json());
+  const { grant } = selfGrantSchema.parse(await c.req.json());
   const { userId, deviceId } = currentSession(c);
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);

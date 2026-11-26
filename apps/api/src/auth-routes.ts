@@ -6,9 +6,9 @@ import {
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
-import { deviceProofSchema, idSchema } from "@veylo/shared";
+import { type DeviceProof } from "@veylo/shared";
+import { authVerifyBodySchema, loginOptionsBodySchema } from "@veylo/shared/requests";
 import { authPasskeyRoutes } from "./auth-passkey-routes";
 import { registerOptions, registerVerify } from "./auth-registration";
 import {
@@ -20,7 +20,6 @@ import {
   base64,
   cookieName,
   cookie,
-  object,
 } from "./context";
 import { deviceName } from "./device-name";
 import {
@@ -35,15 +34,7 @@ import { notifyDeviceRoom } from "./device-room";
 export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);
 
-const loginOptionsBodySchema = z.object({
-  expectedUserId: idSchema.optional(),
-  knownDeviceId: idSchema.nullable().optional(),
-});
-
-const authVerifyBodySchema = z.object({
-  response: object<AuthenticationResponseJSON>(),
-  deviceProof: deviceProofSchema,
-});
+const loginVerifySchema = authVerifyBodySchema<AuthenticationResponseJSON>();
 
 authRoutes.post("/api/auth/register/options", registerOptions);
 authRoutes.post("/api/auth/register/verify", registerVerify);
@@ -146,7 +137,7 @@ async function verifyAssertion(
 async function finishReauth(params: {
   c: Ctx;
   ch: { challenge: string };
-  deviceProof: z.infer<typeof deviceProofSchema>;
+  deviceProof: DeviceProof;
   credential: { id: string; counter: number };
   newCounter: number;
 }) {
@@ -224,7 +215,7 @@ async function prepareLoginDevice(params: {
   c: Ctx;
   userId: string;
   ch: { deviceId: string; challenge: string };
-  deviceProof: z.infer<typeof deviceProofSchema>;
+  deviceProof: DeviceProof;
 }) {
   const { c, userId, ch, deviceProof } = params;
   const rawCookie = await lookupCookieDevice(c);
@@ -270,7 +261,7 @@ async function loginSessionResponse(
 async function loginSession(params: {
   c: Ctx;
   ch: { deviceId: string; challenge: string };
-  deviceProof: z.infer<typeof deviceProofSchema>;
+  deviceProof: DeviceProof;
   credential: { id: string; userId: string; counter: number };
   newCounter: number;
 }) {
@@ -322,7 +313,7 @@ async function loginSession(params: {
 
 async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   const ch = await consumeChallenge(c, purpose);
-  const { response, deviceProof } = authVerifyBodySchema.parse(await c.req.json());
+  const { response, deviceProof } = loginVerifySchema.parse(await c.req.json());
   const { credential, newCounter } = await verifyAssertion(c, purpose, ch, response);
   if (purpose === "reauth") return finishReauth({ c, ch, deviceProof, credential, newCounter });
   return loginSession({ c, ch, deviceProof, credential, newCounter });
