@@ -1,11 +1,11 @@
-import { type ComponentProps, useEffect, useRef, useState } from "react";
-import { run } from "@/ui/hooks/use-async-action";
 import { Button } from "@astryxdesign/core/Button";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import {
   prepareNotionImport,
   type NotionImport,
 } from "@/application/notion-import/notion-import.client";
 import { importNotion, report } from "@/application/vault.client";
+import { run } from "@/ui/hooks/use-async-action";
 function useNotionImportFormModel({ close }: { close: () => void }) {
   const active = useRef(false);
   useEffect(() => {

@@ -1,5 +1,5 @@
-import { type ChangeEvent, type SubmitEvent, useState, useSyncExternalStore } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { type ChangeEvent, type SubmitEvent, useState, useSyncExternalStore } from "react";
 import {
   useVault,
   createVault,
@@ -12,9 +12,9 @@ import {
   disconnect,
 } from "@/application/vault.client";
 import { Brand, ErrorNotice, Field, Modal, SecurityIcon } from "@/ui/components.client";
-import { Icon } from "@/ui/icon";
-import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { PendingDeviceApproval } from "@/ui/devices/devices.client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Icon } from "@/ui/icon";
 
 type GateStep = "approval" | "new" | "passkey" | "password";
 function gateStep(state: ReturnType<typeof useVault.getState>): GateStep {

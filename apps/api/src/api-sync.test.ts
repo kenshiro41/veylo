@@ -11,6 +11,9 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { REAUTH_LIFETIME } from "../../../packages/auth/src/index";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
   registerFixtureHooks,
   accounts,
@@ -27,9 +30,6 @@ import {
   result,
 } from "./api.fixture";
 import { app } from "./index";
-import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-import { REAUTH_LIFETIME } from "../../../packages/auth/src/index";
-import { humanCookie } from "../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
 it("serves scoped navigation and body history through the HTTP recovery endpoint", async () => {
   const responsePage = { events: [], cursor: 0, more: false };

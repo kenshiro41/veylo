@@ -1,12 +1,8 @@
-import {
-  currentSession,
-  type AppEnv,
-  type Ctx,
-  accounts,
-  recent,
-  invitationTokenSchema,
-} from "./context";
+import type { Request as WorkerRequest } from "@cloudflare/workers-types";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
+import { tokenHash } from "@veylo/auth";
 import {
   requireValue,
   idSchema,
@@ -15,12 +11,16 @@ import {
   workspaceRoleSchema,
   envelopeSchema,
 } from "@veylo/shared";
-import { tokenHash } from "@veylo/auth";
-import { HTTPException } from "hono/http-exception";
-import { z } from "zod"; // The internal Durable Object fetch uses the Worker's Request constructor.
-import type { Request as WorkerRequest } from "@cloudflare/workers-types";
-import { roomName, scopeRoom } from "./page-room";
+import {
+  currentSession,
+  type AppEnv,
+  type Ctx,
+  accounts,
+  recent,
+  invitationTokenSchema,
+} from "./context";
 import { logFailure } from "./log-failure";
+import { roomName, scopeRoom } from "./page-room";
 declare const Request: typeof WorkerRequest;
 export const workspacesRoutes = new Hono<AppEnv>();
 workspacesRoutes.get("/api/workspaces", async (c) =>

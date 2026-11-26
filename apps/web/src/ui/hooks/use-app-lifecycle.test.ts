@@ -3,10 +3,9 @@ const leave = () => {
   window.dispatchEvent(event);
   return event.defaultPrevented;
 };
-import { type Root, createRoot } from "react-dom/client";
-import { requireValue } from "../../../../../tests/fixtures/required";
 import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import {
   AUTO_LOCK_STORAGE_KEY,
@@ -15,6 +14,7 @@ import {
 } from "@/application/lifecycle/auto-lock.client";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
+import { requireValue } from "../../../../../tests/fixtures/required";
 const vault = vi.hoisted(() => ({
   state: {
     phase: "open",

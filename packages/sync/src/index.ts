@@ -1,3 +1,4 @@
+import { api, ApiError } from "@veylo/api-client";
 import {
   type EncryptedItem,
   type KeyBundle,
@@ -7,7 +8,6 @@ import {
   encryptedItemSchema,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
-import { api, ApiError } from "@veylo/api-client";
 type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push">;
 // Validation may inspect the current snapshot of this item before it is replaced.
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;

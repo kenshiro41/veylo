@@ -1,8 +1,8 @@
 import { type D1PreparedStatement, type D1Result } from "@cloudflare/workers-types";
 import { commands } from "vite-plus/test/browser";
+import { unavailable } from "./cloudflare";
 import { type Statement } from "./d1-command";
 import { requireValue } from "./required";
-import { unavailable } from "./cloudflare";
 declare module "vitest/internal/browser" {
   interface BrowserCommands {
     d1: {

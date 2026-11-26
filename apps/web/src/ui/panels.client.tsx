@@ -1,6 +1,5 @@
-import { type Panel } from "@/ui/panel";
-import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   useVault,
   isWorkspaceReadOnly,
@@ -13,8 +12,9 @@ import {
 } from "@/application/vault.client";
 import { Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import SettingsPanel from "@/ui/settings/settings.client";
+import { type Panel } from "@/ui/panel";
 import RestoreDialog from "@/ui/settings/restore.client";
+import SettingsPanel from "@/ui/settings/settings.client";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
   panel,

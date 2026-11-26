@@ -1,5 +1,13 @@
-import { type VaultRuntime, db, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
+import { reauthenticate } from "@/application/account/passkeys.client";
 import { type VaultActions } from "@/application/vault-actions.client";
+import {
+  type VaultRuntime,
+  db,
+  useVault,
+  isWorkspaceReadOnly,
+} from "@/application/vault-state.client";
+import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
+import { api } from "@veylo/api-client";
 import {
   type Unlocked,
   itemKey,
@@ -22,9 +30,6 @@ import {
   type Workspace,
   type WorkspaceRole,
 } from "@veylo/shared";
-import { api } from "@veylo/api-client";
-import { reauthenticate } from "@/application/account/passkeys.client";
-import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
 const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(

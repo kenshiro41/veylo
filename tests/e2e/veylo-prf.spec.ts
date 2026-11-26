@@ -1,13 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { api, createVault, master, passkey, registerFixtureHooks } from "./veylo.fixture";
-import { humanCookie } from "../fixtures/human";
+import { unlock } from "../../packages/crypto/src/index";
 import {
   keyBundleSchema,
   keyResponseSchema,
   recordSchema,
   sessionSchema,
 } from "../../packages/shared/src/index";
-import { unlock } from "../../packages/crypto/src/index";
+import { humanCookie } from "../fixtures/human";
+import { api, createVault, master, passkey, registerFixtureHooks } from "./veylo.fixture";
 
 registerFixtureHooks();
 

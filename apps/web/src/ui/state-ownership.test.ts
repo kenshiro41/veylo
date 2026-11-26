@@ -1,14 +1,9 @@
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { createItem } from "@veylo/core";
-import { keyBundleSchema } from "@veylo/shared";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import legacy from "../../../../tests/fixtures/legacy-backup.json";
-import { requestPath } from "../../../../tests/fixtures/http";
-import { testSession } from "../../../../tests/fixtures/session";
 import { db, lockVault, openVault, save, useVault } from "@/application/vault.client";
 import { getRouter } from "@/router";
 import { Route as WorkspaceRoute } from "@/routes/_workspace";
@@ -18,6 +13,11 @@ import Panels from "@/ui/panels.client";
 import type * as QueryClientModule from "@/ui/query-client";
 import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
+import { createItem } from "@veylo/core";
+import { keyBundleSchema } from "@veylo/shared";
+import { requestPath } from "../../../../tests/fixtures/http";
+import legacy from "../../../../tests/fixtures/legacy-backup.json";
+import { testSession } from "../../../../tests/fixtures/session";
 
 const captured = vi.hoisted(() => ({
   client: undefined as QueryClient | undefined,

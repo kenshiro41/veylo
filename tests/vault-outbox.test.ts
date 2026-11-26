@@ -2,10 +2,6 @@ import { testSession } from "./fixtures/session";
 const fail = () => {
   throw new DOMException("disk full", "QuotaExceededError");
 };
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
-import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
-import { requireValue } from "./fixtures/required";
-import { syncEvent } from "./fixtures/encrypted";
 import { expect, it, vi } from "vite-plus/test";
 import {
   add,
@@ -26,7 +22,11 @@ import {
 } from "@/application/vault.client";
 import { createItem, orderedPages } from "../packages/core/src/index";
 import { encryptItem, unlock } from "../packages/crypto/src/index";
+import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
 import { synchronize } from "../packages/sync/src/index";
+import { syncEvent } from "./fixtures/encrypted";
+import { requireValue } from "./fixtures/required";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it.each(["coalesced", "in-flight", "legacy in-flight"])(
   "keeps coalesced history ordered across sync (%s)",

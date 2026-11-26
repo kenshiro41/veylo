@@ -1,5 +1,5 @@
-import { createVault } from "./veylo.fixture";
 import { type Page, expect } from "@playwright/test";
+import { createVault } from "./veylo.fixture";
 const sampleBlocks = [
   {
     type: "heading",

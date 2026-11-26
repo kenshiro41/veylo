@@ -1,9 +1,9 @@
-import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 import { expect, it } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
-import { synchronize } from "./index";
-import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
+import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
+import { synchronize } from "./index";
+import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 registerFixtureHooks();
 it("detects history missing a realtime update and isolates workspace checkpoints", async () => {
   const db = store();

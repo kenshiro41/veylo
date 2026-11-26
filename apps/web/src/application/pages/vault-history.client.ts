@@ -1,11 +1,11 @@
-import { type VaultRuntime, db, assertWorkspaceWritable } from "@/application/vault-state.client";
-import { type VaultActions } from "@/application/vault-actions.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
-import { type LocalItem, type Conflict } from "@veylo/storage";
-import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { decryptItem, itemKey } from "@veylo/crypto";
 import { encryptPage } from "@/application/sync/vault-stream.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultRuntime, db, assertWorkspaceWritable } from "@/application/vault-state.client";
 import { itemSchema } from "@veylo/core";
+import { decryptItem, itemKey } from "@veylo/crypto";
+import { type EncryptedItem, requireValue } from "@veylo/shared";
+import { type LocalItem, type Conflict } from "@veylo/storage";
 export class VaultHistory {
   constructor(
     private runtime: VaultRuntime,

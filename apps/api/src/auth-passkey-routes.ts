@@ -1,4 +1,11 @@
+import {
+  generateRegistrationOptions,
+  verifyRegistrationResponse,
+  type RegistrationResponseJSON,
+} from "@simplewebauthn/server";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
 import {
   credentialIdSchema,
   type KeyBundle,
@@ -6,13 +13,6 @@ import {
   preservesPasskeyAccess,
   requireValue,
 } from "@veylo/shared";
-import {
-  generateRegistrationOptions,
-  verifyRegistrationResponse,
-  type RegistrationResponseJSON,
-} from "@simplewebauthn/server";
-import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
 import {
   type AppEnv,
   type Ctx,

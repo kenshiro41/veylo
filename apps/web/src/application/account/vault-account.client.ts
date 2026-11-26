@@ -1,11 +1,38 @@
 import {
+  assertPasskey,
+  loginWithPasskey,
+  reauthenticate,
+  registerPasskey,
+  registerSpare,
+  withSessionChange,
+  type PasskeyKey,
+} from "@/application/account/passkeys.client";
+import {
+  tryClaimGrant,
+  unwrapForOpen,
+  unwrapWithPrfOrGrant,
+} from "@/application/account/vault-passkey-grants.client";
+import { writeBackup, readBackup, restoreMissing } from "@/application/backup/backup.client";
+import {
+  createSelfDeviceGrant,
+  loadDeviceIdentity,
+  openRuntimeVak,
+  sealRuntimeVak,
+} from "@/application/devices/device-identity.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import {
+  DEVICE_REVOKED_NOTICE,
+  isDeviceRevokedError,
+  isReauthRequiredError,
+} from "@/application/vault-core.client";
+import {
   type ApprovalCheckOutcome,
   type SealedVak,
   type VaultRuntime,
   db,
   useVault,
 } from "@/application/vault-state.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { ApiError, api } from "@veylo/api-client";
 import {
   addPasskeyWrapWithAccessKey,
   changePassword,
@@ -23,30 +50,6 @@ import {
   preservesRecoveryKeys,
   requireValue,
 } from "@veylo/shared";
-import { ApiError, api } from "@veylo/api-client";
-import { writeBackup, readBackup, restoreMissing } from "@/application/backup/backup.client";
-import {
-  DEVICE_REVOKED_NOTICE,
-  isDeviceRevokedError,
-  isReauthRequiredError,
-} from "@/application/vault-core.client";
-import {
-  createSelfDeviceGrant,
-  loadDeviceIdentity,
-  openRuntimeVak,
-  sealRuntimeVak,
-} from "@/application/devices/device-identity.client";
-import {
-  assertPasskey,
-  loginWithPasskey,
-  reauthenticate,
-  registerPasskey,
-  registerSpare,
-  withSessionChange,
-  type PasskeyKey,
-} from "@/application/account/passkeys.client";
-
-import { tryClaimGrant, unwrapForOpen, unwrapWithPrfOrGrant } from "@/application/account/vault-passkey-grants.client";
 
 const set = useVault.setState;
 const MISSING_GRANT_MESSAGE =

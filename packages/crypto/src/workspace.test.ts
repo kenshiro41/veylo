@@ -1,5 +1,5 @@
-import { requireValue } from "../../../tests/fixtures/required";
 import { beforeAll, expect, it, vi } from "vite-plus/test";
+import { requireValue } from "../../../tests/fixtures/required";
 import {
   setup,
   unlock,

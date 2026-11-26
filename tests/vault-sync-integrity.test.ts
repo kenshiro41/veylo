@@ -1,10 +1,5 @@
-import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, initial, mockApi } from "./vault.fixture";
-import { recordSchema, type EncryptedItem, mutationSchema } from "../packages/shared/src/index";
-import { requireValue } from "./fixtures/required";
-import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
 import { expect, it, vi } from "vite-plus/test";
+import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
   switchWorkspace,
   db,
@@ -25,11 +20,12 @@ import {
   open,
   seal,
 } from "../packages/crypto/src/index";
-import {
-  editPage,
-  loadPage,
-  snapshotPage,
-} from "@/application/pages/page-crdt.client";
+import { recordSchema, type EncryptedItem, mutationSchema } from "../packages/shared/src/index";
+import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
+import { registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("automatically merges encrypted CRDT conflicts and retries from the remote version", async () => {
   const item = createItem();

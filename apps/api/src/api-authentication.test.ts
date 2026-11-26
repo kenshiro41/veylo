@@ -11,6 +11,7 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
   registerFixtureHooks,
   accounts,
@@ -30,7 +31,6 @@ import {
   makeDeviceProof,
   wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
-import { encryptedItem } from "../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 registerFixtureHooks();
 it("binds spare credential registration to a recent approved passkey session", async () => {
   const existing = [{ id: "existing" }];

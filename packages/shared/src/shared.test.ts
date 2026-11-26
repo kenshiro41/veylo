@@ -1,4 +1,6 @@
 import { expect, it } from "vite-plus/test";
+import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
+import legacy from "../../../tests/fixtures/legacy-backup.json";
 import {
   attachmentSchema,
   backupSchema,
@@ -34,8 +36,6 @@ import {
   syncStatusSchema,
   vaultKeySchema,
 } from "./index";
-import legacy from "../../../tests/fixtures/legacy-backup.json";
-import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 it("projects independently encrypted navigation and preserves the legacy wire shape", () => {
   const item = encryptedItem();
   const legacyEvent = syncEvent(item);

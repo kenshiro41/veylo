@@ -1,3 +1,33 @@
+import { reportFrontendException } from "@/application/observability/error-tracking.client";
+import { type PageDocument } from "@/application/pages/page-crdt.client";
+import type { VaultSocket } from "@/application/sync/page-socket.client";
+import {
+  hasPendingSyncWork,
+  mergeSyncWork,
+  type SyncWork,
+} from "@/application/sync/sync-work.client";
+import {
+  VaultStream,
+  encryptPage,
+  navigationCursor,
+  pageVersion,
+} from "@/application/sync/vault-stream.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { isDeviceRevokedError } from "@/application/vault-core.client";
+import {
+  type VaultRuntime,
+  db,
+  useVault,
+  isWorkspaceReadOnly,
+} from "@/application/vault-state.client";
+import { api, ApiError } from "@veylo/api-client";
+import {
+  type Unlocked,
+  decryptItem,
+  itemKey,
+  encryptAttachment,
+  decryptAttachment,
+} from "@veylo/crypto";
 import {
   recordSchema,
   type EncryptedItem,
@@ -13,24 +43,8 @@ import {
   isRecord,
   type StreamUpdate,
 } from "@veylo/shared";
-import { type VaultRuntime, db, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
-import { type VaultActions } from "@/application/vault-actions.client";
-import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type LocalItem, type Conflict } from "@veylo/storage";
-import {
-  type Unlocked,
-  decryptItem,
-  itemKey,
-  encryptAttachment,
-  decryptAttachment,
-} from "@veylo/crypto";
 import { synchronize, withSyncLock } from "@veylo/sync";
-import { api, ApiError } from "@veylo/api-client";
-import { isDeviceRevokedError } from "@/application/vault-core.client";
-import { VaultStream, encryptPage, navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
-import type { VaultSocket } from "@/application/sync/page-socket.client";
-import { reportFrontendException } from "@/application/observability/error-tracking.client";
-import { hasPendingSyncWork, mergeSyncWork, type SyncWork } from "@/application/sync/sync-work.client";
 
 const set = useVault.setState;
 const fullSync = { keys: true, workspaces: true, pull: true };

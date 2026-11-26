@@ -1,18 +1,18 @@
-import {
-  type DeviceKeyGrant,
-  type KeyBundle,
-  type KeyVersion,
-  type PasskeyResponse,
-} from "@veylo/shared";
 import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
-import { derivePasskeyKey, type DeviceKeyPair, encode } from "@veylo/crypto";
-import { ApiError, api } from "@veylo/api-client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
+import { ApiError, api } from "@veylo/api-client";
+import { derivePasskeyKey, type DeviceKeyPair, encode } from "@veylo/crypto";
+import {
+  type DeviceKeyGrant,
+  type KeyBundle,
+  type KeyVersion,
+  type PasskeyResponse,
+} from "@veylo/shared";
 
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 type Registration = Awaited<ReturnType<typeof startRegistration>>;

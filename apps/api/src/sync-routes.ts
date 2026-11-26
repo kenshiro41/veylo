@@ -1,13 +1,13 @@
-import { currentSession, type AppEnv, type Ctx, accounts } from "./context";
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+import { currentSession, type AppEnv, type Ctx, accounts } from "./context";
 declare const Request: typeof WorkerRequest;
 import { Hono } from "hono";
-import { D1ItemRepository } from "@veylo/db";
-import { attachmentSchema, idSchema, mutationSchema, type SyncEvent } from "@veylo/shared";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { pushPage, roomName, scopeRoom } from "./page-room";
+import { D1ItemRepository } from "@veylo/db";
+import { attachmentSchema, idSchema, mutationSchema, type SyncEvent } from "@veylo/shared";
 import { logFailure, logOperation, type ObservabilityLogContext } from "./log-failure";
+import { pushPage, roomName, scopeRoom } from "./page-room";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
   const workspaceId = idSchema.optional().parse(c.req.query("workspace"));

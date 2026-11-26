@@ -1,7 +1,7 @@
-import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 import { expect, it, vi } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
 import { synchronize } from "./index";
+import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 registerFixtureHooks();
 it("does not acknowledge a failed request", async () => {
   const db = store();

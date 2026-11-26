@@ -1,5 +1,5 @@
-import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { Workspace, Envelope, KeyBundle, EncryptedItem } from "@veylo/shared";
 
 export const users = sqliteTable("users", {

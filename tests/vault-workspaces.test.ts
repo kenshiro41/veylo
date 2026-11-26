@@ -1,7 +1,3 @@
-import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
-import { workspaceSchema } from "../packages/shared/src/index";
-import { requireValue } from "./fixtures/required";
 import { expect, it, vi } from "vite-plus/test";
 import {
   add,
@@ -26,6 +22,10 @@ import {
   encryptWorkspaceInvitation,
   encode,
 } from "../packages/crypto/src/index";
+import { workspaceSchema } from "../packages/shared/src/index";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
+import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("downloads the confirmed version after a downgrade while preserving the unsent edit", async () => {
   const workspace = await newWorkspace(initial.bundle, initial.keys, "Team");

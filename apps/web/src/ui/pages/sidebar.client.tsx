@@ -2,15 +2,11 @@ const lock = () => run(lockVault);
 const createPage = () => run(() => add());
 const changeWorkspace: NonNullable<ComponentProps<typeof Selector>["onChange"]> = (value: string) =>
   run(() => switchWorkspace(value));
-import { PageTree } from "@/ui/pages/page-tree.client";
-import { type ComponentProps, type ReactNode, useState } from "react";
-import { type Panel } from "@/ui/panel";
-import { type Item } from "@veylo/core";
-import { useShallow } from "zustand/react/shallow";
-import { Selector } from "@astryxdesign/core/Selector";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
-import { version as appVersion } from "../../../../../package.json";
+import { Selector } from "@astryxdesign/core/Selector";
+import { type ComponentProps, type ReactNode, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   useVault,
   add,
@@ -19,9 +15,13 @@ import {
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
 import { Brand, IconButton, SecurityIcon } from "@/ui/components.client";
-import { Icon } from "@/ui/icon";
 import { run } from "@/ui/hooks/use-async-action";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
+import { Icon } from "@/ui/icon";
+import { PageTree } from "@/ui/pages/page-tree.client";
+import { type Panel } from "@/ui/panel";
+import { type Item } from "@veylo/core";
+import { version as appVersion } from "../../../../../package.json";
 const messages = { "ja-JP": jaJP };
 function useSidebarModel({
   choose,

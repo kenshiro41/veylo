@@ -10,13 +10,13 @@
 
 まず `git diff --name-only`、`git diff --cached --name-only`、PR なら `git diff --name-only origin/main...HEAD` で変更範囲を確認し、未追跡ファイルも `git status --short` で確認します。直接の呼出し元、共有契約、影響を受けるテストまで含め、複数行に該当する場合は検証を合算します。
 
-| 変更範囲 | 反復中の検証 | 最終確認で追加する検証 |
-| --- | --- | --- |
-| 文書・探索設定のみ | 差分・相対リンク・設定形式・除外対象を確認 | `git diff --check`、実装・品質設定が不変であることを確認 |
-| Web UI / application | 関連 Browser Mode テスト、Lint・型検査 | 影響する UI / 状態 / 同期の回帰テスト、関連 E2E、必要に応じて本番ビルド・PWA |
-| API / DB / sync / shared / auth / crypto / storage | 対象モジュールと利用側のテスト、Lint・型検査 | `bun run ci`、カバレッジ、関連 E2E、重要条件の変異・障害回復検証 |
-| ビルド・PWA・デプロイ・依存・品質設定 | 該当する設定・スクリプトのテスト | `bun run ci`、影響する Browser Mode / E2E / PWA、ビルド・dry-run・依存監査 |
-| 性能・通信量 | 同条件で変更前後を計測 | [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従いローカルで計測・記録 |
+| 変更範囲                                           | 反復中の検証                                 | 最終確認で追加する検証                                                                               |
+| -------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 文書・探索設定のみ                                 | 差分・相対リンク・設定形式・除外対象を確認   | `git diff --check`、実装・品質設定が不変であることを確認                                             |
+| Web UI / application                               | 関連 Browser Mode テスト、Lint・型検査       | 影響する UI / 状態 / 同期の回帰テスト、関連 E2E、必要に応じて本番ビルド・PWA                         |
+| API / DB / sync / shared / auth / crypto / storage | 対象モジュールと利用側のテスト、Lint・型検査 | `bun run ci`、カバレッジ、関連 E2E、重要条件の変異・障害回復検証                                     |
+| ビルド・PWA・デプロイ・依存・品質設定              | 該当する設定・スクリプトのテスト             | `bun run ci`、影響する Browser Mode / E2E / PWA、ビルド・dry-run・依存監査                           |
+| 性能・通信量                                       | 同条件で変更前後を計測                       | [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従いローカルで計測・記録 |
 
 ソース・テスト・品質設定の変更では `bun run lint`、`bun run lint:types`、`bun run typecheck`、`bun run check:structure` と `bun run test:mutation --check` を実行します。実装を変更した場合は最終確認で全体の `bun run test:coverage` も実行します。影響が広い、境界が変わる、または影響を限定できない場合は全体検証を選択します。暗号・認可・鍵管理・永続化・同期では正常系に加え失敗時のデータ保持、権限境界、回復を必ず確認します。
 

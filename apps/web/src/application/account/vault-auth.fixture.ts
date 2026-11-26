@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
-import { setup } from "@veylo/crypto";
-import { db, lockVault, openVault, useVault } from "@/application/vault.client";
 import { passkey } from "@/application/account/passkey-mock";
+import { db, lockVault, openVault, useVault } from "@/application/vault.client";
+import { setup } from "@veylo/crypto";
 export const password = "authentication test master password";
 export let initial: Awaited<ReturnType<typeof setup>>;
 const beforeAllFixture1 = async () => {

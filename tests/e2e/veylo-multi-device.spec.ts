@@ -1,12 +1,12 @@
 import { type Browser, type CDPSession, expect, type Page, test } from "@playwright/test";
-import { api, passkey, registerFixtureHooks } from "./veylo.fixture";
-import { humanCookie } from "../fixtures/human";
 import {
   deviceGrantClaimResponseSchema,
   deviceSchema,
   keyResponseSchema,
   sessionSchema,
 } from "../../packages/shared/src/index";
+import { humanCookie } from "../fixtures/human";
+import { api, passkey, registerFixtureHooks } from "./veylo.fixture";
 
 registerFixtureHooks();
 

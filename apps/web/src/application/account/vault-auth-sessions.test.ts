@@ -1,15 +1,10 @@
-import { testSession } from "../../../../../tests/fixtures/session";
 import { vi, expect, it } from "vite-plus/test";
+import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
 import { registerFixtureHooks, passkey, initial } from "@/application/account/vault-auth.fixture";
-import { type SyncEvent, mutationSchema } from "@veylo/shared";
-import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
-import { jsonBody } from "../../../../../tests/fixtures/http";
-import { ApiError } from "@veylo/api-client";
-import { createItem } from "@veylo/core";
 import {
   connect,
   connectKeys,
@@ -27,6 +22,8 @@ import {
   useVault,
   watchDevices,
 } from "@/application/vault.client";
+import { ApiError } from "@veylo/api-client";
+import { createItem } from "@veylo/core";
 import {
   addPasskeyWrapWithAccessKey,
   derivePasskeyKey,
@@ -35,6 +32,9 @@ import {
   setupSyncedVault,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
+import { type SyncEvent, mutationSchema } from "@veylo/shared";
+import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
+import { jsonBody } from "../../../../../tests/fixtures/http";
 registerFixtureHooks();
 it.each([true, false])(
   "only queues another pull for an explicit trigger (ifIdle=%s)",

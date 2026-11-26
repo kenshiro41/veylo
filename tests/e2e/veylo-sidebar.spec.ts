@@ -1,10 +1,10 @@
-import { registerFixtureHooks, master, createVault } from "./veylo.fixture";
-import { test, expect } from "@playwright/test";
-import { requireValue } from "../fixtures/required";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import legacyBackup from "../fixtures/legacy-backup.json";
+import { test, expect } from "@playwright/test";
 import { verifyBackup } from "../../packages/crypto/src/index";
+import legacyBackup from "../fixtures/legacy-backup.json";
+import { requireValue } from "../fixtures/required";
+import { registerFixtureHooks, master, createVault } from "./veylo.fixture";
 registerFixtureHooks();
 test("旧保管庫はメモだけを表示し、旧暗号文をバックアップに保持する", async ({ page }) => {
   await page.goto("/");

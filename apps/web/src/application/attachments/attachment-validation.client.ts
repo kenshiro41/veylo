@@ -1,5 +1,5 @@
-import { attachmentSchema, type Attachment } from "@veylo/shared";
 import { decryptAttachment, type Unlocked } from "@veylo/crypto";
+import { attachmentSchema, type Attachment } from "@veylo/shared";
 import { type AttachmentQuarantineReason } from "@veylo/storage";
 
 export type AttachmentFailureKind =

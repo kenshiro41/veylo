@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { requireValue } from "../../../../../tests/fixtures/required";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
+import { requireValue } from "../../../../../tests/fixtures/required";
 
 class MockSocket extends EventTarget {
   static OPEN = 1;

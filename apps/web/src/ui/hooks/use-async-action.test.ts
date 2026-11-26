@@ -1,11 +1,11 @@
-import { type Root, createRoot } from "react-dom/client";
-import { requireValue } from "../../../../../tests/fixtures/required";
 import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { useVault } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { requireValue } from "../../../../../tests/fixtures/required";
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {

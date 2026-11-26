@@ -1,5 +1,5 @@
-import { registerFixtureHooks, master, createVault, passkey, register } from "./veylo.fixture";
 import { test, expect } from "@playwright/test";
+import { registerFixtureHooks, master, createVault, passkey, register } from "./veylo.fixture";
 registerFixtureHooks();
 test("ページURLを履歴に積み、戻る・進む・再読込で本文とロックを維持する", async ({ page }) => {
   await createVault(page);

@@ -1,8 +1,8 @@
-import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
-import { type Workspace } from "@veylo/shared";
-import { requireValue } from "../../../tests/fixtures/required";
 import { expect, it } from "vite-plus/test";
+import { type Workspace } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
+import { requireValue } from "../../../tests/fixtures/required";
+import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 registerFixtureHooks();
 it("indexes body versions separately from workspace navigation and preserves legacy snapshots", async () => {
   const { bundle } = await register();

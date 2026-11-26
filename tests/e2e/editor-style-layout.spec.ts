@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openSample, selectSampleText } from "./editor-style.fixture";
 import { requireValue } from "../fixtures/required";
+import { openSample, selectSampleText } from "./editor-style.fixture";
 
 async function expectTextInsideBlocks(page: Page) {
   const blocks = await page.locator(".bn-editor .bn-block-content").evaluateAll((elements) =>

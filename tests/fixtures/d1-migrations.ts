@@ -1,5 +1,5 @@
-import type { D1Database } from "@cloudflare/workers-types";
 import { readdir, readFile } from "node:fs/promises";
+import type { D1Database } from "@cloudflare/workers-types";
 
 export async function applyMigrations(
   db: D1Database,

@@ -1,5 +1,6 @@
 import type { Page, Browser, CDPSession, BrowserContext } from "@playwright/test";
-import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
+import { test, expect } from "@playwright/test";
+import { unlock, encryptAttachment, decryptAttachment } from "../../packages/crypto/src/index";
 import {
   keyResponseSchema,
   recordSchema,
@@ -9,9 +10,8 @@ import {
   attachmentSchema,
   pageSocketMessageSchema,
 } from "../../packages/shared/src/index";
-import { test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
-import { unlock, encryptAttachment, decryptAttachment } from "../../packages/crypto/src/index";
+import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
 registerFixtureHooks();
 async function copyPasskey(
   source: { cdp: CDPSession; authenticatorId: string },

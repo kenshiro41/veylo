@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { backupSchema } from "@veylo/shared";
-import { api } from "./index";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
+import { api } from "./index";
 
 const legacy = backupSchema.parse(legacyJson);
 

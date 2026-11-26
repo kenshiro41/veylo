@@ -1,5 +1,3 @@
-import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, initial } from "./vault.fixture";
 import { expect, it, vi } from "vite-plus/test";
 import {
   checkApproval,
@@ -13,9 +11,11 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import { mutationSchema, type SyncEvent } from "../packages/shared/src/index";
-import { jsonBody, requestPath } from "./fixtures/http";
-import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { withSyncLock } from "../packages/sync/src/index";
+import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody, requestPath } from "./fixtures/http";
+import { testSession } from "./fixtures/session";
+import { registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
 

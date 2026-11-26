@@ -4,12 +4,12 @@ on:
   push:
     branches: [main]
     paths:
-      - 'bun.lock'
-      - 'bunfig.toml'
-      - '**/package.json'
-      - '.github/workflows/dependency-audit.yml'
+      - "bun.lock"
+      - "bunfig.toml"
+      - "**/package.json"
+      - ".github/workflows/dependency-audit.yml"
   schedule:
-    - cron: '23 20 * * 0'
+    - cron: "23 20 * * 0"
   workflow_dispatch:
 
 permissions:
@@ -77,6 +77,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check:unused
       - run: bun run check:duplicates
-        if: '!cancelled()'
+        if: "!cancelled()"
       - run: bun run check:duplicates:tests
-        if: '!cancelled()'
+        if: "!cancelled()"
