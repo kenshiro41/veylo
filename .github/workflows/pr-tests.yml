@@ -81,6 +81,18 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
         if: steps.changes.outputs.run == 'true'
+      - name: Reject fallback to external Node.js
+        if: steps.changes.outputs.run == 'true'
+        shell: bash
+        run: |
+          guard="$RUNNER_TEMP/veylo-bun-only"
+          mkdir -p "$guard"
+          printf '%s\n' '#!/bin/sh' 'echo "External Node.js runtime is forbidden" >&2' 'exit 127' > "$guard/node"
+          chmod +x "$guard/node"
+          ln -s "$guard/node" "$guard/nodejs"
+          echo "$guard" >> "$GITHUB_PATH"
+      - run: bun run test:mutation:unit --help
+        if: steps.changes.outputs.run == 'true'
       - run: bun run check:structure
         if: steps.changes.outputs.run == 'true'
       - run: bun run format --check

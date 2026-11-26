@@ -1,6 +1,6 @@
 import { defineConfig } from "vite-plus";
 
-export const nodeTestFiles = [
+export const unitTestFiles = [
   "apps/api/src/device-name.test.ts",
   "apps/api/src/log-failure.test.ts",
   "packages/core/src/core.test.ts",
@@ -9,9 +9,9 @@ export const nodeTestFiles = [
 
 export default defineConfig({
   test: {
-    name: "node",
+    name: "unit",
     environment: "node",
-    include: nodeTestFiles,
+    include: unitTestFiles,
     testTimeout: 30000,
   },
 });

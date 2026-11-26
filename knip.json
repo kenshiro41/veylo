@@ -2,7 +2,12 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/bun-compat.ts", "scripts/benchmark-hierarchy.ts", "scripts/**/*.test.ts", "vitest.node.config.ts"],
+      "entry": [
+        "scripts/bun-compat.ts",
+        "scripts/benchmark-hierarchy.ts",
+        "scripts/**/*.test.ts",
+        "vitest.unit.config.ts"
+      ],
       "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
     },
     "apps/web": {

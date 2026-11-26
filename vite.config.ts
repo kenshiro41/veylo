@@ -4,7 +4,7 @@ import { playwright } from "vite-plus/test/browser-playwright";
 import { configDefaults } from "vitest/config";
 import oxlintConfig from "./.oxlintrc.json";
 import { d1Command } from "./tests/fixtures/d1-command";
-import { nodeTestFiles } from "./vitest.node.config";
+import { unitTestFiles } from "./vitest.unit.config";
 
 export default defineConfig({
   fmt: {
@@ -63,9 +63,9 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          name: "node",
+          name: "unit",
           environment: "node",
-          include: nodeTestFiles,
+          include: unitTestFiles,
         },
       },
       {
@@ -73,7 +73,7 @@ export default defineConfig({
         test: {
           name: "browser",
           include: ["packages/**/*.test.ts", "apps/**/*.test.ts", "tests/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, ...nodeTestFiles],
+          exclude: [...configDefaults.exclude, ...unitTestFiles],
           browser: {
             enabled: true,
             headless: true,
