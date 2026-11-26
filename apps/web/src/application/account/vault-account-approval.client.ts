@@ -28,7 +28,8 @@ const set = useVault.setState;
 
 const APPROVAL_INVALID_NOTICE =
   "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。";
-export const APPROVAL_CONFIRMATION_REQUIRED = "承認済み端末から受け取った承認確認情報を入力してください";
+export const APPROVAL_CONFIRMATION_REQUIRED =
+  "承認済み端末から受け取った承認確認情報を入力してください";
 const APPROVED_PASSKEY_NOTICE =
   "この端末が承認されました。パスキーで再認証して保管庫を解除してください。";
 const APPROVED_MISSING_GRANT_NOTICE =

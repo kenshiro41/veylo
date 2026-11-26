@@ -94,7 +94,8 @@ export class VaultAccountAuth {
       await withSessionChange(() => this.unlockApprovedSession(epoch));
     } catch (error) {
       if (isDeviceRevokedError(error)) await this.related().session.lockRevokedDevice(true);
-      else if (error instanceof ApiError && error.status === 401) this.related().session.clearCloudSession();
+      else if (error instanceof ApiError && error.status === 401)
+        this.related().session.clearCloudSession();
       throw error;
     }
     this.actions().syncInBackground();
@@ -133,7 +134,9 @@ export class VaultAccountAuth {
       set({ bundle });
     }
     const approvalRequest =
-      mode === "login" ? (await this.related().session.sessionApproval(session, priorIdentity)).request : undefined;
+      mode === "login"
+        ? (await this.related().session.sessionApproval(session, priorIdentity)).request
+        : undefined;
     this.related().session.applyConnectedSession(session, deviceFingerprint, approvalRequest);
     if (mode === "login" && epoch === this.runtime.lockGeneration)
       this.related().session.rememberPendingUnlock(session, epoch, key);
