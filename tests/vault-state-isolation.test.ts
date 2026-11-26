@@ -180,6 +180,8 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
 
 function buildIsolatedActions() {
   const runtime = new VaultRuntime();
+  if (runtime.lockChannel)
+    vi.spyOn(runtime.lockChannel, "postMessage").mockImplementation(() => {});
   let actions!: VaultActions;
   const getActions = () => actions;
   const workspaces = new VaultWorkspaces(runtime, getActions);
@@ -187,7 +189,11 @@ function buildIsolatedActions() {
     ...buildAccountGroup(runtime, workspaces, getActions),
     ...buildContentGroup(runtime, getActions),
   };
-  return { runtime, actions, workspaces };
+  const cleanup = async () => {
+    await actions.lockVault(false, false);
+    runtime.lockChannel?.close();
+  };
+  return { runtime, actions, workspaces, cleanup };
 }
 
 it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext on lock", async () => {
@@ -195,7 +201,7 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext o
   const recovery = initial.recoveryKey;
   const synced = await setupSyncedVault(recovery);
   await db.meta.put({ key: "bundle", value: synced.bundle });
-  const { runtime, actions } = buildIsolatedActions();
+  const { runtime, actions, cleanup } = buildIsolatedActions();
   const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
   try {
     await actions.openWithAccessKey(synced.vakBytes);
@@ -243,7 +249,7 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext o
     expect(useVault.getState().uncachedPages.size).toBe(0);
     expect(() => actions.pageDocument(item.id)).toThrow();
   } finally {
-    await actions.lockVault();
+    await cleanup();
   }
 });
 
@@ -264,7 +270,7 @@ it("blocks post-lock access to decrypted history, conflicts, saves, and attachme
 
 it("clears sealedVak on failed restore and clears uncommitted keys on interrupted loadWorkspaces", async () => {
   await lockVault();
-  const { runtime, actions, workspaces } = buildIsolatedActions();
+  const { runtime, actions, workspaces, cleanup } = buildIsolatedActions();
   try {
     await actions.openVault(initial.recoveryKey, true);
     const item = createItem();
@@ -292,7 +298,7 @@ it("clears sealedVak on failed restore and clears uncommitted keys on interrupte
     expect(clearSpy).toHaveBeenCalled();
     expect(runtime.keys.size).toBe(0);
   } finally {
-    await actions.lockVault();
+    await cleanup();
   }
 });
 
@@ -321,7 +327,7 @@ it("zeroes decrypted attachment plaintext bytes even when locked mid-decryption"
 });
 
 it("prevents stale refreshSession responses from resurrecting a cleared cloud session", async () => {
-  const { actions } = buildIsolatedActions();
+  const { actions, cleanup } = buildIsolatedActions();
   try {
     const meResponse = Promise.withResolvers<Response>();
     vi.stubGlobal(
@@ -341,7 +347,7 @@ it("prevents stale refreshSession responses from resurrecting a cleared cloud se
     await refreshing;
     expect(useVault.getState().session).toBeNull();
   } finally {
-    await actions.lockVault();
+    await cleanup();
   }
 });
 
@@ -445,8 +451,6 @@ async function seedSyncedIsolatedVault() {
   await db.meta.put({ key: "bundle", value: synced.bundle });
   await db.meta.put({ key: "userId", value: synced.bundle.id });
   const built = buildIsolatedActions();
-  if (built.runtime.lockChannel)
-    vi.spyOn(built.runtime.lockChannel, "postMessage").mockImplementation(() => {});
   await built.actions.openWithAccessKey(synced.vakBytes);
   synced.vakBytes.fill(0);
   useVault.setState({
@@ -459,7 +463,7 @@ async function seedSyncedIsolatedVault() {
 it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves offline data on device revocation", async () => {
   MockRevocationSocket.instances = [];
   vi.stubGlobal("WebSocket", MockRevocationSocket);
-  const { runtime, actions, recovery } = await seedSyncedIsolatedVault();
+  const { runtime, actions, recovery, cleanup } = await seedSyncedIsolatedVault();
   const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
   try {
     const item = { ...createItem(), title: "Revoked Secret Page" };
@@ -477,7 +481,12 @@ it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves
     deviceWs.open();
     deviceWs.message({ type: "status", role: "approved", status: "revoked" });
 
-    await vi.waitFor(() => expect(useVault.getState().phase).toBe("locked"));
+    await vi.waitFor(() =>
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        approvalNotice: DEVICE_REVOKED_NOTICE,
+      }),
+    );
     expect(runtime.keys.size).toBe(0);
     expect(runtime.sealedVak).toBeUndefined();
     expect(runtime.pendingPasskey).toBeUndefined();
@@ -500,12 +509,13 @@ it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves
     expect(useVault.getState().phase).toBe("open");
     expect(useVault.getState().items[0]?.title).toBe("Revoked Secret Page");
   } finally {
-    await actions.lockVault();
+    await cleanup();
   }
 });
 
 it("handles revocation races during in-flight save, sync, unlock, and recovery-key local open without resurrecting plaintext", async () => {
-  const { runtime, actions, workspaces, bundle, recovery } = await seedSyncedIsolatedVault();
+  const { runtime, actions, workspaces, bundle, recovery, cleanup } =
+    await seedSyncedIsolatedVault();
   try {
     // 1. In-flight save completes cleanly to IndexedDB & outbox before lock finishes.
     const edited = { ...createItem(), title: "Saved Across Revocation" };
@@ -547,12 +557,12 @@ it("handles revocation races during in-flight save, sync, unlock, and recovery-k
     expect(useVault.getState().phase).toBe("locked");
     expect(runtime.keys.size).toBe(0);
   } finally {
-    await actions.lockVault();
+    await cleanup();
   }
 });
 
 it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles BroadcastChannel device-revoked", async () => {
-  const { runtime, actions, bundle } = await seedSyncedIsolatedVault();
+  const { runtime, actions, bundle, cleanup } = await seedSyncedIsolatedVault();
   try {
     actions.report(new ApiError(401, { error: "SESSION_EXPIRED" }));
     expect(useVault.getState().session).toBeNull();
@@ -574,7 +584,7 @@ it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles Broadcas
     await actions.lockRevokedDevice(true);
     expect(postSpy).toHaveBeenCalledWith("device-revoked");
   } finally {
-    await actions.lockVault();
+    await cleanup();
   }
 
   // Verify the global vault.client.ts BroadcastChannel listener locks on "device-revoked"
@@ -584,8 +594,12 @@ it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles Broadcas
   const tellPeer = siblingChannel.postMessage.bind(siblingChannel);
   try {
     tellPeer("device-revoked");
-    await vi.waitFor(() => expect(useVault.getState().phase).toBe("locked"));
-    expect(useVault.getState().approvalNotice).toBe(DEVICE_REVOKED_NOTICE);
+    await vi.waitFor(() =>
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        approvalNotice: DEVICE_REVOKED_NOTICE,
+      }),
+    );
   } finally {
     siblingChannel.close();
   }

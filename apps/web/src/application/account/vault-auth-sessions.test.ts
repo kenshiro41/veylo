@@ -345,6 +345,7 @@ it.each(["prf", "grant"] as const)(
     });
     vi.stubGlobal("fetch", fetch);
     await unlockWithPasskey();
+    await expect.poll(() => useVault.getState().syncStatus).toBe("同期済み");
     expect(useVault.getState().phase).toBe("open");
     const paths = fetch.mock.calls.map(([path]) => path);
     expect(paths).toContain("/api/auth/reauth/options");
@@ -383,7 +384,8 @@ it("retries cloud initialization after a transient non-401 error on pollSync", a
   await initialize();
   expect(useVault.getState().session).toBeNull();
   pollSync();
-  await expect.poll(() => useVault.getState().session?.approved).toBe(true);
+  await expect.poll(() => useVault.getState().syncStatus).toBe("同期済み");
+  expect(useVault.getState().session?.approved).toBe(true);
 });
 
 it("distinguishes valid pending sessions from rejected or expired sessions in checkApproval", async () => {
@@ -456,10 +458,12 @@ class MockDeviceWebSocket extends EventTarget {
 }
 
 it("recovers from transient /api/me 503 after WS approval, handles APPROVED close only, and deduplicates", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
   MockDeviceWebSocket.instances = [];
   vi.stubGlobal("WebSocket", MockDeviceWebSocket);
+  let stop1: (() => void) | undefined;
+  let stop2: (() => void) | undefined;
   try {
     const pending = testSession(false);
     useVault.setState({ session: pending, phase: "locked" });
@@ -480,29 +484,46 @@ it("recovers from transient /api/me 503 after WS approval, handles APPROVED clos
     });
     vi.stubGlobal("fetch", fetch);
 
-    const stop1 = watchDevices();
+    stop1 = watchDevices();
     const ws1 = MockDeviceWebSocket.instances[0];
     ws1.dispatchEvent(new Event("open"));
     ws1.emitFrame({ type: "approval", status: "approved" });
     ws1.close(1000, "APPROVED");
-    await expect.poll(() => meCalls).toBe(1);
-    await expect.poll(() => vi.getTimerCount()).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(meCalls).toBe(1));
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
     await vi.advanceTimersByTimeAsync(1000);
-    await expect.poll(() => useVault.getState().session?.approved).toBe(true);
+    await vi.waitFor(() => {
+      expect(useVault.getState().session?.approved).toBe(true);
+      expect(useVault.getState().approvalNotice).toBe(
+        "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。",
+      );
+    });
+    // Flush microtasks so checkApprovalStatus().finally() clears runtime.approvalCheck
+    // and DeviceSocket.finishPendingConfirmation() completes before Part 2.
+    await Promise.resolve();
+    await Promise.resolve();
     expect(meCalls).toBe(2);
     stop1?.();
+    stop1 = undefined;
+    vi.useRealTimers();
 
     // APPROVED close alone without prior frame + concurrent checkApproval deduplicates /api/me
     meCalls = 0;
     useVault.setState({ session: pending, phase: "locked", approvalNotice: undefined });
-    const stop2 = watchDevices();
+    stop2 = watchDevices();
     const ws2 = MockDeviceWebSocket.instances[1];
     ws2.dispatchEvent(new Event("open"));
     ws2.close(1000, "APPROVED");
     await expect(checkApproval()).resolves.toBe(true);
     expect(meCalls).toBe(1);
+    expect(useVault.getState().approvalNotice).toBe(
+      "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。",
+    );
     stop2?.();
+    stop2 = undefined;
   } finally {
+    stop1?.();
+    stop2?.();
     vi.useRealTimers();
   }
 });
