@@ -9,6 +9,7 @@ import {
   requireValue,
   type EncryptedItem,
 } from "../../packages/shared/src/index";
+import * as v from "valibot";
 import { z } from "zod";
 import { workerRuntimeConfigSchema } from "../deploy-config";
 import { humanCookie } from "../../tests/fixtures/human";
@@ -72,7 +73,7 @@ export async function createRuntime(
   metrics: Metric[],
   port = 4318,
 ) {
-  const config = workerRuntimeConfigSchema.parse(
+  const config = v.parse(workerRuntimeConfigSchema,
     Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
   );
   const main = {

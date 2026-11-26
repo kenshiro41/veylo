@@ -2,15 +2,15 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { z } from "zod";
+import * as v from "valibot";
 import { deploymentConfigSchema } from "./deploy-config";
-const widgetSchema = z.object({
-  name: z.string(),
-  sitekey: z.string(),
-  secret: z.string().optional(),
-  domains: z.array(z.string()),
+const widgetSchema = v.object({
+  name: v.string(),
+  sitekey: v.string(),
+  secret: v.optional(v.string()),
+  domains: v.array(v.string()),
 });
-const databaseSchema = z.object({ uuid: z.string().optional(), name: z.string().optional() });
+const databaseSchema = v.object({ uuid: v.optional(v.string()), name: v.optional(v.string()) });
 type Config = {
   name: string;
   vars: { APP_ORIGIN: string; RP_ID: string; TURNSTILE_SITE_KEY?: string };
@@ -18,11 +18,11 @@ type Config = {
   r2_buckets: { binding: string; bucket_name: string }[];
 };
 function cloudflareApi(accountId: string, token: string) {
-  return async function api<T>(
+  return async function api<TSchema extends v.GenericSchema>(
     path: string,
-    schema: z.ZodType<T>,
+    schema: TSchema,
     body?: Record<string, unknown>,
-  ): Promise<T | null> {
+  ): Promise<v.InferOutput<TSchema> | null> {
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/${path}`,
       {
@@ -33,18 +33,19 @@ function cloudflareApi(accountId: string, token: string) {
       },
     );
     if (response.status === 404 && !body) return null;
-    const data = z
-      .object({
-        success: z.boolean(),
-        result: z.unknown().optional(),
-        errors: z.array(z.object({ message: z.string() })).optional(),
-      })
-      .parse(await response.json());
+    const data = v.parse(
+      v.object({
+        success: v.boolean(),
+        result: v.optional(v.unknown()),
+        errors: v.optional(v.array(v.object({ message: v.string() }))),
+      }),
+      await response.json(),
+    );
     if (!response.ok || !data.success)
       throw new Error(
         `Cloudflare ${path}: ${data.errors?.map((error) => error.message).join(", ") || response.status}`,
       );
-    return schema.parse(data.result);
+    return v.parse(schema, data.result);
   };
 }
 type CloudflareApi = ReturnType<typeof cloudflareApi>;
@@ -62,7 +63,7 @@ function productionOrigin(appOrigin: string) {
   return origin;
 }
 async function turnstileWidget(api: CloudflareApi, hostname: string) {
-  const widgets = await api("challenges/widgets", widgetSchema.array());
+  const widgets = await api("challenges/widgets", v.array(widgetSchema));
   const existing = widgets?.find(
     (widget) => widget.name === "Veylo" && widget.domains.includes(hostname),
   );
@@ -82,7 +83,7 @@ async function findDatabase(api: CloudflareApi, name: string) {
   for (let page = 1; ; page++) {
     const databases = await api(
       `d1/database?name=${encodeURIComponent(name)}&per_page=100&page=${page}`,
-      databaseSchema.array(),
+      v.array(databaseSchema),
     );
     if (!databases) throw new Error(`D1 ${name} の検索に失敗しました。`);
     const db = databases.find((database) => database.name === name);
@@ -108,7 +109,7 @@ export async function deploy(root: string) {
     );
   if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
   const api = cloudflareApi(accountId, token);
-  const config = deploymentConfigSchema.parse(
+  const config = v.parse(deploymentConfigSchema,
     Bun.JSONC.parse(await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text()),
   );
   const origin = productionOrigin(config.vars.APP_ORIGIN);
@@ -120,8 +121,8 @@ export async function deploy(root: string) {
     binding.database_id = await provisionDatabase(api, binding);
   }
   for (const binding of config.r2_buckets) {
-    if (!(await api(`r2/buckets/${encodeURIComponent(binding.bucket_name)}`, z.unknown())))
-      await api("r2/buckets", z.unknown(), { name: binding.bucket_name });
+    if (!(await api(`r2/buckets/${encodeURIComponent(binding.bucket_name)}`, v.unknown())))
+      await api("r2/buckets", v.unknown(), { name: binding.bucket_name });
   } // Vite と CSP 生成に同じ本番設定を渡し、ローカル用の設定は書き換えない。
   const configPath = `${root}/apps/web/wrangler.deploy.jsonc`;
   await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);

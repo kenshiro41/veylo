@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { workerRuntimeConfigSchema } from "./deploy-config";
 import { type D1Database } from "@cloudflare/workers-types";
 import { requireValue } from "../tests/fixtures/required";
@@ -14,7 +15,7 @@ export let db: D1Database;
 export let peerDevice: string;
 export const runtimeLogs: string[] = [];
 const beforeAllFixture1 = async () => {
-  const config = workerRuntimeConfigSchema.parse(
+  const config = v.parse(workerRuntimeConfigSchema,
     Bun.JSONC.parse(
       await Bun.file(new URL("../apps/web/wrangler.prod.jsonc", import.meta.url)).text(),
     ),

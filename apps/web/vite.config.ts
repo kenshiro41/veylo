@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
+import * as v from "valibot";
 import { defineConfig } from "vite-plus";
 import { deploymentConfigSchema } from "../../scripts/deploy-config";
 import { prerenderHeaders, pwa } from "./pwa";
@@ -27,7 +28,7 @@ export default defineConfig({
               new URL("./dist/client/_headers", import.meta.url),
               prerenderHeaders(
                 html,
-                deploymentConfigSchema.parse(Bun.JSONC.parse(readFileSync(configPath, "utf8"))).vars
+                v.parse(deploymentConfigSchema, Bun.JSONC.parse(readFileSync(configPath, "utf8"))).vars
                   .APP_ORIGIN,
                 posthogHost,
               ),
