@@ -1,31 +1,29 @@
 # 監視と障害追跡（Cloudflare Observability / PostHog Error Tracking）
 
-Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知と原因調査を行うため、バックエンドに **Cloudflare Observability**、フロントエンドに **PostHog Error Tracking** を使用します。
+ゼロ知識（E2EE）設計を維持したまま本番の障害検知・原因調査・容量予算管理を行うための正本です。バックエンドには **Cloudflare Observability**、フロントエンドには **PostHog Error Tracking** を使用します。
 
 ## 1. セキュリティ・プライバシー境界（ゼロ知識不変条件）
 
-1. **送信対象外のデータ**:
+1. **送信禁止データ**
    - メモのタイトル・本文・タグ・階層順序、復号済みデータ、マスターパスワード、復旧キー、VMK / VAK / KEK / 端末秘密鍵、セッショントークン、WebAuthn / Turnstile 応答、同期暗号文ペイロード、IndexedDB の保存内容は一切送信しません。
-2. **許可リスト方式のサニタイズ**:
-   - 任意の `error.message`、生スタックトレース文字列、URL（パス内のワークスペースID・ページID、クエリ文字列、フラグメント `#invite=...` / `#approve-device=...` / `#page=...` / `#file=...`）、`console` 出力、DOM 要素や入力値は機密混入を前提として送信対象から除外します。
-   - バックエンド・フロントエンドともに**固定の許可リストに登録された `operation`・`error_code`・`category`・`screen`** のみを記録します。
-   - フロントエンドのスタックトレースは `sanitizeStackFrames` と `before_send`（`sanitizePostHogEvent`）により、拡張機能（`chrome-extension://` 等）・クエリ・フラグメント・UUID を除去し、同一オリジンのビルド済みバンドルファイル名（`/assets/<chunk>.js` 等）、関数識別子、行番号・列番号（`lineno` / `colno`）のみを残します。ソース行本文（`context_line`）やローカル変数（`vars`）は送信しません。
-3. **行動追跡・リプレイの無効化**:
-   - PostHog は**フロントエンドの例外監視（`$exception` イベント）に限定**しています。
-   - `autocapture: false`、`capture_pageview: false`、`capture_pageleave: false`、`disable_session_recording: true`、`disable_surveys: true`、`disable_persistence: true`、`disable_external_dependency_loading: true`、`person_profiles: "never"`、`$process_person_profile: false`、`$geoip_disable: true`（`?ip=0`）、`credentials: "omit"` を強制します。
-   - 外部スクリプトの動的読込みは行わず、`Content-Security-Policy` の `script-src` は変更しません。PostHog 有効時は送信先オリジン（`https://us.i.posthog.com` 等）のみを `connect-src` に追加します。
-   - Cookie・`localStorage`・`sessionStorage` への識別子保存を行わず、タブ内のメモリ上の一時 UUID のみを使用するため、ユーザー行動追跡用の同意バナーは不要です。
+2. **許可リスト方式のサニタイズ**
+   - 任意の `error.message`、生スタックトレース文字列、`cause`、SQL と引数、Cookie / token、ユーザー ID・ページ ID・セッション ID、暗号文・平文メモ、URL（パス内のワークスペース ID・ページ ID、クエリ文字列、フラグメント `#invite=...` / `#approve-device=...` / `#page=...` / `#file=...`）、`console` 出力、DOM 要素や入力値は機密混入を前提として送信・出力対象から除外します。
+   - バックエンド・フロントエンドともに、固定の許可リストに登録された `operation`・`error_code`・`category`・`screen`、`app_version`、`environment`、ランダムな相関 ID（`correlation_id`）、および安全なバンドル内スタック位置情報のみを記録します。
+   - フロントエンドのスタックトレースは `sanitizeStackFrames` と `before_send`（`sanitizePostHogEvent`）により、拡張機能（`chrome-extension://` 等）・クエリ・フラグメント・UUID を除去し、同一オリジンのビルド済みバンドルファイル名（`/assets/<chunk>.js` 等）、関数識別子、行番号・列番号（`lineno` / `colno`）のみを残します。ソース行本文（`context_line`）とローカル変数（`vars`）は送信しません。
+3. **行動追跡・リプレイの無効化**
+   - PostHog はフロントエンドの例外監視（`$exception` イベント）のみに限定します。
+   - 次の設定を強制します: `autocapture: false`、`capture_pageview: false`、`capture_pageleave: false`、`disable_session_recording: true`、`disable_surveys: true`、`disable_persistence: true`、`disable_external_dependency_loading: true`、`person_profiles: "never"`、`$process_person_profile: false`、`$geoip_disable: true`（`?ip=0`）、`credentials: "omit"`。
+   - 外部スクリプトの動的読み込みは行わず、CSP の `script-src` は変更しません。PostHog 有効時は送信先オリジン（`https://us.i.posthog.com` 等）のみを `connect-src` に追加します。
+   - Cookie・`localStorage`・`sessionStorage` へ識別子を保存せず、タブ内メモリ上の一時 UUID のみを使用するため、行動追跡用の同意バナーは不要です。
 
-## 2. バックエンド：Cloudflare Observability
+## 2. バックエンド: Cloudflare Observability
 
-### 設定（Wrangler）
+### Wrangler 設定
 
-- 開発環境（[apps/web/wrangler.dev.jsonc](../apps/web/wrangler.dev.jsonc)）:
-  - `observability.enabled: true`、`redact_query_string: true`、`logs.head_sampling_rate: 1`、`traces.head_sampling_rate: 1`
-- 本番環境（[apps/web/wrangler.prod.jsonc](../apps/web/wrangler.prod.jsonc)）:
-  - `observability.enabled: true`、`redact_query_string: true`
-  - `logs`: `{ "enabled": true, "head_sampling_rate": 1, "invocation_logs": true }`
-  - `traces`: `{ "enabled": true, "head_sampling_rate": 0.1 }`
+| 環境 | 設定ファイル                                                    | `observability` 設定                                                                                                                                    |
+| ---- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| dev  | [apps/web/wrangler.dev.jsonc](../apps/web/wrangler.dev.jsonc)   | `enabled: true`、`redact_query_string: true`、`logs.head_sampling_rate: 1`、`traces.head_sampling_rate: 1`                                              |
+| prod | [apps/web/wrangler.prod.jsonc](../apps/web/wrangler.prod.jsonc) | `enabled: true`、`redact_query_string: true`、`logs: { enabled: true, head_sampling_rate: 1, invocation_logs: true }`、`traces.head_sampling_rate: 0.1` |
 
 `redact_query_string: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
 
@@ -40,7 +38,7 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 | `error_code`     | 固定の障害・拒否コード（`API_REQUEST_FAILED`、`WS_SYNC_FAILED`、`SYNC_CONFLICT`、`SYNC_ROLLBACK`、`KEY_REFRESH_REQUIRED`、`PASSKEY_INVALID` 等）または `null`            |
 | `app_version`    | ルート `package.json` の `version`                                                                                                                                       |
 | `environment`    | `"production"`（HTTPS 本番オリジン）または `"development"`                                                                                                               |
-| `correlation_id` | リクエスト / WebSocket メッセージ単位でサーバーが新規生成するランダム UUID（ユーザーID・ページID・セッションIDとは無関係。応答ヘッダー `X-Correlation-Id` にも付与）     |
+| `correlation_id` | リクエスト / WebSocket メッセージ単位でサーバーが新規生成するランダム UUID（ユーザー ID・ページ ID・セッション ID とは無関係。応答ヘッダー `X-Correlation-Id` にも付与） |
 | `status`         | HTTP または WebSocket 処理のステータスコード（200, 401, 403, 409, 422, 429, 500 等）                                                                                     |
 | `duration_ms`    | 同期 ACK 遅延・リクエスト処理時間（ミリ秒）                                                                                                                              |
 | `d1_writes`      | 同期変更の D1 書き込み回数（保存確定時 `1`、競合・読取り時 `0`）                                                                                                         |
@@ -48,26 +46,26 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 
 ### サンプリング
 
-- **エラー（`level: "error"`）および拒否・競合（`level: "warn"`）**: サンプリング率 **100%（全件記録）**。
-- **高頻度の正常系（`level: "info"` の `sync_pull` / `sync_push` / `ws_connect` / `ws_push` / `ws_read`）**: アプリケーション層のサンプリング率 **5%（`0.05`）** で記録し、同期 ACK 遅延（`duration_ms`）や D1 書き込み回数（`d1_writes`）の分布を把握しつつログ量を抑えます。
+- **エラー（`level: "error"`）および拒否・競合（`level: "warn"`）**: 100%（全件記録）。
+- **高頻度の正常系（`level: "info"` の `sync_pull` / `sync_push` / `ws_connect` / `ws_push` / `ws_read`）**: アプリケーション層で 5%（`0.05`）サンプリングし、同期 ACK 遅延（`duration_ms`）と `d1_writes` の分布を把握しつつログ量を抑えます。
 - **トレース（`traces`）**: 本番 `head_sampling_rate: 0.1`（10%）。
 
-## 3. フロントエンド：PostHog Error Tracking
+## 3. フロントエンド: PostHog Error Tracking
 
 ### 環境変数
 
-ビルド時（Cloudflare Workers Builds または `.env`）に以下を設定します。未設定または非本番ビルド（`import.meta.env.PROD === false`）では自動的に無効化され、通信は一切発生しません。
+ビルド時（Cloudflare Workers Builds または `.env`）に設定します。未設定または非本番ビルド（`import.meta.env.PROD === false`）では自動的に無効化され、通信は一切発生しません。
 
 | 変数名                     | 必須 | 既定値                     | 説明                                                                                          |
 | -------------------------- | ---- | -------------------------- | --------------------------------------------------------------------------------------------- |
-| `VITE_POSTHOG_KEY`         | 任意 | なし（未設定時は無効）     | PostHog Project API Key（`phc_` で始まる書込み専用トークン。`phx_` 個人キーは拒否）           |
+| `VITE_POSTHOG_KEY`         | 任意 | なし（未設定時は無効）     | PostHog Project API Key（`phc_` で始まる書き込み専用トークン。`phx_` 個人キーは拒否）         |
 | `VITE_POSTHOG_HOST`        | 任意 | `https://us.i.posthog.com` | PostHog Ingestion ホスト（HTTPS のみ許可。EU リージョンは `https://eu.i.posthog.com`）        |
 | `VITE_POSTHOG_SAMPLE_RATE` | 任意 | `1`                        | フロントエンド例外のサンプリング率（`0` 〜 `1`）                                              |
 | `POSTHOG_HOST`             | 任意 | なし                       | 動的 SSR シェル応答の CSP `connect-src` にカスタム PostHog ホストを追加する場合の Worker 変数 |
 
 ### 捕捉対象と分類コード
 
-[apps/web/src/application/observability/error-tracking.client.ts](../apps/web/src/application/observability/error-tracking.client.ts) および [apps/web/src/ui/error-boundary.client.tsx](../apps/web/src/ui/error-boundary.client.tsx) で以下を捕捉します。
+[apps/web/src/application/observability/error-tracking.client.ts](../apps/web/src/application/observability/error-tracking.client.ts) および [apps/web/src/ui/error-boundary.client.tsx](../apps/web/src/ui/error-boundary.client.tsx) で次を捕捉します。
 
 | `category`       | `operation` 例                                        | 主な `error_code`                                                                                                                                                                                                            |
 | ---------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -78,13 +76,13 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 | `service_worker` | `sw_register` / `sw_update`                           | `SW_REGISTER_FAILED`、`SW_UPDATE_FAILED`                                                                                                                                                                                     |
 | `sync`           | `sync_pull` / `sync_push` / `sync_stream` / `sync_ws` | `SYNC_HTTP_5XX`、`SYNC_CONFLICT`、`SYNC_ROLLBACK`、`SYNC_MUTATION_REUSE`、`SYNC_KEY_REFRESH_REQUIRED`、`SYNC_CURSOR_MISMATCH`、`SYNC_WS_PROTOCOL_ERROR`、`SYNC_WS_TIMEOUT`、`SYNC_ATTACHMENT_TAMPER_DETECTED`、`SYNC_FAILED` |
 
-すべてのイベントに `app_version`（および `$release`）、`environment`（`"production"`）、`screen`（`"loading"` / `"setup"` / `"locked"` / `"workspace"` 等）を付与するため、PostHog の Error Tracking 画面でリリースバージョンや環境ごとに障害・回帰を絞り込めます。
+すべてのイベントに `app_version`（および `$release`）、`environment`（`"production"`）、`screen`（`"loading"` / `"setup"` / `"locked"` / `"workspace"` 等）を付与し、リリースバージョン・環境単位で障害や回帰を絞り込めます。
 
 ### クライアント側レート制限・重複抑止
 
-- **同一 Error インスタンスの重複防止**: `WeakSet` により、下位層と上位 UI 通知の両方で同じ例外オブジェクトを通過しても 1 回だけ記録します。
-- **同一フィンガープリントのクールダウン**: `${category}:${operation}:${error_code}` が同一の例外は **10秒間（`dedupeWindowMs: 10000`）** 重複送信を抑止します。
-- **スライディングウィンドウ上限**: 1セッションあたり **1分間につき最大20件（`maxEventsPerWindow: 20`、`windowMs: 60000`）** に制限し、無限ループ等によるイベント急増を防ぎます。
+- **同一 Error インスタンスの重複防止**: `WeakSet` により、下位層と上位 UI 通知の両方を通過した同一例外オブジェクトは 1 回だけ記録します。
+- **同一フィンガープリントのクールダウン**: `${category}:${operation}:${error_code}` が同一の例外は 10 秒間（`dedupeWindowMs: 10000`）重複送信を抑止します。
+- **スライディングウィンドウ上限**: 1 セッションあたり 1 分間につき最大 20 件（`maxEventsPerWindow: 20`、`windowMs: 60000`）に制限し、無限ループ等によるイベント急増を防ぎます。
 
 ## 4. 無料枠・保持期間・超過課金防止の運用手順
 
@@ -92,31 +90,34 @@ Veylo はゼロ知識（E2EE）設計を維持したまま本番の障害検知�
 
 - **無料枠**:
   - Workers Free: **200,000 テレメトリイベント / 日**（超過時は翌日まで新規イベント収集が停止し、自動課金は発生しません）。
-  - Workers Paid: **20,000,000 イベント / 月**が含まれ、超過分は $0.60 / 100万イベント。
+  - Workers Paid: **20,000,000 イベント / 月**を含み、超過分は $0.60 / 100 万イベント。
 - **保持期間**:
-  - Workers Logs は Free **3日間**、Paid **7日間**。料金は 2026-12-01 に Cloudflare Observability の体系へ移行予定。[Workers Logs の料金と保持期間](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#pricing)
+  - Workers Logs は Free **3 日間**、Paid **7 日間**（2026-12-01 に Cloudflare Observability の料金体系へ移行予定）。[Workers Logs の料金と保持期間](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#pricing)
 - **監視・課金管理**:
   - Cloudflare ダッシュボードの **Workers & Pages → Observability** で `error_code != null`、`operation`、`app_version`、`duration_ms` をクエリして障害と同期遅延を確認します。
-  - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `wrangler.prod.jsonc` の `traces.head_sampling_rate`（現在 `0.1`）または `logs.invocation_logs: false` に調整します。
+  - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `wrangler.prod.jsonc` の `traces.head_sampling_rate`（現在 `0.1`）の引き下げまたは `logs.invocation_logs: false` への変更で調整します。
 
 ### PostHog Error Tracking
 
-- **無料枠**:
-  - Error Tracking: **100,000 `$exception` イベント / 月**まで無料。
-- **保持期間**:
-  - PostHog Cloud 無料枠のイベント保持期間は **1年間**（プロジェクト設定の Data Retention に従う）。
+- **無料枠**: **100,000 `$exception` イベント / 月**まで無料。
+- **保持期間**: PostHog Cloud 無料枠は **1 年間**（プロジェクト設定の Data Retention に従います）。
 - **監視・超過課金防止**:
-  - PostHog ダッシュボードの **Organization Settings → Billing → Billing limits** で Error Tracking の月次上限（または無料枠内のハードキャップ）と 80% 到達時のメール通知を設定します。
-  - PostHog の **Project Settings → Error Tracking** で Autocapture / Session Replay / Console log capture のリモート設定も無効のまま維持し、**Data Management** で不要な GeoIP / Person Profile 作成が無効であることを確認します。
+  - **Organization Settings → Billing → Billing limits** で Error Tracking の月次上限（または無料枠内のハードキャップ）と 80% 到達時のメール通知を設定します。
+  - **Project Settings → Error Tracking** で Autocapture / Session Replay / Console log capture のリモート設定も無効のまま維持し、**Data Management** で不要な GeoIP / Person Profile 作成が無効であることを確認します。
 
 ### 保存容量と接続の予算
 
-公開前に対象アカウントのプラン、DB ごとの容量上限、共有の利用枠、承認済みの月額予算を記録します。各メーターの予算はサービス上限と承認済みの枠から小さい方を取り、承認された超過枠がない R2 Standard は無料枠を使います。初期の運用目安は **60% で警告、80% で対処**。直近 7 日の増加率から 14 日以内に容量へ達する見込みでも警告します。使用率は日次で確認し、警告後は当日の残余と翌日以降の見通しを確認します。
+公開前に対象アカウントのプラン、DB ごとの容量上限、共有の利用枠、承認済みの月額予算を記録します。各メーターの予算はサービス上限と承認済み枠の小さい方を採用し、承認された超過枠がない R2 Standard は無料枠を使用します。
 
-| 対象    | 確認方法                                                                                                                                                                   | 警告時の調査                                                                                                                                                                                                                        |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1      | DB の実サイズ、D1 Row Metrics の読み取り・書き込み。DB 個別とアカウント全体、日次または月次の枠をそれぞれ照合する。アプリログの `d1_writes` は索引を含む課金行数と別の値。 | 履歴増加と失敗率を確認し、利用拡大・追加インポートの見直しや容量の確保を優先する。既存の同期履歴は保持する。                                                                                                                        |
-| R2      | バケットの保存バイト、日次ピークから計算した GB-month、Class A/B。棚卸し時は D1 と R2 の差分件数・バイトのみ記録する。                                                     | 未登録候補と登録済みの実体欠落を区別する。欠落は整合する D1/R2 の検証済みバックアップからの復元対象とする。孤立候補は作成直後の登録と競合し得るので読み取り専用で調査する。                                                         |
-| DO / WS | namespace のリクエスト・実行時間、ハイバネーション中の受信イベント、接続失敗と再接続率。接続ログは同時接続数の代わりに使わない。                                           | 個別ルームのピークは現在のアプリでは集計していない。接続上限を決める前に、隔離したルームでピークと配信/照合時の CPU・遅延を測定する。上限を導入する場合は既存ソケットを維持し、拒否された接続で HTTP 同期と outbox 再送を確認する。 |
+- **初期の運用目安**: 使用率 **60% で警告、80% で対処**。直近 7 日の増加率から 14 日以内に上限到達が見込まれる場合も警告します。
+- **確認頻度**: 日次で確認し、警告後は当日の残余と翌日以降の見通しを確認します。
 
-ローカル検証には合成データと `bun run test:cloudflare` を使います。閾値の判定は 59%・60%・79%・80%、日次と月次の切り替わり、メトリクス欠落を確認し、個別ルームの確認には同期・再接続ケースを使います。棚卸しを検証する場合はローカルの D1/R2 に登録済み・未登録・実体欠落を各 1 件用意し、差分件数とバイト、およびオブジェクトが保存されたままであることを確認します。運用閾値は検証開始時の目安で、ダッシュボードでの通知設定と本番での発報は未検証です。容量・課金の根拠は [#17 のモデル](performance-history/2026-11-26-storage-capacity.md) を参照してください。[D1 Row Metrics](https://developers.cloudflare.com/d1/platform/pricing/#billing-metrics) · [R2 Metrics](https://developers.cloudflare.com/r2/platform/metrics-analytics/) · [DO Metrics](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)
+| 対象    | 確認方法                                                                                                                                                               | 警告時の調査                                                                                                                                                                                                                 |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1      | DB の実サイズ、D1 Row Metrics の読み取り・書き込み。DB 個別とアカウント全体、日次・月次の枠をそれぞれ照合する。アプリログの `d1_writes` は索引を含む課金行数と別の値。 | 履歴増加と失敗率を確認し、利用拡大・追加インポートの見直しや容量確保を優先する。既存の同期履歴は保持する。                                                                                                                   |
+| R2      | バケットの保存バイト、日次ピークから算出した GB-month、Class A / B。棚卸し時は D1 と R2 の差分件数・バイトのみ記録する。                                               | 未登録候補と登録済みの実体欠落を区別する。欠落は整合する D1 / R2 の検証済みバックアップからの復元対象とする。孤立候補は作成直後の登録と競合し得るため読み取り専用で調査する。                                                |
+| DO / WS | namespace のリクエスト・実行時間、ハイバネーション中の受信イベント、接続失敗・再接続率。接続ログは同時接続数の代替に使わない。                                         | 個別ルームのピークは現行アプリで集計していない。接続上限を決める前に、隔離ルームでピークと配信・照合時の CPU・遅延を測定する。上限を導入する場合は既存ソケットを維持し、拒否された接続で HTTP 同期と outbox 再送を確認する。 |
+
+- **ローカル検証**: 合成データと `bun run test:cloudflare` を使用します。閾値判定は 59%・60%・79%・80%、日次・月次の切り替わり、メトリクス欠落を確認し、個別ルームの確認には同期・再接続ケースを使用します。棚卸し検証ではローカルの D1 / R2 に登録済み・未登録・実体欠落を各 1 件用意し、差分件数・バイトおよびオブジェクトが保持されたままであることを確認します。
+- **未検証事項**: 運用閾値は検証開始時の目安であり、ダッシュボードでの通知設定および本番での発報は未検証です。
+- **参照**: 容量・課金モデルの根拠は [#17 のモデル](performance-history/2026-11-26-storage-capacity.md) を参照してください。[D1 Row Metrics](https://developers.cloudflare.com/d1/platform/pricing/#billing-metrics) · [R2 Metrics](https://developers.cloudflare.com/r2/platform/metrics-analytics/) · [DO Metrics](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)
