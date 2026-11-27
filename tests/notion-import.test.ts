@@ -314,3 +314,45 @@ it("stores only encrypted pages and files atomically and can retry after a faile
     "ロック",
   );
 });
+it("handles malformed http links, query/hash SVG/HTML media, and nested ZIP size budgets", async () => {
+  const data = await prepareNotionImport(
+    file(
+      zipSync({
+        "page.md": strToU8(
+          "# 検証\n\n[壊れたURL](https://) [不正ポート](https://example.org:abc)\n\n![図](my%20diagram.svg?v=1#top)\n\n![文書](doc.html#sec)\n",
+        ),
+        "my diagram.svg": strToU8("<svg/>"),
+        "doc.html": strToU8("<html/>"),
+      }),
+    ),
+  );
+  const blocks = data.pages[0].blocks.map((block) => v.parse(recordSchema, block));
+  const files = blocks.filter((block) => block.type === "file");
+  expect(files).toHaveLength(2);
+  expect(blocks.some((block) => block.type === "image")).toBe(false);
+  expect(files.map((block) => v.parse(recordSchema, block.props).name)).toEqual([
+    "my diagram.svg",
+    "doc.html",
+  ]);
+  expect(data.warnings).toContain("安全でないリンクを除去しました。");
+
+  const chunk = new Uint8Array(4.5 * 1024 * 1024);
+  const inner = zipSync(
+    {
+      "page.md": strToU8("# 分割"),
+      "a.bin": chunk,
+      "b.bin": chunk,
+      "c.bin": chunk,
+      "d.bin": chunk,
+      "e.bin": chunk,
+      "f.bin": chunk,
+      "g.bin": chunk,
+      "h.bin": chunk,
+    },
+    { level: 0 },
+  );
+  const nested = zipSync({ "Export-Part-1.zip": inner }, { level: 0 });
+  const nestedResult = await prepareNotionImport(file(nested));
+  expect(nestedResult.pages.map((page) => page.title)).toContain("分割");
+  expect(nestedResult.attachments).toHaveLength(8);
+});
