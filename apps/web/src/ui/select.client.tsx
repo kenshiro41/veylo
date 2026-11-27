@@ -10,7 +10,7 @@ import {
   useComboboxStore,
   useSelectStore,
 } from "@ariakit/react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Icon } from "@/ui/icon";
 import styles from "@/ui/primitives.module.css";
 
@@ -48,15 +48,39 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
     <ComboboxProvider store={combobox}>
       <SelectProvider store={select}>
         <div className={props.className}>
-          <Select role="button" className={styles.selectTrigger} aria-label={`${props.label} ${selectedLabel}`} disabled={props.disabled}>
+          <Select
+            role="button"
+            className={styles.selectTrigger}
+            aria-label={`${props.label} ${selectedLabel}`}
+            disabled={props.disabled}
+          >
             <span className={styles.selectText}>{selectedLabel}</span>
             <Icon name="chevron" size={13} />
           </Select>
-          <SelectPopover role="dialog" aria-label={props.label} portal={false} fixed sameWidth gutter={4} className={styles.popup}>
-            <Combobox aria-label={props.searchLabel} placeholder={props.placeholder ?? props.searchLabel} className={styles.search} autoSelect />
+          <SelectPopover
+            role="dialog"
+            aria-label={props.label}
+            portal={false}
+            fixed
+            sameWidth
+            gutter={4}
+            className={styles.popup}
+          >
+            <Combobox
+              aria-label={props.searchLabel}
+              placeholder={props.placeholder ?? props.searchLabel}
+              className={styles.search}
+              autoSelect
+            />
             <ComboboxList>
               {visible.map((option) => (
-                <SelectItem role="option" key={option.value} value={option.value} render={<ComboboxItem />} className={styles.option}>
+                <SelectItem
+                  role="option"
+                  key={option.value}
+                  value={option.value}
+                  render={<ComboboxItem />}
+                  className={styles.option}
+                >
                   {option.label}
                 </SelectItem>
               ))}
@@ -73,6 +97,7 @@ export function TagSelect({ options, value, onChange, onCreate, ...props }: TagP
   const [query, setQuery] = useState("");
   const combobox = useComboboxStore({ resetValueOnHide: true, setValue: setQuery });
   const select = useSelectStore({ combobox, value, setValue: onChange });
+  const valueId = useId();
   const visible = options.filter((option) => matches(option, query));
   const create = Boolean(query.trim()) && !options.includes(query.trim());
   const handleCreate = () => {
@@ -83,25 +108,60 @@ export function TagSelect({ options, value, onChange, onCreate, ...props }: TagP
     <ComboboxProvider store={combobox}>
       <SelectProvider store={select}>
         <div className={props.className}>
-          <Select role="button" className={styles.selectTrigger} aria-label={props.label} disabled={props.disabled}>
-            <span className={styles.selectText}>{value.join("、") || "タグを選択・追加"}</span>
+          <Select
+            role="button"
+            className={styles.selectTrigger}
+            aria-label={props.label}
+            aria-describedby={valueId}
+            disabled={props.disabled}
+          >
+            <span id={valueId} className={styles.selectText}>
+              {value.join("、") || "未選択（選択・追加）"}
+            </span>
             <Icon name="chevron" size={13} />
           </Select>
-          <SelectPopover role="dialog" aria-label={props.label} portal={false} fixed sameWidth gutter={4} className={styles.popup}>
-            <Combobox aria-label={props.searchLabel} placeholder={props.placeholder ?? props.searchLabel} className={styles.search} autoSelect />
+          <SelectPopover
+            role="dialog"
+            aria-label={props.label}
+            portal={false}
+            fixed
+            sameWidth
+            gutter={4}
+            className={styles.popup}
+          >
+            <Combobox
+              aria-label={props.searchLabel}
+              placeholder={props.placeholder ?? props.searchLabel}
+              className={styles.search}
+              autoSelect
+            />
             <ComboboxList>
               {visible.map((option) => (
-                <SelectItem role="option" key={option} value={option} render={<ComboboxItem />} className={styles.option}>
+                <SelectItem
+                  role="option"
+                  key={option}
+                  value={option}
+                  render={<ComboboxItem />}
+                  className={styles.option}
+                >
                   {option}
                 </SelectItem>
               ))}
               {create && (
-                <ComboboxItem value={query} selectValueOnClick={false} setValueOnClick={false} className={styles.option} onClick={handleCreate}>
+                <ComboboxItem
+                  value={query}
+                  selectValueOnClick={false}
+                  setValueOnClick={false}
+                  className={styles.option}
+                  onClick={handleCreate}
+                >
                   「{query}」を追加
                 </ComboboxItem>
               )}
             </ComboboxList>
-            {!visible.length && !create && <div className={styles.empty}>該当するタグがありません</div>}
+            {!visible.length && !create && (
+              <div className={styles.empty}>該当するタグがありません</div>
+            )}
           </SelectPopover>
         </div>
       </SelectProvider>
