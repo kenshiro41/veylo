@@ -1,9 +1,9 @@
 const dismissError = () => useVault.setState({ error: "" });
-import { Dialog } from "@astryxdesign/core/Dialog";
-import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
+import { Dialog, DialogHeading, Tooltip, TooltipAnchor, useTooltipStore } from "@ariakit/react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/icon";
+import styles from "@/ui/primitives.module.css";
 export function Brand() {
   return (
     <div className="brand">
@@ -46,27 +46,23 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 export function SecurityIcon({ name, label }: { name: string; label: string }) {
+  const tooltip = useTooltipStore();
   return (
-    <Tooltip content={label} touchTrigger="tap">
-      <button type="button" className="icon-button" aria-label={label}>
+    <>
+      <TooltipAnchor
+        store={tooltip}
+        render={<button type="button" />}
+        className="icon-button"
+        aria-label={label}
+        onClick={() => tooltip.show()}
+      >
         <Icon name={name} size={16} />
-      </button>
-    </Tooltip>
+      </TooltipAnchor>
+      <Tooltip store={tooltip} portal={false} fixed className={styles.tooltip}>
+        {label}
+      </Tooltip>
+    </>
   );
-}
-function useModalModel({
-  title,
-  children,
-  close,
-}: {
-  title: string;
-  children: ReactNode;
-  close: () => void;
-}) {
-  const handleOpenChange: NonNullable<ComponentProps<typeof Dialog>["onOpenChange"]> = (open) => {
-    if (!open) close();
-  };
-  return { title, handleOpenChange: handleOpenChange, close, children };
 }
 export function Modal({
   title,
@@ -77,17 +73,17 @@ export function Modal({
   children: ReactNode;
   close: () => void;
 }) {
-  const { handleOpenChange } = useModalModel({ title, children, close });
   return (
     <Dialog
-      isOpen
-      aria-label={title}
-      onOpenChange={handleOpenChange}
-      width="min(92vw, 560px)"
-      className="modal"
+      open
+      modal
+      portal={false}
+      onClose={close}
+      backdrop={<div className={styles.backdrop} />}
+      className={`modal ${styles.dialog}`}
     >
       <div className="modal-head">
-        <h2>{title}</h2>
+        <DialogHeading>{title}</DialogHeading>
         <IconButton name="close" label="閉じる" onClick={close} />
       </div>
       {children}
@@ -99,7 +95,7 @@ function useErrorNoticeModel() {
   const error = useVault((s) => s.error);
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!error) return; // DialogのshowModal後に、トーストをその上のレイヤーへ表示する。
+    if (!error) return;
     const frame = requestAnimationFrame(() => notice.current?.showPopover());
     return () => cancelAnimationFrame(frame);
   }, [error]);
