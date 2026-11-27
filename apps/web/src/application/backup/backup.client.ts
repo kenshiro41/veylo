@@ -14,6 +14,31 @@ import {
 } from "@veylo/shared";
 import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 
+export const BACKUP_LIMIT_MIB = 64;
+
+export function assertBackupSize(bytes: number) {
+  if (bytes > BACKUP_LIMIT_MIB * 1024 * 1024)
+    throw new Error(`暗号化バックアップは ${BACKUP_LIMIT_MIB} MiB までです`);
+}
+
+function ciphertextBytes(record: { content?: { data?: unknown } } | undefined) {
+  const data = record?.content?.data;
+  return typeof data === "string" ? data.length : 0;
+}
+
+export function estimateBackupSize(db: LocalStore) {
+  return db.transaction("r", [db.items, db.attachments], async () => {
+    let bytes = 0;
+    await db.items.each(({ item }) => {
+      bytes += ciphertextBytes(item);
+    });
+    await db.attachments.each(({ asset }) => {
+      bytes += ciphertextBytes(asset);
+    });
+    return bytes;
+  });
+}
+
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)
     throw new Error("別の保管庫への復元は新しいブラウザプロファイルで実行してください");
@@ -90,6 +115,9 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
     assets.push(await recoverBackupAttachment(entry.id, context));
     collected.add(entry.id);
   }
+  for (const id of context.referenced.keys()) {
+    if (!collected.has(id)) assets.push(await recoverBackupAttachment(id, context));
+  }
   return assets;
 }
 export async function writeBackup(
@@ -110,7 +138,6 @@ export async function writeBackup(
   ]);
   await assertBackupBodies(db, rows, activeVaultIds);
   const referenced = await collectReferencedAttachments(rows, keys);
-  for (const [id, vaultId] of referenced) await loadAttachment(id, vaultId);
   const assets = await collectBackupAttachments({
     db,
     keys,
@@ -118,19 +145,12 @@ export async function writeBackup(
     referenced,
     loadAttachment,
   });
-  const text = JSON.stringify(
-    await createBackup(
-      bundle,
-      keys,
-      rows.map((r) => r.item),
-      assets,
-      workspaces,
-    ),
-    null,
-    2,
-  );
-  if (new TextEncoder().encode(text).length > 64 * 1024 * 1024)
-    throw new Error("バックアップは64MBまでです。添付ファイルを整理してください");
+  const items = rows.map(({ item }) => item);
+  // Base64url payloads alone can exceed the cap before manifest hashing or JSON serialization.
+  const itemBytes = items.reduce((sum, item) => sum + ciphertextBytes(item), 0);
+  assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
+  const text = JSON.stringify(await createBackup(bundle, keys, items, assets, workspaces), null, 2);
+  assertBackupSize(new TextEncoder().encode(text).length);
   return text;
 }
 export async function readBackup(

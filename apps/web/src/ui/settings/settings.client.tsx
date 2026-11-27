@@ -1,11 +1,18 @@
 import { Button } from "@astryxdesign/core/Button";
-import { type SubmitEvent, type ComponentProps, useState } from "react";
+import { type SubmitEvent, type ComponentProps, useEffect, useState } from "react";
+import { BACKUP_LIMIT_MIB, estimateBackupSize } from "@/application/backup/backup.client";
 import {
   AUTO_LOCK_MINUTES,
   parseAutoLockMinutes,
   writeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
-import { useVault, updatePassword, backup, isWorkspaceReadOnly } from "@/application/vault.client";
+import {
+  useVault,
+  updatePassword,
+  backup,
+  db,
+  isWorkspaceReadOnly,
+} from "@/application/vault.client";
 import { Modal, Field } from "@/ui/components.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -145,6 +152,7 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
       <Button label="Notionからインポート" isDisabled={readOnly} onClick={handleClick2} />
       <h3 className="settings-heading">暗号化バックアップ</h3>
       <Button label="バックアップから復元" onClick={restoreBackup} />
+      <BackupSizeEstimate />
       <form onSubmit={handleSubmit}>
         <Field label={recovery ? "復旧キーで確認" : "マスターパスワードで確認"}>
           <input
@@ -172,6 +180,32 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
       {message && <output className="success">{message}</output>}
       <p>Veylo {appVersion}</p>
     </>
+  );
+}
+function BackupSizeEstimate() {
+  const [backupMiB, setBackupMiB] = useState<number | null>();
+  useEffect(() => {
+    let active = true;
+    const applyEstimate = (miB: number | null) => {
+      if (active) setBackupMiB(miB);
+    };
+    estimateBackupSize(db).then(
+      (bytes) => applyEstimate(bytes / (1024 * 1024)),
+      () => applyEstimate(null),
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  return (
+    <p>
+      <output>
+        {backupMiB === null && "容量を見積もれませんでした · "}
+        {typeof backupMiB === "number" && `端末内の暗号文 約 ${backupMiB.toFixed(1)} MiB · `}
+        書き出し上限 {BACKUP_LIMIT_MIB} MiB
+        {typeof backupMiB === "number" && backupMiB > BACKUP_LIMIT_MIB && "（概算で上限超過）"}
+      </output>
+    </p>
   );
 }
 const changeAutoLock: NonNullable<ComponentProps<"select">["onChange"]> = (event) => {
