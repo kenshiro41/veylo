@@ -27,3 +27,11 @@ test("development names include the filename and local class", () => {
     /^loading__loading__[A-Za-z0-9_-]{6}$/u,
   );
 });
+
+test("production naming rejects an actual six-character hash collision", () => {
+  const root = resolve("web");
+  const name = scopedCssName(root, true);
+  const file = resolve(root, "src/loading.module.css");
+  expect(name("class171608", file)).toBe("_6BAbjC");
+  expect(() => name("class189108", file)).toThrow("CSS Modules class collision");
+});
