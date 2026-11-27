@@ -53,7 +53,7 @@ function useResizeEvents({ width, setWidth }: ResizeProps) {
     drag.current = null;
   };
   const onKeyDown: ComponentProps<"div">["onKeyDown"] = (event) => {
-    const widths: Record<string, number> = {
+    const widths: Partial<Record<string, number>> = {
       ArrowLeft: width - 16,
       ArrowRight: width + 16,
       Home: minimum,
