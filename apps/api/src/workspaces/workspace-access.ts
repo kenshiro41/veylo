@@ -1,4 +1,5 @@
 import { HTTPException } from "hono/http-exception";
+import { type D1AccountRepository } from "@veylo/db";
 import { requireValue, type WorkspaceAccess } from "@veylo/shared";
 import { currentSession, type Ctx, accounts } from "../context";
 
@@ -10,8 +11,8 @@ export async function requireWorkspaceOwner(c: Ctx, id: string) {
   return userId;
 }
 
-export async function validAccess(c: Ctx, access: WorkspaceAccess) {
-  const account = await accounts(c).account(currentSession(c).userId);
+export async function validAccess(db: D1AccountRepository, userId: string, access: WorkspaceAccess) {
+  const account = await db.account(userId);
   const vault = requireValue(account).bundle.vaults.find(
     (entry) => entry.id === access.vaultId && entry.kind === "notes",
   );

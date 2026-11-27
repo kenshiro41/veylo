@@ -15,6 +15,7 @@ import {
 import { currentSession, type AppEnv, accounts, recent } from "../context";
 import { requireWorkspaceOwner, validAccess } from "./workspace-access";
 import { notifyWorkspace } from "./workspace-notification";
+import { createWorkspaceInvitation, joinWorkspace, stopWorkspaceSharing } from "./workspace-sharing";
 
 export const workspacesRoutes = new Hono<AppEnv>();
 workspacesRoutes.get("/api/workspaces", async (c) =>
@@ -41,7 +42,7 @@ workspacesRoutes.post("/api/workspaces", async (c) => {
   const workspace = v.parse(workspaceCreateSchema, await c.req.json());
   const userId = currentSession(c).userId;
   if (workspace.ownerId !== userId) throw new HTTPException(400);
-  await validAccess(c, workspace.access);
+  await validAccess(accounts(c), userId, workspace.access);
   await accounts(c).createWorkspace(userId, workspace);
   return c.json({ ...workspace, keyVersion: 1, role: "editor" }, 201);
 });
@@ -59,39 +60,18 @@ workspacesRoutes.put("/api/workspaces/:id", async (c) => {
 workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   recent(c);
   const id = v.parse(idSchema, c.req.param("id"));
-  const { access, metadata, baseVersion } = v.parse(workspaceStopSharingSchema, await c.req.json());
+  const input = v.parse(workspaceStopSharingSchema, await c.req.json());
   const userId = currentSession(c).userId;
-  const vault = await accounts(c).vault(userId, id);
-  if (!vault || vault.userId !== userId || vault.kind !== "workspace" || vault.deleted)
-    throw new HTTPException(403);
-  await validAccess(c, access);
-  if (
-    !(await accounts(c, true).stopSharing(
-      userId,
-      { id, ownerId: userId, access, metadata },
-      baseVersion,
-    ))
-  )
-    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  await stopWorkspaceSharing({ db: accounts(c), recentDb: accounts(c, true) }, userId, id, input);
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
 
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = v.parse(idSchema, c.req.param("id"));
-  const { id, token, encryptedKey, keyVersion, role } = v.parse(
-    workspaceInvitationCreateSchema,
-    await c.req.json(),
-  );
+  const input = v.parse(workspaceInvitationCreateSchema, await c.req.json());
   const userId = await requireWorkspaceOwner(c, workspaceId);
-  const expiresAt = Date.now() + 7 * 86400000;
-  const result = await accounts(c).addInvitation(
-    { id, workspaceId, tokenHash: await tokenHash(token), encryptedKey, expiresAt, role },
-    keyVersion,
-    userId,
-  );
-  if (result.meta.changes !== 1) throw new HTTPException(409, { message: "KEY_CONFLICT" });
-  return c.json({ expiresAt }, 201);
+  return c.json(await createWorkspaceInvitation(accounts(c), userId, workspaceId, input), 201);
 });
 workspacesRoutes.post("/api/workspaces/invitations/preview", async (c) => {
   const { id, token } = v.parse(invitationTokenSchema, await c.req.json());
@@ -100,11 +80,7 @@ workspacesRoutes.post("/api/workspaces/invitations/preview", async (c) => {
   return c.json(invitation);
 });
 workspacesRoutes.post("/api/workspaces/join", async (c) => {
-  const { id, token, access } = v.parse(workspaceJoinSchema, await c.req.json());
-  await validAccess(c, access);
-  if (
-    !(await accounts(c).joinWorkspace(currentSession(c).userId, id, await tokenHash(token), access))
-  )
-    throw new HTTPException(409, { message: "INVITATION_UNAVAILABLE" });
+  const input = v.parse(workspaceJoinSchema, await c.req.json());
+  await joinWorkspace(accounts(c), currentSession(c).userId, input);
   return c.json({ ok: true });
 });

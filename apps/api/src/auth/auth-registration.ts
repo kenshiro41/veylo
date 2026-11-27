@@ -16,7 +16,7 @@ import {
   consumeChallenge,
   issueChallenge,
 } from "../devices/device-proof";
-import { registrationOptions, verifiedCredential } from "./auth-passkey-routes";
+import { registrationOptions, verifiedCredential } from "./passkey-credential";
 
 const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>();
 
@@ -30,7 +30,7 @@ export async function registerOptions(c: Ctx) {
   const { bundleId } = v.parse(registerOptionsSchema, await c.req.json());
   if (await accounts(c).account(bundleId))
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
-  const options = await registrationOptions(c, bundleId);
+  const options = await registrationOptions(c.env, bundleId);
   const deviceId = await issueChallenge(c, "register", options.challenge, { userId: bundleId });
   return c.json({ ...options, deviceId });
 }
@@ -42,7 +42,7 @@ export async function registerVerify(c: Ctx) {
     await c.req.json(),
   );
   if (ch.userId !== bundle.id) throw new HTTPException(400);
-  const credential = await verifiedCredential(c, response, ch.challenge);
+  const credential = await verifiedCredential(c.env, response, ch.challenge);
   assertInitialPasskeyAccess(bundle, credential.id);
   const verifiedKeys = await assertDeviceProof(deviceProof, {
     purpose: "register",

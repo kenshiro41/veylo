@@ -1,4 +1,5 @@
 import { HTTPException } from "hono/http-exception";
+import { type D1AccountRepository } from "@veylo/db";
 import {
   type DeviceKeyGrant,
   type KeyBundle,
@@ -7,29 +8,28 @@ import {
   requireValue,
 } from "@veylo/shared";
 import { type KeysUpdateBody } from "@veylo/shared/requests";
-import { currentSession, type Ctx, accounts } from "../context";
 import { assertSignedGrant } from "../devices/device-proof";
 
-async function requireApproverPublicKey(c: Ctx, userId: string, deviceId: string) {
-  const approver = await accounts(c, true).deviceById(userId, deviceId);
+async function requireApproverPublicKey(db: D1AccountRepository, userId: string, deviceId: string) {
+  const approver = await db.deviceById(userId, deviceId);
   if (!approver || approver.status !== "approved" || !approver.signPublicKey)
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   return approver.signPublicKey;
 }
 
 async function verifyRotationGrants(
-  c: Ctx,
+  db: D1AccountRepository,
   params: {
     userId: string;
+    deviceId: string;
     grants: DeviceKeyGrant[];
     expectedVersion: number;
     requireAllApproved: boolean;
   },
 ) {
-  const { userId, grants, expectedVersion, requireAllApproved } = params;
-  const approverId = currentSession(c).deviceId;
-  const approverPublicKey = await requireApproverPublicKey(c, userId, approverId);
-  const approvedDevices = await accounts(c, true).approvedDevicesWithKeys(userId);
+  const { userId, deviceId: approverId, grants, expectedVersion, requireAllApproved } = params;
+  const approverPublicKey = await requireApproverPublicKey(db, userId, approverId);
+  const approvedDevices = await db.approvedDevicesWithKeys(userId);
   const byId = new Map(approvedDevices.map((d) => [d.id, d]));
   const seen = new Set<string>();
   for (const grant of grants) {
@@ -98,20 +98,22 @@ function validateSameAccessKeyUpdate(input: KeysUpdateBody, currentAkv: number) 
 }
 
 export async function validateKeyUpdateOptions(
-  c: Ctx,
+  db: D1AccountRepository,
   params: {
     userId: string;
+    deviceId: string;
     current: { recoveryPublicKey?: string | null; accessKeyVersion?: number | null };
     input: KeysUpdateBody;
   },
 ) {
-  const { userId, current, input } = params;
+  const { userId, deviceId, current, input } = params;
   const currentAkv = current.accessKeyVersion ?? 1;
   assertRecoveryKeyUnchanged(current.recoveryPublicKey, input.recoveryPublicKey);
   if (input.nextAccessKeyVersion !== undefined) {
     const expectedVersion = validateNextAccessKeyUpdate(input, currentAkv);
-    await verifyRotationGrants(c, {
+    await verifyRotationGrants(db, {
       userId,
+      deviceId,
       grants: requireValue(input.grants),
       expectedVersion,
       requireAllApproved: true,
@@ -120,8 +122,9 @@ export async function validateKeyUpdateOptions(
   }
   const expectedVersion = validateSameAccessKeyUpdate(input, currentAkv);
   if (input.grants)
-    await verifyRotationGrants(c, {
+    await verifyRotationGrants(db, {
       userId,
+      deviceId,
       grants: input.grants,
       expectedVersion,
       requireAllApproved: false,

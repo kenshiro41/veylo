@@ -381,7 +381,7 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 57,
-    file: "apps/api/src/account/account-routes.ts",
+    file: "apps/api/src/account/key-update.ts",
     legacyFrom: "current.bundleVersion !== input.baseVersion",
     match: { mutator: "ConditionalExpression", original: "current.bundleVersion !== input.baseVersion", replacement: "false" },
   },
