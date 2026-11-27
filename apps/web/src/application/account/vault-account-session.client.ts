@@ -4,6 +4,7 @@ import {
   type PasskeyKey,
 } from "@/application/account/passkeys.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
+import { VaultAccountLogout } from "@/application/account/vault-account-logout.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
   type ApprovalRequest,
@@ -13,10 +14,11 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { DEVICE_REVOKED_NOTICE, isDeviceRevokedError } from "@/application/vault-core.client";
-import { type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import { type DeviceKeyPair } from "@veylo/crypto";
 import { type Session } from "@veylo/shared";
+import { type LocalStore, readAccountRegistry, registerAccount } from "@veylo/storage";
 
 const set = useVault.setState;
 
@@ -27,11 +29,24 @@ type SessionRefreshResult =
   | { status: "stale" };
 
 export class VaultAccountSession {
+  logout: VaultAccountLogout["logout"];
+  handleRemoteLogoutStart: VaultAccountLogout["handleRemoteLogoutStart"];
+  handleRemoteLogout: VaultAccountLogout["handleRemoteLogout"];
+  deleteLocalData: VaultAccountLogout["deleteLocalData"];
+  handleRemoteDeleteLocal: VaultAccountLogout["handleRemoteDeleteLocal"];
+
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
     private related: () => { keys: VaultAccountKeys },
-  ) {}
+  ) {
+    const logoutActions = new VaultAccountLogout(runtime, actions, this.clearPendingPasskey);
+    this.logout = logoutActions.logout;
+    this.handleRemoteLogoutStart = logoutActions.handleRemoteLogoutStart;
+    this.handleRemoteLogout = logoutActions.handleRemoteLogout;
+    this.deleteLocalData = logoutActions.deleteLocalData;
+    this.handleRemoteDeleteLocal = logoutActions.handleRemoteDeleteLocal;
+  }
 
   applyConnectedSession(
     session: Session,
@@ -50,6 +65,7 @@ export class VaultAccountSession {
     set({
       session,
       accountId: session.userId,
+      pendingLogout: false,
       ...(deviceFingerprint ? { deviceFingerprint } : {}),
       approvalRequest,
       approvalNotice: undefined,
@@ -71,13 +87,14 @@ export class VaultAccountSession {
     this.runtime.pendingPasskey = undefined;
   };
 
-  async acceptSession(session: Session) {
-    return db.transaction("rw", db.meta, async () => {
-      const bundle = await db.bundle();
-      const bound = (await db.meta.get("userId"))?.value;
+  async acceptSession(store: LocalStore, session: Session) {
+    if (store.accountId && store.accountId !== session.userId) return false;
+    return store.transaction("rw", store.meta, async () => {
+      const bundle = await store.bundle();
+      const bound = (await store.meta.get("userId"))?.value;
       if ((bound && bound !== session.userId) || (bundle && bundle.id !== session.userId))
         return false;
-      if (!bound) await db.meta.put({ key: "userId", value: session.userId });
+      if (!bound) await store.meta.put({ key: "userId", value: session.userId });
       return true;
     });
   }
@@ -114,35 +131,112 @@ export class VaultAccountSession {
     });
   }
 
-  private isStaleSessionRefresh(sessionEpoch: number, expectedSession: Session | null) {
+  private isStaleSessionRefresh(
+    sessionEpoch: number,
+    accountEpoch: number,
+    expectedSession: Session | null,
+  ) {
     return (
       sessionEpoch !== this.runtime.sessionGeneration ||
+      accountEpoch !== this.runtime.accountGeneration ||
       useVault.getState().session !== expectedSession
     );
   }
 
-  async sessionApproval(session: Session, priorIdentity?: DeviceKeyPair) {
-    const identity = await loadDeviceIdentity();
+  async sessionApproval(store: LocalStore, session: Session, priorIdentity?: DeviceKeyPair) {
+    const identity = await loadDeviceIdentity(store);
     const changed = priorIdentity && identity && priorIdentity.fingerprint !== identity.fingerprint;
     const request =
       identity?.deviceId === session.deviceId
-        ? await prepareApprovalRequest(session, identity, changed ? "changed-identity" : undefined)
-        : await loadApprovalRequest(session);
+        ? await prepareApprovalRequest(
+            store,
+            session,
+            identity,
+            changed ? "changed-identity" : undefined,
+          )
+        : await loadApprovalRequest(store, session);
     return { fingerprint: identity?.fingerprint ?? session.keyFingerprint ?? undefined, request };
+  }
+
+  private async openBoundStoreForSession(session: Session) {
+    const store = await this.runtime.openStore(session.userId);
+    registerAccount(session.userId, "cloud", true);
+    const [bundle, pendingKeys] = await Promise.all([
+      store.bundle(),
+      this.related().keys.pendingKeys(store),
+    ]);
+    if (useVault.getState().phase !== "open") {
+      set({
+        bundle,
+        pendingKeys,
+        accountId: session.userId,
+        hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
+        phase: bundle || pendingKeys ? "locked" : "setup",
+      });
+    }
+    return store;
+  }
+
+  private isPostRefreshStale(params: {
+    sessionEpoch: number;
+    accountEpoch: number;
+    openedUnbound: boolean;
+    expectedSession: Session | null;
+  }) {
+    const { sessionEpoch, accountEpoch, openedUnbound, expectedSession } = params;
+    return (
+      sessionEpoch !== this.runtime.sessionGeneration ||
+      (!openedUnbound && accountEpoch !== this.runtime.accountGeneration) ||
+      useVault.getState().session !== expectedSession
+    );
+  }
+
+  private async acceptRefreshedStoreSession(params: {
+    session: Session;
+    sessionEpoch: number;
+    accountEpoch: number;
+    expectedSession: Session | null;
+  }) {
+    const { session, sessionEpoch, accountEpoch, expectedSession } = params;
+    const openedUnbound = this.runtime.store === null;
+    const store = this.runtime.store ?? (await this.openBoundStoreForSession(session));
+    if (!openedUnbound && this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+      return null;
+    if (!(await this.acceptSession(store, session))) {
+      if (openedUnbound) this.runtime.closeStore();
+      if (openedUnbound || !this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+        this.clearCloudSession();
+      throw new Error("このローカル保管庫は別のアカウントに接続されています");
+    }
+    return { store, openedUnbound };
   }
 
   private async applyRefreshedSession(
     session: Session,
     sessionEpoch: number,
+    accountEpoch: number,
     expectedSession: Session | null,
   ): Promise<SessionRefreshResult> {
-    if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return { status: "stale" };
-    if (!(await this.acceptSession(session))) {
-      if (!this.isStaleSessionRefresh(sessionEpoch, expectedSession)) this.clearCloudSession();
-      throw new Error("このローカル保管庫は別のアカウントに接続されています");
-    }
-    const { fingerprint, request } = await this.sessionApproval(session);
-    if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return { status: "stale" };
+    if (this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+      return { status: "stale" };
+    const accepted = await this.acceptRefreshedStoreSession({
+      session,
+      sessionEpoch,
+      accountEpoch,
+      expectedSession,
+    });
+    if (!accepted) return { status: "stale" };
+    this.runtime.serverSessionConfirmedEnded = false;
+    const { fingerprint, request } = await this.sessionApproval(accepted.store, session);
+    if (
+      this.isPostRefreshStale({
+        sessionEpoch,
+        accountEpoch,
+        openedUnbound: accepted.openedUnbound,
+        expectedSession,
+      })
+    )
+      return { status: "stale" };
     this.syncSessionState(session, fingerprint, request);
     return { status: session.approved ? "approved" : "pending", session };
   }
@@ -150,9 +244,11 @@ export class VaultAccountSession {
   private async handleRefreshUnauthorized(
     error: ApiError,
     sessionEpoch: number,
+    accountEpoch: number,
     expectedSession: Session | null,
   ) {
-    if (this.isStaleSessionRefresh(sessionEpoch, expectedSession)) return;
+    if (this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession)) return;
+    this.runtime.serverSessionConfirmedEnded = true;
     if (isDeviceRevokedError(error) && (expectedSession || useVault.getState().phase !== "open")) {
       await this.lockRevokedDevice(Boolean(expectedSession));
       return;
@@ -161,15 +257,23 @@ export class VaultAccountSession {
   }
 
   refreshSessionStatus = async (): Promise<SessionRefreshResult> => {
+    if (readAccountRegistry().pendingLogoutAccountId) return { status: "expired" };
     return withSessionChange(async () => {
+      if (readAccountRegistry().pendingLogoutAccountId) return { status: "expired" };
       const sessionEpoch = this.runtime.sessionGeneration;
+      const accountEpoch = this.runtime.accountGeneration;
       const expectedSession = useVault.getState().session;
       try {
         const session = await api.v1.me();
-        return await this.applyRefreshedSession(session, sessionEpoch, expectedSession);
+        return await this.applyRefreshedSession(
+          session,
+          sessionEpoch,
+          accountEpoch,
+          expectedSession,
+        );
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) throw error;
-        await this.handleRefreshUnauthorized(error, sessionEpoch, expectedSession);
+        await this.handleRefreshUnauthorized(error, sessionEpoch, accountEpoch, expectedSession);
         return { status: "expired" };
       }
     });
@@ -180,22 +284,29 @@ export class VaultAccountSession {
     return result.status === "approved" || result.status === "pending" ? result.session : null;
   };
 
-  private async cleanupUnboundAccountId() {
-    await db.transaction("rw", db.meta, async () => {
-      if (!(await db.bundle()) && !(await this.related().keys.pendingKeys())) {
-        await db.meta.delete("userId");
+  private async cleanupUnboundAccountId(store: LocalStore | null) {
+    if (!store) return;
+    await store.transaction("rw", store.meta, async () => {
+      if (!(await store.bundle()) && !(await this.related().keys.pendingKeys(store))) {
+        await store.meta.delete("userId");
         set({ accountId: undefined });
       }
     });
   }
 
-  private async rememberLocalRevocation(session: Session | null, accountId?: string) {
+  private async rememberLocalRevocation(
+    store: LocalStore | null,
+    session: Session | null,
+    accountId?: string,
+  ) {
+    if (!store) return;
     const account = session?.userId ?? accountId;
-    const identity = session ?? (await loadDeviceIdentity());
-    if (account && identity) await rememberRevokedDevices(account, [identity.deviceId]);
+    const identity = session ?? (await loadDeviceIdentity(store));
+    if (account && identity) await rememberRevokedDevices(store, account, [identity.deviceId]);
   }
 
   private async performRevokedDeviceLock(broadcast: boolean, remember: boolean) {
+    const store = this.runtime.store;
     const { session, accountId } = useVault.getState();
     if (broadcast) this.runtime.lockChannel?.postMessage("device-revoked");
     this.clearCloudSession();
@@ -203,9 +314,9 @@ export class VaultAccountSession {
     const epoch = this.runtime.lockGeneration;
     await Promise.all([
       locking,
-      remember ? this.rememberLocalRevocation(session, accountId) : undefined,
+      remember ? this.rememberLocalRevocation(store, session, accountId) : undefined,
     ]);
-    await this.cleanupUnboundAccountId();
+    await this.cleanupUnboundAccountId(store);
     if (
       epoch === this.runtime.lockGeneration &&
       useVault.getState().phase !== "open" &&
@@ -227,12 +338,14 @@ export class VaultAccountSession {
   disconnect = async (all = false) => {
     await this.runtime.initializing;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
-    if (all) await reauthenticate();
+    const store = this.runtime.store;
+    if (all) await reauthenticate(store);
     await withSessionChange(async () => {
       await (all ? api.v1.sessions.revoke() : api.v1.logout());
+      this.runtime.serverSessionConfirmedEnded = true;
       this.clearCloudSession();
       this.runtime.lockChannel?.postMessage("session");
-      await this.cleanupUnboundAccountId();
+      await this.cleanupUnboundAccountId(store);
     });
   };
 

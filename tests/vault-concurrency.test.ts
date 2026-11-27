@@ -6,7 +6,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
   switchWorkspace,
-  db,
   history,
   initialize,
   lockVault,
@@ -22,7 +21,7 @@ import { createItem } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { requireValue } from "./fixtures/required";
-import { registerFixtureHooks, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("keeps pages created while a synchronization refresh reads older stored rows", async () => {
   const original = createItem();
@@ -36,8 +35,8 @@ it("keeps pages created while a synchronization refresh reads older stored rows"
   const candidateBlocked6 = new Promise<void>((candidateResolve8) => {
     release = candidateResolve8;
   });
-  const readRows = db.items.toArray.bind(db.items);
-  const read = vi.spyOn(db.items, "toArray").mockImplementationOnce(() =>
+  const readRows = currentDb().items.toArray.bind(currentDb().items);
+  const read = vi.spyOn(currentDb().items, "toArray").mockImplementationOnce(() =>
     readRows().then(async (rows) => {
       await candidateBlocked6;
       return rows;
@@ -75,17 +74,17 @@ it("coalesces concurrent initialization without relocking an open vault", async 
   expect(useVault.getState().phase).toBe("open");
 });
 it("still locks and clears decrypted state after a local write failure", async () => {
-  db.queue.hook("creating", failure);
+  currentDb().queue.hook("creating", failure);
   try {
     await expect(save(createItem())).rejects.toThrow("storage unavailable");
   } finally {
-    db.queue.hook("creating").unsubscribe(failure);
+    currentDb().queue.hook("creating").unsubscribe(failure);
   }
   await expect(lockVault()).resolves.toBeUndefined();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
   await openVault(initial.recoveryKey, true);
   await save(createItem());
-  expect(await db.items.count()).toBe(1);
+  expect(await currentDb().items.count()).toBe(1);
 });
 it("keeps a newer queued edit marked unsaved after an older write commits", async () => {
   const item = createItem();
@@ -98,9 +97,9 @@ it("keeps a newer queued edit marked unsaved after an older write commits", asyn
   const secondGate = new Promise<void>((done) => {
     releaseSecond = done;
   });
-  const persist = db.save.bind(db);
+  const persist = currentDb().save.bind(currentDb());
   const saving = vi
-    .spyOn(db, "save")
+    .spyOn(currentDb(), "save")
     .mockImplementationOnce(async (value) => {
       await firstGate;
       await persist(value);
@@ -127,7 +126,7 @@ it("keeps a newer queued edit marked unsaved after an older write commits", asyn
 it("retains a save failure warning through locking and prevents switching away from unsaved edits", async () => {
   const item = createItem();
   await save(item);
-  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  vi.spyOn(currentDb(), "save").mockRejectedValueOnce(new Error("disk full"));
   await expect(updatePage(item.id, { title: "not persisted" })).rejects.toThrow("disk full");
   expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
   await expect(switchWorkspace(initial.bundle.vaults[0].id)).rejects.toThrow();
@@ -139,7 +138,7 @@ it("retains a save failure warning through locking and prevents switching away f
 it("retries failed local edits while offline without requiring another edit", async () => {
   const item = createItem();
   await save(item);
-  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  vi.spyOn(currentDb(), "save").mockRejectedValueOnce(new Error("disk full"));
   await expect(updatePage(item.id, { title: "retry this title" })).rejects.toThrow("disk full");
   await retryLocalSaves();
   expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
@@ -158,9 +157,9 @@ it("waits for writes appended while a lock is already waiting for storage", asyn
   const secondGate = new Promise<void>((done) => {
     releaseSecond = done;
   });
-  const persist = db.save.bind(db);
+  const persist = currentDb().save.bind(currentDb());
   const saving = vi
-    .spyOn(db, "save")
+    .spyOn(currentDb(), "save")
     .mockImplementationOnce(async (value) => {
       await firstGate;
       await persist(value);
@@ -192,7 +191,7 @@ it("rejects invalid page structure before persisting or changing UI state", asyn
   const item = createItem();
   expect(() => save({ ...item, title: "A".repeat(301) })).toThrow();
   expect(() => save({ ...item, parentId: item.id })).toThrow("循環");
-  expect(await db.items.count()).toBe(0);
+  expect(await currentDb().items.count()).toBe(0);
   expect(useVault.getState().items).toEqual([]);
 });
 it("reparents children before tombstoning their parent and keeps both revisions in history", async () => {
@@ -203,7 +202,7 @@ it("reparents children before tombstoning their parent and keeps both revisions 
   await remove(parent);
   expect(useVault.getState().items).toEqual([{ ...child, parentId: null }]);
   expect(useVault.getState().selected).toBe(child.id);
-  expect((await db.items.get(parent.id))?.item.deleted).toBe(true);
+  expect((await currentDb().items.get(parent.id))?.item.deleted).toBe(true);
   expect((await history(parent.id)).map((row) => row.item)).toEqual([parent, parent]);
   await remove({ ...child, parentId: null });
   expect(useVault.getState().selected).toBeNull();
@@ -214,7 +213,7 @@ it("presents a deterministic editable tree after concurrent moves create a CRDT 
   await save(a);
   await save(b);
   const vault = initial.bundle.vaults[0];
-  const stored = requireValue(await db.items.get(b.id)).item;
+  const stored = requireValue(await currentDb().items.get(b.id)).item;
   const remotePage = loadPage(
     await decryptItem(requireValue(initial.keys.get(vault.id)), stored),
     stored.revisionId,
@@ -232,9 +231,9 @@ it("presents a deterministic editable tree after concurrent moves create a CRDT 
   } finally {
     remotePage.doc.destroy();
   }
-  await db.queue.clear();
-  await db.items.update(a.id, { version: 1 });
-  await db.items.update(b.id, { version: 1 });
+  await currentDb().queue.clear();
+  await currentDb().items.update(a.id, { version: 1 });
+  await currentDb().items.update(b.id, { version: 1 });
   await updatePage(a.id, { parentId: b.id });
   mockApi((path, body) => {
     if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
@@ -278,8 +277,8 @@ it.each([100, 200])(
     clock.mockReturnValue(time);
     await save({ ...item, title: "second save" });
     await lockVault();
-    db.close();
-    await db.open();
+    currentDb().close();
+    await currentDb().open();
     await openVault(initial.recoveryKey, true);
     clock.mockReturnValue(50);
     await save({ ...item, title: "third save" });
@@ -296,10 +295,10 @@ it("orders remote history by acknowledged version despite a backwards clock", as
   const key = requireValue(initial.keys.get(vault.id));
   const clock = vi.spyOn(Date, "now").mockReturnValue(300);
   const first = await encryptItem(key, vault.id, 1, item.id, item);
-  await db.apply(syncEvent(first, 7));
+  await currentDb().apply(syncEvent(first, 7));
   clock.mockReturnValue(100);
   const second = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "remote edit" });
-  await db.apply(syncEvent(second, 8));
+  await currentDb().apply(syncEvent(second, 8));
   expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
     "remote edit",
     item.title,

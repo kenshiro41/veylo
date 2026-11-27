@@ -7,12 +7,17 @@ import {
 import { ApiError } from "@veylo/api-client";
 import { unwrapAccessKeyWithPasskey } from "@veylo/crypto";
 import type { KeyBundle, Session } from "@veylo/shared";
+import type { LocalStore } from "@veylo/storage";
 
-async function tryClaimGrant(session: Session, expectedAccessKeyVersion?: number) {
-  const identity = await loadDeviceIdentity();
+async function tryClaimGrant(
+  store: LocalStore,
+  session: Session,
+  expectedAccessKeyVersion?: number,
+) {
+  const identity = await loadDeviceIdentity(store);
   if (!identity || identity.deviceId !== session.deviceId) return;
   try {
-    return await claimDeviceAccessKey(identity, session.userId, expectedAccessKeyVersion);
+    return await claimDeviceAccessKey(store, identity, session.userId, expectedAccessKeyVersion);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return;
     throw error;
@@ -20,32 +25,35 @@ async function tryClaimGrant(session: Session, expectedAccessKeyVersion?: number
 }
 
 export async function maybeUploadSelfGrant(
+  store: LocalStore,
   session: Session,
   vakBytes: Uint8Array,
-  accessKeyVersion = 1,
-  replace = false,
+  options: { accessKeyVersion?: number; replace?: boolean } = {},
 ) {
+  const { accessKeyVersion = 1, replace = false } = options;
   if (session.hasGrant && !replace) return;
-  const identity = await loadDeviceIdentity();
+  const identity = await loadDeviceIdentity(store);
   if (!identity || identity.deviceId !== session.deviceId) return;
   await storeSelfDeviceGrant(identity, session.userId, vakBytes, accessKeyVersion).catch(() => {});
 }
 
-export async function unwrapWithPrfOrGrant(
-  target: KeyBundle,
-  credential: PasskeyKey | undefined,
-  session: Session,
-  localBundle?: KeyBundle,
-) {
+export async function unwrapWithPrfOrGrant(params: {
+  store: LocalStore;
+  target: KeyBundle;
+  credential: PasskeyKey | undefined;
+  session: Session;
+  localBundle?: KeyBundle;
+}) {
+  const { store, target, credential, session, localBundle } = params;
   const expectedVersion = target.passkeyAccess?.keyVersion ?? 1;
   // A newer VAK must have a signed Grant from a pinned device, even with a usable PRF wrap.
   if (!credential || rotatedSince(localBundle, expectedVersion))
-    return tryClaimGrant(session, expectedVersion);
+    return tryClaimGrant(store, session, expectedVersion);
   try {
     return await unwrapAccessKeyWithPasskey(target, credential);
   } catch (error) {
     if (session.hasGrant !== false) {
-      const claimed = await tryClaimGrant(session, expectedVersion);
+      const claimed = await tryClaimGrant(store, session, expectedVersion);
       if (claimed) return claimed;
     }
     throw error;

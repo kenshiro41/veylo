@@ -1,7 +1,10 @@
 import { type QueryClient, QueryObserver } from "@tanstack/react-query";
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
-import { listDevicesAndRememberRevocations } from "@/application/devices/device-rotation.client";
-import { useVault, watchDevices } from "@/application/vault.client";
+import {
+  listDevicesAndRememberRevocations,
+  useVault,
+  watchDevices,
+} from "@/application/vault.client";
 import { queryKeys } from "@/ui/query-client";
 import { type Device } from "@veylo/shared";
 

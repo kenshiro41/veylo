@@ -3,7 +3,7 @@ import { DeviceSocket } from "@/application/devices/device-socket.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import { isRecord, idSchema } from "@veylo/shared";
 const set = useVault.setState;
@@ -318,9 +318,13 @@ export class VaultCore {
       ? { id: workspace.id, keyVersion: workspace.keyVersion ?? 1, kind: "notes" as const }
       : this.personalVault();
   };
-  pendingCount = () => db.queue.count();
+  pendingCount = () => (this.runtime.store ? this.runtime.store.queue.count() : Promise.resolve(0));
   conflictCount = () =>
-    db.conflicts.filter((c) => c.local.vaultId === this.notesVault()?.id).count();
+    this.runtime.store
+      ? this.runtime.store.conflicts
+          .filter((c) => c.local.vaultId === this.notesVault()?.id)
+          .count()
+      : Promise.resolve(0);
   report = (e: unknown) => {
     if (isDeviceRevokedError(e)) {
       reportFrontendException(e);

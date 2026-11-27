@@ -16,7 +16,6 @@ import {
   attachmentUrl,
   checkApproval,
   conflicts,
-  db,
   history,
   lockVault,
   openVault,
@@ -30,10 +29,11 @@ import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.clien
 import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
+import { registerAccount } from "../packages/storage/src/index";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { initial, password, registerFixtureHooks } from "./vault.fixture";
+import { currentDb, initial, password, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -54,6 +54,8 @@ function buildAccountGroup(
     openVault: lifecycle.openVault,
     openWithAccessKey: lifecycle.openWithAccessKey,
     lockVault: lifecycle.lockVault,
+    openLocalAccount: lifecycle.openLocalAccount,
+    closeLocalAccount: lifecycle.closeLocalAccount,
     rotate: lifecycle.rotate,
     cachedWorkspaces: workspaces.cachedWorkspaces,
     fetchWorkspaces: workspaces.fetchWorkspaces,
@@ -94,6 +96,11 @@ function buildAccountGroup(
     restore: account.restore,
     unlockWithPasskey: account.unlockWithPasskey,
     disconnect: account.disconnect,
+    logout: account.logout,
+    handleRemoteLogoutStart: account.handleRemoteLogoutStart,
+    handleRemoteLogout: account.handleRemoteLogout,
+    deleteLocalData: account.deleteLocalData,
+    handleRemoteDeleteLocal: account.handleRemoteDeleteLocal,
     lockRevokedDevice: account.lockRevokedDevice,
     clearCloudSession: account.clearCloudSession,
   };
@@ -191,6 +198,7 @@ function buildIsolatedActions() {
   };
   const cleanup = async () => {
     await actions.lockVault(false, false);
+    runtime.closeStore();
     runtime.lockChannel?.close();
   };
   return { runtime, actions, workspaces, cleanup };
@@ -200,8 +208,10 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext o
   await lockVault();
   const recovery = initial.recoveryKey;
   const synced = await setupSyncedVault(recovery);
-  await db.meta.put({ key: "bundle", value: synced.bundle });
   const { runtime, actions, cleanup } = buildIsolatedActions();
+  const store = await runtime.openStore(synced.bundle.id);
+  registerAccount(synced.bundle.id, "cloud", true);
+  await store.meta.put({ key: "bundle", value: synced.bundle });
   const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
   try {
     await actions.openWithAccessKey(synced.vakBytes);
@@ -256,8 +266,8 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext o
 it("blocks post-lock access to decrypted history, conflicts, saves, and attachments", async () => {
   const item = { ...createItem(), title: "Locked item" };
   await save(item);
-  const stored = requireValue(await db.items.get(item.id)).item;
-  await db.conflicts.put({ id: item.id, local: stored, remote: stored, version: 2 });
+  const stored = requireValue(await currentDb().items.get(item.id)).item;
+  await currentDb().conflicts.put({ id: item.id, local: stored, remote: stored, version: 2 });
   const ref = await uploadAttachment(new File(["private"], "a.txt"), item);
   await lockVault();
   expect(() => pageDocument(item.id)).toThrow();
@@ -272,6 +282,9 @@ it("clears sealedVak on failed restore and clears uncommitted keys on interrupte
   await lockVault();
   const { runtime, actions, workspaces, cleanup } = buildIsolatedActions();
   try {
+    const store = await runtime.openStore(initial.bundle.id);
+    registerAccount(initial.bundle.id, "local", true);
+    await store.meta.put({ key: "bundle", value: initial.bundle });
     await actions.openVault(initial.recoveryKey, true);
     const item = createItem();
     await actions.save(item);
@@ -286,7 +299,7 @@ it("clears sealedVak on failed restore and clears uncommitted keys on interrupte
     expect(runtime.sealedVak).toBeUndefined();
 
     const shared = await newWorkspace(initial.bundle, initial.keys, "Shared");
-    await db.meta.put({ key: "workspaces", value: [shared] });
+    await store.meta.put({ key: "workspaces", value: [shared] });
     await actions.openVault(initial.recoveryKey, true);
     const clearSpy = vi.spyOn(Map.prototype, "clear");
     vi.spyOn(workspaces, "workspaceState").mockImplementationOnce(async (_b, currentKeys) => {
@@ -371,7 +384,7 @@ it("keeps Account A local data and outbox intact when a foreign account is rejec
   activeUser = crypto.randomUUID();
   await expect(checkApproval()).rejects.toThrow("別のアカウント");
   expect(useVault.getState().session).toBeNull();
-  expect(await db.queue.count()).toBe(1);
+  expect(await currentDb().queue.count()).toBe(1);
   await lockVault();
   await openVault(initial.recoveryKey, true);
   expect(useVault.getState().items).toEqual([itemA]);
@@ -388,7 +401,7 @@ it("persists offline edits across lock and offline unlock", async () => {
     title: "Offline Note",
     blocks: [{ content: "Offline draft" }],
   });
-  expect(await db.queue.count()).toBe(1);
+  expect(await currentDb().queue.count()).toBe(1);
 });
 
 it("selects a newly added page immediately so rapid edits do not overwrite the previous page", async () => {
@@ -448,16 +461,18 @@ async function seedSyncedIsolatedVault() {
   await lockVault();
   const recovery = initial.recoveryKey;
   const synced = await setupSyncedVault(recovery);
-  await db.meta.put({ key: "bundle", value: synced.bundle });
-  await db.meta.put({ key: "userId", value: synced.bundle.id });
   const built = buildIsolatedActions();
+  const store = await built.runtime.openStore(synced.bundle.id);
+  registerAccount(synced.bundle.id, "cloud", true);
+  await store.meta.put({ key: "bundle", value: synced.bundle });
+  await store.meta.put({ key: "userId", value: synced.bundle.id });
   await built.actions.openWithAccessKey(synced.vakBytes);
   synced.vakBytes.fill(0);
   useVault.setState({
     session: { ...testSession(true), userId: synced.bundle.id },
     accountId: synced.bundle.id,
   });
-  return { ...built, bundle: synced.bundle, recovery };
+  return { ...built, store, bundle: synced.bundle, recovery };
 }
 
 it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves offline data on device revocation", async () => {
@@ -514,7 +529,7 @@ it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves
 });
 
 it("handles revocation races during in-flight save, sync, unlock, and recovery-key local open without resurrecting plaintext", async () => {
-  const { runtime, actions, workspaces, bundle, recovery, cleanup } =
+  const { runtime, actions, store, workspaces, bundle, recovery, cleanup } =
     await seedSyncedIsolatedVault();
   try {
     // 1. In-flight save completes cleanly to IndexedDB & outbox before lock finishes.
@@ -524,7 +539,7 @@ it("handles revocation races during in-flight save, sync, unlock, and recovery-k
     await Promise.all([saving, locking]);
     expect(useVault.getState().phase).toBe("locked");
     expect(runtime.keys.size).toBe(0);
-    expect(await db.queue.count()).toBe(1);
+    expect(await store.queue.count()).toBe(1);
 
     // 2. Stale 401 DEVICE_REVOKED after local recovery-key open (session === null) does not re-lock.
     await actions.openVault(recovery, true);

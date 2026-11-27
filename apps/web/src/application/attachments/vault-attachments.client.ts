@@ -5,7 +5,6 @@ import {
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
   type VaultRuntime,
-  db,
   useVault,
   assertWorkspaceWritable,
 } from "@/application/vault-state.client";
@@ -13,6 +12,7 @@ import { api } from "@veylo/api-client";
 import { type Item } from "@veylo/core";
 import { encryptAttachment } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 
 export class VaultAttachments {
   constructor(
@@ -21,6 +21,8 @@ export class VaultAttachments {
   ) {}
   uploadAttachment = async (file: File, _item?: Pick<Item, "id">) => {
     assertWorkspaceWritable();
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const vault = requireValue(this.actions().notesVault());
     const key = requireValue(this.runtime.keys.get(vault.id));
@@ -32,8 +34,10 @@ export class VaultAttachments {
       bytes.fill(0);
     }
     this.actions().assertOpenGeneration(epoch);
+    if (accountEpoch !== this.runtime.accountGeneration)
+      throw new Error("保管庫はロックされています");
     assertWorkspaceWritable();
-    await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
+    await store.attachments.put({ id: asset.id, asset, uploaded: 0 });
     return `veylo-file:${asset.id}`;
   };
   attachmentMimeType = (bytes: Uint8Array) => {
@@ -65,13 +69,14 @@ export class VaultAttachments {
   private verifyCachedAttachment = async (
     id: string,
     context: {
+      store: LocalStore;
       keys: VaultRuntime["keys"];
       knownVaults: ReadonlySet<string>;
       expectedVaultId?: string;
     },
     epoch: number,
   ) => {
-    const cached = await db.attachments.get(id);
+    const cached = await context.store.attachments.get(id);
     this.actions().assertOpenGeneration(epoch);
     if (!cached) return;
     const checked = await verifyAttachment(id, cached.asset, context);
@@ -81,7 +86,7 @@ export class VaultAttachments {
     }
     if (checked.ok) return checked;
     if (cached.uploaded === 1 && isQuarantinableAttachmentFailure(checked.kind)) {
-      await db.quarantineAttachment(id, cached.asset, checked.kind);
+      await context.store.quarantineAttachment(id, cached.asset, checked.kind);
       this.actions().assertOpenGeneration(epoch);
       return;
     }
@@ -90,6 +95,7 @@ export class VaultAttachments {
   private fetchVerifiedAttachment = async (
     id: string,
     context: {
+      store: LocalStore;
       keys: VaultRuntime["keys"];
       knownVaults: ReadonlySet<string>;
       expectedVaultId?: string;
@@ -105,7 +111,7 @@ export class VaultAttachments {
     }
     if (!verified.ok) throw verified.error;
     try {
-      await db.cacheAttachment(verified.asset);
+      await context.store.cacheAttachment(verified.asset);
       this.actions().assertOpenGeneration(epoch);
       return verified;
     } catch (error) {
@@ -118,10 +124,11 @@ export class VaultAttachments {
     expectedVaultId: string | undefined,
     epoch: number,
   ) => {
+    const store = this.runtime.requireStore();
     const keys = this.runtime.keys;
     const knownVaults = await this.knownVaults();
     this.actions().assertOpenGeneration(epoch);
-    const context = { keys, knownVaults, expectedVaultId };
+    const context = { store, keys, knownVaults, expectedVaultId };
     const cached = await this.verifyCachedAttachment(id, context, epoch);
     if (cached) return cached;
     return this.fetchVerifiedAttachment(id, context, epoch);
@@ -155,13 +162,15 @@ export class VaultAttachments {
     return asset;
   };
   quarantinedAttachments = async () => {
+    const store = this.runtime.requireStore();
     this.actions().assertOpenGeneration(this.runtime.generation);
-    return db.quarantinedAttachments();
+    return store.quarantinedAttachments();
   };
   recoverQuarantinedAttachment = async (id: string, expectedVaultId?: string) =>
     this.loadAttachment(id, expectedVaultId);
   discardQuarantinedAttachment = async (id: string) => {
+    const store = this.runtime.requireStore();
     this.actions().assertOpenGeneration(this.runtime.generation);
-    await db.clearQuarantinedAttachment(id);
+    await store.clearQuarantinedAttachment(id);
   };
 }

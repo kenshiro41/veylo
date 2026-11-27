@@ -2,13 +2,14 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   backup,
+  closeAccountStore,
   createWorkspace,
   renameWorkspace,
   switchWorkspace,
   inviteToWorkspace,
   joinWorkspace,
-  db,
   lockVault,
+  openAccountStore,
   openVault,
   restore,
   save,
@@ -34,10 +35,11 @@ import {
   workspaceSchema,
 } from "../packages/shared/src/index";
 import { checkedObject } from "../packages/shared/src/validation";
+import { deleteAllAccountStores, registerAccount } from "../packages/storage/src/index";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("renames the personal workspace, isolates offline workspace edits, and backs up their keys", async () => {
   await renameWorkspace("  自分のノート  ");
@@ -47,9 +49,9 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   const shared = await newWorkspace(initial.bundle, initial.keys, "チーム");
   const cached = v.parse(
     v.array(workspaceSchema),
-    requireValue(await db.meta.get("workspaces")).value,
+    requireValue(await currentDb().meta.get("workspaces")).value,
   );
-  await db.meta.put({ key: "workspaces", value: [...cached, shared] });
+  await currentDb().meta.put({ key: "workspaces", value: [...cached, shared] });
   await lockVault();
   expect(useVault.getState().workspaces).toEqual([]);
   await openVault(initial.recoveryKey, true);
@@ -73,8 +75,8 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   expect(verified.backup.items).toHaveLength(2);
   expect(verified.keys.has(shared.id)).toBe(true);
   await lockVault();
-  await db.delete();
-  await db.open();
+  closeAccountStore();
+  await deleteAllAccountStores();
   useVault.setState(useVault.getInitialState(), true);
   await restore(text, password);
   await switchWorkspace(shared.id);
@@ -89,7 +91,7 @@ it.each(["personal", "shared"])(
     const personal = requireValue(useVault.getState().workspaceId);
     const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
     const idle = await newWorkspace(initial.bundle, initial.keys, "Idle team");
-    await db.meta.put({ key: "workspaces", value: [shared, idle] });
+    await currentDb().meta.put({ key: "workspaces", value: [shared, idle] });
     const sourceId = source === "personal" ? personal : shared.id;
     const destinationId = source === "personal" ? shared.id : personal;
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -112,7 +114,7 @@ it.each(["personal", "shared"])(
     });
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect(await db.queue.count()).toBe(0);
+    expect(await currentDb().queue.count()).toBe(0);
     expect(useVault.getState()).toMatchObject({
       pending: 0,
       items: [],
@@ -126,15 +128,17 @@ it.each(["personal", "shared"])(
     expect(paths.indexOf(`/api/files/${attachment.slice(11)}`)).toBeLessThan(
       paths.indexOf("/api/sync"),
     );
-    expect((await db.attachments.toArray())[0].uploaded).toBe(1);
-    expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(source === "shared" ? 1 : 0);
-    expect((await db.meta.get("cursor"))?.value).toBe(source === "personal" ? 1 : 0);
+    expect((await currentDb().attachments.toArray())[0].uploaded).toBe(1);
+    expect((await currentDb().meta.get(`cursor:${shared.id}`))?.value).toBe(
+      source === "shared" ? 1 : 0,
+    );
+    expect((await currentDb().meta.get("cursor"))?.value).toBe(source === "personal" ? 1 : 0);
   },
 );
 it("retains pending shared edits after a background upload fails and retries without reopening it", async () => {
   const personal = requireValue(useVault.getState().workspaceId);
   const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
-  await db.meta.put({ key: "workspaces", value: [shared] });
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
   await switchWorkspace(shared.id);
   const item = createItem();
   await save(item);
@@ -150,11 +154,11 @@ it("retains pending shared edits after a background upload fails and retries wit
   });
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("offline");
-  expect(await db.queue.count()).toBe(1);
+  expect(await currentDb().queue.count()).toBe(1);
   expect(useVault.getState()).toMatchObject({ pending: 1, syncStatus: "同期を再試行します" });
   fail = false;
   await syncNow();
-  expect(await db.queue.count()).toBe(0);
+  expect(await currentDb().queue.count()).toBe(0);
   expect(useVault.getState()).toMatchObject({ pending: 0, workspaceId: personal, items: [] });
 });
 it.each(["removed", "conflicted"])(
@@ -162,11 +166,11 @@ it.each(["removed", "conflicted"])(
   async (condition) => {
     const personal = requireValue(useVault.getState().workspaceId);
     const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
-    await db.meta.put({ key: "workspaces", value: [shared] });
+    await currentDb().meta.put({ key: "workspaces", value: [shared] });
     await switchWorkspace(shared.id);
     const item = createItem();
     await save(item);
-    const queued = (await db.queue.toArray())[0];
+    const queued = (await currentDb().queue.toArray())[0];
     await switchWorkspace(personal);
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
@@ -178,18 +182,21 @@ it.each(["removed", "conflicted"])(
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect(await db.queue.toArray()).toEqual([queued]);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
     expect(useVault.getState()).toMatchObject({ pending: 1, workspaceId: personal, items: [] });
-    expect(await db.conflicts.count()).toBe(condition === "conflicted" ? 1 : 0);
+    expect(await currentDb().conflicts.count()).toBe(condition === "conflicted" ? 1 : 0);
     expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
       condition === "conflicted" ? 1 : 0,
     );
     if (condition === "removed") {
-      expect((await db.meta.get("workspaces"))?.value).toContainEqual({ ...shared, revoked: true });
+      expect((await currentDb().meta.get("workspaces"))?.value).toContainEqual({
+        ...shared,
+        revoked: true,
+      });
       await lockVault();
       await openVault(initial.recoveryKey, true);
       expect(useVault.getState()).toMatchObject({ workspaceId: personal, items: [] });
-      expect(await db.queue.toArray()).toEqual([queued]);
+      expect(await currentDb().queue.toArray()).toEqual([queued]);
     }
   },
 );
@@ -198,7 +205,7 @@ it("rejects a workspace key generation rollback without replacing cached keys", 
   const opened = new Map(initial.keys);
   await unlockWorkspaces(opened, initial.bundle, [shared]);
   const next = await rotateWorkspace(initial.bundle, opened, shared);
-  await db.meta.put({ key: "workspaces", value: [next] });
+  await currentDb().meta.put({ key: "workspaces", value: [next] });
   await switchWorkspace(shared.id);
   const fetch = vi.fn(async (path: string) =>
     Response.json(path === "/api/keys" ? { bundle: initial.bundle, version: 1 } : [shared]),
@@ -207,7 +214,7 @@ it("rejects a workspace key generation rollback without replacing cached keys", 
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("鍵バージョンの巻き戻し");
   expect(useVault.getState().workspaces.find((w) => w.id === shared.id)?.keyVersion).toBe(2);
-  expect((await db.meta.get("workspaces"))?.value).toContainEqual(next);
+  expect((await currentDb().meta.get("workspaces"))?.value).toContainEqual(next);
 });
 it("requires a connected approved account to create or join a workspace", async () => {
   await expect(createWorkspace("Team")).rejects.toThrow("パスキー");
@@ -228,19 +235,19 @@ it("refuses workspace operations while locked without sending a request", async 
 });
 it("keeps the current workspace after a missing switch target and permits retry", async () => {
   const personalId = useVault.getState().workspaceId;
-  const storedId = await db.meta.get("workspaceId");
+  const storedId = await currentDb().meta.get("workspaceId");
   const page = createItem();
   await save(page);
   await expect(switchWorkspace(crypto.randomUUID())).rejects.toThrow("見つかりません");
   expect(useVault.getState()).toMatchObject({ workspaceId: personalId, items: [page] });
-  expect(await db.meta.get("workspaceId")).toEqual(storedId);
+  expect(await currentDb().meta.get("workspaceId")).toEqual(storedId);
   await renameWorkspace("Still usable");
   expect(useVault.getState().workspaces[0].name).toBe("Still usable");
 });
 it.each(["id", "owner"])("rejects a cached personal workspace with a forged %s", async (field) => {
   const personalId = requireValue(useVault.getState().workspaceId);
   await lockVault();
-  await db.meta.put({
+  await currentDb().meta.put({
     key: "workspaces",
     value: [
       {
@@ -293,10 +300,12 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   expect(raw).toEqual(await workspaceKeyBytes(initial.keys, initial.bundle, requireValue(created)));
   raw.fill(0);
   await lockVault();
-  await db.delete();
-  await db.open();
+  closeAccountStore();
+  await deleteAllAccountStores();
   const member = await setup("invited member master password");
-  await db.meta.put({ key: "bundle", value: member.bundle });
+  const memberStore = await openAccountStore(member.bundle.id);
+  registerAccount(member.bundle.id, "local", true);
+  await memberStore.meta.put({ key: "bundle", value: member.bundle });
   useVault.setState(useVault.getInitialState(), true);
   await openVault(member.recoveryKey, true);
   useVault.setState({ session: testSession() });

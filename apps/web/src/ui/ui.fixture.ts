@@ -3,16 +3,27 @@ import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { db, lockVault, openVault, save, useVault } from "@/application/vault.client";
+import {
+  activeStore,
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  save,
+  useVault,
+} from "@/application/vault.client";
 import App from "@/ui/app.client";
 import { createItem } from "@veylo/core";
 import { setup } from "@veylo/crypto";
+import { requireValue } from "@veylo/shared";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import css from "@/styles.css?inline";
 let stylesheet: HTMLStyleElement;
 let root: Root;
 export let container: HTMLDivElement;
 let viewport: HTMLMetaElement;
 export let initial: Awaited<ReturnType<typeof setup>>;
+export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
   initial = await setup("component test master password");
 };
@@ -20,8 +31,8 @@ const beforeEachFixture2 = async () => {
   stylesheet = document.createElement("style");
   stylesheet.textContent = css;
   document.head.append(stylesheet);
-  await db.open();
   localStorage.clear();
+  await deleteAllAccountStores();
   useVault.setState(useVault.getInitialState(), true);
   vi.stubGlobal(
     "fetch",
@@ -38,7 +49,8 @@ const beforeEachFixture2 = async () => {
 const afterEachFixture3 = async () => {
   flushSync(() => root.unmount());
   await lockVault();
-  await db.delete();
+  closeAccountStore();
+  await deleteAllAccountStores();
   container.remove();
   viewport.remove();
   stylesheet.remove();
@@ -48,7 +60,10 @@ const afterEachFixture3 = async () => {
 };
 export const mount = () => flushSync(() => root.render(createElement(App)));
 export async function workspace() {
-  await db.meta.put({ key: "bundle", value: initial.bundle });
+  const store = await openAccountStore(initial.bundle.id);
+  registerAccount(initial.bundle.id, "local", true);
+  useVault.setState({ accountId: initial.bundle.id, hasLocalVault: true });
+  await store.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(initial.recoveryKey, true);
   const a = {
     ...createItem(),

@@ -1,8 +1,8 @@
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { db, openVault, save, useVault } from "@/application/vault.client";
-import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
+import { openVault, save, useVault } from "@/application/vault.client";
+import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
 it("fetches device data only when device settings are opened", async () => {
@@ -132,7 +132,7 @@ it.each([
     const { a } = await workspace();
     const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
     await save({ ...a, tags });
-    const revisions = await db.revisions.count();
+    const revisions = await currentDb().revisions.count();
     await page.getByRole("button", { name: "タグ", exact: true }).click();
     await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
     await page
@@ -145,6 +145,6 @@ it.each([
     await expect.element(alert).toBeVisible();
     await expect.element(alert).toHaveTextContent(message);
     expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual(tags);
-    expect(await db.revisions.count()).toBe(revisions);
+    expect(await currentDb().revisions.count()).toBe(revisions);
   },
 );

@@ -5,6 +5,7 @@ vi.mock("@simplewebauthn/browser", async () => {
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
 import {
+  currentDb,
   initial,
   passkey,
   password,
@@ -13,9 +14,9 @@ import {
 import {
   addPasskey,
   checkApproval,
+  closeAccountStore,
   connect,
   createSyncedVault,
-  db,
   lockVault,
   migrateToPasskey,
   openVault,
@@ -194,15 +195,17 @@ it("migrates with or without PRF, adds spare credentials seamlessly, and cleans 
   useVault.setState({ session });
   await syncNow();
   await migrateToPasskey(initial.recoveryKey);
-  expect((await db.bundle())?.kdf).toBeNull();
-  expect((await db.bundle())?.passkeyAccess?.credentials).toEqual([]);
+  expect((await currentDb().bundle())?.kdf).toBeNull();
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials).toEqual([]);
   passkey.authentication.mockResolvedValueOnce(prf());
   await migrateToPasskey(initial.recoveryKey);
-  expect((await db.bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([primary]);
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
+    primary,
+  ]);
   passkey.registration.mockResolvedValueOnce({ id: "spare", clientExtensionResults: {} });
   passkey.authentication.mockResolvedValueOnce(prf()).mockResolvedValueOnce(prf("spare"));
   await addPasskey(undefined, "Backup");
-  expect((await db.bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
     primary,
     "spare",
   ]);
@@ -223,18 +226,19 @@ it("enables sync on an existing local vault only after matching the newly regist
   expect(cloud.fetch.mock.calls.some(([path]) => path === "/api/auth/register/verify")).toBe(false);
   passkey.authentication.mockResolvedValueOnce(prf());
   await connect("register", initial.recoveryKey);
-  expect((await db.bundle())?.passkeyAccess?.credentials).toHaveLength(1);
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials).toHaveLength(1);
 });
 
 it("creates a new synced vault without storing a password wrapper", async () => {
   server(testSession());
   await lockVault();
-  await db.meta.clear();
-  useVault.setState({ phase: "setup", bundle: undefined });
+  await currentDb().meta.clear();
+  closeAccountStore();
+  useVault.setState({ phase: "setup", bundle: undefined, accountId: undefined });
   const recovery = generateRecoveryKey();
   passkey.authentication.mockResolvedValueOnce(prf());
   await createSyncedVault(recovery);
   await syncNow();
   expect(useVault.getState()).toMatchObject({ phase: "open", session: { approved: true } });
-  expect((await db.bundle())?.kdf).toBeNull();
+  expect((await currentDb().bundle())?.kdf).toBeNull();
 });

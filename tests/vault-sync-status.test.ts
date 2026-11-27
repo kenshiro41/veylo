@@ -1,13 +1,6 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
-import {
-  db,
-  save,
-  switchWorkspace,
-  syncNow,
-  useVault,
-  watchVault,
-} from "@/application/vault.client";
+import { save, switchWorkspace, syncNow, useVault, watchVault } from "@/application/vault.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
 import { encryptItem, encryptPageMetadata, newWorkspace } from "../packages/crypto/src/index";
 import {
@@ -21,7 +14,7 @@ import {
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { initial, registerFixtureHooks } from "./vault.fixture";
+import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -64,7 +57,7 @@ function watch(onSend?: (data: string) => void) {
 it("applies encrypted navigation, recovers reversed body updates and ignores duplicates over WS", async () => {
   const local = createItem();
   await save(local);
-  await db.queue.clear();
+  await currentDb().queue.clear();
   await cloud();
   useVault.setState({ selected: local.id });
   const vaultId = personalWorkspace().id;
@@ -111,13 +104,13 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
       .poll(() => useVault.getState().items.find((item) => item.id === remote.id)?.title)
       .toBe(remote.title);
     expect(useVault.getState().uncachedPages.has(remote.id)).toBe(true);
-    expect(await db.items.get(remote.id)).toBeUndefined();
+    expect(await currentDb().items.get(remote.id)).toBeUndefined();
     useVault.setState({ selected: remote.id });
-    await expect.poll(async () => (await db.items.get(remote.id))?.version).toBe(1);
+    await expect.poll(async () => (await currentDb().items.get(remote.id))?.version).toBe(1);
     remoteHead = 3;
     for (const event of [events[2], events[1], events[2]]) socket.send({ type: "update", event });
-    await expect.poll(async () => (await db.items.get(remote.id))?.version).toBe(3);
-    expect(await db.revisions.where("itemId").equals(remote.id).count()).toBe(3);
+    await expect.poll(async () => (await currentDb().items.get(remote.id))?.version).toBe(3);
+    expect(await currentDb().revisions.where("itemId").equals(remote.id).count()).toBe(3);
     expect(useVault.getState().uncachedPages.has(remote.id)).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -126,7 +119,7 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
 });
 
 async function cloud(workspaces = [personalWorkspace()]) {
-  await db.meta.bulkPut([
+  await currentDb().meta.bulkPut([
     { key: "keyVersion", value: 1 },
     { key: "workspaces", value: workspaces },
   ]);
@@ -155,7 +148,7 @@ it("pulls durable history for changes missed by notifications and ignores older 
     send({ type: "sync", pageId: item.id, cursor: 4 });
     send({ type: "sync", pageId: item.id, cursor: 2 });
     send(await status(4, [personalWorkspace()]));
-    await expect.poll(async () => (await db.meta.get("cursor"))?.value).toBe(4);
+    await expect.poll(async () => (await currentDb().meta.get("cursor"))?.value).toBe(4);
     expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/sync?cursor=0"]);
   } finally {
     stop();
@@ -174,11 +167,11 @@ it("refreshes only the changed key bundle and rejects a later key-version rollba
   const { send, stop } = watch();
   try {
     send(await status(0, [personalWorkspace()], 2));
-    await expect.poll(async () => (await db.meta.get("keyVersion"))?.value).toBe(2);
+    await expect.poll(async () => (await currentDb().meta.get("keyVersion"))?.value).toBe(2);
     version = 1;
     send(await status(0, [personalWorkspace()]));
     await expect.poll(() => useVault.getState().error).toContain("巻き戻し");
-    expect((await db.meta.get("keyVersion"))?.value).toBe(2);
+    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(2);
     expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/keys"]);
     version = 2;
     await syncNow();
@@ -189,7 +182,7 @@ it("refreshes only the changed key bundle and rejects a later key-version rollba
 
 it("refreshes a removed workspace and returns to personal notes", async () => {
   const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
-  await db.meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
+  await currentDb().meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
   await switchWorkspace(workspace.id);
   await cloud([personalWorkspace(), workspace]);
   const fetch = vi.fn(async (path: string) => {
@@ -214,14 +207,14 @@ it("refreshes a removed workspace and returns to personal notes", async () => {
 it("checks history when a saved ACK is newer than the server head and the pull cursor", async () => {
   await cloud();
   const vaultId = personalWorkspace().id;
-  await db.meta.put({ key: `sync-head:${vaultId}`, value: 4 });
+  await currentDb().meta.put({ key: `sync-head:${vaultId}`, value: 4 });
   const fetch = vi.fn(async (path: string) => syncPullResponse(path, []));
   vi.stubGlobal("fetch", fetch);
   const { send, stop } = watch();
   try {
     send(await status(0, [personalWorkspace()]));
     await expect.poll(() => useVault.getState().error).toContain("同期履歴の欠落");
-    expect(await db.meta.get("cursor")).toBeUndefined();
+    expect(await currentDb().meta.get("cursor")).toBeUndefined();
     expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/sync?cursor=0"]);
   } finally {
     stop();

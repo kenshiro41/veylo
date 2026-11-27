@@ -16,6 +16,7 @@ import {
   idSchema,
   keyResponseSchema,
 } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 
 async function approvalDigest(
   request: ApprovalRequest,
@@ -69,12 +70,14 @@ function accessKeyVersion({ bundle }: KeyResponse) {
   if (bundle.passkeyAccess) return bundle.passkeyAccess.keyVersion ?? 1;
 }
 
-export async function verifyApprovalConfirmation(
-  request: ApprovalRequest,
-  confirmation: string,
-  claimed: DeviceGrantClaimResponse,
-  keys: KeyResponse,
-): Promise<DevicePin> {
+export async function verifyApprovalConfirmation(params: {
+  store: LocalStore;
+  request: ApprovalRequest;
+  confirmation: string;
+  claimed: DeviceGrantClaimResponse;
+  keys: KeyResponse;
+}): Promise<DevicePin> {
+  const { store, request, confirmation, claimed, keys } = params;
   const { id, signPublicKey, encryptPublicKey, digest } = parseConfirmation(confirmation);
   const { grant } = claimed;
   if (
@@ -90,7 +93,7 @@ export async function verifyApprovalConfirmation(
     throw new Error("端末の鍵共有世代が一致しません");
   const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
   const pin = { id, signPublicKey, encryptPublicKey, keyFingerprint };
-  const { revoked } = await checkDevicePin(request.userId, pin);
+  const { revoked } = await checkDevicePin(store, request.userId, pin);
   if (revoked.includes(request.deviceId)) throw new Error("この端末は失効済みです");
   if ((await approvalDigest(request, pin, grant, keys)) !== digest)
     throw new Error("承認確認情報が古いか一致しません。承認済みの端末でやり直してください");

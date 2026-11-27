@@ -1,11 +1,11 @@
 import { Button } from "@astryxdesign/core/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
-import { listDevicesAndRememberRevocations } from "@/application/devices/device-rotation.client";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   approveDevice,
   devicePairingCode,
+  listDevicesAndRememberRevocations,
   pinPeerDevice,
   report,
   rejectDevice,

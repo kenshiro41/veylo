@@ -4,12 +4,16 @@ vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, password, initial } from "@/application/account/vault-auth.fixture";
+import {
+  currentDb,
+  registerFixtureHooks,
+  password,
+  initial,
+} from "@/application/account/vault-auth.fixture";
 import {
   connect,
   disconnect,
   connectKeys,
-  db,
   lockVault,
   openVault,
   reauthenticate,
@@ -46,8 +50,8 @@ it.each(["password", "recovery", "rotation"] as const)(
   "rejects a registered vault's %s change after logout and can still reconnect",
   async (operation) => {
     useVault.setState({ session: testSession() });
-    await db.meta.put({ key: "userId", value: initial.bundle.id });
-    await db.meta.put({ key: "keyVersion", value: 7 });
+    await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
+    await currentDb().meta.put({ key: "keyVersion", value: 7 });
     const fetch = vi.fn(async (path: string) => {
       if (path.endsWith("/options"))
         return Response.json({
@@ -80,8 +84,8 @@ it.each(["password", "recovery", "rotation"] as const)(
           );
     await expect(change).rejects.toThrow("オンライン");
     expect(fetch).not.toHaveBeenCalled();
-    expect(await db.bundle()).toEqual(initial.bundle);
-    expect((await db.meta.get("keyVersion"))?.value).toBe(7);
+    expect(await currentDb().bundle()).toEqual(initial.bundle);
+    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
     expect(useVault.getState()).toMatchObject({ phase: "open", bundle: initial.bundle });
     await connect("login");
     expect(useVault.getState()).toMatchObject({
@@ -93,7 +97,7 @@ it.each(["password", "recovery", "rotation"] as const)(
 it.each(["offline", "unapproved", "version-only"] as const)(
   "rejects password changes for a registered vault that is %s",
   async (condition) => {
-    await db.meta.put({ key: "keyVersion", value: 7 });
+    await currentDb().meta.put({ key: "keyVersion", value: 7 });
     useVault.setState({
       session: condition === "version-only" ? null : testSession(condition === "offline"),
     });
@@ -103,18 +107,18 @@ it.each(["offline", "unapproved", "version-only"] as const)(
     await expect(updatePassword(password, "replacement master password")).rejects.toThrow(
       "オンライン",
     );
-    expect(await db.bundle()).toEqual(initial.bundle);
-    expect((await db.meta.get("keyVersion"))?.value).toBe(7);
+    expect(await currentDb().bundle()).toEqual(initial.bundle);
+    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
     expect(fetch).not.toHaveBeenCalled();
   },
 );
 it("requires a connection for a bound account even before its first key upload", async () => {
-  await db.meta.put({ key: "userId", value: initial.bundle.id });
+  await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
   await expect(updatePassword(password, "replacement master password")).rejects.toThrow(
     "オンライン",
   );
-  expect(await db.bundle()).toEqual(initial.bundle);
-  expect((await db.meta.get("keyVersion"))?.value).toBeUndefined();
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it.each(["password", "rotation"] as const)(
   "keeps local-only %s changes available offline",
@@ -133,7 +137,7 @@ it.each(["password", "rotation"] as const)(
 );
 it("preserves the old master and local key version after a failed cloud key CAS", async () => {
   useVault.setState({ session: testSession() });
-  await db.meta.put({ key: "keyVersion", value: 7 });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(
@@ -151,14 +155,14 @@ it("preserves the old master and local key version after a failed cloud key CAS"
   await expect(updatePassword(password, "replacement master password")).rejects.toMatchObject({
     status: 409,
   });
-  expect(await db.bundle()).toEqual(initial.bundle);
-  expect((await db.meta.get("keyVersion"))?.value).toBe(7);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState()).toMatchObject({ phase: "open", bundle: initial.bundle });
   expect(jsonBody(fetch.mock.calls[2][1]).baseVersion).toBe(7);
 });
 it("persists a successfully reauthenticated password change and its cloud version", async () => {
   useVault.setState({ session: testSession() });
-  await db.meta.put({ key: "keyVersion", value: 7 });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(
@@ -174,21 +178,21 @@ it("persists a successfully reauthenticated password change and its cloud versio
     .mockResolvedValueOnce(Response.json({ version: 8 }));
   vi.stubGlobal("fetch", fetch);
   await updatePassword(password, "replacement master password");
-  expect((await db.meta.get("keyVersion"))?.value).toBe(8);
-  expect((await db.bundle())?.kdf?.salt).not.toBe(initial.bundle.kdf.salt);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
+  expect((await currentDb().bundle())?.kdf?.salt).not.toBe(initial.bundle.kdf.salt);
   await lockVault();
   await openVault("replacement master password");
   expect(useVault.getState().phase).toBe("open");
 });
 
 it("rejects a malformed keys response without changing the local bundle or version", async () => {
-  await db.meta.put({ key: "keyVersion", value: 7 });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ bundle: initial.bundle, version: 7.5 })),
   );
   await expect(connectKeys()).rejects.toThrow();
-  expect(await db.bundle()).toEqual(initial.bundle);
-  expect((await db.meta.get("keyVersion"))?.value).toBe(7);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState().phase).toBe("open");
 });

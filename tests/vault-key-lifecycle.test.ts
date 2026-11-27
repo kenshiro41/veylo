@@ -3,10 +3,10 @@ import {
   report,
   attachmentUrl,
   backup,
+  closeAccountStore,
   conflicts,
   switchWorkspace,
   createVault,
-  db,
   history,
   lockVault,
   openVault,
@@ -20,9 +20,10 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace } from "../packages/crypto/src/index";
+import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it.each(["unlock", "restore", "create", "rotate"] as const)(
   "does not reopen when locking interrupts %s",
@@ -32,8 +33,8 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
     const text = operation === "restore" ? await backup(password) : "";
     if (operation !== "rotate") await lockVault();
     if (operation === "create") {
-      await db.delete();
-      await db.open();
+      closeAccountStore();
+      await deleteAllAccountStores();
       useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
     }
     let release!: () => void;
@@ -91,8 +92,13 @@ it.each(["history", "conflicts"] as const)(
   async (operation) => {
     const item = createItem();
     await save(item);
-    const encrypted = requireValue(await db.items.get(item.id)).item;
-    await db.conflicts.put({ id: item.id, local: encrypted, remote: encrypted, version: 1 });
+    const encrypted = requireValue(await currentDb().items.get(item.id)).item;
+    await currentDb().conflicts.put({
+      id: item.id,
+      local: encrypted,
+      remote: encrypted,
+      version: 1,
+    });
     let release!: () => void;
     const candidateBlocked2 = new Promise<void>((candidateResolve2) => {
       release = candidateResolve2;
@@ -135,8 +141,8 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   const candidateBlocked3 = new Promise<void>((candidateResolve3) => {
     release = candidateResolve3;
   });
-  const read = db.items.toArray.bind(db.items);
-  const reading = vi.spyOn(db.items, "toArray").mockImplementationOnce(() =>
+  const read = currentDb().items.toArray.bind(currentDb().items);
+  const reading = vi.spyOn(currentDb().items, "toArray").mockImplementationOnce(() =>
     read().then(async (rows) => {
       await candidateBlocked3;
       return rows;
@@ -213,7 +219,7 @@ it("combines rapid partial edits and editor flushes without reverting other fiel
 });
 it("does not retain shared keys when locking during a background key import", async () => {
   const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
-  await db.meta.put({ key: "workspaces", value: [shared] });
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
   await switchWorkspace(shared.id);
   const item = createItem();
   await save(item);

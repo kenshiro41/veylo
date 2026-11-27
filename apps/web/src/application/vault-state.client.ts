@@ -14,7 +14,7 @@ import {
   type Session,
   type Workspace,
 } from "@veylo/shared";
-import { LocalStore } from "@veylo/storage";
+import { type LocalStore, createAccountStore, readAccountRegistry } from "@veylo/storage";
 
 export type ApprovalCheckOutcome = "confirmed" | "pending" | "expired" | "stale";
 
@@ -38,6 +38,8 @@ export interface VaultState {
   syncStatus: string;
   session: Session | null;
   accountId?: string;
+  hasLocalVault: boolean;
+  pendingLogout: boolean;
   deviceFingerprint?: string;
   approvalNotice?: string;
   approvalRequest?: ApprovalRequest;
@@ -47,7 +49,6 @@ export interface VaultState {
   workspaceId: string | null;
 }
 
-export const db = new LocalStore();
 export const useVault = create<VaultState>(() => ({
   phase: "loading",
   items: [],
@@ -59,6 +60,8 @@ export const useVault = create<VaultState>(() => ({
   conflicts: 0,
   syncStatus: "この端末に保存",
   session: null,
+  hasLocalVault: false,
+  pendingLogout: false,
   error: "",
   workspaces: [],
   workspaceId: null,
@@ -70,11 +73,27 @@ export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "wor
   );
 }
 
+export function isCloudAccount(
+  state: Pick<VaultState, "session" | "accountId" | "bundle" | "pendingKeys">,
+) {
+  if (state.session || state.bundle?.passkeyAccess || state.pendingKeys?.bundle.passkeyAccess)
+    return true;
+  if (!state.accountId) return false;
+  if (!state.bundle && !state.pendingKeys) return true;
+  return readAccountRegistry().accounts.some(
+    (entry) => entry.id === state.accountId && entry.kind === "cloud",
+  );
+}
+
 export function assertWorkspaceWritable() {
   if (isWorkspaceReadOnly(useVault.getState())) throw new Error("このワークスペースは閲覧のみです");
 }
 
 export class VaultRuntime {
+  store: LocalStore | null = null;
+  accountId: string | null = null;
+  accountGeneration = 0;
+  serverSessionConfirmedEnded = false;
   keys: Unlocked = new Map();
   sealedVak?: SealedVak;
   pendingPasskey?: {
@@ -110,4 +129,41 @@ export class VaultRuntime {
   dirtyPages = new Map<string, number>();
   editSequence = 0;
   releaseEditorLock: (() => void) | undefined;
+
+  requireStore(expectedAccountId?: string): LocalStore {
+    if (!this.store) throw new Error("保管庫が開かれていません");
+    if (expectedAccountId && this.store.accountId && this.store.accountId !== expectedAccountId)
+      throw new Error("保管庫のアカウントが一致しません");
+    return this.store;
+  }
+
+  openStore = async (accountId: string): Promise<LocalStore> => {
+    if (this.store && this.accountId === accountId) {
+      if (!this.store.isOpen()) await this.store.open();
+      return this.store;
+    }
+    this.closeStore();
+    const epoch = this.accountGeneration;
+    const store = createAccountStore(accountId);
+    try {
+      await store.open();
+    } catch (error) {
+      store.close();
+      throw error;
+    }
+    if (epoch !== this.accountGeneration) {
+      store.close();
+      throw new Error("アカウントが切り替わりました");
+    }
+    this.store = store;
+    this.accountId = accountId;
+    return store;
+  };
+
+  closeStore = (): void => {
+    this.accountGeneration++;
+    this.store?.close();
+    this.store = null;
+    this.accountId = null;
+  };
 }

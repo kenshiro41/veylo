@@ -1,6 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useEffect, useState } from "react";
-import { BACKUP_LIMIT_MIB, estimateBackupSize } from "@/application/backup/backup.client";
+import { BACKUP_LIMIT_MIB } from "@/application/backup/backup.client";
 import {
   AUTO_LOCK_MINUTES,
   parseAutoLockMinutes,
@@ -10,7 +10,8 @@ import {
   useVault,
   updatePassword,
   backup,
-  db,
+  deleteLocalData,
+  estimateLocalBackupSize,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
 import { Modal, Field } from "@/ui/components.client";
@@ -81,7 +82,7 @@ export default function SettingsPanel({
           <DeviceSettings close={close} />
         </>
       ) : section === "general" ? (
-        <GeneralSettings open={open} />
+        <GeneralSettings open={open} close={close} />
       ) : (
         <SecuritySettings />
       )}
@@ -89,14 +90,24 @@ export default function SettingsPanel({
   );
 }
 
-function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
+function useGeneralSettingsModel({
+  open,
+  close,
+}: {
+  open: (panel: Panel) => void;
+  close: () => void;
+}) {
   const [password, setPassword] = useState("");
   const [recoverySelected, setRecovery] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const passkeyVault = useVault((state) => !!state.bundle?.passkeyAccess);
   const recovery = passkeyVault || recoverySelected;
   const { busy, message, perform } = useAsyncAction();
   const handleClick2 = () => open("import");
   const restoreBackup = () => open("restore");
+  const startDelete = () => setConfirmDelete(true);
+  const cancelDelete = () => setConfirmDelete(false);
+  const confirmDeleteLocal = () => perform(deleteLocalData, "", close);
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return perform(
@@ -127,12 +138,16 @@ function useGeneralSettingsModel({ open }: { open: (panel: Panel) => void }) {
     changeRecovery,
     passkeyVault,
     restoreBackup,
+    confirmDelete,
+    startDelete,
+    cancelDelete,
+    confirmDeleteLocal,
     handleChange: handleChange,
     busy,
     message,
   };
 }
-function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
+function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close: () => void }) {
   const {
     handleClick2,
     handleSubmit,
@@ -142,9 +157,13 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
     changeRecovery,
     passkeyVault,
     restoreBackup,
+    confirmDelete,
+    startDelete,
+    cancelDelete,
+    confirmDeleteLocal,
     busy,
     message,
-  } = useGeneralSettingsModel({ open });
+  } = useGeneralSettingsModel({ open, close });
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <>
@@ -177,6 +196,20 @@ function GeneralSettings({ open }: { open: (panel: Panel) => void }) {
           isLoading={busy}
         />
       </form>
+      <h3 className="settings-heading">この端末のデータ</h3>
+      {!confirmDelete ? (
+        <Button label="この端末のデータを削除" isDisabled={busy} onClick={startDelete} />
+      ) : (
+        <div className="modal-actions">
+          <Button
+            label="削除を確定"
+            variant="primary"
+            isLoading={busy}
+            onClick={confirmDeleteLocal}
+          />
+          <Button label="キャンセル" isDisabled={busy} onClick={cancelDelete} />
+        </div>
+      )}
       {message && <output className="success">{message}</output>}
       <p>Veylo {appVersion}</p>
     </>
@@ -189,7 +222,7 @@ function BackupSizeEstimate() {
     const applyEstimate = (miB: number | null) => {
       if (active) setBackupMiB(miB);
     };
-    estimateBackupSize(db).then(
+    estimateLocalBackupSize().then(
       (bytes) => applyEstimate(bytes / (1024 * 1024)),
       () => applyEstimate(null),
     );

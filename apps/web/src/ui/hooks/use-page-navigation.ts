@@ -35,6 +35,45 @@ export function usePageNavigation() {
   useEffect(() => subscribePageNavigation(router), [router]);
 }
 
+function syncAccountRoute(
+  history: ReturnType<typeof getRouter>["history"],
+  state: ReturnType<typeof useVault.getState>,
+  previous: ReturnType<typeof useVault.getState>,
+) {
+  if (state.phase === "setup" && previous.phase !== "setup") {
+    if (history.location.pathname !== "/") history.replace("/");
+    return true;
+  }
+  if (
+    previous.accountId &&
+    state.accountId &&
+    state.accountId !== previous.accountId &&
+    history.location.pathname !== "/"
+  ) {
+    history.replace("/");
+  }
+  return false;
+}
+
+function handleVaultNavigationChange(params: {
+  history: ReturnType<typeof getRouter>["history"];
+  state: ReturnType<typeof useVault.getState>;
+  previous: ReturnType<typeof useVault.getState>;
+  following: boolean;
+  followLocation: () => Promise<void>;
+}) {
+  const { history, state, previous, following, followLocation } = params;
+  if (syncAccountRoute(history, state, previous)) return;
+  if (following || state.phase !== "open") return;
+  if (previous.phase !== "open" || (!previous.workspaceId && state.workspaceId)) {
+    followLocation().catch(report);
+  } else if (state.workspaceId !== previous.workspaceId) {
+    history.push("/");
+  } else if (state.selected !== previous.selected && state.selected) {
+    navigateSelection(history, state, previous.selected);
+  }
+}
+
 function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const lifecycle = { active: true };
   let following = false;
@@ -92,14 +131,13 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
     followLocation().catch(report);
   });
   const unsubscribe = useVault.subscribe((state, previous) => {
-    if (following || state.phase !== "open") return;
-    if (previous.phase !== "open" || (!previous.workspaceId && state.workspaceId)) {
-      followLocation().catch(report);
-    } else if (state.workspaceId !== previous.workspaceId) {
-      router.history.push("/");
-    } else if (state.selected !== previous.selected && state.selected) {
-      navigateSelection(router.history, state, previous.selected);
-    }
+    handleVaultNavigationChange({
+      history: router.history,
+      state,
+      previous,
+      following,
+      followLocation,
+    });
   });
   followLocation().catch(report);
   return () => {

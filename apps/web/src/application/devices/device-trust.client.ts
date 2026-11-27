@@ -1,7 +1,7 @@
 import * as v from "valibot";
-import { db } from "@/application/vault-state.client";
 import { type DeviceKeyPair, encode } from "@veylo/crypto";
 import { type Session, approvalRequestSchema, deviceTrustSchema } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 
 export type DevicePin = {
   id: string;
@@ -32,17 +32,17 @@ export function devicePin(pair: DeviceKeyPair): DevicePin {
   };
 }
 
-export async function loadDeviceTrust(userId: string): Promise<DeviceTrust> {
+export async function loadDeviceTrust(store: LocalStore, userId: string): Promise<DeviceTrust> {
   return (
-    v.parse(v.optional(deviceTrustSchema), (await db.meta.get(trustKey(userId)))?.value) ?? {
+    v.parse(v.optional(deviceTrustSchema), (await store.meta.get(trustKey(userId)))?.value) ?? {
       pins: [],
       revoked: [],
     }
   );
 }
 
-export async function checkDevicePin(userId: string, pin: DevicePin) {
-  const trust = await loadDeviceTrust(userId);
+export async function checkDevicePin(store: LocalStore, userId: string, pin: DevicePin) {
+  const trust = await loadDeviceTrust(store, userId);
   if (trust.revoked.includes(pin.id)) throw new Error("失効済みの端末は照合できません");
   const existing = trust.pins.find(({ id }) => id === pin.id);
   if (
@@ -55,21 +55,21 @@ export async function checkDevicePin(userId: string, pin: DevicePin) {
   return { ...trust, existing };
 }
 
-export function saveDevicePin(userId: string, pin: DevicePin) {
-  return db.transaction("rw", db.meta, async () => {
-    const { pins, revoked, existing } = await checkDevicePin(userId, pin);
+export function saveDevicePin(store: LocalStore, userId: string, pin: DevicePin) {
+  return store.transaction("rw", store.meta, async () => {
+    const { pins, revoked, existing } = await checkDevicePin(store, userId, pin);
     if (existing) return;
-    await db.meta.put({ key: trustKey(userId), value: { pins: [...pins, pin], revoked } });
+    await store.meta.put({ key: trustKey(userId), value: { pins: [...pins, pin], revoked } });
   });
 }
 
-export function rememberRevokedDevices(userId: string, deviceIds: string[]) {
+export function rememberRevokedDevices(store: LocalStore, userId: string, deviceIds: string[]) {
   if (!deviceIds.length) return Promise.resolve();
-  return db.transaction("rw", db.meta, async () => {
-    const { pins, revoked } = await loadDeviceTrust(userId);
+  return store.transaction("rw", store.meta, async () => {
+    const { pins, revoked } = await loadDeviceTrust(store, userId);
     const next = [...new Set([...revoked, ...deviceIds])];
     if (next.length !== revoked.length)
-      await db.meta.put({ key: trustKey(userId), value: { pins, revoked: next } });
+      await store.meta.put({ key: trustKey(userId), value: { pins, revoked: next } });
   });
 }
 
@@ -85,41 +85,49 @@ export function parseApprovalRequest(input: string): ApprovalRequest | undefined
   return parsed.success ? parsed.output : undefined;
 }
 
-export async function loadApprovalRequest(session: Session): Promise<ApprovalRequest | undefined> {
+export async function loadApprovalRequest(
+  store: LocalStore,
+  session: Session,
+): Promise<ApprovalRequest | undefined> {
   return v.parse(
     v.optional(approvalRequestSchema),
-    (await db.meta.get(requestKey(session)))?.value,
+    (await store.meta.get(requestKey(session)))?.value,
   );
 }
 
 export function prepareApprovalRequest(
+  store: LocalStore,
   session: Session,
   pair: DeviceKeyPair,
   action?: "renew" | "changed-identity",
 ) {
-  return db.transaction("rw", db.meta, async () => {
+  return store.transaction("rw", store.meta, async () => {
     if (pair.deviceId !== session.deviceId) throw new Error("この端末の暗号鍵が一致しません");
-    const existing = await loadApprovalRequest(session);
+    const existing = await loadApprovalRequest(store, session);
     if (action !== "renew" && existing?.fingerprint === pair.fingerprint) return existing;
-    if (!action && !existing && session.approved && (await db.bundle())) return;
+    if (!action && !existing && session.approved && (await store.bundle())) return;
     const request: ApprovalRequest = {
       userId: session.userId,
       deviceId: session.deviceId,
       fingerprint: pair.fingerprint,
       nonce: encode(crypto.getRandomValues(new Uint8Array(32))),
     };
-    await db.meta.put({ key: requestKey(request), value: request });
+    await store.meta.put({ key: requestKey(request), value: request });
     return request;
   });
 }
 
-export async function consumeApprovalRequest(request: ApprovalRequest, pin?: DevicePin) {
+export async function consumeApprovalRequest(
+  store: LocalStore,
+  request: ApprovalRequest,
+  pin?: DevicePin,
+) {
   const key = requestKey(request);
-  const active = v.parse(v.optional(approvalRequestSchema), (await db.meta.get(key))?.value);
+  const active = v.parse(v.optional(approvalRequestSchema), (await store.meta.get(key))?.value);
   if (!active || formatApprovalRequest(active) !== formatApprovalRequest(request))
     throw new Error("端末の承認リクエストが変更されました。もう一度確認してください");
-  const { revoked } = await loadDeviceTrust(request.userId);
+  const { revoked } = await loadDeviceTrust(store, request.userId);
   if (revoked.includes(request.deviceId)) throw new Error("この端末は失効済みです");
-  if (pin) await saveDevicePin(request.userId, pin);
-  await db.meta.delete(key);
+  if (pin) await saveDevicePin(store, request.userId, pin);
+  await store.meta.delete(key);
 }

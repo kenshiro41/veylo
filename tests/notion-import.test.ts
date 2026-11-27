@@ -10,24 +10,28 @@ import { Zip, ZipDeflate, zipSync, strToU8 } from "fflate";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import {
+  activeStore,
+  closeAccountStore,
   createVault,
-  db,
   importNotion,
   lockVault,
   openVault,
   useVault,
   attachmentUrl,
 } from "@/application/vault.client";
+import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { notionZip, png } from "./fixtures/notion-export";
 import { requireValue } from "./fixtures/required";
+const currentDb = () => requireValue(activeStore());
 const file = (bytes: Uint8Array, name = "notion.zip") => new File([new Uint8Array(bytes)], name);
 beforeEach(async () => {
-  await db.open();
+  await deleteAllAccountStores();
 });
 afterEach(async () => {
   if (useVault.getState().phase === "open") await lockVault();
-  await db.delete();
-  useVault.setState({ phase: "setup", bundle: undefined, items: [], selected: null });
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.setState(useVault.getInitialState(), true);
 });
 it("restores page hierarchy, headings, lists, code, tables, attachments and page links", async () => {
   const data = await prepareNotionImport(file(notionZip()));
@@ -99,7 +103,7 @@ it("rejects malformed CSV without importing any pages", async () => {
   await expect(
     prepareNotionImport(file(strToU8('名前,説明\n"閉じない'), "database.csv")),
   ).rejects.toThrow("引用符");
-  expect(await db.items.count()).toBe(0);
+  expect(activeStore()).toBeNull();
 });
 it.each(['a"b,c', 'a"b",c', '"closed"x,c', '"a""'])(
   "rejects malformed CSV quotes in %j",
@@ -216,8 +220,7 @@ it("rejects excess pages and attachments before saving anything", async () => {
   await expect(
     prepareNotionImport(file(zipSync({ "page.md": strToU8("page"), ...assets }))),
   ).rejects.toThrow("添付ファイルは1回に1000件");
-  expect(await db.items.count()).toBe(0);
-  expect(await db.attachments.count()).toBe(0);
+  expect(activeStore()).toBeNull();
 });
 it("rejects files at the input, page and attachment size boundaries", async () => {
   await expect(prepareNotionImport(file(new Uint8Array()))).rejects.toThrow("64MB");
@@ -274,27 +277,27 @@ it("uses filename titles, truncates headings, and resolves safe local and extern
 });
 it("stores only encrypted pages and files atomically and can retry after a failed transaction", async () => {
   await createVault("notion import test master password");
-  const before = await db.items.count();
-  const beforeQueue = await db.queue.toArray();
-  const beforeRevisions = await db.revisions.toArray();
+  const before = await currentDb().items.count();
+  const beforeQueue = await currentDb().queue.toArray();
+  const beforeRevisions = await currentDb().revisions.toArray();
   const failing = await prepareNotionImport(file(notionZip()));
   failing.pages[1].id = useVault.getState().items[0].id;
   await expect(importNotion(failing)).rejects.toThrow();
-  expect(await db.items.count()).toBe(before);
-  expect(await db.attachments.count()).toBe(0);
-  expect(await db.queue.toArray()).toEqual(beforeQueue);
-  expect(await db.revisions.toArray()).toEqual(beforeRevisions);
+  expect(await currentDb().items.count()).toBe(before);
+  expect(await currentDb().attachments.count()).toBe(0);
+  expect(await currentDb().queue.toArray()).toEqual(beforeQueue);
+  expect(await currentDb().revisions.toArray()).toEqual(beforeRevisions);
   expect(useVault.getState().items).toHaveLength(before);
   await lockVault();
   await openVault("notion import test master password");
   const data = await prepareNotionImport(file(notionZip()));
   await importNotion(data);
-  expect(await db.items.count()).toBe(before + 4);
-  expect(await db.attachments.count()).toBe(2);
+  expect(await currentDb().items.count()).toBe(before + 4);
+  expect(await currentDb().attachments.count()).toBe(2);
   const persisted = JSON.stringify([
-    await db.items.toArray(),
-    await db.queue.toArray(),
-    await db.attachments.toArray(),
+    await currentDb().items.toArray(),
+    await currentDb().queue.toArray(),
+    await currentDb().attachments.toArray(),
   ]);
   expect(persisted).not.toContain("移行テストの本文");
   expect(persisted).not.toContain("Notion attachment test");

@@ -5,7 +5,6 @@ import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
   type VaultRuntime,
-  db,
   useVault,
   assertWorkspaceWritable,
 } from "@/application/vault-state.client";
@@ -41,6 +40,8 @@ export class VaultPages {
     const epoch = this.runtime.generation;
     if (!key || state.phase !== "open")
       return Promise.reject(new Error("保管庫はロックされています"));
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const parsed = v.safeParse(itemSchema, currentItem);
     if (!parsed.success)
       throw new Error(this.actions().errorMessage(new v.ValiError(parsed.issues)));
@@ -57,6 +58,8 @@ export class VaultPages {
       .catch(() => {})
       .then(async () => {
         this.actions().assertOpenGeneration(epoch);
+        if (accountEpoch !== this.runtime.accountGeneration)
+          throw new Error("保管庫はロックされています");
         let page = this.runtime.pageDocuments.get(currentItem.id);
         if (!page) {
           page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
@@ -73,9 +76,12 @@ export class VaultPages {
             deleted: requireValue(this.runtime.crdt).pageDeleted(page),
           },
           requireValue(this.runtime.crdt).snapshotPage(page),
-          (await db.items.get(currentItem.id))?.item,
+          (await store.items.get(currentItem.id))?.item,
         );
-        await db.save(encrypted);
+        this.actions().assertOpenGeneration(epoch);
+        if (accountEpoch !== this.runtime.accountGeneration)
+          throw new Error("保管庫はロックされています");
+        await store.save(encrypted);
         this.actions().savedPage(currentItem.id, sequence);
         set({ pending: await this.actions().pendingCount() });
         if (this.runtime.socket && navigator.onLine)
@@ -127,6 +133,8 @@ export class VaultPages {
   movePage = (id: string, targetId: string, placement: "before" | "after"): Promise<void> => {
     assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const state = useVault.getState();
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
@@ -164,13 +172,15 @@ export class VaultPages {
                 deleted: requireValue(this.runtime.crdt).pageDeleted(document),
               },
               requireValue(this.runtime.crdt).snapshotPage(document),
-              (await db.items.get(page.id))?.item,
+              (await store.items.get(page.id))?.item,
             ),
           );
         }
         this.actions().assertOpenGeneration(epoch);
-        await db.transaction("rw", [db.items, db.queue, db.revisions], async () => {
-          for (const page of encrypted) await db.save(page);
+        if (accountEpoch !== this.runtime.accountGeneration)
+          throw new Error("保管庫はロックされています");
+        await store.transaction("rw", [store.items, store.queue, store.revisions], async () => {
+          for (const page of encrypted) await store.save(page);
         });
         changes.forEach((page, index) => this.actions().savedPage(page.id, sequences[index]));
         set({ pending: await this.actions().pendingCount() });
@@ -185,19 +195,25 @@ export class VaultPages {
   importNotion = (data: NotionImport) => {
     assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const assertOpen = () => {
       assertWorkspaceWritable();
-      if (!key || !this.actions().isOpenGeneration(epoch))
+      if (
+        !key ||
+        !this.actions().isOpenGeneration(epoch) ||
+        accountEpoch !== this.runtime.accountGeneration
+      )
         throw new Error("保管庫はロックされています。解除してから取り込んでください");
     };
     const write = this.runtime.writes
       .catch(() => {})
       .then(async () => {
         assertOpen();
-        const pages = await persistNotionImport(db, data, {
+        const pages = await persistNotionImport(store, data, {
           vault: requireValue(vault),
           key: requireValue(key),
           getItems: () => useVault.getState().items,

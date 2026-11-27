@@ -1,16 +1,31 @@
 import { afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
 import { passkey } from "@/application/account/passkey-mock";
-import { db, lockVault, openVault, useVault } from "@/application/vault.client";
+import {
+  activeStore,
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  useVault,
+} from "@/application/vault.client";
 import { setup } from "@veylo/crypto";
+import { requireValue } from "@veylo/shared";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 export const password = "authentication test master password";
 export let initial: Awaited<ReturnType<typeof setup>>;
+export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
   initial = await setup(password);
 };
 const beforeEachFixture2 = async () => {
-  await db.open();
-  useVault.setState(useVault.getInitialState(), true);
-  await db.meta.put({ key: "bundle", value: initial.bundle });
+  await deleteAllAccountStores();
+  const store = await openAccountStore(initial.bundle.id);
+  registerAccount(initial.bundle.id, "local", true);
+  useVault.setState(
+    { ...useVault.getInitialState(), accountId: initial.bundle.id, hasLocalVault: true },
+    true,
+  );
+  await store.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(initial.recoveryKey, true);
   passkey.registration
     .mockReset()
@@ -22,7 +37,8 @@ const beforeEachFixture2 = async () => {
 const afterEachFixture3 = async () => {
   vi.restoreAllMocks();
   await lockVault();
-  await db.delete();
+  closeAccountStore();
+  await deleteAllAccountStores();
   useVault.setState(useVault.getInitialState(), true);
   vi.unstubAllGlobals();
 };

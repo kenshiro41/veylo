@@ -5,7 +5,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { formatApprovalRequest } from "@/application/devices/device-trust.client";
-import { db, lockVault, openVault, useVault } from "@/application/vault.client";
+import {
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  useVault,
+} from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import DeviceSettings, { DeviceApprovalDialog } from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
@@ -13,6 +19,7 @@ import { createQueryClient } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
 import { type Session } from "@veylo/shared";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { testSession } from "../../../../../tests/fixtures/session";
 
 vi.mock("@simplewebauthn/browser", () => ({
@@ -27,7 +34,7 @@ let container: HTMLDivElement;
 let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
 beforeEach(async () => {
-  await db.open();
+  await deleteAllAccountStores();
   useVault.setState(useVault.getInitialState(), true);
   queryClient = createQueryClient();
   fetch.mockReset();
@@ -41,8 +48,9 @@ afterEach(async () => {
   queryClient.clear();
   container.remove();
   await lockVault();
+  closeAccountStore();
   useVault.setState(useVault.getInitialState(), true);
-  await db.delete();
+  await deleteAllAccountStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -78,10 +86,12 @@ async function openSyncedApprover(approverId: string) {
   const recovery = generateRecoveryKey();
   const synced = await setupSyncedVault(recovery);
   const approverPair = await generateDeviceKeyPair(approverId);
-  await db.meta.put({ key: "bundle", value: synced.bundle });
-  await db.meta.put({ key: "userId", value: synced.bundle.id });
-  await db.meta.put({ key: "deviceIdentity", value: approverPair });
-  await db.meta.put({ key: "keyVersion", value: 1 });
+  const store = await openAccountStore(synced.bundle.id);
+  registerAccount(synced.bundle.id, "cloud", true);
+  await store.meta.put({ key: "bundle", value: synced.bundle });
+  await store.meta.put({ key: "userId", value: synced.bundle.id });
+  await store.meta.put({ key: "deviceIdentity", value: approverPair });
+  await store.meta.put({ key: "keyVersion", value: 1 });
   await openVault(recovery, true);
   const session = { ...testSession(true), userId: synced.bundle.id, deviceId: approverId };
   flushSync(() => useVault.setState({ session }));
@@ -140,7 +150,9 @@ it.each(["revoked", "unmatched"] as const)(
   "offers no approval for a link to an %s device",
   async (status) => {
     const row = device(status === "unmatched" ? "pending" : status);
-    useVault.setState({ session: testSession() });
+    const session = testSession();
+    await openAccountStore(session.userId);
+    useVault.setState({ session });
     fetch.mockResolvedValueOnce(Response.json([row]));
     renderWithQuery(
       createElement(DeviceApprovalDialog, {
@@ -319,7 +331,9 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
       Response.json([device("approved"), device("pending"), device("revoked")]),
     )
     .mockResolvedValueOnce(Response.json([{}, {}]));
-  useVault.setState({ session: testSession() });
+  const session = testSession();
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
   mount();
   await expect.element(page.getByText("2個の有効なセッション")).toBeVisible();
   await expect.element(page.getByText("approved device", { exact: true })).toBeVisible();
@@ -345,7 +359,9 @@ it("lets a pending device leave its session and return to the login choices", as
 
 it("ends the current browser's revoked session without refetching protected data or reporting an error", async () => {
   const current = device("approved");
-  useVault.setState({ session: testSession(true, current.id) });
+  const session = testSession(true, current.id);
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, device("approved")]);
     if (url === "/api/sessions") return Response.json([{}]);
@@ -389,7 +405,9 @@ it.each(["unmount", "unapproved"])(
         );
       });
     });
-    useVault.setState({ session: testSession() });
+    const session = testSession();
+    await openAccountStore(session.userId);
+    useVault.setState({ session });
     mount();
     if (reason === "unmount") flushSync(() => root.render(null));
     else flushSync(() => useVault.setState({ session: testSession(false) }));
@@ -404,7 +422,9 @@ it.each(["unmount", "unapproved"])(
 
 it("reports a failed device request without requesting sessions or showing partial data", async () => {
   fetch.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 500 }));
-  useVault.setState({ session: testSession() });
+  const session = testSession();
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
   mount();
   await vi.waitFor(() => expect(useVault.getState().error).toContain("500"));
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -412,7 +432,9 @@ it("reports a failed device request without requesting sessions or showing parti
 
 it("does not report synchronization success while offline", async () => {
   fetch.mockImplementation(async () => Response.json([]));
-  useVault.setState({ session: testSession() });
+  const session = testSession();
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   mount();
   await page.getByRole("button", { name: "今すぐ同期", exact: true }).click();

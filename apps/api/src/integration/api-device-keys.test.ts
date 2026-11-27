@@ -33,6 +33,7 @@ import {
   deviceId,
   session,
   call,
+  cookies,
   result,
   authentication,
   authHeaders,
@@ -1563,4 +1564,172 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
     deviceId,
     expect.objectContaining({ grant: validRecoveryGrant, revokeOtherDevices: true }),
   );
+});
+
+it("supports multi-account veylo_device cookies across unscoped login, promotion, pruning, and active revocation checks", async () => {
+  const { tokenHash } = await import("@veylo/auth");
+  const userB = crypto.randomUUID();
+  const deviceB = crypto.randomUUID();
+  const [pairA, pairB] = await Promise.all([
+    generateDeviceKeyPair(deviceId),
+    generateDeviceKeyPair(deviceB),
+  ]);
+  const tokA = "tokAccountA1234567890";
+  const tokB = "tokAccountB1234567890";
+  const [hashA, hashB] = await Promise.all([tokenHash(tokA), tokenHash(tokB)]);
+  const rowA = {
+    id: deviceId,
+    userId,
+    tokenHash: hashA,
+    status: "approved",
+    signPublicKey: pairA.signPublicKey,
+    encryptPublicKey: pairA.encryptPublicKey,
+    keyFingerprint: pairA.fingerprint,
+  };
+  const rowB = {
+    id: deviceB,
+    userId: userB,
+    tokenHash: hashB,
+    status: "approved",
+    signPublicKey: pairB.signPublicKey,
+    encryptPublicKey: pairB.encryptPublicKey,
+    keyFingerprint: pairB.fingerprint,
+  };
+
+  webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "c-unscoped" });
+  accounts.devicesByTokenHashes.mockResolvedValue([rowB, rowA]);
+  const optsRes = await result(
+    await call("/auth/login/options", { knownDeviceId: null }, "POST", {
+      Cookie: `veylo_device=${tokB}.${tokA}`,
+    }),
+  );
+  expect(optsRes.status).toBe(200);
+  expect(optsRes.body).toMatchObject({ newDevice: true });
+
+  authentication();
+  accounts.consumeChallenge.mockResolvedValue({
+    userId: null,
+    sessionId: null,
+    deviceId: crypto.randomUUID(),
+    challenge: "challenge",
+  });
+  const proofA = await makeDeviceProof("login", "challenge", deviceId, pairA);
+  const resReuse = await call(
+    "/auth/login/verify",
+    { response: authResponse, deviceProof: proofA.deviceProof },
+    "POST",
+    { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
+  );
+  expect(await result(resReuse.clone())).toEqual({
+    status: 200,
+    body: { userId, deviceId, approved: true },
+  });
+  expect(cookies()).toContain(`veylo_device=${tokA}.${tokB}`);
+
+  // Foreign deviceProof.deviceId in cookie triggers DEVICE_SWITCH_RETRY without wiping tokens.
+  const proofForeign = await makeDeviceProof("login", "challenge", deviceB, pairB);
+  expect(
+    await result(
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof: proofForeign.deviceProof },
+        "POST",
+        { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
+      ),
+    ),
+  ).toEqual({ status: 409, body: { error: "DEVICE_SWITCH_RETRY" } });
+
+  // Revoked token for current user prunes only that user and preserves tokB.
+  accounts.devicesByTokenHashes.mockResolvedValueOnce([rowB, { ...rowA, status: "revoked" }]);
+  expect(
+    await result(
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof: proofA.deviceProof },
+        "POST",
+        { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
+      ),
+    ),
+  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(cookies()).toContain(`veylo_device=${tokB};`);
+
+  // Unknown deviceProof.deviceId != ch.deviceId checks signature then returns AUTH_RETRY.
+  const orphanId = crypto.randomUUID();
+  const orphanPair = await generateDeviceKeyPair(orphanId);
+  const orphanProof = await makeDeviceProof("login", "challenge", orphanId, orphanPair);
+  accounts.devicesByTokenHashes.mockResolvedValueOnce([rowB]);
+  expect(
+    await result(
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof: orphanProof.deviceProof },
+        "POST",
+        { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
+      ),
+    ),
+  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+
+  // Active-only revocation check in session-middleware inspects index 0 of veylo_device.
+  accounts.session.mockResolvedValue(undefined);
+  accounts.deviceByTokenHash.mockResolvedValueOnce(rowB);
+  expect(
+    await result(
+      await call("/me", undefined, "GET", {
+        Cookie: `veylo_session=expired; veylo_device=${tokB}.${tokA}`,
+      }),
+    ),
+  ).toEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
+  expect(accounts.deviceByTokenHash).toHaveBeenLastCalledWith(hashB);
+
+  // login/options multi-token filtering, revoked skipping, foreign skipping, legacy null signPublicKey reuse, knownDeviceId mismatch, and >16 token cap.
+  const tokRevoked = randomToken();
+  const hashRevoked = await tokenHash(tokRevoked);
+  const extraTokens = Array.from({ length: 18 }, () => randomToken());
+  accounts.devicesByTokenHashes.mockResolvedValueOnce([
+    { ...rowA, tokenHash: hashRevoked, status: "revoked" },
+    rowB,
+    { ...rowA, id: crypto.randomUUID(), signPublicKey: null },
+  ]);
+  expect(
+    await result(
+      await call(
+        "/auth/login/options",
+        { expectedUserId: userId, knownDeviceId: deviceId },
+        "POST",
+        {
+          Cookie: `veylo_device=bad!tok.${tokRevoked}.${tokRevoked}.${tokB}.${tokA}`,
+        },
+      ),
+    ),
+  ).toMatchObject({ status: 200, body: { newDevice: false, enrollDeviceKey: true } });
+
+  // Matching user with non-matching knownDeviceId does not reuse device when signPublicKey is already enrolled.
+  accounts.devicesByTokenHashes.mockResolvedValueOnce([rowA, rowB]);
+  expect(
+    await result(
+      await call("/auth/login/options", { expectedUserId: userId, knownDeviceId: null }, "POST", {
+        Cookie: `veylo_device=${tokB}.${tokA}`,
+      }),
+    ),
+  ).toMatchObject({ status: 200, body: { newDevice: true } });
+
+  // Matching user with matching knownDeviceId reuses enrolled device.
+  accounts.devicesByTokenHashes.mockResolvedValueOnce([rowB, rowA]);
+  expect(
+    await result(
+      await call(
+        "/auth/login/options",
+        { expectedUserId: userId, knownDeviceId: deviceId },
+        "POST",
+        { Cookie: `veylo_device=${tokB}.${tokA}` },
+      ),
+    ),
+  ).toMatchObject({ status: 200, body: { newDevice: false, deviceId, enrollDeviceKey: false } });
+
+  accounts.devicesByTokenHashes.mockResolvedValueOnce([]);
+  await call("/auth/login/options", { expectedUserId: userId, knownDeviceId: null }, "POST", {
+    Cookie: `veylo_device=${extraTokens.join(".")}`,
+  });
+  expect(accounts.devicesByTokenHashes).toHaveBeenLastCalledWith(expect.any(Array));
+  expect(accounts.devicesByTokenHashes.mock.calls.at(-1)?.[0]).toHaveLength(16);
 });

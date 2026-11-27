@@ -14,17 +14,25 @@ import {
   unwrapWithPrfOrGrant,
 } from "@/application/account/vault-passkey-grants.client";
 import {
+  commitDeviceIdentity,
   createSelfDeviceGrant,
   loadDeviceIdentity,
+  peekAccountDeviceIdentity,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError, isReauthRequiredError } from "@/application/vault-core.client";
-import { type SealedVak, type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
-import { enableDeviceKeyAccess } from "@veylo/crypto";
+import { type DeviceKeyPair, enableDeviceKeyAccess } from "@veylo/crypto";
 import { type KeyBundle, type KeyResponse, type Session, idSchema } from "@veylo/shared";
+import {
+  type LocalStore,
+  readAccountRegistry,
+  registerAccount,
+  setPendingLogout,
+} from "@veylo/storage";
 
 const set = useVault.setState;
 
@@ -58,28 +66,41 @@ export class VaultAccountAuth {
     else await this.actions().syncNow();
   };
 
-  private async reauthenticateAndSyncKeys(epoch: number) {
-    const credential = await assertPasskey(true);
+  private async reauthenticateAndSyncKeys(store: LocalStore, epoch: number) {
+    const credential = await assertPasskey(true, store);
     this.actions().assertNotLocked(epoch);
     await this.actions().connectKeys();
     return credential;
   }
 
   private async unlockApprovedSession(epoch: number) {
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const session = useVault.getState().session;
     if (!session?.approved) throw new Error("同期にはパスキーでログインしてください");
-    if (await this.requiresApproval(session)) throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
-    const credential = await this.reauthenticateAndSyncKeys(epoch);
+    if (await this.requiresApproval(store, session))
+      throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    const credential = await this.reauthenticateAndSyncKeys(store, epoch);
     this.actions().assertNotLocked(epoch);
+    if (accountEpoch !== this.runtime.accountGeneration)
+      throw new Error("保管庫はロックされています");
     const { pendingKeys, bundle } = useVault.getState();
     const target = pendingKeys?.bundle ?? bundle;
     if (!target?.passkeyAccess) throw new Error("パスキー解除に対応していない保管庫です");
-    const vakBytes = await unwrapWithPrfOrGrant(target, credential, session, bundle);
+    const vakBytes = await unwrapWithPrfOrGrant({
+      store,
+      target,
+      credential,
+      session,
+      localBundle: bundle,
+    });
     if (!vakBytes) throw new Error(MISSING_GRANT_MESSAGE);
     try {
       this.actions().assertNotLocked(epoch);
       await this.actions().openWithAccessKey(vakBytes, epoch, pendingKeys);
-      await maybeUploadSelfGrant(session, vakBytes, target.passkeyAccess.keyVersion);
+      await maybeUploadSelfGrant(store, session, vakBytes, {
+        accessKeyVersion: target.passkeyAccess.keyVersion,
+      });
     } finally {
       vakBytes.fill(0);
     }
@@ -103,11 +124,61 @@ export class VaultAccountAuth {
   };
 
   private async resumePendingUnlock() {
+    const store = this.runtime.store;
     const { session } = useVault.getState();
-    if (!this.runtime.pendingPasskey || !session?.approved) return false;
-    if (await this.requiresApproval(session)) throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    if (!store || !this.runtime.pendingPasskey || !session?.approved) return false;
+    if (await this.requiresApproval(store, session))
+      throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
     await this.finishLogin();
     return true;
+  }
+
+  private async syncBoundAccountState(store: LocalStore, session: Session) {
+    const [storedBundle, storedPendingKeys] = await Promise.all([
+      store.bundle(),
+      this.related().keys.pendingKeys(store),
+    ]);
+    set({
+      bundle: storedBundle,
+      pendingKeys: storedPendingKeys,
+      accountId: session.userId,
+      pendingLogout: false,
+      hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
+      phase: storedBundle || storedPendingKeys ? "locked" : "setup",
+    });
+  }
+
+  private async commitConnectedCloudAccount(params: {
+    store: LocalStore;
+    session: Session;
+    key?: PasskeyKey;
+    bundle?: KeyBundle;
+    devicePair: DeviceKeyPair;
+    mode: "register" | "login";
+    epoch: number;
+    existingStore: LocalStore | null;
+    priorIdentity?: DeviceKeyPair;
+  }) {
+    const { store, session, key, bundle, devicePair, mode, epoch, existingStore, priorIdentity } =
+      params;
+    await commitDeviceIdentity(store, devicePair);
+    registerAccount(session.userId, "cloud", true);
+    setPendingLogout(null);
+    this.runtime.serverSessionConfirmedEnded = false;
+    if (!existingStore) await this.syncBoundAccountState(store, session);
+    if (bundle?.passkeyAccess) {
+      await this.related().keys.saveKeyBundle(store, bundle, { version: 1 });
+      set({ bundle });
+    }
+    const approvalRequest =
+      mode === "login"
+        ? (await this.related().session.sessionApproval(store, session, priorIdentity)).request
+        : undefined;
+    this.related().session.applyConnectedSession(session, devicePair.fingerprint, approvalRequest);
+    if (mode === "login" && epoch === this.runtime.lockGeneration)
+      this.related().session.rememberPendingUnlock(session, epoch, key);
+    this.runtime.lockChannel?.postMessage("session");
+    return session;
   }
 
   private async establishCloudSession(
@@ -117,53 +188,66 @@ export class VaultAccountAuth {
     epoch: number,
   ) {
     this.related().session.clearPendingPasskey();
-    const priorIdentity = mode === "login" ? await loadDeviceIdentity() : undefined;
-    const { session, key, bundle, deviceFingerprint } = await this.authenticateVault(
+    const existingStore = this.runtime.store;
+    const { session, key, bundle, devicePair } = await this.authenticateVault({
       mode,
       recoveryKey,
       passkeyName,
       epoch,
-    );
-    if (!(await this.related().session.acceptSession(session))) {
+      existingStore,
+    });
+    const store = existingStore ?? (await this.runtime.openStore(session.userId));
+    const priorIdentity = mode === "login" ? await loadDeviceIdentity(store) : undefined;
+    if (!(await this.related().session.acceptSession(store, session))) {
+      if (!existingStore) this.runtime.closeStore();
       this.related().session.clearCloudSession();
       await api.v1.logout();
       this.runtime.lockChannel?.postMessage("session");
       throw new Error("このローカル保管庫は別のアカウントに接続されています");
     }
-    if (bundle?.passkeyAccess) {
-      await this.related().keys.saveKeyBundle(bundle, 1);
-      set({ bundle });
-    }
-    const approvalRequest =
-      mode === "login"
-        ? (await this.related().session.sessionApproval(session, priorIdentity)).request
-        : undefined;
-    this.related().session.applyConnectedSession(session, deviceFingerprint, approvalRequest);
-    if (mode === "login" && epoch === this.runtime.lockGeneration)
-      this.related().session.rememberPendingUnlock(session, epoch, key);
-    this.runtime.lockChannel?.postMessage("session");
-    return session;
+    return this.commitConnectedCloudAccount({
+      store,
+      session,
+      key,
+      bundle,
+      devicePair,
+      mode,
+      epoch,
+      existingStore,
+      priorIdentity,
+    });
   }
 
-  private async authenticateVault(
-    mode: "register" | "login",
-    recoveryKey: string | undefined,
-    passkeyName: string | undefined,
-    epoch: number,
-  ): Promise<{
+  private async loginCloudPasskey(existingStore: LocalStore | null) {
+    const local = existingStore ? await existingStore.bundle() : undefined;
+    const expectedUserId = existingStore
+      ? (local?.id ??
+        v.parse(v.optional(idSchema), (await existingStore.meta.get("userId"))?.value))
+      : undefined;
+    const res = await loginWithPasskey({
+      expectedUserId,
+      store: existingStore,
+      peekLocalDevice: existingStore ? undefined : peekAccountDeviceIdentity,
+    });
+    return { session: res.session, key: res.key, devicePair: res.devicePair };
+  }
+
+  private async authenticateVault(params: {
+    mode: "register" | "login";
+    recoveryKey: string | undefined;
+    passkeyName: string | undefined;
+    epoch: number;
+    existingStore: LocalStore | null;
+  }): Promise<{
     session: Session;
     key?: PasskeyKey;
     bundle?: KeyBundle;
-    deviceFingerprint?: string;
+    devicePair: DeviceKeyPair;
   }> {
-    const local = await db.bundle();
-    if (mode === "login") {
-      const expectedUserId =
-        local?.id ?? v.parse(v.optional(idSchema), (await db.meta.get("userId"))?.value);
-      const res = await loginWithPasskey(expectedUserId);
-      return { session: res.session, key: res.key, deviceFingerprint: res.devicePair.fingerprint };
-    }
-    if (!local) throw new Error("先にこの端末で保管庫を作成してください");
+    const { mode, recoveryKey, passkeyName, epoch, existingStore } = params;
+    if (mode === "login") return this.loginCloudPasskey(existingStore);
+    const local = existingStore ? await existingStore.bundle() : undefined;
+    if (!existingStore || !local) throw new Error("先にこの端末で保管庫を作成してください");
     if (!recoveryKey) throw new Error("同期を設定するには復旧キーを入力してください");
     let nextSealedVak: SealedVak | undefined;
     const res = await registerPasskey(
@@ -190,12 +274,13 @@ export class VaultAccountAuth {
         }
       },
       passkeyName,
+      existingStore,
     );
     this.runtime.sealedVak = nextSealedVak;
     return {
       session: res.session,
       bundle: res.bundle,
-      deviceFingerprint: res.devicePair.fingerprint,
+      devicePair: res.devicePair,
     };
   }
 
@@ -205,37 +290,40 @@ export class VaultAccountAuth {
   }
 
   private async unwrapForAutoOpen(
+    store: LocalStore,
     ready: NonNullable<ReturnType<VaultAccountAuth["canAutoOpen"]>>,
     explicit: boolean,
     localBundle?: KeyBundle,
   ) {
     try {
-      return await unwrapWithPrfOrGrant(
-        ready.target,
-        ready.proof.credential,
-        ready.session,
+      return await unwrapWithPrfOrGrant({
+        store,
+        target: ready.target,
+        credential: ready.proof.credential,
+        session: ready.session,
         localBundle,
-      );
+      });
     } catch (error) {
       if (!explicit && isReauthRequiredError(error)) return;
       throw error;
     }
   }
 
-  private async requiresApproval(session: Session) {
-    return Boolean((await loadApprovalRequest(session)) || !(await db.bundle()));
+  private async requiresApproval(store: LocalStore, session: Session) {
+    return Boolean((await loadApprovalRequest(store, session)) || !(await store.bundle()));
   }
 
   async continuePasskeyOpen(explicit = false) {
+    const store = this.runtime.store;
     const { session } = useVault.getState();
-    if (!session || (await this.requiresApproval(session))) return;
+    if (!store || !session || (await this.requiresApproval(store, session))) return;
     const proof = this.runtime.pendingPasskey;
     this.related().session.clearPendingPasskey();
     const state = useVault.getState();
     const ready = this.canAutoOpen(state, proof);
     if (!ready) return;
     this.actions().assertNotLocked(ready.proof.epoch);
-    const vakBytes = await this.unwrapForAutoOpen(ready, explicit, state.bundle);
+    const vakBytes = await this.unwrapForAutoOpen(store, ready, explicit, state.bundle);
     if (!vakBytes) {
       if (explicit) throw new Error(MISSING_GRANT_MESSAGE);
       return;
@@ -243,7 +331,9 @@ export class VaultAccountAuth {
     try {
       this.actions().assertNotLocked(ready.proof.epoch);
       await this.actions().openWithAccessKey(vakBytes, ready.proof.epoch, state.pendingKeys);
-      await maybeUploadSelfGrant(ready.session, vakBytes, ready.target.passkeyAccess?.keyVersion);
+      await maybeUploadSelfGrant(store, ready.session, vakBytes, {
+        accessKeyVersion: ready.target.passkeyAccess?.keyVersion,
+      });
     } finally {
       vakBytes.fill(0);
     }

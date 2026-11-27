@@ -2,19 +2,20 @@ import * as v from "valibot";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, db, assertWorkspaceWritable } from "@/application/vault-state.client";
+import { type VaultRuntime, assertWorkspaceWritable } from "@/application/vault-state.client";
 import { itemSchema } from "@veylo/core";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { type LocalItem, type Conflict } from "@veylo/storage";
+import { type LocalStore, type LocalItem, type Conflict } from "@veylo/storage";
 export class VaultHistory {
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
   history = async (itemId: string) => {
+    const store = this.runtime.requireStore();
     const epoch = this.runtime.generation;
-    const rows = await db.revisions.where("itemId").equals(itemId).toArray();
+    const rows = await store.revisions.where("itemId").equals(itemId).toArray();
     const result = await Promise.all(
       rows // Legacy rows without ordering metadata retain their timestamp fallback.
         .toSorted(
@@ -34,10 +35,11 @@ export class VaultHistory {
     return result;
   };
   conflicts = async () => {
+    const store = this.runtime.requireStore();
     const epoch = this.runtime.generation;
     const result = await Promise.all(
       (
-        await db.conflicts
+        await store.conflicts
           .filter((c) => c.local.vaultId === this.actions().notesVault()?.id)
           .toArray()
       ).map(async (c) => ({
@@ -94,28 +96,33 @@ export class VaultHistory {
     conflict: Conflict,
     row: LocalItem,
     encrypted: EncryptedItem | undefined,
+    store: LocalStore = this.runtime.requireStore(),
   ) => {
     const id = conflict.id; // Authenticate and encrypt both choices before atomically replacing the outbox.
-    await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
-      const current = await db.conflicts.get(id);
-      if (
-        current?.version !== conflict.version ||
-        current.remote.revisionId !== conflict.remote.revisionId ||
-        (await db.items.get(id))?.item.revisionId !== row.item.revisionId ||
-        this.runtime.dirtyPages.has(id)
-      )
-        throw new Error("競合が更新されました。内容を確認して再試行してください");
-      await db.queue.where("item.id").equals(id).delete();
-      await db.items.put({ id, item: conflict.remote, version: conflict.version });
-      await db.revisions.put({
-        id: conflict.remote.revisionId,
-        itemId: id,
-        item: conflict.remote,
-        version: conflict.version,
-      });
-      if (encrypted) await db.save(encrypted);
-      await db.conflicts.delete(id);
-    });
+    await store.transaction(
+      "rw",
+      [store.items, store.queue, store.conflicts, store.revisions],
+      async () => {
+        const current = await store.conflicts.get(id);
+        if (
+          current?.version !== conflict.version ||
+          current.remote.revisionId !== conflict.remote.revisionId ||
+          (await store.items.get(id))?.item.revisionId !== row.item.revisionId ||
+          this.runtime.dirtyPages.has(id)
+        )
+          throw new Error("競合が更新されました。内容を確認して再試行してください");
+        await store.queue.where("item.id").equals(id).delete();
+        await store.items.put({ id, item: conflict.remote, version: conflict.version });
+        await store.revisions.put({
+          id: conflict.remote.revisionId,
+          itemId: id,
+          item: conflict.remote,
+          version: conflict.version,
+        });
+        if (encrypted) await store.save(encrypted);
+        await store.conflicts.delete(id);
+      },
+    );
   };
   resolveStoredConflict = async (
     row: LocalItem,
@@ -125,10 +132,12 @@ export class VaultHistory {
       vault,
       key,
       epoch,
+      store = this.runtime.requireStore(),
     }: {
       vault: { id: string; keyVersion: number; kind: "notes" | "passwords" };
       key: CryptoKey;
       epoch: number;
+      store?: LocalStore;
     },
   ) => {
     const id = conflict.id;
@@ -163,7 +172,7 @@ export class VaultHistory {
       );
       const encrypted = await this.encryptConflictChoice(local, choice, vault, key);
       this.actions().assertOpenGeneration(epoch);
-      await this.commitConflict(conflict, row, encrypted); // Explicit selection discards the other branch, including its in-memory CRDT.
+      await this.commitConflict(conflict, row, encrypted, store); // Explicit selection discards the other branch, including its in-memory CRDT.
       if (!this.runtime.dirtyPages.has(id)) {
         this.runtime.pageDocuments.get(id)?.doc.destroy();
         this.runtime.pageDocuments.delete(id);
@@ -176,20 +185,21 @@ export class VaultHistory {
   resolve = async (id: string, choice: "local" | "remote" | "both") => {
     assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
+    const store = this.runtime.requireStore();
     const epoch = this.runtime.generation;
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const write = this.runtime.writes.then(async () => {
-      const conflict = await db.conflicts.get(id);
+      const conflict = await store.conflicts.get(id);
       if (!conflict) return;
       if (!vault || !key || !this.actions().isOpenGeneration(epoch))
         throw new Error("保管庫はロックされています");
       this.actions().assertSaved();
       if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id)
         throw new Error("競合の保管庫が一致しません");
-      const row = await db.items.get(id);
+      const row = await store.items.get(id);
       if (!row) throw new Error("ページが見つかりません");
-      return await this.resolveStoredConflict(row, conflict, choice, { vault, key, epoch });
+      return await this.resolveStoredConflict(row, conflict, choice, { vault, key, epoch, store });
     });
     this.runtime.writes = write.catch(() => {});
     await write;

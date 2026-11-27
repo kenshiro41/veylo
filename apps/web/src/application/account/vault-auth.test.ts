@@ -5,11 +5,15 @@ vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, passkey, initial } from "@/application/account/vault-auth.fixture";
+import {
+  currentDb,
+  registerFixtureHooks,
+  passkey,
+  initial,
+} from "@/application/account/vault-auth.fixture";
 import {
   connect,
   disconnect,
-  db,
   lockVault,
   openVault,
   save,
@@ -46,13 +50,13 @@ it.each([false, true])(
   async (lostResponse) => {
     const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared notes");
     let remote = workspace;
-    await db.meta.put({ key: "workspaces", value: [workspace] });
+    await currentDb().meta.put({ key: "workspaces", value: [workspace] });
     await switchWorkspace(workspace.id);
     const item = { ...createItem(), title: "preserved" };
     await save(item);
     const previousKeys = new Map(initial.keys);
     await unlockWorkspaces(previousKeys, initial.bundle, [workspace]);
-    const before = requireValue(await db.items.get(item.id)).item;
+    const before = requireValue(await currentDb().items.get(item.id)).item;
     expect(await decryptItem(itemKey(previousKeys, before), before)).toMatchObject(item);
     const events: SyncEvent[] = [];
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
@@ -91,12 +95,12 @@ it.each([false, true])(
     );
     expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.keyVersion).toBe(2);
     expect(useVault.getState().items).toEqual([item]);
-    const row = requireValue(await db.items.get(item.id));
+    const row = requireValue(await currentDb().items.get(item.id));
     expect(row.item.keyVersion).toBe(2);
     await expect(
       decryptItem(requireValue(previousKeys.get(workspace.id)), row.item),
     ).rejects.toThrow();
-    expect(await db.queue.count()).toBe(0);
+    expect(await currentDb().queue.count()).toBe(0);
     await lockVault();
     await openVault(initial.recoveryKey, true);
     expect(useVault.getState().items).toEqual([item]);
@@ -127,7 +131,7 @@ it.each(["register", "login"] as const)(
       phase: "open",
       syncStatus: "同期済み",
     });
-    expect((await db.meta.get("userId"))?.value).toBe(initial.bundle.id);
+    expect((await currentDb().meta.get("userId"))?.value).toBe(initial.bundle.id);
     expect(fetch.mock.calls.map(([path]) => path)).toEqual([
       `/api/auth/${mode}/options`,
       `/api/auth/${mode}/verify`,
@@ -155,7 +159,7 @@ it("keeps a new pending device from reading keys or synchronizing", async () => 
 });
 it("returns to login after a revoked session is detected, preserves local keys, and reconnects", async () => {
   useVault.setState({ session: testSession() });
-  await db.meta.put({ key: "userId", value: initial.bundle.id });
+  await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
   const fetch = vi
     .fn(async (path: string) => {
       if (path.endsWith("/options")) return Response.json(authOpts());
@@ -173,7 +177,7 @@ it("returns to login after a revoked session is detected, preserves local keys, 
   vi.stubGlobal("fetch", fetch);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });
   expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
   await connect("login");
   expect(useVault.getState()).toMatchObject({
     session: { approved: true },
@@ -183,11 +187,11 @@ it("returns to login after a revoked session is detected, preserves local keys, 
 });
 it("lets an unapproved browser log out and retry without losing its local account binding", async () => {
   useVault.setState({ session: testSession(false) });
-  await db.meta.put({ key: "userId", value: initial.bundle.id });
+  await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
   const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
   vi.stubGlobal("fetch", fetch);
   await disconnect();
   expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
-  expect((await db.meta.get("userId"))?.value).toBe(initial.bundle.id);
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("userId"))?.value).toBe(initial.bundle.id);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
 });

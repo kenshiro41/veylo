@@ -7,13 +7,14 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   add,
   checkApproval,
+  closeAccountStore,
   connectKeys,
   createVault,
-  db,
   history,
   initialize,
   lockVault,
   movePage,
+  openAccountStore,
   openVault,
   save,
   syncNow,
@@ -24,10 +25,11 @@ import {
 import { createItem, orderedPages } from "../packages/core/src/index";
 import { encryptItem, unlock } from "../packages/crypto/src/index";
 import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
+import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { requireValue } from "./fixtures/required";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it.each(["coalesced", "in-flight", "legacy in-flight"])(
   "keeps coalesced history ordered across sync (%s)",
@@ -37,8 +39,12 @@ it.each(["coalesced", "in-flight", "legacy in-flight"])(
     const clock = vi.spyOn(Date, "now").mockReturnValue(300);
     await save(item);
     if (mode === "legacy in-flight") {
-      const encrypted = requireValue(await db.items.get(item.id)).item;
-      await db.revisions.put({ id: encrypted.revisionId, itemId: item.id, item: encrypted });
+      const encrypted = requireValue(await currentDb().items.get(item.id)).item;
+      await currentDb().revisions.put({
+        id: encrypted.revisionId,
+        itemId: item.id,
+        item: encrypted,
+      });
     }
     const edit = async () => {
       clock.mockReturnValue(200);
@@ -62,18 +68,18 @@ it.each(["coalesced", "in-flight", "legacy in-flight"])(
       },
     };
     const expected = ["third save", "second save", item.title];
-    await synchronize(db, transport);
+    await synchronize(currentDb(), transport);
     expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
-    await synchronize(db, transport);
+    await synchronize(currentDb(), transport);
     expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
-    expect(await db.queue.count()).toBe(0);
+    expect(await currentDb().queue.count()).toBe(0);
     clock.mockReturnValue(50);
     await save({ ...item, title: "fourth save" });
     expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
       "fourth save",
       ...expected,
     ]);
-    await synchronize(db, transport);
+    await synchronize(currentDb(), transport);
     expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
       "fourth save",
       ...expected,
@@ -85,20 +91,20 @@ it("persists reordering and treats already ordered moves as a no-op", async () =
   await add();
   const [a, b] = useVault.getState().items;
   await movePage(a.id, b.id, "before");
-  expect(await db.revisions.count()).toBe(2);
+  expect(await currentDb().revisions.count()).toBe(2);
   await movePage(b.id, a.id, "before");
   await lockVault();
   await openVault(initial.recoveryKey, true);
   expect(orderedPages(useVault.getState().items).map((item) => item.id)).toEqual([b.id, a.id]);
-  expect(await db.revisions.count()).toBe(3);
+  expect(await currentDb().revisions.count()).toBe(3);
 });
 it("rejects an incorrect password and clears decrypted state after encountering corrupted stored data", async () => {
   await save(createItem());
   await lockVault();
   await expect(openVault("wrong password")).rejects.toThrow();
   expect(useVault.getState().phase).toBe("locked");
-  const row = (await db.items.toArray())[0];
-  await db.items.put({
+  const row = (await currentDb().items.toArray())[0];
+  await currentDb().items.put({
     ...row,
     item: { ...row.item, content: { ...row.item.content, data: "AAAA" } },
   });
@@ -115,7 +121,7 @@ it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking
     item.id,
     { ...item, id: crypto.randomUUID() },
   );
-  await db.items.put({ id: item.id, item: encrypted, version: 0 });
+  await currentDb().items.put({ id: item.id, item: encrypted, version: 0 });
   await lockVault();
   await expect(openVault(initial.recoveryKey, true)).rejects.toThrow(
     kind === "unknown-vault" ? "不正な保管庫" : "識別情報",
@@ -124,29 +130,34 @@ it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking
 });
 it("keeps an existing vault when creation is requested again", async () => {
   await expect(createVault(password)).rejects.toThrow("既に作成");
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(useVault.getState().phase).toBe("locked");
 });
 it.each(["meta", "items", "queue", "revisions"] as const)(
   "rolls back vault creation when %s fails and retries with a usable recovery key and editor lock",
   async (table) => {
     await lockVault();
-    await db.delete();
-    await db.open();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    const targetId = crypto.randomUUID();
+    const store = await openAccountStore(targetId);
+    const randomUuid = crypto.randomUUID.bind(crypto);
+    const uuidSpy = vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => targetId);
     useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
     const phases: string[] = [];
     const unsubscribe = useVault.subscribe((state) => phases.push(state.phase));
-    db[table].hook("creating", fail);
+    store[table].hook("creating", fail);
     try {
       await expect(createVault(password)).rejects.toThrow("disk full");
     } finally {
-      db[table].hook("creating").unsubscribe(fail);
+      store[table].hook("creating").unsubscribe(fail);
       unsubscribe();
+      uuidSpy.mockRestore();
     }
-    expect(await db.bundle()).toBeUndefined();
-    expect(await db.items.count()).toBe(0);
-    expect(await db.queue.count()).toBe(0);
-    expect(await db.revisions.count()).toBe(0);
+    expect(await currentDb().bundle()).toBeUndefined();
+    expect(await currentDb().items.count()).toBe(0);
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await currentDb().revisions.count()).toBe(0);
     expect(useVault.getState().bundle).toBeUndefined();
     expect(useVault.getState()).toMatchObject({
       phase: "setup",
@@ -163,8 +174,11 @@ it.each(["meta", "items", "queue", "revisions"] as const)(
     await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
       expect(lock).not.toBeNull();
     });
-    const recoveryKey = await createVault(password);
-    const bundle = requireValue(await db.bundle());
+    const retrySpy = vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => targetId);
+    const recoveryKey = await createVault(password).finally(() => {
+      retrySpy.mockImplementation(randomUuid);
+    });
+    const bundle = requireValue(await currentDb().bundle());
     expect((await unlock(bundle, recoveryKey, true)).has(bundle.vaults[0].id)).toBe(true);
     expect(useVault.getState()).toMatchObject({ phase: "open", pending: 1 });
     await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
@@ -188,14 +202,14 @@ it("initializes for local use when unauthenticated and does not bind a different
   mockApi(() => ({ approved: true, userId: crypto.randomUUID(), deviceId: crypto.randomUUID() }));
   await initialize();
   expect(useVault.getState().session).toBeNull();
-  await db.meta.delete("bundle");
+  await currentDb().meta.delete("bundle");
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
   await initialize();
   expect(useVault.getState().phase).toBe("setup");
   await expect(openVault(password)).resolves.toBeUndefined();
 });
 it("loads remote keys, rejects rollback and substitution, and locks after a key change", async () => {
-  await db.meta.put({ key: "keyVersion", value: 2 });
+  await currentDb().meta.put({ key: "keyVersion", value: 2 });
   mockApi(() => ({ bundle: initial.bundle, version: 1 }));
   await expect(connectKeys()).rejects.toThrow("巻き戻し");
   mockApi(() => ({ bundle: { ...initial.bundle, id: crypto.randomUUID() }, version: 2 }));
@@ -206,7 +220,7 @@ it("loads remote keys, rejects rollback and substitution, and locks after a key 
   };
   mockApi(() => ({ bundle: changed, version: 2 }));
   await expect(connectKeys()).rejects.toThrow("差し替え");
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
   mockApi(() => ({ bundle: changed, version: 3 }));
   await connectKeys();
   expect(useVault.getState()).toMatchObject({
@@ -215,22 +229,22 @@ it("loads remote keys, rejects rollback and substitution, and locks after a key 
     pendingKeys: { bundle: changed, version: 3 },
     items: [],
   });
-  expect((await db.meta.get("keyVersion"))?.value).toBe(2);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(2);
 });
 it("rejects a key update that would invalidate an already issued recovery key", async () => {
   const damaged = structuredClone(initial.bundle);
   damaged.vaults[0].recovery = damaged.vaults[0].master;
   mockApi(() => ({ bundle: damaged, version: 2 }));
   await expect(connectKeys()).rejects.toThrow("復旧キー");
-  expect(await db.bundle()).toEqual(initial.bundle);
-  expect(await db.meta.get("pendingKeys")).toBeUndefined();
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().meta.get("pendingKeys")).toBeUndefined();
 });
 it("leaves the local key bundle alone when the server responds with an empty bundle", async () => {
   const fetch = mockApi(() => ({ bundle: null, version: 0 }));
   await expect(connectKeys()).rejects.toThrow();
   expect(fetch).toHaveBeenCalledOnce();
-  expect(await db.bundle()).toEqual(initial.bundle);
-  expect((await db.meta.get("keyVersion"))?.value).toBeUndefined();
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it("keeps the vault unlocked when remote keys differ only in JSON property order", async () => {
   const { v: bundleVersion, id, kdf, vaults } = initial.bundle;
@@ -238,23 +252,23 @@ it("keeps the vault unlocked when remote keys differ only in JSON property order
   await connectKeys();
   expect(useVault.getState().phase).toBe("open");
   await save(createItem());
-  expect(await db.items.count()).toBe(1);
+  expect(await currentDb().items.count()).toBe(1);
 });
 it("stages a first remote bundle and commits it only when the new device can unlock it", async () => {
   await lockVault();
-  await db.meta.delete("bundle");
+  await currentDb().meta.delete("bundle");
   useVault.setState({ bundle: undefined, phase: "setup" });
   mockApi(() => ({ bundle: initial.bundle, version: 1 }));
   await connectKeys();
-  expect(await db.bundle()).toBeUndefined();
+  expect(await currentDb().bundle()).toBeUndefined();
   expect(useVault.getState()).toMatchObject({
     phase: "locked",
     pendingKeys: { bundle: initial.bundle },
   });
   await expect(openVault("incorrect password")).rejects.toThrow();
-  expect(await db.bundle()).toBeUndefined();
+  expect(await currentDb().bundle()).toBeUndefined();
   await openVault(password);
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(useVault.getState()).toMatchObject({
     phase: "open",
     bundle: initial.bundle,
@@ -309,7 +323,7 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
     "/api/sync?cursor=0",
   ]);
   expect(useVault.getState()).toMatchObject({ pending: 0, conflicts: 0, syncStatus: "同期済み" });
-  expect((await db.attachments.toArray())[0].uploaded).toBe(1);
+  expect((await currentDb().attachments.toArray())[0].uploaded).toBe(1);
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
   await expect(syncNow()).rejects.toThrow("offline");
   expect(useVault.getState()).toMatchObject({ syncStatus: "同期を再試行します", error: "" });

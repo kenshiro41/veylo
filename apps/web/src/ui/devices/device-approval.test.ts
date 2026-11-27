@@ -8,7 +8,7 @@ import {
   formatApprovalRequest,
   prepareApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import { db, useVault } from "@/application/vault.client";
+import { closeAccountStore, openAccountStore, useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import DeviceSettings, {
   DeviceApprovalBanner,
@@ -18,6 +18,7 @@ import DeviceSettings, {
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import { generateDeviceKeyPair, generateRecoveryKey, setup, setupSyncedVault } from "@veylo/crypto";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { testSession } from "../../../../../tests/fixtures/session";
 
 vi.mock("@simplewebauthn/browser", () => ({
@@ -37,7 +38,7 @@ let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
 
 beforeEach(async () => {
-  await db.open();
+  await deleteAllAccountStores();
   useVault.setState(useVault.getInitialState(), true);
   queryClient = createQueryClient();
   fetch.mockReset();
@@ -51,8 +52,9 @@ afterEach(async () => {
   flushSync(() => root.unmount());
   queryClient.clear();
   container.remove();
+  closeAccountStore();
   useVault.setState(useVault.getInitialState(), true);
-  await db.delete();
+  await deleteAllAccountStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -93,8 +95,13 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
     userId: synced.bundle.id,
     hasRecoveryKey: true,
   };
-  const request = await prepareApprovalRequest(session, pair);
-  await db.meta.put({ key: "deviceIdentity", value: pair });
+  const request = await prepareApprovalRequest(
+    await openAccountStore(synced.bundle.id),
+    session,
+    pair,
+  );
+  registerAccount(synced.bundle.id, "cloud", true);
+  await (await openAccountStore(synced.bundle.id)).meta.put({ key: "deviceIdentity", value: pair });
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   useVault.setState({ session, approvalRequest: request });
   let approved = false;
@@ -139,6 +146,7 @@ it("reads the full approval request from a link and supports rejection", async (
     nonce: "B".repeat(43),
   });
   const originalUrl = location.href;
+  await openAccountStore(session.userId);
   useVault.setState({ session });
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices")
@@ -237,6 +245,8 @@ it("renders the in-app approval banner and clears the request when the selected 
     keyFingerprint: pending2Pair.fingerprint,
   };
 
+  await openAccountStore(synced.bundle.id);
+  registerAccount(synced.bundle.id, "cloud", true);
   useVault.setState({
     phase: "open",
     bundle: synced.bundle,
@@ -313,6 +323,8 @@ it("keeps pending device unchanged when Passkey reauthentication is cancelled", 
     encryptPublicKey: pendingPair.encryptPublicKey,
     keyFingerprint: pendingPair.fingerprint,
   };
+  await openAccountStore(synced.bundle.id);
+  registerAccount(synced.bundle.id, "cloud", true);
   useVault.setState({
     phase: "open",
     bundle: synced.bundle,
@@ -365,6 +377,8 @@ it("blocks approval of unkeyed pending devices and omits legacy sync registratio
     encryptPublicKey: null,
     keyFingerprint: null,
   };
+  await openAccountStore(synced.bundle.id);
+  registerAccount(synced.bundle.id, "cloud", true);
   useVault.setState({
     phase: "open",
     bundle: synced.bundle,

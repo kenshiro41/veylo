@@ -5,7 +5,14 @@ import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { db, lockVault, openVault, save, useVault } from "@/application/vault.client";
+import {
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  save,
+  useVault,
+} from "@/application/vault.client";
 import { getRouter } from "@/router";
 import { Route as WorkspaceRoute } from "@/routes/_workspace";
 import App from "@/ui/app.client";
@@ -16,6 +23,7 @@ import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { createItem } from "@veylo/core";
 import { keyBundleSchema } from "@veylo/shared";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { requestPath } from "../../../../tests/fixtures/http";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../tests/fixtures/session";
@@ -59,9 +67,8 @@ let queryClient: QueryClient;
 const bundle = v.parse(keyBundleSchema, legacy.bundle);
 
 beforeEach(async () => {
-  await db.open();
-  await db.meta.clear();
   localStorage.clear();
+  await deleteAllAccountStores();
   useVault.setState(useVault.getInitialState(), true);
   queryClient = createQueryClient();
   captured.client = undefined;
@@ -75,7 +82,8 @@ afterEach(async () => {
   queryClient.clear();
   captured.client?.clear();
   await lockVault();
-  await db.delete();
+  closeAccountStore();
+  await deleteAllAccountStores();
   container.remove();
   useVault.setState(useVault.getInitialState(), true);
   vi.restoreAllMocks();
@@ -114,7 +122,9 @@ function stubAppFetch() {
 
 it("clears QueryCache and DOM plaintext on lock and open->locked phase transitions", async () => {
   vi.stubGlobal("fetch", stubAppFetch());
-  await db.meta.put({ key: "bundle", value: bundle });
+  const store = await openAccountStore(bundle.id);
+  registerAccount(bundle.id, "cloud", true);
+  await store.meta.put({ key: "bundle", value: bundle });
   await openVault("legacy test master password");
   const item = { ...createItem(), title: "Confidential UI Title" };
   await save(item);
@@ -150,6 +160,8 @@ it.each(["account", "device", "approval", "expired"] as const)(
     vi.stubGlobal("fetch", stubAppFetch());
     const userA = bundle.id;
     const device1 = crypto.randomUUID();
+    await openAccountStore(userA);
+    registerAccount(userA, "cloud", true);
     useVault.setState({
       phase: "open",
       bundle,
@@ -216,7 +228,9 @@ it("evicts workspace member queries on workspace switch and gcTime: 0 dialog clo
 it("does not refetch passkeys on spare registration when passkey list is collapsed or unmounted", async () => {
   const deviceId = crypto.randomUUID();
   let passkeyListCalls = 0;
-  await db.meta.put({ key: "bundle", value: bundle });
+  const store = await openAccountStore(bundle.id);
+  registerAccount(bundle.id, "cloud", true);
+  await store.meta.put({ key: "bundle", value: bundle });
   useVault.setState({
     phase: "open",
     bundle,
@@ -259,12 +273,14 @@ it("does not refetch passkeys on spare registration when passkey list is collaps
 
 it("ignores post-unmount conflict resolution updates when ConflictsDialog closes mid-request", async () => {
   const item = createItem();
-  await db.meta.put({ key: "bundle", value: bundle });
+  const store = await openAccountStore(bundle.id);
+  registerAccount(bundle.id, "local", true);
+  await store.meta.put({ key: "bundle", value: bundle });
   await openVault("legacy test master password");
   await save(item);
-  const stored = (await db.items.get(item.id))?.item;
+  const stored = (await store.items.get(item.id))?.item;
   if (!stored) throw new Error("Missing item");
-  await db.conflicts.put({ id: item.id, local: stored, remote: stored, version: 2 });
+  await store.conflicts.put({ id: item.id, local: stored, remote: stored, version: 2 });
   const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
   const gate = Promise.withResolvers<void>();
   const encryptSpy = vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
@@ -279,7 +295,7 @@ it("ignores post-unmount conflict resolution updates when ConflictsDialog closes
   gate.resolve();
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(useVault.getState().error).toBe("");
-  await expect.poll(() => db.conflicts.count()).toBe(0);
+  await expect.poll(() => store.conflicts.count()).toBe(0);
 });
 
 it("keeps workspace route non-SSR and passes only nonce through router SSR context", () => {

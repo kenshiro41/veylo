@@ -5,7 +5,6 @@ import {
   report,
   backup,
   switchWorkspace,
-  db,
   lockVault,
   remove,
   restore,
@@ -32,7 +31,7 @@ import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("SA-02: preserves pending shared edits and merges a valid repair after key rotation", async () => {
   const sharedKeys = new Map(initial.keys);
@@ -46,11 +45,11 @@ it("SA-02: preserves pending shared edits and merges a valid repair after key ro
     page.id,
     snapshotPage(remotePage),
   );
-  await db.apply(syncEvent(first, 1, 1));
+  await currentDb().apply(syncEvent(first, 1, 1));
   await switchWorkspace(workspace.id);
   await save({ ...page, title: "pending local edit" });
-  const before = await db.items.get(page.id);
-  const queued = await db.queue.toArray();
+  const before = await currentDb().items.get(page.id);
+  const queued = await currentDb().queue.toArray();
   const forged = { ...first, revisionId: crypto.randomUUID() };
   const other = createItem();
   const key = requireValue(sharedKeys.get(workspace.id));
@@ -76,15 +75,15 @@ it("SA-02: preserves pending shared edits and merges a valid repair after key ro
   useVault.setState({ session: testSession() });
   try {
     await syncNow();
-    expect(await db.items.get(page.id)).toEqual(before);
-    expect(await db.queue.toArray()).toEqual(queued);
-    expect((await db.items.get(other.id))?.item).toEqual(later);
+    expect(await currentDb().items.get(page.id)).toEqual(before);
+    expect(await currentDb().queue.toArray()).toEqual(queued);
+    expect((await currentDb().items.get(other.id))?.item).toEqual(later);
     editPage(remotePage, { ...page, favorite: true });
     const repaired = await encryptItem(key, workspace.id, 2, page.id, snapshotPage(remotePage));
     events.push(syncEvent(repaired, 3, 4));
     await syncNow();
-    expect(await db.queue.count()).toBe(0);
-    expect(await db.conflicts.count()).toBe(0);
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await currentDb().conflicts.count()).toBe(0);
     expect(useVault.getState().items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -142,20 +141,20 @@ it("SA-02: does not isolate an update or advance receipt when locking during GCM
     gate.resolve();
     await syncing;
   }
-  expect(await db.items.count()).toBe(0);
-  expect(await db.meta.get("cursor")).toBeUndefined();
-  expect(await db.meta.where("key").startsWith("unverified:").count()).toBe(0);
+  expect(await currentDb().items.count()).toBe(0);
+  expect(await currentDb().meta.get("cursor")).toBeUndefined();
+  expect(await currentDb().meta.where("key").startsWith("unverified:").count()).toBe(0);
 });
 it("rejects an authenticated shared page colliding with a personal page ID", async () => {
   const personal = { ...createItem(), title: "Personal page" };
   await save(personal);
-  await db.queue.clear();
-  const before = await db.items.toArray();
-  const revisions = await db.revisions.toArray();
+  await currentDb().queue.clear();
+  const before = await currentDb().items.toArray();
+  const revisions = await currentDb().revisions.toArray();
   const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
   const sharedKeys = new Map(initial.keys);
   await unlockWorkspaces(sharedKeys, initial.bundle, [shared]);
-  await db.meta.put({ key: "workspaces", value: [shared] });
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
   await switchWorkspace(shared.id);
   const page = loadPage({ ...personal, title: "Shared collision" }, crypto.randomUUID());
   let remote: EncryptedItem;
@@ -179,11 +178,11 @@ it("rejects an authenticated shared page colliding with a personal page ID", asy
   );
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("保管庫が一致しません");
-  expect(await db.items.toArray()).toEqual(before);
-  expect(await db.revisions.toArray()).toEqual(revisions);
-  expect(await db.conflicts.count()).toBe(0);
-  expect(await db.meta.get(`cursor:${shared.id}`)).toBeUndefined();
-  expect(await db.meta.get(`sync-head:${shared.id}`)).toBeUndefined();
+  expect(await currentDb().items.toArray()).toEqual(before);
+  expect(await currentDb().revisions.toArray()).toEqual(revisions);
+  expect(await currentDb().conflicts.count()).toBe(0);
+  expect(await currentDb().meta.get(`cursor:${shared.id}`)).toBeUndefined();
+  expect(await currentDb().meta.get(`sync-head:${shared.id}`)).toBeUndefined();
   useVault.setState({ session: null });
   await switchWorkspace(initial.bundle.vaults[0].id);
   expect(useVault.getState().items).toEqual([personal]);
@@ -193,12 +192,12 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
   const sharedKeys = new Map(initial.keys);
   await unlockWorkspaces(sharedKeys, initial.bundle, [shared]);
   const key = requireValue(sharedKeys.get(shared.id));
-  await db.meta.put({ key: "workspaces", value: [shared] });
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
   await switchWorkspace(shared.id);
   const item = createItem();
   await save(item);
-  await db.queue.clear();
-  const stored = requireValue(await db.items.get(item.id)).item;
+  await currentDb().queue.clear();
+  const stored = requireValue(await currentDb().items.get(item.id)).item;
   const page = loadPage(await decryptItem(key, stored), stored.revisionId);
   let remote: EncryptedItem;
   try {
@@ -216,21 +215,21 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
-  const before = await db.items.toArray();
-  const revisions = await db.revisions.toArray();
+  const before = await currentDb().items.toArray();
+  const revisions = await currentDb().revisions.toArray();
   event = syncEvent({ ...remote, revisionId: crypto.randomUUID() }, 2);
   await syncNow();
-  expect(await db.items.toArray()).toEqual(before);
-  expect(await db.revisions.toArray()).toEqual(revisions);
-  expect((await db.meta.get(`cursor:${shared.id}`))?.value).toBe(2);
-  expect(await db.meta.get("cursor")).toBeUndefined();
+  expect(await currentDb().items.toArray()).toEqual(before);
+  expect(await currentDb().revisions.toArray()).toEqual(revisions);
+  expect((await currentDb().meta.get(`cursor:${shared.id}`))?.value).toBe(2);
+  expect(await currentDb().meta.get("cursor")).toBeUndefined();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
 });
 it("does not advance local history based on a realtime hint", async () => {
   const item = createItem();
   await save(item);
-  await db.queue.clear();
-  const before = await db.items.toArray();
+  await currentDb().queue.clear();
+  const before = await currentDb().items.toArray();
   const remote = structuredClone(before[0].item);
   remote.revisionId = crypto.randomUUID();
   let receive!: (event: { data: string }) => void;
@@ -254,11 +253,11 @@ it("does not advance local history based on a realtime hint", async () => {
     await expect.poll(() => typeof receive).toBe("function");
     receive({ data: JSON.stringify({ type: "sync", pageId: remote.id, cursor: 1 }) });
     await syncNow();
-    expect(await db.items.toArray()).toEqual(before);
-    expect(await db.revisions.count()).toBe(1);
-    expect((await db.meta.get("cursor"))?.value).toBe(0);
-    expect(await db.meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
-    expect(await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
+    expect(await currentDb().items.toArray()).toEqual(before);
+    expect(await currentDb().revisions.count()).toBe(1);
+    expect((await currentDb().meta.get("cursor"))?.value).toBe(0);
+    expect(await currentDb().meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
+    expect(await currentDb().meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
     expect(useVault.getState().items).toEqual([item]);
   } finally {
     stop();
@@ -274,11 +273,11 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   expect(verified.backup.items).toHaveLength(1);
   expect(verified.backup.attachments).toHaveLength(1);
   await save({ ...item, title: "newer edit" });
-  const newer = await db.items.get(item.id);
+  const newer = await currentDb().items.get(item.id);
   await restore(text, initial.recoveryKey, true);
-  expect(await db.items.get(item.id)).toEqual(newer);
+  expect(await currentDb().items.get(item.id)).toEqual(newer);
   expect(useVault.getState().items[0].title).toBe("newer edit");
-  expect(await db.items.count()).toBe(1);
+  expect(await currentDb().items.count()).toBe(1);
 });
 it.each(["backup", "delete"])("flushes pending editor changes before %s", async (operation) => {
   const item = createItem();
@@ -296,7 +295,7 @@ it.each(["backup", "delete"])("flushes pending editor changes before %s", async 
       });
     } else {
       await remove(item);
-      const row = requireValue(await db.items.get(item.id));
+      const row = requireValue(await currentDb().items.get(item.id));
       expect(row.item.deleted).toBe(true);
       expect(await decryptItem(itemKey(initial.keys, row.item), row.item)).toMatchObject({
         title: "Pending editor change",
@@ -345,6 +344,6 @@ async function rotateTeam(sharedKeys: typeof initial.keys) {
   await unlockWorkspaces(sharedKeys, initial.bundle, [workspace]);
   const rotated = await rotateWorkspace(initial.bundle, sharedKeys, workspace);
   await unlockWorkspaces(sharedKeys, initial.bundle, [rotated]);
-  await db.meta.put({ key: "workspaces", value: [rotated] });
+  await currentDb().meta.put({ key: "workspaces", value: [rotated] });
   return { workspace, rotated };
 }

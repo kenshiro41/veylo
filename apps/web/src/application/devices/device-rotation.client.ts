@@ -7,6 +7,7 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
+import { type LocalStore } from "@veylo/storage";
 
 export type RotationRecipients = {
   userId: string;
@@ -33,6 +34,7 @@ const recipientsChanged =
   "配布先が一致しません。端末の状態と確認コードを照合し、配布先を確認し直してください";
 
 export async function listDevicesAndRememberRevocations(
+  store: LocalStore,
   userId: string | undefined,
   signal?: AbortSignal,
 ) {
@@ -41,6 +43,7 @@ export async function listDevicesAndRememberRevocations(
     const revoked = devices.filter((device) => device.status === "revoked");
     if (revoked.length)
       await rememberRevokedDevices(
+        store,
         userId,
         revoked.map((device) => device.id),
       );
@@ -48,9 +51,9 @@ export async function listDevicesAndRememberRevocations(
   return devices;
 }
 
-async function localRotationTargets(userId: string, deviceId: string) {
-  const identity = await loadDeviceIdentity();
-  const { pins, revoked } = await loadDeviceTrust(userId);
+async function localRotationTargets(store: LocalStore, userId: string, deviceId: string) {
+  const identity = await loadDeviceIdentity(store);
+  const { pins, revoked } = await loadDeviceTrust(store, userId);
   const { session, approvalRequest } = useVault.getState();
   if (
     approvalRequest ||
@@ -73,11 +76,11 @@ async function localRotationTargets(userId: string, deviceId: string) {
   return { identity, targets };
 }
 
-export async function rotationRecipients(): Promise<RotationRecipients> {
+export async function rotationRecipients(store: LocalStore): Promise<RotationRecipients> {
   const { session } = useVault.getState();
   if (!session?.approved) throw new Error("配布先を確認するには承認済み端末でログインしてください");
   const { userId, deviceId } = session;
-  const { targets } = await localRotationTargets(userId, deviceId);
+  const { targets } = await localRotationTargets(store, userId, deviceId);
   return {
     userId,
     deviceId,
@@ -85,9 +88,13 @@ export async function rotationRecipients(): Promise<RotationRecipients> {
   };
 }
 
-export async function requireCurrentRotationTargets(userId: string, confirmed: RotationRecipients) {
+export async function requireCurrentRotationTargets(
+  store: LocalStore,
+  userId: string,
+  confirmed: RotationRecipients,
+) {
   if (confirmed.userId !== userId) throw new Error(recipientsChanged);
-  const current = await localRotationTargets(userId, confirmed.deviceId);
+  const current = await localRotationTargets(store, userId, confirmed.deviceId);
   if (
     confirmed.recipients.length !== current.targets.length ||
     current.targets.some(
@@ -100,10 +107,14 @@ export async function requireCurrentRotationTargets(userId: string, confirmed: R
   return current;
 }
 
-export async function verifyRotationRecipients(userId: string, confirmed: RotationRecipients) {
+export async function verifyRotationRecipients(
+  store: LocalStore,
+  userId: string,
+  confirmed: RotationRecipients,
+) {
   if (confirmed.userId !== userId) throw new Error(recipientsChanged);
-  const devices = await listDevicesAndRememberRevocations(userId);
-  const current = await requireCurrentRotationTargets(userId, confirmed);
+  const devices = await listDevicesAndRememberRevocations(store, userId);
+  const current = await requireCurrentRotationTargets(store, userId, confirmed);
   const expected = new Map(current.targets.map((target) => [target.id, target]));
   const seen = new Set<string>();
   for (const device of devices) {

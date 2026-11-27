@@ -196,7 +196,20 @@ async function readLocalBundle(page: Page) {
   const raw = await page.evaluate(
     () =>
       new Promise<unknown>((resolve, reject) => {
-        const open = indexedDB.open("veylo-v1");
+        const rawRegistry = localStorage.getItem("veylo-accounts-v1");
+        const parsed: unknown = rawRegistry ? JSON.parse(rawRegistry) : null;
+        const activeId =
+          parsed &&
+          typeof parsed === "object" &&
+          "activeAccountId" in parsed &&
+          typeof parsed.activeAccountId === "string"
+            ? parsed.activeAccountId
+            : null;
+        if (!activeId) {
+          reject(new Error("Missing active account ID"));
+          return;
+        }
+        const open = indexedDB.open(`veylo-account-${activeId}`);
         open.addEventListener("error", () => reject(open.error));
         open.onsuccess = () => {
           const req = open.result.transaction("meta").objectStore("meta").get("bundle");

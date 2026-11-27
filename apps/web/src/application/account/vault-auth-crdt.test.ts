@@ -5,9 +5,9 @@ vi.mock("@simplewebauthn/browser", async () => {
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
 import * as Y from "yjs";
-import { registerFixtureHooks, initial } from "@/application/account/vault-auth.fixture";
+import { currentDb, registerFixtureHooks, initial } from "@/application/account/vault-auth.fixture";
 import { loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
-import { db, pageDocument, syncNow, useVault } from "@/application/vault.client";
+import { pageDocument, syncNow, useVault } from "@/application/vault.client";
 import { createItem } from "@veylo/core";
 import { encryptItem } from "@veylo/crypto";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
@@ -23,8 +23,13 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
   const remoteItem = await encryptItem(key, vault.id, 1, item.id, snapshotPage(remote));
   local.doc.destroy();
   remote.doc.destroy();
-  await db.save(localItem);
-  await db.conflicts.put({ id: item.id, local: localItem, remote: remoteItem, version: 1 });
+  await currentDb().save(localItem);
+  await currentDb().conflicts.put({
+    id: item.id,
+    local: localItem,
+    remote: remoteItem,
+    version: 1,
+  });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
@@ -43,6 +48,6 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
     if (!(document instanceof Y.Doc)) throw new Error("Expected a Y.Doc receiver");
     expect(document.isDestroyed).toBe(document !== live);
   }
-  expect(await db.conflicts.count()).toBe(1);
-  expect(await db.queue.count()).toBe(1);
+  expect(await currentDb().conflicts.count()).toBe(1);
+  expect(await currentDb().queue.count()).toBe(1);
 });

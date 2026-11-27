@@ -1,5 +1,6 @@
+import * as v from "valibot";
 import { type DevicePin, loadDeviceTrust } from "@/application/devices/device-trust.client";
-import { type SealedVak, db } from "@/application/vault-state.client";
+import { type SealedVak } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import {
   type DeviceKeyPair,
@@ -15,7 +16,9 @@ import {
   type DeviceKeyGrant,
   type DeviceProof,
   type DeviceProofPurpose,
+  deviceTrustSchema,
 } from "@veylo/shared";
+import { type LocalStore, accountStoreExists, createAccountStore } from "@veylo/storage";
 
 const DEVICE_IDENTITY_KEY = "deviceIdentity";
 const RUNTIME_VAK_AAD = "veylo:runtime-vak:1";
@@ -33,22 +36,46 @@ function isStoredIdentity(value: unknown): value is DeviceKeyPair {
   );
 }
 
-export async function loadDeviceIdentity(): Promise<DeviceKeyPair | undefined> {
-  const row = await db.meta.get(DEVICE_IDENTITY_KEY);
+export async function loadDeviceIdentity(store: LocalStore): Promise<DeviceKeyPair | undefined> {
+  const row = await store.meta.get(DEVICE_IDENTITY_KEY);
   return isStoredIdentity(row?.value) ? row.value : undefined;
 }
 
-export async function prepareDeviceIdentity(deviceId: string): Promise<DeviceKeyPair> {
-  const existing = await loadDeviceIdentity();
-  if (existing && existing.deviceId === deviceId) return existing;
+export async function peekAccountDeviceIdentity(
+  userId: string,
+): Promise<DeviceKeyPair | undefined> {
+  if (!(await accountStoreExists(userId))) return;
+  const store = createAccountStore(userId);
+  try {
+    const [identity, trustRow] = await Promise.all([
+      loadDeviceIdentity(store),
+      store.meta.get(`deviceTrust:${userId}`),
+    ]);
+    if (!identity) return;
+    const trust = v.parse(v.optional(deviceTrustSchema), trustRow?.value);
+    if (trust?.revoked.includes(identity.deviceId)) return;
+    return identity;
+  } finally {
+    store.close();
+  }
+}
+
+export async function prepareDeviceIdentity(
+  store: LocalStore | null | undefined,
+  deviceId: string,
+): Promise<DeviceKeyPair> {
+  if (store) {
+    const existing = await loadDeviceIdentity(store);
+    if (existing && existing.deviceId === deviceId) return existing;
+  }
   return generateDeviceKeyPair(deviceId);
 }
 
-export async function commitDeviceIdentity(pair: DeviceKeyPair): Promise<void> {
-  const existing = await loadDeviceIdentity();
+export async function commitDeviceIdentity(store: LocalStore, pair: DeviceKeyPair): Promise<void> {
+  const existing = await loadDeviceIdentity(store);
   if (existing && existing.deviceId === pair.deviceId && existing.fingerprint === pair.fingerprint)
     return;
-  await db.meta.put({ key: DEVICE_IDENTITY_KEY, value: pair });
+  await store.meta.put({ key: DEVICE_IDENTITY_KEY, value: pair });
 }
 
 export async function buildDeviceProof(
@@ -85,11 +112,12 @@ export async function openRuntimeVak(sealed: SealedVak): Promise<Uint8Array> {
 }
 
 async function resolveClaimApproverPublicKey(
+  store: LocalStore,
   claimed: DeviceGrantClaimResponse,
   pair: DeviceKeyPair,
   userId: string,
 ) {
-  const { pins, revoked } = await loadDeviceTrust(userId);
+  const { pins, revoked } = await loadDeviceTrust(store, userId);
   const { approverDeviceId, approverKind } = claimed.grant;
   if (revoked.includes(pair.deviceId) || revoked.includes(approverDeviceId))
     throw new Error("失効済みの端末から鍵共有を受け取れません");
@@ -122,6 +150,7 @@ export async function claimDeviceGrant(pair: DeviceKeyPair, expectedAccessKeyVer
 }
 
 export async function claimDeviceAccessKey(
+  store: LocalStore,
   pair: DeviceKeyPair,
   userId: string,
   expectedAccessKeyVersion?: number,
@@ -130,7 +159,7 @@ export async function claimDeviceAccessKey(
   return unwrapVaultAccessKeyForDevice({
     grant: claimed.grant,
     userId,
-    approverPublicKey: await resolveClaimApproverPublicKey(claimed, pair, userId),
+    approverPublicKey: await resolveClaimApproverPublicKey(store, claimed, pair, userId),
     targetDevice: pair,
     expectedAccessKeyVersion,
   });

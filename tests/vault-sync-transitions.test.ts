@@ -2,7 +2,6 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
-  db,
   lockVault,
   openVault,
   remove,
@@ -33,7 +32,7 @@ import {
   personalWorkspace,
   statusFrame,
 } from "./fixtures/socket";
-import { registerFixtureHooks, initial } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -91,7 +90,7 @@ function stubSelectiveSocket(
 
 it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 iteration per edit", async () => {
   const w1 = personalWorkspace();
-  await db.meta.bulkPut([
+  await currentDb().meta.bulkPut([
     { key: "keyVersion", value: 1 },
     { key: "workspaces", value: [w1] },
     { key: `navigation-cursor:${w1.id}`, value: 0 },
@@ -111,14 +110,14 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
   const latestSocket = stubSelectiveSocket([w1], events, { asyncOpen: true });
   const item = { ...createItem(), title: "Existing" };
   await save(item);
-  const firstMutationId = (await db.queue.toArray())[0].id;
+  const firstMutationId = (await currentDb().queue.toArray())[0].id;
   useVault.setState({ session: testSession(), selected: item.id });
   const stop = mountScopeWatcher();
   try {
     await expect.poll(() => useVault.getState().pending).toBe(0);
     expect(events[0].mutationId).toBe(firstMutationId);
 
-    const conflictsSpy = vi.spyOn(db.conflicts, "toArray");
+    const conflictsSpy = vi.spyOn(currentDb().conflicts, "toArray");
     httpPaths.length = 0;
     await updatePage(item.id, { title: "Edited once" });
     await expect.poll(() => useVault.getState().pending).toBe(0);
@@ -130,7 +129,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
     latestSocket().close(1006, "");
     await updatePage(item.id, { title: "Offline edit" });
-    const offlineMutationId = (await db.queue.toArray())[0].id;
+    const offlineMutationId = (await currentDb().queue.toArray())[0].id;
     httpPaths.length = 0;
     conflictsSpy.mockClear();
     online = true;
@@ -150,7 +149,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
   const w1 = personalWorkspace();
   const w2 = await newWorkspace(initial.bundle, initial.keys, "Team");
   const workspaces = [w1, w2];
-  await db.meta.bulkPut([
+  await currentDb().meta.bulkPut([
     { key: "keyVersion", value: 1 },
     { key: "workspaces", value: workspaces },
     { key: `navigation-cursor:${w1.id}`, value: 0 },
@@ -189,7 +188,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
 
 it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and merges WS 409 conflicts", async () => {
   const w1 = personalWorkspace();
-  await db.meta.bulkPut([
+  await currentDb().meta.bulkPut([
     { key: "keyVersion", value: 1 },
     { key: "workspaces", value: [w1] },
     { key: `navigation-cursor:${w1.id}`, value: 0 },
@@ -214,7 +213,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
     syncEvent(otherEv1, 1, 2),
     syncEvent({ ...otherEv1, revisionId: crypto.randomUUID() }, 2, 3),
   ];
-  await db.apply(navEvents[0]);
+  await currentDb().apply(navEvents[0]);
   useVault.setState({ selected: item.id });
   vi.stubGlobal(
     "fetch",
@@ -236,16 +235,18 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
   const sock = getSocket();
   sock.open();
   try {
-    await expect.poll(async () => (await db.items.get(item.id))?.version).toBe(2);
+    await expect.poll(async () => (await currentDb().items.get(item.id))?.version).toBe(2);
     sock.deliver({ type: "update", event: navigationEvent(navEvents[2]), previous: 2 });
     sock.deliver({ type: "update", event: navigationEvent(navEvents[1]), previous: 1 });
     sock.deliver({ type: "update", event: navigationEvent(navEvents[1]), previous: 1 });
-    await expect.poll(async () => (await db.meta.get(`navigation-cursor:${w1.id}`))?.value).toBe(3);
+    await expect
+      .poll(async () => (await currentDb().meta.get(`navigation-cursor:${w1.id}`))?.value)
+      .toBe(3);
 
     const forged = { ...remoteV2, revisionId: crypto.randomUUID() };
     sock.deliver({ type: "update", event: syncEvent(forged, 3, 4), previous: 3 });
     await expect.poll(() => useVault.getState().error).toContain("隔離");
-    expect((await db.items.get(item.id))?.item).toEqual(remoteV2);
+    expect((await currentDb().items.get(item.id))?.item).toEqual(remoteV2);
 
     await updatePage(item.id, { title: "Merged local title" });
     await expect.poll(() => useVault.getState().pending).toBe(0);
@@ -321,7 +322,7 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     v.parse(pageMetadata, uncached),
   );
   const remoteItem = await encryptItem(key, w1.id, 1, uncached.id, uncached, false, nav);
-  await db.meta.bulkPut([
+  await currentDb().meta.bulkPut([
     { key: "keyVersion", value: 1 },
     { key: "workspaces", value: [w1] },
     { key: `navigation-cursor:${w1.id}`, value: 1 },
@@ -394,22 +395,22 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     await remove(uncached);
     expect(useVault.getState().uncachedPages.has(uncached.id)).toBe(false);
     expect(httpPaths).toContain("/api/keys");
-    expect((await db.meta.get("keyVersion"))?.value).toBe(2);
+    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(2);
 
-    const savedQueue = await db.queue.toArray();
+    const savedQueue = await currentDb().queue.toArray();
     sessionExpired = true;
     sock.close(1008, "SESSION_EXPIRED");
     await expect.poll(() => useVault.getState().session).toBeNull();
     expect(useVault.getState().syncStatus).toBe("この端末に保存");
-    expect(await db.queue.toArray()).toEqual(savedQueue);
+    expect(await currentDb().queue.toArray()).toEqual(savedQueue);
 
     sessionExpired = false;
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect((await db.queue.toArray())[0].id).toBe(savedQueue[0].id);
+    expect((await currentDb().queue.toArray())[0].id).toBe(savedQueue[0].id);
     await lockVault();
     await openVault(initial.recoveryKey, true);
-    expect(await db.queue.count()).toBe(1);
+    expect(await currentDb().queue.count()).toBe(1);
   } finally {
     stop();
   }

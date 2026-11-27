@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import type { VaultSocket } from "@/application/sync/page-socket.client";
-import { db, useVault, type VaultRuntime } from "@/application/vault-state.client";
+import { useVault, type VaultRuntime } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import { pageMetadata } from "@veylo/core";
 import {
@@ -18,6 +18,7 @@ import {
   navigationEventSchema,
   navigationEvent,
 } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 import { applyReceivedEvent } from "@veylo/sync";
 
 export async function openNavigation(keys: Unlocked, page: NavigationEvent["page"]) {
@@ -48,14 +49,14 @@ export async function encryptPage(
 
 export const navigationPrefix = (vaultId: string) => `navigation:${vaultId}:`;
 const cursorKey = (vaultId: string) => `navigation-cursor:${vaultId}`;
-export async function navigationCursor(vaultId: string) {
-  return Number((await db.meta.get(cursorKey(vaultId)))?.value ?? 0);
+export async function navigationCursor(store: LocalStore, vaultId: string) {
+  return Number((await store.meta.get(cursorKey(vaultId)))?.value ?? 0);
 }
-export async function pageVersion(vaultId: string, id: string) {
+export async function pageVersion(store: LocalStore, vaultId: string, id: string) {
   const [body, conflict, rejected] = await Promise.all([
-    db.items.get(id),
-    db.conflicts.get(id),
-    db.meta.get(`body-receipt:${vaultId}:${id}`),
+    store.items.get(id),
+    store.conflicts.get(id),
+    store.meta.get(`body-receipt:${vaultId}:${id}`),
   ]);
   return Math.max(
     body?.item.vaultId === vaultId ? body.version : 0,
@@ -72,7 +73,12 @@ export class VaultStream {
     private report: (error: unknown) => void,
   ) {}
 
-  private async applyNavigation(event: NavigationEvent, vaultId: string, epoch: number) {
+  private async applyNavigation(
+    store: LocalStore,
+    event: NavigationEvent,
+    vaultId: string,
+    scope: { epoch: number; accountEpoch: number },
+  ) {
     if (event.page.vaultId !== vaultId) throw new Error("不正な保管庫のページ一覧です");
     const state = useVault.getState();
     const version =
@@ -91,94 +97,114 @@ export class VaultStream {
         throw error;
       this.report(new Error("認証できないページ一覧の更新を隔離しました"));
     });
-    this.assertScope(epoch);
-    await db.transaction("rw", db.meta, async () => {
+    this.assertScope(scope.epoch, scope.accountEpoch);
+    await store.transaction("rw", store.meta, async () => {
       const key = `${navigationPrefix(vaultId)}${event.page.id}`;
       const warning = `unverified-navigation:${vaultId}:${event.page.id}`;
       if (verified) {
-        const known = v.parse(v.optional(navigationEventSchema), (await db.meta.get(key))?.value);
-        if (!known || known.version < event.version) await db.meta.put({ key, value: event });
-        await db.meta.delete(warning);
+        const known = v.parse(
+          v.optional(navigationEventSchema),
+          (await store.meta.get(key))?.value,
+        );
+        if (!known || known.version < event.version) await store.meta.put({ key, value: event });
+        await store.meta.delete(warning);
       } else {
-        await db.meta.put({ key: warning, value: event });
+        await store.meta.put({ key: warning, value: event });
       }
-      const currentCursor = Number((await db.meta.get(cursorKey(vaultId)))?.value ?? 0);
+      const currentCursor = Number((await store.meta.get(cursorKey(vaultId)))?.value ?? 0);
       if (event.cursor > currentCursor)
-        await db.meta.put({ key: cursorKey(vaultId), value: event.cursor });
+        await store.meta.put({ key: cursorKey(vaultId), value: event.cursor });
     });
   }
 
-  private assertScope(epoch: number) {
-    if (epoch !== this.runtime.generation) throw new TypeError("保管庫が切り替わりました");
+  private assertScope(epoch: number, accountEpoch: number) {
+    if (epoch !== this.runtime.generation || accountEpoch !== this.runtime.accountGeneration)
+      throw new TypeError("保管庫が切り替わりました");
   }
 
-  private async applyBody(event: SyncEvent, vaultId: string, epoch: number, contiguous = true) {
+  private async applyBody(
+    store: LocalStore,
+    event: SyncEvent,
+    vaultId: string,
+    options: { epoch: number; accountEpoch: number; contiguous?: boolean },
+  ) {
     const personal = useVault.getState().bundle?.vaults.some(({ id }) => id === event.item.vaultId);
     const notes = useVault.getState().bundle?.vaults.find(({ kind }) => kind === "notes")?.id;
     if (event.item.vaultId !== vaultId && !(vaultId === notes && personal))
       throw new Error("不正な保管庫の更新です");
-    this.assertScope(epoch);
-    await applyReceivedEvent(db, event, this.validate, contiguous);
+    this.assertScope(options.epoch, options.accountEpoch);
+    await applyReceivedEvent(store, event, this.validate, options.contiguous ?? true);
   }
 
   private async applyNavigationEvent(
+    store: LocalStore,
     event: NavigationEvent | SyncEvent,
     vaultId: string,
-    epoch: number,
+    scope: { epoch: number; accountEpoch: number },
   ) {
-    if ("page" in event) return this.applyNavigation(event, vaultId, epoch);
+    if ("page" in event) return this.applyNavigation(store, event, vaultId, scope);
     // Historical clients sent a single authenticated snapshot for both streams.
-    if (event.version > (await pageVersion(event.item.vaultId, event.item.id)))
-      await this.applyBody(event, vaultId, epoch, false);
-    this.assertScope(epoch);
-    await db.transaction("rw", db.meta, async () => {
-      const currentCursor = Number((await db.meta.get(cursorKey(vaultId)))?.value ?? 0);
+    if (event.version > (await pageVersion(store, event.item.vaultId, event.item.id)))
+      await this.applyBody(store, event, vaultId, { ...scope, contiguous: false });
+    this.assertScope(scope.epoch, scope.accountEpoch);
+    await store.transaction("rw", store.meta, async () => {
+      const currentCursor = Number((await store.meta.get(cursorKey(vaultId)))?.value ?? 0);
       if (event.cursor > currentCursor)
-        await db.meta.put({ key: cursorKey(vaultId), value: event.cursor });
+        await store.meta.put({ key: cursorKey(vaultId), value: event.cursor });
     });
   }
 
   async live(updates: StreamUpdate[], vaultId: string, selected: string | null) {
-    const epoch = this.runtime.generation;
-    let cursor = await navigationCursor(vaultId);
+    const store = this.runtime.requireStore();
+    const scope = { epoch: this.runtime.generation, accountEpoch: this.runtime.accountGeneration };
+    let cursor = await navigationCursor(store, vaultId);
     let navigation = false;
     let page = false;
     for (const { event, previous } of updates) {
-      this.assertScope(epoch);
+      this.assertScope(scope.epoch, scope.accountEpoch);
       if (previous !== undefined && event.cursor > cursor) {
         if (previous === cursor) {
           await this.applyNavigationEvent(
+            store,
             "page" in event ? event : navigationEvent(event),
             vaultId,
-            epoch,
+            scope,
           );
           cursor = event.cursor;
         } else navigation = true;
       }
       if (!("page" in event) && event.item.id === selected)
-        page = (await this.applyLiveBody(event, vaultId, epoch)) || page;
+        page = (await this.applyLiveBody(store, event, vaultId, scope)) || page;
     }
     return { navigation, page };
   }
 
-  private async applyLiveBody(event: SyncEvent, vaultId: string, epoch: number) {
-    const version = await pageVersion(vaultId, event.item.id);
+  private async applyLiveBody(
+    store: LocalStore,
+    event: SyncEvent,
+    vaultId: string,
+    scope: { epoch: number; accountEpoch: number },
+  ) {
+    const version = await pageVersion(store, vaultId, event.item.id);
     if (event.version > version + 1) return true;
-    if (event.version > version) await this.applyBody(event, vaultId, epoch);
+    if (event.version > version) await this.applyBody(store, event, vaultId, scope);
     return false;
   }
 
   async catchUp(socket: VaultSocket, vaultId: string, pageId?: string | null, subscribe = false) {
+    const store = this.runtime.requireStore();
     const target = pageId === "" ? null : pageId;
-    let cursor = target ? await pageVersion(vaultId, target) : await navigationCursor(vaultId);
-    const epoch = this.runtime.generation;
+    let cursor = target
+      ? await pageVersion(store, vaultId, target)
+      : await navigationCursor(store, vaultId);
+    const scope = { epoch: this.runtime.generation, accountEpoch: this.runtime.accountGeneration };
     let more: boolean;
     let first = true;
     do {
-      this.assertScope(epoch);
+      this.assertScope(scope.epoch, scope.accountEpoch);
       const history = await socket.read(cursor, target, subscribe && first);
-      this.assertScope(epoch);
-      await this.applyHistory(history, cursor, { vaultId, epoch, pageId: target });
+      this.assertScope(scope.epoch, scope.accountEpoch);
+      await this.applyHistory(store, history, cursor, { vaultId, ...scope, pageId: target });
       cursor = history.cursor;
       more = history.more;
       first = false;
@@ -187,35 +213,36 @@ export class VaultStream {
   }
 
   private async applyHistory(
+    store: LocalStore,
     { events, cursor, more }: Awaited<ReturnType<VaultSocket["read"]>>,
     start: number,
-    { vaultId, epoch, pageId }: { vaultId: string; epoch: number; pageId?: string | null },
+    scope: { vaultId: string; epoch: number; accountEpoch: number; pageId?: string | null },
   ) {
     const position = (event: NavigationEvent | SyncEvent) =>
-      pageId ? event.version : event.cursor;
+      scope.pageId ? event.version : event.cursor;
     const last = events.at(-1);
     if (cursor !== (last ? position(last) : start) || (more && cursor <= start))
       throw new Error("ページ同期のカーソルが一致しません");
     let after = start;
     for (const event of events) {
       if (position(event) <= after) throw new Error("ページ同期の順序が不正です");
-      if (pageId) {
-        await this.applyHistoryBody(event, pageId, after, { vaultId, epoch });
+      if (scope.pageId) {
+        await this.applyHistoryBody(store, event, scope.pageId, { after, ...scope });
       } else {
-        await this.applyNavigationEvent(event, vaultId, epoch);
+        await this.applyNavigationEvent(store, event, scope.vaultId, scope);
       }
       after = position(event);
     }
   }
 
   private async applyHistoryBody(
+    store: LocalStore,
     event: NavigationEvent | SyncEvent,
     pageId: string,
-    after: number,
-    { vaultId, epoch }: { vaultId: string; epoch: number },
+    scope: { after: number; vaultId: string; epoch: number; accountEpoch: number },
   ) {
-    if ("page" in event || event.item.id !== pageId || event.version !== after + 1)
+    if ("page" in event || event.item.id !== pageId || event.version !== scope.after + 1)
       throw new Error("ページ本文の履歴が欠落しています");
-    await this.applyBody(event, vaultId, epoch);
+    await this.applyBody(store, event, scope.vaultId, scope);
   }
 }

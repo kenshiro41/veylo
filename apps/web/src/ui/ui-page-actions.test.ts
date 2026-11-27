@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { db, openVault, save, useVault } from "@/application/vault.client";
-import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
+import { openVault, save, useVault } from "@/application/vault.client";
+import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 registerFixtureHooks();
 it("accepts a corrected 40-character tag at the 20-tag limit and persists it", async () => {
   const { a } = await workspace();
@@ -37,7 +37,7 @@ it("loads history, cancels deletion, and confirms deletion without losing child 
   await page.getByRole("button", { name: "削除する", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
   expect(useVault.getState().items).toEqual([{ ...b, parentId: null }]);
-  expect((await db.items.get(a.id))?.item.deleted).toBe(true);
+  expect((await currentDb().items.get(a.id))?.item.deleted).toBe(true);
 });
 it("recovers an import preview after invalid input and encrypts the confirmed import", async () => {
   await workspace();
@@ -53,5 +53,5 @@ it("recovers an import preview after invalid input and encrypts the confirmed im
   await page.getByRole("button", { name: "インポート", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Imported");
   expect(useVault.getState().items).toHaveLength(3);
-  expect(JSON.stringify(await db.items.toArray())).not.toContain("new content");
+  expect(JSON.stringify(await currentDb().items.toArray())).not.toContain("new content");
 });

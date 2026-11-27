@@ -1,10 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { type ComponentProps, useState } from "react";
-import {
-  type RotationRecipients,
-  rotationRecipients,
-} from "@/application/devices/device-rotation.client";
-import { rotate, switchWorkspace, useVault } from "@/application/vault.client";
+import { type RotationRecipients } from "@/application/devices/device-rotation.client";
+import { rotate, rotationRecipients, switchWorkspace, useVault } from "@/application/vault.client";
 import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";

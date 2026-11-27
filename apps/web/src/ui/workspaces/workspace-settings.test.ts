@@ -5,10 +5,11 @@ import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { useVault, db } from "@/application/vault.client";
+import { useVault } from "@/application/vault.client";
 import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { keyBundleSchema } from "@veylo/shared";
+import { deleteAllAccountStores } from "@veylo/storage";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../../tests/fixtures/session";
@@ -27,8 +28,7 @@ const workspace = {
 };
 
 beforeEach(async () => {
-  await db.open();
-  await db.meta.clear();
+  await deleteAllAccountStores();
   queryClient = createQueryClient();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -48,8 +48,7 @@ afterEach(async () => {
   queryClient.clear();
   container.remove();
   useVault.setState(useVault.getInitialState(), true);
-  await db.open();
-  await db.meta.clear();
+  await deleteAllAccountStores();
   vi.unstubAllGlobals();
 });
 const mount = () =>

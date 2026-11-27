@@ -2,16 +2,11 @@ import * as v from "valibot";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { navigationPrefix, openNavigation } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import {
-  type VaultRuntime,
-  db,
-  useVault,
-  isWorkspaceReadOnly,
-} from "@/application/vault-state.client";
+import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
 import { itemSchema, pageHierarchy, pageMetadata, type Item } from "@veylo/core";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, requireValue, navigationEventSchema } from "@veylo/shared";
-import { type LocalItem } from "@veylo/storage";
+import { type LocalStore, type LocalItem } from "@veylo/storage";
 const set = useVault.setState;
 export class VaultReading {
   constructor(
@@ -19,8 +14,9 @@ export class VaultReading {
     private actions: () => VaultActions,
   ) {}
   incomingCandidate = async (id: string) => {
+    const store = this.runtime.requireStore();
     const current = this.runtime.pageDocuments.get(id);
-    const row = !current && (await db.items.get(id));
+    const row = !current && (await store.items.get(id));
     return current
       ? requireValue(this.runtime.crdt).clonePage(current)
       : row
@@ -145,24 +141,35 @@ export class VaultReading {
     this.runtime.pageDocuments.set(incoming.id, incoming);
     return incoming;
   }
-  refresh = async () => {
-    const epoch = this.runtime.generation;
-    const currentKeys = this.runtime.keys;
-    const rows = await this.visibleRows();
-    for (const row of rows) {
-      if (epoch !== this.runtime.generation) return;
-      await this.refreshPage(row, epoch, currentKeys);
-    }
+  private isStaleRead(epoch: number, accountEpoch: number) {
+    return epoch !== this.runtime.generation || accountEpoch !== this.runtime.accountGeneration;
+  }
+
+  private async awaitPendingCounts() {
     let currentWrites: Promise<void>;
     let pending: number;
-    let candidateConflicts: number; // Include edits queued while stored snapshots were being decrypted.
+    let conflicts: number; // Include edits queued while stored snapshots were being decrypted.
     do {
       currentWrites = this.runtime.writes;
       await currentWrites.catch(() => {});
       pending = await this.actions().pendingCount();
-      candidateConflicts = await this.actions().conflictCount();
+      conflicts = await this.actions().conflictCount();
     } while (currentWrites !== this.runtime.writes);
-    if (epoch !== this.runtime.generation) return;
+    return { pending, conflicts };
+  }
+
+  refresh = async () => {
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
+    const epoch = this.runtime.generation;
+    const currentKeys = this.runtime.keys;
+    const rows = await this.visibleRows(store);
+    for (const row of rows) {
+      if (this.isStaleRead(epoch, accountEpoch)) return;
+      await this.refreshPage(row, epoch, currentKeys);
+    }
+    const { pending, conflicts } = await this.awaitPendingCounts();
+    if (this.isStaleRead(epoch, accountEpoch)) return;
     const ids = new Set([...rows.map((row) => row.id), ...this.runtime.pageDocuments.keys()]);
     const items = [...ids].flatMap((id) => {
       const page = this.runtime.pageDocuments.get(id);
@@ -170,22 +177,27 @@ export class VaultReading {
         ? [requireValue(this.runtime.crdt).readPage(page)]
         : [];
     });
-    const displayed = await this.projectNavigation(items, rows, currentKeys);
-    if (epoch !== this.runtime.generation) return;
+    const displayed = await this.projectNavigation(store, items, rows, currentKeys);
+    if (this.isStaleRead(epoch, accountEpoch)) return;
     const selected = useVault.getState().selected;
     set({
       items: pageHierarchy(displayed.items),
       uncachedPages: displayed.uncachedPages,
       selected: selected ?? displayed.items.at(0)?.id ?? null,
       pending,
-      conflicts: candidateConflicts,
+      conflicts,
     });
   };
-  private async projectNavigation(items: Item[], rows: LocalItem[], keys: Unlocked) {
+  private async projectNavigation(
+    store: LocalStore,
+    items: Item[],
+    rows: LocalItem[],
+    keys: Unlocked,
+  ) {
     const uncachedPages = new Set<string>();
     const vault = this.actions().notesVault();
     if (!vault) return { items, uncachedPages };
-    const updates = await this.navigationAhead(vault.id, rows);
+    const updates = await this.navigationAhead(store, vault.id, rows);
     const displayed = new Map(items.map((item) => [item.id, item]));
     for (const { page } of updates) {
       const metadata = await openNavigation(keys, page);
@@ -199,13 +211,13 @@ export class VaultReading {
     }
     return { items: [...displayed.values()], uncachedPages };
   }
-  private async navigationAhead(vaultId: string, rows: LocalItem[]) {
-    const updates = await db.meta.where("key").startsWith(navigationPrefix(vaultId)).toArray();
+  private async navigationAhead(store: LocalStore, vaultId: string, rows: LocalItem[]) {
+    const updates = await store.meta.where("key").startsWith(navigationPrefix(vaultId)).toArray();
     if (!updates.length) return [];
     const versions = new Map(rows.map((row) => [row.id, row.version]));
     const pending = isWorkspaceReadOnly(useVault.getState())
       ? new Set<string>()
-      : new Set((await db.queue.toArray()).map(({ item }) => item.id));
+      : new Set((await store.queue.toArray()).map(({ item }) => item.id));
     return updates
       .map((row) => v.parse(navigationEventSchema, row.value))
       .filter(({ page, version }) => {
@@ -217,16 +229,16 @@ export class VaultReading {
         );
       });
   }
-  private async visibleRows(): Promise<LocalItem[]> {
+  private async visibleRows(store: LocalStore): Promise<LocalItem[]> {
     const state = useVault.getState();
-    const rows = await db.items.toArray();
+    const rows = await store.items.toArray();
     if (!isWorkspaceReadOnly(state)) return rows;
-    const pending = new Set((await db.queue.toArray()).map(({ item }) => item.id));
+    const pending = new Set((await store.queue.toArray()).map(({ item }) => item.id));
     const visible = await Promise.all(
       rows.map(async (row) => {
         if (row.item.vaultId !== state.workspaceId || !pending.has(row.id)) return row;
         // Keep drafts in the outbox while presenting the latest confirmed snapshot to viewers.
-        const revisions = await db.revisions
+        const revisions = await store.revisions
           .where("itemId")
           .equals(row.id)
           .filter(

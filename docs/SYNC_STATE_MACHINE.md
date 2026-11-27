@@ -4,18 +4,18 @@ Veylo の同期制御における**状態遷移の単一所有者（Single Owner
 
 ## 1. モジュール別の単一責務境界
 
-| モジュール                                                       | 所有する責務                                                                                                                 | 持たない責務（他層への境界）                                    |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `packages/sync/src/index.ts`                                     | ブラウザ全体の同期ロック `withSyncLock("veylo-sync")`、IndexedDB outbox の集約・送信・ACK 照合・単調版管理・pull 適用        | WebSocket 接続管理、UI ストア状態、鍵束/ワークスペース選択      |
-| `apps/web/src/application/sync/vault-sync.client.ts`             | `VaultSync`（同期コーディネーター）: 同期スケジューリング・合流、push/pull/catchUp 調整、CRDT 自動統合、公開状態遷移         | WebSocket の再接続タイマー直接操作、`VaultAccount` の認証処理   |
-| `apps/web/src/application/sync/page-socket.client.ts`            | `VaultSocket`: WebSocket 接続寿命、指数バックオフ、Turnstile/401 検証再接続、429 抑止、HTTP フォールバック起動               | IndexedDB へのイベント適用、ローカル outbox 管理                |
-| `apps/web/src/application/sync/vault-stream.client.ts`           | `VaultStream`: 選択購読ストリームからの差分適用・欠落追いつき（`catchUp`）・単調 `navigation-cursor` 管理                    | 同期ループのスケジューリング、ワークスペース/アカウント切替判断 |
-| `apps/web/src/application/vault-core.client.ts`                  | `watchVault` / `createVaultSocket` / `watchSelection`: 選択ページ購読、`stopWatching` 単一クリーンアップ所有                 | 独自の再接続タイマー、同期エラー状態の上書き                    |
-| `apps/web/src/application/workspaces/vault-workspaces.client.ts` | ワークスペース変更と切替、切替中（`changingWorkspace`）の遅延通知保持、必要時のみの差分同期                                  | 切替ごとに強制的な HTTP 全同期を起動しない                      |
-| `apps/web/src/application/pages/vault-pages.client.ts`           | `save` / `movePage` による書込み列への暗号化保存と `{ push: true }` の明示的同期要求                                         | 同期ループ自体の再試行制御                                      |
-| `apps/web/src/application/account/vault-account.client.ts`       | クラウドセッション確立・切替（アカウント/端末一致検証）、別アカウント検知時のキュー/購読クリア                               | 暗号化データや未確認 `accountId` の永続残留                     |
-| `apps/web/src/application/lifecycle/vault-lifecycle.client.ts`   | 保管庫の作成・解除・ロック、`lockVault()` 時の同期キュー初期化と平文/鍵破棄                                                  | ロック後のバックグラウンド通信継続                              |
-| `apps/web/src/application/lifecycle/browser-lifecycle.client.ts` | `subscribeVaultConnection` の購読スコープ（`userId:deviceId:workspaceId` かつ `!pendingKeys`）、オンライン・フォーカス再同期 | UI コンポーネント内での直接的な通信・タイマー管理               |
+| モジュール                                                       | 所有する責務                                                                                                                                                                                            | 持たない責務（他層への境界）                                      |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `packages/sync/src/index.ts`                                     | ブラウザ全体の同期ロック `withSyncLock("veylo-sync")`、IndexedDB outbox の集約・送信・ACK 照合・単調版管理・pull 適用                                                                                   | WebSocket 接続管理、UI ストア状態、鍵束/ワークスペース選択        |
+| `apps/web/src/application/sync/vault-sync.client.ts`             | `VaultSync`（同期コーディネーター）: 同期スケジューリング・合流、push/pull/catchUp 調整、CRDT 自動統合、公開状態遷移                                                                                    | WebSocket の再接続タイマー直接操作、`VaultAccount` の認証処理     |
+| `apps/web/src/application/sync/page-socket.client.ts`            | `VaultSocket`: WebSocket 接続寿命、指数バックオフ、Turnstile/401 検証再接続、429 抑止、HTTP フォールバック起動                                                                                          | IndexedDB へのイベント適用、ローカル outbox 管理                  |
+| `apps/web/src/application/sync/vault-stream.client.ts`           | `VaultStream`: 選択購読ストリームからの差分適用・欠落追いつき（`catchUp`）・単調 `navigation-cursor` 管理                                                                                               | 同期ループのスケジューリング、ワークスペース/アカウント切替判断   |
+| `apps/web/src/application/vault-core.client.ts`                  | `watchVault` / `createVaultSocket` / `watchSelection`: 選択ページ購読、`stopWatching` 単一クリーンアップ所有                                                                                            | 独自の再接続タイマー、同期エラー状態の上書き                      |
+| `apps/web/src/application/workspaces/vault-workspaces.client.ts` | ワークスペース変更と切替、切替中（`changingWorkspace`）の遅延通知保持、必要時のみの差分同期                                                                                                             | 切替ごとに強制的な HTTP 全同期を起動しない                        |
+| `apps/web/src/application/pages/vault-pages.client.ts`           | `save` / `movePage` による書込み列への暗号化保存と `{ push: true }` の明示的同期要求                                                                                                                    | 同期ループ自体の再試行制御                                        |
+| `apps/web/src/application/account/vault-account.client.ts`       | クラウドセッション確立・切替（アカウント/端末一致検証）、別アカウント検知時のキュー/購読クリア、`logout()`（フラッシュ後の停止・サーバーセッション終了・メモリ破棄・DB クローズ）と `deleteLocalData()` | 暗号化データや未確認 `accountId` の永続残留、保存失敗時の無断破棄 |
+| `apps/web/src/application/lifecycle/vault-lifecycle.client.ts`   | 保管庫の作成・解除・ロック、`lockVault()` 時の同期キュー初期化と平文/鍵破棄、`openLocalAccount` / `closeLocalAccount` によるローカル保管庫切替                                                          | ロック後のバックグラウンド通信継続                                |
+| `apps/web/src/application/lifecycle/browser-lifecycle.client.ts` | `subscribeVaultConnection` の購読スコープ（`userId:deviceId:workspaceId` かつ `!pendingKeys`）、オンライン・フォーカス再同期                                                                            | UI コンポーネント内での直接的な通信・タイマー管理                 |
 
 ## 2. 状態遷移
 
@@ -94,7 +94,7 @@ stateDiagram-v2
 1. **WebSocket タイマー（再接続・keepalive・fallback）**: `VaultSocket` のみが所有し、`clearSocketTimers()` と世代一致チェック（`this.socket !== socket`）で停止漏れを防止。
 2. **同期バックオフタイマー**: `VaultSync` のみが所有し、`resetSyncQueue()`・`lockVault()`・アカウント切替で確実にクリア。
 3. **選択・ストリーム購読**: `VaultCore`（`watchVault` / `watchSelection`）が単一の `stopWatching` を保持し、`useVaultConnection` のスコープ（`${userId}:${deviceId}:${workspaceId}` かつ `!pendingKeys`）変更時および `clearPages` / `clearCloudSession` 時に必ず解放。
-4. **BroadcastChannel (`veylo-vault`)**: 受信した `"lock"`・`"session"` は他タブへ再送せず、同期中であっても `lockEpoch` により完了後の状態公開とカーソル確定を抑止。未バンドル状態でセッション失効を受信した場合は `accountId` もクリア。
+4. **BroadcastChannel (`veylo-vault`) と世代隔離**: 受信した `"lock"`・`"session"`・`"device-revoked"`・`"logout-start"`・`"logout"`・`"delete-local"` は他タブへ再送せず、`logout-start` / `logout` / `delete-local` は対象 `accountId` が一致するタブのみを停止・初期化する。同期中であっても `lockEpoch` / `accountGeneration` / `sessionGeneration` により完了後の状態公開・カーソル確定・遅延 `/api/me` 応答の書戻しを抑止する。未バンドル状態でセッション失効を受信した場合は `accountId` もクリア。また `logout()` 後も `veylo-account-<accountId>` の outbox と同期カーソルを保持するため、同一アカウントへの再ログイン時は `cursor=0` へ戻らず保存済みカーソルから差分同期を再開する。
 
 ## 4. 再試行・重複通信の前後比較（実測）
 

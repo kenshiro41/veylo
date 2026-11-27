@@ -13,6 +13,11 @@ export class VaultAccount {
   refreshSession: VaultAccountSession["refreshSession"];
   lockRevokedDevice: VaultAccountSession["lockRevokedDevice"];
   disconnect: VaultAccountSession["disconnect"];
+  logout: VaultAccountSession["logout"];
+  handleRemoteLogoutStart: VaultAccountSession["handleRemoteLogoutStart"];
+  handleRemoteLogout: VaultAccountSession["handleRemoteLogout"];
+  deleteLocalData: VaultAccountSession["deleteLocalData"];
+  handleRemoteDeleteLocal: VaultAccountSession["handleRemoteDeleteLocal"];
   clearCloudSession: VaultAccountSession["clearCloudSession"];
   migrateToPasskey: VaultAccountKeys["migrateToPasskey"];
   addPasskey: VaultAccountKeys["addPasskey"];
@@ -49,6 +54,11 @@ export class VaultAccount {
     this.refreshSession = session.refreshSession;
     this.lockRevokedDevice = session.lockRevokedDevice;
     this.disconnect = session.disconnect;
+    this.logout = session.logout;
+    this.handleRemoteLogoutStart = session.handleRemoteLogoutStart;
+    this.handleRemoteLogout = session.handleRemoteLogout;
+    this.deleteLocalData = session.deleteLocalData;
+    this.handleRemoteDeleteLocal = session.handleRemoteDeleteLocal;
     this.clearCloudSession = session.clearCloudSession;
     this.migrateToPasskey = keys.migrateToPasskey;
     this.addPasskey = keys.addPasskey;

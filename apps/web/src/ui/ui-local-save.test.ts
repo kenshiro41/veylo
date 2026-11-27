@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { db, lockVault, openVault, save, useVault } from "@/application/vault.client";
-import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
+import { lockVault, openVault, save, useVault } from "@/application/vault.client";
+import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { encryptAttachment } from "@veylo/crypto";
 import { version as appVersion } from "../../../../package.json";
 import { requireValue } from "../../../../tests/fixtures/required";
@@ -48,7 +48,7 @@ it("excludes block metadata from search while retaining titles, tags and literal
 });
 it("shows a local write failure and retries it from the save status button", async () => {
   const { a } = await workspace();
-  vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  vi.spyOn(currentDb(), "save").mockRejectedValueOnce(new Error("disk full"));
   await page.getByLabelText("ページタイトル").fill("Retry title");
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
   await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
@@ -60,7 +60,7 @@ it("shows a local write failure and retries it from the save status button", asy
 it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot", async () => {
   const { a } = await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
-  const saveSpy = vi.spyOn(db, "save").mockRejectedValue(new Error("disk full"));
+  const saveSpy = vi.spyOn(currentDb(), "save").mockRejectedValue(new Error("disk full"));
   await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
   await userEvent.keyboard("body awaiting local storage");
   expect(useVault.getState().unsaved).toBeGreaterThan(0);
@@ -79,7 +79,7 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
 it("keeps the unsaved-change warning when a failed editor is unmounted by locking", async () => {
   await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
-  vi.spyOn(db, "save").mockRejectedValue(new Error("disk full"));
+  vi.spyOn(currentDb(), "save").mockRejectedValue(new Error("disk full"));
   await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
   await userEvent.keyboard("text that cannot be saved");
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();

@@ -5,10 +5,14 @@ vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, password, initial } from "@/application/account/vault-auth.fixture";
+import {
+  currentDb,
+  registerFixtureHooks,
+  password,
+  initial,
+} from "@/application/account/vault-auth.fixture";
 import { readPage } from "@/application/pages/page-crdt.client";
 import {
-  db,
   initialize,
   lockVault,
   markPageDirty,
@@ -30,7 +34,7 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
   "rolls back both local key records after a failed %s save and recovers through sync",
   async (operation) => {
     useVault.setState({ session: testSession() });
-    await db.meta.put({ key: "keyVersion", value: 7 });
+    await currentDb().meta.put({ key: "keyVersion", value: 7 });
     const replacement = "replacement master password";
     let published: KeyBundle =
       operation === "sync"
@@ -62,7 +66,7 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
       if (key === (operation === "sync" ? "keyVersion" : "bundle"))
         throw new DOMException("disk full", "QuotaExceededError");
     };
-    db.meta.hook("updating", fail);
+    currentDb().meta.hook("updating", fail);
     try {
       const change =
         operation === "sync"
@@ -76,24 +80,24 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
               );
       await expect(change).rejects.toThrow("disk full");
     } finally {
-      db.meta.hook("updating").unsubscribe(fail);
+      currentDb().meta.hook("updating").unsubscribe(fail);
     }
-    db.close();
-    await db.open();
-    expect(await db.bundle()).toEqual(initial.bundle);
-    expect((await db.meta.get("keyVersion"))?.value).toBe(7);
+    currentDb().close();
+    await currentDb().open();
+    expect(await currentDb().bundle()).toEqual(initial.bundle);
+    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
     expect(useVault.getState().bundle).toEqual(initial.bundle);
     await syncNow();
-    expect(await db.bundle()).toEqual(initial.bundle);
-    expect((await db.meta.get("keyVersion"))?.value).toBe(7);
+    expect(await currentDb().bundle()).toEqual(initial.bundle);
+    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
     expect(useVault.getState()).toMatchObject({
       phase: "locked",
       pendingKeys: { bundle: published, version: 8 },
     });
     await openVault(operation === "rotation" ? password : replacement);
     expect(useVault.getState().phase).toBe("open");
-    expect(await db.bundle()).toEqual(published);
-    expect((await db.meta.get("keyVersion"))?.value).toBe(8);
+    expect(await currentDb().bundle()).toEqual(published);
+    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
   },
 );
 it("keeps the local vault usable if a new password wrap opens to a different vault key", async () => {
@@ -108,14 +112,14 @@ it("keeps the local vault usable if a new password wrap opens to a different vau
     JSON.stringify(["veylo", 1, "vmk", malicious.id, vault.id, vault.keyVersion, "master"]),
   );
   useVault.setState({ session: testSession() });
-  await db.meta.put({ key: "keyVersion", value: 1 });
+  await currentDb().meta.put({ key: "keyVersion", value: 1 });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ bundle: malicious, version: 2 })),
   );
   await syncNow();
   await expect(openVault("a different master password")).rejects.toThrow();
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
   await openVault(password, false, true);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
   await lockVault();
@@ -124,7 +128,7 @@ it("keeps the local vault usable if a new password wrap opens to a different vau
 });
 it("reauthenticates cloud rotation before publishing keys and synchronizing", async () => {
   useVault.setState({ session: testSession() });
-  await db.meta.put({ key: "keyVersion", value: 7 });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
   let published: KeyBundle = initial.bundle;
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path.endsWith("/options"))
@@ -148,15 +152,15 @@ it("reauthenticates cloud rotation before publishing keys and synchronizing", as
   });
   vi.stubGlobal("fetch", fetch);
   await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
-  expect((await db.meta.get("keyVersion"))?.value).toBe(8);
-  expect((await db.bundle())?.vaults[0].keyVersion).toBe(2);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
+  expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(2);
   expect(useVault.getState()).toMatchObject({ phase: "open", syncStatus: "同期済み" });
 });
 it("clears reopened page state when synchronization fails after key rotation", async () => {
   const item = { ...createItem(), title: "Private page" };
   await save(item);
   useVault.setState({ session: testSession() });
-  await db.meta.put({ key: "keyVersion", value: 7 });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
   const close = vi.fn();
   const Socket = vi.fn(
     class {
@@ -212,8 +216,8 @@ it("clears reopened page state when synchronization fails after key rotation", a
     unsaved: 0,
     saveFailed: false,
   });
-  expect((await db.bundle())?.vaults[0].keyVersion).toBe(2);
-  expect((await db.meta.get("keyVersion"))?.value).toBe(8);
+  expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(2);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
   await openVault(initial.recoveryKey, true);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
 });

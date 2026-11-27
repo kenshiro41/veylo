@@ -38,7 +38,20 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   const persisted = await page.evaluate(
     async () =>
       new Promise<string>((resolve, reject) => {
-        const open = indexedDB.open("veylo-v1");
+        const rawRegistry = localStorage.getItem("veylo-accounts-v1");
+        const parsed: unknown = rawRegistry ? JSON.parse(rawRegistry) : null;
+        const activeId =
+          parsed &&
+          typeof parsed === "object" &&
+          "activeAccountId" in parsed &&
+          typeof parsed.activeAccountId === "string"
+            ? parsed.activeAccountId
+            : null;
+        if (!activeId) {
+          reject(new Error("Missing active account ID"));
+          return;
+        }
+        const open = indexedDB.open(`veylo-account-${activeId}`);
         open.addEventListener("error", () => reject(open.error));
         open.onsuccess = () => {
           const tx = open.result.transaction(["items", "queue", "meta"]);

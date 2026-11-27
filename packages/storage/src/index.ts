@@ -8,8 +8,17 @@ import {
   type SyncEvent,
   type Attachment,
   keyBundleSchema,
+  keyResponseSchema,
   recordSchema,
 } from "@veylo/shared";
+import {
+  type AccountKind,
+  LEGACY_DB_NAME,
+  accountDbName,
+  readAccountRegistry,
+  registerAccount,
+} from "./accounts";
+export * from "./accounts";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 
@@ -94,7 +103,10 @@ export class LocalStore extends Dexie {
   >;
   meta!: EntityTable<Meta, "key">;
   attachments!: EntityTable<{ id: string; asset: Attachment; uploaded: number }, "id">;
-  constructor(name = "veylo-v1") {
+  constructor(
+    name: string = LEGACY_DB_NAME,
+    readonly accountId?: string,
+  ) {
     super(name);
     this.version(1).stores({
       items: "id",
@@ -106,7 +118,10 @@ export class LocalStore extends Dexie {
     });
   }
   async bundle() {
-    return v.parse(v.optional(keyBundleSchema), (await this.meta.get("bundle"))?.value);
+    const bundle = v.parse(v.optional(keyBundleSchema), (await this.meta.get("bundle"))?.value);
+    if (bundle && this.accountId && bundle.id !== this.accountId)
+      throw new Error("保管庫のアカウント識別子が一致しません");
+    return bundle;
   }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
@@ -238,4 +253,116 @@ export class LocalStore extends Dexie {
   async clearQuarantinedAttachment(id: string) {
     await this.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${id}`);
   }
+}
+
+export function createAccountStore(accountId: string): LocalStore {
+  return new LocalStore(accountDbName(accountId), accountId);
+}
+
+export async function deleteAccountStore(accountId: string): Promise<void> {
+  await Dexie.delete(accountDbName(accountId));
+}
+
+async function readLegacySnapshot(legacy: LocalStore) {
+  const [items, queue, conflicts, revisions, meta, attachments] = await Promise.all([
+    legacy.items.toArray(),
+    legacy.queue.toArray(),
+    legacy.conflicts.toArray(),
+    legacy.revisions.toArray(),
+    legacy.meta.toArray(),
+    legacy.attachments.toArray(),
+  ]);
+  return { items, queue, conflicts, revisions, meta, attachments };
+}
+
+function resolveLegacyAccount(meta: Meta[]): { accountId: string; kind: AccountKind } {
+  const map = new Map(meta.map((entry) => [entry.key, entry.value]));
+  const bundle = v.parse(v.optional(keyBundleSchema), map.get("bundle"));
+  const pendingKeys = v.parse(v.optional(keyResponseSchema), map.get("pendingKeys"));
+  const userId = v.parse(v.optional(idSchema), map.get("userId"));
+  const candidates = new Set(
+    [bundle?.id, pendingKeys?.bundle.id, userId].filter(
+      (value): value is string => value !== undefined,
+    ),
+  );
+  if (candidates.size !== 1)
+    throw new Error("旧ローカルストレージのアカウント識別子が一致しません");
+  const accountId = [...candidates][0];
+  const kind: AccountKind =
+    userId !== undefined ||
+    map.get("keyVersion") !== undefined ||
+    bundle?.passkeyAccess !== undefined ||
+    pendingKeys !== undefined
+      ? "cloud"
+      : "local";
+  return { accountId, kind };
+}
+
+async function copyLegacySnapshot(
+  target: LocalStore,
+  snapshot: Awaited<ReturnType<typeof readLegacySnapshot>>,
+) {
+  if ((await target.meta.get("migratedFromLegacy"))?.value === true) return;
+  const counts = await Promise.all([
+    target.items.count(),
+    target.queue.count(),
+    target.conflicts.count(),
+    target.revisions.count(),
+    target.meta.count(),
+    target.attachments.count(),
+  ]);
+  if (counts.some((count) => count > 0))
+    throw new Error("移行先のアカウントストレージに既存データが存在します");
+  await target.transaction(
+    "rw",
+    [
+      target.items,
+      target.queue,
+      target.conflicts,
+      target.revisions,
+      target.meta,
+      target.attachments,
+    ],
+    async () => {
+      await target.items.bulkPut(snapshot.items);
+      await target.queue.bulkPut(snapshot.queue);
+      await target.conflicts.bulkPut(snapshot.conflicts);
+      await target.revisions.bulkPut(snapshot.revisions);
+      await target.meta.bulkPut(snapshot.meta);
+      await target.attachments.bulkPut(snapshot.attachments);
+      await target.meta.put({ key: "migratedFromLegacy", value: true });
+    },
+  );
+}
+
+export async function migrateLegacyStore(): Promise<string | null> {
+  if (!(await Dexie.exists(LEGACY_DB_NAME))) return null;
+  const legacy = new LocalStore(LEGACY_DB_NAME);
+  let snapshot: Awaited<ReturnType<typeof readLegacySnapshot>>;
+  try {
+    snapshot = await readLegacySnapshot(legacy);
+  } finally {
+    legacy.close();
+  }
+  const total =
+    snapshot.items.length +
+    snapshot.queue.length +
+    snapshot.conflicts.length +
+    snapshot.revisions.length +
+    snapshot.meta.length +
+    snapshot.attachments.length;
+  if (total === 0) {
+    await Dexie.delete(LEGACY_DB_NAME);
+    return null;
+  }
+  const { accountId, kind } = resolveLegacyAccount(snapshot.meta);
+  const target = createAccountStore(accountId);
+  try {
+    await copyLegacySnapshot(target, snapshot);
+  } finally {
+    target.close();
+  }
+  registerAccount(accountId, kind, !readAccountRegistry().pendingLogoutAccountId);
+  await Dexie.delete(LEGACY_DB_NAME);
+  return accountId;
 }

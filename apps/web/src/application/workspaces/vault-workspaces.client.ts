@@ -1,12 +1,7 @@
 import * as v from "valibot";
 import { reauthenticate } from "@/application/account/passkeys.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import {
-  type VaultRuntime,
-  db,
-  useVault,
-  isWorkspaceReadOnly,
-} from "@/application/vault-state.client";
+import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
 import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
 import { api } from "@veylo/api-client";
 import {
@@ -31,23 +26,25 @@ import {
   type Workspace,
   type WorkspaceRole,
 } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
-  cachedWorkspaces = async () => {
-    return v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
+  cachedWorkspaces = async (store = this.runtime.requireStore()) => {
+    return v.parse(v.array(workspaceSchema), (await store.meta.get("workspaces"))?.value ?? []);
   };
   fetchWorkspaces = async () => {
+    const store = this.runtime.requireStore();
     const pending = v.parse(
       v.optional(workspaceSchema),
-      (await db.meta.get("workspaceNamePending"))?.value,
+      (await store.meta.get("workspaceNamePending"))?.value,
     );
     if (pending) {
       await api.v1.workspaces.update(pending.id, { metadata: pending.metadata });
-      await db.meta.delete("workspaceNamePending");
+      await store.meta.delete("workspaceNamePending");
     }
     return api.v1.workspaces.list();
   };
@@ -64,10 +61,11 @@ export class VaultWorkspaces {
     ];
   }
   private async persistRemoteWorkspaces(
+    store: LocalStore,
     workspaces: (Workspace & { name: string })[],
     list: Workspace[],
   ) {
-    await db.meta.put({
+    await store.meta.put({
       key: "workspaces",
       value: v.parse(v.array(workspaceSchema), [...workspaces, ...list.filter((w) => w.revoked)]),
     });
@@ -76,22 +74,31 @@ export class VaultWorkspaces {
     if (!remote) return cached;
     return this.reconcileWorkspaces(received ?? (await this.fetchWorkspaces()), cached);
   }
+  private isOpenWorkspaceScope(epoch: number, accountEpoch: number) {
+    return (
+      this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration
+    );
+  }
+
   loadWorkspaces = async (remote = false, received?: Workspace[]) => {
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const bundle = useVault.getState().bundle;
     if (!bundle) return;
-    const cached = await this.cachedWorkspaces();
+    const cached = await this.cachedWorkspaces(store);
     const list = await this.resolveWorkspaceList(remote, cached, received);
-    if (useVault.getState().phase !== "open") return;
+    if (useVault.getState().phase !== "open" || accountEpoch !== this.runtime.accountGeneration)
+      return;
     const epoch = this.runtime.generation; // Pending imports must not repopulate the live key map after locking.
     const currentKeys = new Map(this.runtime.keys);
     let committed = false;
     try {
-      const state = await this.workspaceState(bundle, currentKeys, list, cached);
-      if (!this.actions().isOpenGeneration(epoch)) return;
-      if (remote) await this.persistRemoteWorkspaces(state.workspaces, list);
-      if (!this.actions().isOpenGeneration(epoch)) return;
+      const state = await this.workspaceState(bundle, currentKeys, list, { cached, store });
+      if (!this.isOpenWorkspaceScope(epoch, accountEpoch)) return;
+      if (remote) await this.persistRemoteWorkspaces(store, state.workspaces, list);
+      if (!this.isOpenWorkspaceScope(epoch, accountEpoch)) return;
       await this.flushBeforeRoleChange(state);
-      if (!this.actions().isOpenGeneration(epoch)) return;
+      if (!this.isOpenWorkspaceScope(epoch, accountEpoch)) return;
       this.resetPagesForWorkspace(state);
       this.runtime.keys = currentKeys;
       committed = true;
@@ -124,44 +131,61 @@ export class VaultWorkspaces {
     this.actions().clearPages(false);
     set({ items: [] });
   }
-  workspaceState = async (
-    bundle: KeyBundle,
-    currentKeys: Unlocked,
-    list: Workspace[],
-    cached: Workspace[] = [],
-  ) => {
+  private async decryptWorkspaceEntry(params: {
+    w: Workspace;
+    bundle: KeyBundle;
+    currentKeys: Unlocked;
+    cached: Workspace[];
+    names: { failed: boolean };
+  }) {
+    const { w, bundle, currentKeys, cached, names } = params;
+    const previousKeys =
+      bundle.vaults
+        .find((vault) => vault.id === w.id)
+        ?.previous.map((key) => itemKey(currentKeys, { vaultId: w.id, ...key })) ?? [];
+    const previous = cached.find((c) => c.id === w.id && c.ownerId === w.ownerId);
+    for (const candidate of previous ? [w, { ...w, metadata: previous.metadata }] : [w]) {
+      try {
+        const name = await decryptWorkspaceName(
+          requireValue(currentKeys.get(w.id)),
+          candidate,
+          previousKeys,
+        );
+        return { ...candidate, name };
+      } catch {
+        names.failed = true;
+      }
+    }
+    return { ...w, name: "名前を復号できないワークスペース" };
+  }
+
+  private ensurePersonalWorkspace(bundle: KeyBundle, list: Workspace[]) {
     const personal = requireValue(bundle.vaults.find((vault) => vault.kind === "notes"));
     if (!list.some((w) => w.id === personal.id))
       list.unshift({ id: personal.id, ownerId: bundle.id, metadata: null });
     if (list.some((w) => !w.access && (w.id !== personal.id || w.ownerId !== bundle.id)))
       throw new Error("ワークスペースの識別情報が不正です");
+    return personal;
+  }
+
+  workspaceState = async (
+    bundle: KeyBundle,
+    currentKeys: Unlocked,
+    list: Workspace[],
+    options: { cached?: Workspace[]; store?: LocalStore } = {},
+  ) => {
+    const cached = options.cached ?? [];
+    const store = options.store ?? this.runtime.requireStore();
+    const personal = this.ensurePersonalWorkspace(bundle, list);
     await unlockWorkspaces(currentKeys, bundle, list);
     const names = { failed: false };
     const workspaces = await Promise.all(
       list
         .filter((w) => !w.revoked)
-        .map(async (w) => {
-          const previousKeys =
-            bundle.vaults
-              .find((vault) => vault.id === w.id)
-              ?.previous.map((key) => itemKey(currentKeys, { vaultId: w.id, ...key })) ?? [];
-          const previous = cached.find((c) => c.id === w.id && c.ownerId === w.ownerId);
-          for (const candidate of previous ? [w, { ...w, metadata: previous.metadata }] : [w]) {
-            try {
-              const name = await decryptWorkspaceName(
-                requireValue(currentKeys.get(w.id)),
-                candidate,
-                previousKeys,
-              );
-              return { ...candidate, name };
-            } catch {
-              names.failed = true;
-            }
-          }
-          return { ...w, name: "名前を復号できないワークスペース" };
-        }),
+        .map((w) => this.decryptWorkspaceEntry({ w, bundle, currentKeys, cached, names })),
     );
-    const selected = useVault.getState().workspaceId ?? (await db.meta.get("workspaceId"))?.value;
+    const selected =
+      useVault.getState().workspaceId ?? (await store.meta.get("workspaceId"))?.value;
     return {
       workspaces,
       workspaceId: workspaces.find((w) => w.id === selected)?.id ?? personal.id,
@@ -170,7 +194,7 @@ export class VaultWorkspaces {
         : {}),
     };
   };
-  private async activateWorkspace(id: string) {
+  private async activateWorkspace(store: LocalStore, id: string) {
     if (!useVault.getState().workspaces.some((w) => w.id === id))
       throw new Error("ワークスペースが見つかりません");
     const switched = id !== useVault.getState().workspaceId;
@@ -184,7 +208,7 @@ export class VaultWorkspaces {
       error: "",
       syncStatus: "この端末に保存",
     });
-    await db.meta.put({ key: "workspaceId", value: id });
+    await store.meta.put({ key: "workspaceId", value: id });
     await this.actions().refresh();
     return switched;
   }
@@ -196,6 +220,8 @@ export class VaultWorkspaces {
   updateWorkspaces = async (action: () => Promise<string | void>) => {
     if (this.runtime.changingWorkspace || useVault.getState().phase !== "open")
       throw new Error("ワークスペースの処理中です。保管庫を解除してから操作してください");
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     this.runtime.changingWorkspace = true;
     let switched = false;
     let returnedId: string | undefined;
@@ -203,14 +229,15 @@ export class VaultWorkspaces {
       window.dispatchEvent(new Event("veylo:flush"));
       await this.runtime.writes;
       await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
-      if (useVault.getState().phase !== "open") throw new Error("保管庫はロックされています");
+      if (useVault.getState().phase !== "open" || accountEpoch !== this.runtime.accountGeneration)
+        throw new Error("保管庫はロックされています");
       const id = await action();
       await this.loadWorkspaces();
       await this.runtime.writes;
       this.actions().assertSaved();
       if (id) {
         returnedId = id;
-        switched = await this.activateWorkspace(id);
+        switched = await this.activateWorkspace(store, id);
       }
     } finally {
       this.runtime.changingWorkspace = false;
@@ -231,6 +258,7 @@ export class VaultWorkspaces {
   createWorkspace = async (name: string) => {
     this.requireWorkspaceCloud();
     await this.updateWorkspaces(async () => {
+      const store = this.runtime.requireStore();
       this.requireWorkspaceCloud();
       const epoch = this.runtime.lockGeneration;
       const workspace = await newWorkspace(
@@ -240,15 +268,16 @@ export class VaultWorkspaces {
       );
       this.actions().assertNotLocked(epoch);
       await api.v1.workspaces.create(workspace);
-      await db.meta.put({
+      await store.meta.put({
         key: "workspaces",
-        value: [...(await this.cachedWorkspaces()), workspace],
+        value: [...(await this.cachedWorkspaces(store)), workspace],
       });
       return workspace.id;
     });
   };
   renameWorkspace = async (name: string) => {
     await this.updateWorkspaces(async () => {
+      const store = this.runtime.requireStore();
       const state = useVault.getState();
       const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
       if (!workspace || workspace.ownerId !== state.bundle?.id)
@@ -264,9 +293,9 @@ export class VaultWorkspaces {
       };
       if (state.session?.approved && !state.pendingKeys && navigator.onLine)
         await api.v1.workspaces.update(workspace.id, { metadata: encrypted.metadata });
-      else await db.meta.put({ key: "workspaceNamePending", value: encrypted });
-      const list = await this.cachedWorkspaces();
-      await db.meta.put({
+      else await store.meta.put({ key: "workspaceNamePending", value: encrypted });
+      const list = await this.cachedWorkspaces(store);
+      await store.meta.put({
         key: "workspaces",
         value: [...list.filter((w) => w.id !== workspace.id), encrypted],
       });
@@ -299,12 +328,13 @@ export class VaultWorkspaces {
   stopSharing = async () => {
     this.requireWorkspaceCloud();
     await this.updateWorkspaces(async () => {
+      const store = this.runtime.requireStore();
       const state = useVault.getState();
       const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
       if (!workspace?.access || workspace.ownerId !== requireValue(state.bundle).id)
         throw new Error("共有を停止できるのは所有者だけです");
       const next = await rotateWorkspace(requireValue(state.bundle), this.runtime.keys, workspace);
-      await reauthenticate();
+      await reauthenticate(store);
       await api.v1.workspaces.stopSharing(workspace.id, {
         access: next.access,
         metadata: next.metadata,
@@ -320,6 +350,7 @@ export class VaultWorkspaces {
     if (!invitation) throw new Error("招待リンクまたはコードが不正です");
     const { id, token, secret } = invitation;
     await this.updateWorkspaces(async () => {
+      const store = this.runtime.requireStore();
       const epoch = this.runtime.lockGeneration;
       const preview = await api.v1.workspaces.invitations.preview({ id, token });
       const workspace = v.parse(workspaceSchema, preview);
@@ -349,10 +380,10 @@ export class VaultWorkspaces {
         }
         this.actions().assertNotLocked(epoch);
         await api.v1.workspaces.join({ id, token, access });
-        await db.meta.put({
+        await store.meta.put({
           key: "workspaces",
           value: [
-            ...(await this.cachedWorkspaces()).filter((w) => w.id !== candidate.id),
+            ...(await this.cachedWorkspaces(store)).filter((w) => w.id !== candidate.id),
             candidate,
           ],
         });

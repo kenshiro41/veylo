@@ -2,8 +2,8 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   checkApproval,
+  closeAccountStore,
   connect,
-  db,
   lockVault,
   openVault,
   save,
@@ -16,7 +16,7 @@ import { withSyncLock } from "../packages/sync/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody, requestPath } from "./fixtures/http";
 import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, initial } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -37,9 +37,9 @@ it("serializes stream catch-up with synchronize using the browser-wide veylo-syn
 it("handles BroadcastChannel lock during sync without committing remote pull", async () => {
   const item = createItem();
   await save(item);
-  const stored = await db.items.get(item.id);
+  const stored = await currentDb().items.get(item.id);
   if (!stored) throw new Error("Expected saved item in IndexedDB");
-  await db.queue.clear();
+  await currentDb().queue.clear();
 
   let releasePull!: () => void;
   const blocked = new Promise<void>((resolve) => {
@@ -70,13 +70,13 @@ it("handles BroadcastChannel lock during sync without committing remote pull", a
     await expect(syncing).rejects.toThrow("ロック");
     channel.close();
   }
-  expect(await db.meta.get("cursor")).toBeUndefined();
+  expect(await currentDb().meta.get("cursor")).toBeUndefined();
 });
 
 it("clears unbundled accountId when BroadcastChannel session change hits expired session", async () => {
   await lockVault();
-  await db.meta.delete("bundle");
-  await db.meta.delete("pendingKeys");
+  await currentDb().meta.delete("bundle");
+  await currentDb().meta.delete("pendingKeys");
   useVault.setState({
     bundle: undefined,
     pendingKeys: undefined,
@@ -122,20 +122,20 @@ it("switches safely across Account A -> rejected Account B -> Account A while pr
   );
 
   expect(await checkApproval()).toBe(true);
-  await db.queue.clear();
+  await currentDb().queue.clear();
   await save(itemA);
-  const retainedId = (await db.queue.toArray())[0].id;
+  const retainedId = (await currentDb().queue.toArray())[0].id;
 
   activeCloudUser = accountB;
   await expect(checkApproval()).rejects.toThrow("別のアカウント");
   expect(useVault.getState().session).toBeNull();
-  expect((await db.queue.toArray())[0].id).toBe(retainedId);
+  expect((await currentDb().queue.toArray())[0].id).toBe(retainedId);
 
   activeCloudUser = accountA;
   await expect(checkApproval()).resolves.toBe(true);
   expect(useVault.getState().session?.userId).toBe(accountA);
   expect(eventsA.at(-1)?.mutationId).toBe(retainedId);
-  expect(await db.queue.count()).toBe(0);
+  expect(await currentDb().queue.count()).toBe(0);
   await lockVault();
   await openVault(initial.recoveryKey, true);
   expect(useVault.getState().items).toEqual([itemA]);
@@ -143,7 +143,7 @@ it("switches safely across Account A -> rejected Account B -> Account A while pr
 
 it("handles unbundled Account A -> Account B -> Account A session transitions cleanly", async () => {
   await lockVault();
-  await db.meta.delete("bundle");
+  closeAccountStore();
   useVault.setState({ bundle: undefined, phase: "setup", accountId: undefined });
   const accountA = crypto.randomUUID();
   const accountB = crypto.randomUUID();
@@ -169,7 +169,7 @@ it("handles unbundled Account A -> Account B -> Account A session transitions cl
   expect(useVault.getState().accountId).toBe(accountA);
   serverUser = null;
   expect(await checkApproval()).toBe(false);
-  await db.meta.delete("userId");
+  closeAccountStore();
   useVault.setState({ accountId: undefined });
   serverUser = accountB;
   expect(await checkApproval()).toBe(false);
@@ -177,7 +177,7 @@ it("handles unbundled Account A -> Account B -> Account A session transitions cl
   expect(useVault.getState().session?.userId).toBe(accountB);
   serverUser = null;
   expect(await checkApproval()).toBe(false);
-  await db.meta.delete("userId");
+  closeAccountStore();
   useVault.setState({ accountId: undefined });
   serverUser = accountA;
   expect(await checkApproval()).toBe(false);

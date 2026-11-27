@@ -1,18 +1,42 @@
 import * as v from "valibot";
 import { afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
-import { db, lockVault, openVault, useVault } from "@/application/vault.client";
+import {
+  activeStore,
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  useVault,
+} from "@/application/vault.client";
 import { setup } from "../packages/crypto/src/index";
-import { type SyncEvent, eventSchema, pullSchema } from "../packages/shared/src/index";
+import {
+  requireValue,
+  type SyncEvent,
+  eventSchema,
+  pullSchema,
+} from "../packages/shared/src/index";
+import { deleteAllAccountStores, registerAccount } from "../packages/storage/src/index";
 import { jsonBody, requestPath } from "./fixtures/http";
 export const password = "vault behavior test master password";
 export let initial: Awaited<ReturnType<typeof setup>>;
+export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
   initial = await setup(password);
 };
 const beforeEachFixture2 = async () => {
-  await db.open();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
-  await db.meta.put({ key: "bundle", value: initial.bundle });
+  await deleteAllAccountStores();
+  const store = await openAccountStore(initial.bundle.id);
+  registerAccount(initial.bundle.id, "local", true);
+  useVault.setState(
+    {
+      ...useVault.getInitialState(),
+      phase: "setup",
+      accountId: initial.bundle.id,
+      hasLocalVault: true,
+    },
+    true,
+  );
+  await store.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(initial.recoveryKey, true);
 };
 const afterEachFixture3 = async () => {
@@ -21,7 +45,8 @@ const afterEachFixture3 = async () => {
   try {
     await lockVault();
   } finally {
-    await db.delete();
+    closeAccountStore();
+    await deleteAllAccountStores();
     useVault.setState(useVault.getInitialState(), true);
   }
 };
@@ -34,7 +59,7 @@ export function mockApi(
     const method = init?.method ?? "GET";
     const data =
       input === "/api/workspaces" && method === "GET"
-        ? ((await db.meta.get("workspaces"))?.value ?? [])
+        ? ((await activeStore()?.meta.get("workspaces"))?.value ?? [])
         : await handler(path, init?.body ? jsonBody(init) : undefined, method);
     return data;
   };

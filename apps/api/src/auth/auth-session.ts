@@ -55,14 +55,14 @@ async function loginSessionResponse(
 
 export async function loginSession(params: {
   c: Ctx;
-  ch: { deviceId: string; challenge: string };
+  ch: { userId: string | null; deviceId: string; challenge: string };
   deviceProof: DeviceProof;
   credential: { id: string; userId: string; counter: number };
   newCounter: number;
 }) {
   const { c, ch, deviceProof, credential, newCounter } = params;
   const db = accounts(c);
-  const { reusable, verifiedKeys } = await prepareLoginDevice({
+  const { reusable, entries, verifiedKeys } = await prepareLoginDevice({
     c,
     userId: credential.userId,
     ch,
@@ -75,6 +75,7 @@ export async function loginSession(params: {
     userId: credential.userId,
     deviceId: ch.deviceId,
     reusable,
+    entries,
     verifiedKeys,
   });
   const now = Date.now();

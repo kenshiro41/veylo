@@ -1,6 +1,11 @@
+import { estimateBackupSize } from "@/application/backup/backup.client";
+import {
+  listDevicesAndRememberRevocations as listAccountDevices,
+  rotationRecipients as getRotationRecipients,
+} from "@/application/devices/device-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { VaultRuntime } from "@/application/vault-state.client";
-export { db, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
+export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
 export { reauthenticate } from "@/application/account/passkeys.client";
 export { generateRecoveryKey } from "@veylo/crypto";
 import { VaultAccount } from "@/application/account/vault-account.client";
@@ -28,6 +33,8 @@ const actions: VaultActions = {
   initialize: lifecycleActions.initialize,
   isOfflineOrUnauthenticated: lifecycleActions.isOfflineOrUnauthenticated,
   initializeVault: lifecycleActions.initializeVault,
+  openLocalAccount: lifecycleActions.openLocalAccount,
+  closeLocalAccount: lifecycleActions.closeLocalAccount,
   createVault: lifecycleActions.createVault,
   createSyncedVault: lifecycleActions.createSyncedVault,
   openVault: lifecycleActions.openVault,
@@ -109,6 +116,11 @@ const actions: VaultActions = {
   backup: accountActions.backup,
   restore: accountActions.restore,
   disconnect: accountActions.disconnect,
+  logout: accountActions.logout,
+  handleRemoteLogoutStart: accountActions.handleRemoteLogoutStart,
+  handleRemoteLogout: accountActions.handleRemoteLogout,
+  deleteLocalData: accountActions.deleteLocalData,
+  handleRemoteDeleteLocal: accountActions.handleRemoteDeleteLocal,
   lockRevokedDevice: accountActions.lockRevokedDevice,
   clearCloudSession: accountActions.clearCloudSession,
   history: historyActions.history,
@@ -202,10 +214,43 @@ export const {
   discardQuarantinedAttachment,
   rotate,
   disconnect,
+  logout,
+  deleteLocalData,
+  openLocalAccount,
+  closeLocalAccount,
 } = actions;
+
+export const estimateLocalBackupSize = () => estimateBackupSize(runtime.requireStore());
+export const rotationRecipients = () => getRotationRecipients(runtime.requireStore());
+export const listDevicesAndRememberRevocations = (userId?: string, signal?: AbortSignal) =>
+  listAccountDevices(runtime.requireStore(userId), userId, signal);
+export const activeStore = () => runtime.store;
+export const openAccountStore = (accountId: string) => runtime.openStore(accountId);
+export const closeAccountStore = () => runtime.closeStore();
+
+function handleLockChannelEvent(data: unknown) {
+  const stringActions: Record<string, () => Promise<unknown>> = {
+    lock: () => actions.lockVault(false, false),
+    session: () => actions.checkApproval(),
+    "device-revoked": () => actions.lockRevokedDevice(false, false),
+  };
+  if (typeof data === "string") {
+    stringActions[data]?.().catch(actions.report);
+    return;
+  }
+  if (typeof data !== "object" || data === null || !("type" in data)) return;
+  const payload = data as { type?: unknown; accountId?: unknown };
+  const accountId = typeof payload.accountId === "string" ? payload.accountId : undefined;
+  const accountHandlers: Record<string, () => Promise<unknown>> = {
+    "logout-start": () => actions.handleRemoteLogoutStart(accountId),
+    logout: () => actions.handleRemoteLogout(accountId),
+    "delete-local": () => actions.handleRemoteDeleteLocal(accountId),
+  };
+  if (typeof payload.type === "string") {
+    accountHandlers[payload.type]?.().catch(actions.report);
+  }
+}
+
 runtime.lockChannel?.addEventListener("message", (event) => {
-  if (event.data === "lock") actions.lockVault(false, false).catch(actions.report);
-  if (event.data === "session") actions.checkApproval().catch(actions.report);
-  if (event.data === "device-revoked")
-    actions.lockRevokedDevice(false, false).catch(actions.report);
+  handleLockChannelEvent(event.data);
 });

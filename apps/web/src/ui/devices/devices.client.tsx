@@ -1,7 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
-import { listDevicesAndRememberRevocations } from "@/application/devices/device-rotation.client";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   addPasskey,
@@ -9,6 +8,9 @@ import {
   checkApproval,
   connect,
   disconnect,
+  isCloudAccount,
+  listDevicesAndRememberRevocations,
+  logout,
   rejectDevice,
   revokeDevice,
   syncNow,
@@ -40,13 +42,14 @@ async function loadDeviceSettings(userId?: string, signal?: AbortSignal) {
   return { devices, sessionCount: sessions.length };
 }
 
-function useDeviceSettingsModel() {
+function useDeviceSettingsModel(close: () => void) {
   const cloud = useVault((state) => !!state.session);
   const approved = useVault((state) => state.session?.approved && !state.approvalRequest);
   const { busy, message, perform } = useAsyncAction();
   const login = () => perform(() => connect("login"));
   const verifyApproval = () => perform(checkApproval);
   const endSession = () => perform(disconnect);
+  const signOut = () => perform(logout, "", close);
   return {
     cloud,
     approved,
@@ -56,13 +59,14 @@ function useDeviceSettingsModel() {
     login,
     verifyApproval,
     endSession,
+    signOut,
   };
 }
 
 export default function DeviceSettings({ close }: { close: () => void }) {
-  const registered = useVault((state) => !!state.accountId || !!state.bundle?.passkeyAccess);
-  const { cloud, approved, busy, message, perform, login, verifyApproval, endSession } =
-    useDeviceSettingsModel();
+  const registered = useVault(isCloudAccount);
+  const { cloud, approved, busy, message, perform, login, verifyApproval, endSession, signOut } =
+    useDeviceSettingsModel(close);
   return (
     <>
       <div className="settings-banner">
@@ -81,15 +85,19 @@ export default function DeviceSettings({ close }: { close: () => void }) {
         </div>
       </div>
       {!cloud ? (
-        <>
+        <div className="modal-actions">
           {!registered && <EnableSync busy={busy} perform={perform} />}
           <Button label="パスキーでログイン" isLoading={busy} onClick={login} />
-        </>
+          {registered && <Button label="ログアウト" isLoading={busy} onClick={signOut} />}
+        </div>
       ) : !approved ? (
         <>
           <PendingDeviceApproval />
-          <Button label="承認状態を確認" isLoading={busy} onClick={verifyApproval} />
-          <Button label="セッションを終了" isLoading={busy} onClick={endSession} />
+          <div className="modal-actions">
+            <Button label="承認状態を確認" isLoading={busy} onClick={verifyApproval} />
+            <Button label="セッションを終了" isLoading={busy} onClick={endSession} />
+            <Button label="ログアウト" isLoading={busy} onClick={signOut} />
+          </div>
         </>
       ) : (
         <ApprovedDevices close={close} busy={busy} perform={perform} />
@@ -157,8 +165,9 @@ function createSessionActions({
   currentDeviceId: string | undefined;
 }) {
   const sync = () => perform(syncNow, "同期を実行しました");
-  const logout = () => perform(disconnect, "", close);
+  const endSession = () => perform(disconnect, "", close);
   const revokeAllSessions = () => perform(() => disconnect(true), "", close);
+  const signOut = () => perform(logout, "", close);
   const registerSpare = () =>
     perform(async () => {
       await addPasskey();
@@ -166,7 +175,7 @@ function createSessionActions({
         queryKey: queryKeys.passkeys(userId, currentDeviceId),
       });
     }, "予備のパスキーを登録しました");
-  return { sync, logout, revokeAllSessions, registerSpare };
+  return { sync, logout: endSession, revokeAllSessions, signOut, registerSpare };
 }
 
 function useDeviceSettingsQueries(userId?: string, currentDeviceId?: string) {
@@ -323,8 +332,9 @@ function ApprovedDevices({
     confirmation,
     changeApprovalInput,
     sync,
-    logout,
+    logout: endSession,
     revokeAllSessions,
+    signOut,
     registerSpare,
     rows,
   } = useApprovedDevicesModel({ close, perform });
@@ -337,8 +347,9 @@ function ApprovedDevices({
           isDisabled={!readyToSync}
           onClick={sync}
         />
-        <Button label="セッションを終了" onClick={logout} />
+        <Button label="セッションを終了" onClick={endSession} />
         <Button label="すべてのセッションを終了" isLoading={busy} onClick={revokeAllSessions} />
+        <Button label="ログアウト" isLoading={busy} onClick={signOut} />
       </div>
       <DevicePairing />
       <PasskeyMigration />

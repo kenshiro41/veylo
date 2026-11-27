@@ -16,6 +16,7 @@ import {
   consumeChallenge,
   issueChallenge,
 } from "../devices/device-proof";
+import { lookupCookieDevices, upsertDeviceCookieToken } from "./device-cookie";
 import { registrationOptions, verifiedCredential } from "./passkey-credential";
 
 const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>();
@@ -65,6 +66,7 @@ export async function registerVerify(c: Ctx) {
   const sessionToken = randomToken();
   const deviceToken = randomToken();
   const previous = getCookie(c, cookieName(c, "session"));
+  const existingCookies = await lookupCookieDevices(c);
   await accounts(c).register({
     bundle,
     deviceId: ch.deviceId,
@@ -80,6 +82,6 @@ export async function registerVerify(c: Ctx) {
     credential: { ...credential, name: passkeyName ?? "" },
   });
   cookie(c, "session", sessionToken, SESSION_LIFETIME / 1000);
-  cookie(c, "device", deviceToken, 365 * 86400);
+  upsertDeviceCookieToken(c, bundle.id, deviceToken, existingCookies);
   return c.json({ userId: bundle.id, deviceId: ch.deviceId, approved: true });
 }

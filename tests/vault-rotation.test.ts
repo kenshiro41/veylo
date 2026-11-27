@@ -2,7 +2,6 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   connect,
-  db,
   disconnect,
   lockVault,
   openVault,
@@ -26,7 +25,7 @@ import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it.each([false, true])(
   "upgrades offline edits and attachments after rotation, including lost uploads: %s",
@@ -40,7 +39,7 @@ it.each([false, true])(
       1,
       new Uint8Array([7, 8, 9]),
     );
-    await db.attachments.put({ id: original.id, asset: original, uploaded: 0 });
+    await currentDb().attachments.put({ id: original.id, asset: original, uploaded: 0 });
     const next = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
     let fail = !alreadyUploaded;
     const events: SyncEvent[] = [];
@@ -68,18 +67,18 @@ it.each([false, true])(
     useVault.setState({ session: testSession() });
     await syncNow();
     expect(useVault.getState().phase).toBe("locked");
-    expect((await db.queue.toArray())[0].item.keyVersion).toBe(1);
+    expect((await currentDb().queue.toArray())[0].item.keyVersion).toBe(1);
     await openVault(initial.recoveryKey, true);
     if (fail) {
       await expect(syncNow()).rejects.toThrow("upload interrupted");
-      expect(await db.queue.count()).toBe(1);
-      expect((await db.attachments.get(original.id))?.uploaded).toBe(0);
+      expect(await currentDb().queue.count()).toBe(1);
+      expect((await currentDb().attachments.get(original.id))?.uploaded).toBe(0);
       fail = false;
     }
     await syncNow();
-    expect(await db.queue.count()).toBe(0);
+    expect(await currentDb().queue.count()).toBe(0);
     expect(useVault.getState().items).toEqual([item]);
-    const stored = requireValue(await db.attachments.get(original.id));
+    const stored = requireValue(await currentDb().attachments.get(original.id));
     expect(stored).toMatchObject({
       uploaded: 1,
       asset: { id: original.id, keyVersion: alreadyUploaded ? 1 : 2 },
@@ -98,7 +97,7 @@ it.each([false, true])(
 it("recovers an unacknowledged old-key write through a conflict after rotation", async () => {
   const item = createItem();
   await save(item);
-  const original = requireValue(await db.items.get(item.id)).item;
+  const original = requireValue(await currentDb().items.get(item.id)).item;
   const vault = initial.bundle.vaults[0];
   const next = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
   const events = [syncEvent(original)];
@@ -128,10 +127,13 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
   await openVault(initial.recoveryKey, true);
   await syncNow();
   expect(events).toHaveLength(2);
-  expect(await db.queue.count()).toBe(0);
-  expect(await db.conflicts.count()).toBe(0);
+  expect(await currentDb().queue.count()).toBe(0);
+  expect(await currentDb().conflicts.count()).toBe(0);
   expect(useVault.getState().items).toEqual([item]);
-  expect(await db.items.get(item.id)).toMatchObject({ version: 2, item: { keyVersion: 2 } });
+  expect(await currentDb().items.get(item.id)).toMatchObject({
+    version: 2,
+    item: { keyVersion: 2 },
+  });
 });
 it("disconnects the cloud session while keeping local data", async () => {
   await save(createItem());
@@ -146,7 +148,7 @@ it("disconnects the cloud session while keeping local data", async () => {
     session: null,
     syncStatus: "この端末に保存",
   });
-  expect(await db.items.count()).toBe(1);
+  expect(await currentDb().items.count()).toBe(1);
 });
 it.each([
   [new ApiError(401, {}), "ログイン"],
@@ -161,7 +163,7 @@ it.each([
 });
 it("refuses password verification and registration when no vault exists", async () => {
   await lockVault();
-  await db.meta.delete("bundle");
+  await currentDb().meta.delete("bundle");
   useVault.setState({ bundle: undefined });
   await expect(verifyMaster(password)).rejects.toThrow("保管庫がありません");
   await expect(connect("register")).rejects.toThrow("先に");

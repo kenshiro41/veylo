@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { tokenHash } from "@veylo/auth";
 import { type Ctx, accounts, cookieName } from "../context";
 import { deviceName } from "../devices/device-name";
+import { readDeviceTokens } from "./device-cookie";
 import { requiresTurnstileAlways, verifyHumanClearance } from "./turnstile";
 
 const pendingAllowedPaths = new Set([
@@ -15,7 +16,7 @@ const pendingAllowedPaths = new Set([
 ]);
 
 async function isRevokedCookieDevice(c: Ctx) {
-  const token = getCookie(c, cookieName(c, "device"));
+  const token = readDeviceTokens(c)[0];
   if (!token) return false;
   const device = await accounts(c).deviceByTokenHash(await tokenHash(token));
   return device?.status === "revoked";

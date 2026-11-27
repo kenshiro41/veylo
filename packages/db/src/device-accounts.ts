@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type DeviceKeyGrant } from "@veylo/shared";
 import { deviceRoomSession, hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
@@ -30,6 +30,11 @@ function recoverGrantMatches(grant: DeviceKeyGrant | undefined, deviceId: string
 export class D1DeviceRepository extends D1VaultRepository {
   deviceByTokenHash(hash: string) {
     return this.db.select().from(devices).where(eq(devices.tokenHash, hash)).get();
+  }
+
+  devicesByTokenHashes(hashes: string[]) {
+    if (!hashes.length) return Promise.resolve([]);
+    return this.db.select().from(devices).where(inArray(devices.tokenHash, hashes)).all();
   }
 
   deviceById(userId: string, deviceId: string) {

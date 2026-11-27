@@ -5,15 +5,20 @@ vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
-import { registerFixtureHooks, passkey, initial } from "@/application/account/vault-auth.fixture";
+import {
+  currentDb,
+  registerFixtureHooks,
+  passkey,
+  initial,
+} from "@/application/account/vault-auth.fixture";
 import {
   connect,
   connectKeys,
   checkApproval,
   disconnect,
-  db,
   initialize,
   lockVault,
+  openAccountStore,
   pollSync,
   report,
   save,
@@ -102,18 +107,18 @@ it.each(["retry", "logout"])(
         session: { approved: true },
         syncStatus: "同期を再試行します",
       });
-      expect(await db.queue.count()).toBe(1);
+      expect(await currentDb().queue.count()).toBe(1);
       await syncNow();
       expect(useVault.getState().syncStatus).toBe("同期済み");
-      expect(await db.queue.count()).toBe(0);
+      expect(await currentDb().queue.count()).toBe(0);
     } else {
       await logout;
       expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
       expect(useVault.getState().session).toBeNull();
-      expect(await db.queue.count()).toBe(1);
+      expect(await currentDb().queue.count()).toBe(1);
     }
-    expect(await db.items.count()).toBe(1);
-    expect(await db.bundle()).toEqual(initial.bundle);
+    expect(await currentDb().items.count()).toBe(1);
+    expect(await currentDb().bundle()).toEqual(initial.bundle);
   },
 );
 const authOpts = {
@@ -134,7 +139,7 @@ it("reauthenticates before ending all cloud sessions and retains local keys", as
     "/api/sessions/revoke",
   ]);
   expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
 });
 it("keeps the current session when ending all sessions is cancelled", async () => {
   useVault.setState({ session: testSession() });
@@ -169,7 +174,7 @@ it("checks the entire session, handles approval changes and keeps cached data on
   fetch.mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
   expect(await checkApproval()).toBe(false);
   expect(useVault.getState().session).toBeNull();
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
 });
 it("discards a key response that arrives after the session ended", async () => {
   const session = testSession();
@@ -182,7 +187,7 @@ it("discards a key response that arrives after the session ended", async () => {
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
   response.resolve(Response.json({ bundle: initial.bundle, version: 5 }));
   await keys;
-  expect(await db.meta.get("keyVersion")).toBeUndefined();
+  expect(await currentDb().meta.get("keyVersion")).toBeUndefined();
   expect(useVault.getState().session).toBeNull();
 });
 it.each([new TypeError("network unavailable"), new DOMException("timeout", "TimeoutError")])(
@@ -239,7 +244,7 @@ it.each(["bundle", "bound-user"])(
   async (kind) => {
     useVault.setState({ session: testSession() });
     const foreign = crypto.randomUUID();
-    if (kind === "bound-user") await db.meta.put({ key: "userId", value: foreign });
+    if (kind === "bound-user") await currentDb().meta.put({ key: "userId", value: foreign });
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(Response.json(authOpts))
@@ -254,8 +259,10 @@ it.each(["bundle", "bound-user"])(
     vi.stubGlobal("fetch", fetch);
     await expect(connect("login")).rejects.toThrow("別のアカウント");
     expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
-    expect(await db.bundle()).toEqual(initial.bundle);
-    expect((await db.meta.get("userId"))?.value).toBe(kind === "bundle" ? undefined : foreign);
+    expect(await currentDb().bundle()).toEqual(initial.bundle);
+    expect((await currentDb().meta.get("userId"))?.value).toBe(
+      kind === "bundle" ? undefined : foreign,
+    );
     expect(useVault.getState().session).toBeNull();
   },
 );
@@ -299,9 +306,10 @@ async function seedPasskeyVault(mode: "prf" | "grant") {
   created.vakBytes.fill(0);
   created.keys.clear();
   await lockVault();
-  await db.meta.put({ key: "bundle", value: bundle });
-  await db.meta.put({ key: "userId", value: bundle.id });
-  await db.meta.put({ key: "deviceIdentity", value: pair });
+  const store = await openAccountStore(bundle.id);
+  await store.meta.put({ key: "bundle", value: bundle });
+  await store.meta.put({ key: "userId", value: bundle.id });
+  await store.meta.put({ key: "deviceIdentity", value: pair });
   useVault.setState({
     bundle,
     phase: "locked",
@@ -413,9 +421,15 @@ it("shows grant-aware unlock guidance when pending transitions to approved while
   const synced = await setupSyncedVault(generateRecoveryKey());
   const pending = { ...testSession(false), userId: synced.bundle.id, hasGrant: false };
   await lockVault();
-  await db.meta.put({ key: "bundle", value: synced.bundle });
-  await db.meta.put({ key: "userId", value: synced.bundle.id });
-  useVault.setState({ bundle: synced.bundle, phase: "locked", session: pending });
+  const store = await openAccountStore(synced.bundle.id);
+  await store.meta.put({ key: "bundle", value: synced.bundle });
+  await store.meta.put({ key: "userId", value: synced.bundle.id });
+  useVault.setState({
+    bundle: synced.bundle,
+    accountId: synced.bundle.id,
+    phase: "locked",
+    session: pending,
+  });
 
   let hasGrant = false;
   const fetch = vi.fn(async (path: string) => {

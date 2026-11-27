@@ -9,7 +9,15 @@ import {
   readPage,
   snapshotPage,
 } from "@/application/pages/page-crdt.client";
-import { db, lockVault, openVault, save, syncNow, useVault } from "@/application/vault.client";
+import {
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  save,
+  syncNow,
+  useVault,
+} from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
   MAX_ITEM_PLAINTEXT_BYTES,
@@ -29,11 +37,12 @@ import {
   mutationSchema,
   recordSchema,
 } from "../packages/shared/src/index";
+import { deleteAllAccountStores, registerAccount } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { initial, mockApi, password, registerFixtureHooks } from "./vault.fixture";
+import { currentDb, initial, mockApi, password, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -132,7 +141,7 @@ async function sealRawItemPayload(
 it("recovers from lost ACK via idempotent retry and preserves concurrent edits", async () => {
   const item = { ...createItem(), blocks: [paragraph("p1", "initial")] };
   await save(item);
-  const queued = requireValue((await db.queue.toArray())[0]);
+  const queued = requireValue((await currentDb().queue.toArray())[0]);
   const events: SyncEvent[] = [];
   let dropAck = true;
   const attempts = installCasMock(events, {
@@ -145,13 +154,13 @@ it("recovers from lost ACK via idempotent retry and preserves concurrent edits",
 
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("Simulated network drop");
-  expect(await db.queue.get(queued.id)).toBeDefined();
+  expect(await currentDb().queue.get(queued.id)).toBeDefined();
 
   // Retry the exact same mutationId after lost ACK (idempotent replay on server).
   await syncNow();
   expect(attempts()).toBe(2);
   expect(events).toHaveLength(1);
-  expect(await db.queue.count()).toBe(0);
+  expect(await currentDb().queue.count()).toBe(0);
 
   // Concurrent local edit entering queue during a lost ACK resolves cleanly via 409 merge.
   dropAck = true;
@@ -159,8 +168,8 @@ it("recovers from lost ACK via idempotent retry and preserves concurrent edits",
   await expect(syncNow()).rejects.toThrow("Simulated network drop");
   await save({ ...item, title: "concurrent edit after lost ack" });
   await syncNow();
-  expect(await db.queue.count()).toBe(0);
-  expect(await db.conflicts.count()).toBe(0);
+  expect(await currentDb().queue.count()).toBe(0);
+  expect(await currentDb().conflicts.count()).toBe(0);
   expect(useVault.getState().items[0].title).toBe("concurrent edit after lost ack");
 });
 
@@ -195,9 +204,9 @@ it("handles out-of-order and duplicate events idempotently without timestamp rel
   await syncNow();
   expect(useVault.getState().items[0].title).toBe("v2");
   // Duplicate delivery on already-applied revision is idempotent.
-  await db.apply(ev2);
+  await currentDb().apply(ev2);
   await syncNow();
-  expect((await db.items.get(baseItem.id))?.version).toBe(2);
+  expect((await currentDb().items.get(baseItem.id))?.version).toBe(2);
   expect(useVault.getState().items[0].title).toBe("v2");
 });
 
@@ -206,7 +215,7 @@ it("auto-merges 409 conflicts between two devices regardless of updatedAt order"
   const key = vaultKey(vault.id);
   const item = { ...createItem(), blocks: [paragraph("p1", "hello")] };
   await save(item);
-  const baseRow = requireValue(await db.items.get(item.id));
+  const baseRow = requireValue(await currentDb().items.get(item.id));
   const remotePage = loadPage(await decryptItem(key, baseRow.item), baseRow.item.revisionId);
   prepareBody(remotePage);
   editPage(remotePage, {
@@ -220,14 +229,14 @@ it("auto-merges 409 conflicts between two devices regardless of updatedAt order"
 
   const events = [syncEvent(remoteItem, 1, 1)];
   await save({ ...item, favorite: true });
-  const localRow = requireValue(await db.items.get(item.id));
+  const localRow = requireValue(await currentDb().items.get(item.id));
   expect(localRow.item.updatedAt).toBeGreaterThan(remoteItem.updatedAt);
 
   installCasMock(events);
   useVault.setState({ session: testSession() });
   await syncNow();
-  expect(await db.conflicts.count()).toBe(0);
-  expect(await db.queue.count()).toBe(0);
+  expect(await currentDb().conflicts.count()).toBe(0);
+  expect(await currentDb().queue.count()).toBe(0);
   const head = requireValue(events.at(-1));
   const merged = await decryptItem(key, head.item);
   expect(merged).toMatchObject({ favorite: true, tags: ["remote-tag"], crdt: { v: 2 } });
@@ -241,7 +250,7 @@ it("recovers cleanly after 50 offline remote revisions and concurrent local edit
   const key = vaultKey(vault.id);
   const item = { ...createItem(), blocks: [paragraph("p1", "start")] };
   await save(item);
-  const baseRow = requireValue(await db.items.get(item.id));
+  const baseRow = requireValue(await currentDb().items.get(item.id));
   const peerDoc = loadPage(await decryptItem(key, baseRow.item), baseRow.item.revisionId);
   prepareBody(peerDoc);
   const events: SyncEvent[] = [syncEvent(baseRow.item, 1, 1)];
@@ -258,8 +267,8 @@ it("recovers cleanly after 50 offline remote revisions and concurrent local edit
   }
   peerDoc.doc.destroy();
 
-  await db.items.put({ ...baseRow, version: 1 });
-  await db.queue.clear();
+  await currentDb().items.put({ ...baseRow, version: 1 });
+  await currentDb().queue.clear();
   await save({ ...item, title: "offline local title" });
 
   installCasMock(events);
@@ -267,7 +276,7 @@ it("recovers cleanly after 50 offline remote revisions and concurrent local edit
   await syncNow();
   const serverHead = requireValue(events.at(-1));
   expect(serverHead.version).toBe(52);
-  expect(await db.queue.count()).toBe(0);
+  expect(await currentDb().queue.count()).toBe(0);
   expect(useVault.getState().items[0]).toMatchObject({
     title: "offline local title",
     tags: ["peer-tag"],
@@ -283,8 +292,8 @@ it("quarantines corrupt compressed payloads, unknown versions, and decompression
   const key = vaultKey(vault.id);
   const item = { ...createItem(), title: "safe local" };
   await save(item);
-  await db.queue.clear();
-  const baseRow = requireValue(await db.items.get(item.id));
+  await currentDb().queue.clear();
+  const baseRow = requireValue(await currentDb().items.get(item.id));
   const bomb = deflateSync(new Uint8Array(MAX_ITEM_PLAINTEXT_BYTES + 2048));
   const badPayloads = [
     new Uint8Array([0x00, 0x01, 0xff, 0xff]),
@@ -304,7 +313,7 @@ it("quarantines corrupt compressed payloads, unknown versions, and decompression
     );
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect((await db.items.get(item.id))?.item).toEqual(baseRow.item);
+    expect((await currentDb().items.get(item.id))?.item).toEqual(baseRow.item);
     expect(useVault.getState().error).toContain("隔離");
   }
 
@@ -334,7 +343,7 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   const rotatedKeys = await unlock(rotatedBundle, password);
   const k2 = requireValue(rotatedKeys.get(`${vault.id}:2`));
 
-  await db.meta.bulkPut([
+  await currentDb().meta.bulkPut([
     { key: "bundle", value: rotatedBundle },
     { key: "keyVersion", value: 2 },
   ]);
@@ -367,10 +376,12 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   verified.keys.clear();
 
   await lockVault();
-  await db.delete();
-  await db.open();
+  closeAccountStore();
+  await deleteAllAccountStores();
   const { backup } = await readBackup(backupJson, initial.recoveryKey, true);
-  await restoreMissing(db, backup);
+  const store = await openAccountStore(backup.bundle.id);
+  registerAccount(backup.bundle.id, "local", true);
+  await restoreMissing(store, backup);
   await openVault(initial.recoveryKey, true);
   const titles = useVault.getState().items.map((page) => page.title);
   expect(titles).toEqual(expect.arrayContaining(["v2 page", "legacy page", "v2 rotated"]));

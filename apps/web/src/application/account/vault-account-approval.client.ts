@@ -23,6 +23,7 @@ import {
 } from "@/application/vault-state.client";
 import { unwrapAccessKeyWithPasskey, unwrapVaultAccessKeyForDevice } from "@veylo/crypto";
 import { type KeyBundle, type Session, requireValue } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 
 const set = useVault.setState;
 
@@ -49,11 +50,12 @@ export class VaultAccountApproval {
   ) {}
 
   renewDeviceApproval = async () => {
+    const store = this.runtime.requireStore();
     const { session } = useVault.getState();
-    const identity = await loadDeviceIdentity();
-    if (!session || !identity || !(await loadApprovalRequest(session)))
+    const identity = await loadDeviceIdentity(store);
+    if (!session || !identity || !(await loadApprovalRequest(store, session)))
       throw new Error("端末の承認を開始するにはログインしてください");
-    const approvalRequest = await prepareApprovalRequest(session, identity, "renew");
+    const approvalRequest = await prepareApprovalRequest(store, session, identity, "renew");
     if (useVault.getState().session === session)
       set({ approvalRequest, approvalNotice: undefined });
   };
@@ -74,16 +76,23 @@ export class VaultAccountApproval {
   };
 
   private async openConfirmedDevice(session: Session, confirmation: string, epoch: number) {
-    const request = await loadApprovalRequest(session);
+    const store = this.runtime.requireStore();
+    const request = await loadApprovalRequest(store, session);
     if (!request) throw new Error("この端末の承認リクエストは確認済みか、有効ではありません");
-    const credential = await this.approvalCredential(session, epoch);
+    const credential = await this.approvalCredential(store, session, epoch);
     this.actions().assertNotLocked(epoch);
     await this.actions().connectKeys();
     this.actions().assertNotLocked(epoch);
-    const { keys, identity } = await this.confirmationTarget(session, request);
+    const { keys, identity } = await this.confirmationTarget(store, session, request);
     const keyVersion = requireValue(keys.bundle.passkeyAccess).keyVersion ?? 1;
     const claimed = await claimDeviceGrant(identity, keyVersion);
-    const pin = await verifyApprovalConfirmation(request, confirmation, claimed, keys);
+    const pin = await verifyApprovalConfirmation({
+      store,
+      request,
+      confirmation,
+      claimed,
+      keys,
+    });
     const vakBytes = await unwrapVaultAccessKeyForDevice({
       grant: claimed.grant,
       userId: request.userId,
@@ -95,13 +104,16 @@ export class VaultAccountApproval {
       if (credential) await this.verifyApprovalPrf(keys.bundle, credential, vakBytes);
       this.actions().assertNotLocked(epoch);
       await this.actions().openWithAccessKey(vakBytes, epoch, keys, { request, pin });
-      await maybeUploadSelfGrant(session, vakBytes, claimed.grant.accessKeyVersion, true);
+      await maybeUploadSelfGrant(store, session, vakBytes, {
+        accessKeyVersion: claimed.grant.accessKeyVersion,
+        replace: true,
+      });
     } finally {
       vakBytes.fill(0);
     }
   }
 
-  private async approvalCredential(session: Session, epoch: number) {
+  private async approvalCredential(store: LocalStore, session: Session, epoch: number) {
     const proof = this.runtime.pendingPasskey;
     if (
       proof?.epoch === epoch &&
@@ -109,12 +121,12 @@ export class VaultAccountApproval {
       proof.session.userId === session.userId
     )
       return proof.credential;
-    return assertPasskey(true);
+    return assertPasskey(true, store);
   }
 
-  private async confirmationTarget(session: Session, request: ApprovalRequest) {
-    const keys = await this.related().keys.pendingKeys();
-    const identity = await loadDeviceIdentity();
+  private async confirmationTarget(store: LocalStore, session: Session, request: ApprovalRequest) {
+    const keys = await this.related().keys.pendingKeys(store);
+    const identity = await loadDeviceIdentity(store);
     if (
       !keys ||
       identity?.deviceId !== request.deviceId ||

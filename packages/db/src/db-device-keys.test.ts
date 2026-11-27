@@ -34,6 +34,12 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
   const user = await register();
   const db = new D1AccountRepository(d1, user.sessionHash, 300_000);
   expect(await db.deviceByTokenHash(user.deviceHash)).toMatchObject({ id: user.deviceId });
+  expect(await db.devicesByTokenHashes([])).toEqual([]);
+  const otherUser = await register();
+  const matched = await db.devicesByTokenHashes([user.deviceHash, otherUser.deviceHash]);
+  expect(matched.map((entry) => entry.id).toSorted()).toEqual(
+    [user.deviceId, otherUser.deviceId].toSorted(),
+  );
   expect(
     await db.enrollDeviceKey(user.bundle.id, user.deviceId, {
       signPublicKey: pub,

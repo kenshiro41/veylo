@@ -88,14 +88,6 @@ export async function assertDeviceProof(
   };
 }
 
-export async function findCookieDevice(c: Ctx) {
-  const token = getCookie(c, cookieName(c, "device"));
-  if (!token) return;
-  const device = await accounts(c).deviceByTokenHash(await tokenHash(token));
-  if (!device || device.status === "revoked" || device.status === "rejected") return;
-  return device;
-}
-
 export function expectedDeviceKeys(device?: {
   signPublicKey: string | null;
   encryptPublicKey: string | null;

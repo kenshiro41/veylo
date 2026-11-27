@@ -94,7 +94,32 @@ export async function authorizeBrowser(
   await page.evaluate(
     (value) =>
       new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open("veylo-v1");
+        localStorage.setItem(
+          "veylo-accounts-v1",
+          JSON.stringify({
+            v: 1,
+            activeAccountId: value.id,
+            pendingLogoutAccountId: null,
+            accounts: [{ id: value.id, kind: "cloud", lastActiveAt: Date.now() }],
+          }),
+        );
+        const request = indexedDB.open(`veylo-account-${value.id}`, 10);
+        request.addEventListener("upgradeneeded", () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains("items")) db.createObjectStore("items", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("queue")) {
+            db.createObjectStore("queue", { keyPath: "id" }).createIndex("item.id", "item.id");
+          }
+          if (!db.objectStoreNames.contains("conflicts"))
+            db.createObjectStore("conflicts", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("revisions")) {
+            db.createObjectStore("revisions", { keyPath: "id" }).createIndex("itemId", "itemId");
+          }
+          if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: "key" });
+          if (!db.objectStoreNames.contains("attachments")) {
+            db.createObjectStore("attachments", { keyPath: "id" }).createIndex("uploaded", "uploaded");
+          }
+        });
         request.addEventListener(
           "error",
           () => reject(new Error("PERF could not open IndexedDB")),

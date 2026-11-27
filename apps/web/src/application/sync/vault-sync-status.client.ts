@@ -2,14 +2,20 @@ import * as v from "valibot";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { isDeviceRevokedError } from "@/application/vault-core.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { ApiError } from "@veylo/api-client";
 import {
+  type Session,
   type SyncStatus,
   idSchema,
   syncFingerprint,
   workspaceFingerprint,
   type StreamUpdate,
 } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
+
+const set = useVault.setState;
 
 export function selectedPageId(selected: string | null): string | null {
   return selected && v.safeParse(idSchema, selected).success ? selected : null;
@@ -32,22 +38,25 @@ export class VaultSyncStatus {
   ) {}
 
   async syncCursor(workspaceId?: string) {
+    const store = this.runtime.requireStore();
     return Number(
-      (await db.meta.get(workspaceId ? `cursor:${workspaceId}` : "cursor"))?.value ?? 0,
+      (await store.meta.get(workspaceId ? `cursor:${workspaceId}` : "cursor"))?.value ?? 0,
     );
   }
 
   syncHint = async (cursor: number, workspaceId?: string) => {
+    const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     if (cursor <= (await this.syncCursor(workspaceId))) return;
-    if (this.actions().isOpenGeneration(epoch)) this.syncInBackground({ work: { cursor } });
+    if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration)
+      this.syncInBackground({ work: { cursor } });
   };
 
-  private async localMetadata() {
+  private async localMetadata(store: LocalStore) {
     const [keyVersion, bundle, list] = await Promise.all([
-      db.meta.get("keyVersion"),
-      db.bundle(),
-      this.actions().cachedWorkspaces(),
+      store.meta.get("keyVersion"),
+      store.bundle(),
+      this.actions().cachedWorkspaces(store),
     ]);
     const [keys, workspaces] = await Promise.all([
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
@@ -58,16 +67,19 @@ export class VaultSyncStatus {
 
   syncStatus = async (status: SyncStatus, vaultId: string, workspaceId?: string) => {
     if (!status.selective) return this.syncLegacyStatus(status, workspaceId);
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const selected = selectedPageId(useVault.getState().selected);
     const [cursor, metadata, pending, pendingName, version] = await Promise.all([
-      navigationCursor(vaultId),
-      this.localMetadata(),
-      db.queue.count(),
-      db.meta.get("workspaceNamePending"),
-      selected ? pageVersion(vaultId, selected) : 0,
+      navigationCursor(store, vaultId),
+      this.localMetadata(store),
+      store.queue.count(),
+      store.meta.get("workspaceNamePending"),
+      selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
-    if (!this.actions().isOpenGeneration(epoch)) return;
+    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+      return;
     const workspaces = metadata.workspaces !== status.workspaces || !!pendingName;
     const work = {
       keys: metadata.keys !== status.keys,
@@ -77,23 +89,26 @@ export class VaultSyncStatus {
     };
     if (pending || Object.values(work).some(Boolean)) {
       const workspaceList = await reportedWorkspaces(status, pendingName);
-      if (this.actions().isOpenGeneration(epoch))
+      if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration)
         this.syncInBackground({ work: { ...work, workspaceList } });
     }
   };
 
   private async syncLegacyStatus(status: SyncStatus, workspaceId?: string) {
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const [cursor, metadata, pending, pendingName, bundle] = await Promise.all([
       this.syncCursor(workspaceId),
-      this.localMetadata(),
-      db.queue.count(),
-      db.meta.get("workspaceNamePending"),
-      db.bundle(),
+      this.localMetadata(store),
+      store.queue.count(),
+      store.meta.get("workspaceNamePending"),
+      store.bundle(),
     ]);
     const ids = workspaceId ? [workspaceId] : (bundle?.vaults ?? []).map(({ id }) => id);
-    const heads = await db.meta.bulkGet(ids.map((id) => `sync-head:${id}`));
-    if (!this.actions().isOpenGeneration(epoch)) return;
+    const heads = await store.meta.bulkGet(ids.map((id) => `sync-head:${id}`));
+    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+      return;
     const head = Math.max(cursor, ...heads.map((row) => Number(row?.value ?? 0)));
     const work = {
       keys: metadata.keys !== status.keys,
@@ -108,4 +123,72 @@ export class VaultSyncStatus {
 
   syncUpdate = (update: StreamUpdate, vaultId: string) =>
     this.syncInBackground({ work: { updates: [{ vaultId, update }] } });
+
+  isSameApprovedSession(session: Session | null, accountEpoch?: number) {
+    const current = useVault.getState().session;
+    return Boolean(
+      session &&
+      current?.approved &&
+      current.userId === session.userId &&
+      current.deviceId === session.deviceId &&
+      (accountEpoch === undefined || accountEpoch === this.runtime.accountGeneration),
+    );
+  }
+
+  isVaultOpenForSync() {
+    const { phase, approvalRequest } = useVault.getState();
+    return phase === "open" && !approvalRequest;
+  }
+
+  assertOpenSyncScope(lockEpoch: number, epoch?: number) {
+    if (
+      lockEpoch !== this.runtime.lockGeneration ||
+      !this.isVaultOpenForSync() ||
+      (epoch !== undefined && epoch !== this.runtime.generation)
+    )
+      throw new Error("保管庫はロックされています");
+  }
+
+  private canPublishSync(lockEpoch: number, session: Session | null, accountEpoch: number) {
+    return (
+      this.isSameApprovedSession(session, accountEpoch) &&
+      lockEpoch === this.runtime.lockGeneration &&
+      useVault.getState().phase === "open"
+    );
+  }
+
+  async publishSyncResult(lockEpoch: number, session: Session | null, accountEpoch: number) {
+    const store = this.runtime.store;
+    if (!store || !this.canPublishSync(lockEpoch, session, accountEpoch)) return;
+    const [unverified, pending, conflicts] = await Promise.all([
+      store.meta.where("key").startsWithAnyOf("unverified:", "unverified-navigation:").count(),
+      this.actions().pendingCount(),
+      this.actions().conflictCount(),
+    ]);
+    if (!this.canPublishSync(lockEpoch, session, accountEpoch)) return;
+    set({
+      syncStatus: unverified ? "未認証の更新があります。所有者に確認してください" : "同期済み",
+      pending,
+      conflicts,
+    });
+  }
+
+  async handleRunSyncError(
+    e: unknown,
+    session: Session | null,
+    lockEpoch: number,
+    accountEpoch: number,
+  ) {
+    if (isDeviceRevokedError(e)) {
+      if (this.isSameApprovedSession(session, accountEpoch))
+        await this.actions().lockRevokedDevice(true);
+    } else if (e instanceof ApiError && e.status === 401) {
+      if (accountEpoch === this.runtime.accountGeneration) this.actions().clearCloudSession();
+    } else if (
+      this.isSameApprovedSession(session, accountEpoch) &&
+      lockEpoch === this.runtime.lockGeneration
+    ) {
+      set({ syncStatus: "同期を再試行します" });
+    }
+  }
 }

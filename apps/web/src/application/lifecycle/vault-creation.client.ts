@@ -1,15 +1,29 @@
 import { registerPasskey, withSessionChange } from "@/application/account/passkeys.client";
 import {
+  commitDeviceIdentity,
   createSelfDeviceGrant,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type SealedVak, type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { createItem } from "@veylo/core";
-import { addPasskeyWrapWithAccessKey, setup, setupSyncedVault, type Unlocked } from "@veylo/crypto";
-import { type KeyBundle, type Session, requireValue } from "@veylo/shared";
+import {
+  addPasskeyWrapWithAccessKey,
+  type DeviceKeyPair,
+  setup,
+  setupSyncedVault,
+  type Unlocked,
+} from "@veylo/crypto";
+import { type KeyBundle, type EncryptedItem, type Session, requireValue } from "@veylo/shared";
+import {
+  type LocalStore,
+  deleteAccountStore,
+  readAccountRegistry,
+  registerAccount,
+  setPendingLogout,
+} from "@veylo/storage";
 
 const set = useVault.setState;
 
@@ -66,6 +80,7 @@ export class VaultCreation {
         bundle,
         session,
         sealedVak,
+        devicePair,
         deviceFingerprint: devicePair.fingerprint,
       };
     } catch (error) {
@@ -76,6 +91,86 @@ export class VaultCreation {
     }
   }
 
+  private async ensureNoExistingVault(epoch: number) {
+    const existingStore = this.runtime.store;
+    if (!existingStore) return;
+    const existing = await existingStore.bundle();
+    this.actions().assertNotLocked(epoch);
+    if (existing) {
+      set({ bundle: existing, phase: "locked" });
+      throw new Error("保管庫は既に作成されています。マスターパスワードで解除してください");
+    }
+    if (
+      (await existingStore.meta.get("userId")) ||
+      (await this.actions().pendingKeys(existingStore))
+    )
+      throw new Error("端末の承認と保管庫の解除を完了してください");
+  }
+
+  private async persistCreatedVault(params: {
+    store: LocalStore;
+    bundle: KeyBundle;
+    encrypted: EncryptedItem;
+    session?: Session;
+    devicePair?: DeviceKeyPair;
+  }) {
+    const { store, bundle, encrypted, session, devicePair } = params;
+    if (devicePair) await commitDeviceIdentity(store, devicePair);
+    await store.transaction(
+      "rw",
+      [store.meta, store.items, store.queue, store.revisions],
+      async () => {
+        if ((await store.meta.get("userId")) || (await this.actions().pendingKeys(store)))
+          throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
+        await store.meta.put({ key: "bundle", value: bundle });
+        if (session) {
+          await store.meta.put({ key: "userId", value: session.userId });
+          await store.meta.put({ key: "keyVersion", value: 1 });
+        }
+        await store.save(encrypted);
+      },
+    );
+  }
+
+  private activateCreatedVault(params: {
+    result: {
+      bundle: KeyBundle;
+      keys: Unlocked;
+      recoveryKey: string;
+      session?: Session;
+      sealedVak?: SealedVak;
+      deviceFingerprint?: string;
+    };
+    workspaces: Awaited<ReturnType<VaultActions["workspaceState"]>>;
+    welcome: ReturnType<typeof createWelcomePage>;
+    page: PageDocument;
+  }) {
+    const { result, workspaces, welcome, page } = params;
+    registerAccount(result.bundle.id, result.session ? "cloud" : "local", true);
+    setPendingLogout(null);
+    this.runtime.serverSessionConfirmedEnded = !result.session;
+    this.runtime.keys = result.keys;
+    this.runtime.sealedVak = result.sealedVak;
+    this.runtime.generation++;
+    this.runtime.pageDocuments.set(welcome.id, page);
+    set({
+      bundle: result.bundle,
+      accountId: result.session?.userId ?? result.bundle.id,
+      hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
+      pendingLogout: false,
+      ...(result.session ? { session: result.session } : {}),
+      ...(result.deviceFingerprint ? { deviceFingerprint: result.deviceFingerprint } : {}),
+      phase: "open",
+      ...workspaces,
+      items: [welcome],
+      selected: welcome.id,
+      pending: 1,
+      approvalNotice: undefined,
+      error: "",
+    });
+    return result.recoveryKey;
+  }
+
   private async createInitialVault(
     prepare: () => Promise<{
       bundle: KeyBundle;
@@ -83,6 +178,7 @@ export class VaultCreation {
       recoveryKey: string;
       session?: Session;
       sealedVak?: SealedVak;
+      devicePair?: DeviceKeyPair;
       deviceFingerprint?: string;
     }>,
   ) {
@@ -90,64 +186,48 @@ export class VaultCreation {
     await this.actions().acquireEditor(epoch);
     let createdKeys: Unlocked | undefined;
     let page: PageDocument | undefined;
+    let openedNewId: string | undefined;
     try {
-      const existing = await db.bundle();
-      this.actions().assertNotLocked(epoch);
-      if (existing) {
-        set({ bundle: existing, phase: "locked" });
-        throw new Error("保管庫は既に作成されています。マスターパスワードで解除してください");
-      }
-      if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
-        throw new Error("端末の承認と保管庫の解除を完了してください");
+      await this.ensureNoExistingVault(epoch);
       const result = await prepare();
       createdKeys = result.keys;
       this.actions().assertNotLocked(epoch);
+      const hadStore = Boolean(this.runtime.store);
+      const store = this.runtime.store ?? (await this.runtime.openStore(result.bundle.id));
+      if (!hadStore) openedNewId = result.bundle.id;
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       const workspaces = await this.actions().workspaceState(
         result.bundle,
         result.keys,
-        await this.actions().cachedWorkspaces(),
+        await this.actions().cachedWorkspaces(store),
+        { store },
       );
       const welcome = createWelcomePage();
-      page = requireValue(this.runtime.crdt).loadPage(welcome, welcome.id);
+      const crdt = requireValue(this.runtime.crdt);
+      page = crdt.loadPage(welcome, welcome.id);
       const vault = result.bundle.vaults[0];
       const encrypted = await encryptPage(
         requireValue(result.keys.get(vault.id)),
         { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
-        requireValue(this.runtime.crdt).snapshotPage(page),
+        crdt.snapshotPage(page),
       );
       this.actions().assertNotLocked(epoch);
-      await db.transaction("rw", [db.meta, db.items, db.queue, db.revisions], async () => {
-        if ((await db.meta.get("userId")) || (await this.actions().pendingKeys()))
-          throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
-        await db.meta.put({ key: "bundle", value: result.bundle });
-        if (result.session) {
-          await db.meta.put({ key: "userId", value: result.session.userId });
-          await db.meta.put({ key: "keyVersion", value: 1 });
-        }
-        await db.save(encrypted);
+      await this.persistCreatedVault({
+        store,
+        bundle: result.bundle,
+        encrypted,
+        session: result.session,
+        devicePair: result.devicePair,
       });
       this.actions().assertNotLocked(epoch);
-      this.runtime.keys = result.keys;
-      this.runtime.sealedVak = result.sealedVak;
-      this.runtime.generation++;
-      this.runtime.pageDocuments.set(welcome.id, page);
-      set({
-        bundle: result.bundle,
-        ...(result.session ? { session: result.session, accountId: result.session.userId } : {}),
-        ...(result.deviceFingerprint ? { deviceFingerprint: result.deviceFingerprint } : {}),
-        phase: "open",
-        ...workspaces,
-        items: [welcome],
-        selected: welcome.id,
-        pending: 1,
-        approvalNotice: undefined,
-        error: "",
-      });
-      return result.recoveryKey;
+      return this.activateCreatedVault({ result, workspaces, welcome, page });
     } catch (error) {
       createdKeys?.clear();
       page?.doc.destroy();
+      if (openedNewId) {
+        this.runtime.closeStore();
+        await deleteAccountStore(openedNewId).catch(() => {});
+      }
       if (epoch === this.runtime.lockGeneration) this.actions().releaseEditor();
       throw error;
     }

@@ -26,7 +26,7 @@ Presentation は `apps/web/src/ui`。フォームと BlockNote のイベント�
 
 Web 内では Application の account・attachments・backup・devices・lifecycle・notion-import・observability・pages・sync・workspaces と、UI の account・devices・editor・pages・settings・workspaces・hooks に関連ファイルを配置します。`application/vault.client.ts` は既存の公開窓口、`vault-state`・`vault-core`・`vault-actions` は共通基盤として直下に維持します。UI のアプリ全体の組み立て、共通部品、複数機能にまたがるテストも直下に置きます。
 
-サーバー接続は `VaultAccount` が扱い、ローカル保管庫の解除と鍵の寿命は `VaultLifecycle` が扱います。受信した鍵束は候補として保存し、ブラウザーで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。状態所有・キャッシュ境界・ロック破棄の詳細は [フロントエンド状態所有とキャッシュ境界設計](STATE_OWNERSHIP.md)、同期状態遷移・再接続・競合復旧の単一責務境界は [同期状態遷移と責務設計](SYNC_STATE_MACHINE.md)、認証フローは [認証・保管庫・復旧](AUTHENTICATION.md) を参照してください。
+サーバー接続は `VaultAccount`（ログアウト協調は `vault-account-logout.client`）が扱い、ローカル保管庫の解除・鍵寿命・ローカルアカウント切替は `VaultLifecycle`（`vault-local-accounts.client`）が扱います。受信した鍵束は候補として保存し、ブラウザーで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。状態所有・キャッシュ境界・ロック破棄の詳細は [フロントエンド状態所有とキャッシュ境界設計](STATE_OWNERSHIP.md)、同期状態遷移・再接続・競合復旧の単一責務境界は [同期状態遷移と責務設計](SYNC_STATE_MACHINE.md)、認証フローは [認証・保管庫・復旧](AUTHENTICATION.md) を参照してください。
 
 | モジュール                                                                | 所有する責務                                                                      |
 | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -66,7 +66,9 @@ TanStack Start がルーティング、HTML シェル、アセットと Worker �
 
 ## 永続化
 
-IndexedDB の `veylo-v1`:
+IndexedDB はアカウント（およびローカル専用保管庫）ごとに `veylo-account-<accountId>` へ分離して作成します（`packages/storage/src/accounts.ts`・`index.ts`）。`localStorage` には最小限の非機密レジストリ `veylo-accounts-v1`（`activeAccountId`・`pendingLogoutAccountId`・アカウント ID / 種別 `cloud` or `local` / 最終利用時刻）と UI 非機密設定だけを保持し、旧単一ストア `veylo-v1` が残っている場合は初回起動時に冪等・クラッシュセーフな `migrateLegacyStore` で対象アカウントのストアへ移行します。
+
+各 `veylo-account-<accountId>` のオブジェクトストア構成は次のとおりです。
 
 | ストア      | 内容                                                                                 |
 | ----------- | ------------------------------------------------------------------------------------ |

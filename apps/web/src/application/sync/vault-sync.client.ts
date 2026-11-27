@@ -10,15 +10,10 @@ import { VaultSyncConflicts } from "@/application/sync/vault-sync-conflicts.clie
 import { VaultSyncStatus, selectedPageId } from "@/application/sync/vault-sync-status.client";
 import { VaultSyncTransport } from "@/application/sync/vault-sync-transport.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { isDeviceRevokedError } from "@/application/vault-core.client";
-import {
-  type VaultRuntime,
-  db,
-  useVault,
-  isWorkspaceReadOnly,
-} from "@/application/vault-state.client";
+import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import { type Session, type Workspace, requireValue, isRecord } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 import { withSyncLock } from "@veylo/sync";
 
 const set = useVault.setState;
@@ -192,56 +187,44 @@ export class VaultSync {
     );
   };
 
-  private isSameApprovedSession(session: Session | null) {
-    const current = useVault.getState().session;
-    return Boolean(
-      session &&
-      current?.approved &&
-      current.userId === session.userId &&
-      current.deviceId === session.deviceId,
-    );
-  }
-
-  private isVaultOpenForSync() {
-    const { phase, approvalRequest } = useVault.getState();
-    return phase === "open" && !approvalRequest;
-  }
-
-  private assertOpenSyncScope(lockEpoch: number, epoch?: number) {
-    if (
-      lockEpoch !== this.runtime.lockGeneration ||
-      !this.isVaultOpenForSync() ||
-      (epoch !== undefined && epoch !== this.runtime.generation)
-    )
-      throw new Error("保管庫はロックされています");
+  private async prepareSyncSession(
+    work: SyncWork,
+    lockEpoch: number,
+    session: Session | null,
+    accountEpoch: number,
+  ) {
+    this.runtime.syncAgain = false;
+    await this.runtime.writes.catch(() => {});
+    if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
+    if (work.keys) await this.actions().connectKeys();
+    if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
+    if (!this.status.isVaultOpenForSync()) {
+      if (lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys)
+        throw new Error("保管庫はロックされています");
+      set({ syncStatus: "保管庫を解除して同期してください" });
+      return false;
+    }
+    return true;
   }
 
   syncIteration = async (
     work: SyncWork,
     lockEpoch = this.runtime.lockGeneration,
     session: Session | null = useVault.getState().session,
+    accountEpoch = this.runtime.accountGeneration,
   ) => {
-    this.runtime.syncAgain = false;
-    await this.runtime.writes.catch(() => {});
-    if (work.keys) await this.actions().connectKeys();
-    if (!this.isSameApprovedSession(session)) return false;
-    if (!this.isVaultOpenForSync()) {
-      if (lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys)
-        throw new Error("保管庫はロックされています");
-      set({ syncStatus: "保管庫を解除して同期してください" });
-      return false;
-    }
+    if (!(await this.prepareSyncSession(work, lockEpoch, session, accountEpoch))) return false;
     if (work.workspaces) await this.actions().loadWorkspaces(true, work.workspaceList);
-    if (!this.isSameApprovedSession(session)) return false;
-    this.assertOpenSyncScope(lockEpoch);
-    await this.syncOpenVault(work, lockEpoch, session);
+    if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
+    this.status.assertOpenSyncScope(lockEpoch);
+    await this.syncOpenVault(work, lockEpoch, session, accountEpoch);
     return true;
   };
 
-  private async pendingSyncVaultIds(currentVaultId: string) {
-    const pendingVaultIds = (await db.queue.toArray()).map((m) => m.item.vaultId);
+  private async pendingSyncVaultIds(store: LocalStore, currentVaultId: string) {
+    const pendingVaultIds = (await store.queue.toArray()).map((m) => m.item.vaultId);
     const pendingAttachmentVaultIds = (
-      await db.attachments.where("uploaded").equals(0).toArray()
+      await store.attachments.where("uploaded").equals(0).toArray()
     ).map((r) => r.asset.vaultId);
     return new Set([currentVaultId, ...pendingVaultIds, ...pendingAttachmentVaultIds]);
   }
@@ -259,34 +242,56 @@ export class VaultSync {
     return { ...work, updates: [...(work.updates ?? []), ...sameVault] };
   }
 
-  private async syncOpenVault(work: SyncWork, lockEpoch: number, session: Session | null) {
-    const scope = { lockEpoch, epoch: this.runtime.generation, session };
-    const currentVaultId = requireValue(this.actions().notesVault()).id;
-    const workspaces = await this.actions().cachedWorkspaces();
+  private async shouldPullWorkspace(
+    work: SyncWork,
+    workspaces: Workspace[],
+    currentVaultId: string,
+    hasSocket: boolean,
+  ) {
+    if (!hasSocket && work.pull) return true;
     const workspaceId = workspaces.find((entry) => entry.id === currentVaultId && entry.access)?.id;
+    return (work.cursor ?? 0) > (await this.status.syncCursor(workspaceId));
+  }
+
+  private async syncOpenVault(
+    work: SyncWork,
+    lockEpoch: number,
+    session: Session | null,
+    accountEpoch = this.runtime.accountGeneration,
+  ) {
+    const store = this.runtime.requireStore(session?.userId);
+    const scope = { lockEpoch, epoch: this.runtime.generation, accountEpoch, session };
+    const currentVaultId = requireValue(this.actions().notesVault()).id;
+    const workspaces = await this.actions().cachedWorkspaces(store);
     const socket = this.runtime.socket?.selective ? this.runtime.socket : undefined;
-    const legacyPull = (work.cursor ?? 0) > (await this.status.syncCursor(workspaceId));
-    const pull = legacyPull || (!socket && work.pull === true);
-    await this.syncVaults(currentVaultId, workspaces, pull, scope);
-    if (!this.isSameApprovedSession(session)) return;
-    this.assertOpenSyncScope(lockEpoch, scope.epoch);
+    const pull = await this.shouldPullWorkspace(work, workspaces, currentVaultId, Boolean(socket));
+    await this.syncVaults({ store, currentVaultId, workspaces, pull }, scope);
+    if (!this.status.isSameApprovedSession(session, accountEpoch)) return;
+    this.status.assertOpenSyncScope(lockEpoch, scope.epoch);
     if (!socket) return this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()));
     if (socket === this.runtime.socket) {
-      const streamWork = this.absorbSocketUpdates(work, currentVaultId);
-      await this.syncStreams(socket, streamWork, currentVaultId, scope.epoch);
+      await this.syncStreams(
+        socket,
+        this.absorbSocketUpdates(work, currentVaultId),
+        currentVaultId,
+        scope,
+      );
     }
   }
 
   private async syncVaults(
-    currentVaultId: string,
-    workspaces: Workspace[],
-    pull: boolean,
-    scope: { lockEpoch: number; epoch: number; session: Session | null },
+    target: {
+      store: LocalStore;
+      currentVaultId: string;
+      workspaces: Workspace[];
+      pull: boolean;
+    },
+    scope: { lockEpoch: number; epoch: number; accountEpoch: number; session: Session | null },
   ) {
-    for (const vaultId of await this.pendingSyncVaultIds(currentVaultId)) {
-      if (!this.isSameApprovedSession(scope.session)) return;
-      this.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
-      await this.syncVault(vaultId, currentVaultId, workspaces, pull);
+    for (const vaultId of await this.pendingSyncVaultIds(target.store, target.currentVaultId)) {
+      if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) return;
+      this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
+      await this.syncVault(vaultId, target.currentVaultId, target.workspaces, target.pull);
     }
   }
 
@@ -304,12 +309,23 @@ export class VaultSync {
     for (const id of work.hydrate ?? []) await this.stream.catchUp(socket, vaultId, id);
   }
 
-  private async syncStreams(socket: VaultSocket, work: SyncWork, vaultId: string, epoch: number) {
+  private isActiveOpenScope(epoch: number, accountEpoch: number) {
+    return (
+      this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration
+    );
+  }
+
+  private async syncStreams(
+    socket: VaultSocket,
+    work: SyncWork,
+    vaultId: string,
+    scope: { epoch: number; accountEpoch: number },
+  ) {
     await withSyncLock(async () => {
-      if (!this.actions().isOpenGeneration(epoch)) return;
+      if (!this.isActiveOpenScope(scope.epoch, scope.accountEpoch)) return;
       await this.catchUpStreams(socket, work, vaultId);
     });
-    if (this.actions().isOpenGeneration(epoch))
+    if (this.isActiveOpenScope(scope.epoch, scope.accountEpoch))
       await this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()));
   }
 
@@ -319,84 +335,59 @@ export class VaultSync {
     if (useVault.getState().phase === "open") await this.actions().refresh();
   }
 
-  private shouldRequeueOnError(error: unknown, lockEpoch: number, session: Session | null) {
+  private shouldRequeueOnError(
+    error: unknown,
+    lockEpoch: number,
+    session: Session | null,
+    accountEpoch: number,
+  ) {
     if (error instanceof ApiError && error.status === 401) return false;
     return (
-      this.isSameApprovedSession(session) &&
+      this.status.isSameApprovedSession(session, accountEpoch) &&
       lockEpoch === this.runtime.lockGeneration &&
       useVault.getState().phase === "open"
     );
   }
 
-  private throwIfLockedMidSync(error: unknown, lockEpoch: number) {
+  private throwIfLockedMidSync(error: unknown, lockEpoch: number, accountEpoch: number) {
     if (
       !(error instanceof ApiError && error.status === 401) &&
-      lockEpoch !== this.runtime.lockGeneration &&
-      !useVault.getState().pendingKeys
+      ((lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys) ||
+        accountEpoch !== this.runtime.accountGeneration)
     )
       throw new Error("保管庫はロックされています", { cause: error });
   }
 
-  private async runIteration(lockEpoch: number, session: Session | null) {
+  private async runIteration(lockEpoch: number, session: Session | null, accountEpoch: number) {
     let work = this.requested;
     this.requested = {};
     try {
       try {
-        return await this.syncIteration(work, lockEpoch, session);
+        return await this.syncIteration(work, lockEpoch, session, accountEpoch);
       } catch (error) {
         if (!shouldRefreshWorkspaceMetadata(error) || (work.keys && work.workspaces)) throw error;
         work = { ...work, ...fullSync, workspaceList: undefined };
-        return await this.syncIteration(work, lockEpoch, session);
+        return await this.syncIteration(work, lockEpoch, session, accountEpoch);
       }
     } catch (error) {
-      this.throwIfLockedMidSync(error, lockEpoch);
-      if (this.shouldRequeueOnError(error, lockEpoch, session)) this.request(work);
+      this.throwIfLockedMidSync(error, lockEpoch, accountEpoch);
+      if (this.shouldRequeueOnError(error, lockEpoch, session, accountEpoch)) this.request(work);
       throw error;
     }
-  }
-
-  private async publishSyncResult(lockEpoch: number, session: Session | null) {
-    if (
-      !this.isSameApprovedSession(session) ||
-      lockEpoch !== this.runtime.lockGeneration ||
-      useVault.getState().phase !== "open"
-    )
-      return;
-    const [unverified, pending, conflicts] = await Promise.all([
-      db.meta.where("key").startsWithAnyOf("unverified:", "unverified-navigation:").count(),
-      this.actions().pendingCount(),
-      this.actions().conflictCount(),
-    ]);
-    if (
-      !this.isSameApprovedSession(session) ||
-      lockEpoch !== this.runtime.lockGeneration ||
-      useVault.getState().phase !== "open"
-    )
-      return;
-    set({
-      syncStatus: unverified ? "未認証の更新があります。所有者に確認してください" : "同期済み",
-      pending,
-      conflicts,
-    });
   }
 
   runSync = async () => {
     const session = useVault.getState().session;
     const lockEpoch = this.runtime.lockGeneration;
+    const accountEpoch = this.runtime.accountGeneration;
     set({ syncStatus: "同期しています…" });
     try {
       do {
-        if (!(await this.runIteration(lockEpoch, session))) return;
+        if (!(await this.runIteration(lockEpoch, session, accountEpoch))) return;
       } while (this.shouldSyncAgain());
-      await this.publishSyncResult(lockEpoch, session);
+      await this.status.publishSyncResult(lockEpoch, session, accountEpoch);
     } catch (e) {
-      if (isDeviceRevokedError(e)) {
-        if (this.isSameApprovedSession(session)) await this.actions().lockRevokedDevice(true);
-      } else if (e instanceof ApiError && e.status === 401) {
-        this.actions().clearCloudSession();
-      } else if (this.isSameApprovedSession(session) && lockEpoch === this.runtime.lockGeneration) {
-        set({ syncStatus: "同期を再試行します" });
-      }
+      await this.status.handleRunSyncError(e, session, lockEpoch, accountEpoch);
       throw e;
     }
   };

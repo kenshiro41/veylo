@@ -68,7 +68,9 @@ VMK と KEK は非 extractable な CryptoKey としてメモリに持ちます�
 
 WebAuthn の challenge は256bit乱数相当のライブラリ生成値、5分、有効な purpose とユーザー / セッションに束縛してサーバーに保持。verify の前に DELETE RETURNING で一度だけ消費します。署名、RP ID、正確な Origin、user verification、credential counter を SimpleWebAuthn で検証。counter 更新も CAS で競合を検出します。
 
-セッションと端末 Cookie は独立した256bit乱数です。DB には SHA-256 ハッシュだけを保存。HTTPS では `__Host-`、Secure、HttpOnly、SameSite=Strict、Path=/。セッションは7日、端末認識は1年です。localhost の HTTP 開発時だけ Secure / __Host 制約を外します。重要な鍵更新、端末操作、予備のパスキー登録は5分以内の Passkey 再認証を要求し、UI は実行時に再認証します。バックアップの書き出しと復元にはファイルの方式に対応するマスターパスワードまたは復旧キーが必要です。[認証・保管庫・復旧](AUTHENTICATION.md)
+セッションと端末 Cookie は独立した256bit乱数です。DB には SHA-256 ハッシュだけを保存。HTTPS では `__Host-`、Secure、HttpOnly、SameSite=Strict、Path=/。セッションは7日、端末認識は1年です。`veylo_device` Cookie は同一ブラウザで複数アカウントを切り替えられるよう最大16アカウント分の独立した端末トークンを `.` 区切りで保持し、アクティブアカウントを先頭（index 0）に配置します。あるアカウントの端末を失効・拒否または整理しても他アカウントの端末トークンは巻き添え削除しません。localhost の HTTP 開発時だけ Secure / __Host 制約を外します。重要な鍵更新、端末操作、予備のパスキー登録は5分以内の Passkey 再認証を要求し、UI は実行時に再認証します。バックアップの書き出しと復元にはファイルの方式に対応するマスターパスワードまたは復旧キーが必要です。[認証・保管庫・復旧](AUTHENTICATION.md)
+
+ローカル永続データはアカウント（およびローカル専用保管庫）ごとに独立した IndexedDB `veylo-account-<accountId>` へ分離され、ブラウザ全体で共有される `localStorage` レジストリ `veylo-accounts-v1` にはアカウント ID・種別・アクティブ状態・`pendingLogoutAccountId` など最小限の非機密メタデータだけを保持します。ログアウト時（`logout()`）は未保存編集を暗号化保存してから（失敗時は中止）サーバーセッションを終了し、メモリ上の復号鍵・`sealedVak`・`Y.Doc`・添付 Blob URL・Zustand/QueryCache を破棄して対象 DB を閉じますが、暗号化済みキャッシュ・outbox・履歴・同期カーソル・端末鍵は当該アカウントの IndexedDB 内に保持されます。オフラインや API 障害でサーバーログアウトを確認できない間は `pendingLogoutAccountId` を設定してフェイルクローズとし、旧セッションの復元や別アカウントへの切替を禁止します。同一ブラウザ内他アカウントのデータや端末鍵と混合することはなく、端末上の暗号化データを消去したい場合はアクティブアカウントのみを削除する「この端末のデータを削除」（`deleteLocalData()`）を提供します。
 
 新しいブラウザは Passkey 認証後も `pending` となり、既存の `approved` 端末による承認または2要素復旧を完了するまで鍵束 / 同期 / 添付などの保護 API にアクセスできません。承認前にサーバーから受け取られる秘密は存在せず、クライアントは端末ごとの IndexedDB (`db.meta`) に生成した **非 extractable** な P-256 ECDSA（署名）+ ECDH（鍵交換）ペアを保持し、登録・ログイン・再認証・鍵共有取得・2要素復旧のたびにワンタイム challenge へ署名した `deviceProof` を検証します。
 

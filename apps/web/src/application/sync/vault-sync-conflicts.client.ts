@@ -3,10 +3,10 @@ import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
-import { recordSchema, requireValue } from "@veylo/shared";
-import { type LocalItem, type Conflict } from "@veylo/storage";
+import { type EncryptedItem, recordSchema, requireValue } from "@veylo/shared";
+import { type LocalStore, type LocalItem, type Conflict } from "@veylo/storage";
 
 export class VaultSyncConflicts {
   constructor(
@@ -28,31 +28,68 @@ export class VaultSyncConflicts {
     }
   };
 
+  private isStaleConflictScope(
+    conflict: Conflict,
+    vaultId: string,
+    epoch: number,
+    accountEpoch: number,
+  ) {
+    return (
+      conflict.local.vaultId !== vaultId ||
+      epoch !== this.runtime.generation ||
+      accountEpoch !== this.runtime.accountGeneration
+    );
+  }
+
+  private async saveMergedConflict(
+    store: LocalStore,
+    conflict: Conflict,
+    rowId: string,
+    encrypted: EncryptedItem,
+  ) {
+    await store.transaction(
+      "rw",
+      [store.items, store.queue, store.conflicts, store.revisions],
+      async () => {
+        await store.items.put({ id: rowId, item: conflict.remote, version: conflict.version });
+        await store.revisions.put({
+          id: conflict.remote.revisionId,
+          itemId: rowId,
+          item: conflict.remote,
+          version: conflict.version,
+        });
+        await store.save(encrypted);
+        await store.conflicts.delete(rowId);
+      },
+    );
+  }
+
   mergeConflict = async (
     conflict: Conflict,
     {
       epoch,
+      accountEpoch = this.runtime.accountGeneration,
       currentKeys,
       vault,
       key,
+      store = this.runtime.requireStore(),
     }: {
       epoch: number;
+      accountEpoch?: number;
       currentKeys: Unlocked;
       vault: { id: string; keyVersion: number; kind: "notes" | "passwords" };
       key: CryptoKey;
+      store?: LocalStore;
     },
   ) => {
-    if (conflict.local.vaultId !== vault.id || epoch !== this.runtime.generation) return;
-    const row = await db.items.get(conflict.id);
+    if (this.isStaleConflictScope(conflict, vault.id, epoch, accountEpoch)) return;
+    const row = await store.items.get(conflict.id);
     if (!row) return;
     const localValue = await decryptItem(itemKey(currentKeys, row.item), row.item);
     const remoteValue = await decryptItem(itemKey(currentKeys, conflict.remote), conflict.remote); // Unrelated legacy snapshots retain the existing explicit conflict recovery.
     if (!v.parse(recordSchema, localValue).crdt || !v.parse(recordSchema, remoteValue).crdt) return;
-    const remote = requireValue(this.runtime.crdt).loadPage(
-      remoteValue,
-      conflict.remote.revisionId,
-      conflict.remote.deleted,
-    );
+    const crdt = requireValue(this.runtime.crdt);
+    const remote = crdt.loadPage(remoteValue, conflict.remote.revisionId, conflict.remote.deleted);
     try {
       this.actions().assertPageIdentity(
         remote,
@@ -68,23 +105,17 @@ export class VaultSyncConflicts {
           vaultId: vault.id,
           keyVersion: vault.keyVersion,
           id: row.id,
-          deleted: requireValue(this.runtime.crdt).pageDeleted(local),
+          deleted: crdt.pageDeleted(local),
         },
-        requireValue(this.runtime.crdt).snapshotPage(local),
+        crdt.snapshotPage(local),
         conflict.remote,
       );
-      if (!this.actions().isOpenGeneration(epoch)) return;
-      await db.transaction("rw", [db.items, db.queue, db.conflicts, db.revisions], async () => {
-        await db.items.put({ id: row.id, item: conflict.remote, version: conflict.version });
-        await db.revisions.put({
-          id: conflict.remote.revisionId,
-          itemId: row.id,
-          item: conflict.remote,
-          version: conflict.version,
-        });
-        await db.save(encrypted);
-        await db.conflicts.delete(row.id);
-      });
+      if (
+        !this.actions().isOpenGeneration(epoch) ||
+        accountEpoch !== this.runtime.accountGeneration
+      )
+        return;
+      await this.saveMergedConflict(store, conflict, row.id, encrypted);
       this.request({ push: true });
       this.runtime.syncAgain = true;
     } finally {
@@ -94,6 +125,8 @@ export class VaultSyncConflicts {
 
   mergeConflicts = async () => {
     if (useVault.getState().phase !== "open") return;
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const currentKeys = this.runtime.keys;
     const vault = requireValue(this.actions().notesVault());
@@ -101,8 +134,15 @@ export class VaultSyncConflicts {
     const merge = this.runtime.writes
       .catch(() => {})
       .then(async () => {
-        for (const conflict of await db.conflicts.toArray())
-          await this.mergeConflict(conflict, { epoch, currentKeys, vault, key });
+        for (const conflict of await store.conflicts.toArray())
+          await this.mergeConflict(conflict, {
+            epoch,
+            accountEpoch,
+            currentKeys,
+            vault,
+            key,
+            store,
+          });
         return;
       });
     this.runtime.writes = merge;

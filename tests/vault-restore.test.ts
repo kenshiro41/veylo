@@ -5,9 +5,9 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   attachmentUrl,
   backup,
+  closeAccountStore,
   conflicts,
   renameWorkspace,
-  db,
   history,
   lockVault,
   openVault,
@@ -33,8 +33,9 @@ import {
   unlock,
   encode,
 } from "../packages/crypto/src/index";
+import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { requireValue } from "./fixtures/required";
-import { registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("restores missing pages and attachments into an empty store and queues them for sync", async () => {
   const item = createItem();
@@ -43,23 +44,23 @@ it("restores missing pages and attachments into an empty store and queues them f
   await expect(backup("invalid-recovery-key", true)).rejects.toThrow("復旧キー");
   const text = await backup(initial.recoveryKey, true);
   await lockVault();
-  await db.delete();
-  await db.open();
+  closeAccountStore();
+  await deleteAllAccountStores();
   useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
   await restore(text, initial.recoveryKey, true);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 1 });
-  expect(await db.bundle()).toEqual(initial.bundle);
-  expect(await db.revisions.count()).toBe(1);
-  expect((await db.attachments.toArray())[0].uploaded).toBe(0);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().revisions.count()).toBe(1);
+  expect((await currentDb().attachments.toArray())[0].uploaded).toBe(0);
 });
 it("rejects a different account's backup even before the bound device receives its key bundle", async () => {
   const text = await backup(initial.recoveryKey, true);
   await lockVault();
-  await db.meta.delete("bundle");
-  await db.meta.put({ key: "userId", value: crypto.randomUUID() });
+  await currentDb().meta.delete("bundle");
+  await currentDb().meta.put({ key: "userId", value: crypto.randomUUID() });
   await expect(restore(text, initial.recoveryKey, true)).rejects.toThrow("別のアカウント");
-  expect(await db.bundle()).toBeUndefined();
-  expect(await db.queue.count()).toBe(0);
+  expect(await currentDb().bundle()).toBeUndefined();
+  expect(await currentDb().queue.count()).toBe(0);
 });
 it("rejects backups with payload identity mismatches before importing data", async () => {
   const v = initial.bundle.vaults[0];
@@ -72,7 +73,7 @@ it("rejects backups with payload identity mismatches before importing data", asy
   await expect(restore(JSON.stringify(invalid), initial.recoveryKey, true)).rejects.toThrow(
     "識別情報",
   );
-  expect(await db.items.count()).toBe(0);
+  expect(await currentDb().items.count()).toBe(0);
 });
 it("rejects a different vault or incompatible key bundle without losing current pages", async () => {
   await save(createItem());
@@ -82,40 +83,40 @@ it("rejects a different vault or incompatible key bundle without losing current 
     "別の保管庫",
   );
   const compatible = await createBackup(initial.bundle, initial.keys, [], []);
-  await db.meta.put({
+  await currentDb().meta.put({
     key: "bundle",
     value: { ...initial.bundle, kdf: { ...initial.bundle.kdf, salt: "AAAAAAAAAAAAAAAAAAAAAA" } },
   });
   await expect(restore(JSON.stringify(compatible), initial.recoveryKey, true)).rejects.toThrow(
     "既存の鍵",
   );
-  expect(await db.items.count()).toBe(1);
+  expect(await currentDb().items.count()).toBe(1);
 });
 it.each(["local", "remote", "both"] as const)(
   "resolves conflicts choosing %s and keeps the expected content",
   async (choice) => {
     const item = { ...createItem(), title: "local title" };
     await save(item);
-    const local = requireValue(await db.items.get(item.id)).item;
+    const local = requireValue(await currentDb().items.get(item.id)).item;
     const v = initial.bundle.vaults[0];
     const remote = await encryptItem(requireValue(initial.keys.get(v.id)), v.id, 1, item.id, {
       ...item,
       title: "remote title",
     });
-    await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+    await currentDb().conflicts.put({ id: item.id, local, remote, version: 2 });
     const listed = await conflicts();
     expect(listed[0].localItem).toEqual(item);
     expect(listed[0].remoteItem.title).toBe("remote title");
     await resolve(item.id, choice);
-    expect(await db.conflicts.count()).toBe(0);
+    expect(await currentDb().conflicts.count()).toBe(0);
     const pages = useVault.getState().items;
     expect(pages.map((page) => page.title).toSorted()).toEqual(
       choice === "both"
         ? ["local title（競合コピー）", "remote title"]
         : [choice === "local" ? "local title" : "remote title"],
     );
-    expect(await db.queue.count()).toBe(choice === "remote" ? 0 : 1);
-    if (choice === "local") expect((await db.queue.toArray())[0].baseVersion).toBe(2);
+    expect(await currentDb().queue.count()).toBe(choice === "remote" ? 0 : 1);
+    if (choice === "local") expect((await currentDb().queue.toArray())[0].baseVersion).toBe(2);
     if (choice === "both") expect(pages.find((page) => page.id !== item.id)?.parentId).toBeNull();
     await expect(resolve("missing", choice)).resolves.toBeUndefined();
   },
@@ -125,7 +126,7 @@ it.each(["local", "both"] as const)(
   async (choice) => {
     const item = { ...createItem(), title: "local title" };
     await save(item);
-    const row = requireValue(await db.items.get(item.id));
+    const row = requireValue(await currentDb().items.get(item.id));
     const vault = initial.bundle.vaults[0];
     const remote = await encryptItem(
       requireValue(initial.keys.get(vault.id)),
@@ -135,31 +136,31 @@ it.each(["local", "both"] as const)(
       { ...item, title: "remote title" },
     );
     const conflict = { id: item.id, local: row.item, remote, version: 2 };
-    await db.conflicts.put(conflict);
-    const queue = await db.queue.toArray();
-    const revisions = await db.revisions.toArray();
-    db.queue.hook("creating", fail);
+    await currentDb().conflicts.put(conflict);
+    const queue = await currentDb().queue.toArray();
+    const revisions = await currentDb().revisions.toArray();
+    currentDb().queue.hook("creating", fail);
     try {
       await expect(resolve(item.id, choice)).rejects.toThrow("disk full");
     } finally {
-      db.queue.hook("creating").unsubscribe(fail);
+      currentDb().queue.hook("creating").unsubscribe(fail);
     }
-    expect(await db.items.get(item.id)).toEqual(row);
-    expect(await db.queue.toArray()).toEqual(queue);
-    expect(await db.conflicts.get(item.id)).toEqual(conflict);
-    expect(await db.revisions.toArray()).toEqual(revisions);
+    expect(await currentDb().items.get(item.id)).toEqual(row);
+    expect(await currentDb().queue.toArray()).toEqual(queue);
+    expect(await currentDb().conflicts.get(item.id)).toEqual(conflict);
+    expect(await currentDb().revisions.toArray()).toEqual(revisions);
   },
 );
 it("resolves with the latest local edit instead of the stale conflict preview", async () => {
   const item = { ...createItem(), title: "initial local edit" };
   await save(item);
-  const local = requireValue(await db.items.get(item.id)).item;
+  const local = requireValue(await currentDb().items.get(item.id)).item;
   const vault = initial.bundle.vaults[0];
   const remote = await encryptItem(requireValue(initial.keys.get(vault.id)), vault.id, 1, item.id, {
     ...item,
     title: "remote title",
   });
-  await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+  await currentDb().conflicts.put({ id: item.id, local, remote, version: 2 });
   await updatePage(item.id, { title: "new edit after conflict detection" });
   await resolve(item.id, "local");
   expect(useVault.getState().items[0].title).toBe("new edit after conflict detection");
@@ -167,26 +168,26 @@ it("resolves with the latest local edit instead of the stale conflict preview", 
 it("authenticates the remote choice before removing local edits", async () => {
   const item = createItem();
   await save(item);
-  const row = requireValue(await db.items.get(item.id));
+  const row = requireValue(await currentDb().items.get(item.id));
   const remote = { ...row.item, content: { ...row.item.content, data: "AAAA" } };
   const conflict = { id: item.id, local: row.item, remote, version: 2 };
-  await db.conflicts.put(conflict);
-  const queue = await db.queue.toArray();
+  await currentDb().conflicts.put(conflict);
+  const queue = await currentDb().queue.toArray();
   await expect(resolve(item.id, "remote")).rejects.toThrow();
-  expect(await db.items.get(item.id)).toEqual(row);
-  expect(await db.queue.toArray()).toEqual(queue);
-  expect(await db.conflicts.get(item.id)).toEqual(conflict);
+  expect(await currentDb().items.get(item.id)).toEqual(row);
+  expect(await currentDb().queue.toArray()).toEqual(queue);
+  expect(await currentDb().conflicts.get(item.id)).toEqual(conflict);
 });
 it("keeps both conflict choices when the local title is already at its length limit", async () => {
   const item = { ...createItem(), title: "A".repeat(300) };
   await save(item);
-  const local = requireValue(await db.items.get(item.id)).item;
+  const local = requireValue(await currentDb().items.get(item.id)).item;
   const vault = initial.bundle.vaults[0];
   const remote = await encryptItem(requireValue(initial.keys.get(vault.id)), vault.id, 1, item.id, {
     ...item,
     title: "remote title",
   });
-  await db.conflicts.put({ id: item.id, local, remote, version: 2 });
+  await currentDb().conflicts.put({ id: item.id, local, remote, version: 2 });
   await resolve(item.id, "both");
   expect(useVault.getState().items).toHaveLength(2);
   expect(useVault.getState().items.find((page) => page.id !== item.id)?.title).toHaveLength(300);
@@ -235,10 +236,10 @@ it("refuses external attachment URLs and mismatched IDs from the server", async 
   );
   const fetch = mockApi(() => asset);
   await expect(attachmentUrl(`veylo-file:${crypto.randomUUID()}`)).rejects.toThrow("添付ID");
-  expect(await db.attachments.count()).toBe(0);
+  expect(await currentDb().attachments.count()).toBe(0);
   const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
   expect(await attachmentUrl(`veylo-file:${asset.id}`)).toBe("blob:test");
-  expect((await db.attachments.get(asset.id))?.uploaded).toBe(1);
+  expect((await currentDb().attachments.get(asset.id))?.uploaded).toBe(1);
   await attachmentUrl(`veylo-file:${asset.id}`);
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(createUrl).toHaveBeenCalledTimes(2);
@@ -255,20 +256,24 @@ it.each(["gcm", "foreign-vault"])(
         : await encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id);
     const local = await uploadAttachment(new File(["local"], "local.txt"), createItem());
     await save({ ...createItem(), title: "unsent page" });
-    const queue = await db.queue.toArray();
+    const queue = await currentDb().queue.toArray();
     let served = forged;
     const fetch = mockApi(() => served);
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recovered");
     const reference = `veylo-file:${good.id}`;
     await expect(attachmentUrl(reference)).rejects.toThrow();
-    expect(await db.attachments.get(good.id)).toBeUndefined();
+    expect(await currentDb().attachments.get(good.id)).toBeUndefined();
     expect(await quarantinedAttachments()).toEqual([]);
     expect(createUrl).not.toHaveBeenCalled();
 
     served = good;
     expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(await db.attachments.get(good.id)).toEqual({ id: good.id, asset: good, uploaded: 1 });
+    expect(await currentDb().attachments.get(good.id)).toEqual({
+      id: good.id,
+      asset: good,
+      uploaded: 1,
+    });
     expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
 
@@ -278,7 +283,7 @@ it.each(["gcm", "foreign-vault"])(
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await attachmentUrl(local)).toBe("blob:recovered");
     await expect(backup(password)).resolves.toContain(good.id);
-    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await currentDb().queue.toArray()).toEqual(queue);
   },
 );
 it("does not expose or cache a downloaded attachment after locking mid-download or mid-decryption", async () => {
@@ -295,8 +300,8 @@ it("does not expose or cache a downloaded attachment after locking mid-download 
   });
   await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow("ロック");
   expect(useVault.getState().phase).toBe("locked");
-  expect(await db.attachments.get(asset.id)).toBeUndefined();
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
+  expect(await currentDb().quarantinedAttachments()).toEqual([]);
 
   await openVault(initial.recoveryKey, true);
   mockApi(() => asset);
@@ -313,8 +318,8 @@ it("does not expose or cache a downloaded attachment after locking mid-download 
     return buffer;
   });
   await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow("ロック");
-  expect(await db.attachments.get(asset.id)).toBeUndefined();
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
+  expect(await currentDb().quarantinedAttachments()).toEqual([]);
   if (plaintextBuffer) {
     expect(Array.from(new Uint8Array(plaintextBuffer))).toEqual(
       Array.from({ length: plaintextBuffer.byteLength }, () => 0),
@@ -341,11 +346,15 @@ it("rotates keys and reencrypts current items and tombstones while retaining old
   await save(deleted, true);
   await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
-  expect((await db.items.toArray()).map((row) => row.item.keyVersion)).toEqual([2, 2]);
-  expect((await db.items.get(deleted.id))?.item.deleted).toBe(true);
+  expect((await currentDb().items.toArray()).map((row) => row.item.keyVersion)).toEqual([2, 2]);
+  expect((await currentDb().items.get(deleted.id))?.item.deleted).toBe(true);
   expect(await history(item.id)).toHaveLength(2);
-  const reopened = await unlock(requireValue(await db.bundle()), initial.recoveryKey, true);
-  for (const row of await db.items.toArray())
+  const reopened = await unlock(
+    requireValue(await currentDb().bundle()),
+    initial.recoveryKey,
+    true,
+  );
+  for (const row of await currentDb().items.toArray())
     expect(await decryptItem(itemKey(reopened, row.item), row.item)).toMatchObject(
       row.id === item.id ? item : deleted,
     );
@@ -356,5 +365,5 @@ it("locks and clears content when rotation fails", async () => {
     rotate(initial.bundle.vaults[0].id, "wrong password", initial.recoveryKey),
   ).rejects.toThrow();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
-  expect(await db.bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
 });

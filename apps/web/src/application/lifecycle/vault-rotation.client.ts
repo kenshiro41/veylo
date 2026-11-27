@@ -12,7 +12,7 @@ import {
 } from "@/application/devices/device-rotation.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type SealedVak, type VaultRuntime, db, useVault } from "@/application/vault-state.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { itemSchema } from "@veylo/core";
 import {
@@ -25,6 +25,7 @@ import {
   unlockWithAccessKey,
 } from "@veylo/crypto";
 import { type KeyBundle, requireValue } from "@veylo/shared";
+import { type LocalStore } from "@veylo/storage";
 
 const set = useVault.setState;
 
@@ -36,18 +37,17 @@ export class VaultRotation {
   ) {}
 
   private async uploadSyncedRotation(
+    store: LocalStore,
     rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>,
     confirmation: RotationRecipients,
     recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>,
-    { epoch, previous }: { epoch: number; previous: KeyBundle },
   ) {
-    const baseVersion = await db.transaction("r", db.meta, async () => {
-      if (JSON.stringify(await db.bundle()) !== JSON.stringify(previous))
+    const baseVersion = await store.transaction("r", store.meta, async () => {
+      if (JSON.stringify(await store.bundle()) !== JSON.stringify(useVault.getState().bundle))
         throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
-      return Number((await db.meta.get("keyVersion"))?.value);
+      return Number((await store.meta.get("keyVersion"))?.value);
     });
-    await requireCurrentRotationTargets(rotated.bundle.id, confirmation);
-    this.actions().assertNotLocked(epoch);
+    await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
     const grants = await createGrantsForDevices({
       vakBytes: rotated.vakBytes,
       userId: rotated.bundle.id,
@@ -55,8 +55,7 @@ export class VaultRotation {
       targets: recipients.targets,
       accessKeyVersion: rotated.accessKeyVersion,
     });
-    await requireCurrentRotationTargets(rotated.bundle.id, confirmation);
-    this.actions().assertNotLocked(epoch);
+    await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
     const result = await api.v1.keys.update({
       bundle: rotated.bundle,
       baseVersion,
@@ -67,26 +66,26 @@ export class VaultRotation {
   }
 
   private async publishSyncedRotation(params: {
+    store: LocalStore;
     bundle: KeyBundle;
     vaultId: string;
     recoveryKey: string;
     confirmation: RotationRecipients;
     epoch: number;
+    accountEpoch: number;
   }) {
-    const { bundle, vaultId, recoveryKey, confirmation, epoch } = params;
-    const prfKey = await assertPasskey(true);
-    const recipients = await verifyRotationRecipients(bundle.id, confirmation);
-    this.actions().assertNotLocked(epoch);
+    const { store, bundle, vaultId, recoveryKey, confirmation, epoch, accountEpoch } = params;
+    const prfKey = await assertPasskey(true, store);
+    const recipients = await verifyRotationRecipients(store, bundle.id, confirmation);
+    this.assertSameScope(epoch, accountEpoch);
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
     let opened: Unlocked | undefined;
     try {
       opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
-      this.actions().assertNotLocked(epoch);
-      const version = await this.uploadSyncedRotation(rotated, confirmation, recipients, {
-        epoch,
-        previous: bundle,
-      });
+      this.assertSameScope(epoch, accountEpoch);
+      const version = await this.uploadSyncedRotation(store, rotated, confirmation, recipients);
+      this.assertSameScope(epoch, accountEpoch);
       return { next: rotated.bundle, version, opened, sealedVak };
     } catch (error) {
       opened?.clear();
@@ -96,18 +95,27 @@ export class VaultRotation {
     }
   }
 
-  private async reencryptVaultItems(
-    vaultId: string,
-    keyVersion: number,
-    opened: Unlocked,
-    epoch: number,
-  ) {
-    for (const row of await db.items.toArray()) {
+  private assertSameScope(epoch: number, accountEpoch: number) {
+    this.actions().assertNotLocked(epoch);
+    if (accountEpoch !== this.runtime.accountGeneration)
+      throw new Error("保管庫はロックされています");
+  }
+
+  private async reencryptVaultItems(params: {
+    store: LocalStore;
+    vaultId: string;
+    keyVersion: number;
+    opened: Unlocked;
+    epoch: number;
+    accountEpoch: number;
+  }) {
+    const { store, vaultId, keyVersion, opened, epoch, accountEpoch } = params;
+    for (const row of await store.items.toArray()) {
       if (row.item.vaultId !== vaultId) continue;
-      this.actions().assertNotLocked(epoch);
+      this.assertSameScope(epoch, accountEpoch);
       const value = await decryptItem(itemKey(opened, row.item), row.item);
       v.parse(itemSchema, value);
-      await db.save(
+      await store.save(
         await encryptPage(
           requireValue(opened.get(vaultId)),
           { vaultId, keyVersion, id: row.id, deleted: row.item.deleted },
@@ -117,15 +125,62 @@ export class VaultRotation {
     }
   }
 
+  private async executeRotationStep(params: {
+    store: LocalStore;
+    bundle: KeyBundle;
+    vaultId: string;
+    password: string;
+    recoveryKey: string;
+    confirmation?: RotationRecipients;
+    cloud: boolean;
+    epoch: number;
+    accountEpoch: number;
+  }) {
+    const {
+      store,
+      bundle,
+      vaultId,
+      password,
+      recoveryKey,
+      confirmation,
+      cloud,
+      epoch,
+      accountEpoch,
+    } = params;
+    if (bundle.passkeyAccess) {
+      return this.publishSyncedRotation({
+        store,
+        bundle,
+        vaultId,
+        recoveryKey,
+        confirmation: requireValue(confirmation),
+        epoch,
+        accountEpoch,
+      });
+    }
+    const next = await rotateVault(bundle, vaultId, password, recoveryKey);
+    this.assertSameScope(epoch, accountEpoch);
+    let version: number | undefined;
+    if (cloud) {
+      await reauthenticate(store);
+      const baseVersion = Number((await store.meta.get("keyVersion"))?.value);
+      version = (await api.v1.keys.update({ bundle: next, baseVersion })).version;
+    }
+    const opened = await unlock(next, password, false);
+    return { next, version, opened, sealedVak: undefined };
+  }
+
   rotate = async (
     vaultId: string,
     password: string,
     recoveryKey: string,
     confirmation?: RotationRecipients,
   ) => {
+    const store = this.runtime.requireStore();
+    const accountEpoch = this.runtime.accountGeneration;
     let epoch = this.runtime.lockGeneration;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
-    this.actions().assertNotLocked(epoch);
+    this.assertSameScope(epoch, accountEpoch);
     const state = useVault.getState();
     const bundle = requireValue(state.bundle);
     const followUp = state.revocationRotation;
@@ -134,57 +189,51 @@ export class VaultRotation {
     window.dispatchEvent(new Event("veylo:flush"));
     await this.runtime.writes;
     this.actions().assertSaved();
-    this.actions().assertNotLocked(epoch);
+    this.assertSameScope(epoch, accountEpoch);
     epoch++;
     await this.lockVault(true);
-    this.actions().assertNotLocked(epoch);
+    this.assertSameScope(epoch, accountEpoch);
     set({ phase: "loading" });
     let opened: Unlocked | undefined;
     try {
-      let next: KeyBundle;
-      let version: number | undefined;
-      let sealedVak: SealedVak | undefined;
-      if (bundle.passkeyAccess) {
-        const res = await this.publishSyncedRotation({
-          bundle,
-          vaultId,
-          recoveryKey,
-          confirmation: requireValue(confirmation),
-          epoch,
-        });
-        next = res.next;
-        version = res.version;
-        opened = res.opened;
-        sealedVak = res.sealedVak;
-      } else {
-        next = await rotateVault(bundle, vaultId, password, recoveryKey);
-        this.actions().assertNotLocked(epoch);
-        if (cloud) {
-          await reauthenticate();
-          const baseVersion = Number((await db.meta.get("keyVersion"))?.value);
-          version = (await api.v1.keys.update({ bundle: next, baseVersion })).version;
-        }
-        opened = await unlock(next, password, false);
-      }
-      this.actions().assertNotLocked(epoch);
-      await this.actions().saveKeyBundle(next, version);
-      const vault = requireValue(next.vaults.find((entry) => entry.id === vaultId));
-      await this.reencryptVaultItems(vaultId, vault.keyVersion, opened, epoch);
-      this.actions().assertNotLocked(epoch);
+      const res = await this.executeRotationStep({
+        store,
+        bundle,
+        vaultId,
+        password,
+        recoveryKey,
+        confirmation,
+        cloud,
+        epoch,
+        accountEpoch,
+      });
+      opened = res.opened;
+      this.assertSameScope(epoch, accountEpoch);
+      await this.actions().saveKeyBundle(store, res.next, { version: res.version });
+      const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
+      await this.reencryptVaultItems({
+        store,
+        vaultId,
+        keyVersion: vault.keyVersion,
+        opened,
+        epoch,
+        accountEpoch,
+      });
+      this.assertSameScope(epoch, accountEpoch);
       completeRevocationRotation(followUp, confirmation, vault.keyVersion);
       this.runtime.keys = opened;
-      this.runtime.sealedVak = sealedVak;
+      this.runtime.sealedVak = res.sealedVak;
       this.runtime.generation++;
-      set({ bundle: next, phase: "open" });
+      set({ bundle: res.next, phase: "open" });
       await this.actions().loadWorkspaces();
       await this.actions().refresh();
       await this.actions().syncNow();
-      this.actions().assertNotLocked(epoch);
+      this.assertSameScope(epoch, accountEpoch);
     } catch (error) {
       this.clearFailedRotation(epoch, opened, error);
       set({
-        bundle: await db.bundle(),
-        phase: "locked",
+        bundle: accountEpoch === this.runtime.accountGeneration ? await store.bundle() : undefined,
+        phase: accountEpoch === this.runtime.accountGeneration ? "locked" : "setup",
         items: [],
         selected: null,
         workspaces: [],
