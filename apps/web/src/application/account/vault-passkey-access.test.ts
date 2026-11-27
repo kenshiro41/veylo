@@ -265,17 +265,36 @@ it("creates a new synced vault without storing a password wrapper", async () => 
   expect((await currentDb().bundle())?.kdf).toBeNull();
 });
 
-it("registers the recovery public key with ownership proof automatically during passkey migration", async () => {
+it("registers the recovery public key without deadlocking Web Locks and retries safely after partial failure or conflict", async () => {
   const session = { ...testSession(), userId: initial.bundle.id, hasRecoveryKey: false };
   const cloud = server(session);
   const pair = await generateDeviceKeyPair(session.deviceId);
   await commitDeviceIdentity(currentDb(), pair);
   useVault.setState({ session });
   await syncNow();
-  await migrateToPasskey(initial.recoveryKey);
 
+  // 1) Partial failure: /api/keys commits the migrated bundle, then recovery-key/verify fails with network error.
+  const baseFetch = cloud.fetch.getMockImplementation();
+  let failVerifyOnce = true;
+  cloud.fetch.mockImplementation((input, init) => {
+    if (input === "/api/account/recovery-key/verify" && failVerifyOnce) {
+      failVerifyOnce = false;
+      return Promise.reject(new TypeError("recovery network failure"));
+    }
+    return baseFetch ? baseFetch(input, init) : Promise.reject(new Error("missing handler"));
+  });
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("recovery network failure");
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
+    primary,
+  ]);
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(false);
+
+  // 2) Retry with the same credential must NOT skip recovery registration, and must release Web Locks for follow-up session calls.
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await migrateToPasskey(initial.recoveryKey);
   expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
-  const verifyCall = cloud.fetch.mock.calls.find(
+  const verifyCall = cloud.fetch.mock.calls.findLast(
     ([path]) => path === "/api/account/recovery-key/verify",
   );
   expect(verifyCall).toBeDefined();
@@ -294,4 +313,30 @@ it("registers the recovery public key with ownership proof automatically during 
       }),
     ),
   ).toBe(true);
+
+  // Subsequent session operation using the same Web Lock completes without deadlock.
+  await checkApproval();
+
+  // 3) 409 conflict is accepted only when refreshed session confirms hasRecoveryKey === true for the same user.
+  useVault.setState({ session: { ...session, hasRecoveryKey: false } });
+  let conflictMode: "registered" | "unregistered" = "unregistered";
+  cloud.fetch.mockImplementation((input, init) => {
+    if (input === "/api/account/recovery-key/verify") {
+      return Promise.resolve(Response.json({ error: "KEY_CONFLICT" }, { status: 409 }));
+    }
+    if (input === "/api/me") {
+      return Promise.resolve(
+        Response.json({ ...session, hasRecoveryKey: conflictMode === "registered" }),
+      );
+    }
+    return baseFetch ? baseFetch(input, init) : Promise.reject(new Error("missing handler"));
+  });
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("KEY_CONFLICT");
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(false);
+
+  conflictMode = "registered";
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await migrateToPasskey(initial.recoveryKey);
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
 });

@@ -48,19 +48,21 @@ export class VaultAccountKeys {
     private related: () => { session: VaultAccountSession },
   ) {}
 
-  private async ensureMigratedRecoveryKey(
+  private async registerMigratedRecoveryKey(
     identity: Awaited<ReturnType<typeof loadDeviceIdentity>>,
     recoveryKey: string,
-  ) {
+  ): Promise<{ verifyRegistered: boolean; conflictError?: ApiError }> {
     const session = useVault.getState().session;
     if (!identity || !session || session.deviceId !== identity.deviceId || session.hasRecoveryKey)
-      return;
+      return { verifyRegistered: false };
     try {
       await registerVerifiedRecoveryPublicKey(identity, session.userId, recoveryKey);
+      return { verifyRegistered: true };
     } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+      if (error instanceof ApiError && error.status === 409)
+        return { verifyRegistered: true, conflictError: error };
+      throw error;
     }
-    await this.actions().refreshSession();
   }
 
   private async publishMigratedPasskeyBundle(params: {
@@ -68,11 +70,10 @@ export class VaultAccountKeys {
     previous: KeyBundle;
     next: KeyBundle;
     vakBytes: Uint8Array;
-    recoveryKey: string;
+    identity: Awaited<ReturnType<typeof loadDeviceIdentity>>;
   }) {
-    const { store, previous, next, vakBytes, recoveryKey } = params;
+    const { store, previous, next, vakBytes, identity } = params;
     const baseVersion = await this.keyBaseVersion(store, previous);
-    const identity = await loadDeviceIdentity(store);
     const session = useVault.getState().session;
     const grants: DeviceKeyGrant[] = [];
     if (identity && session?.deviceId === identity.deviceId) {
@@ -92,7 +93,6 @@ export class VaultAccountKeys {
     });
     this.runtime.sealedVak = await sealRuntimeVak(vakBytes, next.passkeyAccess?.keyVersion ?? 1);
     await this.commitPasskeyBundle(store, next, version);
-    await this.ensureMigratedRecoveryKey(identity, recoveryKey);
   }
 
   migrateToPasskey = async (recoveryKey: string) => {
@@ -100,10 +100,14 @@ export class VaultAccountKeys {
     const store = this.runtime.requireStore();
     const epoch = this.runtime.lockGeneration;
     const bundle = requireValue(await store.bundle());
-    await withSessionChange(async () => {
+    const expectedUserId = useVault.getState().session?.userId;
+    const recoveryCheck = await withSessionChange(async () => {
       const credential = await assertPasskey(true, store);
-      if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id))
-        return;
+      const identity = await loadDeviceIdentity(store);
+      if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id)) {
+        this.actions().assertNotLocked(epoch);
+        return this.registerMigratedRecoveryKey(identity, recoveryKey);
+      }
       const { bundle: next, vakBytes } = await enableDeviceKeyAccess(
         bundle,
         recoveryKey,
@@ -117,12 +121,21 @@ export class VaultAccountKeys {
           previous: bundle,
           next,
           vakBytes,
-          recoveryKey,
+          identity,
         });
       } finally {
         vakBytes.fill(0);
       }
+      return this.registerMigratedRecoveryKey(identity, recoveryKey);
     });
+    if (!recoveryCheck.verifyRegistered) return;
+    await this.actions().refreshSession();
+    const refreshed = useVault.getState().session;
+    if (
+      recoveryCheck.conflictError &&
+      (refreshed?.userId !== expectedUserId || !refreshed?.hasRecoveryKey)
+    )
+      throw recoveryCheck.conflictError;
   };
 
   private async resolveVakForSpare(bundle: KeyBundle, recoveryKey?: string) {
