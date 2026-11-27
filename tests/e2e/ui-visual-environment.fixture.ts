@@ -24,7 +24,14 @@ function fontFingerprint() {
     hash.update(JSON.stringify(path));
     hash.update(createHash("sha256").update(readFileSync(path)).digest("hex"));
   }
-  for (const pattern of ["sans-serif", "serif", "monospace", "sans-serif:lang=ja", "serif:lang=ja", "emoji"]) {
+  for (const pattern of [
+    "sans-serif",
+    "serif",
+    "monospace",
+    "sans-serif:lang=ja",
+    "serif:lang=ja",
+    "emoji",
+  ]) {
     hash.update(fontCommand("fc-match", ["--sort", "--format=%{file}:%{index}\\n", pattern]));
   }
   hash.update(fontCommand("fc-conflist", []));
@@ -33,18 +40,19 @@ function fontFingerprint() {
 
 export function verifyVisualEnvironment(chromium: string, update: boolean) {
   if (platform() !== "linux") throw new Error("Visual baselines require Linux and fontconfig");
-  const current = JSON.stringify(
-    {
-      schema: 1,
-      platform: platform(),
-      arch: arch(),
-      os: readFileSync("/etc/os-release", "utf8"),
-      chromium,
-      fonts: fontFingerprint(),
-    },
-    null,
-    2,
-  ) + "\n";
+  const current =
+    JSON.stringify(
+      {
+        schema: 1,
+        platform: platform(),
+        arch: arch(),
+        os: readFileSync("/etc/os-release", "utf8"),
+        chromium,
+        fonts: fontFingerprint(),
+      },
+      null,
+      2,
+    ) + "\n";
   if (existsSync(manifest)) {
     if (readFileSync(manifest, "utf8") !== current) {
       throw new Error("Visual baseline environment differs: use the recorded OS, Chromium and fonts");

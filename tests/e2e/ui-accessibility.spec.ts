@@ -56,31 +56,32 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("削除ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({
+test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({
   page,
 }) => {
   await createVault(page);
-  const trigger = page.getByRole("button", { name: "削除", exact: true });
+  const trigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
   await trigger.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "このページを削除しますか？" });
+  const dialog = page.getByRole("dialog", { name: "設定とセキュリティ" });
   await expect(dialog).toBeVisible();
   const close = dialog.getByRole("button", { name: "閉じる", exact: true });
-  const cancel = dialog.getByRole("button", { name: "キャンセル", exact: true });
-  const confirm = dialog.getByRole("button", { name: "削除する", exact: true });
+  const last = dialog.getByRole("button", { name: "この端末のデータを削除", exact: true });
+  const general = dialog.getByRole("tab", { name: "データとバックアップ", exact: true });
+  const importButton = dialog.getByRole("button", { name: "Notionからインポート", exact: true });
+  const restore = dialog.getByRole("button", { name: "バックアップから復元", exact: true });
   await expect(close).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await expect(confirm).toBeFocused();
+  await expect(last).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(cancel).toBeFocused();
+  await expect(general).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(confirm).toBeFocused();
+  await expect(importButton).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(close).toBeFocused();
+  await expect(restore).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
-  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
