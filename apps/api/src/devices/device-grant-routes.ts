@@ -1,16 +1,10 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { randomToken } from "@veylo/auth";
-import { requireValue } from "@veylo/shared";
 import { claimGrantSchema, selfGrantSchema } from "@veylo/shared/requests";
 import { type Ctx, accounts, currentSession, recent } from "../context";
-import {
-  assertDeviceProof,
-  assertSignedGrant,
-  consumeChallenge,
-  expectedDeviceKeys,
-  issueChallenge,
-} from "./device-proof";
+import { readDeviceGrant, saveSelfGrant } from "./device-grant";
+import { consumeChallenge, issueChallenge } from "./device-proof";
 
 export async function grantOptions(c: Ctx) {
   recent(c);
@@ -28,20 +22,7 @@ export async function claimGrant(c: Ctx) {
     throw new HTTPException(400);
   const { deviceProof } = v.parse(claimGrantSchema, await c.req.json());
   const db = accounts(c, true);
-  const device = await db.deviceById(userId, deviceId);
-  if (!device || device.status !== "approved")
-    throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
-  const expectedKeys = expectedDeviceKeys(device);
-  if (!expectedKeys) throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
-  await assertDeviceProof(deviceProof, {
-    purpose: "device-grant",
-    challenge: ch.challenge,
-    expectedDeviceId: deviceId,
-    expectedKeys,
-  });
-  const grantData = await db.getDeviceGrant(userId, deviceId);
-  if (!grantData) throw new HTTPException(404, { message: "GRANT_NOT_FOUND" });
-  return c.json(grantData);
+  return c.json(await readDeviceGrant(db, { userId, deviceId }, deviceProof, ch.challenge));
 }
 
 export async function selfGrant(c: Ctx) {
@@ -49,30 +30,6 @@ export async function selfGrant(c: Ctx) {
   const { grant } = v.parse(selfGrantSchema, await c.req.json());
   const { userId, deviceId } = currentSession(c);
   const db = accounts(c, true);
-  const device = await db.deviceById(userId, deviceId);
-  const account = requireValue(await db.account(userId));
-  if (!device || device.status !== "approved")
-    throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
-  const expectedKeys = expectedDeviceKeys(device);
-  if (!expectedKeys) throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
-  const expectedVersion = account.accessKeyVersion;
-  if (grant.accessKeyVersion !== expectedVersion)
-    throw new HTTPException(409, { message: "KEY_CONFLICT" });
-  const approverPublicKey =
-    grant.approverKind === "recovery" ? account.recoveryPublicKey : expectedKeys.signPublicKey;
-  if (!approverPublicKey) throw new HTTPException(409, { message: "RECOVERY_NOT_CONFIGURED" });
-  await assertSignedGrant({
-    grant,
-    userId,
-    targetDeviceId: deviceId,
-    targetSignPublicKey: expectedKeys.signPublicKey,
-    targetEncryptPublicKey: expectedKeys.encryptPublicKey,
-    approverPublicKey,
-    expectedApproverDeviceId: deviceId,
-    expectedKind: grant.approverKind,
-    expectedAccessKeyVersion: expectedVersion,
-  });
-  if (!(await db.upsertSelfGrant(userId, deviceId, grant)))
-    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  await saveSelfGrant(db, { userId, deviceId }, grant);
   return c.json({ ok: true });
 }
