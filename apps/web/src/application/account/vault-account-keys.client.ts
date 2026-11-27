@@ -11,6 +11,7 @@ import {
   createSelfDeviceGrant,
   loadDeviceIdentity,
   openRuntimeVak,
+  registerVerifiedRecoveryPublicKey,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
 import {
@@ -20,7 +21,7 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { api } from "@veylo/api-client";
+import { ApiError, api } from "@veylo/api-client";
 import {
   addPasskeyWrapWithAccessKey,
   changePassword,
@@ -47,13 +48,29 @@ export class VaultAccountKeys {
     private related: () => { session: VaultAccountSession },
   ) {}
 
+  private async ensureMigratedRecoveryKey(
+    identity: Awaited<ReturnType<typeof loadDeviceIdentity>>,
+    recoveryKey: string,
+  ) {
+    const session = useVault.getState().session;
+    if (!identity || !session || session.deviceId !== identity.deviceId || session.hasRecoveryKey)
+      return;
+    try {
+      await registerVerifiedRecoveryPublicKey(identity, session.userId, recoveryKey);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    }
+    await this.actions().refreshSession();
+  }
+
   private async publishMigratedPasskeyBundle(params: {
     store: LocalStore;
     previous: KeyBundle;
     next: KeyBundle;
     vakBytes: Uint8Array;
+    recoveryKey: string;
   }) {
-    const { store, previous, next, vakBytes } = params;
+    const { store, previous, next, vakBytes, recoveryKey } = params;
     const baseVersion = await this.keyBaseVersion(store, previous);
     const identity = await loadDeviceIdentity(store);
     const session = useVault.getState().session;
@@ -75,6 +92,7 @@ export class VaultAccountKeys {
     });
     this.runtime.sealedVak = await sealRuntimeVak(vakBytes, next.passkeyAccess?.keyVersion ?? 1);
     await this.commitPasskeyBundle(store, next, version);
+    await this.ensureMigratedRecoveryKey(identity, recoveryKey);
   }
 
   migrateToPasskey = async (recoveryKey: string) => {
@@ -99,6 +117,7 @@ export class VaultAccountKeys {
           previous: bundle,
           next,
           vakBytes,
+          recoveryKey,
         });
       } finally {
         vakBytes.fill(0);

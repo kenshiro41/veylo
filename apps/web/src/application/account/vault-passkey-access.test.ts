@@ -11,6 +11,7 @@ import {
   password,
   registerFixtureHooks,
 } from "@/application/account/vault-auth.fixture";
+import { commitDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
   addPasskey,
   checkApproval,
@@ -25,13 +26,21 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
-import { derivePasskeyKey, enablePasskeyAccess, generateRecoveryKey } from "@veylo/crypto";
+import {
+  derivePasskeyKey,
+  deriveRecoveryPublicKey,
+  enablePasskeyAccess,
+  generateDeviceKeyPair,
+  generateRecoveryKey,
+  verifyRecoverySignature,
+} from "@veylo/crypto";
 import {
   type KeyBundle,
   type Session,
   type SyncEvent,
   mutationSchema,
   keyBundleSchema,
+  recoveryRegistrationTranscript,
 } from "@veylo/shared";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
@@ -76,8 +85,21 @@ function server(initialSession: Session) {
       "/api/keys",
       (init) => {
         if (init?.method !== "POST") return Response.json({ bundle, version });
-        bundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
+        const body = jsonBody(init);
+        expect(body).not.toHaveProperty("recoveryPublicKey");
+        bundle = v.parse(keyBundleSchema, body.bundle);
         return Response.json({ version: ++version });
+      },
+    ],
+    [
+      "/api/account/recovery-key/options",
+      () => Response.json({ challenge: "rec-migrate-ch", deviceId: state.deviceId }),
+    ],
+    [
+      "/api/account/recovery-key/verify",
+      () => {
+        state = { ...state, hasRecoveryKey: true };
+        return Response.json({ ok: true });
       },
     ],
     [
@@ -241,4 +263,35 @@ it("creates a new synced vault without storing a password wrapper", async () => 
   await syncNow();
   expect(useVault.getState()).toMatchObject({ phase: "open", session: { approved: true } });
   expect((await currentDb().bundle())?.kdf).toBeNull();
+});
+
+it("registers the recovery public key with ownership proof automatically during passkey migration", async () => {
+  const session = { ...testSession(), userId: initial.bundle.id, hasRecoveryKey: false };
+  const cloud = server(session);
+  const pair = await generateDeviceKeyPair(session.deviceId);
+  await commitDeviceIdentity(currentDb(), pair);
+  useVault.setState({ session });
+  await syncNow();
+  await migrateToPasskey(initial.recoveryKey);
+
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
+  const verifyCall = cloud.fetch.mock.calls.find(
+    ([path]) => path === "/api/account/recovery-key/verify",
+  );
+  expect(verifyCall).toBeDefined();
+  const payload = jsonBody(verifyCall?.[1]);
+  const expectedPub = await deriveRecoveryPublicKey(initial.recoveryKey, session.userId);
+  expect(payload.recoveryPublicKey).toBe(expectedPub);
+  expect(
+    await verifyRecoverySignature(
+      String(payload.recoveryPublicKey),
+      String(payload.recoverySignature),
+      recoveryRegistrationTranscript({
+        challenge: "rec-migrate-ch",
+        userId: session.userId,
+        deviceId: session.deviceId,
+        recoveryPublicKey: String(payload.recoveryPublicKey),
+      }),
+    ),
+  ).toBe(true);
 });

@@ -89,7 +89,7 @@
 1. スキーママイグレーション `packages/db/migrations/0007_sweet_tattoo.sql` が `device_key_grants` テーブルの追加と `users`・`devices`・`passkeys`・`sessions` への列追加を行います（`users.access_key_version` は既定値 `1`、`passkeys.name` は既定値 `''`、`passkeys.backed_up` は既定値 `0`、`devices` 鍵列・`recovery_public_key`・`sessions.credential_id` は nullable）。
 2. 旧バージョンから登録済みの承認済み端末は、初回ログイン・再認証時に自動で非 extractable ECDSA / ECDH 端末鍵ペアを生成して 1 度だけ `/api/auth/{login,reauth}/verify` で登録（`enrollDeviceKey`）します。
 3. クラウド同期登録（`/api/auth/register/verify`）は常に `VAK`（`kdf: null`・`passkeyAccess`）・`recoveryPublicKey`・自己 `DeviceKeyGrant` を必須とし、端末承認（`/api/devices/:id/approve`）も常に `targetKeyFingerprint` と署名付き `DeviceKeyGrant` を必須とします（`keyFingerprint === null` 端末の無検証承認フォールバックやパスワード保護のままのクラウド同期登録は廃止済み）。
-4. ローカル専用（「この端末だけで使う」）からクラウド同期を有効化する際は「パスキーを設定して同期」で `VAK + DeviceKeyGrant` へ移行します。移行前にクラウド同期していた旧パスワード方式（`kdf !== null`）の保管庫は「アカウントと端末」から復旧キーを入力して「パスキーだけで開けるようにする」を実行して移行します。移行後はパスワード方式へのダウングレードをサーバー・クライアント双方で拒否します。
+4. ローカル専用（「この端末だけで使う」）からクラウド同期を有効化する際は「パスキーを設定して同期」で `VAK + DeviceKeyGrant` へ移行します。移行前にクラウド同期していた旧パスワード方式（`kdf !== null`）の保管庫は「アカウントと端末」から復旧キーを入力して「パスキーだけで開けるようにする」を実行して移行します（鍵束を `POST /api/keys` で更新した後、復旧用公開鍵が未登録であれば同一フロー内で所有証明付きの `POST /api/account/recovery-key/options` → `verify` を完了します。未登録のまま残った場合は「パスキーを管理 → 全端末喪失時の復旧を有効化」から再登録できます）。移行後はパスワード方式へのダウングレードをサーバー・クライアント双方で拒否します。
 5. 既存端末でピンが未作成または失われた場合は、「別の端末と公開鍵を照合する」で双方の照合情報を直接交換します。未照合の端末からの Grant が必要な場合は、この操作または復旧キーで解除できます。
 
 ## 脅威と残る制約

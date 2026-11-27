@@ -60,8 +60,6 @@ async function verifyRotationGrants(
 export function validKeyBundleTransition(userId: string, previous: KeyBundle, next: KeyBundle) {
   return (
     next.id === userId &&
-    next.vaults.length === previous.vaults.length &&
-    new Set(next.vaults.map((vault) => vault.id)).size === next.vaults.length &&
     preservesPasskeyAccess(previous, next) &&
     preservesRecoveryKeys(previous, next) &&
     previous.vaults.every((vault) =>

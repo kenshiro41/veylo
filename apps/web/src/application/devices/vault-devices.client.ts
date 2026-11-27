@@ -11,6 +11,7 @@ import {
   loadDeviceIdentity,
   openRuntimeVak,
   prepareDeviceIdentity,
+  registerVerifiedRecoveryPublicKey,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
 import {
@@ -28,7 +29,6 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api, ApiError } from "@veylo/api-client";
 import {
   computeDeviceFingerprint,
-  deriveRecoveryPublicKey,
   signRecoveryChallenge,
   unwrapAccessKeyWithRecovery,
   wrapVaultAccessKeyForDevice,
@@ -39,7 +39,6 @@ import {
   devicePublicKeySchema,
   idSchema,
   keyResponseSchema,
-  recoveryRegistrationTranscript,
   requireValue,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -335,24 +334,7 @@ export class VaultDevices {
     const vakBytes = await unwrapAccessKeyWithRecovery(bundle, recoveryKey);
     try {
       await reauthenticate(store);
-      const opts = await api.v1.account.recoveryKey.options();
-      const recoveryPublicKey = await deriveRecoveryPublicKey(recoveryKey, session.userId);
-      const deviceProof = await buildDeviceProof(pair, "register-recovery", opts.challenge);
-      const recoverySignature = await signRecoveryChallenge(
-        recoveryKey,
-        session.userId,
-        recoveryRegistrationTranscript({
-          challenge: opts.challenge,
-          userId: session.userId,
-          deviceId: pair.deviceId,
-          recoveryPublicKey,
-        }),
-      );
-      await api.v1.account.recoveryKey.verify({
-        recoveryPublicKey,
-        deviceProof,
-        recoverySignature,
-      });
+      await registerVerifiedRecoveryPublicKey(pair, session.userId, recoveryKey);
       if (!session.hasGrant) {
         await storeSelfDeviceGrant(
           pair,

@@ -1004,8 +1004,9 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
     .all();
   expect(afterB).toEqual(beforeB);
 
-  // Raw SQL trigger guard ignores previous entries with keyVersion >= vault.keyVersion
-  const prevOverwriteBundle = {
+  // Raw SQL trigger guard aborts out-of-range or duplicate previous keyVersions without mutating bundle or vault_keys
+  const beforeUserA = await dbA.account(userA.bundle.id);
+  const prevSameVersionBundle = {
     ...userA.bundle,
     vaults: [
       {
@@ -1020,10 +1021,34 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
       },
     ],
   };
-  await d1
-    .prepare("UPDATE users SET bundle = ? WHERE id = ?")
-    .bind(JSON.stringify(prevOverwriteBundle), userA.bundle.id)
-    .run();
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ?, bundle_version = bundle_version + 1 WHERE id = ?")
+      .bind(JSON.stringify(prevSameVersionBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("INVALID_KEY_VERSION_HISTORY");
+
+  const prevDuplicateBundle = {
+    ...userA.bundle,
+    vaults: [
+      {
+        ...vaultA,
+        keyVersion: 2,
+        previous: [
+          { keyVersion: 1, master: vaultA.master, recovery: vaultA.recovery },
+          { keyVersion: 1, master: tamperedEnvelope, recovery: tamperedEnvelope },
+        ],
+      },
+    ],
+  };
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ?, bundle_version = bundle_version + 1 WHERE id = ?")
+      .bind(JSON.stringify(prevDuplicateBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("INVALID_KEY_VERSION_HISTORY");
+
+  expect(await dbA.account(userA.bundle.id)).toEqual(beforeUserA);
   const [afterA] = await database(d1)
     .select()
     .from(schema.vaultKeys)
