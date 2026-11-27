@@ -1,7 +1,4 @@
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { Popover } from "@astryxdesign/core/Popover";
-import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
-import { pixel } from "@astryxdesign/core/Resizable/utils";
+import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ariakit/react";
 import {
   type CSSProperties,
   type ReactNode,
@@ -20,11 +17,14 @@ import {
 import { SecurityIcon } from "@/ui/components.client";
 import Document from "@/ui/editor/document.client";
 import { run } from "@/ui/hooks/use-async-action";
+import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
 import { Icon } from "@/ui/icon";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type Panel } from "@/ui/panel";
+import styles from "@/ui/primitives.module.css";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
+import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
 
 type WorkspaceProps = {
@@ -59,12 +59,7 @@ function useSidebarMenu() {
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   const menu = useSidebarMenu();
-  const sidebar = useResizable({
-    defaultSize: 272,
-    minSize: 200,
-    maxSize: percent(45, { min: pixel(200) }),
-    autoSaveId: "veylo-sidebar",
-  });
+  const sidebar = useSidebarWidth();
   const choose = (item: Item) => {
     window.dispatchEvent(new Event("veylo:flush"));
     useVault.setState({ selected: item.id });
@@ -77,7 +72,7 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   const followLink = usePageLinks(choose);
   const reviewRotation = () => panel("rotation");
   const style: CSSProperties & { "--sidebar-width": string } = {
-    "--sidebar-width": `${sidebar.size}px`,
+    "--sidebar-width": `${sidebar.width}px`,
   };
   return { sidebar, menu, choose, openPanel, followLink, reviewRotation, style };
 }
@@ -115,14 +110,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
           ) : null}
         </Sidebar>
       </aside>
-      <ResizeHandle
-        position="overlay"
-        pillPlacement="end"
-        resizable={sidebar}
-        className="sidebar-resize"
-        label="サイドバーの幅を変更"
-        isAlwaysVisible={false}
-      />
+      {!compact && <SidebarResize {...sidebar} />}
       {menuOpen && (
         <button
           type="button"
@@ -259,11 +247,20 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
   );
   if (compact)
     return (
-      <Popover
-        label="同期ステータス"
-        closeButtonLabel="同期ステータスを閉じる"
-        alignment="end"
-        content={
+      <PopoverProvider placement="bottom-end">
+        <PopoverDisclosure
+          className="icon-button sync-status-trigger"
+          aria-label={`同期ステータス（${status.label}）`}
+        >
+          <Icon name={status.conflicts ? "alert" : status.icon} />
+        </PopoverDisclosure>
+        <Popover
+          aria-label="同期ステータス"
+          portal={false}
+          fixed
+          gutter={4}
+          className={styles.popup}
+        >
           <div className="sync-status-details">
             <output>{status.label}</output>
             {conflicts}
@@ -272,17 +269,12 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
                 {status.unsaved ? "保存を再試行" : "今すぐ同期"}
               </button>
             )}
+            <PopoverDismiss className="text-button" aria-label="同期ステータスを閉じる">
+              閉じる
+            </PopoverDismiss>
           </div>
-        }
-      >
-        <button
-          type="button"
-          className="icon-button sync-status-trigger"
-          aria-label={`同期ステータス（${status.label}）`}
-        >
-          <Icon name={status.conflicts ? "alert" : status.icon} />
-        </button>
-      </Popover>
+        </Popover>
+      </PopoverProvider>
     );
   return (
     <div className="desktop-sync-status">
