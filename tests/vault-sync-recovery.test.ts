@@ -267,7 +267,7 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   const item = createItem();
   await save(item);
   await uploadAttachment(new File(["secret bytes"], "secret.txt"), item);
-  const text = await backup(password);
+  const { text } = await backup(password);
   expect(text).not.toContain("secret bytes");
   const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey, true);
   expect(verified.backup.items).toHaveLength(1);
@@ -288,7 +288,7 @@ it.each(["backup", "delete"])("flushes pending editor changes before %s", async 
   window.addEventListener("veylo:flush", flush, { once: true });
   try {
     if (operation === "backup") {
-      const text = await backup(password);
+      const { text } = await backup(password);
       const { backup: data, keys } = await verifyBackup(JSON.parse(text), password);
       expect(await decryptItem(itemKey(keys, data.items[0]), data.items[0])).toMatchObject({
         title: "Pending editor change",
@@ -330,7 +330,7 @@ it("downloads linked remote files before creating a complete offline backup", as
   };
   await save(item);
   const fetch = mockApi(() => asset);
-  const text = await backup(password);
+  const { text } = await backup(password);
   const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey, true);
   expect(verified.backup.attachments).toEqual([asset]);
   expect(fetch).toHaveBeenCalledWith(

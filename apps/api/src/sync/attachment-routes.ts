@@ -78,8 +78,9 @@ export async function getAttachment(c: Ctx) {
   const db = accounts(c);
   const userId = currentSession(c).userId;
   const attachment = await db.attachment(id);
-  if (!attachment || !(await db.vault(userId, attachment.vaultId))) throw new HTTPException(404);
+  if (!attachment || !(await db.vault(userId, attachment.vaultId)))
+    throw new HTTPException(404, { message: "ATTACHMENT_NOT_FOUND" });
   const file = await c.env.FILES.get(attachment.objectKey);
-  if (!file) throw new HTTPException(404);
+  if (!file) throw new HTTPException(502, { message: "ATTACHMENT_STORAGE_MISSING" });
   return c.json(v.parse(attachmentSchema, JSON.parse(await file.text())));
 }

@@ -68,7 +68,7 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   await lockVault();
   await openVault(initial.recoveryKey, true);
   expect(useVault.getState()).toMatchObject({ workspaceId: shared.id, items: [page] });
-  const text = await backup(password);
+  const { text } = await backup(password);
   expect(text).not.toContain("personal only");
   expect(text).not.toContain("チーム");
   const verified = await verifyBackup(JSON.parse(text), password);

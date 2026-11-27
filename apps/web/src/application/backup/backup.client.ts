@@ -11,6 +11,7 @@ import {
   type Backup,
   type Attachment,
   type Workspace,
+  isRecord,
   keyBundleSchema,
   workspaceSchema,
   navigationEventSchema,
@@ -18,6 +19,7 @@ import {
 import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 
 export const BACKUP_LIMIT_MIB = 64;
+export type BackupExport = { text: string; skippedAttachments: number };
 
 export function assertBackupSize(bytes: number) {
   if (bytes > BACKUP_LIMIT_MIB * 1024 * 1024)
@@ -94,7 +96,12 @@ async function recoverBackupAttachment(id: string, context: BackupAttachmentCont
   return recheck.asset;
 }
 function isIgnorableMissingAttachmentError(error: unknown) {
-  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    isRecord(error.data) &&
+    error.data.error === "ATTACHMENT_NOT_FOUND"
+  );
 }
 async function collectCachedAttachments(
   context: BackupAttachmentContext,
@@ -123,16 +130,21 @@ async function collectReferencedBackupAttachments(
   assets: Attachment[],
   collected: Set<string>,
 ) {
+  let skippedAttachments = 0;
   for (const id of context.referenced) {
     if (collected.has(id)) continue;
     try {
       assets.push(await recoverBackupAttachment(id, context));
       collected.add(id);
     } catch (error) {
-      if (isIgnorableMissingAttachmentError(error)) continue;
+      if (isIgnorableMissingAttachmentError(error)) {
+        skippedAttachments++;
+        continue;
+      }
       throw error;
     }
   }
+  return skippedAttachments;
 }
 async function collectBackupAttachments(context: BackupAttachmentContext) {
   const assets: Attachment[] = [];
@@ -143,8 +155,8 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
     assets.push(await recoverBackupAttachment(entry.id, context));
     collected.add(entry.id);
   }
-  await collectReferencedBackupAttachments(context, assets, collected);
-  return assets;
+  const skippedAttachments = await collectReferencedBackupAttachments(context, assets, collected);
+  return { assets, skippedAttachments };
 }
 export async function writeBackup(
   db: LocalStore,
@@ -167,7 +179,7 @@ export async function writeBackup(
   ]);
   await assertBackupBodies(db, rows, activeVaultIds);
   const referenced = await collectReferencedAttachments(rows, keys, activeVaultIds);
-  const assets = await collectBackupAttachments({
+  const { assets, skippedAttachments } = await collectBackupAttachments({
     db,
     keys,
     knownVaults: knownVaultIds,
@@ -180,7 +192,7 @@ export async function writeBackup(
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
   const text = JSON.stringify(await createBackup(bundle, keys, items, assets, workspaces), null, 2);
   assertBackupSize(new TextEncoder().encode(text).length);
-  return text;
+  return { text, skippedAttachments };
 }
 export async function readBackup(
   text: string,
@@ -247,11 +259,7 @@ async function restoreMissingRecords(db: LocalStore, data: Backup, workspaces: W
     }
   for (const asset of data.attachments)
     if (!(await db.attachments.get(asset.id))) {
-      await db.attachments.put({
-        id: asset.id,
-        asset,
-        uploaded: isWritableBackupVault(data, workspaces, asset.vaultId) ? 0 : 1,
-      });
+      await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
       await db.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${asset.id}`);
     }
 }

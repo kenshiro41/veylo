@@ -69,6 +69,10 @@ const apiErrorMessages = new Map<unknown, string>([
     "DEVICE_SWITCH_RETRY",
     "別アカウントへの切り替えを検出しました。もう一度パスキーを選択してください",
   ],
+  [
+    "ATTACHMENT_STORAGE_MISSING",
+    "サーバー上の添付ファイル実体が見つかりませんでした。時間をおいて再試行してください",
+  ],
 ]);
 const browserErrorMessages = new Map([
   ["NotAllowedError", "パスキーの確認が完了しませんでした。パスキーを選び直して再試行してください"],

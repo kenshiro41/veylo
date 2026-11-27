@@ -62,7 +62,7 @@ it.each([
     await expect(backup(password)).rejects.toThrow();
 
     served = good;
-    const text = await backup(password);
+    const { text } = await backup(password);
     expect(text).toContain(good.id);
     expect(text).toContain(remoteValid.id);
     expect(await quarantinedAttachments()).toEqual([]);
@@ -144,7 +144,7 @@ it("SA-05: preserves newer keyVersion attachments and recovers after unlocking r
   await openVault(initial.recoveryKey, true);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:v2");
   expect(await attachmentUrl(`veylo-file:${v2Asset.id}`)).toBe("blob:v2");
-  await expect(backup(password)).resolves.toContain(v2Asset.id);
+  expect((await backup(password)).text).toContain(v2Asset.id);
 });
 
 it("SA-05: isolates attachments across workspaces and accounts without poisoning caches", async () => {

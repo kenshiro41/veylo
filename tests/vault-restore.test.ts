@@ -17,6 +17,7 @@ import {
   rotate,
   save,
   switchWorkspace,
+  syncNow,
   updatePage,
   updatePassword,
   uploadAttachment,
@@ -38,6 +39,7 @@ import {
 } from "../packages/crypto/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("restores missing pages and attachments into an empty store and queues them for sync", async () => {
@@ -45,7 +47,7 @@ it("restores missing pages and attachments into an empty store and queues them f
   await save(item);
   await uploadAttachment(new File(["bytes"], "file"), item);
   await expect(backup("invalid-recovery-key", true)).rejects.toThrow("復旧キー");
-  const text = await backup(initial.recoveryKey, true);
+  const { text } = await backup(initial.recoveryKey, true);
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
@@ -57,7 +59,7 @@ it("restores missing pages and attachments into an empty store and queues them f
   expect((await currentDb().attachments.toArray())[0].uploaded).toBe(0);
 });
 it("rejects a different account's backup even before the bound device receives its key bundle", async () => {
-  const text = await backup(initial.recoveryKey, true);
+  const { text } = await backup(initial.recoveryKey, true);
   await lockVault();
   await currentDb().meta.delete("bundle");
   await currentDb().meta.put({ key: "userId", value: crypto.randomUUID() });
@@ -285,7 +287,7 @@ it.each(["gcm", "foreign-vault"])(
     expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await attachmentUrl(local)).toBe("blob:recovered");
-    await expect(backup(password)).resolves.toContain(good.id);
+    expect((await backup(password)).text).toContain(good.id);
     expect(await currentDb().queue.toArray()).toEqual(queue);
   },
 );
@@ -424,7 +426,7 @@ it("restores viewer and revoked workspace pages without queueing them and displa
 
   await lockVault();
   await openVault(initial.recoveryKey, true);
-  const text = await backup(initial.recoveryKey, true);
+  const { text } = await backup(initial.recoveryKey, true);
 
   await lockVault();
   closeAccountStore();
@@ -434,13 +436,66 @@ it("restores viewer and revoked workspace pages without queueing them and displa
 
   const queuedVaultIds = (await currentDb().queue.toArray()).map((entry) => entry.item.vaultId);
   expect(queuedVaultIds).toEqual([personalVault.id]);
-  expect((await currentDb().attachments.get(viewerAsset.id))?.uploaded).toBe(1);
-  expect((await currentDb().attachments.get(revokedAsset.id))?.uploaded).toBe(1);
-  expect(useVault.getState().pending).toBe(1);
+  expect((await currentDb().attachments.get(viewerAsset.id))?.uploaded).toBe(0);
+  expect((await currentDb().attachments.get(revokedAsset.id))?.uploaded).toBe(0);
+  expect(useVault.getState().pending).toBe(3);
 
   await switchWorkspace(viewerWorkspace.id);
   expect(useVault.getState().items).toEqual([viewerPage]);
   const remainingQueue = await currentDb().queue.toArray();
   expect(remainingQueue.filter((entry) => entry.item.vaultId === viewerWorkspace.id)).toEqual([]);
   expect(remainingQueue.filter((entry) => entry.item.vaultId === revokedWorkspace.id)).toEqual([]);
+});
+
+it("preserves unsent attachments through viewer downgrade, backup, restore, and uploads them after regaining editor role", async () => {
+  const shared = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
+    role: "editor" as const,
+  };
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const ref = await uploadAttachment(new File(["offline bytes"], "offline.bin"), createItem());
+  const attachmentId = ref.slice("veylo-file:".length);
+  expect((await currentDb().attachments.get(attachmentId))?.uploaded).toBe(0);
+
+  // Downgrade to viewer before creating backup.
+  await currentDb().meta.put({ key: "workspaces", value: [{ ...shared, role: "viewer" }] });
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  const { text } = await backup(initial.recoveryKey, true);
+
+  // Restore into a clean store while still viewer.
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  await restore(text, initial.recoveryKey, true);
+  expect((await currentDb().attachments.get(attachmentId))?.uploaded).toBe(0);
+
+  // Regain editor role from server and sync -> attachment must be uploaded to R2.
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const uploaded: string[] = [];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces")
+      return Response.json([
+        { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null },
+        { ...shared, role: "editor" },
+      ]);
+    if (path === `/api/files/${attachmentId}` && init?.method === "PUT") {
+      uploaded.push(path);
+      return Response.json({ id: attachmentId });
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: testSession() });
+  try {
+    await syncNow();
+    expect(uploaded).toEqual([`/api/files/${attachmentId}`]);
+    expect((await currentDb().attachments.get(attachmentId))?.uploaded).toBe(1);
+    expect(useVault.getState().pending).toBe(0);
+  } finally {
+    onlineSpy.mockRestore();
+  }
 });

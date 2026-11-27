@@ -292,7 +292,7 @@ it("clears sealedVak on failed restore and clears uncommitted keys on interrupte
     await actions.openVault(initial.recoveryKey, true);
     const item = createItem();
     await actions.save(item);
-    const text = await actions.backup(password);
+    const { text } = await actions.backup(password);
     const synced = await setupSyncedVault(initial.recoveryKey);
     await actions.lockVault();
     runtime.sealedVak = await sealRuntimeVak(synced.vakBytes, 1);

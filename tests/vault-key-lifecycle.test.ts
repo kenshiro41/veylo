@@ -30,7 +30,7 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
   async (operation) => {
     const item = createItem();
     await save(item);
-    const text = operation === "restore" ? await backup(password) : "";
+    const text = operation === "restore" ? (await backup(password)).text : "";
     if (operation !== "rotate") await lockVault();
     if (operation === "create") {
       closeAccountStore();

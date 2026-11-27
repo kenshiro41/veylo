@@ -52,6 +52,27 @@ export class VaultSyncStatus {
       this.syncInBackground({ work: { cursor } });
   };
 
+  private async writableVaultIds(store: LocalStore) {
+    const personalId = this.actions().personalVault()?.id;
+    const workspaces = await this.actions().cachedWorkspaces(store);
+    return new Set([
+      ...(personalId ? [personalId] : []),
+      ...workspaces.filter((w) => w.access && !w.revoked && w.role !== "viewer").map((w) => w.id),
+    ]);
+  }
+
+  private async syncablePendingCount(store: LocalStore) {
+    const [writableVaults, queued, attachments] = await Promise.all([
+      this.writableVaultIds(store),
+      store.queue.toArray(),
+      store.attachments.where("uploaded").equals(0).toArray(),
+    ]);
+    return (
+      queued.filter((entry) => writableVaults.has(entry.item.vaultId)).length +
+      attachments.filter((entry) => writableVaults.has(entry.asset.vaultId)).length
+    );
+  }
+
   private async localMetadata(store: LocalStore) {
     const [keyVersion, bundle, list] = await Promise.all([
       store.meta.get("keyVersion"),
@@ -74,7 +95,7 @@ export class VaultSyncStatus {
     const [cursor, metadata, pending, pendingName, version] = await Promise.all([
       navigationCursor(store, vaultId),
       this.localMetadata(store),
-      this.actions().pendingCount(),
+      this.syncablePendingCount(store),
       store.meta.get("workspaceNamePending"),
       selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
@@ -101,7 +122,7 @@ export class VaultSyncStatus {
     const [cursor, metadata, pending, pendingName, bundle] = await Promise.all([
       this.syncCursor(workspaceId),
       this.localMetadata(store),
-      this.actions().pendingCount(),
+      this.syncablePendingCount(store),
       store.meta.get("workspaceNamePending"),
       store.bundle(),
     ]);

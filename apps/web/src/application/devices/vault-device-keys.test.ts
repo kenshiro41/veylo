@@ -1171,7 +1171,7 @@ it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and open
     requireValue(useVault.getState().workspaces.find((w) => w.id === personalVaultId)).name,
   ).toBe("Personal Renamed");
   expect((await history(pageA.id)).length).toBeGreaterThanOrEqual(2);
-  await verifyBackup(JSON.parse(await backup(recovery, true)), recovery, true);
+  await verifyBackup(JSON.parse((await backup(recovery, true)).text), recovery, true);
 
   await syncStrandedAttachmentFromWorkspace(state, recovery, sharedWsId, personalVaultId);
 

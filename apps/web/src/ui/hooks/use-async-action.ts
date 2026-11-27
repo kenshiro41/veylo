@@ -14,7 +14,7 @@ export function useAsyncAction() {
   }, []);
   const perform = async <T>(
     action: () => Promise<T>,
-    success = "",
+    success: string | ((result: T) => string) = "",
     completed?: (result: T) => void,
   ) => {
     if (running.current) return;
@@ -26,7 +26,7 @@ export function useAsyncAction() {
       (result) => {
         if (!active.current) return;
         completed?.(result);
-        setMessage(success);
+        setMessage(typeof success === "function" ? success(result) : success);
       },
       () => {
         running.current = false;

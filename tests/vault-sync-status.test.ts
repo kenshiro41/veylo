@@ -7,6 +7,7 @@ import {
   encryptItem,
   encryptPageMetadata,
   newWorkspace,
+  unlockWorkspaces,
 } from "../packages/crypto/src/index";
 import {
   keyBundleSchema,
@@ -257,6 +258,77 @@ it.each([false, true])(
         .toBe(1);
       expect(uploaded).toEqual([`/api/files/${asset.id}`]);
       await expect.poll(() => useVault.getState().pending).toBe(0);
+    } finally {
+      stop();
+      onlineSpy.mockRestore();
+    }
+  },
+);
+
+it.each([false, true])(
+  "does not trigger WS status sync for non-writable uploaded=0 attachments, and uploads them once write role is restored (selective=%s)",
+  async (selective) => {
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const viewer = {
+      ...(await newWorkspace(initial.bundle, initial.keys, "Shared")),
+      role: "viewer" as const,
+    };
+    const revoked = {
+      ...(await newWorkspace(initial.bundle, initial.keys, "Revoked")),
+      role: "editor" as const,
+      revoked: true,
+    };
+    const keys = new Map(initial.keys);
+    await unlockWorkspaces(keys, initial.bundle, [viewer, revoked]);
+    const viewerAsset = await encryptAttachment(
+      requireValue(keys.get(viewer.id)),
+      viewer.id,
+      1,
+      new Uint8Array([4, 5]),
+    );
+    const revokedAsset = await encryptAttachment(
+      requireValue(keys.get(revoked.id)),
+      revoked.id,
+      1,
+      new Uint8Array([6, 7]),
+    );
+    await currentDb().attachments.bulkPut([
+      { id: viewerAsset.id, asset: viewerAsset, uploaded: 0 },
+      { id: revokedAsset.id, asset: revokedAsset, uploaded: 0 },
+    ]);
+    await cloud([personalWorkspace(), viewer, revoked]);
+
+    const uploaded: string[] = [];
+    let remoteWorkspaces: Workspace[] = [personalWorkspace(), viewer];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/workspaces") return Response.json(remoteWorkspaces);
+      if (path === `/api/files/${viewerAsset.id}` && init?.method === "PUT") {
+        uploaded.push(path);
+        return Response.json({ id: viewerAsset.id });
+      }
+      if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
+      return Response.json({}, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const { send, stop } = watch();
+    try {
+      const unchanged = await status(0, [personalWorkspace(), viewer, revoked]);
+      send(selective ? { ...unchanged, selective: true } : unchanged);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(fetch).not.toHaveBeenCalled();
+      expect((await currentDb().attachments.get(viewerAsset.id))?.uploaded).toBe(0);
+
+      // Promote viewer -> editor: WS status workspace fingerprint changes -> sync runs and uploads viewerAsset.
+      const promoted: Workspace = { ...viewer, role: "editor" };
+      remoteWorkspaces = [personalWorkspace(), promoted];
+      const updated = await status(0, remoteWorkspaces);
+      send(selective ? { ...updated, selective: true } : updated);
+      await expect
+        .poll(async () => (await currentDb().attachments.get(viewerAsset.id))?.uploaded)
+        .toBe(1);
+      expect(uploaded).toEqual([`/api/files/${viewerAsset.id}`]);
+      expect((await currentDb().attachments.get(revokedAsset.id))?.uploaded).toBe(0);
     } finally {
       stop();
       onlineSpy.mockRestore();
