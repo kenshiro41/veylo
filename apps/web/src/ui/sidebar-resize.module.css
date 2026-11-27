@@ -1,0 +1,26 @@
+.handle {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: var(--sidebar-width);
+  transform: translateX(-50%);
+  width: 10px;
+  z-index: var(--layer-sidebar);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.handle:hover,
+.handle:focus-visible {
+  background: var(--line);
+}
+
+.handle:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
+}
+
+@media (max-width: 960px) {
+  .handle {
+    display: none;
+  }
+}
