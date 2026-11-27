@@ -1,6 +1,7 @@
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
 @import "@astryxdesign/theme-neutral/theme.css";
+@import "./tokens.css";
 
 :root {
   scrollbar-gutter: stable;
@@ -71,35 +72,6 @@ textarea::placeholder {
 :is(.astryx-selector-search, .astryx-multi-selector-search) > div {
   min-height: var(--selector-row-height);
 }
-.app,
-.veylo-editor {
-  --text-xs: 0.75rem;
-  --text-sm: 0.875rem;
-  --text-base: 1rem;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --space-7: 48px;
-  --paper: #fff;
-  --canvas: #f8faff;
-  --sidebar: #f1f5fc;
-  --ink: #303a4b;
-  --muted: #66758a;
-  --faint: #94a3b8;
-  --line: #e2e8f0;
-  --accent: #2563eb;
-  --wash: #eaf1ff;
-  --hover: #edf3ff;
-  --color-accent: var(--accent);
-  --color-accent-muted: var(--wash);
-  --color-text-accent: var(--accent);
-  --color-icon-accent: var(--accent);
-  --color-on-accent: #fff;
-  --color-text-primary: var(--ink);
-}
 .app {
   --selector-row-height: 36px;
   --page-gutter: clamp(2rem, 4vw, 4rem);
@@ -109,21 +81,6 @@ textarea::placeholder {
   font-size: var(--text-base);
   line-height: 1.65;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", sans-serif;
-}
-.app.dark,
-.veylo-editor.dark {
-  --paper: #182131;
-  --canvas: #141d2c;
-  --sidebar: #101827;
-  --ink: #e2e8f0;
-  --muted: #a2b1c7;
-  --faint: #74849b;
-  --line: #2c3c54;
-  --accent: #93c5fd;
-  --wash: #243b60;
-  --hover: #202f48;
-  --color-on-accent: #0f172a;
-  color-scheme: dark;
 }
 .brand {
   display: flex;
