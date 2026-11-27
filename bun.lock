@@ -20,11 +20,11 @@
         "jscpd": "5.0.16",
         "knip": "6.45.1",
         "miniflare": "5.20261103.0-beta",
+        "valibot": "1.5.0",
         "vite": "catalog:",
         "vite-plus": "catalog:",
         "vitest": "catalog:",
         "wrangler": "4.162.0",
-        "zod": "4.6.7",
       },
     },
     "apps/api": {
@@ -36,7 +36,7 @@
         "@veylo/db": "workspace:*",
         "@veylo/shared": "workspace:*",
         "hono": "4.13.18",
-        "zod": "4.6.7",
+        "valibot": "1.5.0",
       },
     },
     "apps/web": {
@@ -62,6 +62,7 @@
         "fflate": "0.8.3",
         "react": "19.3.1",
         "react-dom": "19.3.1",
+        "valibot": "1.5.0",
         "y-prosemirror": "1.3.7",
         "y-protocols": "1.0.7",
         "yjs": "13.6.33",
@@ -79,6 +80,7 @@
       "name": "@veylo/api-client",
       "dependencies": {
         "@veylo/shared": "workspace:*",
+        "valibot": "1.5.0",
       },
     },
     "packages/auth": {
@@ -88,7 +90,7 @@
       "name": "@veylo/core",
       "dependencies": {
         "@veylo/shared": "workspace:*",
-        "zod": "4.6.7",
+        "valibot": "1.5.0",
       },
     },
     "packages/crypto": {
@@ -100,6 +102,7 @@
         "@zxcvbn-ts/language-en": "4.1.1",
         "fflate": "0.8.3",
         "hash-wasm": "4.13.0",
+        "valibot": "1.5.0",
       },
     },
     "packages/db": {
@@ -108,6 +111,7 @@
         "@veylo/core": "workspace:*",
         "@veylo/shared": "workspace:*",
         "drizzle-orm": "0.45.4",
+        "valibot": "1.5.0",
       },
       "devDependencies": {
         "vite": "catalog:",
@@ -117,7 +121,7 @@
     "packages/shared": {
       "name": "@veylo/shared",
       "dependencies": {
-        "zod": "4.6.7",
+        "valibot": "1.5.0",
       },
     },
     "packages/storage": {
@@ -125,6 +129,7 @@
       "dependencies": {
         "@veylo/shared": "workspace:*",
         "dexie": "4.4.7",
+        "valibot": "1.5.0",
       },
     },
     "packages/sync": {
@@ -133,6 +138,7 @@
         "@veylo/api-client": "workspace:*",
         "@veylo/shared": "workspace:*",
         "@veylo/storage": "workspace:*",
+        "valibot": "1.5.0",
       },
     },
   },
@@ -1192,6 +1198,8 @@
     "update-browserslist-db": ["update-browserslist-db@1.4.0", "", { "dependencies": { "escalade": "^3.2.0", "picocolors": "^1.1.1" }, "peerDependencies": { "browserslist": ">= 4.21.0" }, "bin": { "update-browserslist-db": "cli.js" } }, "sha512-WPJuOnjI9FWDct4fB+ej4Mz8opLaw5CDcZ2t44tFZ0vIQVYWzBhWR3mkixuUj/A7+vY4V9+ApOZ2YYLwdgq46w=="],
 
     "use-sync-external-store": ["use-sync-external-store@1.6.0", "", { "peerDependencies": { "react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0" } }, "sha512-Pp6GSwGP/NrPIrxVFAIkOQeyw8lFenOHijQWkUTrDvrF4ALqylP2C/KCkeS9dpUM3KvYRQhna5vt7IL95+ZQ9w=="],
+
+    "valibot": ["valibot@1.5.0", "", { "peerDependencies": { "typescript": ">=5" }, "optionalPeers": ["typescript"] }, "sha512-nil6AkP2TChWL43Z5uJ6GTxX01CUA+g8LWUM+N/rB9NBbkUMaUsi9PUNzlUPgoKASgmx9f7eGOYpJ04/fSa6FQ=="],
 
     "vite": ["@voidzero-dev/vite-plus-core@1.6.0", "", { "dependencies": { "@oxc-project/runtime": "=0.158.0", "@oxc-project/types": "=0.158.0", "lightningcss": "^1.33.0", "postcss": "^8.5.32", "yuku-parser": "0.19.0" }, "optionalDependencies": { "@voidzero-dev/vite-plus-darwin-arm64": "1.6.0", "@voidzero-dev/vite-plus-darwin-x64": "1.6.0", "@voidzero-dev/vite-plus-linux-arm64-gnu": "1.6.0", "@voidzero-dev/vite-plus-linux-arm64-musl": "1.6.0", "@voidzero-dev/vite-plus-linux-x64-gnu": "1.6.0", "@voidzero-dev/vite-plus-linux-x64-musl": "1.6.0", "@voidzero-dev/vite-plus-win32-arm64-msvc": "1.6.0", "@voidzero-dev/vite-plus-win32-x64-msvc": "1.6.0", "fsevents": "~2.3.3" }, "peerDependencies": { "@arethetypeswrong/core": "^0.18.1", "@types/node": "^20.19.0 || >=22.12.0", "@typescript/native-preview": "*", "@vitejs/devtools": "^0.7.1 || ^0.8.0", "@volar/typescript": "~2.4.0", "@vue/language-core": "~3.2.0 || ~3.3.0", "esbuild": "^0.27.0 || ^0.28.0", "jiti": ">=1.21.0", "less": "^4.0.0", "publint": "^0.3.8", "sass": "^1.70.0", "sass-embedded": "^1.70.0", "stylus": ">=0.54.8", "sugarss": "^5.0.0", "terser": "^5.16.0", "tsx": "^4.8.1", "typescript": "^5.0.0 || ^6.0.0 || ^7.0.0", "unplugin-unused": ">=0.5.0", "unrun": "*", "vue-tsc": "~3.2.0 || ~3.3.0", "yaml": "^2.4.2" }, "optionalPeers": ["@arethetypeswrong/core", "@types/node", "@typescript/native-preview", "@vitejs/devtools", "@volar/typescript", "@vue/language-core", "esbuild", "jiti", "less", "publint", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "typescript", "unplugin-unused", "unrun", "vue-tsc", "yaml"] }, "sha512-0UFh0AVjt3ZynvRk0BTCwysCeURhyZCoEGabEptwOzlvQjV2eGRcf5jPTfLGaKwgw2dKOQYH4vq/N3H7WUdIyw=="],
 
