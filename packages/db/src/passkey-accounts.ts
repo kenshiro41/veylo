@@ -43,6 +43,8 @@ export class D1PasskeyRepository extends D1DeviceRepository {
     bundle: KeyBundle,
     baseVersion: number,
   ) {
+    const access = bundle.passkeyAccess;
+    const credentialsJson = JSON.stringify(access?.credentials ?? []);
     // Only the credential insert reports a single change. Updating users also runs the vault key trigger.
     const [, inserted] = await this.db.batch([
       this.db
@@ -53,7 +55,26 @@ export class D1PasskeyRepository extends D1DeviceRepository {
             eq(users.id, userId),
             eq(users.bundleVersion, baseVersion),
             this.authorized(userId),
+            sql`${access ? 1 : 0} = 1`,
+            eq(users.accessKeyVersion, access?.keyVersion ?? 1),
             sql`not exists (select 1 from passkeys where id = ${credential.id})`,
+            sql`exists (
+              select 1 from json_each(${credentialsJson}) as entry
+              where json_extract(entry.value, '$.id') = ${credential.id}
+            )`,
+            sql`not exists (
+              select 1 from json_each(${credentialsJson}) as entry
+              where json_extract(entry.value, '$.id') <> ${credential.id}
+                and not exists (select 1 from passkeys
+                  where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
+            )`,
+            sql`not exists (
+              select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
+              where not exists (select 1 from vaults
+                where id = json_extract(entry.value, '$.id')
+                  and user_id = ${userId}
+                  and kind <> 'workspace')
+            )`,
           ),
         ),
       this.db.insert(passkeys)

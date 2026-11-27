@@ -756,10 +756,9 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
 
   expect(
     await db.updateKeys(user.bundle.id, user.bundle, 1, {
-      recoveryPublicKey: fp,
       grants: [makeGrant(user.deviceId, user.deviceId, 1)],
     }),
-  ).toMatchObject({ bundleVersion: 2, recoveryPublicKey: fp });
+  ).toMatchObject({ bundleVersion: 2, recoveryPublicKey: null });
 });
 
 async function createPendingDeviceWithSession(
@@ -946,4 +945,97 @@ it("withholds device grants when session reauthentication has expired and restor
 
   await db.reauthenticate(user.sessionHash);
   expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
+});
+
+it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPublicKey overwrite, and previous keyVersion overwrite", async () => {
+  const userA = await register();
+  const userB = await register();
+  const dbA = new D1AccountRepository(d1, userA.sessionHash, 300_000);
+  const vaultA = userA.bundle.vaults[0];
+  const vaultB = userB.bundle.vaults[0];
+
+  const [beforeB] = await database(d1)
+    .select()
+    .from(schema.vaultKeys)
+    .where(eq(schema.vaultKeys.vaultId, vaultB.id))
+    .all();
+  expect(beforeB).toBeDefined();
+
+  // Injecting another tenant's vault ID or a nonexistent UUID returns undefined identically (no overwrite, no 500 oracle)
+  const tamperedEnvelope = { v: 1 as const, iv: "Z".repeat(16), data: "Z".repeat(64) };
+  const foreignBundle = {
+    ...userA.bundle,
+    vaults: [
+      vaultA,
+      {
+        ...vaultB,
+        kind: "passwords" as const,
+        master: tamperedEnvelope,
+        recovery: tamperedEnvelope,
+      },
+    ],
+  };
+  expect(await dbA.updateKeys(userA.bundle.id, foreignBundle, 1)).toBeUndefined();
+
+  const missingBundle = {
+    ...userA.bundle,
+    vaults: [vaultA, { ...vaultA, id: crypto.randomUUID(), kind: "passwords" as const }],
+  };
+  expect(await dbA.updateKeys(userA.bundle.id, missingBundle, 1)).toBeUndefined();
+
+  // Raw SQL trigger guard aborts both foreign and nonexistent vault IDs identically
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ? WHERE id = ?")
+      .bind(JSON.stringify(foreignBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("VAULT_OWNERSHIP_MISMATCH");
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ? WHERE id = ?")
+      .bind(JSON.stringify(missingBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("VAULT_OWNERSHIP_MISMATCH");
+
+  const [afterB] = await database(d1)
+    .select()
+    .from(schema.vaultKeys)
+    .where(eq(schema.vaultKeys.vaultId, vaultB.id))
+    .all();
+  expect(afterB).toEqual(beforeB);
+
+  // Raw SQL trigger guard ignores previous entries with keyVersion >= vault.keyVersion
+  const prevOverwriteBundle = {
+    ...userA.bundle,
+    vaults: [
+      {
+        ...vaultA,
+        previous: [
+          {
+            keyVersion: vaultA.keyVersion,
+            master: tamperedEnvelope,
+            recovery: tamperedEnvelope,
+          },
+        ],
+      },
+    ],
+  };
+  await d1
+    .prepare("UPDATE users SET bundle = ? WHERE id = ?")
+    .bind(JSON.stringify(prevOverwriteBundle), userA.bundle.id)
+    .run();
+  const [afterA] = await database(d1)
+    .select()
+    .from(schema.vaultKeys)
+    .where(eq(schema.vaultKeys.id, `${vaultA.id}:${vaultA.keyVersion}`))
+    .all();
+  expect(afterA.master).toEqual(vaultA.master);
+  expect(afterA.recovery).toEqual(vaultA.recovery);
+
+  // Concurrent setRecoveryPublicKey + updateKeys preserves the verified recoveryPublicKey
+  expect(await dbA.setRecoveryPublicKey(userA.bundle.id, fp)).toBe(true);
+  expect(await dbA.updateKeys(userA.bundle.id, userA.bundle, 1)).toMatchObject({
+    bundleVersion: 2,
+    recoveryPublicKey: fp,
+  });
 });

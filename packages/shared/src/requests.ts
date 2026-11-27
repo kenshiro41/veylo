@@ -15,7 +15,7 @@ import {
   workspaceSchema,
 } from "./index";
 import { envelopeSchema, idSchema } from "./primitives";
-import { checkedObject } from "./validation";
+import { checkedObject, checkedStrictObject } from "./validation";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
 // preserves the existing opaque JSON object check without importing its SDK.
@@ -104,10 +104,9 @@ export const passkeyVerifyBodySchema = <T>() =>
       })
   >();
 
-export const keysUpdateSchema = checkedObject({
+export const keysUpdateSchema = checkedStrictObject({
   bundle: keyBundleSchema,
   baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-  recoveryPublicKey: v.optional(recoveryPublicKeySchema),
   nextAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(64))),
 });

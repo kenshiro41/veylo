@@ -64,6 +64,13 @@
       "when": 1795617057696,
       "tag": "0008_medical_human_torch",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795782600000,
+      "tag": "0009_key_projection_guard",
+      "breakpoints": true
     }
   ]
 }

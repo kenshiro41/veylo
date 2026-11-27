@@ -185,17 +185,20 @@ it.each(["account", "vault-id", "vault-kind", "missing-vault", "history-loss"])(
         v.kind = i === 0 ? "notes" : "passwords";
       });
     if (kind === "missing-vault") changed.vaults.pop();
-    if (kind === "history-loss")
+    if (kind === "history-loss") {
+      changed.vaults = changed.vaults.map((v) => ({ ...v, keyVersion: 2, previous: [] }));
       accounts.account.mockResolvedValueOnce({
         bundle: {
           ...bundle,
           vaults: bundle.vaults.map((v) => ({
             ...v,
+            keyVersion: 2,
             previous: [{ keyVersion: 1, master: v.master, recovery: v.recovery }],
           })),
         },
         bundleVersion: 1,
       });
+    }
     expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
       status: 400,
       body: { error: "VAULT_IDENTITY_MISMATCH" },

@@ -21,12 +21,11 @@ function canChangeDevice(status: string, action: "approve" | "revoke") {
 function keyUpdateSet(
   bundle: KeyBundle,
   baseVersion: number,
-  options?: { recoveryPublicKey?: string; nextAccessKeyVersion?: number },
+  options?: { nextAccessKeyVersion?: number },
 ) {
   return {
     bundle,
     bundleVersion: baseVersion + 1,
-    ...(options?.recoveryPublicKey ? { recoveryPublicKey: options.recoveryPublicKey } : {}),
     ...(options?.nextAccessKeyVersion !== undefined
       ? { accessKeyVersion: options.nextAccessKeyVersion }
       : {}),
@@ -232,7 +231,6 @@ export class D1AccountRepository extends D1PasskeyRepository {
     bundle: KeyBundle,
     baseVersion: number,
     options?: {
-      recoveryPublicKey?: string;
       nextAccessKeyVersion?: number;
       grants?: DeviceKeyGrant[];
     },
@@ -247,6 +245,13 @@ export class D1AccountRepository extends D1PasskeyRepository {
         select 1 from json_each(${JSON.stringify(bundle.passkeyAccess?.credentials ?? [])}) as entry
         where not exists (select 1 from passkeys
           where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
+      )`,
+      sql`not exists (
+        select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
+        where not exists (select 1 from vaults
+          where id = json_extract(entry.value, '$.id')
+            and user_id = ${userId}
+            and kind <> 'workspace')
       )`,
     );
     if (!options?.grants) {

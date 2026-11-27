@@ -52,9 +52,8 @@ export class VaultAccountKeys {
     previous: KeyBundle;
     next: KeyBundle;
     vakBytes: Uint8Array;
-    recoveryPublicKey: string;
   }) {
-    const { store, previous, next, vakBytes, recoveryPublicKey } = params;
+    const { store, previous, next, vakBytes } = params;
     const baseVersion = await this.keyBaseVersion(store, previous);
     const identity = await loadDeviceIdentity(store);
     const session = useVault.getState().session;
@@ -72,7 +71,6 @@ export class VaultAccountKeys {
     const { version } = await api.v1.keys.update({
       bundle: next,
       baseVersion,
-      recoveryPublicKey,
       ...(grants.length ? { grants } : {}),
     });
     this.runtime.sealedVak = await sealRuntimeVak(vakBytes, next.passkeyAccess?.keyVersion ?? 1);
@@ -88,11 +86,12 @@ export class VaultAccountKeys {
       const credential = await assertPasskey(true, store);
       if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id))
         return;
-      const {
-        bundle: next,
-        vakBytes,
-        recoveryPublicKey,
-      } = await enableDeviceKeyAccess(bundle, recoveryKey, this.runtime.keys, credential);
+      const { bundle: next, vakBytes } = await enableDeviceKeyAccess(
+        bundle,
+        recoveryKey,
+        this.runtime.keys,
+        credential,
+      );
       try {
         this.actions().assertNotLocked(epoch);
         await this.publishMigratedPasskeyBundle({
@@ -100,7 +99,6 @@ export class VaultAccountKeys {
           previous: bundle,
           next,
           vakBytes,
-          recoveryPublicKey,
         });
       } finally {
         vakBytes.fill(0);

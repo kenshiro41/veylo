@@ -11,6 +11,7 @@ import {
   checkedObject,
   checkedLooseObject,
   checkedVariant,
+  hasValidPreviousKeyVersions,
   stringRecordSchema,
 } from "./validation";
 export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
@@ -27,12 +28,15 @@ const wrappedVaultSchema = checkedObject({
   master: envelopeSchema,
   recovery: envelopeSchema,
 });
-export const vaultKeySchema = checkedObject({
-  ...wrappedVaultSchema.pipe[1].entries,
-  id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
-  kind: v.picklist(["notes", "passwords"]),
-  previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []),
-});
+export const vaultKeySchema = v.pipe(
+  checkedObject({
+    ...wrappedVaultSchema.pipe[1].entries,
+    id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
+    kind: v.picklist(["notes", "passwords"]),
+    previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []),
+  }),
+  v.check((vault) => hasValidPreviousKeyVersions(vault)),
+);
 const keyEnvelopeSchema = checkedObject({
   ...envelopeSchema.pipe[1].entries,
   data: v.pipe(b64, v.length(64)),
@@ -82,9 +86,12 @@ export function preservesPasskeyAccess(previous: KeyBundle, next: KeyBundle) {
   );
 }
 export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
+  if (next.vaults.length !== previous.vaults.length) return false;
+  if (new Set(next.vaults.map((vault) => vault.id)).size !== next.vaults.length) return false;
   return previous.vaults.every((vault) => {
     const updated = next.vaults.find((entry) => entry.id === vault.id && entry.kind === vault.kind);
-    if (!updated || updated.keyVersion < vault.keyVersion) return false;
+    if (!updated || updated.keyVersion < vault.keyVersion || !hasValidPreviousKeyVersions(updated))
+      return false;
     const history = new Map(updated.previous.map((key) => [key.keyVersion, key.recovery]));
     const current =
       updated.keyVersion === vault.keyVersion ? updated.recovery : history.get(vault.keyVersion);
