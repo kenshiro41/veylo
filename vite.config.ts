@@ -70,6 +70,7 @@ export default defineConfig({
             "apps/api/src/**/*.test.ts",
             "apps/web/src/server.test.ts",
             "scripts/css-modules.test.ts",
+            "scripts/css-modules-build.test.ts",
             "packages/api-client/src/api-v1.test.ts",
             "packages/{auth,core,db,shared}/src/**/*.test.ts",
           ],
