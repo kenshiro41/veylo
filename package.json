@@ -45,7 +45,7 @@
     "test:visual:update": "bun run build && VEYLO_PWA_TEST=1 VEYLO_UI_VISUAL=1 bun run test:e2e tests/e2e/ui-visual.spec.ts --update-snapshots=all"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.1",
+    "@axe-core/playwright": "4.14.0",
     "@cloudflare/workers-types": "5.20261115.1",
     "@mizchi/mutator": "0.4.5",
     "@playwright/test": "1.65.1",
