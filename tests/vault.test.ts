@@ -1,4 +1,3 @@
-import { checkedObject } from "@veylo/shared/validation";
 import { expect, it, vi } from "vite-plus/test";
 import * as v from "valibot";
 import {
@@ -34,6 +33,7 @@ import {
   type Workspace,
   workspaceSchema,
 } from "../packages/shared/src/index";
+import { checkedObject } from "../packages/shared/src/validation";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";

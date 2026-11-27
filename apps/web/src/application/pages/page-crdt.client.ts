@@ -21,7 +21,7 @@ export interface PageDocument {
 }
 let converter: BlockNoteEditor | undefined;
 const maxContentLength = encryptedItemSchema.pipe[1].entries.content.pipe[1].entries.data.pipe[1].requirement;
-const itemFields = itemSchema.keyof().options;
+const itemFields = v.keyof(itemSchema.pipe[1]).options;
 const editor = () => (converter ??= BlockNoteEditor.create());
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const identify = (blocks: unknown[], path: string): unknown[] =>

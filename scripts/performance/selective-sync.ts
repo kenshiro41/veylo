@@ -29,7 +29,7 @@ type Socket = NonNullable<Awaited<ReturnType<Runtime["dispatchFetch"]>>["webSock
 type Scenario = Awaited<ReturnType<typeof prepare>>;
 
 function next(socket: Socket) {
-  return new Promise<ReturnType<typeof pageSocketMessageSchema.parse>>((resolve, reject) => {
+  return new Promise<v.InferOutput<typeof pageSocketMessageSchema>>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("WS delivery timed out")), 5_000);
     socket.addEventListener(
       "message",

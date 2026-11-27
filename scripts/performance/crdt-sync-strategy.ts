@@ -28,7 +28,7 @@ import { buildWorker, createRuntime, origin, password, seed, seedRevision, type 
 type Strategy = "baseline" | "optionA" | "optionC" | "optionB_proto";
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
 type Socket = NonNullable<Awaited<ReturnType<Runtime["dispatchFetch"]>>["webSocket"]>;
-type Frame = ReturnType<typeof pageSocketMessageSchema.parse>;
+type Frame = v.InferOutput<typeof pageSocketMessageSchema>;
 
 const strategies: Strategy[] = ["baseline", "optionA", "optionC", "optionB_proto"];
 const encoder = new TextEncoder();

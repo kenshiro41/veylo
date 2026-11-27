@@ -11,7 +11,7 @@ import {
   navigationEvent,
 } from "@veylo/shared";
 
-type SocketMessage = ReturnType<typeof pageSocketMessageSchema.parse>;
+type SocketMessage = v.InferOutput<typeof pageSocketMessageSchema>;
 type History = StreamPage;
 type Update = StreamUpdate;
 type Pending<T> = {

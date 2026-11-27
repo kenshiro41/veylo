@@ -1,6 +1,6 @@
-import { checkedObject } from "@veylo/shared/validation";
 import * as v from "valibot";
 import { recordSchema } from "../packages/shared/src/index";
+import { checkedObject } from "../packages/shared/src/validation";
 const tableSchema = checkedObject({
   content: checkedObject({
     rows: v.array(checkedObject({ cells: v.array(v.array(checkedObject({ text: v.string() }))) })),
