@@ -53,12 +53,13 @@ function useResizeEvents({ width, setWidth }: ResizeProps) {
     drag.current = null;
   };
   const onKeyDown: ComponentProps<"div">["onKeyDown"] = (event) => {
-    const next = {
+    const widths: Record<string, number> = {
       ArrowLeft: width - 16,
       ArrowRight: width + 16,
       Home: minimum,
       End: maximum(),
-    }[event.key];
+    };
+    const next = widths[event.key];
     if (next === undefined) return;
     event.preventDefault();
     commit(clamp(next));
