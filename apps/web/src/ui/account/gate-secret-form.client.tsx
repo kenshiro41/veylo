@@ -1,6 +1,6 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { createVault, openVault } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Field } from "@/ui/components.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 
@@ -132,7 +132,7 @@ export function SecretForm({
           label={labels.action}
           variant="primary"
           type="submit"
-          isLoading={busy}
+          busy={busy}
           width="100%"
         />
       </form>
