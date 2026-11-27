@@ -81,6 +81,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   expect(
     await db.addPendingChallenge({
@@ -165,6 +166,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   await database(d1)
     .insert(schema.deviceKeyGrants)
@@ -211,6 +213,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
 
   expect(
@@ -415,6 +418,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   const staleRecGrant: DeviceKeyGrant = {
     ...makeGrant(recDev, recDev, 99),
@@ -520,6 +524,7 @@ async function addApprovedDevice(
       createdAt: Date.now(),
     },
     (await db.listPasskeys(userId))[0].id,
+    "pending",
   );
   expect(
     await db.approveDevice(userId, deviceId, {
@@ -736,6 +741,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
@@ -791,6 +797,7 @@ async function createPendingDeviceWithSession(
       createdAt: Date.now(),
     },
     credentialId,
+    "pending",
   );
   return { devId, sessId };
 }

@@ -218,12 +218,30 @@ export class D1AccountRepository extends D1PasskeyRepository {
       this.db.insert(sessions).values(input),
     ]);
   }
-  async startPasskeySession(input: typeof sessions.$inferInsert, credentialId: string) {
-    const [, inserted] = await this.db.batch([
-      this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
+  async startPasskeySession(
+    input: typeof sessions.$inferInsert,
+    credentialId: string,
+    expectedStatus: "approved" | "pending",
+    previousSessionId?: string,
+  ) {
+    // Update lastSeenAt and retire the old session only when this batch inserts a replacement.
+    const [inserted] = await this.db.batch([
       this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
         ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}
-        where exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
+        from devices
+        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus}
+        and exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
+      this.db
+        .update(devices)
+        .set({ lastSeenAt: Date.now() })
+        .where(and(eq(devices.id, input.deviceId), sql`changes() = 1`)),
+      ...(previousSessionId
+        ? [
+            this.db
+              .delete(sessions)
+              .where(and(eq(sessions.id, previousSessionId), sql`changes() = 1`)),
+          ]
+        : []),
     ]);
     return inserted.meta.changes === 1;
   }

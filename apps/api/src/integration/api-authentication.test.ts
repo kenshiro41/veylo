@@ -223,6 +223,39 @@ it("refuses reauthentication with another account or session and updates only th
   expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
+
+it.each(["login", "reauth"] as const)(
+  "returns a conflict during %s when device key enrollment loses the race",
+  async (purpose) => {
+    authentication();
+    const { deviceProof } = await makeDeviceProof(purpose, "challenge");
+    accounts.deviceByTokenHash.mockResolvedValue({
+      id: deviceId,
+      userId,
+      status: "approved",
+      signPublicKey: null,
+      encryptPublicKey: null,
+      keyFingerprint: null,
+    });
+    accounts.enrollDeviceKey.mockResolvedValueOnce(false);
+    expect(
+      await result(
+        await call(
+          `/auth/${purpose}/verify`,
+          { response: authResponse, deviceProof },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
+    expect(accounts.enrollDeviceKey).toHaveBeenCalledOnce();
+    expect(accounts.startPasskeySession).not.toHaveBeenCalled();
+    expect(accounts.reauthenticate).not.toHaveBeenCalled();
+    expect(cookies()).not.toContain("veylo_session=");
+    expect(cookies()).not.toContain("veylo_device=");
+  },
+);
+
 it("replaces the previous session for known approved devices and enrolls legacy device keys", async () => {
   authentication();
   const { pair, deviceProof } = await makeDeviceProof("login", "challenge");
@@ -261,9 +294,6 @@ it("replaces the previous session for known approved devices and enrolls legacy 
       requireUserVerification: true,
     }) as unknown,
   );
-  expect(accounts.removeSession).toHaveBeenCalledWith(
-    expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
-  );
   expect(accounts.startPasskeySession).toHaveBeenCalledWith(
     expect.objectContaining({
       userId,
@@ -271,6 +301,8 @@ it("replaces the previous session for known approved devices and enrolls legacy 
       id: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
     }) as unknown,
     "credential-id",
+    "approved",
+    expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
   );
   expect(accounts.startPasskeySession).toHaveBeenCalledTimes(1);
 });
@@ -333,6 +365,8 @@ it("allows a revoked browser to log in as a new pending device without restoring
   expect(accounts.startPasskeySession).toHaveBeenCalledWith(
     expect.objectContaining({ deviceId: replacement }) as unknown,
     "credential-id",
+    "pending",
+    expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
   );
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   expect(cookies()).toMatch(/veylo_device=[A-Za-z0-9_-]{43}/);
@@ -559,7 +593,7 @@ it("lists login-only credentials separately, keeps unrelated sessions on revoke,
   });
   expect(cookies()).toMatch(/veylo_session=; /);
 });
-it("does not issue a session when the credential is removed before session creation", async () => {
+it("does not issue a session cookie when a credential or device changes before session creation", async () => {
   authentication();
   const { deviceProof } = await makeDeviceProof("login", "challenge");
   accounts.deviceByTokenHash.mockResolvedValue({
@@ -576,6 +610,7 @@ it("does not issue a session when the credential is removed before session creat
     "POST",
     authHeaders,
   );
-  expect(response.status).toBe(409);
+  expect(await result(response)).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(accounts.removeSession).not.toHaveBeenCalled();
   expect(cookies()).not.toMatch(/veylo_session=[A-Za-z0-9_-]/);
 });
