@@ -2,6 +2,7 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Popover } from "@astryxdesign/core/Popover";
 import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
+import { shallow } from "@tanstack/react-store";
 import {
   type CSSProperties,
   type ReactNode,
@@ -10,7 +11,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useShallow } from "zustand/react/shallow";
 import {
   useVault,
   syncNow,
@@ -162,7 +162,7 @@ function WorkspaceDocument({
   reviewRotation: () => void;
 }) {
   const selectedId = useVault((state) => state.selected);
-  const selected = useVault(useShallow(selectDocumentItem));
+  const selected = useVault(selectDocumentItem, { compare: shallow });
   const shared = useVault((state) =>
     Boolean(state.workspaces.find((workspace) => workspace.id === state.workspaceId)?.access),
   );
@@ -225,14 +225,15 @@ const syncIcons: Record<string, string> = {
 
 function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
   const state = useVault(
-    useShallow((candidateState) => ({
+    (candidateState) => ({
       canSync: candidateState.session?.approved && !candidateState.pendingKeys,
       pending: candidateState.pending,
       unsaved: candidateState.unsaved,
       saveFailed: candidateState.saveFailed,
       conflicts: isWorkspaceReadOnly(candidateState) ? 0 : candidateState.conflicts,
       syncStatus: candidateState.syncStatus,
-    })),
+    }),
+    { compare: shallow },
   );
   const online = useSyncExternalStore(
     subscribeToOnlineStatus,

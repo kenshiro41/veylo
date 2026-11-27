@@ -17,9 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/application/vault.client", async () => {
-  const { create } = await import("zustand");
+  const { createStateStore } = await import("@/application/vault-state.client");
   return {
-    useVault: create(() => ({
+    useVault: createStateStore(() => ({
       items: [],
       selected: null as string | null,
       workspaceId: null,

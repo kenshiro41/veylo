@@ -1,6 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
+import { shallow } from "@tanstack/react-store";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import {
   useVault,
   checkApproval,
@@ -15,13 +15,14 @@ import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import { type Workspace } from "@veylo/shared";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
-    useShallow((candidateState) => ({
+    (candidateState) => ({
       workspaces: candidateState.workspaces,
       workspaceId: candidateState.workspaceId,
       bundle: candidateState.bundle,
       session: candidateState.session,
       pendingKeys: !!candidateState.pendingKeys,
-    })),
+    }),
+    { compare: shallow },
   );
   const current = state.workspaces.find((w) => w.id === state.workspaceId);
   const currentKey = current ? `${current.id}:${current.name}` : "";

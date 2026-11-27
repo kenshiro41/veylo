@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
@@ -65,7 +65,77 @@ export interface VaultState {
   workspaceId: string | null;
 }
 
-export const useVault = create<VaultState>(() => ({
+type StatePatch<T> = Partial<T> | ((state: T) => Partial<T>);
+type StateReplace<T> = T | ((state: T) => T);
+
+export interface StateStore<T extends object> {
+  (): T;
+  <TSelected>(
+    selector: (state: T) => TSelected,
+    options?: UseSelectorOptions<TSelected>,
+  ): TSelected;
+  getState: () => T;
+  getInitialState: () => T;
+  setState: {
+    (partial: StatePatch<T>, replace?: false): void;
+    (nextState: StateReplace<T>, replace: true): void;
+  };
+  subscribe: (listener: (state: T, previous: T) => void) => () => void;
+}
+
+export function createStateStore<T extends object>(createInitialState: () => T): StateStore<T> {
+  const store = new Store(createInitialState());
+
+  function useStateStore(): T;
+  function useStateStore<TSelected>(
+    selector: (state: T) => TSelected,
+    options?: UseSelectorOptions<TSelected>,
+  ): TSelected;
+  function useStateStore<TSelected = T>(
+    selector?: (state: T) => TSelected,
+    options?: UseSelectorOptions<TSelected>,
+  ) {
+    return useSelector(store, selector, options);
+  }
+
+  function setState(partial: StatePatch<T>, replace?: false): void;
+  function setState(nextState: StateReplace<T>, replace: true): void;
+  function setState(
+    ...args: [partial: StatePatch<T>, replace?: false] | [nextState: StateReplace<T>, replace: true]
+  ): void {
+    store.setState((previous) => {
+      if (args[1] === true) {
+        const nextState = args[0];
+        return typeof nextState === "function" ? nextState(previous) : nextState;
+      }
+      const partial = args[0];
+      const patch = typeof partial === "function" ? partial(previous) : partial;
+      if (Object.is(patch, previous)) return previous;
+      return { ...previous, ...patch };
+    });
+  }
+
+  const subscribe = (listener: (state: T, previous: T) => void) => {
+    let previous = store.state;
+    const subscription = store.subscribe((next) => {
+      const prev = previous;
+      previous = next;
+      listener(next, prev);
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  };
+
+  return Object.assign(useStateStore, {
+    getState: () => store.state,
+    getInitialState: createInitialState,
+    setState,
+    subscribe,
+  });
+}
+
+export const useVault = createStateStore<VaultState>(() => ({
   phase: "loading",
   items: [],
   uncachedPages: new Set(),

@@ -14,9 +14,9 @@ vi.mock("@tanstack/react-router", async (original) => ({
   useRouter: () => ({ history }),
 }));
 vi.mock("@/application/vault.client", async () => {
-  const { create } = await import("zustand");
+  const { createStateStore } = await import("@/application/vault-state.client");
   return {
-    useVault: create(() => ({
+    useVault: createStateStore(() => ({
       phase: "locked",
       items: [],
       selected: null,
