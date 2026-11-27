@@ -75,6 +75,39 @@ function PageCount() {
   const count = useVault((state) => state.items.length);
   return <small>{count}</small>;
 }
+function SidebarNav({
+  favorites,
+  showAll,
+  toggleFavorites,
+}: {
+  favorites: boolean;
+  showAll: () => void;
+  toggleFavorites: () => void;
+}) {
+  return (
+    <nav className="vault-nav" aria-label="保管庫">
+      <button
+        type="button"
+        className={!favorites ? "selected" : ""}
+        aria-pressed={!favorites}
+        onClick={showAll}
+      >
+        <Icon name="note" />
+        <span>すべてのメモ</span>
+        <PageCount />
+      </button>
+      <button
+        type="button"
+        className={favorites ? "selected" : ""}
+        aria-pressed={favorites}
+        onClick={toggleFavorites}
+      >
+        <Icon name="star" />
+        <span>お気に入り</span>
+      </button>
+    </nav>
+  );
+}
 function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
   const {
     readOnly,
@@ -101,17 +134,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
         {children}
       </SidebarHeader>
       <div className="sidebar-scroll">
-        <nav className="vault-nav" aria-label="保管庫">
-          <button type="button" className={!favorites ? "selected" : ""} onClick={handleClick2}>
-            <Icon name="note" />
-            <span>すべてのメモ</span>
-            <PageCount />
-          </button>
-          <button type="button" className={favorites ? "selected" : ""} onClick={handleClick3}>
-            <Icon name="star" />
-            <span>お気に入り</span>
-          </button>
-        </nav>
+        <SidebarNav favorites={favorites} showAll={handleClick2} toggleFavorites={handleClick3} />
         <div className="sidebar-section-title">
           {favorites ? (
             <span>お気に入り</span>
@@ -176,6 +199,7 @@ function SidebarTags({ tag, setTag }: { tag: string; setTag: (tag: string) => vo
             key={value}
             value={value}
             className={tag === value ? "selected" : ""}
+            aria-pressed={tag === value}
             onClick={select}
           >
             <span>#</span>

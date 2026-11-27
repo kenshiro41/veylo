@@ -59,6 +59,14 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
     }),
     [page.doc],
   );
+  useEffect(
+    () => () => {
+      resources.generation++;
+      for (const url of resources.urls) URL.revokeObjectURL(url);
+      resources.urls.clear();
+    },
+    [resources],
+  );
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
@@ -91,16 +99,13 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visibility);
     return () => {
-      resources.generation++;
       flush();
       unsubscribe?.();
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
-      for (const url of resources.urls) URL.revokeObjectURL(url);
-      resources.urls.clear();
     };
-  }, [editor, item.id, resources, readOnly]);
+  }, [editor, item.id, readOnly]);
   return editor;
 }
 

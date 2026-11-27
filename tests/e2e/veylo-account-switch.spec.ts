@@ -40,7 +40,7 @@ async function dumpAccountItems(page: Page, accountId: string): Promise<string> 
 
 async function clickLogoutFromWorkspace(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await page.getByRole("button", { name: "ログアウト", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Veylo を使い始める", exact: true }),
@@ -127,7 +127,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
 
   // 4. Delete A's local data explicitly -> returns to setup and preserves B's separate IndexedDB
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "データとバックアップ", exact: true }).click();
+  await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
   await page.getByRole("button", { name: "この端末のデータを削除", exact: true }).click();
   await page.getByRole("button", { name: "削除を確定", exact: true }).click();
   await expect(

@@ -25,21 +25,27 @@ declare global {
 type Challenge = { sitekey: string; resolve: () => void; reject: (error: Error) => void };
 let loading: Promise<void> | undefined;
 function loadTurnstile() {
+  if (window.turnstile) return Promise.resolve();
   if (loading) return loading;
   loading = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
-    script.addEventListener("load", () => resolve(), { once: true });
+    const rejectLoad = (message: string) => {
+      loading = undefined;
+      script.remove();
+      reject(new Error(message));
+    };
     script.addEventListener(
-      "error",
+      "load",
       () => {
         loading = undefined;
-        script.remove();
-        reject(new Error("Turnstile script failed"));
+        if (window.turnstile) resolve();
+        else rejectLoad("Turnstile unavailable");
       },
       { once: true },
     );
+    script.addEventListener("error", () => rejectLoad("Turnstile script failed"), { once: true });
     document.head.appendChild(script);
   });
   return loading;
@@ -88,7 +94,11 @@ function useTurnstileWidgetModel({ challenge }: { challenge: Challenge }) {
     const fail = () =>
       challenge.reject(new Error("安全確認に失敗しました。もう一度お試しください"));
     const render = () => {
-      if (removed || !window.turnstile || !container.current) return;
+      if (removed || !container.current) return;
+      if (!window.turnstile) {
+        fail();
+        return;
+      }
       try {
         widget = window.turnstile.render(container.current, {
           sitekey: challenge.sitekey,

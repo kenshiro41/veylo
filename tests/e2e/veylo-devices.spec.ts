@@ -81,7 +81,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await confirmDeviceApproval(newPage, replacementConfirmation);
   await expect(newPage.locator(".bn-editor")).toBeVisible();
   await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await newPage.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await newPage.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect(newPage.getByText("2個の有効なセッション", { exact: true })).toBeVisible();
   await newPage.getByRole("button", { name: "閉じる", exact: true }).click();
   const anonymous = await browser.newContext();

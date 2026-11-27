@@ -286,7 +286,12 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
     );
   return (
     <div className="desktop-sync-status">
-      <button type="button" className="sync-button" onClick={status.syncOrRetry}>
+      <button
+        type="button"
+        className="sync-button"
+        disabled={!status.canRetry}
+        onClick={status.syncOrRetry}
+      >
         <Icon name={status.icon} size={14} />
         <span>{status.label}</span>
       </button>

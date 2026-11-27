@@ -55,3 +55,25 @@ it("recovers an import preview after invalid input and encrypts the confirmed im
   expect(useVault.getState().items).toHaveLength(3);
   expect(JSON.stringify(await currentDb().items.toArray())).not.toContain("new content");
 });
+it("excludes self and descendant pages from the parent page selector options", async () => {
+  const { a, b } = await workspace();
+  const grandchild = { ...a, id: crypto.randomUUID(), title: "Gamma", parentId: b.id, order: 2 };
+  const sibling = { ...a, id: crypto.randomUUID(), title: "Delta", parentId: null, order: 3 };
+  await save(grandchild);
+  await save(sibling);
+  useVault.setState({ selected: a.id });
+  await page.getByRole("button", { name: /^親ページ / }).click();
+  await expect
+    .element(page.getByRole("option", { name: "親ページなし", exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByRole("option", { name: "Delta", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "Alpha", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("option", { name: "Beta", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("option", { name: "Gamma", exact: true }))
+    .not.toBeInTheDocument();
+});

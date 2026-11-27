@@ -69,7 +69,7 @@ function handleVaultNavigationChange(params: {
     followLocation().catch(report);
   } else if (state.workspaceId !== previous.workspaceId) {
     history.push("/");
-  } else if (state.selected !== previous.selected && state.selected) {
+  } else if (state.selected !== previous.selected) {
     navigateSelection(history, state, previous.selected);
   }
 }
@@ -152,6 +152,12 @@ function navigateSelection(
   previousSelection: string | null,
 ) {
   window.dispatchEvent(new Event("veylo:flush"));
+  if (!state.selected) {
+    if (state.selected === null && !state.items.length && history.location.pathname !== "/") {
+      history.replace("/");
+    }
+    return;
+  }
   const path = `/${state.workspaceId}/pages/${state.selected}`;
   if (history.location.pathname === path) return;
   const replace =

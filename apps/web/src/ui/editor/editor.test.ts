@@ -13,9 +13,12 @@ import { createItem } from "@veylo/core";
 const lifecycle = vi.hoisted(() => ({
   page: vi.fn<() => PageDocument>(),
   onChange: vi.fn(() => () => {}),
+  attachmentUrl: vi.fn(async (value: string) => `blob:${value}`),
+  resolveFileUrl: undefined as ((value: string) => Promise<string>) | undefined,
   suspend: false,
 }));
 vi.mock("@/application/vault.client", () => ({
+  attachmentUrl: lifecycle.attachmentUrl,
   pageDocument: lifecycle.page,
   useVault: Object.assign(
     (select: (state: { session: null }) => boolean) => select({ session: null }),
@@ -28,8 +31,9 @@ vi.mock("@blocknote/react", () => ({
   ComponentsContext: createContext(undefined),
   FormattingToolbarController: () => null,
   SideMenuController: () => null,
-  useCreateBlockNote: () => {
+  useCreateBlockNote: (options?: { resolveFileUrl?: (value: string) => Promise<string> }) => {
     if (lifecycle.suspend) throw new Promise<void>(() => {});
+    lifecycle.resolveFileUrl = options?.resolveFileUrl;
     return { onChange: lifecycle.onChange };
   },
 }));
@@ -80,4 +84,16 @@ it("renders a viewer's document without installing an edit listener", () => {
   render(false, true);
   expect(container.querySelector('[contenteditable="false"]')).not.toBeNull();
   expect(lifecycle.onChange).not.toHaveBeenCalled();
+});
+it("preserves resolved attachment blob URLs across readOnly toggles and revokes them on unmount", async () => {
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  render(false, false);
+  const url = await lifecycle.resolveFileUrl?.("veylo-file:asset-1");
+  expect(url).toBe("blob:veylo-file:asset-1");
+  render(false, true);
+  render(false, false);
+  expect(revoke).not.toHaveBeenCalled();
+  flushSync(() => root.render(null));
+  expect(revoke).toHaveBeenCalledWith("blob:veylo-file:asset-1");
+  revoke.mockRestore();
 });

@@ -19,11 +19,22 @@ it("fetches device data only when device settings are opened", async () => {
       .filter((path) => path === "/api/devices" || path === "/api/sessions");
   vi.stubGlobal("fetch", requests);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByRole("tablist", { name: "設定セクション" })).toBeVisible();
+  await expect
+    .element(page.getByRole("tab", { name: "データとバックアップ", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(page.getByRole("tab", { name: "ワークスペース", exact: true }))
+    .toHaveAttribute("aria-selected", "false");
   await expect.element(page.getByRole("button", { name: "バックアップを書き出す" })).toBeVisible();
-  await page.getByRole("button", { name: "ワークスペース", exact: true }).click();
+  await page.getByRole("tab", { name: "ワークスペース", exact: true }).click();
+  await expect
+    .element(page.getByRole("tab", { name: "ワークスペース", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(page.getByRole("tabpanel", { name: "ワークスペース" })).toBeVisible();
   await expect.element(page.getByRole("heading", { name: "現在のワークスペース" })).toBeVisible();
   expect(deviceRequests()).toEqual([]);
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
   expect(deviceRequests()).toEqual(["/api/devices", "/api/sessions"]);
 });
@@ -31,7 +42,7 @@ it("lets the user adjust the auto-lock timeout between security-focused duration
   localStorage.removeItem("veylo-auto-lock-minutes");
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   const select = page.getByRole("combobox", { name: "自動ロックまでの時間", exact: true });
   await expect.element(select).toHaveValue("5");
   await select.selectOptions("15");
@@ -43,7 +54,7 @@ it("lets the user adjust the auto-lock timeout between security-focused duration
 it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("詳細設定", { exact: true }).click();
   await page.getByLabelText("現在のマスターパスワード", { exact: true }).fill("current secret");
   await page.getByLabelText("新しいマスターパスワード（12文字以上）").fill("replacement secret");
@@ -54,12 +65,12 @@ it("isolates password and rotation inputs and discards secrets when leaving a se
     .element(page.getByLabelText("現在のマスターパスワード", { exact: true }))
     .toHaveValue("current secret");
   await page.getByLabelText("復旧キーで変更する").click();
-  await page.getByRole("button", { name: "データとバックアップ", exact: true }).click();
+  await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
   await expect.element(page.getByLabelText("マスターパスワードで確認")).toHaveValue("");
   await page.getByLabelText("マスターパスワードで確認").fill("password input");
   await page.getByLabelText("復旧キーを使う").click();
   await expect.element(page.getByLabelText("復旧キーで確認")).toHaveValue("");
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await expect.element(page.getByLabelText("復旧キーで変更する")).not.toBeChecked();
   for (const input of document.querySelectorAll<HTMLInputElement>('dialog input[type="password"]'))
     expect(input.value).toBe("");

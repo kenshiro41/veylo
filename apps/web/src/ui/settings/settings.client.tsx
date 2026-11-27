@@ -62,10 +62,14 @@ export default function SettingsPanel({
   });
   return (
     <Modal title="設定とセキュリティ" close={close}>
-      <div className="settings-tabs">
+      <div className="settings-tabs" role="tablist" aria-label="設定セクション">
         {rows.map(({ id, handleClick, label }) => (
           <button
             type="button"
+            role="tab"
+            id={`settings-tab-${id}`}
+            aria-selected={section === id}
+            aria-controls={`settings-panel-${id}`}
             key={id}
             className={section === id ? "selected" : ""}
             onClick={handleClick}
@@ -74,18 +78,24 @@ export default function SettingsPanel({
           </button>
         ))}
       </div>
-      {section === "workspaces" ? (
-        <WorkspaceSettings devices={openDevices} />
-      ) : section === "devices" ? (
-        <>
-          <RevocationRotationNotice onReview={reviewRotation} />
-          <DeviceSettings close={close} />
-        </>
-      ) : section === "general" ? (
-        <GeneralSettings open={open} close={close} />
-      ) : (
-        <SecuritySettings />
-      )}
+      <div
+        role="tabpanel"
+        id={`settings-panel-${section}`}
+        aria-labelledby={`settings-tab-${section}`}
+      >
+        {section === "workspaces" ? (
+          <WorkspaceSettings devices={openDevices} />
+        ) : section === "devices" ? (
+          <>
+            <RevocationRotationNotice onReview={reviewRotation} />
+            <DeviceSettings close={close} />
+          </>
+        ) : section === "general" ? (
+          <GeneralSettings open={open} close={close} />
+        ) : (
+          <SecuritySettings />
+        )}
+      </div>
     </Modal>
   );
 }

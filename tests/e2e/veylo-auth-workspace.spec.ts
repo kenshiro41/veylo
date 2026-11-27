@@ -259,5 +259,5 @@ async function rejectAccountBCredentialOnAccountA(
 
 async function openDeviceSettings(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
 }
