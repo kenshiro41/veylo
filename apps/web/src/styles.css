@@ -238,150 +238,22 @@ textarea::placeholder {
 .gate {
   min-height: 100dvh;
   display: grid;
-  grid-template-columns: minmax(0, 1.07fr) minmax(0, 1fr);
-}
-.gate-story {
-  padding: var(--space-7) clamp(2rem, 5vw, 5rem);
-  background: var(--sidebar);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-height: 100dvh;
-}
-.gate-message {
-  margin: auto 0;
-  padding: 60px 0 35px;
-}
-.gate-message h1 {
-  font-family: Georgia, "Yu Mincho", "Hiragino Mincho ProN", serif;
-  font-weight: 400;
-  font-size: clamp(30px, 3vw, 48px);
-  line-height: 1.7;
-  letter-spacing: 2px;
-  margin: 23px 0 18px;
-}
-.gate-message h1 em {
-  color: var(--accent);
-  font-style: normal;
-}
-.gate-message > p {
-  color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.9;
-}
-.gate-footer {
-  font-family: Georgia, serif;
-  font-style: italic;
-  font-size: var(--text-sm);
-  color: var(--muted);
-  letter-spacing: 0.5px;
-}
-.vault-art {
-  position: relative;
-  width: 290px;
-  height: 220px;
-  margin: 30px auto 16px;
-}
-.art-orbit {
-  border: 1px solid var(--line);
-  position: absolute;
-  border-radius: 50%;
-}
-.orbit-one {
-  width: 230px;
-  height: 230px;
-  top: -15px;
-  left: 30px;
-}
-.orbit-two {
-  width: 285px;
-  height: 285px;
-  left: 0;
-  top: -42px;
-  opacity: 0.6;
-}
-.art-paper {
-  position: absolute;
-  top: 10px;
-  left: 20px;
-  width: 205px;
-  height: 160px;
-  padding: 22px;
-  background: var(--paper);
-  transform: rotate(-8deg);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  box-shadow: 0 10px 32px #1e3a5f0a;
-}
-.art-paper > span {
-  font-family: Georgia, serif;
-  color: var(--accent);
-  font-size: 17px;
-}
-.art-paper > div {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--line);
-  margin-top: 11px;
-}
-.art-paper > div:nth-of-type(2) {
-  width: 85%;
-}
-.art-paper > div:nth-of-type(3) {
-  width: 60%;
-}
-.art-paper > small {
-  font-size: var(--text-xs);
-  color: var(--muted);
-  display: block;
-  margin-top: 20px;
-}
-.art-lock {
-  position: absolute;
-  width: 85px;
-  height: 100px;
-  top: 80px;
-  left: 180px;
-  border-radius: 14px;
-  background: var(--wash);
-  color: var(--accent);
-  display: grid;
-  place-items: center;
-  transform: rotate(10deg);
-  border: 5px solid var(--sidebar);
-  box-shadow: 0 8px 24px #1e3a5f10;
-}
-.art-leaf {
-  position: absolute;
-  font-size: 50px;
-  color: var(--accent);
-  top: 5px;
-  right: 9px;
-}
-.gate-promises {
-  display: flex;
-  gap: 22px;
-  flex-wrap: wrap;
-  margin-top: 24px;
-}
-.gate-promises > span {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  font-size: var(--text-xs);
-  color: var(--muted);
 }
 .gate-form {
-  padding: 40px;
+  padding: calc(var(--space-7) + var(--space-5)) var(--space-5);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  position: relative;
+  min-width: 0;
 }
 .gate-form-inner {
   width: 100%;
   max-width: 400px;
+  min-width: 0;
+}
+.gate-brand {
+  margin-bottom: var(--space-6);
 }
 .gate-options {
   margin-top: var(--space-5);
@@ -389,9 +261,16 @@ textarea::placeholder {
 .gate-options summary {
   cursor: pointer;
   color: var(--muted);
+  padding-block: var(--space-2);
+}
+.gate-options summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .gate-options button {
   display: block;
+  min-height: 36px;
+  text-align: start;
 }
 .gate-form-inner > button + button {
   margin-top: var(--space-3);
@@ -410,7 +289,7 @@ textarea::placeholder {
   font-size: clamp(1.375rem, 2vw, 1.75rem);
   font-weight: 500;
   letter-spacing: 0.2px;
-  margin: 0 0 10px;
+  margin: 0 0 var(--space-5);
 }
 .gate-form-inner > p {
   font-size: var(--text-sm);
@@ -446,7 +325,7 @@ textarea::placeholder {
   margin: 16px auto;
 }
 .gate-theme {
-  position: fixed;
+  position: absolute;
   top: 24px;
   right: 24px;
 }
@@ -1376,31 +1255,6 @@ textarea::placeholder {
   }
   .breadcrumb-current {
     max-width: none;
-  }
-  .gate {
-    grid-template-columns: 1fr;
-  }
-  .gate-story {
-    min-height: 0;
-    padding: var(--space-5);
-  }
-  .gate-message {
-    padding: var(--space-5) 0 0;
-  }
-  .gate-message h1 {
-    font-size: clamp(1.75rem, 4vw, 2.125rem);
-    line-height: 1.6;
-    margin: var(--space-4) 0 var(--space-2);
-  }
-  .gate-message br,
-  .vault-art,
-  .gate-promises,
-  .gate-footer,
-  .gate-form .small-icon {
-    display: none;
-  }
-  .gate-form {
-    padding: var(--space-6) var(--space-5) var(--space-7);
   }
   .gate-theme {
     top: var(--space-5);
