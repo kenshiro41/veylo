@@ -151,9 +151,9 @@ export default function Gate({
     <div className="gate">
       <section className="gate-form" aria-label="保管庫へのアクセス">
         <div className="gate-form-inner">
-          <header className="gate-brand">
+          <div className="gate-brand" role="heading" aria-level={1}>
             <Brand />
-          </header>
+          </div>
           {approvalNotice && <p className="notice">{approvalNotice}</p>}
           {linkNotice && <p className="notice">{linkNotice}</p>}
           <GateContent key={view === "main" ? step : view} model={model} onCreated={onCreated} />
