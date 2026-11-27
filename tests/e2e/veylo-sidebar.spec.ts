@@ -115,6 +115,9 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await expect.poll(width).toBeCloseTo(saved, 0);
   await page.setViewportSize({ width: 1024, height: 900 });
   await expect.poll(width).toBeCloseTo(Math.floor(1024 * 0.45), 0);
+  await handle.click();
+  await handle.press("End");
+  expect(await page.evaluate(() => localStorage.getItem("veylo-sidebar-width"))).toBe(String(saved));
   await page.setViewportSize({ width: 800, height: 900 });
   await expect(sidebar).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -128,9 +131,7 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(handle).toBeVisible();
   await expect.poll(width).toBeCloseTo(saved, 0);
-  expect(await page.evaluate(() => localStorage.getItem("veylo-sidebar-width"))).toBe(
-    String(saved),
-  );
+  expect(await page.evaluate(() => localStorage.getItem("veylo-sidebar-width"))).toBe(String(saved));
 });
 
 function measureSidebar(selector: string) {
