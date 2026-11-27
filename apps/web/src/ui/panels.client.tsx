@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
   useVault,
@@ -10,6 +9,7 @@ import {
   resolve,
   report,
 } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";
@@ -67,7 +67,7 @@ function DeleteDialog({ close }: { close: () => void }) {
       <p>削除は端末間で同期されます。暗号化された変更履歴は保持されます。</p>
       <div className="modal-actions">
         <Button label="キャンセル" onClick={close} />
-        <Button label="削除する" variant="destructive" isLoading={busy} onClick={handleClick} />
+        <Button label="削除する" variant="destructive" busy={busy} onClick={handleClick} />
       </div>
     </Modal>
   );
