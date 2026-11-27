@@ -95,3 +95,27 @@ it("focuses tag search on opening and restores focus after Escape", async () => 
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
 });
+it("exposes selected and cleared tags in the trigger accessible description", async () => {
+  const { a, b } = await workspace();
+  await save({ ...a, tags: [] });
+  await save({ ...b, tags: ["タグA", "タグB"] });
+  const trigger = page.getByRole("button", { name: "タグ", exact: true });
+  await expect.element(trigger).toHaveAccessibleDescription("未選択（選択・追加）");
+  await trigger.click();
+  const first = page.getByRole("option", { name: "タグA", exact: true });
+  await first.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleDescription("タグA");
+  await trigger.click();
+  await page.getByRole("option", { name: "タグB", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleDescription("タグA、タグB");
+  await trigger.click();
+  await first.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleDescription("タグB");
+  await trigger.click();
+  await page.getByRole("option", { name: "タグB", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleDescription("未選択（選択・追加）");
+});
