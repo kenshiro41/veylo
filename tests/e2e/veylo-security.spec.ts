@@ -85,7 +85,7 @@ test("エラートーストはモーダルの上に表示され、モーダル�
 test("マスターパスワード変更と復旧キーによる解除", async ({ page }) => {
   const recovery = await createVault(page);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByLabel("現在のマスターパスワード", { exact: true }).fill(master);
   await page
     .getByLabel("新しいマスターパスワード（12文字以上）")
@@ -102,7 +102,7 @@ test("マスターパスワード変更と復旧キーによる解除", async ({
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("詳細設定", { exact: true }).click();
   await page
     .getByRole("dialog")

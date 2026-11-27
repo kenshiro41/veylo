@@ -177,3 +177,22 @@ it("keeps body search and sidebar tags reactive after body and tag updates", asy
   await expect.element(page.getByRole("button", { name: /Page 0/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Page 1/ })).not.toBeInTheDocument();
 });
+it("disables the desktop sync button when offline or unable to retry", () => {
+  mountWorkspace();
+  const syncButton = container.querySelector<HTMLButtonElement>(".sync-button");
+  expect(syncButton).not.toBeNull();
+  expect(syncButton?.disabled).toBe(true);
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  flushSync(() => {
+    useVault.setState({
+      session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+      unsaved: 0,
+    });
+    window.dispatchEvent(new Event("offline"));
+  });
+  expect(syncButton?.disabled).toBe(true);
+  onlineSpy.mockReturnValue(true);
+  flushSync(() => window.dispatchEvent(new Event("online")));
+  expect(syncButton?.disabled).toBe(false);
+  onlineSpy.mockRestore();
+});

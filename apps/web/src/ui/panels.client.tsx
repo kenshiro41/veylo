@@ -80,32 +80,44 @@ function PageHistory({ close }: { close: () => void }) {
   const { selected } = usePageHistoryModel({ close });
   return <HistoryDialog key={selected} itemId={selected} close={close} />;
 }
+type HistoryState =
+  | { status: "loading" }
+  | { status: "ready"; revisions: Awaited<ReturnType<typeof history>> }
+  | { status: "error" };
 function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close: () => void }) {
   const { perform } = useAsyncAction();
-  const [revisions, setRevisions] = useState<Awaited<ReturnType<typeof history>>>([]);
+  const [state, setState] = useState<HistoryState>(() =>
+    itemId ? { status: "loading" } : { status: "ready", revisions: [] },
+  );
   useEffect(() => {
     if (!itemId) return;
     let active = true;
     history(itemId)
       .then((rows) => {
-        if (active) setRevisions(rows);
+        if (active) setState({ status: "ready", revisions: rows });
         return;
       })
       .catch((error) => {
-        if (active) report(error);
+        if (active) {
+          setState({ status: "error" });
+          report(error);
+        }
       });
     return () => {
       active = false;
     };
   }, [itemId]);
-  const rows = revisions.map((r) => {
-    const handleClick2 = () => perform(() => save(r.item), "", close);
-    return { r, handleClick2 };
-  });
-  return { close, revisions, perform, rows };
+  const rows =
+    state.status === "ready"
+      ? state.revisions.map((r) => {
+          const handleClick2 = () => perform(() => save(r.item), "", close);
+          return { r, handleClick2 };
+        })
+      : [];
+  return { close, status: state.status, perform, rows };
 }
 function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => void }) {
-  const { revisions, rows } = useHistoryDialogModel({ itemId, close });
+  const { status, rows } = useHistoryDialogModel({ itemId, close });
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <Modal title="変更履歴" close={close}>
@@ -120,7 +132,9 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
             {!readOnly && <Button label="復元" size="sm" onClick={handleClick2} />}
           </div>
         ))}
-        {!revisions.length && <p>履歴を読み込んでいます…</p>}
+        {status === "loading" && <p>履歴を読み込んでいます…</p>}
+        {status === "error" && <p role="alert">履歴を読み込めませんでした。</p>}
+        {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
       </div>
     </Modal>
   );
@@ -130,46 +144,66 @@ const conflictChoices = [
   { choice: "remote", label: "別の端末を残す" },
   { choice: "both", label: "両方を残す" },
 ] as const;
-function useConflictChoices() {
+type ConflictsState =
+  | { status: "loading" }
+  | { status: "ready"; conflicts: Awaited<ReturnType<typeof conflicts>> }
+  | { status: "error" };
+function useConflictChoices(close: () => void) {
   const { perform } = useAsyncAction();
-  const [conflictList, setConflicts] = useState<Awaited<ReturnType<typeof conflicts>>>([]);
+  const [state, setState] = useState<ConflictsState>({ status: "loading" });
   useEffect(() => {
     let active = true;
     conflicts()
       .then((rows) => {
-        if (active) setConflicts(rows);
+        if (active) setState({ status: "ready", conflicts: rows });
         return;
       })
       .catch((error) => {
-        if (active) report(error);
+        if (active) {
+          setState({ status: "error" });
+          report(error);
+        }
       });
     return () => {
       active = false;
     };
   }, []);
-  const rows = conflictList.map((conflict) => ({
-    conflict,
-    choices: conflictChoices.map(({ choice, label }) => ({
-      choice,
-      label,
-      select: () =>
-        perform(
-          async () => {
-            await resolve(conflict.id, choice);
-            return conflicts();
-          },
-          "",
-          setConflicts,
-        ),
-    })),
-  }));
-  return rows;
+  const applyConflicts = (next: Awaited<ReturnType<typeof conflicts>>) => {
+    if (!next.length) {
+      close();
+      return;
+    }
+    setState({ status: "ready", conflicts: next });
+  };
+  const rows =
+    state.status === "ready"
+      ? state.conflicts.map((conflict) => ({
+          conflict,
+          choices: conflictChoices.map(({ choice, label }) => ({
+            choice,
+            label,
+            select: () =>
+              perform(
+                async () => {
+                  await resolve(conflict.id, choice);
+                  return conflicts();
+                },
+                "",
+                applyConflicts,
+              ),
+          })),
+        }))
+      : [];
+  return { status: state.status, rows };
 }
 function ConflictsDialog({ close }: { close: () => void }) {
-  const rows = useConflictChoices();
+  const { status, rows } = useConflictChoices(close);
   return (
     <Modal title="編集内容を確認" close={close}>
       <p>複数の端末で同じページが編集されました。残す内容を選択してください。</p>
+      {status === "loading" && <p>競合を読み込んでいます…</p>}
+      {status === "error" && <p role="alert">競合を読み込めませんでした。</p>}
+      {status === "ready" && !rows.length && <p>未解決の競合はありません。</p>}
       {rows.map(({ conflict: c, choices }) => (
         <div className="conflict-card" key={c.id}>
           <h3>{c.localItem.title}</h3>

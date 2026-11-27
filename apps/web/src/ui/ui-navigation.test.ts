@@ -16,16 +16,27 @@ it("filters collapsed descendants, tags and favorites and persists edits through
     .toMatchTextContent(/見つかりませんでした/);
   await page.getByLabelText("ページを検索").fill("");
   await page.getByRole("button", { name: "Alphaの子ページを展開", exact: true }).click();
-  await page.getByRole("button", { name: "お気に入り", exact: true }).click();
+  const allNotes = page.getByRole("button", { name: /すべてのメモ/ });
+  const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
+  await expect.element(allNotes).toHaveAttribute("aria-pressed", "true");
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
+  await favorites.click();
+  await expect.element(allNotes).toHaveAttribute("aria-pressed", "false");
+  await expect.element(favorites).toHaveAttribute("aria-pressed", "true");
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Beta/);
-  await page.getByRole("button", { name: /すべてのメモ/ }).click();
-  await page.getByRole("button", { name: /personal/ }).click();
+  await allNotes.click();
+  await expect.element(allNotes).toHaveAttribute("aria-pressed", "true");
+  const personalTag = page.getByRole("button", { name: /personal/ });
+  await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
+  await personalTag.click();
+  await expect.element(personalTag).toHaveAttribute("aria-pressed", "true");
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Alpha/);
   await page.getByRole("button", { name: "解除", exact: true }).click();
+  await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
   await page.getByLabelText("ページタイトル").fill("Renamed Alpha");
   await page.getByRole("button", { name: "タグ", exact: true }).click();
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("work, , new");

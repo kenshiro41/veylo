@@ -192,15 +192,37 @@ function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
     </div>
   );
 }
+function descendantIds(items: readonly Pick<Item, "id" | "parentId">[], rootId: string) {
+  const children = new Map<string, string[]>();
+  for (const item of items) {
+    if (!item.parentId) continue;
+    const list = children.get(item.parentId) ?? [];
+    list.push(item.id);
+    children.set(item.parentId, list);
+  }
+  const excluded = new Set([rootId]);
+  const pending = [rootId];
+  while (pending.length) {
+    const id = pending.pop();
+    if (!id) continue;
+    for (const child of children.get(id) ?? []) {
+      if (excluded.has(child)) continue;
+      excluded.add(child);
+      pending.push(child);
+    }
+  }
+  return excluded;
+}
 function usePageParentModel(itemId: string) {
   const items = useVaultSelector((state) => state.items, sameParentItems);
   const pages = orderedPages(items);
+  const excluded = descendantIds(pages, itemId);
   const changeParent: ComponentProps<typeof Selector>["onChange"] = (value: string) =>
     run(() => updatePage(itemId, { parentId: value || null }));
   const parents = [
     { value: "", label: "親ページなし" },
     ...pages
-      .filter((page) => page.id !== itemId)
+      .filter((page) => !excluded.has(page.id))
       .map((page) => ({ value: page.id, label: page.title || "無題" })),
   ];
   return { parents, changeParent };

@@ -183,3 +183,12 @@ it("follows the latest URL when back is pressed during a workspace switch", asyn
   expect(useVault.getState().workspaceId).toBe(workspaceId);
   expect(history.location.pathname).toBe(path(first.id));
 });
+it("replaces the URL with workspace root when the last page is deleted", () => {
+  useVault.setState({ items: [first], selected: first.id });
+  mount(path(first.id));
+  expect(history.location.pathname).toBe(path(first.id));
+  useVault.setState({ items: [], selected: null });
+  expect(history.location.pathname).toBe("/");
+  expect(history.length).toBe(1);
+  expect(useVault.getState().selected).toBeNull();
+});

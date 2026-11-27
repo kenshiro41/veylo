@@ -132,7 +132,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   flushSync(() => root.render(createElement(App)));
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
   expect(captured.client?.getQueryCache().getAll().length).toBeGreaterThan(0);
 
@@ -148,7 +148,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   await openVault("legacy test master password");
   useVault.setState({ session: { ...testSession(), userId: bundle.id } });
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
   flushSync(() => useVault.setState({ phase: "locked", items: [], selected: null }));
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
@@ -170,7 +170,7 @@ it.each(["account", "device", "approval", "expired"] as const)(
     });
     flushSync(() => root.render(createElement(App)));
     await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-    await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+    await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
     await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
     expect(captured.client?.getQueryCache().getAll().length).toBeGreaterThan(0);
 

@@ -1,6 +1,6 @@
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { testSession } from "../../../../tests/fixtures/session";
@@ -19,19 +19,71 @@ it("fetches device data only when device settings are opened", async () => {
       .filter((path) => path === "/api/devices" || path === "/api/sessions");
   vi.stubGlobal("fetch", requests);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByRole("tablist", { name: "設定セクション" })).toBeVisible();
+  await expect
+    .element(page.getByRole("tab", { name: "データとバックアップ", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(page.getByRole("tab", { name: "ワークスペース", exact: true }))
+    .toHaveAttribute("aria-selected", "false");
   await expect.element(page.getByRole("button", { name: "バックアップを書き出す" })).toBeVisible();
-  await page.getByRole("button", { name: "ワークスペース", exact: true }).click();
+  await page.getByRole("tab", { name: "ワークスペース", exact: true }).click();
+  await expect
+    .element(page.getByRole("tab", { name: "ワークスペース", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(page.getByRole("tabpanel", { name: "ワークスペース" })).toBeVisible();
   await expect.element(page.getByRole("heading", { name: "現在のワークスペース" })).toBeVisible();
   expect(deviceRequests()).toEqual([]);
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
   expect(deviceRequests()).toEqual(["/api/devices", "/api/sessions"]);
+});
+it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navigation", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  expect(tabs).toHaveLength(4);
+  for (const tab of tabs) {
+    const controls = tab.getAttribute("aria-controls");
+    expect(controls).toBeTruthy();
+    const panel = controls ? document.getElementById(controls) : null;
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    const isSelected = tab.getAttribute("aria-selected") === "true";
+    expect(tab.tabIndex).toBe(isSelected ? 0 : -1);
+    expect(panel?.hidden).toBe(!isSelected);
+    if (!isSelected) expect(panel?.childElementCount).toBe(0);
+  }
+  const generalTab = page.getByRole("tab", { name: "データとバックアップ", exact: true });
+  const workspacesTab = page.getByRole("tab", { name: "ワークスペース", exact: true });
+  const devicesTab = page.getByRole("tab", { name: "アカウントと端末", exact: true });
+  const securityTab = page.getByRole("tab", { name: "セキュリティと復旧", exact: true });
+  await generalTab.click();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(workspacesTab).toHaveFocus();
+  await expect.element(workspacesTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(workspacesTab).toHaveAttribute("tabindex", "0");
+  await expect.element(generalTab).toHaveAttribute("tabindex", "-1");
+  await expect.element(page.getByRole("tabpanel", { name: "ワークスペース" })).toBeVisible();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(devicesTab).toHaveFocus();
+  await expect.element(devicesTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(workspacesTab).toHaveFocus();
+  await expect.element(workspacesTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Home}");
+  await expect.element(devicesTab).toHaveFocus();
+  await expect.element(devicesTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{End}");
+  await expect.element(workspacesTab).toHaveFocus();
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+  await expect.element(securityTab).toHaveFocus();
+  await expect.element(securityTab).toHaveAttribute("aria-selected", "true");
 });
 it("lets the user adjust the auto-lock timeout between security-focused durations", async () => {
   localStorage.removeItem("veylo-auto-lock-minutes");
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   const select = page.getByRole("combobox", { name: "自動ロックまでの時間", exact: true });
   await expect.element(select).toHaveValue("5");
   await select.selectOptions("15");
@@ -43,7 +95,7 @@ it("lets the user adjust the auto-lock timeout between security-focused duration
 it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("詳細設定", { exact: true }).click();
   await page.getByLabelText("現在のマスターパスワード", { exact: true }).fill("current secret");
   await page.getByLabelText("新しいマスターパスワード（12文字以上）").fill("replacement secret");
@@ -54,12 +106,12 @@ it("isolates password and rotation inputs and discards secrets when leaving a se
     .element(page.getByLabelText("現在のマスターパスワード", { exact: true }))
     .toHaveValue("current secret");
   await page.getByLabelText("復旧キーで変更する").click();
-  await page.getByRole("button", { name: "データとバックアップ", exact: true }).click();
+  await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
   await expect.element(page.getByLabelText("マスターパスワードで確認")).toHaveValue("");
   await page.getByLabelText("マスターパスワードで確認").fill("password input");
   await page.getByLabelText("復旧キーを使う").click();
   await expect.element(page.getByLabelText("復旧キーで確認")).toHaveValue("");
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await expect.element(page.getByLabelText("復旧キーで変更する")).not.toBeChecked();
   for (const input of document.querySelectorAll<HTMLInputElement>('dialog input[type="password"]'))
     expect(input.value).toBe("");

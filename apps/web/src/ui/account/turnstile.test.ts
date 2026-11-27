@@ -93,3 +93,32 @@ it("rejects widget errors and unsuccessful server validation", async () => {
   await second;
   expect(fetch).toHaveBeenCalledTimes(3);
 });
+it("fails immediately without hanging when the Turnstile script loads without window.turnstile and allows retry", async () => {
+  vi.stubGlobal("turnstile", undefined);
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  let attempts = 0;
+  const origAppend = document.head.appendChild.bind(document.head);
+  const appendSpy = vi.spyOn(document.head, "appendChild").mockImplementation((node) => {
+    if (node instanceof HTMLScriptElement && node.src.includes("turnstile")) {
+      attempts++;
+      queueMicrotask(() => {
+        if (attempts === 2) vi.stubGlobal("turnstile", { render, remove });
+        node.dispatchEvent(new Event("load"));
+      });
+      return node;
+    }
+    return origAppend(node);
+  });
+  await expect(api.v1.logout()).rejects.toThrow("安全確認に失敗");
+  expect(attempts).toBe(1);
+  expect(document.head.querySelector('script[src*="turnstile"]')).toBeNull();
+  const second = expect(api.v1.logout()).rejects.toThrow("中止");
+  await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+  expect(attempts).toBe(2);
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await second;
+  appendSpy.mockRestore();
+});

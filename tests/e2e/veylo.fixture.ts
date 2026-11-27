@@ -114,7 +114,7 @@ export async function confirmDeviceApproval(page: Page, confirmation: string) {
 
 export async function register(page: Page, recoveryKey: string) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   const verified = page.waitForResponse((r) => r.url().endsWith("/api/auth/register/verify"));
   await page.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
   await page.getByRole("button", { name: "パスキーを設定して同期", exact: true }).click();

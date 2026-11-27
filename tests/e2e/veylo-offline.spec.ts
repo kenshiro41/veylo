@@ -115,7 +115,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   });
   const settings = async () => {
     await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-    await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+    await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   }; // End the server session while the open app still believes it is connected.
   expect((await api(page, "/logout", {})).status).toBe(200);
   await page.locator(".sync-button").click();

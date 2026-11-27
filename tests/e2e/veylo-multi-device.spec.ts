@@ -81,7 +81,7 @@ async function openNewDeviceContext(
 
 async function openDeviceSettings(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "アカウントと端末", exact: true }).click();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
 }
 
 async function openPasskeyManager(page: Page) {
@@ -418,7 +418,7 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
 
   // Device 1 rotates keys (dropping Device 2's PRF key from passkeyAccess.credentials).
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("詳細設定", { exact: true }).click();
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
   await expect(page.getByRole("button", { name: "メモの鍵を更新", exact: true })).toBeDisabled();

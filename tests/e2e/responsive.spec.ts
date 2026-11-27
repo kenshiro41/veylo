@@ -168,10 +168,10 @@ async function checkSettingsInShortViewport(page: Page, width: number) {
     "セキュリティと復旧",
     "アカウントと端末",
   ]) {
-    await dialog.getByRole("button", { name: section, exact: true }).click();
+    await dialog.getByRole("tab", { name: section, exact: true }).click();
     await expectContentFits(dialog.locator(":scope > div:first-child"));
   }
-  await dialog.getByRole("button", { name: "セキュリティと復旧", exact: true }).click();
+  await dialog.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await dialog.getByText("詳細設定", { exact: true }).click();
   await page.setViewportSize({ width, height: 420 });
   const scroll = dialog.locator(":scope > div:first-child");

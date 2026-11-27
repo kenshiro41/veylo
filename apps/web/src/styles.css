@@ -857,6 +857,9 @@ textarea::placeholder {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.sync-button:disabled {
+  cursor: default;
+}
 .sync-button svg {
   color: var(--accent);
 }
