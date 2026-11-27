@@ -109,6 +109,22 @@ test.describe("スマートフォンのヘッダー", () => {
     await page.keyboard.press("Escape");
     await expect(menu).toBeFocused();
     await expect(menu).toHaveAttribute("aria-expanded", "false");
+    const sidebar = page.locator(".sidebar");
+    await expect(sidebar).toBeHidden();
+    await expect(page.locator(".main")).not.toHaveAttribute("inert", "");
+    await menu.tap();
+    await expect(sidebar).toBeVisible();
+    await page.getByRole("button", { name: "メニューを閉じる", exact: true }).tap();
+    await expect(sidebar).toBeHidden();
+    await menu.tap();
+    await page
+      .getByRole("navigation", { name: "ページ一覧" })
+      .getByRole("button", { name: /使い方/ })
+      .tap();
+    await expect(sidebar).toBeHidden();
+    const title = page.getByLabel("ページタイトル");
+    await title.fill("モバイルで編集できる");
+    await expect(title).toHaveValue("モバイルで編集できる");
   });
 });
 
