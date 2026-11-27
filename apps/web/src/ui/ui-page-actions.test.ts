@@ -87,7 +87,7 @@ it("restores focus to the history trigger after dismissing the dialog with Escap
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
 });
-it("opens tag search with the keyboard and restores focus when dismissed", async () => {
+it("focuses tag search on opening and restores focus after Escape", async () => {
   await workspace();
   const trigger = page.getByRole("button", { name: "タグ", exact: true });
   await trigger.click();
