@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import {
@@ -8,6 +7,7 @@ import {
   revokePasskey,
   useVault,
 } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Field } from "@/ui/components.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
 import { queryKeys } from "@/ui/query-client";
@@ -55,8 +55,8 @@ export function RecoveryConfirmation({
         label={label}
         type="submit"
         variant="primary"
-        isLoading={busy}
-        isDisabled={disabled}
+        busy={busy}
+        disabled={disabled}
       />
       {message && <output className="success">{message}</output>}
     </form>
@@ -108,7 +108,7 @@ function useRegisteredPasskeys() {
 
 function RegisteredPasskeys() {
   const { rows, busy, load } = useRegisteredPasskeys();
-  if (!rows) return <Button label="パスキーの一覧を表示" onClick={load} isLoading={busy} />;
+  if (!rows) return <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />;
   return (
     <ul>
       {rows.map(({ id, label, revoke, disabled }) => (
@@ -118,8 +118,8 @@ function RegisteredPasskeys() {
             label="パスキーを失効"
             size="sm"
             onClick={revoke}
-            isLoading={busy}
-            isDisabled={disabled}
+            busy={busy}
+            disabled={disabled}
           />
         </li>
       ))}
@@ -163,7 +163,7 @@ function SparePasskeyForm({ disabled }: { disabled: boolean }) {
           disabled={busy || disabled}
         />
       </Field>
-      <Button label="予備のパスキーを登録" type="submit" isLoading={busy} isDisabled={disabled} />
+      <Button label="予備のパスキーを登録" type="submit" busy={busy} disabled={disabled} />
       {message && <output className="success">{message}</output>}
     </form>
   );
@@ -204,7 +204,7 @@ export function PasskeySettings({
           </details>
         </>
       ) : (
-        <Button label="予備のパスキーを登録" isLoading={busy} onClick={registerSpare} />
+        <Button label="予備のパスキーを登録" busy={busy} onClick={registerSpare} />
       )}
       <RegisteredPasskeys />
     </details>
