@@ -1,5 +1,5 @@
-import { Button } from "@astryxdesign/core/Button";
 import { joinWorkspace, useVault } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 
@@ -30,7 +30,7 @@ export function WorkspaceInvitationDialog({
           <Button
             label="ワークスペースに参加"
             variant="primary"
-            isLoading={busy}
+            busy={busy}
             onClick={accept}
           />
         </>
