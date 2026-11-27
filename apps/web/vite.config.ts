@@ -54,6 +54,7 @@ export default defineConfig({
   css: cssModulesConfig(
     fileURLToPath(new URL(".", import.meta.url)),
     process.env.NODE_ENV === "production",
+    process.env.VEYLO_CSS_MODULES_AUDIT,
   ),
   build: { chunkSizeWarningLimit: 1500, cssMinify: "lightningcss" },
 });
