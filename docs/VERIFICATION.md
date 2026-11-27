@@ -35,7 +35,7 @@ Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../
 
 - ソース・テスト・品質設定を変更した場合は、`bun run lint`、`bun run lint:types`、`bun run typecheck`、`bun run check:structure`、`bun run test:mutation:check` を実行します。
 - 実装を変更した場合は、最終確認で全体の `bun run test:coverage` を実行します。影響が広い、境界が変わる、または影響を限定できない場合は全体検証を選択します。
-- 暗号・認可・鍵管理・永続化・同期の変更では、正常系に加え、失敗時のデータ保持・権限境界・回復動作を確認します。
+- 暗号・認可・鍵管理・永続化・同期の変更では、正常系に加え、失敗時のデータ保持・権限境界・回復動作を必ず確認します。
 
 ```sh
 bun run test --project node

@@ -7,8 +7,8 @@
 1. **送信禁止データ**
    - メモのタイトル・本文・タグ・階層順序、復号済みデータ、マスターパスワード、復旧キー、VMK / VAK / KEK / 端末秘密鍵、セッショントークン、WebAuthn / Turnstile 応答、同期暗号文ペイロード、IndexedDB の保存内容は一切送信しません。
 2. **許可リスト方式のサニタイズ**
-   - 任意の `error.message`、生スタックトレース文字列、URL（パス内のワークスペース ID・ページ ID、クエリ文字列、フラグメント `#invite=...` / `#approve-device=...` / `#page=...` / `#file=...`）、`console` 出力、DOM 要素や入力値は機密混入を前提として送信対象から除外します。
-   - バックエンド・フロントエンドともに、固定の許可リストに登録された `operation`・`error_code`・`category`・`screen` のみを記録します。
+   - 任意の `error.message`、生スタックトレース文字列、`cause`、SQL と引数、Cookie / token、ユーザー ID・ページ ID・セッション ID、暗号文・平文メモ、URL（パス内のワークスペース ID・ページ ID、クエリ文字列、フラグメント `#invite=...` / `#approve-device=...` / `#page=...` / `#file=...`）、`console` 出力、DOM 要素や入力値は機密混入を前提として送信・出力対象から除外します。
+   - バックエンド・フロントエンドともに、固定の許可リストに登録された `operation`・`error_code`・`category`・`screen`、`app_version`、`environment`、ランダムな相関 ID（`correlation_id`）、および安全なバンドル内スタック位置情報のみを記録します。
    - フロントエンドのスタックトレースは `sanitizeStackFrames` と `before_send`（`sanitizePostHogEvent`）により、拡張機能（`chrome-extension://` 等）・クエリ・フラグメント・UUID を除去し、同一オリジンのビルド済みバンドルファイル名（`/assets/<chunk>.js` 等）、関数識別子、行番号・列番号（`lineno` / `colno`）のみを残します。ソース行本文（`context_line`）とローカル変数（`vars`）は送信しません。
 3. **行動追跡・リプレイの無効化**
    - PostHog はフロントエンドの例外監視（`$exception` イベント）のみに限定します。
