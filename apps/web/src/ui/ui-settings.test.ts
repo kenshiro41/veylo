@@ -1,6 +1,6 @@
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { testSession } from "../../../../tests/fixtures/session";
@@ -37,6 +37,47 @@ it("fetches device data only when device settings are opened", async () => {
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
   expect(deviceRequests()).toEqual(["/api/devices", "/api/sessions"]);
+});
+it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navigation", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  expect(tabs).toHaveLength(4);
+  for (const tab of tabs) {
+    const controls = tab.getAttribute("aria-controls");
+    expect(controls).toBeTruthy();
+    const panel = controls ? document.getElementById(controls) : null;
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    const isSelected = tab.getAttribute("aria-selected") === "true";
+    expect(tab.tabIndex).toBe(isSelected ? 0 : -1);
+    expect(panel?.hidden).toBe(!isSelected);
+    if (!isSelected) expect(panel?.childElementCount).toBe(0);
+  }
+  const generalTab = page.getByRole("tab", { name: "データとバックアップ", exact: true });
+  const workspacesTab = page.getByRole("tab", { name: "ワークスペース", exact: true });
+  const devicesTab = page.getByRole("tab", { name: "アカウントと端末", exact: true });
+  const securityTab = page.getByRole("tab", { name: "セキュリティと復旧", exact: true });
+  await generalTab.click();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(workspacesTab).toHaveFocus();
+  await expect.element(workspacesTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(workspacesTab).toHaveAttribute("tabindex", "0");
+  await expect.element(generalTab).toHaveAttribute("tabindex", "-1");
+  await expect.element(page.getByRole("tabpanel", { name: "ワークスペース" })).toBeVisible();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(devicesTab).toHaveFocus();
+  await expect.element(devicesTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(workspacesTab).toHaveFocus();
+  await expect.element(workspacesTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Home}");
+  await expect.element(devicesTab).toHaveFocus();
+  await expect.element(devicesTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{End}");
+  await expect.element(workspacesTab).toHaveFocus();
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+  await expect.element(securityTab).toHaveFocus();
+  await expect.element(securityTab).toHaveAttribute("aria-selected", "true");
 });
 it("lets the user adjust the auto-lock timeout between security-focused durations", async () => {
   localStorage.removeItem("veylo-auto-lock-minutes");

@@ -23,6 +23,13 @@ import { type Panel } from "@/ui/panel";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { version as appVersion } from "../../../../../package.json";
+const settingsSections = [
+  ["devices", "アカウントと端末"],
+  ["security", "セキュリティと復旧"],
+  ["general", "データとバックアップ"],
+  ["workspaces", "ワークスペース"],
+] as const;
+
 function useSettingsPanelModel({
   initialSection,
   close,
@@ -33,18 +40,33 @@ function useSettingsPanelModel({
   open: (panel: Panel) => void;
 }) {
   const [section, setSection] = useState(initialSection);
+  const activeSection = settingsSections.some(([id]) => id === section) ? section : "security";
   const openDevices = () => setSection("devices");
   const reviewRotation = () => open("rotation");
-  const rows = [
-    ["devices", "アカウントと端末"],
-    ["security", "セキュリティと復旧"],
-    ["general", "データとバックアップ"],
-    ["workspaces", "ワークスペース"],
-  ].map(([id, label]) => {
+  const rows = settingsSections.map(([id, label], index) => {
     const handleClick = () => setSection(id);
-    return { id, handleClick, label };
+    const handleKeyDown: ComponentProps<"button">["onKeyDown"] = (event) => {
+      const nextIndex =
+        event.key === "ArrowRight"
+          ? (index + 1) % settingsSections.length
+          : event.key === "ArrowLeft"
+            ? (index - 1 + settingsSections.length) % settingsSections.length
+            : event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? settingsSections.length - 1
+                : -1;
+      if (nextIndex < 0) return;
+      event.preventDefault();
+      setSection(settingsSections[nextIndex][0]);
+      event.currentTarget.parentElement
+        ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+        .item(nextIndex)
+        .focus();
+    };
+    return { id, handleClick, handleKeyDown, label };
   });
-  return { close, setSection, section, openDevices, open, reviewRotation, rows };
+  return { close, setSection, section: activeSection, openDevices, open, reviewRotation, rows };
 }
 export default function SettingsPanel({
   initialSection,
@@ -63,39 +85,49 @@ export default function SettingsPanel({
   return (
     <Modal title="設定とセキュリティ" close={close}>
       <div className="settings-tabs" role="tablist" aria-label="設定セクション">
-        {rows.map(({ id, handleClick, label }) => (
-          <button
-            type="button"
-            role="tab"
-            id={`settings-tab-${id}`}
-            aria-selected={section === id}
-            aria-controls={`settings-panel-${id}`}
-            key={id}
-            className={section === id ? "selected" : ""}
-            onClick={handleClick}
-          >
-            {label}
-          </button>
-        ))}
+        {rows.map(({ id, handleClick, handleKeyDown, label }) => {
+          const selected = section === id;
+          return (
+            <button
+              type="button"
+              role="tab"
+              id={`settings-tab-${id}`}
+              aria-selected={selected}
+              aria-controls={`settings-panel-${id}`}
+              tabIndex={selected ? 0 : -1}
+              key={id}
+              className={selected ? "selected" : ""}
+              onClick={handleClick}
+              onKeyDown={handleKeyDown}
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
-      <div
-        role="tabpanel"
-        id={`settings-panel-${section}`}
-        aria-labelledby={`settings-tab-${section}`}
-      >
-        {section === "workspaces" ? (
-          <WorkspaceSettings devices={openDevices} />
-        ) : section === "devices" ? (
-          <>
-            <RevocationRotationNotice onReview={reviewRotation} />
-            <DeviceSettings close={close} />
-          </>
-        ) : section === "general" ? (
-          <GeneralSettings open={open} close={close} />
-        ) : (
-          <SecuritySettings />
-        )}
-      </div>
+      {rows.map(({ id }) => (
+        <div
+          key={id}
+          role="tabpanel"
+          id={`settings-panel-${id}`}
+          aria-labelledby={`settings-tab-${id}`}
+          hidden={section !== id}
+        >
+          {section === id &&
+            (id === "workspaces" ? (
+              <WorkspaceSettings devices={openDevices} />
+            ) : id === "devices" ? (
+              <>
+                <RevocationRotationNotice onReview={reviewRotation} />
+                <DeviceSettings close={close} />
+              </>
+            ) : id === "general" ? (
+              <GeneralSettings open={open} close={close} />
+            ) : (
+              <SecuritySettings />
+            ))}
+        </div>
+      ))}
     </Modal>
   );
 }
