@@ -1,11 +1,9 @@
-import { Button } from "@astryxdesign/core/Button";
-import { Theme } from "@astryxdesign/core/theme";
-import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { type AppLink } from "@/application/app-link.client";
 import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
 import { Brand, Modal, ErrorNotice } from "@/ui/components.client";
@@ -273,50 +271,48 @@ function AppShell() {
     showApprovalModal,
   } = useAppModel(queryClient);
   return (
-    <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
-      <div className={`app ${dark ? "dark" : ""}`}>
-        <TurnstileChallenge />
-        <VaultScreen
-          dark={dark}
-          toggleDark={toggleDark}
-          onCreated={setRecovery}
-          panel={setPanel}
-          linkNotice={linkNotice}
-          showError={showError}
+    <div className={`app ${dark ? "dark" : ""}`}>
+      <TurnstileChallenge />
+      <VaultScreen
+        dark={dark}
+        toggleDark={toggleDark}
+        onCreated={setRecovery}
+        panel={setPanel}
+        linkNotice={linkNotice}
+        showError={showError}
+      />
+      {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
+      {showRecovery && (
+        <Modal title="復旧キーを保管してください" close={closeDialog}>
+          <p>
+            マスターパスワードを忘れたときに必要です。このキーを持つ人は保管庫を解除できます。安全な場所に書き留めてください。
+          </p>
+          <code className="recovery-key">{recovery}</code>
+          <p className="muted">この画面を閉じると、復旧キーは再表示できません。</p>
+          <div className="modal-actions">
+            <Button label="安全な場所に保管しました" variant="primary" onClick={closeDialog} />
+            <Button label="保管したので同期を設定" onClick={setUpSync} />
+          </div>
+        </Modal>
+      )}
+      {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
+      {activeLink && (
+        <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
+      )}
+      {showApprovalBanner && (
+        <DeviceApprovalBanner
+          pendingDevices={notifications.pendingDevices}
+          onReview={notifications.openModal}
         />
-        {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-        {showRecovery && (
-          <Modal title="復旧キーを保管してください" close={closeDialog}>
-            <p>
-              マスターパスワードを忘れたときに必要です。このキーを持つ人は保管庫を解除できます。安全な場所に書き留めてください。
-            </p>
-            <code className="recovery-key">{recovery}</code>
-            <p className="muted">この画面を閉じると、復旧キーは再表示できません。</p>
-            <div className="modal-actions">
-              <Button label="安全な場所に保管しました" variant="primary" onClick={closeDialog} />
-              <Button label="保管したので同期を設定" onClick={setUpSync} />
-            </div>
-          </Modal>
-        )}
-        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
-        {activeLink && (
-          <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
-        )}
-        {showApprovalBanner && (
-          <DeviceApprovalBanner
-            pendingDevices={notifications.pendingDevices}
-            onReview={notifications.openModal}
-          />
-        )}
-        {showApprovalModal && (
-          <PendingApprovalModal
-            pendingDevices={notifications.pendingDevices}
-            isLoading={notifications.isLoading}
-            close={notifications.closeModal}
-          />
-        )}
-      </div>
-    </Theme>
+      )}
+      {showApprovalModal && (
+        <PendingApprovalModal
+          pendingDevices={notifications.pendingDevices}
+          busy={notifications.isLoading}
+          close={notifications.closeModal}
+        />
+      )}
+    </div>
   );
 }
 export default function App() {
