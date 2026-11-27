@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 export function useMediaQuery(query: string) {
   const subscribe = useCallback(
