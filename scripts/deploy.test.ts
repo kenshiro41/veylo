@@ -341,3 +341,19 @@ test("preserves unknown Wrangler fields and rejects invalid required configurati
     }).success,
   ).toBe(false);
 });
+
+test("rejects array-shaped config and preserves unknown property names", () => {
+  const input = {
+    ...baseConfig,
+    constructor: "custom",
+    prototype: { custom: true },
+  };
+  expect(v.parse(deploymentConfigSchema, input)).toEqual(input);
+  expect(v.safeParse(deploymentConfigSchema, Object.assign([], input)).success).toBe(false);
+  expect(
+    v.safeParse(deploymentConfigSchema, {
+      ...input,
+      vars: Object.assign([], input.vars),
+    }).success,
+  ).toBe(false);
+});

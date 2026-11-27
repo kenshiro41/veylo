@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { validationErrorMessage } from "@/application/validation-error.client";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
@@ -329,6 +330,7 @@ export class VaultCore {
     set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
+    if (error instanceof v.ValiError) return validationErrorMessage(error.message);
     if (!(error instanceof ApiError))
       return (
         browserErrorMessage(error) ??

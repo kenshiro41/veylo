@@ -99,8 +99,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 15,
     file: "packages/crypto/src/primitives.ts",
-    legacyFrom: "salt.length !== 16",
-    match: { mutator: "ConditionalExpression", original: "salt.length !== 16", replacement: "false" },
+    legacyFrom: "salt.length !== KDF_SALT_BYTES",
+    match: { mutator: "ConditionalExpression", original: "salt.length !== KDF_SALT_BYTES", replacement: "false" },
   },
   {
     id: 16,
@@ -394,14 +394,14 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 59,
     file: "apps/api/src/account/account-routes.ts",
-    legacyFrom: "n.id === v.id",
-    match: { mutator: "ConditionalExpression", original: "n.id === v.id", replacement: "true" },
+    legacyFrom: "n.id === vault.id",
+    match: { mutator: "ConditionalExpression", original: "n.id === vault.id", replacement: "true" },
   },
   {
     id: 60,
     file: "apps/api/src/account/account-routes.ts",
-    legacyFrom: "n.keyVersion <= v.keyVersion + 1",
-    match: { mutator: "ConditionalExpression", original: "n.keyVersion <= v.keyVersion + 1", replacement: "true" },
+    legacyFrom: "n.keyVersion <= vault.keyVersion + 1",
+    match: { mutator: "ConditionalExpression", original: "n.keyVersion <= vault.keyVersion + 1", replacement: "true" },
   },
   {
     id: 61,

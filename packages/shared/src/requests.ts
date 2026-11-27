@@ -47,8 +47,14 @@ export type SyncedKeyBundle = KeyBundle & {
 };
 const syncedKeyBundleSchema = v.pipe(
   keyBundleSchema,
-  v.check((bundle) => bundle.kdf === null && Boolean(bundle.passkeyAccess)),
-  v.transform((bundle) => bundle as SyncedKeyBundle),
+  v.rawTransform(({ dataset, addIssue, NEVER }): SyncedKeyBundle => {
+    const bundle = dataset.value;
+    if (bundle.kdf !== null || !bundle.passkeyAccess) {
+      addIssue({ message: "Invalid synchronized key bundle" });
+      return NEVER;
+    }
+    return { ...bundle, kdf: bundle.kdf, passkeyAccess: bundle.passkeyAccess };
+  }),
 );
 
 export const registerVerifySchema = <T>() =>
