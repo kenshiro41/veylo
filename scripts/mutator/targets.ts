@@ -650,8 +650,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 96,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))",
-    match: { mutator: "ValibotContracts", original: "v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))", replacement: "v.pipe(v.number(), v.finite(), v.minValue(0))" },
+    legacyFrom: "version: v.pipe(v.number(), v.safeInteger(), v.minValue(0))",
+    match: { mutator: "ValibotContracts", original: "v.pipe(v.number(), v.safeInteger(), v.minValue(0))", replacement: "v.pipe(v.number(), v.minValue(0))" },
   },
   {
     id: 97,

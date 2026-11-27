@@ -69,11 +69,11 @@ export const deviceKeyGrantSchema = checkedObject({
   targetDeviceId: idSchema,
   approverDeviceId: idSchema,
   approverKind: v.picklist(["device", "recovery"]),
-  accessKeyVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  accessKeyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   ephemeralPublicKey: devicePublicKeySchema,
   wrappedKey: envelopeSchema,
   signature: signatureSchema,
-  createdAt: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+  createdAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
 });
 export type DeviceKeyGrant = v.InferOutput<typeof deviceKeyGrantSchema>;
 

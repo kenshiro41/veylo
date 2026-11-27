@@ -12,32 +12,7 @@ export function checkedObject<const Entries extends v.ObjectEntries>(entries: En
 
 export function checkedLooseObject<const Entries extends v.ObjectEntries>(entries: Entries) {
   const schema = v.looseObject(entries);
-  const pipeline = v.pipe(
-    v.custom<v.InferInput<typeof schema>>(isObjectInput),
-    v.rawTransform(({ dataset, addIssue, NEVER }) => {
-      const input = dataset.value;
-      const parsed = v.safeParse(schema, input);
-      if (!parsed.success) {
-        for (const issue of parsed.issues) {
-          addIssue({ message: issue.message, path: issue.path });
-        }
-        return NEVER;
-      }
-      // Preserve Zod's own unknown JSON fields without restoring __proto__ or inherited keys.
-      for (const key of ["constructor", "prototype"]) {
-        if (Object.hasOwn(entries, key) || !Object.prototype.propertyIsEnumerable.call(input, key))
-          continue;
-        Object.defineProperty(parsed.output, key, {
-          value: input[key],
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      }
-      return parsed.output;
-    }),
-  );
-  return { ...pipeline, entries };
+  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
 }
 
 export function checkedVariant<
@@ -50,21 +25,12 @@ export function checkedVariant<
 
 function isPlainRecord(input: unknown): boolean {
   if (!isObjectInput(input)) return false;
-  const constructor = input.constructor;
-  if (typeof constructor !== "function") return true;
-  const prototype: unknown = constructor.prototype;
-  return isObjectInput(prototype) && Object.hasOwn(prototype, "isPrototypeOf");
+  const prototype: unknown = Object.getPrototypeOf(input);
+  return prototype === Object.prototype || prototype === null;
 }
 
-// A string-keyed record preserves ordinary own properties and excludes prototype setters.
+// Records represent JSON objects, with unsafe keys excluded by Valibot.
 export const stringRecordSchema = v.pipe(
   v.custom<Record<string, unknown>>(isPlainRecord),
-  v.check((input) =>
-    Object.getOwnPropertySymbols(input).every(
-      (key) => !Object.prototype.propertyIsEnumerable.call(input, key),
-    ),
-  ),
-  v.transform((input) =>
-    Object.fromEntries(Object.entries(input).filter(([key]) => key !== "__proto__")),
-  ),
+  v.record(v.string(), v.unknown()),
 );

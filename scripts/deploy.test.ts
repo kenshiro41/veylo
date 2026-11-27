@@ -342,7 +342,7 @@ test("preserves unknown Wrangler fields and rejects invalid required configurati
   ).toBe(false);
 });
 
-test("preserves own unknown Wrangler fields without copying prototype setters", () => {
+test("drops unsafe unknown Wrangler fields without changing ordinary settings", () => {
   const input = {
     ...baseConfig,
     constructor: "custom",
@@ -350,11 +350,7 @@ test("preserves own unknown Wrangler fields without copying prototype setters", 
   };
   Object.defineProperty(input, "__proto__", { value: { polluted: true }, enumerable: true });
   const output = v.parse(deploymentConfigSchema, input);
-  expect(output).toEqual({
-    ...baseConfig,
-    constructor: "custom",
-    vars: { ...baseConfig.vars, prototype: "custom" },
-  });
+  expect(output).toEqual(baseConfig);
   expect(Object.getPrototypeOf(output)).toBe(Object.prototype);
   expect(Object.hasOwn(output, "__proto__")).toBe(false);
 });

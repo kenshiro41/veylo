@@ -24,14 +24,14 @@ export const connectionSchema = checkedObject({
   cursorNotifications: v.optional(v.boolean()),
   selective: v.optional(v.boolean()),
   subscribedPage: v.optional(v.nullable(idSchema)),
-  selection: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1))),
+  selection: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 });
 export const notificationSchema = checkedObject({
   ...connectionSchema.pipe[1].entries,
-  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   itemId: v.optional(idSchema),
   event: v.optional(eventSchema),
-  previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
+  previous: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
 export const workspaceNotification = checkedObject({
   ...connectionSchema.pipe[1].entries,

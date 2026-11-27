@@ -26,11 +26,9 @@ it("retains unknown WebAuthn options and rejects invalid nested objects", () => 
 
 it("preserves string records while rejecting arrays and non-plain objects", () => {
   expect(v.parse(recordSchema, { constructor: 1, prototype: 2, extra: null })).toEqual({
-    constructor: 1,
-    prototype: 2,
     extra: null,
   });
-  for (const value of [[], new Date(), new Map(), { [Symbol("key")]: 1 }]) {
+  for (const value of [[], new Date(), new Map()]) {
     expect(v.safeParse(recordSchema, value).success).toBe(false);
   }
   expect(v.parse(recordSchema, JSON.parse('{"__proto__":{"polluted":true},"ok":1}'))).toEqual({
@@ -38,31 +36,34 @@ it("preserves string records while rejecting arrays and non-plain objects", () =
   });
 });
 
-it("maintains UUID and numeric coercion boundaries", () => {
+it("validates UUID and decimal sync cursor boundaries", () => {
   expect(v.safeParse(idSchema, "ffffffff-ffff-ffff-ffff-ffffffffffff").success).toBe(true);
   expect(v.safeParse(idSchema, "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF").success).toBe(false);
   expect(v.safeParse(idSchema, "00000000-0000-0000-0000-000000000000").success).toBe(true);
   expect(v.parse(syncCursorSchema, "0")).toBe(0);
   expect(v.parse(syncCursorSchema, String(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
-  for (const value of ["-1", "1.5", "Infinity", Number.MAX_SAFE_INTEGER + 1, Symbol("cursor")]) {
+  for (const value of ["-1", "1.5", "Infinity", "1e3", "0x10", "", " "]) {
+    expect(v.safeParse(syncCursorSchema, value).success).toBe(false);
+  }
+  for (const value of [null, true, [], 0, Symbol("cursor"), "9007199254740992"]) {
     expect(v.safeParse(syncCursorSchema, value).success).toBe(false);
   }
 });
 
-it("preserves own unknown WebAuthn fields without copying prototype setters", () => {
+it("drops unsafe WebAuthn keys while keeping ordinary extensions", () => {
   const input = {
     challenge: "challenge",
     constructor: 1,
     prototype: 2,
+    future: true,
     allowCredentials: [{ id: "credential", type: "public-key", prototype: "extension" }],
   };
   Object.defineProperty(input, "__proto__", { value: { polluted: true }, enumerable: true });
   const output = v.parse(authenticationOptionsSchema, input);
   expect(output).toEqual({
     challenge: "challenge",
-    constructor: 1,
-    prototype: 2,
-    allowCredentials: [{ id: "credential", type: "public-key", prototype: "extension" }],
+    future: true,
+    allowCredentials: [{ id: "credential", type: "public-key" }],
   });
   expect(Object.getPrototypeOf(output)).toBe(Object.prototype);
   expect(Object.hasOwn(output, "__proto__")).toBe(false);

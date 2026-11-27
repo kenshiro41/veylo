@@ -86,7 +86,7 @@ export const passkeyUnlockBodySchema = <T>() =>
   checkedObject({
     response: passkeyResponseSchema<T>(),
     bundle: keyBundleSchema,
-    baseVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+    baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
     passkeyName: v.optional(passkeyNameSchema),
   });
 export type PasskeyUnlockBody = v.InferOutput<
@@ -106,18 +106,16 @@ export const passkeyVerifyBodySchema = <T>() =>
 
 export const keysUpdateSchema = checkedObject({
   bundle: keyBundleSchema,
-  baseVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   recoveryPublicKey: v.optional(recoveryPublicKeySchema),
-  nextAccessKeyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1))),
+  nextAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(64))),
 });
 export type KeysUpdateBody = v.InferOutput<typeof keysUpdateSchema>;
 
 export const approveBodySchema = checkedObject({
   targetKeyFingerprint: fingerprintSchema,
-  expectedAccessKeyVersion: v.optional(
-    v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
-  ),
+  expectedAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   renewApproval: v.optional(v.boolean(), false),
   grant: deviceKeyGrantSchema,
 });
@@ -160,7 +158,7 @@ export type WorkspaceUpdateBody = {
 export const workspaceStopSharingSchema = checkedObject({
   access: workspaceAccessSchema,
   metadata: envelopeSchema,
-  baseVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1), v.maxValue(100)),
+  baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(100)),
 });
 export type WorkspaceStopSharingBody = v.InferInput<typeof workspaceStopSharingSchema>;
 
@@ -176,7 +174,7 @@ export type InvitationTokenBody = v.InferInput<typeof invitationTokenSchema>;
 export const workspaceInvitationCreateSchema = checkedObject({
   ...invitationTokenSchema.pipe[1].entries,
   encryptedKey: envelopeSchema,
-  keyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)), 1),
+  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1)), 1),
   role: v.optional(workspaceRoleSchema, "editor"),
 });
 // Keep the client's explicit keyVersion/role while accepting legacy omissions
@@ -190,18 +188,10 @@ export const workspaceJoinSchema = checkedObject({
 export type WorkspaceJoinBody = v.InferInput<typeof workspaceJoinSchema>;
 
 export const syncCursorSchema = v.pipe(
-  v.unknown(),
-  v.transform((input) => {
-    try {
-      return Number(input);
-    } catch {
-      return NaN;
-    }
-  }),
-  v.number(),
-  v.finite(),
+  v.string(),
+  v.regex(/^\d+$/),
+  v.transform(Number),
   v.safeInteger(),
-  v.minValue(0),
 );
 export const syncStreamSchema = v.optional(v.union([v.literal("navigation"), idSchema]));
 export const syncWorkspaceSchema = v.optional(idSchema);
