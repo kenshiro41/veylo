@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useEffect, useState } from "react";
 import { BACKUP_LIMIT_MIB } from "@/application/backup/backup.client";
 import {
@@ -14,6 +13,7 @@ import {
   estimateLocalBackupSize,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Modal, Field } from "@/ui/components.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -210,7 +210,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
   return (
     <>
       <h3 className="settings-heading">インポート</h3>
-      <Button label="Notionからインポート" isDisabled={readOnly} onClick={handleClick2} />
+      <Button label="Notionからインポート" disabled={readOnly} onClick={handleClick2} />
       <h3 className="settings-heading">暗号化バックアップ</h3>
       <Button label="バックアップから復元" onClick={restoreBackup} />
       <BackupSizeEstimate />
@@ -235,21 +235,21 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
           label="バックアップを書き出す"
           icon={<Icon name="download" />}
           type="submit"
-          isLoading={busy}
+          busy={busy}
         />
       </form>
       <h3 className="settings-heading">この端末のデータ</h3>
       {!confirmDelete ? (
-        <Button label="この端末のデータを削除" isDisabled={busy} onClick={startDelete} />
+        <Button label="この端末のデータを削除" disabled={busy} onClick={startDelete} />
       ) : (
         <div className="modal-actions">
           <Button
             label="削除を確定"
             variant="primary"
-            isLoading={busy}
+            busy={busy}
             onClick={confirmDeleteLocal}
           />
-          <Button label="キャンセル" isDisabled={busy} onClick={cancelDelete} />
+          <Button label="キャンセル" disabled={busy} onClick={cancelDelete} />
         </div>
       )}
       {message && <output className="success">{message}</output>}
@@ -391,7 +391,7 @@ function PasswordSettings({
             autoComplete="new-password"
           />
         </Field>
-        <Button label="パスワードを変更" variant="primary" type="submit" isLoading={busy} />
+        <Button label="パスワードを変更" variant="primary" type="submit" busy={busy} />
       </form>
     </>
   );
