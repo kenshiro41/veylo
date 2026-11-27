@@ -294,3 +294,21 @@ it("validates push and pull responses and retains complete sync events", async (
   await expect(api.v1.sync.push(mutation)).rejects.toThrow();
   await expect(api.v1.sync.pull(1)).rejects.toThrow();
 });
+
+it.each([
+  [401, "<html><body>401 Unauthorized</body></html>", "text/html"],
+  [401, "", "text/plain"],
+  [502, "<html><body>502 Bad Gateway</body></html>", "text/html"],
+  [502, "", ""],
+  [503, "<html><body>503 Service Unavailable</body></html>", "text/html"],
+  [503, "", ""],
+] as const)(
+  "converts non-JSON or empty %i error responses (%j) into ApiError instead of SyntaxError",
+  async (status, body, contentType) => {
+    const headers = contentType ? { "Content-Type": contentType } : undefined;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status, headers })));
+    const error = await request("/sync").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });
+  },
+);

@@ -457,3 +457,33 @@ it("validates stack parser, filename sanitizer, and before_send allowlist direct
     errorCode: "SYNC_CONFLICT",
   });
 });
+
+it("classifies non-JSON or empty 502/503 ApiError as SYNC_HTTP_5XX and ignores 401", async () => {
+  cleanup = initPostHogErrorTracking({
+    production: true,
+    apiKey: "phc_valid_project_key_12345",
+    dedupeWindowMs: 0,
+  });
+
+  expect(classifyFrontendError(new ApiError(401, null))).toBeNull();
+  expect(classifyFrontendError(new ApiError(502, null))).toMatchObject({
+    category: "sync",
+    operation: "sync_pull",
+    errorCode: "SYNC_HTTP_5XX",
+    httpStatus: 502,
+  });
+  expect(classifyFrontendError(new ApiError(503, null))).toMatchObject({
+    category: "sync",
+    operation: "sync_pull",
+    errorCode: "SYNC_HTTP_5XX",
+    httpStatus: 503,
+  });
+
+  expect(await captureFrontendException(new ApiError(401, null))).toBeNull();
+  await captureFrontendException(new ApiError(502, null));
+  await captureFrontendException(new ApiError(503, null));
+  expect(sentCodes()).toEqual([
+    ["sync", "sync_pull", "SYNC_HTTP_5XX"],
+    ["sync", "sync_pull", "SYNC_HTTP_5XX"],
+  ]);
+});

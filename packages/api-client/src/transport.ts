@@ -25,6 +25,15 @@ function turnstileChallenge(
     typeof data.sitekey === "string"
   );
 }
+async function parseResponseBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (response.ok) throw error;
+    return null;
+  }
+}
 export async function request(
   path: string,
   body?: unknown,
@@ -45,7 +54,7 @@ export async function request(
       ...init,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    const data: unknown = await response.json();
+    const data = await parseResponseBody(response);
     return { response, data };
   };
   let { response, data } = await send();
