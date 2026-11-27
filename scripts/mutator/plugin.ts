@@ -112,7 +112,7 @@ function isValibotCall(node: unknown, name: string): boolean {
   return (
     call.type === "CallExpression" &&
     isMemberProperty(call.callee, name) &&
-    (isIdentifier(call.callee.object, "vb") || isIdentifier(call.callee.object, "v"))
+    isIdentifier(call.callee.object, "v")
   );
 }
 

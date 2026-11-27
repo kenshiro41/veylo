@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { api, ApiError } from "@veylo/api-client";
 import {
   type Mutation,
@@ -115,7 +115,7 @@ export class VaultSocket {
   }
   private receive(data: unknown) {
     if (typeof data !== "string") return this.invalidResponse();
-    const message = vb.parse(pageSocketMessageSchema, JSON.parse(data));
+    const message = v.parse(pageSocketMessageSchema, JSON.parse(data));
     switch (message.type) {
       case "status":
         this.receiveStatus(message);

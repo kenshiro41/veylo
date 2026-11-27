@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
@@ -236,7 +236,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
   const v1Grant = makeGrant(recDevice, recDevice, 1);
   expect(await recDb.upsertSelfGrant(user.bundle.id, recDevice, v1Grant)).toBe(true);
 
-  const nextBundle = vb.parse(keyBundleSchema, {
+  const nextBundle = v.parse(keyBundleSchema, {
     ...user.bundle,
     kdf: null,
     passkeyAccess: { v: 1, keyVersion: 2, recovery: envelope, credentials: [] },
@@ -360,7 +360,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   expect((await db.getDeviceGrant(user.bundle.id, dev3))?.approverSignPublicKey).toBeNull();
 
   // 3. updateKeys fails atomically if a grant targets a revoked device or omits an approved key-enrolled device.
-  const nextBundle = vb.parse(keyBundleSchema, {
+  const nextBundle = v.parse(keyBundleSchema, {
     ...user.bundle,
     kdf: null,
     passkeyAccess: { v: 1, keyVersion: 2, recovery: envelope, credentials: [] },
@@ -446,7 +446,7 @@ async function setupSyncedAccountForRotation() {
   const personalVaultId = crypto.randomUUID();
   const dev1 = crypto.randomUUID();
   const session1 = crypto.randomUUID();
-  const syncedBundle = vb.parse(keyBundleSchema, {
+  const syncedBundle = v.parse(keyBundleSchema, {
     v: 1,
     id: userId,
     kdf: null,
@@ -528,7 +528,7 @@ async function addApprovedDevice(
 
 function buildRotatedBundle(bundle: KeyBundle, vaultVersion: number, accessKeyVersion: number) {
   const vault = bundle.vaults[0];
-  return vb.parse(keyBundleSchema, {
+  return v.parse(keyBundleSchema, {
     ...bundle,
     vaults: [
       {

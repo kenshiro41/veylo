@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -63,7 +63,7 @@ function server(initialSession: Session) {
     [
       "/api/auth/register/verify",
       (init) => {
-        bundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        bundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
         state = { ...state, userId: bundle.id };
         return Response.json(state);
       },
@@ -75,21 +75,21 @@ function server(initialSession: Session) {
       "/api/keys",
       (init) => {
         if (init?.method !== "POST") return Response.json({ bundle, version });
-        bundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        bundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
         return Response.json({ version: ++version });
       },
     ],
     [
       "/api/auth/passkeys/verify",
       (init) => {
-        bundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        bundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
         return Response.json({ version: ++version });
       },
     ],
     [
       "/api/sync",
       (init) => {
-        const mutation = vb.parse(mutationSchema, jsonBody(init));
+        const mutation = v.parse(mutationSchema, jsonBody(init));
         const event = {
           item: mutation.item,
           mutationId: mutation.id,

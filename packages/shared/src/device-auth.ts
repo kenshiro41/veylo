@@ -1,12 +1,12 @@
 import { checkedObject, checkedVariant } from "./validation";
-import * as vb from "valibot";
+import * as v from "valibot";
 import { type Envelope, envelopeSchema, idSchema } from "./primitives";
 
-export const devicePublicKeySchema = vb.pipe(vb.string(), vb.minLength(40), vb.maxLength(256), vb.regex(/^[A-Za-z0-9_-]+$/));
+export const devicePublicKeySchema = v.pipe(v.string(), v.minLength(40), v.maxLength(256), v.regex(/^[A-Za-z0-9_-]+$/));
 
-export const signatureSchema = vb.pipe(vb.string(), vb.minLength(64), vb.maxLength(160), vb.regex(/^[A-Za-z0-9_-]+$/));
+export const signatureSchema = v.pipe(v.string(), v.minLength(64), v.maxLength(160), v.regex(/^[A-Za-z0-9_-]+$/));
 
-export const fingerprintSchema = vb.pipe(vb.string(), vb.regex(/^[A-Za-z0-9_-]{43}$/));
+export const fingerprintSchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
 export const approvalRequestSchema = checkedObject({
   userId: idSchema,
@@ -23,19 +23,19 @@ const devicePinSchema = checkedObject({
 });
 
 export const deviceTrustSchema = checkedObject({
-  pins: vb.array(devicePinSchema),
-  revoked: vb.array(idSchema),
+  pins: v.array(devicePinSchema),
+  revoked: v.array(idSchema),
 });
 
-export const recoveryPublicKeySchema = vb.pipe(vb.string(), vb.regex(/^[A-Za-z0-9_-]{43}$/));
+export const recoveryPublicKeySchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
-export const deviceStatusSchema = vb.picklist(["pending", "approved", "revoked", "rejected"]);
-export type DeviceStatus = vb.InferOutput<typeof deviceStatusSchema>;
+export const deviceStatusSchema = v.picklist(["pending", "approved", "revoked", "rejected"]);
+export type DeviceStatus = v.InferOutput<typeof deviceStatusSchema>;
 
-export const passkeyDeviceTypeSchema = vb.nullable(vb.picklist(["singleDevice", "multiDevice"]));
-export type PasskeyDeviceType = vb.InferOutput<typeof passkeyDeviceTypeSchema>;
+export const passkeyDeviceTypeSchema = v.nullable(v.picklist(["singleDevice", "multiDevice"]));
+export type PasskeyDeviceType = v.InferOutput<typeof passkeyDeviceTypeSchema>;
 
-export const deviceProofPurposeSchema = vb.picklist([
+export const deviceProofPurposeSchema = v.picklist([
   "register",
   "login",
   "reauth",
@@ -44,7 +44,7 @@ export const deviceProofPurposeSchema = vb.picklist([
   "device-enroll",
   "register-recovery",
 ]);
-export type DeviceProofPurpose = vb.InferOutput<typeof deviceProofPurposeSchema>;
+export type DeviceProofPurpose = v.InferOutput<typeof deviceProofPurposeSchema>;
 
 export const deviceProofSchema = checkedObject({
   deviceId: idSchema,
@@ -52,71 +52,71 @@ export const deviceProofSchema = checkedObject({
   encryptPublicKey: devicePublicKeySchema,
   signature: signatureSchema,
 });
-export type DeviceProof = vb.InferOutput<typeof deviceProofSchema>;
+export type DeviceProof = v.InferOutput<typeof deviceProofSchema>;
 
 export const deviceKeyGrantSchema = checkedObject({
   id: idSchema,
   targetDeviceId: idSchema,
   approverDeviceId: idSchema,
-  approverKind: vb.picklist(["device", "recovery"]),
-  accessKeyVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  approverKind: v.picklist(["device", "recovery"]),
+  accessKeyVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
   ephemeralPublicKey: devicePublicKeySchema,
   wrappedKey: envelopeSchema,
   signature: signatureSchema,
-  createdAt: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)),
+  createdAt: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
 });
-export type DeviceKeyGrant = vb.InferOutput<typeof deviceKeyGrantSchema>;
+export type DeviceKeyGrant = v.InferOutput<typeof deviceKeyGrantSchema>;
 
 export const deviceGrantClaimResponseSchema = checkedObject({
   grant: deviceKeyGrantSchema,
-  approverSignPublicKey: vb.nullable(devicePublicKeySchema),
-  recoveryPublicKey: vb.nullable(recoveryPublicKeySchema),
+  approverSignPublicKey: v.nullable(devicePublicKeySchema),
+  recoveryPublicKey: v.nullable(recoveryPublicKeySchema),
   targetSignPublicKey: devicePublicKeySchema,
   targetEncryptPublicKey: devicePublicKeySchema,
 });
-export type DeviceGrantClaimResponse = vb.InferOutput<typeof deviceGrantClaimResponseSchema>;
+export type DeviceGrantClaimResponse = v.InferOutput<typeof deviceGrantClaimResponseSchema>;
 
 export const deviceChallengeSchema = checkedObject({
-  challenge: vb.pipe(vb.string(), vb.minLength(1)),
+  challenge: v.pipe(v.string(), v.minLength(1)),
   deviceId: idSchema,
-  enrollDeviceKey: vb.optional(vb.boolean()),
+  enrollDeviceKey: v.optional(v.boolean()),
 });
-export type DeviceChallenge = vb.InferOutput<typeof deviceChallengeSchema>;
+export type DeviceChallenge = v.InferOutput<typeof deviceChallengeSchema>;
 
 export const passkeyRevokeResponseSchema = checkedObject({
-  ok: vb.optional(vb.literal(true)),
-  sessionEnded: vb.optional(vb.boolean()),
+  ok: v.optional(v.literal(true)),
+  sessionEnded: v.optional(v.boolean()),
 });
-export type PasskeyRevokeResponse = vb.InferOutput<typeof passkeyRevokeResponseSchema>;
+export type PasskeyRevokeResponse = v.InferOutput<typeof passkeyRevokeResponseSchema>;
 
 export const deviceRecoverResponseSchema = checkedObject({
-  approved: vb.literal(true),
-  revokedOtherDevices: vb.boolean(),
+  approved: v.literal(true),
+  revokedOtherDevices: v.boolean(),
 });
-export type DeviceRecoverResponse = vb.InferOutput<typeof deviceRecoverResponseSchema>;
+export type DeviceRecoverResponse = v.InferOutput<typeof deviceRecoverResponseSchema>;
 
 export const deviceSocketMessageSchema = checkedVariant("type", [
-  vb.object({
-    type: vb.literal("status"),
-    role: vb.picklist(["approved", "pending"]),
-    hasPending: vb.optional(vb.boolean()),
-    status: vb.optional(deviceStatusSchema),
+  v.object({
+    type: v.literal("status"),
+    role: v.picklist(["approved", "pending"]),
+    hasPending: v.optional(v.boolean()),
+    status: v.optional(deviceStatusSchema),
   }),
-  vb.object({
-    type: vb.literal("devices"),
-    hasPending: vb.boolean(),
+  v.object({
+    type: v.literal("devices"),
+    hasPending: v.boolean(),
   }),
-  vb.object({
-    type: vb.literal("approval"),
-    status: vb.picklist(["approved", "rejected", "revoked"]),
+  v.object({
+    type: v.literal("approval"),
+    status: v.picklist(["approved", "rejected", "revoked"]),
   }),
 ]);
-export type DeviceSocketMessage = vb.InferOutput<typeof deviceSocketMessageSchema>;
+export type DeviceSocketMessage = v.InferOutput<typeof deviceSocketMessageSchema>;
 
 const VERIFICATION_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export function formatVerificationCode(fingerprint: string): string {
-  const parsed = vb.parse(fingerprintSchema, fingerprint);
+  const parsed = v.parse(fingerprintSchema, fingerprint);
   const bin = atob(parsed.replace(/-/g, "+").replace(/_/g, "/"));
   let bits = 0;
   let value = 0;

@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
@@ -18,7 +18,7 @@ import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)
     throw new Error("別の保管庫への復元は新しいブラウザプロファイルで実行してください");
-  if (existing && JSON.stringify(vb.parse(keyBundleSchema, existing)) !== JSON.stringify(bundle))
+  if (existing && JSON.stringify(v.parse(keyBundleSchema, existing)) !== JSON.stringify(bundle))
     throw new Error(
       "既存の鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
     );
@@ -27,7 +27,7 @@ async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: S
   const versions = new Map(rows.map(({ id, version }) => [id, version]));
   const navigation = await db.meta.where("key").startsWith("navigation:").toArray();
   for (const { value } of navigation) {
-    const { page, version } = vb.parse(navigationEventSchema, value);
+    const { page, version } = v.parse(navigationEventSchema, value);
     if (!vaultIds.has(page.vaultId)) continue;
     if ((versions.get(page.id) ?? 0) < version)
       throw new Error("ページ本文を同期してからバックアップを作成してください");
@@ -100,7 +100,7 @@ export async function writeBackup(
   loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>,
 ) {
   const rows = await db.items.toArray();
-  const workspaces = vb.parse(vb.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
+  const workspaces = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
   const activeVaultIds = new Set([
     ...bundle.vaults.map(({ id }) => id),
     ...workspaces.filter(({ revoked }) => !revoked).map(({ id }) => id),
@@ -165,7 +165,7 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
   for (const item of data.items) {
     if (!isBackupPage(data, item.vaultId)) continue;
     const raw = await decryptItem(itemKey(keys, item), item);
-    if (vb.parse(itemSchema, raw).id !== item.id) throw new Error("バックアップの識別情報が不正です");
+    if (v.parse(itemSchema, raw).id !== item.id) throw new Error("バックアップの識別情報が不正です");
     const document = crdt.loadPage(raw, item.revisionId, item.deleted);
     try {
       if (crdt.pageDeleted(document) !== item.deleted)
@@ -177,7 +177,7 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
 }
 async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
   if (!workspaces) return;
-  const cached = vb.parse(vb.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
+  const cached = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
   await db.meta.put({
     key: "workspaces",
     value: [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))],

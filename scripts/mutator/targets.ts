@@ -69,32 +69,32 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 10,
     file: "packages/shared/src/primitives.ts",
-    legacyFrom: "v: vb.literal(1),",
-    match: { mutator: "ValibotContracts", original: "vb.literal(1)", replacement: "vb.pipe(vb.number(), vb.finite())" },
+    legacyFrom: "v: v.literal(1),",
+    match: { mutator: "ValibotContracts", original: "v.literal(1)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 11,
     file: "packages/shared/src/primitives.ts",
-    legacyFrom: "iv: vb.pipe(b64, vb.length(16))",
-    match: { mutator: "ValibotContracts", original: "vb.pipe(b64, vb.length(16))", replacement: "b64" },
+    legacyFrom: "iv: v.pipe(b64, v.length(16))",
+    match: { mutator: "ValibotContracts", original: "v.pipe(b64, v.length(16))", replacement: "b64" },
   },
   {
     id: 12,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "memory: vb.literal(65536)",
-    match: { mutator: "ValibotContracts", original: "vb.literal(65536)", replacement: "vb.pipe(vb.number(), vb.finite())" },
+    legacyFrom: "memory: v.literal(65536)",
+    match: { mutator: "ValibotContracts", original: "v.literal(65536)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 13,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "iterations: vb.literal(3)",
-    match: { mutator: "ValibotContracts", original: "vb.literal(3)", replacement: "vb.pipe(vb.number(), vb.finite())" },
+    legacyFrom: "iterations: v.literal(3)",
+    match: { mutator: "ValibotContracts", original: "v.literal(3)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 14,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "parallelism: vb.literal(1)",
-    match: { mutator: "ValibotContracts", original: "vb.literal(1)", replacement: "vb.pipe(vb.number(), vb.finite())" },
+    legacyFrom: "parallelism: v.literal(1)",
+    match: { mutator: "ValibotContracts", original: "v.literal(1)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 15,
@@ -176,10 +176,10 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 27,
     file: "packages/shared/src/index.ts",
-    legacyFrom: 'b.vaults.some((v) => v.kind === "notes")',
+    legacyFrom: 'b.vaults.some((vault) => vault.kind === "notes")',
     match: {
       mutator: "ConditionalExpression",
-      original: '(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((v) => v.kind === "notes")',
+      original: '(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((vault) => vault.kind === "notes")',
       replacement: "true",
       enclosing: true,
     },
@@ -187,19 +187,19 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 28,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "new Set(b.vaults.map((v) => v.id)).size === b.vaults.length",
-    match: { mutator: "ConditionalExpression", original: "new Set(b.vaults.map((v) => v.id)).size === b.vaults.length", replacement: "true" },
+    legacyFrom: "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
+    match: { mutator: "ConditionalExpression", original: "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length", replacement: "true" },
   },
   {
     id: 29,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "vb.maxLength(1_000_000,",
+    legacyFrom: "v.maxLength(1_000_000,",
     match: { mutator: "NumericBoundary", original: "1_000_000", replacement: "1000001" },
   },
   {
     id: 30,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "vb.pipe(vb.array(encryptedItemSchema), vb.maxLength(10000))",
+    legacyFrom: "v.pipe(v.array(encryptedItemSchema), v.maxLength(10000))",
     match: { mutator: "NumericBoundary", original: "10000", replacement: "10001" },
   },
   {
@@ -342,14 +342,14 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 51,
     file: "packages/api-client/src/index.ts",
-    legacyFrom: "vb.parse(pullSchema, await request(path))",
-    match: { mutator: "ValibotContracts", original: "vb.parse(pullSchema, await request(path))", replacement: "await request(path)" },
+    legacyFrom: "v.parse(pullSchema, await request(path))",
+    match: { mutator: "ValibotContracts", original: "v.parse(pullSchema, await request(path))", replacement: "await request(path)" },
   },
   {
     id: 52,
     file: "packages/api-client/src/index.ts",
-    legacyFrom: 'vb.parse(eventSchema, await request("/sync", mutation))',
-    match: { mutator: "ValibotContracts", original: 'vb.parse(eventSchema, await request("/sync", mutation))', replacement: 'await request("/sync", mutation)' },
+    legacyFrom: 'v.parse(eventSchema, await request("/sync", mutation))',
+    match: { mutator: "ValibotContracts", original: 'v.parse(eventSchema, await request("/sync", mutation))', replacement: 'await request("/sync", mutation)' },
   },
   {
     id: 53,
@@ -650,8 +650,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 96,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))",
-    match: { mutator: "ValibotContracts", original: "vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))", replacement: "vb.pipe(vb.number(), vb.finite(), vb.minValue(0))" },
+    legacyFrom: "version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))",
+    match: { mutator: "ValibotContracts", original: "v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))", replacement: "v.pipe(v.number(), v.finite(), v.minValue(0))" },
   },
   {
     id: 97,

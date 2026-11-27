@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   loginOptionsResponseSchema,
   pullSchema,
@@ -237,7 +237,7 @@ test("SA-02: an approved workspace member can persist an invalid GCM event befor
     env,
   );
   expect(response.status).toBe(200);
-  const history = vb.parse(pullSchema, await response.json());
+  const history = v.parse(pullSchema, await response.json());
   expect(history.events.map((event) => event.item)).toEqual([forged, valid]);
   const failure = await decryptItem(key, history.events[0].item).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(DOMException);
@@ -261,7 +261,7 @@ test.each(["login", "reauth"] as const)(
       env,
     );
     const challengeCookie = requireValue(options.headers.get("Set-Cookie")).split(";")[0];
-    const optionsBody = vb.parse(
+    const optionsBody = v.parse(
     purpose === "login" ? loginOptionsResponseSchema : reauthOptionsResponseSchema,
     await options.json(),
   );

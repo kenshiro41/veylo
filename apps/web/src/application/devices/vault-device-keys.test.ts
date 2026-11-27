@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -151,9 +151,9 @@ it("creates and reopens a synced vault completely without PRF using device grant
       if (path.endsWith("/options")) return Response.json(regOptions(deviceId));
       if (path === "/api/auth/register/verify") {
         const body = jsonBody(init);
-        storedBundle = vb.parse(keyBundleSchema, body.bundle);
-        storedGrant = vb.parse(deviceKeyGrantSchema, body.deviceGrant);
-        const proof = vb.parse(deviceProofSchema, body.deviceProof);
+        storedBundle = v.parse(keyBundleSchema, body.bundle);
+        storedGrant = v.parse(deviceKeyGrantSchema, body.deviceGrant);
+        const proof = v.parse(deviceProofSchema, body.deviceProof);
         approverSignPub = proof.signPublicKey;
         targetEncryptPub = proof.encryptPublicKey;
       }
@@ -167,7 +167,7 @@ it("creates and reopens a synced vault completely without PRF using device grant
           hasRecoveryKey: true,
         });
       if (path === "/api/sync" && init?.method === "POST") {
-        const mutation = vb.parse(mutationSchema, jsonBody(init));
+        const mutation = v.parse(mutationSchema, jsonBody(init));
         const event = {
           item: mutation.item,
           mutationId: mutation.id,
@@ -219,7 +219,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
     vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/options")) return Response.json(regOptions(approverId));
       if (path === "/api/auth/register/verify") {
-        const regBundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
         return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
       }
       if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
@@ -256,11 +256,11 @@ it("approves a new pending device with verification code + ECDH grant and reject
     expectedAccessKeyVersion: 1,
     grant: expect.objectContaining({ targetDeviceId: newDeviceId }) as unknown,
   });
-  const storedId = vb.parse(recordSchema, (await db.meta.get("deviceIdentity"))?.value);
+  const storedId = v.parse(recordSchema, (await db.meta.get("deviceIdentity"))?.value);
   const createdBundleId = useVault.getState().bundle?.id ?? "";
   expect(
     await verifyDeviceGrantSignature({
-      grant: vb.parse(deviceKeyGrantSchema, approvedBody?.grant),
+      grant: v.parse(deviceKeyGrantSchema, approvedBody?.grant),
       userId: createdBundleId,
       approverPublicKey: String(storedId.signPublicKey),
       targetSignPublicKey: newPair.signPublicKey,
@@ -290,7 +290,7 @@ it("recovers a pending device after losing all devices and keeps independent pas
     [
       "/api/devices/grant/self",
       (init) => {
-        storedGrant = vb.parse(deviceKeyGrantSchema, jsonBody(init).grant);
+        storedGrant = v.parse(deviceKeyGrantSchema, jsonBody(init).grant);
         return Response.json({ ok: true });
       },
     ],
@@ -341,7 +341,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
   let recoveryRegPayload: Record<string, unknown> | undefined;
 
   const listDevices = async () => {
-    const stored1 = vb.parse(recordSchema, (await db.meta.get("deviceIdentity"))?.value);
+    const stored1 = v.parse(recordSchema, (await db.meta.get("deviceIdentity"))?.value);
     return Response.json([
       {
         id: dev1,
@@ -370,7 +370,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
     [
       "/api/auth/register/verify",
       (init) => {
-        remoteBundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        remoteBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
         return Response.json({ userId: remoteBundle.id, deviceId: dev1, approved: true });
       },
     ],
@@ -414,13 +414,13 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
       if (path.endsWith("/options")) return Response.json(regOptions(dev1));
       if (path === "/api/keys" && init?.method === "POST") {
         rotatePayload = jsonBody(init);
-        remoteBundle = vb.parse(keyBundleSchema, rotatePayload.bundle);
+        remoteBundle = v.parse(keyBundleSchema, rotatePayload.bundle);
         return Response.json({ version: ++remoteVersion });
       }
       if (path === "/api/keys")
         return Response.json({ bundle: remoteBundle, version: remoteVersion });
       if (path === "/api/sync" && init?.method === "POST") {
-        const mutation = vb.parse(mutationSchema, jsonBody(init));
+        const mutation = v.parse(mutationSchema, jsonBody(init));
         const event = {
           item: mutation.item,
           mutationId: mutation.id,
@@ -444,7 +444,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
   await saveDevicePin(currentBundle.id, devicePin(pair2));
   await rotate(currentBundle.vaults[0].id, "", recovery, await rotationRecipients());
   expect(rotatePayload?.nextAccessKeyVersion).toBe(2);
-  const grants = vb.parse(vb.array(deviceKeyGrantSchema), rotatePayload?.grants);
+  const grants = v.parse(v.array(deviceKeyGrantSchema), rotatePayload?.grants);
   expect(grants.map((g) => g.targetDeviceId)).toEqual([dev1, dev2]);
   await expect(
     joinWorkspace(`${crypto.randomUUID()}.${"A".repeat(43)}.${"B".repeat(43)}`),
@@ -468,7 +468,7 @@ it("rejects server-substituted target keys/fingerprints during device approval b
     vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/options")) return Response.json(regOptions(approverId));
       if (path === "/api/auth/register/verify") {
-        const regBundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
         return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
       }
       if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
@@ -726,7 +726,7 @@ function stubSyncPost(state: CloudStubState, init?: RequestInit) {
     state.nextSyncError = undefined;
     throw err;
   }
-  const mutation = vb.parse(mutationSchema, jsonBody(init));
+  const mutation = v.parse(mutationSchema, jsonBody(init));
   const vault = state.bundle.vaults[0];
   if (mutation.item.vaultId === vault.id && mutation.item.keyVersion !== vault.keyVersion)
     return Response.json({ error: "KEY_REFRESH_REQUIRED" }, { status: 422 });
@@ -749,7 +749,7 @@ function stubFiles(state: CloudStubState, path: string, init?: RequestInit) {
     const stored = state.files.get(id);
     return stored ? Response.json(stored) : Response.json({ error: "NOT_FOUND" }, { status: 404 });
   }
-  const body = vb.parse(recordSchema, jsonBody(init));
+  const body = v.parse(recordSchema, jsonBody(init));
   const vault = state.bundle.vaults[0];
   if (body.vaultId === vault.id && Number(body.keyVersion) !== vault.keyVersion)
     return Response.json({ error: "KEY_REFRESH_REQUIRED" }, { status: 422 });
@@ -766,9 +766,9 @@ function stubKeysPost(state: CloudStubState, init?: RequestInit) {
   const body = jsonBody(init);
   if (Number(body.baseVersion) !== state.version)
     return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
-  state.bundle = vb.parse(keyBundleSchema, body.bundle);
+  state.bundle = v.parse(keyBundleSchema, body.bundle);
   state.version++;
-  for (const grant of vb.parse(vb.array(deviceKeyGrantSchema), body.grants ?? []))
+  for (const grant of v.parse(v.array(deviceKeyGrantSchema), body.grants ?? []))
     state.grants.set(grant.targetDeviceId, grant);
   return Response.json({ version: state.version });
 }
@@ -777,20 +777,20 @@ function stubWorkspaces(state: CloudStubState, init?: RequestInit) {
   if (init?.method !== "POST") return Response.json(state.workspaces);
   const w = jsonBody(init);
   state.workspaces.push(
-    vb.parse(workspaceSchema, {
+    v.parse(workspaceSchema, {
       ...w,
       keyVersion: 1,
       role: "editor",
-      access: vb.parse(workspaceAccessSchema, w.access),
+      access: v.parse(workspaceAccessSchema, w.access),
     }),
   );
   return Response.json(state.workspaces.at(-1), { status: 201 });
 }
 
 function stubRegisterVerify(state: CloudStubState, init?: RequestInit) {
-  state.bundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+  state.bundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
   const grant = jsonBody(init).deviceGrant;
-  if (grant) state.grants.set(state.activeDeviceId, vb.parse(deviceKeyGrantSchema, grant));
+  if (grant) state.grants.set(state.activeDeviceId, v.parse(deviceKeyGrantSchema, grant));
   return Response.json({
     userId: state.bundle.id,
     deviceId: state.activeDeviceId,
@@ -800,7 +800,7 @@ function stubRegisterVerify(state: CloudStubState, init?: RequestInit) {
 
 function stubWorkspaceRename(state: CloudStubState, path: string, init?: RequestInit) {
   const id = path.slice("/api/workspaces/".length);
-  const metadata = vb.parse(envelopeSchema, jsonBody(init).metadata);
+  const metadata = v.parse(envelopeSchema, jsonBody(init).metadata);
   const existing = state.workspaces.some((w) => w.id === id);
   state.workspaces = existing
     ? state.workspaces.map((w) => (w.id === id ? { ...w, metadata } : w))
@@ -879,7 +879,7 @@ function createCloudStub(state: CloudStubState) {
 function emptyCloudState(dev1: string): CloudStubState {
   const placeholder = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
   return {
-    bundle: vb.parse(keyBundleSchema, {
+    bundle: v.parse(keyBundleSchema, {
       v: 1,
       id: crypto.randomUUID(),
       kdf: null,
@@ -941,7 +941,7 @@ async function createOfflineDevice2Snapshot(params: {
     const v1Key = requireValue(v1Keys.get(personalVaultId));
     const baseRow = requireValue(await db.items.get(pageA.id));
     const baseRaw = await decryptItem(v1Key, baseRow.item);
-    const baseValue = vb.parse(itemSchema, baseRaw);
+    const baseValue = v.parse(itemSchema, baseRaw);
     const doc = loadPage(baseRaw, baseRow.item.revisionId);
     editPage(doc, { ...baseValue, tags: ["dev2-offline"] }, baseValue);
     const encryptedOffline = await encryptPage(
@@ -1323,7 +1323,7 @@ it("rejects accessKeyVersion rollback and stale-generation DeviceKeyGrant replay
     await import("@veylo/crypto")
   ).rotateVaultWithNewAccessKey(synced.bundle, synced.bundle.vaults[0].id, recovery);
   v2.vakBytes.fill(0);
-  const rolledBackAkv = vb.parse(keyBundleSchema, {
+  const rolledBackAkv = v.parse(keyBundleSchema, {
     ...v2.bundle,
     passkeyAccess: { ...requireValue(v2.bundle.passkeyAccess), keyVersion: 1 },
   });
@@ -1460,7 +1460,7 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
           failSelfGrantOnce = false;
           return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
         }
-        storedGrant = vb.parse(deviceKeyGrantSchema, jsonBody(init).grant);
+        storedGrant = v.parse(deviceKeyGrantSchema, jsonBody(init).grant);
         return Response.json({ ok: true });
       },
     ],
@@ -1472,7 +1472,7 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
       "/api/devices/grant/claim",
       () => {
         const grant = requireValue(storedGrant);
-        const identity = vb.parse(recordSchema, lastVerifyPayload?.deviceProof);
+        const identity = v.parse(recordSchema, lastVerifyPayload?.deviceProof);
         return Response.json({
           grant,
           approverSignPublicKey: String(identity.signPublicKey),
@@ -1508,14 +1508,14 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
     phase: "open",
     session: { deviceId: replacementDevId, approved: true, hasGrant: false },
   });
-  const committed = vb.parse(recordSchema, (await db.meta.get("deviceIdentity"))?.value);
+  const committed = v.parse(recordSchema, (await db.meta.get("deviceIdentity"))?.value);
   expect(committed.deviceId).toBe(replacementDevId);
   await expect
     .poll(() => useVault.getState().items.some((entry) => entry.id === remoteNote.id))
     .toBe(true);
 
   const recoveryAuth = await deriveRecoveryAuthKeyPair(recovery, synced.bundle.id);
-  const proof = vb.parse(deviceProofSchema, lastVerifyPayload?.deviceProof);
+  const proof = v.parse(deviceProofSchema, lastVerifyPayload?.deviceProof);
   expect(
     await verifyRecoverySignature(
       recoveryAuth.publicKey,

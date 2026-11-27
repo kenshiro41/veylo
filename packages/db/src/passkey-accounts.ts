@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { and, eq, sql } from "drizzle-orm";
 import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { D1DeviceRepository } from "./device-accounts";
@@ -75,7 +75,7 @@ export class D1PasskeyRepository extends D1DeviceRepository {
     const credentials = access?.credentials.filter((entry) => entry.id !== id);
     const next =
       access && credentials
-        ? vb.parse(keyBundleSchema, { ...bundle, passkeyAccess: { ...access, credentials } })
+        ? v.parse(keyBundleSchema, { ...bundle, passkeyAccess: { ...access, credentials } })
         : bundle;
     const [, removed] = await this.db.batch([
       this.db

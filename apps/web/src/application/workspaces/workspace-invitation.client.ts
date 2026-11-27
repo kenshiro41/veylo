@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { idSchema } from "@veylo/shared";
 
 export const invitationHashPrefix = "#invite=";
@@ -12,7 +12,7 @@ export function parseWorkspaceInvitation(input: string) {
   const [id, token, secret, ...extra] = code.split(".");
   if (
     extra.length ||
-    !vb.safeParse(idSchema, id).success ||
+    !v.safeParse(idSchema, id).success ||
     !keyPart.test(token) ||
     !keyPart.test(secret)
   )

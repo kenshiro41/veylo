@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type Item, assertParent, itemSchema } from "@veylo/core";
@@ -44,7 +44,7 @@ export async function persistNotionImport(
       ]),
     );
   };
-  const pages = data.pages.map((page) => vb.parse(itemSchema, rewrite(page)));
+  const pages = data.pages.map((page) => v.parse(itemSchema, rewrite(page)));
   const items = getItems();
   appendToHierarchy(items, pages);
   const allPages = [...items, ...pages];

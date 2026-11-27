@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
@@ -65,14 +65,14 @@ it.each([false, true])(
         remote = {
           ...workspace,
           keyVersion: Number(body.baseVersion) + 1,
-          access: vb.parse(workspaceAccessSchema, body.access),
-          metadata: vb.parse(envelopeSchema, body.metadata),
+          access: v.parse(workspaceAccessSchema, body.access),
+          metadata: v.parse(envelopeSchema, body.metadata),
         };
         if (lostResponse) throw new TypeError("response lost");
         return Response.json({ ok: true });
       }
       if (init?.method === "POST") {
-        const body = vb.parse(mutationSchema, jsonBody(init));
+        const body = v.parse(mutationSchema, jsonBody(init));
         const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
         events.push(event);
         return Response.json(event);
@@ -109,7 +109,7 @@ it.each(["register", "login"] as const)(
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/options")) return Response.json(authOpts());
       if (path === "/api/auth/register/verify")
-        remoteBundle = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        remoteBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
       if (path.endsWith("/verify"))
         return Response.json({
           userId: initial.bundle.id,

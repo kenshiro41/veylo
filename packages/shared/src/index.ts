@@ -1,5 +1,5 @@
 import { checkedObject, checkedLooseObject, checkedVariant, stringRecordSchema } from "./validation";
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   devicePublicKeySchema,
   deviceStatusSchema,
@@ -11,41 +11,41 @@ import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from
 export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = checkedObject({
-  algorithm: vb.literal("argon2id"),
+  algorithm: v.literal("argon2id"),
   salt: b64,
-  memory: vb.literal(65536),
-  iterations: vb.literal(3),
-  parallelism: vb.literal(1),
+  memory: v.literal(65536),
+  iterations: v.literal(3),
+  parallelism: v.literal(1),
 });
 const wrappedVaultSchema = checkedObject({
-  keyVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  keyVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
   master: envelopeSchema,
   recovery: envelopeSchema,
 });
 export const vaultKeySchema = checkedObject({ ...wrappedVaultSchema.pipe[1].entries, id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
-  kind: vb.picklist(["notes", "passwords"]),
-  previous: vb.optional(vb.pipe(vb.array(wrappedVaultSchema), vb.maxLength(100)), () => []), });
-const keyEnvelopeSchema = checkedObject({ ...envelopeSchema.pipe[1].entries, data: vb.pipe(b64, vb.length(64)) });
+  kind: v.picklist(["notes", "passwords"]),
+  previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []), });
+const keyEnvelopeSchema = checkedObject({ ...envelopeSchema.pipe[1].entries, data: v.pipe(b64, v.length(64)) });
 const passkeyAccessSchema = checkedObject({
-  v: vb.literal(1),
-  keyVersion: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1))),
+  v: v.literal(1),
+  keyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1))),
   recovery: keyEnvelopeSchema,
-  credentials: vb.pipe(vb.array(checkedObject({ id: credentialIdSchema, key: keyEnvelopeSchema })), vb.minLength(0), vb.maxLength(16), vb.check((entries) => new Set(entries.map(({ id }) => id)).size === entries.length)),
+  credentials: v.pipe(v.array(checkedObject({ id: credentialIdSchema, key: keyEnvelopeSchema })), v.minLength(0), v.maxLength(16), v.check((entries) => new Set(entries.map(({ id }) => id)).size === entries.length)),
 });
-export const keyBundleSchema = vb.pipe(checkedObject({
-    v: vb.literal(1),
+export const keyBundleSchema = v.pipe(checkedObject({
+    v: v.literal(1),
     id: idSchema,
-    kdf: vb.nullable(kdfSchema),
-    vaults: vb.pipe(vb.array(vaultKeySchema), vb.minLength(1), vb.maxLength(2)),
-    passkeyAccess: vb.optional(passkeyAccessSchema),
-  }), vb.check(
+    kdf: v.nullable(kdfSchema),
+    vaults: v.pipe(v.array(vaultKeySchema), v.minLength(1), v.maxLength(2)),
+    passkeyAccess: v.optional(passkeyAccessSchema),
+  }), v.check(
     (b) =>
       (b.kdf === null) === Boolean(b.passkeyAccess) &&
-      b.vaults.some((v) => v.kind === "notes") &&
-      new Set(b.vaults.map((v) => v.kind)).size === b.vaults.length &&
-      new Set(b.vaults.map((v) => v.id)).size === b.vaults.length,
+      b.vaults.some((vault) => vault.kind === "notes") &&
+      new Set(b.vaults.map((vault) => vault.kind)).size === b.vaults.length &&
+      new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length,
   ));
-export type KeyBundle = vb.InferOutput<typeof keyBundleSchema>;
+export type KeyBundle = v.InferOutput<typeof keyBundleSchema>;
 function sameRecoveryEnvelope(previous: Envelope, next?: Envelope) {
   return next?.iv === previous.iv && next.data === previous.data;
 }
@@ -78,50 +78,50 @@ export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
     );
   });
 }
-export const pageMetadataSchema = checkedObject({ ...envelopeSchema.pipe[1].entries, data: vb.pipe(b64, vb.maxLength(8192)) });
+export const pageMetadataSchema = checkedObject({ ...envelopeSchema.pipe[1].entries, data: v.pipe(b64, v.maxLength(8192)) });
 export const encryptedItemSchema = checkedObject({
   id: idSchema,
   vaultId: idSchema,
   revisionId: idSchema,
-  cryptoVersion: vb.literal(1),
-  keyVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
-  updatedAt: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)),
-  deleted: vb.boolean(),
-  navigation: vb.optional(pageMetadataSchema),
+  cryptoVersion: v.literal(1),
+  keyVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  updatedAt: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+  deleted: v.boolean(),
+  navigation: v.optional(pageMetadataSchema),
   wrappedKey: envelopeSchema,
-  content: checkedObject({ ...envelopeSchema.pipe[1].entries, data: vb.pipe(b64, vb.maxLength(1_000_000, "ページが大きすぎます。複数のページに分けてください。")), }),
+  content: checkedObject({ ...envelopeSchema.pipe[1].entries, data: v.pipe(b64, v.maxLength(1_000_000, "ページが大きすぎます。複数のページに分けてください。")), }),
 });
-export type EncryptedItem = vb.InferOutput<typeof encryptedItemSchema>;
-export const mutationSchema = vb.pipe(checkedObject({ id: idSchema, baseVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)), item: encryptedItemSchema }), vb.check((m) => m.id === m.item.revisionId));
-export type Mutation = vb.InferOutput<typeof mutationSchema>;
-export const eventSchema = vb.pipe(checkedObject({
-    cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+export type EncryptedItem = v.InferOutput<typeof encryptedItemSchema>;
+export const mutationSchema = v.pipe(checkedObject({ id: idSchema, baseVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)), item: encryptedItemSchema }), v.check((m) => m.id === m.item.revisionId));
+export type Mutation = v.InferOutput<typeof mutationSchema>;
+export const eventSchema = v.pipe(checkedObject({
+    cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
     mutationId: idSchema,
-    version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+    version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
     item: encryptedItemSchema,
-  }), vb.check((e) => e.mutationId === e.item.revisionId));
-export type SyncEvent = vb.InferOutput<typeof eventSchema>;
+  }), v.check((e) => e.mutationId === e.item.revisionId));
+export type SyncEvent = v.InferOutput<typeof eventSchema>;
 export const navigationEventSchema = checkedObject({
-  cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
-  version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
-  page: checkedObject({ ...vb.pick(encryptedItemSchema.pipe[1], ["id", "vaultId", "keyVersion", "deleted"]).entries, navigation: pageMetadataSchema }),
+  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  page: checkedObject({ ...v.pick(encryptedItemSchema.pipe[1], ["id", "vaultId", "keyVersion", "deleted"]).entries, navigation: pageMetadataSchema }),
 });
-export type NavigationEvent = vb.InferOutput<typeof navigationEventSchema>;
-export const streamEventSchema = vb.union([navigationEventSchema, eventSchema]);
+export type NavigationEvent = v.InferOutput<typeof navigationEventSchema>;
+export const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
 export const streamPageSchema = checkedObject({
-  events: vb.pipe(vb.array(streamEventSchema), vb.maxLength(100)),
-  cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)),
-  more: vb.boolean(),
+  events: v.pipe(v.array(streamEventSchema), v.maxLength(100)),
+  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+  more: v.boolean(),
 });
-export type StreamPage = vb.InferOutput<typeof streamPageSchema>;
+export type StreamPage = v.InferOutput<typeof streamPageSchema>;
 export const streamRequestSchema = checkedObject({
-  type: vb.literal("read"),
+  type: v.literal("read"),
   id: idSchema,
-  cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)),
-  pageId: vb.optional(vb.nullable(idSchema)),
-  selection: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1))),
+  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+  pageId: v.optional(v.nullable(idSchema)),
+  selection: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1))),
 });
-export type StreamRequest = vb.InferOutput<typeof streamRequestSchema>;
+export type StreamRequest = v.InferOutput<typeof streamRequestSchema>;
 export function navigationEvent(event: SyncEvent): NavigationEvent | SyncEvent {
   const { id, vaultId, keyVersion, deleted, navigation } = event.item;
   if (!navigation) return event;
@@ -134,87 +134,87 @@ export function navigationEvent(event: SyncEvent): NavigationEvent | SyncEvent {
 export const attachmentSchema = checkedObject({
   id: idSchema,
   vaultId: idSchema,
-  keyVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  keyVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
   wrappedKey: envelopeSchema,
   content: envelopeSchema,
 });
-export type Attachment = vb.InferOutput<typeof attachmentSchema>;
+export type Attachment = v.InferOutput<typeof attachmentSchema>;
 export const workspaceAccessSchema = checkedObject({
   vaultId: idSchema,
-  keyVersion: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  keyVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
   wrappedKey: envelopeSchema,
 });
-export type WorkspaceAccess = vb.InferOutput<typeof workspaceAccessSchema>;
-export const workspaceRoleSchema = vb.picklist(["viewer", "editor"]);
-export type WorkspaceRole = vb.InferOutput<typeof workspaceRoleSchema>;
+export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
+export const workspaceRoleSchema = v.picklist(["viewer", "editor"]);
+export type WorkspaceRole = v.InferOutput<typeof workspaceRoleSchema>;
 export const workspaceMemberSchema = checkedObject({
   id: idSchema,
   userId: idSchema,
   role: workspaceRoleSchema,
 });
-export type WorkspaceMember = vb.InferOutput<typeof workspaceMemberSchema>;
+export type WorkspaceMember = v.InferOutput<typeof workspaceMemberSchema>;
 export const workspaceSchema = checkedObject({
   id: idSchema,
   ownerId: idSchema,
-  keyVersion: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1), vb.maxValue(101))),
-  revoked: vb.optional(vb.boolean()),
-  metadata: vb.nullable(envelopeSchema),
-  access: vb.optional(workspaceAccessSchema),
-  role: vb.optional(workspaceRoleSchema),
+  keyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1), v.maxValue(101))),
+  revoked: v.optional(v.boolean()),
+  metadata: v.nullable(envelopeSchema),
+  access: v.optional(workspaceAccessSchema),
+  role: v.optional(workspaceRoleSchema),
 });
-export type Workspace = vb.InferOutput<typeof workspaceSchema>;
+export type Workspace = v.InferOutput<typeof workspaceSchema>;
 export const workspaceInvitationPreviewSchema = checkedObject({ ...workspaceSchema.pipe[1].entries, encryptedKey: envelopeSchema, });
-export type WorkspaceInvitationPreview = vb.InferOutput<typeof workspaceInvitationPreviewSchema>;
+export type WorkspaceInvitationPreview = v.InferOutput<typeof workspaceInvitationPreviewSchema>;
 export const syncStatusSchema = checkedObject({
-  type: vb.literal("status"),
-  selective: vb.optional(vb.boolean()),
-  cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)),
-  keys: vb.pipe(vb.string(), vb.regex(/^[0-9a-f]{64}$/u)),
-  workspaces: vb.pipe(vb.string(), vb.regex(/^[0-9a-f]{64}$/u)),
-  workspaceList: vb.optional(vb.array(workspaceSchema)),
-  page: vb.optional(checkedObject({ id: idSchema, version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)) })),
+  type: v.literal("status"),
+  selective: v.optional(v.boolean()),
+  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+  keys: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u)),
+  workspaces: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u)),
+  workspaceList: v.optional(v.array(workspaceSchema)),
+  page: v.optional(checkedObject({ id: idSchema, version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)) })),
 });
-export type SyncStatus = vb.InferOutput<typeof syncStatusSchema>;
+export type SyncStatus = v.InferOutput<typeof syncStatusSchema>;
 const savedSchema = checkedObject({
-  type: vb.literal("saved"),
+  type: v.literal("saved"),
   mutationId: idSchema,
-  cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
-  version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
-  previous: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))),
+  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
 });
-export type Saved = vb.InferOutput<typeof savedSchema>;
+export type Saved = v.InferOutput<typeof savedSchema>;
 export const pageSocketMessageSchema = checkedVariant("type", [
   syncStatusSchema.pipe[1],
   savedSchema.pipe[1],
-  vb.object({ type: vb.literal("event"), event: eventSchema }),
-  vb.object({
-    type: vb.literal("update"),
+  v.object({ type: v.literal("event"), event: eventSchema }),
+  v.object({
+    type: v.literal("update"),
     event: streamEventSchema,
-    previous: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))),
+    previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
   }),
-  vb.object({ type: vb.literal("history"), id: idSchema, history: streamPageSchema }),
-  vb.object({ type: vb.literal("sync"), pageId: idSchema, cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)) }),
-  vb.pipe(vb.object({
-      type: vb.literal("ack"),
+  v.object({ type: v.literal("history"), id: idSchema, history: streamPageSchema }),
+  v.object({ type: v.literal("sync"), pageId: idSchema, cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)) }),
+  v.pipe(v.object({
+      type: v.literal("ack"),
       mutationId: idSchema,
       event: eventSchema,
-      previous: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))),
-    }), vb.check((ack) => ack.mutationId === ack.event.mutationId)),
-  vb.object({
-    type: vb.literal("error"),
-    mutationId: vb.optional(idSchema),
-    readId: vb.optional(idSchema),
-    status: vb.pipe(vb.number(), vb.finite(), vb.safeInteger()),
-    data: vb.unknown(),
+      previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
+    }), v.check((ack) => ack.mutationId === ack.event.mutationId)),
+  v.object({
+    type: v.literal("error"),
+    mutationId: v.optional(idSchema),
+    readId: v.optional(idSchema),
+    status: v.pipe(v.number(), v.finite(), v.safeInteger()),
+    data: v.unknown(),
   }),
 ]);
 export const pullSchema = checkedObject({
-  events: vb.array(eventSchema),
-  cursor: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0)),
-  more: vb.boolean(),
+  events: v.array(eventSchema),
+  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+  more: v.boolean(),
 });
-export type PullPage = vb.InferOutput<typeof pullSchema>;
-export type StreamUpdate = Extract<vb.InferOutput<typeof pageSocketMessageSchema>, { type: "update" }>;
+export type PullPage = v.InferOutput<typeof pullSchema>;
+export type StreamUpdate = Extract<v.InferOutput<typeof pageSocketMessageSchema>, { type: "update" }>;
 export async function syncFingerprint(value: unknown) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -227,64 +227,64 @@ export function workspaceFingerprint(workspaces: Workspace[]) {
     workspaces.filter((entry) => !entry.revoked).toSorted((a, b) => a.id.localeCompare(b.id)),
   );
 }
-export const workspaceNameSchema = vb.pipe(vb.string(), vb.trim(), vb.minLength(1, "名前を入力してください"), vb.maxLength(100, "名前は100文字以内にしてください"));
+export const workspaceNameSchema = v.pipe(v.string(), v.trim(), v.minLength(1, "名前を入力してください"), v.maxLength(100, "名前は100文字以内にしてください"));
 export const backupSchema = checkedObject({
-  format: vb.literal("veylo-backup"),
-  version: vb.literal(1),
+  format: v.literal("veylo-backup"),
+  version: v.literal(1),
   bundle: keyBundleSchema,
-  items: vb.pipe(vb.array(encryptedItemSchema), vb.maxLength(10000)),
-  attachments: vb.array(attachmentSchema),
-  workspaces: vb.optional(vb.pipe(vb.array(workspaceSchema), vb.maxLength(1000))),
+  items: v.pipe(v.array(encryptedItemSchema), v.maxLength(10000)),
+  attachments: v.array(attachmentSchema),
+  workspaces: v.optional(v.pipe(v.array(workspaceSchema), v.maxLength(1000))),
   manifest: envelopeSchema,
 });
-export type Backup = vb.InferOutput<typeof backupSchema>;
+export type Backup = v.InferOutput<typeof backupSchema>;
 export const conflictSchema = checkedObject({
   item: encryptedItemSchema,
-  version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
 });
 export const deviceSchema = checkedObject({
   id: idSchema,
-  name: vb.pipe(vb.string(), vb.maxLength(100)),
+  name: v.pipe(v.string(), v.maxLength(100)),
   status: deviceStatusSchema,
-  createdAt: vb.pipe(vb.number(), vb.finite()),
-  lastSeenAt: vb.pipe(vb.number(), vb.finite()),
-  signPublicKey: vb.optional(vb.nullable(devicePublicKeySchema)),
-  encryptPublicKey: vb.optional(vb.nullable(devicePublicKeySchema)),
-  keyFingerprint: vb.optional(vb.nullable(fingerprintSchema)),
-  approvedAt: vb.optional(vb.nullable(vb.pipe(vb.number(), vb.finite()))),
-  approvedByDeviceId: vb.optional(vb.nullable(idSchema)),
-  sessionCount: vb.optional(vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(0))),
+  createdAt: v.pipe(v.number(), v.finite()),
+  lastSeenAt: v.pipe(v.number(), v.finite()),
+  signPublicKey: v.optional(v.nullable(devicePublicKeySchema)),
+  encryptPublicKey: v.optional(v.nullable(devicePublicKeySchema)),
+  keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
+  approvedAt: v.optional(v.nullable(v.pipe(v.number(), v.finite()))),
+  approvedByDeviceId: v.optional(v.nullable(idSchema)),
+  sessionCount: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
 });
-export type Device = vb.InferOutput<typeof deviceSchema>;
+export type Device = v.InferOutput<typeof deviceSchema>;
 export const sessionSchema = checkedObject({
-  approved: vb.boolean(),
+  approved: v.boolean(),
   userId: idSchema,
   deviceId: idSchema,
-  deviceName: vb.optional(vb.nullable(vb.pipe(vb.string(), vb.maxLength(100)))),
-  deviceKeyEnrolled: vb.optional(vb.boolean()),
-  hasGrant: vb.optional(vb.boolean()),
-  hasRecoveryKey: vb.optional(vb.boolean()),
-  keyFingerprint: vb.optional(vb.nullable(fingerprintSchema)),
+  deviceName: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(100)))),
+  deviceKeyEnrolled: v.optional(v.boolean()),
+  hasGrant: v.optional(v.boolean()),
+  hasRecoveryKey: v.optional(v.boolean()),
+  keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
 });
-export type Session = vb.InferOutput<typeof sessionSchema>;
+export type Session = v.InferOutput<typeof sessionSchema>;
 export const keyResponseSchema = checkedObject({
   bundle: keyBundleSchema,
-  version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)),
+  version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
 });
-export type KeyResponse = vb.InferOutput<typeof keyResponseSchema>;
-export const keyVersionSchema = checkedObject({ version: vb.pipe(vb.number(), vb.finite(), vb.safeInteger(), vb.minValue(1)) });
-export type KeyVersion = vb.InferOutput<typeof keyVersionSchema>;
+export type KeyResponse = v.InferOutput<typeof keyResponseSchema>;
+export const keyVersionSchema = checkedObject({ version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)) });
+export type KeyVersion = v.InferOutput<typeof keyVersionSchema>;
 export const passkeySummarySchema = checkedObject({
   id: credentialIdSchema,
-  unlocks: vb.boolean(),
-  name: vb.optional(vb.pipe(vb.string(), vb.maxLength(100))),
-  deviceType: vb.optional(passkeyDeviceTypeSchema),
-  backedUp: vb.optional(vb.boolean()),
-  createdAt: vb.optional(vb.pipe(vb.number(), vb.finite())),
-  lastUsedAt: vb.optional(vb.nullable(vb.pipe(vb.number(), vb.finite()))),
+  unlocks: v.boolean(),
+  name: v.optional(v.pipe(v.string(), v.maxLength(100))),
+  deviceType: v.optional(passkeyDeviceTypeSchema),
+  backedUp: v.optional(v.boolean()),
+  createdAt: v.optional(v.pipe(v.number(), v.finite())),
+  lastUsedAt: v.optional(v.nullable(v.pipe(v.number(), v.finite()))),
 });
-export const accountPasskeysSchema = vb.array(passkeySummarySchema);
-export type PasskeySummary = vb.InferOutput<typeof passkeySummarySchema>;
+export const accountPasskeysSchema = v.array(passkeySummarySchema);
+export type PasskeySummary = v.InferOutput<typeof passkeySummarySchema>;
 export type PasskeyResponse = {
   id: string;
   rawId: string;
@@ -297,15 +297,15 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
 export const loginOptionsResponseSchema = checkedLooseObject({ ...authenticationOptionsSchema.pipe[1].entries, deviceId: idSchema,
-  newDevice: vb.optional(vb.boolean()),
-  enrollDeviceKey: vb.optional(vb.boolean()), });
-export type LoginOptionsResponse = vb.InferOutput<typeof loginOptionsResponseSchema>;
+  newDevice: v.optional(v.boolean()),
+  enrollDeviceKey: v.optional(v.boolean()), });
+export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSchema>;
 export const registerOptionsResponseSchema = checkedLooseObject({ ...registrationOptionsSchema.pipe[1].entries, deviceId: idSchema, });
-export type RegisterOptionsResponse = vb.InferOutput<typeof registerOptionsResponseSchema>;
+export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
 export const reauthOptionsResponseSchema = checkedLooseObject({ ...authenticationOptionsSchema.pipe[1].entries, deviceId: idSchema,
-  enrollDeviceKey: vb.optional(vb.boolean()), });
-export type ReauthOptionsResponse = vb.InferOutput<typeof reauthOptionsResponseSchema>;
-export const sessionListSchema = vb.array(vb.unknown());
+  enrollDeviceKey: v.optional(v.boolean()), });
+export type ReauthOptionsResponse = v.InferOutput<typeof reauthOptionsResponseSchema>;
+export const sessionListSchema = v.array(v.unknown());
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");
   return value;

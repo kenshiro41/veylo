@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
@@ -32,11 +32,11 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
   const item = createItem();
   await save(item);
   const original = requireValue(await db.items.get(item.id)).item;
-  const v = initial.bundle.vaults[0];
-  const key = requireValue(initial.keys.get(v.id));
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
   const remotePage = loadPage(await decryptItem(key, original), original.revisionId);
   editPage(remotePage, { ...item, favorite: true });
-  let remote = await encryptItem(key, v.id, 1, item.id, snapshotPage(remotePage));
+  let remote = await encryptItem(key, vault.id, 1, item.id, snapshotPage(remotePage));
   remotePage.doc.destroy();
   let version = 1;
   const events = [{ item: remote, mutationId: remote.revisionId, version, cursor: 1 }];
@@ -48,7 +48,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       if (path === "/api/sync") {
-        const mutation = vb.parse(mutationSchema, jsonBody(init));
+        const mutation = v.parse(mutationSchema, jsonBody(init));
         if (mutation.baseVersion !== version)
           return Response.json({ item: remote, version }, { status: 409 });
         remote = mutation.item;
@@ -157,7 +157,7 @@ it.each([
         if (path === "/api/workspaces") return Response.json([]);
         if (path === "/api/turnstile/status") return Response.json({ ok: true });
         if (path === "/api/sync") {
-          const mutation = vb.parse(mutationSchema, jsonBody(init));
+          const mutation = v.parse(mutationSchema, jsonBody(init));
           if (mutation.baseVersion !== version)
             return Response.json({ item: remote, version }, { status: 409 });
           remote = mutation.item;
@@ -293,8 +293,8 @@ it.each([false, true])(
 );
 
 async function invalidPageSnapshot(key: CryptoKey, good: EncryptedItem, invalid: string) {
-  const value = vb.parse(recordSchema, await decryptItem(key, good));
-  if (invalid === "crdt") value.crdt = { ...vb.parse(recordSchema, value.crdt), state: "AAAA" };
+  const value = v.parse(recordSchema, await decryptItem(key, good));
+  if (invalid === "crdt") value.crdt = { ...v.parse(recordSchema, value.crdt), state: "AAAA" };
   if (invalid === "payload-id") value.id = crypto.randomUUID();
   if (invalid === "schema") value.title = 123;
   const bad = await encryptItem(

@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { deriveRecoveryPublicKey } from "./device-keys";
 import { aes, itemKey, random, seal, type Unlocked } from "./primitives";
@@ -38,7 +38,7 @@ export async function setupSyncedVault(recoveryKey: string, credential?: Passkey
           },
         ]
       : [];
-    const bundle = vb.parse(keyBundleSchema, {
+    const bundle = v.parse(keyBundleSchema, {
       v: 1,
       id,
       kdf: null,
@@ -102,7 +102,7 @@ export async function addPasskeyWrapWithAccessKey(
   if (vakBytes.length !== 32) throw new Error("保管庫の解除鍵の長さが不正です");
   const version = access.keyVersion ?? 1;
   const key = await seal(credential.key, vakBytes, accessAAD(bundle.id, credential.id, version));
-  const next = vb.parse(keyBundleSchema, {
+  const next = v.parse(keyBundleSchema, {
     ...bundle,
     passkeyAccess: {
       ...access,
@@ -158,7 +158,7 @@ export async function enableDeviceKeyAccess(
           ]
         : []),
     ];
-    const next = vb.parse(keyBundleSchema, {
+    const next = v.parse(keyBundleSchema, {
       ...bundle,
       kdf: null,
       vaults: access ? bundle.vaults : await rewrapVaults(bundle, recovery, await aes(raw)),
@@ -213,7 +213,7 @@ export async function rotateVaultWithNewAccessKey(
   recoveryKey: string,
   credential?: PasskeyKey,
 ) {
-  const bundle = vb.parse(keyBundleSchema, input);
+  const bundle = v.parse(keyBundleSchema, input);
   const access = bundle.passkeyAccess;
   if (!access) throw new Error("パスキー解除が有効ではありません");
   const rk = await recoveryWrappingKey(recoveryKey);
@@ -262,7 +262,7 @@ export async function rotateVaultWithNewAccessKey(
           },
         ]
       : [];
-    const next = vb.parse(keyBundleSchema, {
+    const next = v.parse(keyBundleSchema, {
       ...withRotatedVault,
       vaults: rewrappedVaults,
       passkeyAccess: {

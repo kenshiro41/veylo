@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   generateAuthenticationOptions,
   verifyAuthenticationResponse,
@@ -56,7 +56,7 @@ async function pickLoginCookieDevice(
 }
 
 authRoutes.post("/api/auth/login/options", async (c) => {
-  const { expectedUserId, knownDeviceId } = vb.parse(loginOptionsBodySchema, await c.req.json());
+  const { expectedUserId, knownDeviceId } = v.parse(loginOptionsBodySchema, await c.req.json());
   const options = await generateAuthenticationOptions({
     rpID: c.env.RP_ID,
     userVerification: "required",
@@ -314,7 +314,7 @@ async function loginSession(params: {
 
 async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   const ch = await consumeChallenge(c, purpose);
-  const { response, deviceProof } = vb.parse(loginVerifySchema, await c.req.json());
+  const { response, deviceProof } = v.parse(loginVerifySchema, await c.req.json());
   const { credential, newCounter } = await verifyAssertion(c, purpose, ch, response);
   if (purpose === "reauth") return finishReauth({ c, ch, deviceProof, credential, newCounter });
   return loginSession({ c, ch, deviceProof, credential, newCounter });

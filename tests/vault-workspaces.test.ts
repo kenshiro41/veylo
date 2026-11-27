@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   add,
@@ -229,7 +229,7 @@ it("keeps authenticated cached names through bad cloud metadata and accepts repa
   });
   expect(useVault.getState().workspaces.find((w) => w.id === personal)?.name).toBe("Personal name");
   expect(useVault.getState()).toMatchObject({ phase: "open", syncStatus: "同期済み" });
-  const cached = vb.parse(vb.array(workspaceSchema), requireValue(await db.meta.get("workspaces")).value);
+  const cached = v.parse(v.array(workspaceSchema), requireValue(await db.meta.get("workspaces")).value);
   expect(cached).toEqual([workspace, healthy, remote[2]]);
   expect(JSON.stringify(cached)).not.toContain("Last good name");
   await lockVault();

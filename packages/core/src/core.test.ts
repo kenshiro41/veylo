@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import type { Item } from "./index";
 import {
@@ -36,16 +36,16 @@ it("keeps orphaned pages and handles ten thousand nested parents without recursi
   expect(pageHierarchy(pages)).toEqual(pages);
 });
 it("creates notes and rejects retired item types", () => {
-  expect(vb.parse(itemSchema, createItem())).toMatchObject({
+  expect(v.parse(itemSchema, createItem())).toMatchObject({
     kind: "notes",
     title: "無題のページ",
     blocks: [],
   });
-  expect(vb.safeParse(itemSchema, { ...createItem(), kind: "passwords" }).success).toBe(false);
+  expect(v.safeParse(itemSchema, { ...createItem(), kind: "passwords" }).success).toBe(false);
 });
 it("keeps old notes compatible and orders pages with their descendants", () => {
   const { order: _order, ...legacy } = createItem();
-  expect(vb.parse(itemSchema, legacy).order).toBe(0);
+  expect(v.parse(itemSchema, legacy).order).toBe(0);
   const a = { ...createItem(), order: 0 };
   const b = { ...createItem(), order: 1 };
   const child = createItem(a.id);
@@ -119,7 +119,7 @@ it.each([
   ["null tags", { tags: null }],
   ["null blocks", { blocks: null }],
 ])("rejects %s", (_description, change) => {
-  expect(vb.safeParse(itemSchema, { ...createItem(), ...change }).success).toBe(false);
+  expect(v.safeParse(itemSchema, { ...createItem(), ...change }).success).toBe(false);
 });
 
 it("accepts exact limits, empty content, and negative finite ordering", () => {
@@ -131,8 +131,8 @@ it("accepts exact limits, empty content, and negative finite ordering", () => {
     blocks: Array(10000).fill(null),
     order: -Number.MAX_VALUE,
   };
-  expect(vb.parse(itemSchema, item)).toEqual(item);
-  expect(vb.parse(itemSchema, { ...createItem(), title: "", icon: "" }).title).toBe("");
+  expect(v.parse(itemSchema, item)).toEqual(item);
+  expect(v.parse(itemSchema, { ...createItem(), title: "", icon: "" }).title).toBe("");
 });
 
 it("orders orphaned and cyclic input once per page without changing the input", () => {

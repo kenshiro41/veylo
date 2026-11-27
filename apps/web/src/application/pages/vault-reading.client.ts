@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { navigationPrefix, openNavigation } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -40,7 +40,7 @@ export class VaultReading {
     item: EncryptedItem,
     candidate: PageDocument | undefined,
   ) => {
-    if (vb.parse(itemSchema, value).id !== item.id) throw new Error("CRDT のページIDが一致しません");
+    if (v.parse(itemSchema, value).id !== item.id) throw new Error("CRDT のページIDが一致しません");
     const page = requireValue(this.runtime.crdt).loadPage(value, item.revisionId, item.deleted);
     try {
       this.assertPageIdentity(page, item.id, item.deleted, "CRDT の識別情報が一致しません");
@@ -99,7 +99,7 @@ export class VaultReading {
       ...item,
       navigation: item.navigation,
     });
-    if (JSON.stringify(metadata) !== JSON.stringify(vb.parse(pageMetadata, value)))
+    if (JSON.stringify(metadata) !== JSON.stringify(v.parse(pageMetadata, value)))
       throw new Error("ページ一覧と本文が一致しません");
   }
   assertKnownVault = (item: EncryptedItem, currentKeys: Unlocked) => {
@@ -204,7 +204,7 @@ export class VaultReading {
       ? new Set<string>()
       : new Set((await db.queue.toArray()).map(({ item }) => item.id));
     return updates
-      .map((row) => vb.parse(navigationEventSchema, row.value))
+      .map((row) => v.parse(navigationEventSchema, row.value))
       .filter(({ page, version }) => {
         if (page.vaultId !== vaultId) throw new Error("不正な保管庫のページ一覧です");
         return (

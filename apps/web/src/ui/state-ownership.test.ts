@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
@@ -56,7 +56,7 @@ vi.mock("@/ui/query-client", async (importOriginal) => {
 let root: Root;
 let container: HTMLDivElement;
 let queryClient: QueryClient;
-const bundle = vb.parse(keyBundleSchema, legacy.bundle);
+const bundle = v.parse(keyBundleSchema, legacy.bundle);
 
 beforeEach(async () => {
   await db.open();

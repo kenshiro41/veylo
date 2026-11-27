@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { argon2id } from "hash-wasm";
 import { kdfSchema, envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
 const AES_KEY_BYTES = 32;
@@ -53,7 +53,7 @@ export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Prom
   }
 }
 export async function open(key: CryptoKey, input: unknown, aad: string) {
-  const result = vb.safeParse(envelopeSchema, input);
+  const result = v.safeParse(envelopeSchema, input);
   if (!result.success) throw new Error("暗号形式が不正です");
   const envelope = result.output;
   const iv = decode(envelope.iv);
@@ -66,7 +66,7 @@ export async function open(key: CryptoKey, input: unknown, aad: string) {
   );
 }
 export async function derive(password: string, input: unknown) {
-  const result = vb.safeParse(kdfSchema, input);
+  const result = v.safeParse(kdfSchema, input);
   if (!result.success) throw new Error("KDF パラメータが不正です");
   const kdf = result.output;
   const salt = decode(kdf.salt);

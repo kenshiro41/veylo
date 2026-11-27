@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { type D1Database } from "@cloudflare/workers-types";
 import { and, eq, gte, asc, desc, isNull, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
@@ -39,8 +39,8 @@ const navigationItem = sql`case when json_type(ciphertext, '$.navigation') = 'ob
     'navigation', json_extract(ciphertext, '$.navigation'))
   else ciphertext end`.mapWith((value: string) => {
   const data: unknown = JSON.parse(value);
-  const compact = vb.safeParse(navigationEventSchema.pipe[1].entries.page, data);
-  return compact.success ? compact.output : vb.parse(encryptedItemSchema, data);
+  const compact = v.safeParse(navigationEventSchema.pipe[1].entries.page, data);
+  return compact.success ? compact.output : v.parse(encryptedItemSchema, data);
 });
 function assertHistoryAccess(
   state: { approved: unknown; ownerId: unknown; checkpoint: number | null } | undefined,

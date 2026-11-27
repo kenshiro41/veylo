@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { assertPasskey, reauthenticate } from "@/application/account/passkeys.client";
 import {
   createGrantsForDevices,
@@ -106,7 +106,7 @@ export class VaultRotation {
       if (row.item.vaultId !== vaultId) continue;
       this.actions().assertNotLocked(epoch);
       const value = await decryptItem(itemKey(opened, row.item), row.item);
-      vb.parse(itemSchema, value);
+      v.parse(itemSchema, value);
       await db.save(
         await encryptPage(
           requireValue(opened.get(vaultId)),

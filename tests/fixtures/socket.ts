@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { useVault, watchVault } from "@/application/vault.client";
 import {
   keyBundleSchema,
@@ -22,7 +22,7 @@ export async function statusFrame(
     type: "status" as const,
     selective: true,
     cursor,
-    keys: await syncFingerprint([1, vb.parse(keyBundleSchema, initial.bundle)]),
+    keys: await syncFingerprint([1, v.parse(keyBundleSchema, initial.bundle)]),
     workspaces: await workspaceFingerprint(workspaces),
     ...(page ? { page } : {}),
   };
@@ -69,7 +69,7 @@ export function vaultScope(state: ReturnType<typeof useVault.getState>) {
 }
 
 export function parseWsFrame(data: string) {
-  return vb.parse(recordSchema, JSON.parse(data));
+  return v.parse(recordSchema, JSON.parse(data));
 }
 
 export function mountScopeWatcher() {

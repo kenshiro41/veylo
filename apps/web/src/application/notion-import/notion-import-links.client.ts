@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import type { Item } from "@veylo/core";
 import { recordSchema, requireValue } from "@veylo/shared";
 
@@ -83,7 +83,7 @@ function mediaName(value: unknown, fallback: string) {
   return typeof value === "string" && value ? value : fallback;
 }
 function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink) {
-  const props = vb.parse(recordSchema, node.props);
+  const props = v.parse(recordSchema, node.props);
   const original = typeof props.url === "string" ? props.url : "";
   const url = resolve(original, true);
   if (!url?.startsWith("veylo-file:"))
@@ -126,7 +126,7 @@ export function importContentRewriter(resolve: ResolveImportLink) {
           : [next];
       });
     if (typeof value !== "object" || value === null) return value;
-    const node = vb.parse(recordSchema, value);
+    const node = v.parse(recordSchema, value);
     if (node.type === "link" && typeof node.href === "string") {
       const href = resolve(node.href, false);
       return href ? { ...node, href } : node.content;

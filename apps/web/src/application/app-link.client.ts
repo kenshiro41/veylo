@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   invitationHashPrefix,
@@ -18,8 +18,8 @@ function readDeviceApprovalLink(raw: string): AppLink | undefined {
   const parts = raw.split(".");
   const [id, fingerprint] = parts;
   if (
-    vb.safeParse(idSchema, id).success &&
-    (parts.length === 1 || (parts.length === 2 && vb.safeParse(fingerprintSchema, fingerprint).success))
+    v.safeParse(idSchema, id).success &&
+    (parts.length === 1 || (parts.length === 2 && v.safeParse(fingerprintSchema, fingerprint).success))
   )
     return { kind: "device-approval", deviceId: id };
 }

@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
@@ -152,7 +152,7 @@ it("handles wiped local keys and revoked-race safely in login/options and login/
   );
   expect(freshOpts.status).toBe(200);
   expect(freshOpts.body).toMatchObject({ newDevice: true, enrollDeviceKey: false });
-  expect(vb.parse(vb.partial(loginOptionsResponseSchema.pipe[1]), freshOpts.body).deviceId).not.toBe(deviceId);
+  expect(v.parse(v.partial(loginOptionsResponseSchema.pipe[1]), freshOpts.body).deviceId).not.toBe(deviceId);
 
   authentication();
   const { deviceProof } = await makeDeviceProof("login", "challenge", deviceId, enrolled);
@@ -592,7 +592,7 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
     pubKeyCredParams: [{ type: "public-key", alg: -7 }],
   });
   expect(
-    vb.parse(registrationOptionsSchema, (await result(await call("/auth/passkeys/options", {}))).body)
+    v.parse(registrationOptionsSchema, (await result(await call("/auth/passkeys/options", {}))).body)
       .challenge,
   ).toBe("add-ch");
 

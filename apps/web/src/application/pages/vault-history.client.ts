@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -27,7 +27,7 @@ export class VaultHistory {
         .map(async (r) => ({
           id: r.id,
           date: r.item.updatedAt,
-          item: vb.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, r.item), r.item)),
+          item: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, r.item), r.item)),
         })),
     );
     this.actions().assertOpenGeneration(epoch);
@@ -42,11 +42,11 @@ export class VaultHistory {
           .toArray()
       ).map(async (c) => ({
         ...c,
-        localItem: vb.parse(
+        localItem: v.parse(
           itemSchema,
           await decryptItem(itemKey(this.runtime.keys, c.local), c.local),
         ),
-        remoteItem: vb.parse(
+        remoteItem: v.parse(
           itemSchema,
           await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote),
         ),

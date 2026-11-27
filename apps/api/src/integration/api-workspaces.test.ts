@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
@@ -126,7 +126,7 @@ it("validates workspace keys and ownership for creation, renaming and invitation
     1,
     userId,
   );
-  expect(vb.parse(recordSchema, accounts.addInvitation.mock.calls[0][0]).tokenHash).not.toBe(
+  expect(v.parse(recordSchema, accounts.addInvitation.mock.calls[0][0]).tokenHash).not.toBe(
     invitation.token,
   );
   accounts.vault.mockResolvedValue({ ...sharedVault, userId: crypto.randomUUID() });

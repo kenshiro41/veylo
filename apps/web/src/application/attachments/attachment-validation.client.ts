@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { decryptAttachment, type Unlocked } from "@veylo/crypto";
 import { attachmentSchema, type Attachment } from "@veylo/shared";
 import { type AttachmentQuarantineReason } from "@veylo/storage";
@@ -62,7 +62,7 @@ export async function verifyAttachment(
     expectedVaultId?: string;
   },
 ): Promise<AttachmentVerification> {
-  const parsed = vb.safeParse(attachmentSchema, rawAsset);
+  const parsed = v.safeParse(attachmentSchema, rawAsset);
   if (!parsed.success)
     return { ok: false, kind: "corrupt", error: new Error("添付形式が不正です") };
   const asset = parsed.output;

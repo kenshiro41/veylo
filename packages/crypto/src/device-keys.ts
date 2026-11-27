@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   type DeviceKeyGrant,
   type DeviceProofPurpose,
@@ -38,11 +38,11 @@ export async function computeDeviceFingerprint(
 ): Promise<string> {
   const transcript = deviceBindingTranscript(
     deviceId,
-    vb.parse(devicePublicKeySchema, signPublicKey),
-    vb.parse(devicePublicKeySchema, encryptPublicKey),
+    v.parse(devicePublicKeySchema, signPublicKey),
+    v.parse(devicePublicKeySchema, encryptPublicKey),
   );
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(transcript)));
-  return vb.parse(fingerprintSchema, encode(digest));
+  return v.parse(fingerprintSchema, encode(digest));
 }
 
 export async function generateDeviceKeyPair(deviceId: string): Promise<DeviceKeyPair> {
@@ -54,8 +54,8 @@ export async function generateDeviceKeyPair(deviceId: string): Promise<DeviceKey
     crypto.subtle.exportKey("spki", signing.publicKey),
     crypto.subtle.exportKey("spki", encrypting.publicKey),
   ]);
-  const signPublicKey = vb.parse(devicePublicKeySchema, encode(new Uint8Array(signSpki)));
-  const encryptPublicKey = vb.parse(devicePublicKeySchema, encode(new Uint8Array(encryptSpki)));
+  const signPublicKey = v.parse(devicePublicKeySchema, encode(new Uint8Array(signSpki)));
+  const encryptPublicKey = v.parse(devicePublicKeySchema, encode(new Uint8Array(encryptSpki)));
   const fingerprint = await computeDeviceFingerprint(deviceId, signPublicKey, encryptPublicKey);
   return {
     deviceId,
@@ -84,7 +84,7 @@ export async function signDeviceProof(
       encoder.encode(deviceProofTranscript(params)),
     ),
   );
-  return vb.parse(signatureSchema, encode(sig));
+  return v.parse(signatureSchema, encode(sig));
 }
 
 export async function verifyDeviceProof(
@@ -108,8 +108,8 @@ async function verifyEcdsaSignature(
   transcript: string,
 ): Promise<boolean> {
   try {
-    const parsedPub = vb.parse(devicePublicKeySchema, publicKeyB64);
-    const sigBytes = decode(vb.parse(signatureSchema, signatureB64));
+    const parsedPub = v.parse(devicePublicKeySchema, publicKeyB64);
+    const sigBytes = decode(v.parse(signatureSchema, signatureB64));
     if (sigBytes.length !== 64) return false;
     const key = await crypto.subtle.importKey("spki", decode(parsedPub), ECDSA_ALGO, false, [
       "verify",
@@ -127,7 +127,7 @@ async function deriveGrantAesKey(
 ): Promise<CryptoKey> {
   const peerPublicKey = await crypto.subtle.importKey(
     "spki",
-    decode(vb.parse(devicePublicKeySchema, peerSpkiB64)),
+    decode(v.parse(devicePublicKeySchema, peerSpkiB64)),
     ECDH_ALGO,
     false,
     [],
@@ -174,10 +174,10 @@ export async function wrapVaultAccessKeyForDevice(params: {
   const approverKind = params.approverKind ?? "device";
   const approverSignPublicKey =
     approverKind === "recovery"
-      ? vb.parse(recoveryPublicKeySchema, params.approverSignPublicKey)
-      : vb.parse(devicePublicKeySchema, params.approverSignPublicKey);
+      ? v.parse(recoveryPublicKeySchema, params.approverSignPublicKey)
+      : v.parse(devicePublicKeySchema, params.approverSignPublicKey);
   const ephemeral = await crypto.subtle.generateKey(ECDH_ALGO, false, ["deriveBits"]);
-  const ephemeralPublicKey = vb.parse(
+  const ephemeralPublicKey = v.parse(
     devicePublicKeySchema,
     encode(new Uint8Array(await crypto.subtle.exportKey("spki", ephemeral.publicKey))),
   );
@@ -216,7 +216,7 @@ export async function wrapVaultAccessKeyForDevice(params: {
       encoder.encode(transcript),
     ),
   );
-  return vb.parse(deviceKeyGrantSchema, {
+  return v.parse(deviceKeyGrantSchema, {
     id: grantId,
     targetDeviceId: params.targetDeviceId,
     approverDeviceId: params.approverDeviceId,
@@ -335,7 +335,7 @@ export async function deriveRecoveryAuthKeyPair(
   try {
     const temp = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
     const jwk = await crypto.subtle.exportKey("jwk", temp);
-    const publicKey = vb.parse(recoveryPublicKeySchema, jwk.x);
+    const publicKey = v.parse(recoveryPublicKeySchema, jwk.x);
     const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, [
       "sign",
     ]);
@@ -363,7 +363,7 @@ export async function signRecoveryChallenge(
   const sig = new Uint8Array(
     await crypto.subtle.sign({ name: "Ed25519" }, privateKey, encoder.encode(transcript)),
   );
-  return vb.parse(signatureSchema, encode(sig));
+  return v.parse(signatureSchema, encode(sig));
 }
 
 export async function verifyRecoverySignature(
@@ -372,8 +372,8 @@ export async function verifyRecoverySignature(
   transcript: string,
 ): Promise<boolean> {
   try {
-    const parsedPub = vb.parse(recoveryPublicKeySchema, recoveryPublicKey);
-    const sigBytes = decode(vb.parse(signatureSchema, signature));
+    const parsedPub = v.parse(recoveryPublicKeySchema, recoveryPublicKey);
+    const sigBytes = decode(v.parse(signatureSchema, signature));
     if (sigBytes.length !== 64) return false;
     const key = await crypto.subtle.importKey(
       "jwk",

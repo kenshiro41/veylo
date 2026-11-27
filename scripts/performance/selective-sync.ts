@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -37,7 +37,7 @@ function next(socket: Socket) {
         clearTimeout(timer);
         try {
           if (typeof data !== "string") throw new Error("Expected a WS text frame");
-          resolve(vb.parse(pageSocketMessageSchema, JSON.parse(data)));
+          resolve(v.parse(pageSocketMessageSchema, JSON.parse(data)));
         } catch (error) {
           reject(error);
         }
@@ -70,7 +70,7 @@ async function httpPull(runtime: Runtime, cookie: string, cursor: number) {
     headers: { Cookie: cookie },
   });
   const wire = await response.text();
-  const page = vb.parse(pullSchema, JSON.parse(wire));
+  const page = v.parse(pullSchema, JSON.parse(wire));
   return {
     page,
     sample: {
@@ -96,7 +96,7 @@ async function prepare(worker: string, details: boolean, metrics: Metric[], sele
     [createItem(), createItem()].map(async (item) => {
       const ref = { id: item.id, vaultId, keyVersion: 1, deleted: false };
       const navigation = selective
-        ? await encryptPageMetadata(key, ref, vb.parse(pageMetadata, item))
+        ? await encryptPageMetadata(key, ref, v.parse(pageMetadata, item))
         : undefined;
       const encrypted = await encryptItem(key, vaultId, 1, item.id, item, false, navigation);
       const seedPage = selective

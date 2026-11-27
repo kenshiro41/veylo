@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, test } from "bun:test";
 import {
   pageMetadataSchema,
@@ -24,7 +24,7 @@ registerFixtureHooks();
 type Socket = Awaited<ReturnType<typeof connect>>;
 const path = "/sync/socket?notify=selective";
 const vaultId = legacy.bundle.vaults[0].id;
-const metadata = vb.parse(pageMetadataSchema, legacy.bundle.vaults[0].master);
+const metadata = v.parse(pageMetadataSchema, legacy.bundle.vaults[0].master);
 function page(id: string = crypto.randomUUID(), navigation = metadata): EncryptedItem {
   return { ...encryptedItem({ id, vaultId }), navigation };
 }
@@ -32,7 +32,7 @@ function page(id: string = crypto.randomUUID(), navigation = metadata): Encrypte
 async function read(socket: Socket, cursor: number, pageId?: string, selection?: number) {
   const id = crypto.randomUUID();
   const received = receive(socket, "history").then((message) =>
-    vb.parse(pageSocketMessageSchema, JSON.parse(message)),
+    v.parse(pageSocketMessageSchema, JSON.parse(message)),
   );
   socket.send(JSON.stringify({ type: "read", id, cursor, pageId, selection }));
   const reply = await received;
@@ -41,7 +41,7 @@ async function read(socket: Socket, cursor: number, pageId?: string, selection?:
 }
 async function push(socket: Socket, item: EncryptedItem, baseVersion: number) {
   const received = receive(socket, "saved").then((message) =>
-    vb.parse(pageSocketMessageSchema, JSON.parse(message)),
+    v.parse(pageSocketMessageSchema, JSON.parse(message)),
   );
   socket.send(JSON.stringify({ id: item.revisionId, item, baseVersion }));
   const ack = await received;
@@ -52,7 +52,7 @@ async function push(socket: Socket, item: EncryptedItem, baseVersion: number) {
 }
 function update(socket: Socket) {
   return receive(socket, "update").then((message) => {
-    const parsed = vb.parse(pageSocketMessageSchema, JSON.parse(message));
+    const parsed = v.parse(pageSocketMessageSchema, JSON.parse(message));
     if (parsed.type !== "update") throw new Error("Expected update");
     return parsed;
   });
@@ -169,7 +169,7 @@ test("revoked devices cannot read the selective history over HTTP or a hibernate
     peer.send(JSON.stringify({ type: "read", id: crypto.randomUUID(), cursor: 0 }));
     expect(JSON.parse(await denied)).toMatchObject({ status: 401 });
     const response = await request("/sync?stream=navigation");
-    expect(vb.safeParse(streamPageSchema, await response.json()).success).toBe(true);
+    expect(v.safeParse(streamPageSchema, await response.json()).success).toBe(true);
   } finally {
     peer.close(1000);
     await db.prepare("update devices set status='approved' where id=?").bind(peerDevice).run();
@@ -251,7 +251,7 @@ test("isolates Account A -> B -> A selective WS/HTTP streams and deduplicates in
         .bind(retryItem.revisionId)
         .first("count"),
     ).toBe(1);
-    const navA = vb.parse(
+    const navA = v.parse(
       streamPageSchema,
       await (await request("/sync?stream=navigation&cursor=0")).json(),
     );

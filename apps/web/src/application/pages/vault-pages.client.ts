@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { persistNotionImport } from "@/application/notion-import/notion-import-storage.client";
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
@@ -41,7 +41,7 @@ export class VaultPages {
     const epoch = this.runtime.generation;
     if (!key || state.phase !== "open")
       return Promise.reject(new Error("保管庫はロックされています"));
-    const parsed = vb.safeParse(itemSchema, currentItem);
+    const parsed = v.safeParse(itemSchema, currentItem);
     if (!parsed.success) throw new Error(parsed.error.issues[0].message);
     currentItem = parsed.output;
     if (!deleted) assertParent(currentItem, state.items);

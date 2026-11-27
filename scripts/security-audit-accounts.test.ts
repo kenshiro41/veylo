@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   loginOptionsResponseSchema,
   pageSocketMessageSchema,
@@ -57,7 +57,7 @@ test.each(
     env,
   );
   const challengeCookie = requireValue(options.headers.get("Set-Cookie")).split(";")[0];
-  const optionsBody = vb.parse(
+  const optionsBody = v.parse(
     purpose === "login" ? loginOptionsResponseSchema : reauthOptionsResponseSchema,
     await options.json(),
   );
@@ -223,7 +223,7 @@ test.each(
         socket,
         JSON.stringify({ id: next.revisionId, baseVersion, item: next }),
       );
-      expect(messages.map((message) => vb.parse(pageSocketMessageSchema, JSON.parse(message)))).toEqual(
+      expect(messages.map((message) => v.parse(pageSocketMessageSchema, JSON.parse(message)))).toEqual(
         [
           {
             type: "error",

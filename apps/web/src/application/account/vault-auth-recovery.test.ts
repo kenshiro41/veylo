@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
@@ -49,7 +49,7 @@ it.each(["password", "recovery", "rotation", "sync"] as const)(
       if (path === "/api/keys" && init?.method === "POST") {
         const payload = jsonBody(init);
         expect(payload.baseVersion).toBe(7);
-        published = vb.parse(keyBundleSchema, payload.bundle);
+        published = v.parse(keyBundleSchema, payload.bundle);
         return Response.json({ version: 8 });
       }
       if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
@@ -139,7 +139,7 @@ it("reauthenticates cloud rotation before publishing keys and synchronizing", as
     if (path === "/api/keys" && init?.method === "POST") {
       const payload = jsonBody(init);
       expect(payload.baseVersion).toBe(7);
-      published = vb.parse(keyBundleSchema, payload.bundle);
+      published = v.parse(keyBundleSchema, payload.bundle);
       return Response.json({ version: 8 });
     }
     if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
@@ -179,7 +179,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
           deviceId: crypto.randomUUID(),
         });
       if (path === "/api/keys" && init?.method === "POST") {
-        published = vb.parse(keyBundleSchema, jsonBody(init).bundle);
+        published = v.parse(keyBundleSchema, jsonBody(init).bundle);
         return Response.json({ version: 8 });
       }
       if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });

@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 const count = () => db.prepare("SELECT count(*) AS count FROM sync_events").first("count");
 const challenges = () => db.prepare("SELECT count(*) AS count FROM auth_challenges").first("count");
 import {
@@ -174,7 +174,7 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     owner.send(JSON.stringify(mutation));
     const saved = eventMessage(await ack);
     expect(saved).toMatchObject({ version: 1, item });
-    expect(vb.parse(pageSocketMessageSchema, JSON.parse(await event))).toEqual({
+    expect(v.parse(pageSocketMessageSchema, JSON.parse(await event))).toEqual({
       type: "sync",
       pageId,
       cursor: saved.cursor,
@@ -185,7 +185,7 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
     });
     const status = receive(owner, "status");
     owner.send("ping");
-    const head = vb.parse(pageSocketMessageSchema, JSON.parse(await status));
+    const head = v.parse(pageSocketMessageSchema, JSON.parse(await status));
     expect(head).toMatchObject({ cursor: saved.cursor });
     const replay = receive(owner, "ack");
     owner.send(JSON.stringify(mutation));
@@ -198,13 +198,13 @@ test("native WebSockets persist, replay, hibernate and reject revoked peers", as
       body: JSON.stringify({ id: updated.revisionId, baseVersion: 1, item: updated }),
     });
     expect(response.status).toBe(200);
-    const eventSaved = vb.parse(eventSchema, await response.json());
-    expect(vb.parse(pageSocketMessageSchema, JSON.parse(await notification))).toEqual({
+    const eventSaved = v.parse(eventSchema, await response.json());
+    expect(v.parse(pageSocketMessageSchema, JSON.parse(await notification))).toEqual({
       type: "sync",
       pageId,
       cursor: eventSaved.cursor,
     });
-    const page = vb.parse(pullSchema, await (await request(`/sync?cursor=${saved.cursor}`)).json());
+    const page = v.parse(pullSchema, await (await request(`/sync?cursor=${saved.cursor}`)).json());
     expect(page.events).toEqual([eventSaved]);
     await db.prepare("UPDATE devices SET status = 'revoked' WHERE id = ?").bind(peerDevice).run();
     const next = { ...item, revisionId: crypto.randomUUID() };
@@ -305,7 +305,7 @@ test("retries an interrupted WS save through HTTP with exactly one durable revis
   socket.close(1000);
   const response = await request("/sync", { method: "POST", body });
   expect(response.status).toBe(200);
-  const saved = vb.parse(eventSchema, await response.json());
+  const saved = v.parse(eventSchema, await response.json());
   expect(saved).toMatchObject({ item, version: 1 });
   expect(
     await db
@@ -474,7 +474,7 @@ test("workerd enforces VAK+VMK rotation across D1, R2, WebSocket, grants, and re
     expect((await request("/devices/grant/claim", { method: "POST", headers: h3, body: "{}" })).status).toBe(401);
     expect((await request("/sync/socket", { headers: { ...h3, Upgrade: "websocket" } })).status).toBe(401);
 
-    const listed = vb.parse(vb.array(deviceSchema), await (await request("/devices", { headers: h1 })).json());
+    const listed = v.parse(v.array(deviceSchema), await (await request("/devices", { headers: h1 })).json());
     const rotated = await rotateVaultWithNewAccessKey(synced.bundle, vaultId, recoveryKey);
     const v2Grants = await Promise.all(
       listed
@@ -521,7 +521,7 @@ test("workerd enforces VAK+VMK rotation across D1, R2, WebSocket, grants, and re
       headers: h2,
       body: "{}",
     });
-    const opts = vb.parse(deviceChallengeSchema, await optsRes.json());
+    const opts = v.parse(deviceChallengeSchema, await optsRes.json());
     const challengeCookie = requireValue(optsRes.headers.get("Set-Cookie")).split(";")[0];
     const proof = await signDeviceProof(dev2.signPrivateKey, {
       purpose: "device-grant",
@@ -543,7 +543,7 @@ test("workerd enforces VAK+VMK rotation across D1, R2, WebSocket, grants, and re
       }),
     });
     expect(claimRes.status).toBe(200);
-    const claimed = vb.parse(deviceGrantClaimResponseSchema, await claimRes.json());
+    const claimed = v.parse(deviceGrantClaimResponseSchema, await claimRes.json());
     const unwrappedVak = await unwrapVaultAccessKeyForDevice({
       grant: claimed.grant,
       userId: synced.bundle.id,

@@ -5,7 +5,7 @@ import {
   type WebSocket,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
-import * as vb from "valibot";
+import * as v from "valibot";
 import { D1AccountRepository } from "@veylo/db";
 import { type DeviceSocketMessage, idSchema, requireValue } from "@veylo/shared";
 import { type Env } from "../index";
@@ -22,39 +22,39 @@ export const deviceRoomName = (userId: string) => `devices:${userId}`;
 const MAX_DEVICE_MESSAGE_LENGTH = 64;
 const DEVICE_NOTIFY_BACKOFF_FACTOR = 3;
 
-const deviceRoleSchema = vb.picklist(["approved", "pending"]);
+const deviceRoleSchema = v.picklist(["approved", "pending"]);
 
 const deviceConnectionSchema = checkedObject({
-  channel: vb.literal("devices"),
-  sessionId: vb.pipe(vb.string(), vb.minLength(1)),
+  channel: v.literal("devices"),
+  sessionId: v.pipe(v.string(), v.minLength(1)),
   userId: idSchema,
   deviceId: idSchema,
   role: deviceRoleSchema,
-  sessionExpiresAt: vb.pipe(vb.number(), vb.finite()),
+  sessionExpiresAt: v.pipe(v.number(), v.finite()),
 });
 
-export type DeviceConnection = vb.InferOutput<typeof deviceConnectionSchema>;
+export type DeviceConnection = v.InferOutput<typeof deviceConnectionSchema>;
 
 export const deviceRoomNotificationSchema = checkedObject({
   userId: idSchema,
-  event: vb.picklist(["pending", "approved", "rejected", "revoked", "recovered"]),
-  targetDeviceId: vb.optional(idSchema),
-  revokeOtherDevices: vb.optional(vb.boolean()),
+  event: v.picklist(["pending", "approved", "rejected", "revoked", "recovered"]),
+  targetDeviceId: v.optional(idSchema),
+  revokeOtherDevices: v.optional(v.boolean()),
 });
 
-export type DeviceRoomNotification = vb.InferOutput<typeof deviceRoomNotificationSchema>;
+export type DeviceRoomNotification = v.InferOutput<typeof deviceRoomNotificationSchema>;
 
 export function isDeviceRoomRequest(request: { url: string }): boolean {
   return new URL(request.url).pathname === deviceRoomPath;
 }
 
 export function isDeviceSocketAttachment(value: unknown): DeviceConnection | null {
-  const parsed = vb.safeParse(deviceConnectionSchema, value);
+  const parsed = v.safeParse(deviceConnectionSchema, value);
   return parsed.success ? parsed.output : null;
 }
 
 function parseConnectionHeader(request: RoomRequest): DeviceConnection | null {
-  const parsed = vb.safeParse(deviceConnectionSchema, {
+  const parsed = v.safeParse(deviceConnectionSchema, {
     channel: "devices",
     sessionId: request.headers.get("X-Veylo-Session") ?? "",
     userId: request.headers.get("X-Veylo-User") ?? "",
@@ -176,7 +176,7 @@ function notifyPendingSockets(
 }
 
 async function handleDeviceRoomNotify(ctx: RoomContext, env: Env, request: RoomRequest) {
-  const parsed = vb.safeParse(deviceRoomNotificationSchema, await request.json());
+  const parsed = v.safeParse(deviceRoomNotificationSchema, await request.json());
   if (!parsed.success) return new Response(null, { status: 400 });
   const notification = parsed.output;
   if (!ctx.id.equals(env.PAGES.idFromName(deviceRoomName(notification.userId))))

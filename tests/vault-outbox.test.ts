@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { testSession } from "./fixtures/session";
 const fail = () => {
   throw new DOMException("disk full", "QuotaExceededError");
@@ -295,7 +295,7 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
       return {
         item: body.item,
         mutationId: body.id,
-        version: vb.parse(mutationSchema, body).baseVersion + 1,
+        version: v.parse(mutationSchema, body).baseVersion + 1,
         cursor: 1,
       };
     return { events: [], cursor: 0, more: false };

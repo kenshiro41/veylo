@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   conflictSchema,
   eventSchema,
@@ -51,8 +51,8 @@ async function post(
   if (response.status !== status) throw new Error(`PERF push returned ${response.status}`);
   const body = await response.text();
   const data: unknown = JSON.parse(body);
-  const event = status === 200 ? vb.parse(eventSchema, data) : undefined;
-  const item = event?.item ?? vb.parse(conflictSchema, data).item;
+  const event = status === 200 ? v.parse(eventSchema, data) : undefined;
+  const item = event?.item ?? v.parse(conflictSchema, data).item;
   if (item.id !== mutation.item.id) throw new Error("PERF push returned a different item");
   if (event && (event.mutationId !== mutation.id || item.revisionId !== mutation.id))
     throw new Error("PERF wrong acknowledgement");
@@ -84,7 +84,7 @@ async function prepareBurst(
       })),
     };
   const reference = { id: pageId, vaultId, keyVersion: 1, deleted: false };
-  const navigation = await encryptPageMetadata(key, reference, vb.parse(pageMetadata, item));
+  const navigation = await encryptPageMetadata(key, reference, v.parse(pageMetadata, item));
   const initial = await encryptItem(key, vaultId, 1, pageId, item, false, navigation);
   const created = await post(
     runtime,
@@ -102,7 +102,7 @@ async function prepareBurst(
       const metadata =
         kind === "body100"
           ? navigation
-          : await encryptPageMetadata(key, reference, vb.parse(pageMetadata, value));
+          : await encryptPageMetadata(key, reference, v.parse(pageMetadata, value));
       const revision = await encryptItem(key, vaultId, 1, pageId, value, false, metadata);
       return { id: revision.revisionId, item: revision, baseVersion: version - 1 };
     }),
@@ -124,7 +124,7 @@ async function verifyBurst(
       headers: { Cookie: peerCookie },
     },
   );
-  const history = vb.parse(pullSchema, await pulled.json());
+  const history = v.parse(pullSchema, await pulled.json());
   if (
     history.cursor !== latest ||
     history.events.length !== 100 ||
@@ -156,7 +156,7 @@ async function measurePageBurst(
   const burstHeaders = { ...headers, "CF-Connecting-IP": "192.0.2.1" };
   socket.addEventListener("message", ({ data }) => {
     if (typeof data !== "string") throw new Error("PERF expected a WebSocket text frame");
-    const message = vb.parse(pageSocketMessageSchema, JSON.parse(data));
+    const message = v.parse(pageSocketMessageSchema, JSON.parse(data));
     if ("event" in message) cursors.push(message.event.cursor);
     if ("cursor" in message) cursors.push(message.cursor);
   });

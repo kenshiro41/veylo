@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { recordSchema } from "../../packages/shared/src/index";
 import { humanCookie } from "../fixtures/human";
@@ -127,9 +127,9 @@ test("requires a valid authenticator assertion and can log in with a spare passk
   await page.route(
     "**/api/auth/login/verify",
     async (route) => {
-      const payload = vb.parse(recordSchema, route.request().postDataJSON());
-      const outer = vb.parse(recordSchema, payload.response);
-      const inner = { ...vb.parse(recordSchema, outer.response), signature: "AAAA" };
+      const payload = v.parse(recordSchema, route.request().postDataJSON());
+      const outer = v.parse(recordSchema, payload.response);
+      const inner = { ...v.parse(recordSchema, outer.response), signature: "AAAA" };
       await route.continue({
         postData: JSON.stringify({ ...payload, response: { ...outer, response: inner } }),
       });

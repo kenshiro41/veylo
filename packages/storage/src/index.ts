@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { Dexie, type EntityTable } from "dexie";
 import {
   eventSchema,
@@ -28,8 +28,8 @@ function parseQuarantineReason(value: unknown): AttachmentQuarantineReason {
 }
 
 function parseQuarantinedAttachment(value: unknown): QuarantinedAttachment {
-  const entry = vb.parse(recordSchema, value);
-  const id = vb.parse(idSchema, entry.id);
+  const entry = v.parse(recordSchema, value);
+  const id = v.parse(idSchema, entry.id);
   const reason = parseQuarantineReason(entry.reason);
   const quarantinedAt = entry.quarantinedAt;
   if (typeof quarantinedAt !== "number" || !Number.isInteger(quarantinedAt) || quarantinedAt < 0)
@@ -37,10 +37,10 @@ function parseQuarantinedAttachment(value: unknown): QuarantinedAttachment {
   return { id, asset: entry.asset, reason, quarantinedAt };
 }
 
-const quarantineVersionSchema = vb.optional(
-  vb.pipe(
+const quarantineVersionSchema = v.optional(
+  v.pipe(
     recordSchema,
-    vb.transform((entry) => ({ version: vb.parse(eventSchema.pipe[0].pipe[1].entries.version, entry.version) })),
+    v.transform((entry) => ({ version: v.parse(eventSchema.pipe[0].pipe[1].entries.version, entry.version) })),
   ),
 );
 
@@ -104,7 +104,7 @@ export class LocalStore extends Dexie {
     });
   }
   async bundle() {
-    return vb.parse(vb.optional(keyBundleSchema), (await this.meta.get("bundle"))?.value);
+    return v.parse(v.optional(keyBundleSchema), (await this.meta.get("bundle"))?.value);
   }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
@@ -124,7 +124,7 @@ export class LocalStore extends Dexie {
   async quarantine(item: EncryptedItem, version: number, cursor?: number) {
     await this.transaction("rw", [this.items, this.queue, this.conflicts, this.meta], async () => {
       const key = `quarantine:${item.vaultId}:${item.id}`;
-      const previous = vb.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
+      const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
       const current = await this.items.get(item.id);
       if (current && current.item.vaultId !== item.vaultId)
         throw new Error("アイテムの保管庫が一致しません");
@@ -145,7 +145,7 @@ export class LocalStore extends Dexie {
     if (cursor > head) await this.meta.put({ key, value: cursor });
   }
   private async shouldApply(event: SyncEvent, current: LocalItem | undefined) {
-    const rejected = vb.parse(
+    const rejected = v.parse(
       quarantineVersionSchema,
       (await this.meta.get(`quarantine:${event.item.vaultId}:${event.item.id}`))?.value,
     );

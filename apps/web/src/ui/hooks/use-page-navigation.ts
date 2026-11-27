@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { report, switchWorkspace, useVault } from "@/application/vault.client";
@@ -16,8 +16,8 @@ function selectDefaultPage(
 }
 function accessiblePage(requested: string, workspaceId: string, workspaces: { id: string }[]) {
   return (
-    vb.safeParse(idSchema, requested).success &&
-    vb.safeParse(idSchema, workspaceId).success &&
+    v.safeParse(idSchema, requested).success &&
+    v.safeParse(idSchema, workspaceId).success &&
     workspaces.some((workspace) => workspace.id === workspaceId)
   );
 }

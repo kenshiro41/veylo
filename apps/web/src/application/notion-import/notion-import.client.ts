@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { BlockNoteEditor } from "@blocknote/core";
 import { Unzip, UnzipInflate } from "fflate";
 import {
@@ -244,8 +244,8 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
     parseImportedPage(item, path, requireValue(files.get(path)), { parents, editor, decoder });
     const resolve = importLinkResolver(path, item.id, { files, pages, ids, attachments, warnings });
     const rewrite = importContentRewriter(resolve);
-    item.blocks = vb.parse(itemSchema.pipe[1].entries.blocks, rewrite(item.blocks));
-    vb.parse(itemSchema, item);
+    item.blocks = v.parse(itemSchema.pipe[1].entries.blocks, rewrite(item.blocks));
+    v.parse(itemSchema, item);
     await new Promise<void>((candidateResolve) => setTimeout(candidateResolve, 0));
   }
   const remaining = [...files].filter(([path]) => !pages.has(path) && !attachments.has(path));

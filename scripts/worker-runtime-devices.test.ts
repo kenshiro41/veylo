@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, test } from "bun:test";
 import { tokenHash } from "../packages/auth/src/index";
 import {
@@ -20,7 +20,7 @@ function nextDeviceMessage(socket: Awaited<ReturnType<typeof connect>>) {
   return new Promise<ReturnType<typeof deviceSocketMessageSchema.parse>>((resolve) => {
     const listener = (event: { data: unknown }) => {
       socket.removeEventListener("message", listener);
-      resolve(vb.parse(deviceSocketMessageSchema, JSON.parse(String(event.data))));
+      resolve(v.parse(deviceSocketMessageSchema, JSON.parse(String(event.data))));
     };
     socket.addEventListener("message", listener);
   });

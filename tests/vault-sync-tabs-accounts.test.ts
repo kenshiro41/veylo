@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   checkApproval,
@@ -201,7 +201,7 @@ function createAccountSwitchFetch(options: {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
     if (path === "/api/workspaces") return Response.json([]);
     if (path === "/api/sync" && init?.method === "POST") {
-      const m = vb.parse(mutationSchema, jsonBody(init));
+      const m = v.parse(mutationSchema, jsonBody(init));
       const ev = syncEvent(m.item, m.baseVersion + 1, options.eventsA.length + 1);
       options.eventsA.push(ev);
       return Response.json(ev);

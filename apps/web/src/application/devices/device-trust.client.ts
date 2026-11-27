@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { db } from "@/application/vault-state.client";
 import { type DeviceKeyPair, encode } from "@veylo/crypto";
 import { type Session, approvalRequestSchema, deviceTrustSchema } from "@veylo/shared";
@@ -34,7 +34,7 @@ export function devicePin(pair: DeviceKeyPair): DevicePin {
 
 export async function loadDeviceTrust(userId: string): Promise<DeviceTrust> {
   return (
-    vb.parse(vb.optional(deviceTrustSchema), (await db.meta.get(trustKey(userId)))?.value) ?? {
+    v.parse(v.optional(deviceTrustSchema), (await db.meta.get(trustKey(userId)))?.value) ?? {
       pins: [],
       revoked: [],
     }
@@ -81,12 +81,12 @@ export function parseApprovalRequest(input: string): ApprovalRequest | undefined
   const parts = input.trim().split(".");
   if (parts.length !== 4) return;
   const [userId, deviceId, fingerprint, nonce] = parts;
-  const parsed = vb.safeParse(approvalRequestSchema, { userId, deviceId, fingerprint, nonce });
+  const parsed = v.safeParse(approvalRequestSchema, { userId, deviceId, fingerprint, nonce });
   return parsed.success ? parsed.output : undefined;
 }
 
 export async function loadApprovalRequest(session: Session): Promise<ApprovalRequest | undefined> {
-  return vb.parse(vb.optional(approvalRequestSchema), (await db.meta.get(requestKey(session)))?.value);
+  return v.parse(v.optional(approvalRequestSchema), (await db.meta.get(requestKey(session)))?.value);
 }
 
 export function prepareApprovalRequest(
@@ -112,7 +112,7 @@ export function prepareApprovalRequest(
 
 export async function consumeApprovalRequest(request: ApprovalRequest, pin?: DevicePin) {
   const key = requestKey(request);
-  const active = vb.parse(vb.optional(approvalRequestSchema), (await db.meta.get(key))?.value);
+  const active = v.parse(v.optional(approvalRequestSchema), (await db.meta.get(key))?.value);
   if (!active || formatApprovalRequest(active) !== formatApprovalRequest(request))
     throw new Error("端末の承認リクエストが変更されました。もう一度確認してください");
   const { revoked } = await loadDeviceTrust(request.userId);

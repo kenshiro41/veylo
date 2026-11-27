@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   type ApprovalRequest,
   type DevicePin,
@@ -29,8 +29,8 @@ async function approvalDigest(
     formatApprovalRequest(request),
     approver.id,
     approver.keyFingerprint,
-    vb.parse(deviceKeyGrantSchema, grant),
-    vb.parse(keyResponseSchema, keys),
+    v.parse(deviceKeyGrantSchema, grant),
+    v.parse(keyResponseSchema, keys),
   ];
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -56,10 +56,10 @@ function parseConfirmation(confirmation: string) {
   const [id, signPublicKey, encryptPublicKey, digest] = parts;
   if (
     parts.length !== 4 ||
-    !vb.safeParse(idSchema, id).success ||
-    !vb.safeParse(devicePublicKeySchema, signPublicKey).success ||
-    !vb.safeParse(devicePublicKeySchema, encryptPublicKey).success ||
-    !vb.safeParse(fingerprintSchema, digest).success
+    !v.safeParse(idSchema, id).success ||
+    !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
+    !v.safeParse(devicePublicKeySchema, encryptPublicKey).success ||
+    !v.safeParse(fingerprintSchema, digest).success
   )
     throw new Error("承認確認情報の形式が一致しません");
   return { id, signPublicKey, encryptPublicKey, digest };

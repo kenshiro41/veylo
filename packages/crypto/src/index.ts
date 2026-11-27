@@ -1,5 +1,5 @@
 import { checkedObject } from "@veylo/shared/validation";
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   requireValue,
   keyBundleSchema,
@@ -103,7 +103,7 @@ export async function unlock(
   password: string,
   recovery = false,
 ): Promise<Unlocked> {
-  const bundle = vb.parse(keyBundleSchema, input);
+  const bundle = v.parse(keyBundleSchema, input);
   if (!recovery && !bundle.kdf) throw new Error("パスキーまたは復旧キーで開いてください");
   const key = recovery ? await recoveryWrappingKey(password) : await derive(password, bundle.kdf);
   return unlockWithKey(bundle, key, recovery);
@@ -185,7 +185,7 @@ export async function enablePasskeyAccess(
       })
     : random();
   try {
-    const next = vb.parse(keyBundleSchema, {
+    const next = v.parse(keyBundleSchema, {
       ...bundle,
       kdf: null,
       vaults: access ? bundle.vaults : await rewrapVaults(bundle, recovery, await aes(raw)),
@@ -209,7 +209,7 @@ export async function changePassword(
   password: string,
   recovery = false,
 ) {
-  const bundle = vb.parse(keyBundleSchema, input);
+  const bundle = v.parse(keyBundleSchema, input);
   if (!bundle.kdf) throw new Error("パスキーを使用する保管庫のパスワードは変更できません");
   await validateNewPassword(password);
   const oldKey = recovery ? await recoveryWrappingKey(old) : await derive(old, bundle.kdf);
@@ -247,7 +247,7 @@ export async function rotateVault(
   password: string,
   recoveryKey: string,
 ) {
-  const bundle = vb.parse(keyBundleSchema, input);
+  const bundle = v.parse(keyBundleSchema, input);
   const rk = await recoveryWrappingKey(recoveryKey);
   const kek = bundle.passkeyAccess
     ? await recoverAccessKey(bundle, rk, bundle.passkeyAccess.recovery)
@@ -277,7 +277,7 @@ export async function rotateVault(
         { keyVersion: vault.keyVersion, master: vault.master, recovery: vault.recovery },
       ],
     };
-    return vb.parse(keyBundleSchema, {
+    return v.parse(keyBundleSchema, {
       ...bundle,
       vaults: bundle.vaults.map((v) => (v.id === vaultId ? next : v)),
     });
@@ -338,7 +338,7 @@ export async function createBackup(
     workspaces?: Workspace[],
   ]
 ): Promise<Backup> {
-  const body = vb.parse(checkedObject(vb.omit(backupSchema.pipe[1], ["manifest"]).entries), {
+  const body = v.parse(checkedObject(v.omit(backupSchema.pipe[1], ["manifest"]).entries), {
     format: "veylo-backup",
     version: 1,
     bundle,
@@ -360,7 +360,7 @@ export async function createBackup(
   };
 }
 export async function verifyBackup(input: unknown, password: string, recovery = false) {
-  const backup = vb.parse(backupSchema, input);
+  const backup = v.parse(backupSchema, input);
   const keys = await unlock(backup.bundle, password, recovery);
   await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? []);
   const { manifest, ...body } = backup;

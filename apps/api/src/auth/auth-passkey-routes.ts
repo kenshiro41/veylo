@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -88,13 +88,13 @@ function addsCredential(previous: KeyBundle, next: KeyBundle, credentialId: stri
 }
 
 async function addUnlockPasskey(c: Ctx, userId: string, expectedChallenge: string, input: unknown) {
-  const { response, bundle, baseVersion, passkeyName } = vb.parse(unlockPasskeySchema, input);
+  const { response, bundle, baseVersion, passkeyName } = v.parse(unlockPasskeySchema, input);
   const credential = await verifiedCredential(c, response, expectedChallenge);
   const db = accounts(c, true);
   const current = await db.account(userId);
   if (!current || current.bundleVersion !== baseVersion)
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
-  if (!addsCredential(vb.parse(keyBundleSchema, current.bundle), bundle, credential.id))
+  if (!addsCredential(v.parse(keyBundleSchema, current.bundle), bundle, credential.id))
     throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
   if (
     !(await db.addUnlockPasskey(
@@ -121,12 +121,12 @@ authPasskeyRoutes.post("/api/auth/passkeys/verify", async (c) => {
   const { userId, id: sessionId } = currentSession(c);
   const ch = await consumeChallenge(c, "add-passkey");
   if (ch.sessionId !== sessionId || ch.userId !== userId) throw new HTTPException(400);
-  const body = vb.parse(verifyPasskeySchema, await c.req.json());
+  const body = v.parse(verifyPasskeySchema, await c.req.json());
   if ("bundle" in body && body.bundle !== undefined)
     return addUnlockPasskey(c, userId, ch.challenge, body);
   const parsed =
     "response" in body && !("id" in body)
-      ? vb.parse(addPasskeySchema, body)
+      ? v.parse(addPasskeySchema, body)
       : { response: body, passkeyName: undefined };
   const credential = await verifiedCredential(c, parsed.response, ch.challenge);
   if (
@@ -140,7 +140,7 @@ authPasskeyRoutes.get("/api/auth/passkeys", async (c) => {
   const { userId } = currentSession(c);
   const db = accounts(c);
   const { bundle } = requireValue(await db.account(userId));
-  const access = vb.parse(keyBundleSchema, bundle).passkeyAccess;
+  const access = v.parse(keyBundleSchema, bundle).passkeyAccess;
   const list = await db.listPasskeys(userId);
   return c.json(
     list.map((row) => ({
@@ -152,7 +152,7 @@ authPasskeyRoutes.get("/api/auth/passkeys", async (c) => {
 
 authPasskeyRoutes.post("/api/auth/passkeys/:id/revoke", async (c) => {
   recent(c);
-  const id = vb.parse(credentialIdSchema, c.req.param("id"));
+  const id = v.parse(credentialIdSchema, c.req.param("id"));
   const session = currentSession(c);
   const db = accounts(c, true);
   const current = requireValue(await db.account(session.userId));

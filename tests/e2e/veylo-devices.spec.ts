@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import type { Page, Browser, CDPSession, BrowserContext } from "@playwright/test";
 import { test, expect } from "@playwright/test";
 import { unlock, encryptAttachment, decryptAttachment } from "../../packages/crypto/src/index";
@@ -67,7 +67,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await expect(
     newPage.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
-  const updatedDevices = vb.parse(vb.array(deviceSchema), (await api(page, "/devices")).body);
+  const updatedDevices = v.parse(v.array(deviceSchema), (await api(page, "/devices")).body);
   expect(updatedDevices.find((d) => d.id === pending.id)?.status).toBe("revoked");
   const replacement = requireValue(updatedDevices.find((d) => d.status === "pending"));
   expect(replacement.id).not.toBe(pending.id);
@@ -117,7 +117,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   expect((await api(page, "/keys", { bundle, baseVersion: keyResponse.version })).status).toBe(409);
   await expect(
     unlock(
-      vb.parse(keyBundleSchema, vb.parse(recordSchema, (await api(page, "/keys")).body).bundle),
+      v.parse(keyBundleSchema, v.parse(recordSchema, (await api(page, "/keys")).body).bundle),
       recovery,
       true,
     ),
@@ -131,7 +131,7 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
   await page.routeWebSocket("**/api/sync/socket**", (route) => {
     const server = route.connectToServer();
     server.onMessage(async (message) => {
-      const frame = vb.parse(pageSocketMessageSchema, JSON.parse(message.toString()));
+      const frame = v.parse(pageSocketMessageSchema, JSON.parse(message.toString()));
       if (armed && frame.type === "saved") {
         armed = false;
         dropped = frame.mutationId;
@@ -142,12 +142,12 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
     });
   });
   await publishEncryptedPage(page);
-  const previous = vb.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor;
+  const previous = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor;
   armed = true;
   await page.getByLabel("ページタイトル").fill("Saved after reconnect");
   await expect.poll(() => dropped).toBeDefined();
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
-  const next = vb.parse(pullSchema, (await api(page, `/sync?cursor=${previous}`)).body);
+  const next = v.parse(pullSchema, (await api(page, `/sync?cursor=${previous}`)).body);
   expect(next.events.map((event) => event.mutationId)).toEqual([dropped]);
   expect(await page.getByLabel("ページタイトル").inputValue()).toBe("Saved after reconnect");
 });
@@ -168,15 +168,15 @@ async function publishEncryptedPage(page: Page) {
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
   await expect
     .poll(
-      async () => vb.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events.at(-1)?.item,
+      async () => v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events.at(-1)?.item,
     )
     .toBeTruthy();
-  const events = vb.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events;
+  const events = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events;
   const event = requireValue(events.at(-1));
   expect(JSON.stringify(events)).not.toContain("Cross-device secret");
   const mutation = { id: event.mutationId, baseVersion: event.version - 1, item: event.item };
-  const keyResponse = vb.parse(keyResponseSchema, (await api(page, "/keys")).body);
-  const bundle = vb.parse(keyBundleSchema, keyResponse.bundle);
+  const keyResponse = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
+  const bundle = v.parse(keyBundleSchema, keyResponse.bundle);
   const keys = await unlock(bundle, recovery, true);
   const asset = await encryptAttachment(
     requireValue(keys.get(bundle.vaults[0].id)),
@@ -185,7 +185,7 @@ async function publishEncryptedPage(page: Page) {
     new TextEncoder().encode("private attachment"),
   );
   expect((await api(page, `/files/${asset.id}`, asset, "PUT")).status).toBe(200);
-  const downloaded = vb.parse(attachmentSchema, (await api(page, `/files/${asset.id}`)).body);
+  const downloaded = v.parse(attachmentSchema, (await api(page, `/files/${asset.id}`)).body);
   expect(new TextDecoder().decode(await decryptAttachment(keys, downloaded))).toBe(
     "private attachment",
   );
@@ -201,7 +201,7 @@ async function publishEncryptedPage(page: Page) {
     ).status,
   ).toBe(409);
   expect((await api(page, "/sync", mutation)).status).toBe(200);
-  const afterReplay = vb.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events;
+  const afterReplay = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events;
   expect(afterReplay.length).toBe(events.length);
   const collision = {
     ...mutation,
@@ -232,7 +232,7 @@ async function approveSecondDevice(
   const link = await copyDeviceApprovalLink(newPage);
   expect((await api(newPage, "/keys")).status).toBe(403);
   expect((await api(newPage, "/sync?cursor=0")).status).toBe(403);
-  const list = vb.parse(vb.array(deviceSchema), (await api(page, "/devices")).body);
+  const list = v.parse(v.array(deviceSchema), (await api(page, "/devices")).body);
   const pending = requireValue(list.find((d) => d.status === "pending"));
   expect(pending).toBeTruthy();
   const pageSockets: string[] = [];
@@ -335,9 +335,9 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
     .toBe(true);
   for (const device of [page, newPage])
     await expect(device.locator(".sync-button")).toContainText("同期済み");
-  const converged = vb.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor; // Wait past the save debounce to detect remote updates being sent back as local edits.
+  const converged = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor; // Wait past the save debounce to detect remote updates being sent back as local edits.
   await page.waitForTimeout(1200);
-  expect(vb.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor).toBe(converged);
+  expect(v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor).toBe(converged);
   await newPage.getByRole("button", { name: "ページを追加", exact: true }).click();
   await newPage.getByLabel("ページタイトル").fill("Another page");
   await editsOnDifferentPages(page, newPage);

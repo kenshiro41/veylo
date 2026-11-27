@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { deflateSync } from "fflate";
 import { expect, it, vi } from "vite-plus/test";
 import { readBackup, restoreMissing } from "@/application/backup/backup.client";
@@ -52,9 +52,9 @@ function paragraph(id: string, text: string) {
 }
 
 function blockText(item: ReturnType<typeof createItem>) {
-  const first = vb.parse(recordSchema, item.blocks[0]);
+  const first = v.parse(recordSchema, item.blocks[0]);
   const content = Array.isArray(first.content) ? first.content : [];
-  const span = vb.parse(recordSchema, content[0]);
+  const span = v.parse(recordSchema, content[0]);
   return typeof span.text === "string" ? span.text : "";
 }
 
@@ -65,7 +65,7 @@ function installCasMock(
   let postAttempts = 0;
   const handlePost = (init?: RequestInit) => {
     postAttempts++;
-    const mutation = vb.parse(mutationSchema, jsonBody(init));
+    const mutation = v.parse(mutationSchema, jsonBody(init));
     const existing = events.find((e) => e.mutationId === mutation.id);
     const head = events.at(-1);
     const headVersion = head ? head.version : 0;

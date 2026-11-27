@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
@@ -30,7 +30,7 @@ function assertInitialPasskeyAccess(
 }
 
 export async function registerOptions(c: Ctx) {
-  const { bundleId } = vb.parse(registerOptionsSchema, await c.req.json());
+  const { bundleId } = v.parse(registerOptionsSchema, await c.req.json());
   if (await accounts(c).account(bundleId))
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
   const options = await registrationOptions(c, bundleId);
@@ -41,7 +41,7 @@ export async function registerOptions(c: Ctx) {
 export async function registerVerify(c: Ctx) {
   const ch = await consumeChallenge(c, "register");
   const { response, bundle, deviceProof, recoveryPublicKey, passkeyName, deviceGrant } =
-    vb.parse(registrationVerifySchema, await c.req.json());
+    v.parse(registrationVerifySchema, await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
   const credential = await verifiedCredential(c, response, ch.challenge);
   assertInitialPasskeyAccess(bundle, credential.id);

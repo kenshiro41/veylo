@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { reauthenticate } from "@/application/account/passkeys.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
@@ -38,10 +38,10 @@ export class VaultWorkspaces {
     private actions: () => VaultActions,
   ) {}
   cachedWorkspaces = async () => {
-    return vb.parse(vb.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
+    return v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
   };
   fetchWorkspaces = async () => {
-    const pending = vb.parse(vb.optional(workspaceSchema), (await db.meta.get("workspaceNamePending"))?.value);
+    const pending = v.parse(v.optional(workspaceSchema), (await db.meta.get("workspaceNamePending"))?.value);
     if (pending) {
       await api.v1.workspaces.update(pending.id, { metadata: pending.metadata });
       await db.meta.delete("workspaceNamePending");
@@ -66,7 +66,7 @@ export class VaultWorkspaces {
   ) {
     await db.meta.put({
       key: "workspaces",
-      value: vb.parse(vb.array(workspaceSchema), [...workspaces, ...list.filter((w) => w.revoked)]),
+      value: v.parse(v.array(workspaceSchema), [...workspaces, ...list.filter((w) => w.revoked)]),
     });
   }
   private async resolveWorkspaceList(remote: boolean, cached: Workspace[], received?: Workspace[]) {
@@ -233,7 +233,7 @@ export class VaultWorkspaces {
       const workspace = await newWorkspace(
         requireValue(useVault.getState().bundle),
         this.runtime.keys,
-        vb.parse(workspaceNameSchema, name),
+        v.parse(workspaceNameSchema, name),
       );
       this.actions().assertNotLocked(epoch);
       await api.v1.workspaces.create(workspace);
@@ -252,7 +252,7 @@ export class VaultWorkspaces {
         throw new Error("名前を変更できるのは所有者だけです");
       if (workspace.access) this.requireWorkspaceCloud();
       const encrypted = {
-        ...vb.parse(workspaceSchema, workspace),
+        ...v.parse(workspaceSchema, workspace),
         metadata: await encryptWorkspaceName(
           requireValue(this.runtime.keys.get(workspace.id)),
           workspace.id,
@@ -319,7 +319,7 @@ export class VaultWorkspaces {
     await this.updateWorkspaces(async () => {
       const epoch = this.runtime.lockGeneration;
       const preview = await api.v1.workspaces.invitations.preview({ id, token });
-      const workspace = vb.parse(workspaceSchema, preview);
+      const workspace = v.parse(workspaceSchema, preview);
       if (workspace.ownerId === requireValue(useVault.getState().bundle).id)
         throw new Error(
           "これはあなたが所有するワークスペースの招待リンクです。別端末で開く場合は「既存アカウントでログイン」からログインしてください",

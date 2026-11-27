@@ -1,4 +1,4 @@
-import * as vb from "valibot";
+import * as v from "valibot";
 import { beforeEach, expect, vi, test } from "vite-plus/test";
 import { type D1ItemRepository } from "../../../../packages/db/src/index";
 import { pageSocketMessageSchema, pageMetadataSchema } from "../../../../packages/shared/src/index";
@@ -60,7 +60,7 @@ vi.mock("@veylo/db", () => ({
 }));
 const { PageRoom } = await import("./page-room");
 function parseMessage(message: string) {
-  return vb.parse(pageSocketMessageSchema, JSON.parse(message));
+  return v.parse(pageSocketMessageSchema, JSON.parse(message));
 }
 function parseError(message: string) {
   const parsed = parseMessage(message);
@@ -155,7 +155,7 @@ test("reads history, preserves the latest selection and stops broadcasting after
 });
 test("a selective save acknowledges only the version and routes a title independently from the body", async () => {
   const change = mutation();
-  change.item.navigation = vb.parse(pageMetadataSchema, legacy.bundle.vaults[0].master);
+  change.item.navigation = v.parse(pageMetadataSchema, legacy.bundle.vaults[0].master);
   const author = socket("approved", Date.now() + 3600000, false, {});
   const same = socket("approved", Date.now() + 3600000, false, { subscribedPage: pageId });
   const other = socket("other", Date.now() + 3600000, false, {});
