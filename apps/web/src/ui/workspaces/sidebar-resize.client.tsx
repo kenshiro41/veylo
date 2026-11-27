@@ -20,16 +20,18 @@ function subscribeToViewport(onChange: () => void) {
 
 export function useSidebarWidth() {
   const [preferredWidth, setWidth] = useState(initialWidth);
+  const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const maxWidth = useSyncExternalStore(subscribeToViewport, maximum, () => defaultWidth);
-  return { width: Math.min(preferredWidth, maxWidth), setWidth };
+  return { width: Math.min(previewWidth ?? preferredWidth, maxWidth), setWidth, setPreviewWidth };
 }
 
 type ResizeProps = {
   width: number;
   setWidth: (width: number) => void;
+  setPreviewWidth: (width: number | null) => void;
 };
 
-function useResizeEvents({ width, setWidth }: ResizeProps) {
+function useResizeEvents({ width, setWidth, setPreviewWidth }: ResizeProps) {
   const drag = useRef<{ start: number; width: number; current: number } | null>(null);
   const commit = (next: number) => {
     setWidth(next);
@@ -46,12 +48,18 @@ function useResizeEvents({ width, setWidth }: ResizeProps) {
     if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const next = clamp(drag.current.width + event.clientX - drag.current.start);
     drag.current.current = next;
-    setWidth(next);
+    setPreviewWidth(next);
   };
   const onLostPointerCapture = () => {
     if (!drag.current) return;
-    commit(drag.current.current);
+    const { width: original, current } = drag.current;
     drag.current = null;
+    setPreviewWidth(null);
+    if (current !== original) commit(current);
+  };
+  const onPointerCancel = () => {
+    drag.current = null;
+    setPreviewWidth(null);
   };
   const onKeyDown: ComponentProps<"div">["onKeyDown"] = (event) => {
     const widths: Partial<Record<string, number>> = {
@@ -63,9 +71,10 @@ function useResizeEvents({ width, setWidth }: ResizeProps) {
     const next = widths[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    commit(clamp(next));
+    const clamped = clamp(next);
+    if (clamped !== width) commit(clamped);
   };
-  return { onPointerDown, onPointerMove, onLostPointerCapture, onKeyDown };
+  return { onPointerDown, onPointerMove, onLostPointerCapture, onPointerCancel, onKeyDown };
 }
 
 export function SidebarResize(props: ResizeProps) {
