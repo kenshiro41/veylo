@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { backupSchema } from "@veylo/shared";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
-import { api } from "./index";
+import { api, ApiError } from "./index";
 
 const legacy = v.parse(backupSchema, legacyJson);
 
@@ -315,3 +315,27 @@ it("preserves client wire payloads without applying server defaults or transform
     JSON.stringify(approval),
   ]);
 });
+
+it.each([
+  [401, "<html><body>401 Unauthorized</body></html>"],
+  [401, ""],
+  [502, "<html><body>502 Bad Gateway</body></html>"],
+  [502, ""],
+  [503, "<html><body>503 Service Unavailable</body></html>"],
+  [503, ""],
+] as const)(
+  "throws ApiError(%i) on non-JSON or empty error response (%j)",
+  async (status, body) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(body, { status, headers: { "Content-Type": "text/html" } }),
+        ),
+    );
+    const error = await api.v1.me().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });
+  },
+);

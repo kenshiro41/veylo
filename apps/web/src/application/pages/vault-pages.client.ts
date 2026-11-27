@@ -22,6 +22,16 @@ export class VaultPages {
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
+  private assertWriteGeneration(epoch: number, accountEpoch: number) {
+    this.actions().assertOpenGeneration(epoch);
+    if (accountEpoch !== this.runtime.accountGeneration)
+      throw new Error("保管庫はロックされています");
+  }
+  private handleWriteFailure(epoch: number, accountEpoch: number, error: unknown) {
+    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+      return;
+    this.actions().failedSave(error);
+  }
   private ensurePageDocument(item: Item, deleted: boolean) {
     if (deleted || this.runtime.pageDocuments.has(item.id)) return false;
     const page = requireValue(this.runtime.crdt).loadPage(item, item.id);
@@ -57,9 +67,7 @@ export class VaultPages {
     const write = this.runtime.writes
       .catch(() => {})
       .then(async () => {
-        this.actions().assertOpenGeneration(epoch);
-        if (accountEpoch !== this.runtime.accountGeneration)
-          throw new Error("保管庫はロックされています");
+        this.assertWriteGeneration(epoch, accountEpoch);
         let page = this.runtime.pageDocuments.get(currentItem.id);
         if (!page) {
           page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
@@ -78,9 +86,7 @@ export class VaultPages {
           requireValue(this.runtime.crdt).snapshotPage(page),
           (await store.items.get(currentItem.id))?.item,
         );
-        this.actions().assertOpenGeneration(epoch);
-        if (accountEpoch !== this.runtime.accountGeneration)
-          throw new Error("保管庫はロックされています");
+        this.assertWriteGeneration(epoch, accountEpoch);
         await store.save(encrypted);
         this.actions().savedPage(currentItem.id, sequence);
         set({ pending: await this.actions().pendingCount() });
@@ -89,7 +95,7 @@ export class VaultPages {
         return;
       });
     this.runtime.writes = write;
-    write.catch(this.actions().failedSave);
+    write.catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
     return write;
   };
   save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
@@ -156,6 +162,7 @@ export class VaultPages {
       .then(async () => {
         const encrypted: EncryptedItem[] = [];
         for (const page of changes) {
+          this.assertWriteGeneration(epoch, accountEpoch);
           const document = this.actions().pageDocument(page.id);
           requireValue(this.runtime.crdt).editPage(
             document,
@@ -176,9 +183,7 @@ export class VaultPages {
             ),
           );
         }
-        this.actions().assertOpenGeneration(epoch);
-        if (accountEpoch !== this.runtime.accountGeneration)
-          throw new Error("保管庫はロックされています");
+        this.assertWriteGeneration(epoch, accountEpoch);
         await store.transaction("rw", [store.items, store.queue, store.revisions], async () => {
           for (const page of encrypted) await store.save(page);
         });
@@ -189,7 +194,7 @@ export class VaultPages {
         return;
       });
     this.runtime.writes = write;
-    write.catch(this.actions().failedSave);
+    write.catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
     return write;
   };
   importNotion = (data: NotionImport) => {
