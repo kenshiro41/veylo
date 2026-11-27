@@ -308,7 +308,7 @@ function AppShell() {
       {showApprovalModal && (
         <PendingApprovalModal
           pendingDevices={notifications.pendingDevices}
-          busy={notifications.isLoading}
+          isLoading={notifications.isLoading}
           close={notifications.closeModal}
         />
       )}
