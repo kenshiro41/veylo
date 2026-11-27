@@ -1,3 +1,4 @@
+import loadingStyles from "@/ui/loading.module.css";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { Brand } from "@/ui/components.client";
@@ -40,7 +41,7 @@ export class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundar
   render() {
     if (!this.state.hasError) return this.props.children;
     return (
-      <div className="loading" role="alert">
+      <div className={loadingStyles.loading} role="alert">
         <Brand />
         <span>画面の表示中に問題が発生しました。再読み込みして再開してください。</span>
         <button type="button" className="text-button" onClick={this.handleReset}>
