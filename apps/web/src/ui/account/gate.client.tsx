@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useState, useSyncExternalStore } from "react";
 import {
   useVault,
@@ -13,6 +12,7 @@ import {
   openLocalAccount,
   closeLocalAccount,
 } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { SecretForm } from "@/ui/account/gate-secret-form.client";
 import { Brand, ErrorNotice, Modal, SecurityIcon } from "@/ui/components.client";
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
@@ -165,7 +165,7 @@ export default function Gate({
           <Button
             label="保管したのでパスキーを設定"
             variant="primary"
-            isLoading={action.busy}
+            busy={action.busy}
             onClick={finishSetup}
           />
         </Modal>
@@ -220,7 +220,7 @@ function renderGateChoice({ chooseSync, chooseLocal, online }: ReturnType<typeof
         variant="primary"
         width="100%"
         onClick={chooseSync}
-        isDisabled={!online}
+        disabled={!online}
       />
       <Button label="この端末だけで使う" width="100%" onClick={chooseLocal} />
       {!online && <p className="notice">同期の設定にはインターネット接続が必要です。</p>}
@@ -263,8 +263,8 @@ function GateContent({
           label="ログアウトを再試行"
           variant="primary"
           width="100%"
-          isLoading={busy}
-          isDisabled={!online}
+          busy={busy}
+          disabled={!online}
           onClick={model.signOut}
         />
       </>
@@ -276,7 +276,7 @@ function GateContent({
           この端末を承認する
         </h2>
         <PendingDeviceApproval />
-        <Button label="端末の承認を確認する" onClick={confirmApproval} isLoading={busy} />
+        <Button label="端末の承認を確認する" onClick={confirmApproval} busy={busy} />
       </>
     );
   if (step === "new")
@@ -290,15 +290,15 @@ function GateContent({
           variant="primary"
           width="100%"
           onClick={choose}
-          isDisabled={busy}
+          disabled={busy}
         />
         <Button
           label="既存アカウントでログイン"
           icon={<Icon name="key" />}
           width="100%"
           onClick={signIn}
-          isLoading={busy}
-          isDisabled={!online}
+          busy={busy}
+          disabled={!online}
         />
       </>
     );
@@ -319,8 +319,8 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
         variant="primary"
         icon={<Icon name="key" />}
         width="100%"
-        isLoading={action.busy}
-        isDisabled={!online}
+        busy={action.busy}
+        disabled={!online}
         onClick={signedIn ? unlockPasskey : signIn}
       />
       {signedIn && <DevicePairing />}
