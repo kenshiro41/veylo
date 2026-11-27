@@ -11,27 +11,8 @@ export function checkedObject<const Entries extends v.ObjectEntries>(entries: En
 }
 
 export function checkedLooseObject<const Entries extends v.ObjectEntries>(entries: Entries) {
-  const schema = v.object(entries);
-  const pipeline = v.pipe(
-    v.custom<v.InferInput<typeof schema> & Record<string, unknown>>(isObjectInput),
-    v.rawTransform(({ dataset, addIssue, NEVER }) => {
-      const input = dataset.value;
-      const parsed = v.safeParse(schema, input);
-      if (!parsed.success) {
-        for (const issue of parsed.issues) {
-          addIssue({ message: issue.message, path: issue.path });
-        }
-        return NEVER;
-      }
-      const rest: [string, unknown][] = [];
-      // Preserve enumerable unknown fields as before, while excluding prototype setters.
-      for (const key in input) {
-        if (key !== "__proto__" && !Object.hasOwn(entries, key)) rest.push([key, input[key]]);
-      }
-      return { ...parsed.output, ...Object.fromEntries(rest) };
-    }),
-  );
-  return { ...pipeline, entries };
+  const schema = v.looseObject(entries);
+  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
 }
 
 export function checkedVariant<
