@@ -1,5 +1,5 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
-import { chooseLocalVault, master } from "./veylo.fixture";
+import { createVault } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
 
@@ -44,15 +44,6 @@ async function loadedAssets(page: Page, tracker: ReturnType<typeof trackAssets>)
   );
 }
 
-async function createBaselineVault(page: Page) {
-  await chooseLocalVault(page);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByLabel("マスターパスワード（確認）").fill(master);
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
-  await page.getByRole("button", { name: "安全な場所に保管しました" }).click();
-  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-}
-
 async function toggleTheme(page: Page, dark: boolean) {
   await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-mode", dark ? "dark" : "light");
@@ -81,7 +72,7 @@ for (const viewport of [
         contentType: "image/png",
       });
       await toggleTheme(page, false);
-      await createBaselineVault(page);
+      await createVault(page);
       await page.getByLabel("ページタイトル").fill("デザイン検証用メモ");
       await expect(page.locator(".bn-editor")).toBeVisible();
       await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
@@ -100,7 +91,11 @@ for (const viewport of [
         body: await page.screenshot({ animations: "disabled" }),
         contentType: "image/png",
       });
+      const menu = page.getByRole("button", { name: "メニュー", exact: true });
+      if (await menu.isVisible()) await menu.click();
       await toggleTheme(page, true);
+      const closeMenu = page.getByRole("button", { name: "メニューを閉じる", exact: true });
+      if (await closeMenu.isVisible()) await closeMenu.click();
       await info.attach("editor-dark", {
         body: await page.screenshot({ animations: "disabled" }),
         contentType: "image/png",

@@ -1,0 +1,74 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test, type TestInfo } from "@playwright/test";
+import { openSettings, waitForEditor } from "./ui-regression.fixture";
+import { chooseLocalVault, createVault, master } from "./veylo.fixture";
+
+async function checkAccessibility(page: Page, info: TestInfo, screen: string) {
+  const result = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  await info.attach(screen, {
+    body: JSON.stringify({ violations: result.violations, incomplete: result.incomplete }, null, 2),
+    contentType: "application/json",
+  });
+  expect(result.violations, screen).toEqual([]);
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`アクセシビリティ ${colorScheme}`, () => {
+    test.use({ colorScheme, reducedMotion: "reduce" });
+
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript((theme) => localStorage.setItem("veylo-theme", theme), colorScheme);
+    });
+
+    test("初期画面・入力エラーを検査する", async ({ page }, info) => {
+      await page.goto("/");
+      await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
+      await checkAccessibility(page, info, "gate");
+      await chooseLocalVault(page);
+      await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
+      await page.getByLabel("マスターパスワード（確認）").fill("different test password");
+      await page.getByRole("button", { name: "保管庫をつくる", exact: true }).press("Enter");
+      await expect(page.getByRole("alert")).toContainText("パスワードが一致しません");
+      await checkAccessibility(page, info, "validation-error");
+      await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    });
+
+    test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
+      await createVault(page);
+      await waitForEditor(page);
+      await checkAccessibility(page, info, "editor");
+      const dialog = await openSettings(page);
+      await checkAccessibility(page, info, "settings");
+      await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await context.setOffline(true);
+      try {
+        const status = page.getByRole("button", { name: "同期ステータス（オフライン）" });
+        await expect(status).toBeVisible();
+        await checkAccessibility(page, info, "offline");
+      } finally {
+        await context.setOffline(false);
+      }
+    });
+  });
+}
+
+test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({ page }) => {
+  await createVault(page);
+  const trigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+  await trigger.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "設定とセキュリティ" });
+  await expect(dialog).toBeVisible();
+  const close = dialog.getByRole("button", { name: "閉じる", exact: true });
+  await close.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
