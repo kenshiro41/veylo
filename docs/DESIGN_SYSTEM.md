@@ -19,4 +19,17 @@ Issue #91 の変更前のコミットと変更後を、それぞれ同じ Bun・
 - 独立した再ビルド、SSR とクライアントのクラス対応、異なるモジュール間の衝突を検査する。
 - 架空データでライト・ダークおよびモバイル・デスクトップのスクリーンショットを比較する。
 
+現行の基準コミットは `f0ea97e0b06136b880820e3112d061c6b9c0d58e`。基準側には計測用スクリプトと E2E のみをコピーして、実装は変更せず実行する。
+
+```sh
+bun run format
+bun run check:static
+bun run test --project node scripts/css-modules.test.ts
+bun run build
+bun scripts/measure-web-assets.ts
+VEYLO_PWA_TEST=1 bun run test:e2e tests/e2e/design-baseline.spec.ts --reporter=html
+```
+
+計測スクリプトのファイル別バイト数と E2E の loaded-assets 添付を突き合わせ、初期表示とエディター追加取得の合計をそれぞれ記録する。テストはサービスワーカーを無効化してプリキャッシュ取得と画面取得を分離する。比較では同一条件を維持する。
+
 計測値および検証結果は未取得。検証完了までは基準値として扱わない。
