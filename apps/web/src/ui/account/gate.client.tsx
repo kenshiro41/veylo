@@ -1,5 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   useVault,
   createSyncedVault,
@@ -147,16 +147,25 @@ export default function Gate({
   const approvalNotice = useVault((state) => state.approvalNotice);
   const { step, view, newRecoveryKey, action, closeSetup, finishSetup } = model;
   const optionProps = step === "pending-logout" ? null : gateOptionProps(model, onRestore);
+  const contentKey = view === "main" ? step : view;
+  const formRef = useGateFocus(contentKey);
   return (
     <div className="gate">
+      <header className="gate-brand">
+        <Brand />
+      </header>
+      <section className="gate-intro" aria-labelledby="gate-title">
+        <div className="gate-intro-inner">
+          <h1 id="gate-title">大切なメモを、ひとつの場所に。</h1>
+          <p>日々の記録から仕事のメモまで、暗号化して管理できるノートアプリ。</p>
+        </div>
+        <p className="gate-privacy">エンドツーエンド暗号化</p>
+      </section>
       <section className="gate-form" aria-label="保管庫へのアクセス">
-        <div className="gate-form-inner">
-          <div className="gate-brand" role="heading" aria-level={1}>
-            <Brand />
-          </div>
+        <div className="gate-form-inner" ref={formRef}>
           {approvalNotice && <p className="notice">{approvalNotice}</p>}
           {linkNotice && <p className="notice">{linkNotice}</p>}
-          <GateContent key={view === "main" ? step : view} model={model} onCreated={onCreated} />
+          <GateContent key={contentKey} model={model} onCreated={onCreated} />
           {optionProps && <GateOptions {...optionProps} />}
         </div>
       </section>
@@ -177,14 +186,21 @@ export default function Gate({
   );
 }
 
-function focusHeading(heading: HTMLHeadingElement | null) {
-  heading?.focus();
+function useGateFocus(contentKey: string) {
+  const formRef = useRef<HTMLDivElement>(null);
+  const previousKey = useRef(contentKey);
+  useLayoutEffect(() => {
+    if (previousKey.current === contentKey) return;
+    previousKey.current = contentKey;
+    formRef.current?.querySelector("h2")?.focus();
+  }, [contentKey]);
+  return formRef;
 }
 
 function renderGateChoice({ chooseSync, chooseLocal, online }: ReturnType<typeof useGateModel>) {
   return (
     <>
-      <h2 ref={focusHeading} tabIndex={-1}>
+      <h2 tabIndex={-1}>
         どこで使いますか？
       </h2>
       <Button
@@ -219,13 +235,12 @@ function GateContent({
         onCreated={onCreated}
         keyUpdate={keyUpdate}
         legacyUpdate={legacyUpdate}
-        focusHeading={focusHeading}
       />
     );
   if (step === "pending-logout")
     return (
       <>
-        <h2 ref={focusHeading} tabIndex={-1}>
+        <h2 tabIndex={-1}>
           ログアウトを完了してください
         </h2>
         <p className="notice">
@@ -244,7 +259,7 @@ function GateContent({
   if (step === "approval")
     return (
       <>
-        <h2 ref={focusHeading} tabIndex={-1}>
+        <h2 tabIndex={-1}>
           この端末を承認する
         </h2>
         <PendingDeviceApproval />
@@ -254,7 +269,7 @@ function GateContent({
   if (step === "new")
     return (
       <>
-        <h2 ref={focusHeading} tabIndex={-1}>
+        <h2 tabIndex={-1}>
           Veylo を使い始める
         </h2>
         <Button
@@ -282,7 +297,7 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
   const signedIn = Boolean(session?.approved);
   return (
     <>
-      <h2 ref={focusHeading} tabIndex={-1}>
+      <h2 tabIndex={-1}>
         {signedIn ? "保管庫のロックを解除" : "保管庫にログイン"}
       </h2>
       {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
