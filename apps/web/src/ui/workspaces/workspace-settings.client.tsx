@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -9,6 +8,7 @@ import {
   renameWorkspace,
   joinWorkspace,
 } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Field } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
@@ -105,8 +105,8 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
           label="ワークスペースを作成"
           type="submit"
           variant="primary"
-          isLoading={busy}
-          isDisabled={!connected}
+          busy={busy}
+          disabled={!connected}
         />
       </form>
       {current?.access && owner && (
@@ -140,8 +140,8 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
         <Button
           label="ワークスペースに参加"
           type="submit"
-          isLoading={busy}
-          isDisabled={!connected}
+          busy={busy}
+          disabled={!connected}
         />
       </form>
       {message && <output className="success">{message}</output>}
@@ -178,7 +178,7 @@ function WorkspaceConnection({
       </p>
       <Button
         label={session ? "承認状態を確認" : "パスキーでログイン"}
-        isLoading={busy}
+        busy={busy}
         onClick={loginOrCheck}
       />
       <Button label="端末管理を開く" onClick={devices} />
@@ -243,7 +243,7 @@ function WorkspaceName({
           />
         </Field>
         {owner ? (
-          <Button label="名前を保存" type="submit" isLoading={busy} />
+          <Button label="名前を保存" type="submit" busy={busy} />
         ) : (
           <p className="muted">名前は所有者が変更できます。</p>
         )}
