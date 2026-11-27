@@ -19,13 +19,13 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { Icon } from "@/ui/icon";
-import loadingStyles from "@/ui/loading.module.css";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
+import loadingStyles from "@/ui/loading.module.css";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
