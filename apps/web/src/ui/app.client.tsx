@@ -1,3 +1,4 @@
+import loadingStyles from "@/ui/loading.module.css";
 import { Button } from "@astryxdesign/core/Button";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
@@ -109,7 +110,7 @@ function VaultScreen({
   const workspaceId = useVault((state) => state.workspaceId);
   if (phase === "loading")
     return (
-      <div className="loading">
+      <div className={loadingStyles.loading}>
         <Brand />
         <span>保管庫を準備しています…</span>
         {showError && <ErrorNotice />}
