@@ -14,7 +14,7 @@ export async function wrapWorkspaceKey(
   id: string,
   raw: Uint8Array,
 ) {
-  const vault = requireValue(bundle.vaults.find((v) => v.kind === "notes"));
+  const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   return {
     vaultId: vault.id,
     keyVersion: vault.keyVersion,
@@ -28,7 +28,7 @@ export async function wrapWorkspaceKey(
 export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, workspace: Workspace) {
   if (
     !workspace.access ||
-    !bundle.vaults.some((v) => v.id === requireValue(workspace.access).vaultId)
+    !bundle.vaults.some((vault) => vault.id === requireValue(workspace.access).vaultId)
   )
     throw new Error("ワークスペースの鍵が不正です");
   const raw = await open(
@@ -52,7 +52,7 @@ async function importWorkspaceKeys(keys: Unlocked, id: string, raw: Uint8Array) 
 export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, workspaces: Workspace[]) {
   for (const workspace of workspaces) {
     if (!workspace.access) continue;
-    if (bundle.vaults.some((v) => v.id === workspace.id))
+    if (bundle.vaults.some((vault) => vault.id === workspace.id))
       throw new Error("ワークスペースの識別情報が不正です");
     const raw = await workspaceKeyBytes(keys, bundle, workspace);
     try {

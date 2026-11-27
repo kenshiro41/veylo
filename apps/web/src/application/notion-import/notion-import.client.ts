@@ -174,7 +174,7 @@ function parseMarkdownPage(item: Item, editor: BlockNoteEditor, text: string) {
   if (first?.type === "heading" && first.props.level === 1) {
     item.title =
       first.content
-        .map((c) => (c.type === "text" ? c.text : c.content.map((v) => v.text).join("")))
+        .map((c) => (c.type === "text" ? c.text : c.content.map((node) => node.text).join("")))
         .join("")
         .slice(0, 300) || item.title;
     blocks.shift();

@@ -18,14 +18,14 @@ export async function register(history = 0) {
   const bundle = v.parse(keyBundleSchema, {
     ...legacy.bundle,
     id: crypto.randomUUID(),
-    vaults: legacy.bundle.vaults.map((v) => ({
-      ...v,
+    vaults: legacy.bundle.vaults.map((vault) => ({
+      ...vault,
       id: crypto.randomUUID(),
       keyVersion: history + 1,
       previous: Array.from({ length: history }, (_, i) => ({
         keyVersion: i + 1,
-        master: v.master,
-        recovery: v.recovery,
+        master: vault.master,
+        recovery: vault.recovery,
       })),
     })),
   });

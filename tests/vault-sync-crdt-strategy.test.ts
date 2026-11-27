@@ -246,15 +246,15 @@ it("recovers cleanly after 50 offline remote revisions and concurrent local edit
   prepareBody(peerDoc);
   const events: SyncEvent[] = [syncEvent(baseRow.item, 1, 1)];
 
-  for (let v = 2; v <= 51; v++) {
+  for (let rev = 2; rev <= 51; rev++) {
     const cur = readPage(peerDoc);
     editPage(peerDoc, {
       ...cur,
-      ...(v === 51 ? { tags: ["peer-tag"] } : {}),
-      blocks: [paragraph("p1", `start r${v}`)],
+      ...(rev === 51 ? { tags: ["peer-tag"] } : {}),
+      blocks: [paragraph("p1", `start r${rev}`)],
     });
     const enc = await encryptItem(key, vault.id, 1, item.id, snapshotPage(peerDoc));
-    events.push(syncEvent(enc, v, v));
+    events.push(syncEvent(enc, rev, rev));
   }
   peerDoc.doc.destroy();
 

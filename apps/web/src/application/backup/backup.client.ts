@@ -156,7 +156,7 @@ export async function readBackup(
 }
 function isBackupPage(data: Backup, vaultId: string) {
   return (
-    data.bundle.vaults.some((v) => v.id === vaultId && v.kind === "notes") ||
+    data.bundle.vaults.some((vault) => vault.id === vaultId && vault.kind === "notes") ||
     !!data.workspaces?.some((w) => w.id === vaultId && w.access)
   );
 }

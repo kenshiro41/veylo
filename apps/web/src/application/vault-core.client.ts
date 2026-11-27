@@ -303,7 +303,7 @@ export class VaultCore {
     this.runtime.releaseEditorLock?.();
     this.runtime.releaseEditorLock = undefined;
   };
-  personalVault = () => useVault.getState().bundle?.vaults.find((v) => v.kind === "notes");
+  personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {
     const state = useVault.getState();
     const workspace = state.workspaces.find((w) => w.id === state.workspaceId && w.access);

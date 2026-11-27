@@ -168,7 +168,7 @@ export class VaultRotation {
       }
       this.actions().assertNotLocked(epoch);
       await this.actions().saveKeyBundle(next, version);
-      const vault = requireValue(next.vaults.find((v) => v.id === vaultId));
+      const vault = requireValue(next.vaults.find((entry) => entry.id === vaultId));
       await this.reencryptVaultItems(vaultId, vault.keyVersion, opened, epoch);
       this.actions().assertNotLocked(epoch);
       completeRevocationRotation(followUp, confirmation, vault.keyVersion);

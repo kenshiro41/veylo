@@ -112,7 +112,7 @@ async function pushQueue(
 ) {
   for (const mutation of await db.queue.toArray()) {
     if (vaultId && mutation.item.vaultId !== vaultId) continue;
-    const vault = bundle?.vaults.find((v) => v.id === mutation.item.vaultId);
+    const vault = bundle?.vaults.find((entry) => entry.id === mutation.item.vaultId);
     assertQueuedVault(bundle, vault, vaultId);
     if (vault && vault.kind !== "notes") continue;
     if (await db.conflicts.get(mutation.item.id)) continue;
@@ -136,7 +136,7 @@ async function pushMutation(
   }
 }
 function inScope(bundle: KeyBundle | undefined, vaultId: string | undefined, id: string) {
-  return vaultId ? id === vaultId : !bundle || bundle.vaults.some((v) => v.id === id);
+  return vaultId ? id === vaultId : !bundle || bundle.vaults.some((vault) => vault.id === id);
 }
 function assertCursor(page: Awaited<ReturnType<SyncTransport["pull"]>>, cursor: number) {
   if (page.cursor < cursor || (page.more && page.cursor === cursor))
@@ -168,7 +168,7 @@ async function pullChanges(
     validate,
   }: { bundle: KeyBundle | undefined; vaultId?: string; validate?: ValidateItem },
 ) {
-  const personalScope = !vaultId || bundle?.vaults.some((v) => v.id === vaultId);
+  const personalScope = !vaultId || bundle?.vaults.some((vault) => vault.id === vaultId);
   const sharedVaultId = personalScope ? undefined : vaultId;
   const cursorKey = sharedVaultId ? `cursor:${sharedVaultId}` : "cursor";
   let cursor = Number((await db.meta.get(cursorKey))?.value ?? 0);

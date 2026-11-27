@@ -129,7 +129,10 @@ it("keeps grant limits and optional/default device fields", () => {
   const keyUpdate = { bundle, baseVersion: 1, grants: [grant] };
   expect(v.parse(keysUpdateSchema, keyUpdate)).toEqual(keyUpdate);
   expect(
-    v.safeParse(keysUpdateSchema, { ...keyUpdate, grants: Array<typeof grant>(65).fill(grant) }).success,
+    v.safeParse(keysUpdateSchema, {
+      ...keyUpdate,
+      grants: Array.from({ length: 65 }, () => ({ ...grant })),
+    }).success,
   ).toBe(false);
   const approval = { targetKeyFingerprint: fingerprint, grant };
   expect(v.parse(approveBodySchema, approval)).toEqual({ ...approval, renewApproval: false });

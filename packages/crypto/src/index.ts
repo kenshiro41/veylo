@@ -216,27 +216,27 @@ export async function changePassword(
   const kdf = { ...bundle.kdf, salt: encode(random(16)) };
   const next = await derive(password, kdf);
   const vaults = [];
-  for (const v of bundle.vaults) {
-    const rewrap = async (wrapped: (typeof v.previous)[number]) => {
+  for (const vault of bundle.vaults) {
+    const rewrap = async (wrapped: (typeof vault.previous)[number]) => {
       const raw = await unwrapVaultKey(
         oldKey,
-        { bundleId: bundle.id, vaultId: v.id },
+        { bundleId: bundle.id, vaultId: vault.id },
         wrapped,
         recovery ? "recovery" : "master",
       );
       try {
         return {
           ...wrapped,
-          master: await seal(next, raw, wrapAAD(bundle.id, v.id, wrapped.keyVersion, "master")),
+          master: await seal(next, raw, wrapAAD(bundle.id, vault.id, wrapped.keyVersion, "master")),
         };
       } finally {
         raw.fill(0);
       }
     };
     vaults.push({
-      ...v,
-      ...(await rewrap(v)),
-      previous: await Promise.all(v.previous.map(rewrap)),
+      ...vault,
+      ...(await rewrap(vault)),
+      previous: await Promise.all(vault.previous.map(rewrap)),
     });
   }
   return { ...bundle, kdf, vaults };
@@ -252,7 +252,7 @@ export async function rotateVault(
   const kek = bundle.passkeyAccess
     ? await recoverAccessKey(bundle, rk, bundle.passkeyAccess.recovery)
     : await derive(password, bundle.kdf);
-  const vault = bundle.vaults.find((v) => v.id === vaultId);
+  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
   if (!vault) throw new Error("Vault が見つかりません");
   const identity = { bundleId: bundle.id, vaultId };
   const old = await unwrapVaultKey(kek, identity, vault, "master");
@@ -279,7 +279,7 @@ export async function rotateVault(
     };
     return v.parse(keyBundleSchema, {
       ...bundle,
-      vaults: bundle.vaults.map((v) => (v.id === vaultId ? next : v)),
+      vaults: bundle.vaults.map((entry) => (entry.id === vaultId ? next : entry)),
     });
   } finally {
     raw.fill(0);
@@ -346,7 +346,7 @@ export async function createBackup(
     attachments,
     ...(workspaces?.length ? { workspaces } : {}),
   });
-  const vault = requireValue(bundle.vaults.find((v) => v.kind === "notes"));
+  const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),
   );
@@ -364,7 +364,7 @@ export async function verifyBackup(input: unknown, password: string, recovery = 
   const keys = await unlock(backup.bundle, password, recovery);
   await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? []);
   const { manifest, ...body } = backup;
-  const vault = requireValue(backup.bundle.vaults.find((v) => v.kind === "notes"));
+  const vault = requireValue(backup.bundle.vaults.find((entry) => entry.kind === "notes"));
   const expected = await open(
     itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
     manifest,

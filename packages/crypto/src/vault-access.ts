@@ -189,7 +189,7 @@ async function assertVaultRecoveryMatch(
   rk: CryptoKey,
   oldVak: Uint8Array,
 ) {
-  const vault = bundle.vaults.find((v) => v.id === vaultId);
+  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
   if (!vault) throw new Error("Vault が見つかりません");
   const identity = { bundleId: bundle.id, vaultId };
   const oldVmk = await unwrapVaultKey(await aes(oldVak), identity, vault, "master");
@@ -247,7 +247,7 @@ export async function rotateVaultWithNewAccessKey(
     };
     const withRotatedVault = {
       ...bundle,
-      vaults: bundle.vaults.map((v) => (v.id === vaultId ? updatedVault : v)),
+      vaults: bundle.vaults.map((entry) => (entry.id === vaultId ? updatedVault : entry)),
     };
     const rewrappedVaults = await rewrapVaults(withRotatedVault, rk, vakKey);
     const credentials = credential

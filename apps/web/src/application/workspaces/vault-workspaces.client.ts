@@ -127,7 +127,7 @@ export class VaultWorkspaces {
     list: Workspace[],
     cached: Workspace[] = [],
   ) => {
-    const personal = requireValue(bundle.vaults.find((v) => v.kind === "notes"));
+    const personal = requireValue(bundle.vaults.find((vault) => vault.kind === "notes"));
     if (!list.some((w) => w.id === personal.id))
       list.unshift({ id: personal.id, ownerId: bundle.id, metadata: null });
     if (list.some((w) => !w.access && (w.id !== personal.id || w.ownerId !== bundle.id)))
@@ -140,8 +140,8 @@ export class VaultWorkspaces {
         .map(async (w) => {
           const previousKeys =
             bundle.vaults
-              .find((v) => v.id === w.id)
-              ?.previous.map((v) => itemKey(currentKeys, { vaultId: w.id, ...v })) ?? [];
+              .find((vault) => vault.id === w.id)
+              ?.previous.map((key) => itemKey(currentKeys, { vaultId: w.id, ...key })) ?? [];
           const previous = cached.find((c) => c.id === w.id && c.ownerId === w.ownerId);
           for (const candidate of previous ? [w, { ...w, metadata: previous.metadata }] : [w]) {
             try {

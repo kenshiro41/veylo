@@ -233,8 +233,8 @@ it("leaves the local key bundle alone when the server responds with an empty bun
   expect((await db.meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it("keeps the vault unlocked when remote keys differ only in JSON property order", async () => {
-  const { v, id, kdf, vaults } = initial.bundle;
-  mockApi(() => ({ bundle: { vaults, kdf, id, v }, version: 1 }));
+  const { v: bundleVersion, id, kdf, vaults } = initial.bundle;
+  mockApi(() => ({ bundle: { vaults, kdf, id, v: bundleVersion }, version: 1 }));
   await connectKeys();
   expect(useVault.getState().phase).toBe("open");
   await save(createItem());

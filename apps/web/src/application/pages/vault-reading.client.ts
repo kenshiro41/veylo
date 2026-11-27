@@ -74,7 +74,10 @@ export class VaultReading {
     const decrypted = await this.decryptIncoming(item, epoch, isolate);
     this.actions().assertOpenGeneration(epoch);
     if (!decrypted.authenticated) return "unauthenticated" as const;
-    if (useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId)?.kind === "passwords")
+    if (
+      useVault.getState().bundle?.vaults.find((vault) => vault.id === item.vaultId)?.kind ===
+      "passwords"
+    )
       return;
     const candidate = await this.incomingCandidate(item.id);
     try {
@@ -103,7 +106,7 @@ export class VaultReading {
       throw new Error("ページ一覧と本文が一致しません");
   }
   assertKnownVault = (item: EncryptedItem, currentKeys: Unlocked) => {
-    const vault = useVault.getState().bundle?.vaults.find((v) => v.id === item.vaultId);
+    const vault = useVault.getState().bundle?.vaults.find((entry) => entry.id === item.vaultId);
     const shared = useVault.getState().workspaces.some((w) => w.id === item.vaultId && w.access);
     if (!vault && !shared && !currentKeys.has(item.vaultId))
       throw new Error("不正な保管庫のアイテムを検出しました");

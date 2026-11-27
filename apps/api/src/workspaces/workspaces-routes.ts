@@ -46,9 +46,9 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
 async function validAccess(c: Ctx, access: WorkspaceAccess) {
   const account = await accounts(c).account(currentSession(c).userId);
   const vault = requireValue(account).bundle.vaults.find(
-    (v) => v.id === access.vaultId && v.kind === "notes",
+    (entry) => entry.id === access.vaultId && entry.kind === "notes",
   );
-  if (!vault || ![vault, ...vault.previous].some((v) => v.keyVersion === access.keyVersion))
+  if (!vault || ![vault, ...vault.previous].some((key) => key.keyVersion === access.keyVersion))
     throw new HTTPException(400, { message: "INVALID_WORKSPACE_KEY" });
 }
 workspacesRoutes.post("/api/workspaces", async (c) => {
