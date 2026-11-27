@@ -9,7 +9,15 @@ import { accountRoutes } from "./account/account-routes";
 import { authRoutes } from "./auth/auth-routes";
 import { authenticateRequest } from "./auth/session-middleware";
 import { verifyTurnstile } from "./auth/turnstile";
-import { currentSession, type Env, type AppEnv, type Ctx, accounts, cookieName, cookie } from "./context";
+import {
+  currentSession,
+  type Env,
+  type AppEnv,
+  type Ctx,
+  accounts,
+  cookieName,
+  cookie,
+} from "./context";
 import { deviceRoutes } from "./devices/device-routes";
 import { handleError } from "./http/error-handler";
 import { requestMiddleware } from "./http/request-middleware";

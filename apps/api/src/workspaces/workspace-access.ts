@@ -11,7 +11,11 @@ export async function requireWorkspaceOwner(c: Ctx, id: string) {
   return userId;
 }
 
-export async function validAccess(db: D1AccountRepository, userId: string, access: WorkspaceAccess) {
+export async function validAccess(
+  db: D1AccountRepository,
+  userId: string,
+  access: WorkspaceAccess,
+) {
   const account = await db.account(userId);
   const vault = requireValue(account).bundle.vaults.find(
     (entry) => entry.id === access.vaultId && entry.kind === "notes",

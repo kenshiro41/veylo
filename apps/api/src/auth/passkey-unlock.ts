@@ -22,7 +22,11 @@ export async function addUnlockPasskey(
   db: D1AccountRepository,
   userId: string,
   credential: Awaited<ReturnType<typeof verifiedCredential>>,
-  { bundle, baseVersion, passkeyName }: { bundle: KeyBundle; baseVersion: number; passkeyName?: string },
+  {
+    bundle,
+    baseVersion,
+    passkeyName,
+  }: { bundle: KeyBundle; baseVersion: number; passkeyName?: string },
 ) {
   const current = await db.account(userId);
   if (!current || current.bundleVersion !== baseVersion)

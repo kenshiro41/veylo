@@ -15,7 +15,11 @@ import {
 import { currentSession, type AppEnv, accounts, recent } from "../context";
 import { requireWorkspaceOwner, validAccess } from "./workspace-access";
 import { notifyWorkspace } from "./workspace-notification";
-import { createWorkspaceInvitation, joinWorkspace, stopWorkspaceSharing } from "./workspace-sharing";
+import {
+  createWorkspaceInvitation,
+  joinWorkspace,
+  stopWorkspaceSharing,
+} from "./workspace-sharing";
 
 export const workspacesRoutes = new Hono<AppEnv>();
 workspacesRoutes.get("/api/workspaces", async (c) =>

@@ -18,13 +18,7 @@ export async function stopWorkspaceSharing(
   if (!vault || vault.userId !== userId || vault.kind !== "workspace" || vault.deleted)
     throw new HTTPException(403);
   await validAccess(db, userId, access);
-  if (
-    !(await recentDb.stopSharing(
-      userId,
-      { id, ownerId: userId, access, metadata },
-      baseVersion,
-    ))
-  )
+  if (!(await recentDb.stopSharing(userId, { id, ownerId: userId, access, metadata }, baseVersion)))
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
 }
 
