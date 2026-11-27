@@ -6,9 +6,7 @@ import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
-  type Mutation,
   type StreamRequest,
-  type SyncEvent,
   idSchema,
   isRecord,
   keyBundleSchema,
@@ -19,15 +17,16 @@ import {
   workspaceFingerprint,
   workspaceSchema,
 } from "@veylo/shared";
+import { type Env } from "../context";
 import {
   handleDeviceRoomFetch,
   handleDeviceRoomMessage,
   isDeviceRoomRequest,
   isDeviceSocketAttachment,
 } from "../devices/device-room";
-import { type Env } from "../index";
 import { correlationId, logFailure, logOperation } from "../observability/log-failure";
-import { authorizeBroadcast, canDeliver, deliveries, sendBroadcast } from "./page-room-broadcast";
+import { broadcast } from "./page-room-broadcast";
+import { saveMutation } from "./page-room-mutation";
 import {
   type Connection,
   type RoomContext,
@@ -45,31 +44,9 @@ import {
   syncErrorStatus,
   workspaceNotification,
 } from "./page-room-protocol";
-export {
-  roomName,
-  scopeRoom,
-  type RoomContext,
-  type RoomRequest,
-  type RoomSocket,
-} from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
-declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
-type PageVault = NonNullable<
-  Awaited<ReturnType<D1AccountRepository["roomMutationVault"]>>
->["vault"];
-export async function pushPage(
-  env: Env,
-  mutation: Mutation,
-  { userId, sessionId }: Pick<Connection, "userId" | "sessionId">,
-  vault: PageVault | undefined,
-) {
-  if (!vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
-    throw new HTTPException(404);
-  if (mutation.item.keyVersion !== vault.keyVersion)
-    throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
-  const result = await new D1ItemRepository(env.DB, sessionId).push(vault.userId, mutation, userId);
-  return { vault, result };
-}
+declare const WebSocketPair: typeof WorkerWebSocketPair;
+
 export class PageRoom {
   constructor(
     private ctx: RoomContext,
@@ -108,7 +85,7 @@ export class PageRoom {
     if (!parsed.success) return new Response(null, { status: 400 });
     const source = parsed.output;
     if (!this.validConnection(source)) return new Response(null, { status: 403 });
-    const accepted = await this.broadcast(source, source);
+    const accepted = await broadcast({ ctx: this.ctx, env: this.env }, source, source);
     return new Response(null, { status: accepted ? 204 : 403 });
   }
   private async notifyWorkspace(source: Connection) {
@@ -163,38 +140,7 @@ export class PageRoom {
       workspaceList: includeWorkspaces ? workspaceList : undefined,
     });
   }
-  private async broadcast(
-    source: Connection,
-    update: { event?: SyncEvent; itemId?: string; cursor: number; previous?: number },
-    sender?: RoomSocket,
-  ) {
-    const delivery = deliveries(source, update);
-    const recipients = this.ctx.getWebSockets().flatMap((socket) => {
-      const connection = recipientConnection(socket);
-      if (socket === sender || !connection) return [];
-      return delivery(connection) ? [{ socket, connection }] : [];
-    });
-    if (!recipients.length) return true;
-    const ids = [...new Set(recipients.map(({ connection }) => connection.sessionId))];
-    const sessions = await authorizeBroadcast(this.env, source, ids, !sender);
-    if (!sender && !sessions.has(null)) return false;
-    const payloads = new Map<object, string>();
-    for (const { socket, connection } of recipients) {
-      try {
-        if (!canDeliver(socket, connection, source, sessions)) continue;
-        const current = recipientConnection(socket);
-        const message = current && delivery(current);
-        if (!message) continue;
-        const payload = payloads.get(message) ?? JSON.stringify(message);
-        payloads.set(message, payload);
-        sendBroadcast(socket, connection, message.type, payload);
-      } catch {
-        logFailure("WS_BROADCAST_FAILED", { appOrigin: this.env.APP_ORIGIN });
-        socket.close(1011, "CONNECTION_FAILED");
-      }
-    }
-    return true;
-  }
+
   private async acceptMessage(
     socket: RoomSocket,
     connection: Connection,
@@ -288,7 +234,7 @@ export class PageRoom {
       const mutation = v.parse(mutationSchema, payload);
       mutationId = mutation.id;
       assertRoomPage(connection, mutation);
-      const result = await this.saveMutation(socket, connection, mutation);
+      const result = await saveMutation(this.env, socket, connection, mutation);
       if (!result) return;
       await this.deliverMutation(socket, connection, mutationId, result);
       this.logSocketSave(result.ok, correlation, startedAt);
@@ -319,7 +265,12 @@ export class PageRoom {
         ? { type: "saved", mutationId, version: event.version, cursor: event.cursor, previous }
         : { type: "ack", mutationId, event },
     );
-    await this.broadcast(connection, { event, cursor: event.cursor, previous }, socket);
+    await broadcast(
+      { ctx: this.ctx, env: this.env },
+      connection,
+      { event, cursor: event.cursor, previous },
+      socket,
+    );
   }
   private async readStream(socket: RoomSocket, connection: Connection, read: StreamRequest) {
     if (connection.pageId !== scopeRoom || !connection.selective) throw new HTTPException(403);
@@ -354,22 +305,7 @@ export class PageRoom {
     if (await this.authorized(connection)) socket.send("pong");
     else closeAccess(socket, connection);
   }
-  private async saveMutation(socket: RoomSocket, connection: Connection, mutation: Mutation) {
-    const access = await new D1AccountRepository(this.env.DB).roomMutationVault(
-      connection.sessionId,
-      connection.userId,
-      mutation.item.vaultId,
-    );
-    if (
-      access?.approved !== 1 ||
-      (connection.workspaceId && (access.vault?.kind !== "workspace" || access.vault.deleted))
-    ) {
-      closeAccess(socket, connection);
-      return;
-    }
-    if (!connection.workspaceId && access.vault?.kind === "workspace") throw new HTTPException(403);
-    return (await pushPage(this.env, mutation, connection, access.vault)).result;
-  }
+
   webSocketClose(socket: RoomSocket, code: number, reason: string) {
     socket.close(code, reason);
   }

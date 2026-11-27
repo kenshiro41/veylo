@@ -1,0 +1,107 @@
+import { getCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
+import { type DeviceProof } from "@veylo/shared";
+import { currentSession, type Ctx, accounts, cookieName, cookie } from "../context";
+import { assertDeviceProof, expectedDeviceKeys } from "../devices/device-proof";
+import { notifyDeviceRoom } from "../devices/device-room";
+import { prepareLoginDevice, persistLoginDevice } from "./login-device";
+
+export async function finishReauth(params: {
+  c: Ctx;
+  ch: { challenge: string };
+  deviceProof: DeviceProof;
+  credential: { id: string; counter: number };
+  newCounter: number;
+}) {
+  const { c, ch, deviceProof, credential, newCounter } = params;
+  const db = accounts(c);
+  const { id: sessionId, userId, deviceId } = currentSession(c);
+  const device = await db.deviceById(userId, deviceId);
+  if (!device || device.status === "revoked" || device.status === "rejected")
+    throw new HTTPException(401, {
+      message: device?.status === "revoked" ? "DEVICE_REVOKED" : "SESSION_EXPIRED",
+    });
+  if (device.status !== "approved")
+    throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  const verifiedKeys = await assertDeviceProof(deviceProof, {
+    purpose: "reauth",
+    challenge: ch.challenge,
+    expectedDeviceId: deviceId,
+    expectedKeys: expectedDeviceKeys(device),
+  });
+  const updated = await db.advanceCounter(credential.id, credential.counter, newCounter);
+  if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });
+  if (!device.signPublicKey) await db.enrollDeviceKey(userId, deviceId, verifiedKeys);
+  await db.reauthenticate(sessionId);
+  return c.json({ ok: true });
+}
+
+async function loginSessionResponse(
+  db: ReturnType<typeof accounts>,
+  userId: string,
+  device: { id: string; name: string; status: string },
+) {
+  const approved = device.status === "approved";
+  const account = approved ? undefined : await db.account(userId);
+  return {
+    userId,
+    deviceId: device.id,
+    deviceName: device.name,
+    approved,
+    ...(account?.recoveryPublicKey ? { hasRecoveryKey: true } : {}),
+  };
+}
+
+export async function loginSession(params: {
+  c: Ctx;
+  ch: { deviceId: string; challenge: string };
+  deviceProof: DeviceProof;
+  credential: { id: string; userId: string; counter: number };
+  newCounter: number;
+}) {
+  const { c, ch, deviceProof, credential, newCounter } = params;
+  const db = accounts(c);
+  const { reusable, verifiedKeys } = await prepareLoginDevice({
+    c,
+    userId: credential.userId,
+    ch,
+    deviceProof,
+  });
+  const updated = await db.advanceCounter(credential.id, credential.counter, newCounter);
+  if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });
+  const device = await persistLoginDevice({
+    c,
+    userId: credential.userId,
+    deviceId: ch.deviceId,
+    reusable,
+    verifiedKeys,
+  });
+  const now = Date.now();
+  const raw = randomToken();
+  const previous = getCookie(c, cookieName(c, "session"));
+  if (previous) await db.removeSession(await tokenHash(previous));
+  const started = await db.startPasskeySession(
+    {
+      id: await tokenHash(raw),
+      userId: credential.userId,
+      deviceId: device.id,
+      expiresAt: now + SESSION_LIFETIME,
+      reauthAt: now,
+      createdAt: now,
+    },
+    credential.id,
+  );
+  if (!started) throw new HTTPException(409, { message: "AUTH_RETRY" });
+  cookie(c, "session", raw, SESSION_LIFETIME / 1000);
+  if (device.status === "pending") {
+    c.executionCtx.waitUntil(
+      notifyDeviceRoom(
+        c.env,
+        { userId: credential.userId, event: "pending", targetDeviceId: device.id },
+        { appOrigin: c.env.APP_ORIGIN, correlationId: c.get("correlationId") },
+      ),
+    );
+  }
+  return c.json(await loginSessionResponse(db, credential.userId, device));
+}

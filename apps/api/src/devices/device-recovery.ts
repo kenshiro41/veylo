@@ -1,0 +1,172 @@
+import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
+import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
+import { verifyRecoverySignature } from "@veylo/crypto";
+import {
+  deviceRecoveryTranscript,
+  recoveryRegistrationTranscript,
+  requireValue,
+} from "@veylo/shared";
+import { recoverVerifySchema, registerRecoveryVerifySchema } from "@veylo/shared/requests";
+import { type Ctx, accounts, currentSession, recent } from "../context";
+import { deviceNotificationContext } from "./device-notification";
+import {
+  assertDeviceProof,
+  assertSignedGrant,
+  consumeChallenge,
+  expectedDeviceKeys,
+  issueChallenge,
+} from "./device-proof";
+import { notifyDeviceRoom } from "./device-room";
+
+export async function recoverOptions(c: Ctx) {
+  recent(c);
+  const { userId, id: sessionId, deviceId } = currentSession(c);
+  if (c.get("approved")) throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  const account = requireValue(await accounts(c).account(userId));
+  if (!account.recoveryPublicKey)
+    throw new HTTPException(409, { message: "RECOVERY_NOT_CONFIGURED" });
+  const challenge = randomToken();
+  await issueChallenge(c, "device-recover", challenge, {
+    userId,
+    sessionId,
+    deviceId,
+    pendingOnly: true,
+  });
+  return c.json({ challenge, deviceId });
+}
+
+async function verifyRecoveryInputs(
+  c: Ctx,
+  ch: { challenge: string; userId: string | null; sessionId: string | null; deviceId: string },
+  body: v.InferOutput<typeof recoverVerifySchema>,
+) {
+  const { userId, id: sessionId, deviceId } = currentSession(c);
+  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
+    throw new HTTPException(400);
+  const db = accounts(c);
+  const device = await db.deviceById(userId, deviceId);
+  if (!device || device.status !== "pending")
+    throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  const verified = await assertDeviceProof(body.deviceProof, {
+    purpose: "device-recover",
+    challenge: ch.challenge,
+    expectedDeviceId: deviceId,
+    expectedKeys: expectedDeviceKeys(device),
+  });
+  const account = requireValue(await db.account(userId));
+  if (!account.recoveryPublicKey)
+    throw new HTTPException(409, { message: "RECOVERY_NOT_CONFIGURED" });
+  const ok = await verifyRecoverySignature(
+    account.recoveryPublicKey,
+    body.recoverySignature,
+    deviceRecoveryTranscript({
+      challenge: ch.challenge,
+      userId,
+      deviceId,
+      signPublicKey: verified.signPublicKey,
+      encryptPublicKey: verified.encryptPublicKey,
+      revokeOtherDevices: body.revokeOtherDevices,
+    }),
+  );
+  if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
+  return {
+    device,
+    verified,
+    recoveryPublicKey: account.recoveryPublicKey,
+    accessKeyVersion: account.accessKeyVersion,
+  };
+}
+
+export async function recoverVerify(c: Ctx) {
+  recent(c);
+  const { userId, id: sessionId, deviceId } = currentSession(c);
+  const ch = await consumeChallenge(c, "device-recover");
+  const body = v.parse(recoverVerifySchema, await c.req.json());
+  const { device, verified, recoveryPublicKey, accessKeyVersion } = await verifyRecoveryInputs(
+    c,
+    ch,
+    body,
+  );
+  if (body.grant) {
+    await assertSignedGrant({
+      grant: body.grant,
+      userId,
+      targetDeviceId: deviceId,
+      targetSignPublicKey: verified.signPublicKey,
+      targetEncryptPublicKey: verified.encryptPublicKey,
+      approverPublicKey: recoveryPublicKey,
+      expectedApproverDeviceId: deviceId,
+      expectedKind: "recovery",
+      expectedAccessKeyVersion: accessKeyVersion,
+    });
+  }
+  const db = accounts(c);
+  if (!device.signPublicKey && !(await db.enrollDeviceKey(userId, deviceId, verified)))
+    throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  const recovered = await db.recoverPendingDevice(userId, deviceId, {
+    sessionId,
+    recentFor: REAUTH_LIFETIME,
+    revokeOtherDevices: body.revokeOtherDevices,
+    grant: body.grant,
+  });
+  if (!recovered) throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  c.executionCtx.waitUntil(
+    notifyDeviceRoom(
+      c.env,
+      {
+        userId,
+        event: "recovered",
+        targetDeviceId: deviceId,
+        revokeOtherDevices: body.revokeOtherDevices,
+      },
+      deviceNotificationContext(c),
+    ),
+  );
+  return c.json({ approved: true, revokedOtherDevices: body.revokeOtherDevices });
+}
+
+export async function recoveryKeyOptions(c: Ctx) {
+  recent(c);
+  const { userId, id: sessionId, deviceId } = currentSession(c);
+  const account = requireValue(await accounts(c).account(userId));
+  if (account.recoveryPublicKey) throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  const challenge = randomToken();
+  await issueChallenge(c, "register-recovery", challenge, { userId, sessionId, deviceId });
+  return c.json({ challenge, deviceId });
+}
+
+export async function recoveryKeyVerify(c: Ctx) {
+  recent(c);
+  const { userId, id: sessionId, deviceId } = currentSession(c);
+  const ch = await consumeChallenge(c, "register-recovery");
+  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
+    throw new HTTPException(400);
+  const body = v.parse(registerRecoveryVerifySchema, await c.req.json());
+  const db = accounts(c, true);
+  const device = await db.deviceById(userId, deviceId);
+  if (!device || device.status !== "approved")
+    throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  const expectedKeys = expectedDeviceKeys(device);
+  if (!expectedKeys) throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  await assertDeviceProof(body.deviceProof, {
+    purpose: "register-recovery",
+    challenge: ch.challenge,
+    expectedDeviceId: deviceId,
+    expectedKeys,
+  });
+  const ok = await verifyRecoverySignature(
+    body.recoveryPublicKey,
+    body.recoverySignature,
+    recoveryRegistrationTranscript({
+      challenge: ch.challenge,
+      userId,
+      deviceId,
+      recoveryPublicKey: body.recoveryPublicKey,
+    }),
+  );
+  if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
+  if (!(await db.setRecoveryPublicKey(userId, body.recoveryPublicKey)))
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  return c.json({ ok: true });
+}
