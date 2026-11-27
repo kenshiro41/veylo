@@ -1,4 +1,3 @@
-import loadingStyles from "@/ui/loading.module.css";
 import { Button } from "@astryxdesign/core/Button";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
@@ -21,6 +20,7 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { Icon } from "@/ui/icon";
+import loadingStyles from "@/ui/loading.module.css";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
