@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { basename, relative, sep } from "node:path";
 import { type CSSOptions } from "vite";
 
-export function scopedCssName(root: string, production: boolean) {
+export function scopedCssName(root: string, production: boolean, auditPath?: string) {
   const owners = new Map<string, string>();
   return (name: string, filename: string): string => {
     const path = relative(root, filename).split(sep).join("/");
@@ -16,13 +17,16 @@ export function scopedCssName(root: string, production: boolean) {
       throw new Error(`CSS Modules class collision: ${owner} and ${identity}`);
     }
     owners.set(scoped, identity);
+    if (auditPath && owner === undefined) {
+      appendFileSync(auditPath, `${JSON.stringify({ identity, scoped })}\n`);
+    }
     return scoped;
   };
 }
 
-export function cssModulesConfig(root: string, production: boolean): CSSOptions {
+export function cssModulesConfig(root: string, production: boolean, auditPath?: string): CSSOptions {
   return {
     transformer: "postcss",
-    modules: { generateScopedName: scopedCssName(root, production) },
+    modules: { generateScopedName: scopedCssName(root, production, auditPath) },
   };
 }
