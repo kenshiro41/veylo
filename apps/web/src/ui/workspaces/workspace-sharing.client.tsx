@@ -1,9 +1,9 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, useState } from "react";
 import * as v from "valibot";
 import { useVault, inviteToWorkspace, stopSharing } from "@/application/vault.client";
 import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
+import { Button } from "@/ui/button.client";
 import { Field } from "@/ui/components.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { queryKeys } from "@/ui/query-client";
@@ -122,7 +122,7 @@ export function WorkspaceSharing({
           <RoleOptions />
         </select>
       </Field>
-      <Button label="招待リンクを発行" isLoading={busy} isDisabled={!connected} onClick={issue} />
+      <Button label="招待リンクを発行" busy={busy} disabled={!connected} onClick={issue} />
       {invitation && (
         <>
           <Field label="招待リンク">
@@ -140,7 +140,7 @@ export function WorkspaceSharing({
           </select>
         </Field>
       ))}
-      <Button label="メンバー一覧を更新" isDisabled={!connected || busy} onClick={reload} />
+      <Button label="メンバー一覧を更新" disabled={!connected || busy} onClick={reload} />
       <h3 className="settings-heading">共有を停止</h3>
       <p>
         自分以外の全員と未使用の招待を失効し、今後の編集に使う鍵を更新します。
@@ -148,8 +148,8 @@ export function WorkspaceSharing({
       </p>
       <Button
         label="全員への共有を停止して鍵を更新"
-        isLoading={busy}
-        isDisabled={!connected}
+        busy={busy}
+        disabled={!connected}
         onClick={revoke}
       />
     </>
