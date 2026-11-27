@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { basename, relative, sep } from "node:path";
+import { type CSSOptions } from "vite";
 
 export function scopedCssName(root: string, production: boolean) {
   const owners = new Map<string, string>();
@@ -16,5 +17,12 @@ export function scopedCssName(root: string, production: boolean) {
     }
     owners.set(scoped, identity);
     return scoped;
+  };
+}
+
+export function cssModulesConfig(root: string, production: boolean): CSSOptions {
+  return {
+    transformer: "postcss",
+    modules: { generateScopedName: scopedCssName(root, production) },
   };
 }
