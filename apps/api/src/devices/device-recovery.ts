@@ -2,7 +2,11 @@ import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
 import { verifyRecoverySignature } from "@veylo/crypto";
-import { deviceRecoveryTranscript, recoveryRegistrationTranscript, requireValue } from "@veylo/shared";
+import {
+  deviceRecoveryTranscript,
+  recoveryRegistrationTranscript,
+  requireValue,
+} from "@veylo/shared";
 import { recoverVerifySchema, registerRecoveryVerifySchema } from "@veylo/shared/requests";
 import { type Ctx, accounts, currentSession, recent } from "../context";
 import { deviceNotificationContext } from "./device-notification";
