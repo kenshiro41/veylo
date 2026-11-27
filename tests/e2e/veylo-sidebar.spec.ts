@@ -97,7 +97,7 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   const width = () => sidebar.evaluate((element) => element.getBoundingClientRect().width);
   const before = requireValue(await sidebar.boundingBox());
   const rect = requireValue(await handle.boundingBox());
-  expect(rect.x).toBeCloseTo(before.x + before.width, 0);
+  expect(rect.x + rect.width / 2).toBeCloseTo(before.x + before.width, 0);
   await page.mouse.move(rect.x + rect.width / 2, rect.y + 100);
   await page.mouse.down();
   await page.mouse.move(rect.x + rect.width / 2 + 120, rect.y + 100, { steps: 12 });
@@ -113,14 +113,24 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect.poll(width).toBeCloseTo(saved, 0);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect.poll(width).toBeCloseTo(Math.floor(1024 * 0.45), 0);
   await page.setViewportSize({ width: 800, height: 900 });
-  await expect.poll(width).toBeLessThanOrEqual(360);
+  await expect(sidebar).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(handle).toBeHidden();
   await page.getByRole("button", { name: "メニュー", exact: true }).click();
   await expect(sidebar).toBeVisible();
   await expect.poll(width).toBe(320);
+  await page.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+  await expect(sidebar).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(handle).toBeVisible();
+  await expect.poll(width).toBeCloseTo(saved, 0);
+  expect(await page.evaluate(() => localStorage.getItem("veylo-sidebar-width"))).toBe(
+    String(saved),
+  );
 });
 
 function measureSidebar(selector: string) {
