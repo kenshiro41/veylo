@@ -46,7 +46,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(dialog).toBeHidden();
       await context.setOffline(true);
       try {
-        const status = page.getByRole("button", { name: "同期ステータス（オフライン）" });
+        const status = page.getByRole("button", { name: "オフライン", exact: true });
         await expect(status).toBeVisible();
         await checkAccessibility(page, info, "offline");
       } finally {
@@ -65,7 +65,9 @@ test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元�
   const close = dialog.getByRole("button", { name: "閉じる", exact: true });
   await close.focus();
   await page.keyboard.press("Shift+Tab");
-  await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await expect
+    .poll(() => dialog.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
   await page.keyboard.press("Escape");

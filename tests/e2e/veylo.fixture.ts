@@ -15,6 +15,10 @@ export async function chooseLocalVault(page: Page) {
 }
 export async function createVault(page: Page) {
   await page.goto("/");
+  return createVaultOnPage(page);
+}
+
+export async function createVaultOnPage(page: Page) {
   await chooseLocalVault(page);
   await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
   await page.getByLabel("マスターパスワード（確認）").fill(master);

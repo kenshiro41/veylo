@@ -1,5 +1,5 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
-import { createVault } from "./veylo.fixture";
+import { createVaultOnPage } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
 
@@ -72,7 +72,7 @@ for (const viewport of [
         contentType: "image/png",
       });
       await toggleTheme(page, false);
-      await createVault(page);
+      await createVaultOnPage(page);
       await page.getByLabel("ページタイトル").fill("デザイン検証用メモ");
       await expect(page.locator(".bn-editor")).toBeVisible();
       await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
