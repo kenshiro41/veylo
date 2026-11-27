@@ -1,4 +1,4 @@
-import { type ComponentProps, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import styles from "@/ui/sidebar-resize.module.css";
 
 const storageKey = "veylo-sidebar-width";
@@ -33,6 +33,12 @@ type ResizeProps = {
 
 function useResizeEvents({ width, setWidth, setPreviewWidth }: ResizeProps) {
   const drag = useRef<{ start: number; width: number; current: number } | null>(null);
+  useEffect(
+    () => () => {
+      if (drag.current) setPreviewWidth(null);
+    },
+    [setPreviewWidth],
+  );
   const commit = (next: number) => {
     setWidth(next);
     localStorage.setItem(storageKey, String(next));
