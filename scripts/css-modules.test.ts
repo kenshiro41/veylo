@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { expect, test } from "vite-plus/test";
 import { scopedCssName } from "../apps/web/css-modules";
 
 test("production names are short, stable across environments and checkout paths", () => {
