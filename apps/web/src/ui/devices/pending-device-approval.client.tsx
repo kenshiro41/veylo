@@ -66,12 +66,7 @@ export function PendingDeviceApproval() {
             busy={busy}
             disabled={!token}
           />
-          <Button
-            label="承認リンクを作り直す"
-            onClick={renew}
-            busy={busy}
-            disabled={!token}
-          />
+          <Button label="承認リンクを作り直す" onClick={renew} busy={busy} disabled={!token} />
         </div>
       </form>
       {session?.hasRecoveryKey && !session.approved && <PendingDeviceRecovery />}

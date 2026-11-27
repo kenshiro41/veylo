@@ -137,12 +137,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
             spellCheck={false}
           />
         </Field>
-        <Button
-          label="ワークスペースに参加"
-          type="submit"
-          busy={busy}
-          disabled={!connected}
-        />
+        <Button label="ワークスペースに参加" type="submit" busy={busy} disabled={!connected} />
       </form>
       {message && <output className="success">{message}</output>}
     </>

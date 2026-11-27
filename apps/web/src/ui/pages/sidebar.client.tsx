@@ -1,7 +1,3 @@
-const lock = () => run(lockVault);
-const createPage = () => run(() => add());
-const changeWorkspace: NonNullable<ComponentProps<typeof SearchSelect>["onChange"]> = (value: string) =>
-  run(() => switchWorkspace(value));
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -15,11 +11,16 @@ import { Brand, IconButton, SecurityIcon } from "@/ui/components.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
 import { Icon } from "@/ui/icon";
-import { SearchSelect } from "@/ui/select.client";
 import { PageTree } from "@/ui/pages/page-tree.client";
 import { type Panel } from "@/ui/panel";
+import { SearchSelect } from "@/ui/select.client";
 import { type Item } from "@veylo/core";
 import { version as appVersion } from "../../../../../package.json";
+
+const lock = () => run(lockVault);
+const createPage = () => run(() => add());
+const changeWorkspace: ComponentProps<typeof SearchSelect>["onChange"] = (value) =>
+  run(() => switchWorkspace(value));
 function useSidebarModel({
   choose,
   panel,

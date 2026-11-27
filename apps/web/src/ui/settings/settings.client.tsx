@@ -243,12 +243,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
         <Button label="この端末のデータを削除" disabled={busy} onClick={startDelete} />
       ) : (
         <div className="modal-actions">
-          <Button
-            label="削除を確定"
-            variant="primary"
-            busy={busy}
-            onClick={confirmDeleteLocal}
-          />
+          <Button label="削除を確定" variant="primary" busy={busy} onClick={confirmDeleteLocal} />
           <Button label="キャンセル" disabled={busy} onClick={cancelDelete} />
         </div>
       )}

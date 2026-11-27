@@ -22,10 +22,10 @@ import { usePageLinks } from "@/ui/hooks/use-page-links";
 import { Icon } from "@/ui/icon";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type Panel } from "@/ui/panel";
-import styles from "@/ui/primitives.module.css";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
 import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
+import styles from "@/ui/primitives.module.css";
 
 type WorkspaceProps = {
   dark: boolean;

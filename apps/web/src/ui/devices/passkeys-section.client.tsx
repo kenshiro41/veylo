@@ -51,13 +51,7 @@ export function RecoveryConfirmation({
           disabled={busy || disabled}
         />
       </Field>
-      <Button
-        label={label}
-        type="submit"
-        variant="primary"
-        busy={busy}
-        disabled={disabled}
-      />
+      <Button label={label} type="submit" variant="primary" busy={busy} disabled={disabled} />
       {message && <output className="success">{message}</output>}
     </form>
   );

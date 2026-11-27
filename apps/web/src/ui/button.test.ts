@@ -7,8 +7,18 @@ import { Button } from "@/ui/button.client";
 import css from "@/styles.css?inline";
 
 const themes = [
-  { dark: false, primary: "rgb(37, 99, 235)", destructive: "rgb(185, 28, 28)", text: "rgb(255, 255, 255)" },
-  { dark: true, primary: "rgb(147, 197, 253)", destructive: "rgb(248, 113, 113)", text: "rgb(15, 23, 42)" },
+  {
+    dark: false,
+    primary: "rgb(37, 99, 235)",
+    destructive: "rgb(185, 28, 28)",
+    text: "rgb(255, 255, 255)",
+  },
+  {
+    dark: true,
+    primary: "rgb(147, 197, 253)",
+    destructive: "rgb(248, 113, 113)",
+    text: "rgb(15, 23, 42)",
+  },
 ];
 
 for (const theme of themes) {

@@ -3,9 +3,9 @@ import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { type AppLink } from "@/application/app-link.client";
 import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
+import { Button } from "@/ui/button.client";
 import { Brand, Modal, ErrorNotice } from "@/ui/components.client";
 import {
   DeviceApprovalBanner,
@@ -18,13 +18,13 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { Icon } from "@/ui/icon";
-import loadingStyles from "@/ui/loading.module.css";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
+import loadingStyles from "@/ui/loading.module.css";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",

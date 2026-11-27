@@ -12,8 +12,8 @@ import {
   openLocalAccount,
   closeLocalAccount,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
 import { SecretForm } from "@/ui/account/gate-secret-form.client";
+import { Button } from "@/ui/button.client";
 import { Brand, ErrorNotice, Modal, SecurityIcon } from "@/ui/components.client";
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";

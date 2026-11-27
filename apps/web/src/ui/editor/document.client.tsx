@@ -168,10 +168,15 @@ function usePageTagsModel(itemId: string) {
   const createTags = (query: string) => {
     run(() =>
       updatePage(itemId, (current) => ({
-        tags: Array.from(new Set([
-          ...current.tags,
-          ...query.split(",").map((tag) => tag.trim()).filter(Boolean),
-        ])),
+        tags: Array.from(
+          new Set([
+            ...current.tags,
+            ...query
+              .split(",")
+              .map((tag) => tag.trim())
+              .filter(Boolean),
+          ]),
+        ),
       })),
     );
   };
@@ -189,8 +194,6 @@ function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
         options={tags}
         value={selectedTags}
         disabled={readOnly}
-
-        
         searchLabel="タグを検索"
         placeholder="検索・新規追加（カンマ区切り可）"
         onCreate={createTags}
@@ -254,7 +257,6 @@ function PageParent({
         key={itemId}
         label="親ページ"
         className="parent-select"
-
         options={parents}
         value={parentId ?? ""}
         disabled={readOnly}

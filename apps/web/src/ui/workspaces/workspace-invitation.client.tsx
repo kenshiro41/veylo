@@ -27,12 +27,7 @@ export function WorkspaceInvitationDialog({
           <p>
             別のユーザーが共有したワークスペースに参加します。編集範囲は所有者の設定に従います。ご自身の別端末で開く場合は「既存アカウントでログイン」からログインしてください。
           </p>
-          <Button
-            label="ワークスペースに参加"
-            variant="primary"
-            busy={busy}
-            onClick={accept}
-          />
+          <Button label="ワークスペースに参加" variant="primary" busy={busy} onClick={accept} />
         </>
       ) : (
         <>

@@ -128,13 +128,7 @@ export function SecretForm({
             端末に保存済みの鍵で解除する
           </label>
         )}
-        <Button
-          label={labels.action}
-          variant="primary"
-          type="submit"
-          busy={busy}
-          width="100%"
-        />
+        <Button label={labels.action} variant="primary" type="submit" busy={busy} width="100%" />
       </form>
     </>
   );
