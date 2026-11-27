@@ -9,7 +9,7 @@
   --bn-colors-hovered-background: var(--hover);
   --bn-colors-hovered-text: var(--ink);
   --bn-colors-selected-background: var(--accent);
-  --bn-colors-selected-text: var(--color-on-accent);
+  --bn-colors-selected-text: var(--on-accent);
   --bn-colors-border: var(--line);
   --bn-colors-side-menu: var(--muted);
   --bn-font-family:
@@ -312,7 +312,7 @@
   padding-inline: var(--space-3);
   border-radius: 7px;
   background: var(--accent);
-  color: var(--color-on-accent);
+  color: var(--on-accent);
   font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
