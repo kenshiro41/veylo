@@ -7,7 +7,7 @@ import react from "@vitejs/plugin-react";
 import * as v from "valibot";
 import { defineConfig } from "vite-plus";
 import { deploymentConfigSchema } from "../../scripts/deploy-config";
-import { scopedCssName } from "./css-modules";
+import { cssModulesConfig } from "./css-modules";
 import { prerenderHeaders, renderServiceWorker } from "./pwa";
 const configPath =
   process.env.VEYLO_DEPLOY_CONFIG ??
@@ -51,14 +51,9 @@ export default defineConfig({
         : []),
     ],
   },
-  css: {
-    transformer: "postcss",
-    modules: {
-      generateScopedName: scopedCssName(
-        fileURLToPath(new URL(".", import.meta.url)),
-        process.env.NODE_ENV === "production",
-      ),
-    },
-  },
+  css: cssModulesConfig(
+    fileURLToPath(new URL(".", import.meta.url)),
+    process.env.NODE_ENV === "production",
+  ),
   build: { chunkSizeWarningLimit: 1500, cssMinify: "lightningcss" },
 });
