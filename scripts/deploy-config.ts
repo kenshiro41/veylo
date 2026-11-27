@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { checkedLooseObject, checkedObject } from "@veylo/shared/validation";
+import { checkedLooseObject, checkedObject } from "../packages/shared/src/validation";
 export const deploymentConfigSchema = checkedLooseObject({
   name: v.string(),
   vars: checkedLooseObject({
