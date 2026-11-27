@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 registerFixtureHooks();
@@ -76,4 +76,22 @@ it("excludes self and descendant pages from the parent page selector options", a
   await expect
     .element(page.getByRole("option", { name: "Gamma", exact: true }))
     .not.toBeInTheDocument();
+});
+
+it("restores focus to the history trigger after dismissing the dialog with Escape", async () => {
+  await workspace();
+  const trigger = page.getByRole("button", { name: "変更履歴", exact: true });
+  await trigger.click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});
+it("opens tag search with the keyboard and restores focus when dismissed", async () => {
+  await workspace();
+  const trigger = page.getByRole("button", { name: "タグ", exact: true });
+  await trigger.click();
+  await expect.element(page.getByRole("combobox", { name: "タグを検索" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveFocus();
 });
