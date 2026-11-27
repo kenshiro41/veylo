@@ -1,8 +1,8 @@
 import * as v from "valibot";
-import { validationErrorMessage } from "@/application/validation-error.client";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
+import { validationErrorMessage } from "@/application/validation-error.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, db, useVault } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";

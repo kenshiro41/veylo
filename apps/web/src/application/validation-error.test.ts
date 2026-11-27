@@ -16,5 +16,7 @@ it("keeps actionable validation messages authored by the application", () => {
   expect(validationErrorMessage(result.issues[0].message)).toBe("名前を入力してください");
   const tag = v.safeParse(itemSchema.pipe[1].entries.tags, ["a".repeat(41)]);
   if (tag.success) throw new Error("Expected invalid tag");
-  expect(validationErrorMessage(tag.issues[0].message)).toBe("タグ名は40文字以内で入力してください。");
+  expect(validationErrorMessage(tag.issues[0].message)).toBe(
+    "タグ名は40文字以内で入力してください。",
+  );
 });
