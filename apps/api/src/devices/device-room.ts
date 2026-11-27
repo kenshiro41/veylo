@@ -10,7 +10,7 @@ import { type DeviceSocketMessage, idSchema, requireValue } from "@veylo/shared"
 import { checkedObject } from "@veylo/shared/validation";
 import { type Env } from "../index";
 import { logFailure, type ObservabilityLogContext } from "../observability/log-failure";
-import { type RoomContext, type RoomRequest, type RoomSocket } from "../sync/page-room";
+import { type RoomContext, type RoomRequest, type RoomSocket } from "../sync/page-room-protocol";
 
 declare const Request: typeof WorkerRequest;
 declare const Response: typeof WorkerResponse;

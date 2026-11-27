@@ -44,17 +44,8 @@ import {
   syncErrorStatus,
   workspaceNotification,
 } from "./page-room-protocol";
-export {
-  roomName,
-  scopeRoom,
-  type RoomContext,
-  type RoomRequest,
-  type RoomSocket,
-} from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
-
-export { pushPage } from "./page-room-mutation";
 
 export class PageRoom {
   constructor(
