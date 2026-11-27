@@ -1,5 +1,11 @@
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { type Plugin } from "vite";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const PRECACHE_EXTENSION = /\.(js|css|woff2)$/;
+const STATIC_SHELL_ASSETS = ["/icon.svg", "/manifest.webmanifest"] as const;
+
 export function posthogConnectOrigin(host?: string) {
   if (!host) return "";
   try {
@@ -9,6 +15,7 @@ export function posthogConnectOrigin(host?: string) {
     return "";
   }
 }
+
 export function prerenderHeaders(html: string, origin: string, posthogHost?: string) {
   // Static HTML needs hashes: a build-time nonce would be reused for every visitor.
   const hashes = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
@@ -22,38 +29,48 @@ export function prerenderHeaders(html: string, origin: string, posthogHost?: str
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
-/
-  Cache-Control: no-cache
-/index.html
-  Cache-Control: no-cache
-/sw.js
   Cache-Control: no-cache
 /assets/*
+  ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 `;
 }
-export function pwa(): Plugin {
-  return {
-    name: "veylo-offline-shell",
-    generateBundle: {
-      order: "post",
-      handler(_options, bundle) {
-        if (this.environment.name !== "client") return;
-        const files = [
-          ...Object.keys(bundle)
-            .filter((f) => /\.(js|css|woff2)$/.test(f))
-            .map((f) => `/${f}`),
-          "/icon.svg",
-          "/manifest.webmanifest",
-        ].toSorted();
-        const version = createHash("sha256")
-          .update(JSON.stringify(files))
-          .digest("hex")
-          .slice(0, 16);
-        this.emitFile({
-          type: "asset",
-          fileName: "sw.js",
-          source: `
+
+function collectPrecacheFiles(clientDir: string, relativeDir = ""): string[] {
+  const dir = relativeDir ? join(clientDir, relativeDir) : clientDir;
+  const collected: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      collected.push(...collectPrecacheFiles(clientDir, rel));
+    } else if (entry.isFile() && rel !== "sw.js" && PRECACHE_EXTENSION.test(rel)) {
+      collected.push(`/${rel}`);
+    }
+  }
+  return collected;
+}
+
+function updateContentHash(
+  hash: ReturnType<typeof createHash>,
+  path: string,
+  content: Buffer | string,
+) {
+  const bytes = typeof content === "string" ? Buffer.from(content) : content;
+  hash.update(`${path}\0${bytes.byteLength}\0`);
+  hash.update(bytes);
+}
+
+export function renderServiceWorker(clientDir: string, html: string) {
+  const files = [
+    ...new Set([...collectPrecacheFiles(clientDir), ...STATIC_SHELL_ASSETS]),
+  ].toSorted();
+  const hash = createHash("sha256");
+  updateContentHash(hash, "/", html);
+  for (const file of files) {
+    updateContentHash(hash, file, readFileSync(join(clientDir, file.slice(1))));
+  }
+  const version = hash.digest("hex").slice(0, 16);
+  return `
 const CACHE = 'veylo-shell-${version}';
 const ASSETS = ${JSON.stringify(files)};
 self.addEventListener('install', event => event.waitUntil((async () => {
@@ -68,14 +85,10 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(async () => (await caches.open(CACHE)).match('/')));
+    event.respondWith(fetch(event.request).catch(async () => (await (await caches.open(CACHE)).match('/', {ignoreVary: true})) ?? Response.error()));
   } else if (ASSETS.includes(url.pathname)) {
     event.respondWith(caches.open(CACHE).then(async cache => await cache.match(url.pathname, {ignoreVary: true}) || fetch(event.request)));
   }
 });
-`,
-        });
-      },
-    },
-  };
+`;
 }

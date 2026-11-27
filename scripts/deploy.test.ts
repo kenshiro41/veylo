@@ -17,6 +17,7 @@ const devSource = await Bun.file(new URL("../apps/web/wrangler.dev.jsonc", impor
 const baseConfig = v.parse(deploymentConfigSchema, Bun.JSONC.parse(source));
 const accountId = "a".repeat(32);
 const dbId = "12345678-1234-4234-8234-123456789abc";
+const widgetSearch = "GET challenges/widgets?per_page=100&page=1";
 const databaseSearch = "GET d1/database?name=veylo-db&per_page=100&page=1";
 const widget = {
   name: "Veylo",
@@ -69,7 +70,7 @@ beforeEach(async () => {
   `,
   );
   responses.clear();
-  responses.set("GET challenges/widgets", { result: [widget] });
+  responses.set(widgetSearch, { result: [widget] });
   responses.set(`GET challenges/widgets/${widget.sitekey}`, { result: widget });
   responses.set("POST challenges/widgets", { result: widget });
   responses.set(databaseSearch, { result: [{ name: "veylo-db", uuid: dbId }] });
@@ -119,7 +120,7 @@ async function commands() {
     .map((line) => v.parse(commandSchema, JSON.parse(line)));
 }
 test("creates missing resources, then builds, migrates, and deploys without changing local config", async () => {
-  responses.set("GET challenges/widgets", { result: [] });
+  responses.set(widgetSearch, { result: [] });
   responses.set(databaseSearch, { result: [] });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
   await deploy(root);
@@ -192,6 +193,26 @@ test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
     expect(generated.d1_databases[0].database_id).toBe(dbId);
   },
 );
+test("resolves an existing Turnstile widget on a later search page", async () => {
+  responses.set(widgetSearch, {
+    result: Array.from({ length: 100 }, (_, index) => ({
+      name: `Other-${index}`,
+      sitekey: `0x4other-${index}`,
+      domains: ["other.example.org"],
+    })),
+  });
+  responses.set("GET challenges/widgets?per_page=100&page=2", {
+    result: [widget],
+  });
+  await deploy(root);
+  const generated = v.parse(
+    deploymentConfigSchema,
+    await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+  );
+  expect(generated.vars.TURNSTILE_SITE_KEY).toBe(widget.sitekey);
+  expect(fetchMock.mock.calls).toHaveLength(5);
+  expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+});
 test("resolves an exact database name on a later search page", async () => {
   responses.set(databaseSearch, {
     result: Array.from({ length: 100 }, (_, index) => ({
@@ -255,10 +276,14 @@ test("production settings are used even if the shell contains a development orig
   expect(fetchMock.mock.calls).toHaveLength(4);
 }); // Bun types rejects matchers as void; Promise.resolve still awaits their runtime promise.
 test("Turnstile permission errors or missing secrets stop before build and deployment", async () => {
-  responses.set("GET challenges/widgets", { status: 403 });
+  responses.set(widgetSearch, { status: 403 });
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("API request failed"));
   expect(await commands()).toEqual([]);
-  responses.set("GET challenges/widgets", { result: [widget] });
+  responses.set(widgetSearch, { status: 404 });
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile Widget"));
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  expect(await commands()).toEqual([]);
+  responses.set(widgetSearch, { result: [widget] });
   responses.set(`GET challenges/widgets/${widget.sitekey}`, { result: { ...widget, secret: "" } });
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile"));
   expect(await commands()).toEqual([]);
