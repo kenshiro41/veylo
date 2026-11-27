@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { argon2id } from "hash-wasm";
+import * as v from "valibot";
 import { kdfSchema, envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
 const AES_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
@@ -41,7 +41,12 @@ export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Prom
       data: encode(
         new Uint8Array(
           await crypto.subtle.encrypt(
-            { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: AES_GCM_TAG_BITS },
+            {
+              name: "AES-GCM",
+              iv,
+              additionalData: encoder.encode(aad),
+              tagLength: AES_GCM_TAG_BITS,
+            },
             key,
             plaintext,
           ),

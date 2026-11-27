@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+import * as v from "valibot";
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 declare const Request: typeof WorkerRequest;
 import { Hono } from "hono";
@@ -13,7 +13,11 @@ import {
   type SyncEvent,
 } from "@veylo/shared";
 import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/shared/requests";
-import { logFailure, logOperation, type ObservabilityLogContext } from "../observability/log-failure";
+import {
+  logFailure,
+  logOperation,
+  type ObservabilityLogContext,
+} from "../observability/log-failure";
 import { pushPage, roomName, scopeRoom } from "./page-room";
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
@@ -140,14 +144,11 @@ async function upgradeSocket(c: Ctx, pageId: string) {
   };
   return new Response(response.body, init);
 }
-syncRoutes.get("/api/pages/:id/socket", (c) => upgradeSocket(c, v.parse(idSchema, c.req.param("id"))));
+syncRoutes.get("/api/pages/:id/socket", (c) =>
+  upgradeSocket(c, v.parse(idSchema, c.req.param("id"))),
+);
 syncRoutes.get("/api/sync/socket", (c) => upgradeSocket(c, scopeRoom));
-async function storeImmutableAttachment(
-  c: Ctx,
-  id: string,
-  objectKey: string,
-  asset: Attachment,
-) {
+async function storeImmutableAttachment(c: Ctx, id: string, objectKey: string, asset: Attachment) {
   let currentObjectKey = objectKey;
   const db = accounts(c);
   await db.assertAuthorized(currentSession(c).userId);
@@ -168,12 +169,7 @@ async function storeImmutableAttachment(
   }
   return { objectKey: currentObjectKey, created: !existing };
 }
-async function uploadAttachment(
-  c: Ctx,
-  asset: Attachment,
-  ownerId: string,
-  objectKey: string,
-) {
+async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, objectKey: string) {
   const { id } = asset;
   const userId = currentSession(c).userId;
   const db = accounts(c);

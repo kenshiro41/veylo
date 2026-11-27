@@ -19,7 +19,8 @@ function readDeviceApprovalLink(raw: string): AppLink | undefined {
   const [id, fingerprint] = parts;
   if (
     v.safeParse(idSchema, id).success &&
-    (parts.length === 1 || (parts.length === 2 && v.safeParse(fingerprintSchema, fingerprint).success))
+    (parts.length === 1 ||
+      (parts.length === 2 && v.safeParse(fingerprintSchema, fingerprint).success))
   )
     return { kind: "device-approval", deviceId: id };
 }

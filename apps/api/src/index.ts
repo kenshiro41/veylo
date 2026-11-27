@@ -1,4 +1,3 @@
-import { checkedObject } from "@veylo/shared/validation";
 import { type ScheduledController } from "@cloudflare/workers-types";
 import { type Next, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -9,6 +8,7 @@ import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
 import { turnstileVerifySchema } from "@veylo/shared/requests";
+import { checkedObject } from "@veylo/shared/validation";
 import {
   currentSession,
   type Env,
@@ -22,7 +22,12 @@ import {
   assertRequestOrigin,
 } from "./context";
 import { deviceName } from "./devices/device-name"; // The internal Durable Object fetch uses the Worker's Request constructor.
-import { correlationId, logFailure, logOperation, operationForPath } from "./observability/log-failure";
+import {
+  correlationId,
+  logFailure,
+  logOperation,
+  operationForPath,
+} from "./observability/log-failure";
 export type { Env } from "./context";
 import { accountRoutes } from "./account/account-routes";
 import { authRoutes } from "./auth/auth-routes";
@@ -125,11 +130,16 @@ app.post("/api/turnstile/verify", async (c) => {
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error("Siteverify failed");
-    verification = v.parse(v.nullable(checkedObject({
-        success: v.optional(v.boolean()),
-        hostname: v.optional(v.string()),
-        action: v.optional(v.string()),
-      })), await response.json());
+    verification = v.parse(
+      v.nullable(
+        checkedObject({
+          success: v.optional(v.boolean()),
+          hostname: v.optional(v.string()),
+          action: v.optional(v.string()),
+        }),
+      ),
+      await response.json(),
+    );
   } catch {
     throw new HTTPException(503, { message: "TURNSTILE_UNAVAILABLE" });
   }

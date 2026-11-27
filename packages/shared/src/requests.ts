@@ -1,4 +1,3 @@
-import { checkedObject } from "./validation";
 import * as v from "valibot";
 import {
   deviceKeyGrantSchema,
@@ -16,6 +15,7 @@ import {
   workspaceSchema,
 } from "./index";
 import { envelopeSchema, idSchema } from "./primitives";
+import { checkedObject } from "./validation";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
 // preserves the existing opaque JSON object check without importing its SDK.
@@ -23,7 +23,9 @@ const passkeyResponseSchema = <T>() =>
   v.custom<T>((value) => !!value && typeof value === "object" && !Array.isArray(value));
 const passkeyNameSchema = v.pipe(v.string(), v.trim(), v.maxLength(100));
 
-export const turnstileVerifySchema = checkedObject({ token: v.pipe(v.string(), v.minLength(1), v.maxLength(2048)) });
+export const turnstileVerifySchema = checkedObject({
+  token: v.pipe(v.string(), v.minLength(1), v.maxLength(2048)),
+});
 export type TurnstileVerifyBody = v.InferInput<typeof turnstileVerifySchema>;
 
 export const loginOptionsBodySchema = checkedObject({
@@ -81,16 +83,19 @@ export const passkeyUnlockBodySchema = <T>() =>
     baseVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
     passkeyName: v.optional(passkeyNameSchema),
   });
-export type PasskeyUnlockBody = v.InferOutput<ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>>;
+export type PasskeyUnlockBody = v.InferOutput<
+  ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>
+>;
 
 // Preserve the server's legacy/raw versus wrapped dispatch before applying
 // the branch-specific schema, including malformed bundle/baseVersion values.
 export const passkeyVerifyBodySchema = <T>() =>
   passkeyResponseSchema<
-    T | (v.InferInput<ReturnType<typeof passkeyAddBodySchema<T>>> & {
-      bundle?: unknown;
-      baseVersion?: unknown;
-    })
+    | T
+    | (v.InferInput<ReturnType<typeof passkeyAddBodySchema<T>>> & {
+        bundle?: unknown;
+        baseVersion?: unknown;
+      })
   >();
 
 export const keysUpdateSchema = checkedObject({
@@ -104,7 +109,9 @@ export type KeysUpdateBody = v.InferOutput<typeof keysUpdateSchema>;
 
 export const approveBodySchema = checkedObject({
   targetKeyFingerprint: fingerprintSchema,
-  expectedAccessKeyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1))),
+  expectedAccessKeyVersion: v.optional(
+    v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  ),
   renewApproval: v.optional(v.boolean(), false),
   grant: deviceKeyGrantSchema,
 });
@@ -131,7 +138,11 @@ export type ClaimGrantBody = v.InferInput<typeof claimGrantSchema>;
 export const selfGrantSchema = checkedObject({ grant: deviceKeyGrantSchema });
 export type SelfGrantBody = v.InferInput<typeof selfGrantSchema>;
 
-export const workspaceCreateSchema = checkedObject({ ...v.pick(workspaceSchema.pipe[1], ["id", "ownerId"]).entries, access: workspaceAccessSchema, metadata: envelopeSchema });
+export const workspaceCreateSchema = checkedObject({
+  ...v.pick(workspaceSchema.pipe[1], ["id", "ownerId"]).entries,
+  access: workspaceAccessSchema,
+  metadata: envelopeSchema,
+});
 
 export const workspaceUpdateSchema = checkedObject({ metadata: envelopeSchema });
 // The original client permits nullable metadata from cached Workspace values;
@@ -156,17 +167,36 @@ export const invitationTokenSchema = checkedObject({
 });
 export type InvitationTokenBody = v.InferInput<typeof invitationTokenSchema>;
 
-export const workspaceInvitationCreateSchema = checkedObject({ ...invitationTokenSchema.pipe[1].entries, encryptedKey: envelopeSchema,
+export const workspaceInvitationCreateSchema = checkedObject({
+  ...invitationTokenSchema.pipe[1].entries,
+  encryptedKey: envelopeSchema,
   keyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)), 1),
-  role: v.optional(workspaceRoleSchema, "editor"), });
+  role: v.optional(workspaceRoleSchema, "editor"),
+});
 // Keep the client's explicit keyVersion/role while accepting legacy omissions
 // at the server boundary.
 export type WorkspaceInvitationCreateBody = v.InferOutput<typeof workspaceInvitationCreateSchema>;
 
-export const workspaceJoinSchema = checkedObject({ ...invitationTokenSchema.pipe[1].entries, access: workspaceAccessSchema });
+export const workspaceJoinSchema = checkedObject({
+  ...invitationTokenSchema.pipe[1].entries,
+  access: workspaceAccessSchema,
+});
 export type WorkspaceJoinBody = v.InferInput<typeof workspaceJoinSchema>;
 
-export const syncCursorSchema = v.pipe(v.unknown(), v.transform((input) => { try { return Number(input); } catch { return NaN; } }), v.number(), v.finite(), v.safeInteger(), v.minValue(0));
+export const syncCursorSchema = v.pipe(
+  v.unknown(),
+  v.transform((input) => {
+    try {
+      return Number(input);
+    } catch {
+      return NaN;
+    }
+  }),
+  v.number(),
+  v.finite(),
+  v.safeInteger(),
+  v.minValue(0),
+);
 export const syncStreamSchema = v.optional(v.union([v.literal("navigation"), idSchema]));
 export const syncWorkspaceSchema = v.optional(idSchema);
 export type SyncCursor = v.InferOutput<typeof syncCursorSchema>;

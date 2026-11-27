@@ -1,6 +1,6 @@
-import * as v from "valibot";
 import { BlockNoteEditor } from "@blocknote/core";
 import { _blocksToProsemirrorNode, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
+import * as v from "valibot";
 import { prosemirrorToYXmlFragment } from "y-prosemirror";
 import * as Y from "yjs";
 import { itemSchema, type Item } from "@veylo/core";
@@ -20,7 +20,8 @@ export interface PageDocument {
   storedRevision?: string;
 }
 let converter: BlockNoteEditor | undefined;
-const maxContentLength = encryptedItemSchema.pipe[1].entries.content.pipe[1].entries.data.pipe[1].requirement;
+const maxContentLength =
+  encryptedItemSchema.pipe[1].entries.content.pipe[1].entries.data.pipe[1].requirement;
 const itemFields = v.keyof(itemSchema.pipe[1]).options;
 const editor = () => (converter ??= BlockNoteEditor.create());
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -62,7 +63,11 @@ function assertSnapshotState(
 ): asserts state is { v: 1 | 2; base: string; state: string } {
   if (!isRecord(state)) throw new Error("CRDT の形式が不正です");
   const { v: version, base, state: bytes } = state;
-  if ((version !== 1 && version !== 2) || !v.safeParse(idSchema, base).success || !validSnapshotBytes(bytes))
+  if (
+    (version !== 1 && version !== 2) ||
+    !v.safeParse(idSchema, base).success ||
+    !validSnapshotBytes(bytes)
+  )
     throw new Error("CRDT の形式が不正です");
 }
 function validSnapshotBytes(state: unknown): state is string {

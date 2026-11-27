@@ -1,7 +1,7 @@
-import * as v from "valibot";
 import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, useState } from "react";
+import * as v from "valibot";
 import { useVault, inviteToWorkspace, stopSharing } from "@/application/vault.client";
 import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
 import { Field } from "@/ui/components.client";

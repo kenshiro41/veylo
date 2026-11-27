@@ -18,6 +18,7 @@ import {
   registerRecoveryVerifySchema,
 } from "@veylo/shared/requests";
 import { type AppEnv, type Ctx, accounts, currentSession, recent } from "../context";
+import { logOperation } from "../observability/log-failure";
 import { grantOptions, claimGrant, selfGrant } from "./device-grant-routes";
 import {
   assertDeviceProof,
@@ -27,7 +28,6 @@ import {
   issueChallenge,
 } from "./device-proof";
 import { deviceRoomName, deviceRoomPath, notifyDeviceRoom } from "./device-room";
-import { logOperation } from "../observability/log-failure";
 
 export const deviceRoutes = new Hono<AppEnv>();
 

@@ -1,6 +1,6 @@
-import * as v from "valibot";
 import { BlockNoteEditor } from "@blocknote/core";
 import { Unzip, UnzipInflate } from "fflate";
+import * as v from "valibot";
 import {
   importContentRewriter,
   importLinkResolver,

@@ -1,4 +1,3 @@
-import { checkedObject } from "@veylo/shared/validation";
 import * as v from "valibot";
 import {
   requireValue,
@@ -11,6 +10,7 @@ import {
   type Attachment,
   type Workspace,
 } from "@veylo/shared";
+import { checkedObject } from "@veylo/shared/validation";
 import { decryptItem } from "./items";
 import {
   compressBytes,

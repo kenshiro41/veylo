@@ -28,8 +28,8 @@ export default defineConfig({
               new URL("./dist/client/_headers", import.meta.url),
               prerenderHeaders(
                 html,
-                v.parse(deploymentConfigSchema, Bun.JSONC.parse(readFileSync(configPath, "utf8"))).vars
-                  .APP_ORIGIN,
+                v.parse(deploymentConfigSchema, Bun.JSONC.parse(readFileSync(configPath, "utf8")))
+                  .vars.APP_ORIGIN,
                 posthogHost,
               ),
             );

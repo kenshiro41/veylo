@@ -1,6 +1,6 @@
-import * as v from "valibot";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
+import * as v from "valibot";
 import { report, switchWorkspace, useVault } from "@/application/vault.client";
 import { type getRouter } from "@/router";
 import { idSchema } from "@veylo/shared";

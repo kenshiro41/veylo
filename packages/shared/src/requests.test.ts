@@ -138,7 +138,10 @@ it("keeps grant limits and optional/default device fields", () => {
   expect(v.parse(approveBodySchema, approval)).toEqual({ ...approval, renewApproval: false });
   expect(v.safeParse(approveBodySchema, { ...approval, renewApproval: null }).success).toBe(false);
   const recovery = { deviceProof, recoverySignature: deviceProof.signature };
-  expect(v.parse(recoverVerifySchema, recovery)).toEqual({ ...recovery, revokeOtherDevices: false });
+  expect(v.parse(recoverVerifySchema, recovery)).toEqual({
+    ...recovery,
+    revokeOtherDevices: false,
+  });
   expect(
     v.parse(recoverVerifySchema, { ...recovery, revokeOtherDevices: true }).revokeOtherDevices,
   ).toBe(true);
@@ -146,7 +149,8 @@ it("keeps grant limits and optional/default device fields", () => {
   const registerRecovery = { ...recovery, recoveryPublicKey: fingerprint };
   expect(v.parse(registerRecoveryVerifySchema, registerRecovery)).toEqual(registerRecovery);
   expect(
-    v.safeParse(registerRecoveryVerifySchema, { ...registerRecovery, recoveryPublicKey: "" }).success,
+    v.safeParse(registerRecoveryVerifySchema, { ...registerRecovery, recoveryPublicKey: "" })
+      .success,
   ).toBe(false);
   expect(v.parse(claimGrantSchema, { deviceProof })).toEqual({ deviceProof });
   expect(v.safeParse(claimGrantSchema, {}).success).toBe(false);
@@ -157,24 +161,33 @@ it("keeps grant limits and optional/default device fields", () => {
 it("preserves stricter workspace requests and invitation defaults", () => {
   const workspace = { id, ownerId: id, access, metadata: manifest };
   expect(v.parse(workspaceCreateSchema, { ...workspace, role: "viewer" })).toEqual(workspace);
-  expect(v.safeParse(workspaceCreateSchema, { ...workspace, access: undefined }).success).toBe(false);
+  expect(v.safeParse(workspaceCreateSchema, { ...workspace, access: undefined }).success).toBe(
+    false,
+  );
   expect(v.parse(workspaceUpdateSchema, { metadata: manifest })).toEqual({ metadata: manifest });
   expect(v.safeParse(workspaceUpdateSchema, { metadata: null }).success).toBe(false);
   const stop = { access, metadata: manifest, baseVersion: 100 };
   expect(v.parse(workspaceStopSharingSchema, stop)).toEqual(stop);
-  expect(v.safeParse(workspaceStopSharingSchema, { ...stop, baseVersion: 101 }).success).toBe(false);
+  expect(v.safeParse(workspaceStopSharingSchema, { ...stop, baseVersion: 101 }).success).toBe(
+    false,
+  );
   expect(v.parse(workspaceMemberUpdateSchema, { role: "viewer" })).toEqual({ role: "viewer" });
   expect(v.safeParse(workspaceMemberUpdateSchema, { role: "owner" }).success).toBe(false);
   expect(v.parse(invitationTokenSchema, invitation)).toEqual(invitation);
   expect(v.safeParse(invitationTokenSchema, { ...invitation, token: "" }).success).toBe(false);
-  expect(v.parse(workspaceJoinSchema, { ...invitation, access })).toEqual({ ...invitation, access });
+  expect(v.parse(workspaceJoinSchema, { ...invitation, access })).toEqual({
+    ...invitation,
+    access,
+  });
   const create = { ...invitation, encryptedKey: manifest };
   expect(v.parse(workspaceInvitationCreateSchema, create)).toEqual({
     ...create,
     keyVersion: 1,
     role: "editor",
   });
-  expect(v.safeParse(workspaceInvitationCreateSchema, { ...create, role: null }).success).toBe(false);
+  expect(v.safeParse(workspaceInvitationCreateSchema, { ...create, role: null }).success).toBe(
+    false,
+  );
 });
 
 it("preserves Turnstile limits and sync query coercion", () => {

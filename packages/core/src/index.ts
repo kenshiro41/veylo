@@ -1,13 +1,19 @@
-import { checkedObject } from "@veylo/shared/validation";
 import * as v from "valibot";
 import { idSchema, requireValue } from "@veylo/shared";
+import { checkedObject } from "@veylo/shared/validation";
 export type { ItemRepository } from "./repository";
 export const itemSchema = checkedObject({
   id: idSchema,
   kind: v.literal("notes"),
   title: v.pipe(v.string(), v.maxLength(300)),
   icon: v.pipe(v.string(), v.maxLength(16)),
-  tags: v.pipe(v.array(v.pipe(v.string(), v.maxLength(40, "タグ名は40文字以内で入力してください。"))), v.maxLength(20, "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。")),
+  tags: v.pipe(
+    v.array(v.pipe(v.string(), v.maxLength(40, "タグ名は40文字以内で入力してください。"))),
+    v.maxLength(
+      20,
+      "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+    ),
+  ),
   parentId: v.nullable(idSchema),
   favorite: v.boolean(),
   order: v.optional(v.pipe(v.number(), v.finite()), 0),

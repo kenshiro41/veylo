@@ -86,7 +86,10 @@ export function parseApprovalRequest(input: string): ApprovalRequest | undefined
 }
 
 export async function loadApprovalRequest(session: Session): Promise<ApprovalRequest | undefined> {
-  return v.parse(v.optional(approvalRequestSchema), (await db.meta.get(requestKey(session)))?.value);
+  return v.parse(
+    v.optional(approvalRequestSchema),
+    (await db.meta.get(requestKey(session)))?.value,
+  );
 }
 
 export function prepareApprovalRequest(

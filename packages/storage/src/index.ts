@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { Dexie, type EntityTable } from "dexie";
+import * as v from "valibot";
 import {
   eventSchema,
   idSchema,
@@ -40,7 +40,9 @@ function parseQuarantinedAttachment(value: unknown): QuarantinedAttachment {
 const quarantineVersionSchema = v.optional(
   v.pipe(
     recordSchema,
-    v.transform((entry) => ({ version: v.parse(eventSchema.pipe[0].pipe[1].entries.version, entry.version) })),
+    v.transform((entry) => ({
+      version: v.parse(eventSchema.pipe[0].pipe[1].entries.version, entry.version),
+    })),
   ),
 );
 

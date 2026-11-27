@@ -1,6 +1,6 @@
-import * as v from "valibot";
 import type { Page, BrowserContext, Request } from "@playwright/test";
 import { test, expect } from "@playwright/test";
+import * as v from "valibot";
 import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
 import { requireValue } from "../fixtures/required";
 import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
@@ -40,7 +40,8 @@ async function publishWorkspaceInvitation(page: Page) {
   await passkey(page);
   await register(page, recovery);
   const personalId = requireValue(
-    v.parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body)
+    v
+      .parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body)
       .find((workspace) => !workspace.access),
   ).id;
   await page.getByLabel("ページタイトル").fill("所有者の個人メモ");
@@ -52,7 +53,8 @@ async function publishWorkspaceInvitation(page: Page) {
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
   await expect(page.locator(".workspace-select button")).toHaveText("チームA");
   const sharedId = requireValue(
-    v.parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body)
+    v
+      .parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body)
       .find((workspace) => workspace.id !== personalId),
   ).id;
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
@@ -214,7 +216,8 @@ async function revokeAndRenewWorkspaceInvitation({
   await page.getByLabel("ページタイトル").fill("共有停止後のメモ");
   await expect
     .poll(async () =>
-      v.parse(pullSchema, (await api(page, `/sync?workspace=${sharedId}`)).body)
+      v
+        .parse(pullSchema, (await api(page, `/sync?workspace=${sharedId}`)).body)
         .events.some((event) => event.item.keyVersion === 2),
     )
     .toBe(true);

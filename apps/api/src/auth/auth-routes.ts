@@ -1,4 +1,3 @@
-import * as v from "valibot";
 import {
   generateAuthenticationOptions,
   verifyAuthenticationResponse,
@@ -7,11 +6,10 @@ import {
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
 import { type DeviceProof } from "@veylo/shared";
 import { authVerifyBodySchema, loginOptionsBodySchema } from "@veylo/shared/requests";
-import { authPasskeyRoutes } from "./auth-passkey-routes";
-import { registerOptions, registerVerify } from "./auth-registration";
 import {
   currentSession,
   type AppEnv,
@@ -31,6 +29,8 @@ import {
   issueChallenge,
 } from "../devices/device-proof";
 import { notifyDeviceRoom } from "../devices/device-room";
+import { authPasskeyRoutes } from "./auth-passkey-routes";
+import { registerOptions, registerVerify } from "./auth-registration";
 
 export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);

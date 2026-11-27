@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { and, eq, sql } from "drizzle-orm";
+import * as v from "valibot";
 import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { D1DeviceRepository } from "./device-accounts";
 import { users, sessions, passkeys } from "./schema";

@@ -261,7 +261,9 @@ it("uses filename titles, truncates headings, and resolves safe local and extern
     "https://example.org",
   ])
     expect(blocks).toContain(link);
-  expect(child.blocks.filter((block) => v.parse(recordSchema, block).type === "file")).toHaveLength(2);
+  expect(child.blocks.filter((block) => v.parse(recordSchema, block).type === "file")).toHaveLength(
+    2,
+  );
   expect(data.warnings).toEqual(
     expect.arrayContaining([
       expect.stringContaining("missing.md") as unknown,

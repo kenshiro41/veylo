@@ -115,7 +115,8 @@ export const api = {
     },
     keys: {
       get: async (signal?: AbortSignal) => v.parse(keyResponseSchema, await get("/keys", signal)),
-      update: async (body: KeysUpdateBody) => v.parse(keyVersionSchema, await request("/keys", body)),
+      update: async (body: KeysUpdateBody) =>
+        v.parse(keyVersionSchema, await request("/keys", body)),
     },
     devices: {
       list: async (signal?: AbortSignal) =>
@@ -146,7 +147,8 @@ export const api = {
       },
     },
     sessions: {
-      list: async (signal?: AbortSignal) => v.parse(sessionListSchema, await get("/sessions", signal)),
+      list: async (signal?: AbortSignal) =>
+        v.parse(sessionListSchema, await get("/sessions", signal)),
       revoke: async () => {
         await request("/sessions/revoke", {});
       },
@@ -189,7 +191,10 @@ export const api = {
       },
       members: {
         list: async (workspaceId: string, signal?: AbortSignal) =>
-          v.parse(v.array(workspaceMemberSchema), await get(`/workspaces/${workspaceId}/members`, signal)),
+          v.parse(
+            v.array(workspaceMemberSchema),
+            await get(`/workspaces/${workspaceId}/members`, signal),
+          ),
         update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },

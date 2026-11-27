@@ -1,6 +1,6 @@
-import * as v from "valibot";
 import type { Page, Browser, CDPSession, BrowserContext } from "@playwright/test";
 import { test, expect } from "@playwright/test";
+import * as v from "valibot";
 import { unlock, encryptAttachment, decryptAttachment } from "../../packages/crypto/src/index";
 import {
   keyResponseSchema,

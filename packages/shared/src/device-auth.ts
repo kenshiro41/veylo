@@ -1,10 +1,20 @@
-import { checkedObject, checkedVariant } from "./validation";
 import * as v from "valibot";
 import { type Envelope, envelopeSchema, idSchema } from "./primitives";
+import { checkedObject, checkedVariant } from "./validation";
 
-export const devicePublicKeySchema = v.pipe(v.string(), v.minLength(40), v.maxLength(256), v.regex(/^[A-Za-z0-9_-]+$/));
+export const devicePublicKeySchema = v.pipe(
+  v.string(),
+  v.minLength(40),
+  v.maxLength(256),
+  v.regex(/^[A-Za-z0-9_-]+$/),
+);
 
-export const signatureSchema = v.pipe(v.string(), v.minLength(64), v.maxLength(160), v.regex(/^[A-Za-z0-9_-]+$/));
+export const signatureSchema = v.pipe(
+  v.string(),
+  v.minLength(64),
+  v.maxLength(160),
+  v.regex(/^[A-Za-z0-9_-]+$/),
+);
 
 export const fingerprintSchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 

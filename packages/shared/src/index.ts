@@ -1,4 +1,3 @@
-import { checkedObject, checkedLooseObject, checkedVariant, stringRecordSchema } from "./validation";
 import * as v from "valibot";
 import {
   devicePublicKeySchema,
@@ -8,6 +7,12 @@ import {
 } from "./device-auth";
 import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
 import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+import {
+  checkedObject,
+  checkedLooseObject,
+  checkedVariant,
+  stringRecordSchema,
+} from "./validation";
 export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = checkedObject({
@@ -22,29 +27,43 @@ const wrappedVaultSchema = checkedObject({
   master: envelopeSchema,
   recovery: envelopeSchema,
 });
-export const vaultKeySchema = checkedObject({ ...wrappedVaultSchema.pipe[1].entries, id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
+export const vaultKeySchema = checkedObject({
+  ...wrappedVaultSchema.pipe[1].entries,
+  id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
   kind: v.picklist(["notes", "passwords"]),
-  previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []), });
-const keyEnvelopeSchema = checkedObject({ ...envelopeSchema.pipe[1].entries, data: v.pipe(b64, v.length(64)) });
+  previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []),
+});
+const keyEnvelopeSchema = checkedObject({
+  ...envelopeSchema.pipe[1].entries,
+  data: v.pipe(b64, v.length(64)),
+});
 const passkeyAccessSchema = checkedObject({
   v: v.literal(1),
   keyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1))),
   recovery: keyEnvelopeSchema,
-  credentials: v.pipe(v.array(checkedObject({ id: credentialIdSchema, key: keyEnvelopeSchema })), v.minLength(0), v.maxLength(16), v.check((entries) => new Set(entries.map(({ id }) => id)).size === entries.length)),
+  credentials: v.pipe(
+    v.array(checkedObject({ id: credentialIdSchema, key: keyEnvelopeSchema })),
+    v.minLength(0),
+    v.maxLength(16),
+    v.check((entries) => new Set(entries.map(({ id }) => id)).size === entries.length),
+  ),
 });
-export const keyBundleSchema = v.pipe(checkedObject({
+export const keyBundleSchema = v.pipe(
+  checkedObject({
     v: v.literal(1),
     id: idSchema,
     kdf: v.nullable(kdfSchema),
     vaults: v.pipe(v.array(vaultKeySchema), v.minLength(1), v.maxLength(2)),
     passkeyAccess: v.optional(passkeyAccessSchema),
-  }), v.check(
+  }),
+  v.check(
     (b) =>
       (b.kdf === null) === Boolean(b.passkeyAccess) &&
       b.vaults.some((vault) => vault.kind === "notes") &&
       new Set(b.vaults.map((vault) => vault.kind)).size === b.vaults.length &&
       new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length,
-  ));
+  ),
+);
 export type KeyBundle = v.InferOutput<typeof keyBundleSchema>;
 function sameRecoveryEnvelope(previous: Envelope, next?: Envelope) {
   return next?.iv === previous.iv && next.data === previous.data;
@@ -78,7 +97,10 @@ export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
     );
   });
 }
-export const pageMetadataSchema = checkedObject({ ...envelopeSchema.pipe[1].entries, data: v.pipe(b64, v.maxLength(8192)) });
+export const pageMetadataSchema = checkedObject({
+  ...envelopeSchema.pipe[1].entries,
+  data: v.pipe(b64, v.maxLength(8192)),
+});
 export const encryptedItemSchema = checkedObject({
   id: idSchema,
   vaultId: idSchema,
@@ -89,22 +111,41 @@ export const encryptedItemSchema = checkedObject({
   deleted: v.boolean(),
   navigation: v.optional(pageMetadataSchema),
   wrappedKey: envelopeSchema,
-  content: checkedObject({ ...envelopeSchema.pipe[1].entries, data: v.pipe(b64, v.maxLength(1_000_000, "ページが大きすぎます。複数のページに分けてください。")), }),
+  content: checkedObject({
+    ...envelopeSchema.pipe[1].entries,
+    data: v.pipe(
+      b64,
+      v.maxLength(1_000_000, "ページが大きすぎます。複数のページに分けてください。"),
+    ),
+  }),
 });
 export type EncryptedItem = v.InferOutput<typeof encryptedItemSchema>;
-export const mutationSchema = v.pipe(checkedObject({ id: idSchema, baseVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)), item: encryptedItemSchema }), v.check((m) => m.id === m.item.revisionId));
+export const mutationSchema = v.pipe(
+  checkedObject({
+    id: idSchema,
+    baseVersion: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+    item: encryptedItemSchema,
+  }),
+  v.check((m) => m.id === m.item.revisionId),
+);
 export type Mutation = v.InferOutput<typeof mutationSchema>;
-export const eventSchema = v.pipe(checkedObject({
+export const eventSchema = v.pipe(
+  checkedObject({
     cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
     mutationId: idSchema,
     version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
     item: encryptedItemSchema,
-  }), v.check((e) => e.mutationId === e.item.revisionId));
+  }),
+  v.check((e) => e.mutationId === e.item.revisionId),
+);
 export type SyncEvent = v.InferOutput<typeof eventSchema>;
 export const navigationEventSchema = checkedObject({
   cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
   version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
-  page: checkedObject({ ...v.pick(encryptedItemSchema.pipe[1], ["id", "vaultId", "keyVersion", "deleted"]).entries, navigation: pageMetadataSchema }),
+  page: checkedObject({
+    ...v.pick(encryptedItemSchema.pipe[1], ["id", "vaultId", "keyVersion", "deleted"]).entries,
+    navigation: pageMetadataSchema,
+  }),
 });
 export type NavigationEvent = v.InferOutput<typeof navigationEventSchema>;
 export const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
@@ -156,14 +197,19 @@ export type WorkspaceMember = v.InferOutput<typeof workspaceMemberSchema>;
 export const workspaceSchema = checkedObject({
   id: idSchema,
   ownerId: idSchema,
-  keyVersion: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1), v.maxValue(101))),
+  keyVersion: v.optional(
+    v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1), v.maxValue(101)),
+  ),
   revoked: v.optional(v.boolean()),
   metadata: v.nullable(envelopeSchema),
   access: v.optional(workspaceAccessSchema),
   role: v.optional(workspaceRoleSchema),
 });
 export type Workspace = v.InferOutput<typeof workspaceSchema>;
-export const workspaceInvitationPreviewSchema = checkedObject({ ...workspaceSchema.pipe[1].entries, encryptedKey: envelopeSchema, });
+export const workspaceInvitationPreviewSchema = checkedObject({
+  ...workspaceSchema.pipe[1].entries,
+  encryptedKey: envelopeSchema,
+});
 export type WorkspaceInvitationPreview = v.InferOutput<typeof workspaceInvitationPreviewSchema>;
 export const syncStatusSchema = checkedObject({
   type: v.literal("status"),
@@ -172,7 +218,12 @@ export const syncStatusSchema = checkedObject({
   keys: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u)),
   workspaces: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u)),
   workspaceList: v.optional(v.array(workspaceSchema)),
-  page: v.optional(checkedObject({ id: idSchema, version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)) })),
+  page: v.optional(
+    checkedObject({
+      id: idSchema,
+      version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0)),
+    }),
+  ),
 });
 export type SyncStatus = v.InferOutput<typeof syncStatusSchema>;
 const savedSchema = checkedObject({
@@ -193,13 +244,20 @@ export const pageSocketMessageSchema = checkedVariant("type", [
     previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
   }),
   v.object({ type: v.literal("history"), id: idSchema, history: streamPageSchema }),
-  v.object({ type: v.literal("sync"), pageId: idSchema, cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)) }),
-  v.pipe(v.object({
+  v.object({
+    type: v.literal("sync"),
+    pageId: idSchema,
+    cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+  }),
+  v.pipe(
+    v.object({
       type: v.literal("ack"),
       mutationId: idSchema,
       event: eventSchema,
       previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
-    }), v.check((ack) => ack.mutationId === ack.event.mutationId)),
+    }),
+    v.check((ack) => ack.mutationId === ack.event.mutationId),
+  ),
   v.object({
     type: v.literal("error"),
     mutationId: v.optional(idSchema),
@@ -214,7 +272,10 @@ export const pullSchema = checkedObject({
   more: v.boolean(),
 });
 export type PullPage = v.InferOutput<typeof pullSchema>;
-export type StreamUpdate = Extract<v.InferOutput<typeof pageSocketMessageSchema>, { type: "update" }>;
+export type StreamUpdate = Extract<
+  v.InferOutput<typeof pageSocketMessageSchema>,
+  { type: "update" }
+>;
 export async function syncFingerprint(value: unknown) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -227,7 +288,12 @@ export function workspaceFingerprint(workspaces: Workspace[]) {
     workspaces.filter((entry) => !entry.revoked).toSorted((a, b) => a.id.localeCompare(b.id)),
   );
 }
-export const workspaceNameSchema = v.pipe(v.string(), v.trim(), v.minLength(1, "名前を入力してください"), v.maxLength(100, "名前は100文字以内にしてください"));
+export const workspaceNameSchema = v.pipe(
+  v.string(),
+  v.trim(),
+  v.minLength(1, "名前を入力してください"),
+  v.maxLength(100, "名前は100文字以内にしてください"),
+);
 export const backupSchema = checkedObject({
   format: v.literal("veylo-backup"),
   version: v.literal(1),
@@ -272,7 +338,9 @@ export const keyResponseSchema = checkedObject({
   version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
 });
 export type KeyResponse = v.InferOutput<typeof keyResponseSchema>;
-export const keyVersionSchema = checkedObject({ version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)) });
+export const keyVersionSchema = checkedObject({
+  version: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+});
 export type KeyVersion = v.InferOutput<typeof keyVersionSchema>;
 export const passkeySummarySchema = checkedObject({
   id: credentialIdSchema,
@@ -296,14 +364,23 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
-export const loginOptionsResponseSchema = checkedLooseObject({ ...authenticationOptionsSchema.pipe[1].entries, deviceId: idSchema,
+export const loginOptionsResponseSchema = checkedLooseObject({
+  ...authenticationOptionsSchema.pipe[1].entries,
+  deviceId: idSchema,
   newDevice: v.optional(v.boolean()),
-  enrollDeviceKey: v.optional(v.boolean()), });
+  enrollDeviceKey: v.optional(v.boolean()),
+});
 export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSchema>;
-export const registerOptionsResponseSchema = checkedLooseObject({ ...registrationOptionsSchema.pipe[1].entries, deviceId: idSchema, });
+export const registerOptionsResponseSchema = checkedLooseObject({
+  ...registrationOptionsSchema.pipe[1].entries,
+  deviceId: idSchema,
+});
 export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
-export const reauthOptionsResponseSchema = checkedLooseObject({ ...authenticationOptionsSchema.pipe[1].entries, deviceId: idSchema,
-  enrollDeviceKey: v.optional(v.boolean()), });
+export const reauthOptionsResponseSchema = checkedLooseObject({
+  ...authenticationOptionsSchema.pipe[1].entries,
+  deviceId: idSchema,
+  enrollDeviceKey: v.optional(v.boolean()),
+});
 export type ReauthOptionsResponse = v.InferOutput<typeof reauthOptionsResponseSchema>;
 export const sessionListSchema = v.array(v.unknown());
 export function requireValue<T>(value: T | null | undefined): T {

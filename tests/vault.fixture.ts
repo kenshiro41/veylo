@@ -39,7 +39,11 @@ export function mockApi(
     return data;
   };
   const pullResponse = (path: string, data: unknown) => {
-    if (path.startsWith("/api/sync?") && events.length && !v.parse(pullSchema, data).events.length) {
+    if (
+      path.startsWith("/api/sync?") &&
+      events.length &&
+      !v.parse(pullSchema, data).events.length
+    ) {
       const query = new URL(path, location.origin).searchParams;
       const cursor = Number(query.get("cursor"));
       const vaultId = query.get("workspace") ?? initial.bundle.vaults[0].id;

@@ -1,8 +1,8 @@
-import * as v from "valibot";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { db, lockVault, openVault, save, useVault } from "@/application/vault.client";

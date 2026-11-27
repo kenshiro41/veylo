@@ -1,4 +1,3 @@
-import * as v from "valibot";
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -6,6 +5,7 @@ import {
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import {
   credentialIdSchema,
   type KeyBundle,
@@ -18,7 +18,15 @@ import {
   passkeyUnlockBodySchema,
   passkeyVerifyBodySchema,
 } from "@veylo/shared/requests";
-import { type AppEnv, type Ctx, accounts, base64, cookie, currentSession, recent } from "../context";
+import {
+  type AppEnv,
+  type Ctx,
+  accounts,
+  base64,
+  cookie,
+  currentSession,
+  recent,
+} from "../context";
 import { consumeChallenge, issueChallenge } from "../devices/device-proof";
 
 export const authPasskeyRoutes = new Hono<AppEnv>();

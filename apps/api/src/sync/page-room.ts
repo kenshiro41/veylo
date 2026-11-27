@@ -1,24 +1,23 @@
-import * as v from "valibot";
 import {
   type Response as WorkerResponse,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
-// These globals exist in workerd; importing their types leaves browser/Bun globals intact.
+import * as v from "valibot";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
-  requireValue,
   type Mutation,
+  type StreamRequest,
   type SyncEvent,
   idSchema,
+  isRecord,
   keyBundleSchema,
   mutationSchema,
+  requireValue,
+  streamRequestSchema,
   syncFingerprint,
   workspaceFingerprint,
   workspaceSchema,
-  streamRequestSchema,
-  type StreamRequest,
-  isRecord,
 } from "@veylo/shared";
 import {
   handleDeviceRoomFetch,
@@ -47,11 +46,11 @@ import {
   workspaceNotification,
 } from "./page-room-protocol";
 export {
+  roomName,
+  scopeRoom,
   type RoomContext,
   type RoomRequest,
   type RoomSocket,
-  roomName,
-  scopeRoom,
 } from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.

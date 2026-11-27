@@ -109,7 +109,9 @@ it.each([
   { data: null },
   { data: "a b" },
 ])("rejects malformed envelopes %j", (change) => {
-  expect(v.safeParse(envelopeSchema, { ...encryptedItem().content, ...change }).success).toBe(false);
+  expect(v.safeParse(envelopeSchema, { ...encryptedItem().content, ...change }).success).toBe(
+    false,
+  );
 });
 it.each([
   { keyVersion: 0 },
@@ -394,9 +396,9 @@ it("formats verification codes without ambiguous characters and validates device
     type: "approval",
     status: "approved",
   });
-  expect(v.safeParse(deviceSocketMessageSchema, { type: "approval", status: "pending" }).success).toBe(
-    false,
-  );
+  expect(
+    v.safeParse(deviceSocketMessageSchema, { type: "approval", status: "pending" }).success,
+  ).toBe(false);
   expect(v.safeParse(deviceSocketMessageSchema, { type: "unknown" }).success).toBe(false);
 });
 

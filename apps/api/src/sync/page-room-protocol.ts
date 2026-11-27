@@ -1,8 +1,8 @@
-import { checkedObject } from "@veylo/shared/validation";
 import { type WebSocket } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { type Mutation, eventSchema, idSchema } from "@veylo/shared";
+import { checkedObject } from "@veylo/shared/validation";
 
 export interface RoomSocket {
   send(message: string): void;
@@ -26,11 +26,17 @@ export const connectionSchema = checkedObject({
   subscribedPage: v.optional(v.nullable(idSchema)),
   selection: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1))),
 });
-export const notificationSchema = checkedObject({ ...connectionSchema.pipe[1].entries, cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
+export const notificationSchema = checkedObject({
+  ...connectionSchema.pipe[1].entries,
+  cursor: v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(1)),
   itemId: v.optional(idSchema),
   event: v.optional(eventSchema),
-  previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))), });
-export const workspaceNotification = checkedObject({ ...connectionSchema.pipe[1].entries, type: v.literal("workspace") });
+  previous: v.optional(v.pipe(v.number(), v.finite(), v.safeInteger(), v.minValue(0))),
+});
+export const workspaceNotification = checkedObject({
+  ...connectionSchema.pipe[1].entries,
+  type: v.literal("workspace"),
+});
 export type RoomRequest = {
   url: string;
   method: string;

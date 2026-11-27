@@ -1,5 +1,5 @@
-import { expect, it, vi } from "vite-plus/test";
 import * as v from "valibot";
+import { expect, it, vi } from "vite-plus/test";
 import {
   backup,
   createWorkspace,
@@ -45,7 +45,10 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   const item = { ...createItem(), title: "personal only" };
   await save(item);
   const shared = await newWorkspace(initial.bundle, initial.keys, "チーム");
-  const cached = v.parse(v.array(workspaceSchema), requireValue(await db.meta.get("workspaces")).value);
+  const cached = v.parse(
+    v.array(workspaceSchema),
+    requireValue(await db.meta.get("workspaces")).value,
+  );
   await db.meta.put({ key: "workspaces", value: [...cached, shared] });
   await lockVault();
   expect(useVault.getState().workspaces).toEqual([]);
@@ -258,7 +261,10 @@ it("creates, renames and invites to a shared workspace, then joins with another 
     if (path.startsWith("/api/sync")) return { events: [], cursor: 0, more: false };
     if (path === "/api/workspaces") created = v.parse(workspaceSchema, body);
     if (path.endsWith("/invitations"))
-      invitation = v.parse(checkedObject({ id: idSchema, token: v.string(), encryptedKey: envelopeSchema }), body);
+      invitation = v.parse(
+        checkedObject({ id: idSchema, token: v.string(), encryptedKey: envelopeSchema }),
+        body,
+      );
     if (path === "/api/workspaces/invitations/preview")
       return { ...created, encryptedKey: requireValue(invitation).encryptedKey };
     return {};

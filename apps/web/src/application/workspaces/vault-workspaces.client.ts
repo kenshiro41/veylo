@@ -41,7 +41,10 @@ export class VaultWorkspaces {
     return v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
   };
   fetchWorkspaces = async () => {
-    const pending = v.parse(v.optional(workspaceSchema), (await db.meta.get("workspaceNamePending"))?.value);
+    const pending = v.parse(
+      v.optional(workspaceSchema),
+      (await db.meta.get("workspaceNamePending"))?.value,
+    );
     if (pending) {
       await api.v1.workspaces.update(pending.id, { metadata: pending.metadata });
       await db.meta.delete("workspaceNamePending");

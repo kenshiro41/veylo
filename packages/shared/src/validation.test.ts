@@ -33,7 +33,9 @@ it("preserves string records while rejecting arrays and non-plain objects", () =
   for (const value of [[], new Date(), new Map(), { [Symbol("key")]: 1 }]) {
     expect(v.safeParse(recordSchema, value).success).toBe(false);
   }
-  expect(v.parse(recordSchema, JSON.parse('{"__proto__":{"polluted":true},"ok":1}'))).toEqual({ ok: 1 });
+  expect(v.parse(recordSchema, JSON.parse('{"__proto__":{"polluted":true},"ok":1}'))).toEqual({
+    ok: 1,
+  });
 });
 
 it("maintains UUID and numeric coercion boundaries", () => {

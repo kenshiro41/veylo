@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { type Browser, type CDPSession, expect, type Page, test } from "@playwright/test";
+import * as v from "valibot";
 import {
   deviceGrantClaimResponseSchema,
   deviceSchema,
@@ -180,7 +180,8 @@ test("synced passkey multi-device login, rejection, mutual approval, per-device 
   await expect(page.locator(".bn-editor")).toContainText("端末2リアルタイム");
 
   expect(
-    v.parse(v.array(deviceSchema), (await api(page, "/devices")).body)
+    v
+      .parse(v.array(deviceSchema), (await api(page, "/devices")).body)
       .some((d) => d.id === rejected.deviceId && d.status === "rejected"),
   ).toBe(true);
   await device2.ctx.close();

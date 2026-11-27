@@ -1,7 +1,7 @@
-import * as v from "valibot";
 import type { Request as WorkerRequest } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { requireValue, idSchema, type WorkspaceAccess } from "@veylo/shared";
 import {
@@ -117,8 +117,10 @@ async function notifyWorkspace(c: Ctx, workspaceId?: string) {
 }
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = v.parse(idSchema, c.req.param("id"));
-  const { id, token, encryptedKey, keyVersion, role } =
-    v.parse(workspaceInvitationCreateSchema, await c.req.json());
+  const { id, token, encryptedKey, keyVersion, role } = v.parse(
+    workspaceInvitationCreateSchema,
+    await c.req.json(),
+  );
   const userId = await requireWorkspaceOwner(c, workspaceId);
   const expiresAt = Date.now() + 7 * 86400000;
   const result = await accounts(c).addInvitation(

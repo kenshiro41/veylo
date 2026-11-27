@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { expect, test, type Page } from "@playwright/test";
+import * as v from "valibot";
 import { unlock } from "../../packages/crypto/src/index";
 import {
   keyBundleSchema,

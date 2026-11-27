@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { test, expect } from "@playwright/test";
+import * as v from "valibot";
 import { deviceSchema } from "../../packages/shared/src/index";
 import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
 registerFixtureHooks();
