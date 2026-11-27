@@ -1,8 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
-import { MultiSelector } from "@astryxdesign/core/MultiSelector";
-import { Selector } from "@astryxdesign/core/Selector";
 import { type ComponentProps, lazy, Suspense, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -14,23 +9,17 @@ import {
   updatePage,
   useVault,
 } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { IconButton } from "@/ui/components.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
+import { SearchSelect, TagSelect } from "@/ui/select.client";
 import { orderedPages, type Item } from "@veylo/core";
 const Editor = lazy(() => import("@/ui/editor/editor.client"));
-const messages = { "ja-JP": jaJP };
 const emptyTags: string[] = [];
 export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
-const overrides = {
-  "ja-JP": {
-    "@astryx.multiSelector.searchOptions": "タグを検索",
-    "@astryx.multiSelector.createOption": "「{query}」を追加",
-    "@astryx.multiSelector.optionCreated": "{label}を追加しました",
-  },
-};
 const createPage = () => run(() => add());
 function usePageTitle(item: DocumentItem | undefined): ComponentProps<"input">["onChange"] {
   return (event) => {
@@ -173,49 +162,40 @@ function usePageTagsModel(itemId: string) {
   const selectedTags = useVault(
     useShallow((state) => state.items.find((entry) => entry.id === itemId)?.tags ?? emptyTags),
   );
-  const changeTags: ComponentProps<typeof MultiSelector>["onChange"] = (values, change) => {
+  const changeTags = (values: string[]) => {
+    run(() => updatePage(itemId, { tags: values }));
+  };
+  const createTags = (query: string) => {
     run(() =>
       updatePage(itemId, (current) => ({
-        tags:
-          change?.type === "create"
-            ? Array.from(
-                new Set([
-                  ...current.tags,
-                  ...change.query
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                ]),
-              )
-            : values,
+        tags: Array.from(new Set([
+          ...current.tags,
+          ...query.split(",").map((tag) => tag.trim()).filter(Boolean),
+        ])),
       })),
     );
   };
-  return { tags, selectedTags, changeTags };
+  return { tags, selectedTags, changeTags, createTags };
 }
 function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
-  const { tags, selectedTags, changeTags } = usePageTagsModel(itemId);
+  const { tags, selectedTags, changeTags, createTags } = usePageTagsModel(itemId);
   return (
     <div className="property-row">
       <span className="property-label">＃ タグ</span>
-      <InternationalizationProvider locale="ja-JP" messages={messages} overrides={overrides}>
-        <MultiSelector
-          key={itemId}
-          label="タグ"
-          isLabelHidden
-          containerClassName="tags-select"
-          size="md"
-          options={tags}
-          value={selectedTags}
-          isDisabled={readOnly}
-          triggerDisplay="labels"
-          placeholder="タグを選択・追加"
-          hasSearch
-          hasCreate
-          searchPlaceholder="検索・新規追加（カンマ区切り可）"
-          onChange={changeTags}
-        />
-      </InternationalizationProvider>
+      <TagSelect
+        key={itemId}
+        label="タグ"
+        className="tags-select"
+        options={tags}
+        value={selectedTags}
+        disabled={readOnly}
+
+        
+        searchLabel="タグを検索"
+        placeholder="検索・新規追加（カンマ区切り可）"
+        onCreate={createTags}
+        onChange={changeTags}
+      />
     </div>
   );
 }
@@ -244,7 +224,7 @@ function usePageParentModel(itemId: string) {
   const items = useVaultSelector((state) => state.items, sameParentItems);
   const pages = orderedPages(items);
   const excluded = descendantIds(pages, itemId);
-  const changeParent: ComponentProps<typeof Selector>["onChange"] = (value: string) =>
+  const changeParent: ComponentProps<typeof SearchSelect>["onChange"] = (value: string) =>
     run(() => updatePage(itemId, { parentId: value || null }));
   const parents = [
     { value: "", label: "親ページなし" },
@@ -270,22 +250,17 @@ function PageParent({
         <Icon name="note" size={13} />
         親ページ
       </span>
-      <InternationalizationProvider locale="ja-JP" messages={messages}>
-        <Selector
-          key={itemId}
-          label="親ページ"
-          isLabelHidden
-          containerClassName="parent-select"
-          size="md"
-          variant="ghost"
-          options={parents}
-          value={parentId ?? ""}
-          isDisabled={readOnly}
-          hasSearch
-          searchPlaceholder="親ページを検索"
-          onChange={changeParent}
-        />
-      </InternationalizationProvider>
+      <SearchSelect
+        key={itemId}
+        label="親ページ"
+        className="parent-select"
+
+        options={parents}
+        value={parentId ?? ""}
+        disabled={readOnly}
+        searchLabel="親ページを検索"
+        onChange={changeParent}
+      />
     </div>
   );
 }
