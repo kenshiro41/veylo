@@ -1,4 +1,5 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
+import { prepareSavedSample } from "./ui-regression.fixture";
 import { createVaultOnPage } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
@@ -73,7 +74,7 @@ for (const viewport of [
       });
       await toggleTheme(page, false);
       await createVaultOnPage(page);
-      await page.getByLabel("ページタイトル").fill("デザイン検証用メモ");
+      await prepareSavedSample(page, viewport.width <= 960);
       await expect(page.locator(".bn-editor")).toBeVisible();
       await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
       const editor = await loadedAssets(page, tracker);

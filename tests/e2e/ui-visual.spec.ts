@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
-import { waitForEditor } from "./ui-regression.fixture";
-import { createVault } from "./veylo.fixture";
+import { prepareSavedSample } from "./ui-regression.fixture";
+import { verifyVisualEnvironment } from "./ui-visual-environment.fixture";
+import { createVaultOnPage } from "./veylo.fixture";
 
 test.skip(!process.env.VEYLO_UI_VISUAL, "Run with bun run test:visual");
 test.use({
@@ -9,6 +10,10 @@ test.use({
   locale: "ja-JP",
   timezoneId: "Asia/Tokyo",
   deviceScaleFactor: 1,
+});
+
+test.beforeAll(({ browser }, info) => {
+  verifyVisualEnvironment(browser.version(), info.config.updateSnapshots === "all");
 });
 
 async function screenshot(page: Page, name: string) {
@@ -43,12 +48,8 @@ for (const layout of ["desktop", "mobile"] as const) {
         await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
         await screenshot(page, `gate-${layout}-${theme}.png`);
 
-        await createVault(page);
-        const editor = await waitForEditor(page);
-        const title = page.getByLabel("ページタイトル");
-        await title.fill("デザイン検証用メモ");
-        await expect(editor).toBeVisible();
-        await title.blur();
+        await createVaultOnPage(page);
+        await prepareSavedSample(page, layout === "mobile");
         await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
         await screenshot(page, `editor-${layout}-${theme}.png`);
       });

@@ -14,3 +14,30 @@ export async function waitForEditor(page: Page) {
   await expect(editor).toBeVisible();
   return editor;
 }
+
+export async function prepareSavedSample(page: Page, mobile: boolean) {
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  if (mobile) {
+    const closeMenu = page.getByRole("button", { name: "メニューを閉じる", exact: true });
+    if (await closeMenu.isVisible()) await closeMenu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("main")).toBeVisible();
+  }
+  const title = page.getByLabel("ページタイトル");
+  const sample = "デザイン検証用メモ";
+  const status = page.getByRole("button", {
+    name: mobile ? "同期ステータス（この端末に保存）" : "この端末に保存",
+    exact: true,
+  });
+  await waitForEditor(page);
+  await expect(status).toBeVisible();
+  await title.fill(sample);
+  await title.blur();
+  await expect(title).toHaveValue(sample);
+  await expect(page.getByRole("main").getByText(sample, { exact: true })).toBeVisible();
+  await expect(status).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(title).toBeEditable();
+  await title.click({ trial: true });
+  if (mobile) await expect(menu).toHaveAttribute("aria-expanded", "false");
+}
