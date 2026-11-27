@@ -1,7 +1,7 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
 import { assertBackupSize } from "@/application/backup/backup.client";
 import { restore } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 function useRestoreDialogModel({ close }: { close: () => void }) {
@@ -66,7 +66,7 @@ export default function RestoreDialog({ close }: { close: () => void }) {
           <input type="checkbox" checked={recovery} onChange={handleChange3} disabled={busy} />
           復旧キーを使う
         </label>
-        <Button label="検証して復元" type="submit" variant="primary" isLoading={busy} />
+        <Button label="検証して復元" type="submit" variant="primary" busy={busy} />
       </form>
     </Modal>
   );
