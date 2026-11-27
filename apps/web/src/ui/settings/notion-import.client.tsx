@@ -1,10 +1,10 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 import {
   prepareNotionImport,
   type NotionImport,
 } from "@/application/notion-import/notion-import.client";
 import { importNotion, report } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { run } from "@/ui/hooks/use-async-action";
 function useNotionImportFormModel({ close }: { close: () => void }) {
   const active = useRef(false);
@@ -114,12 +114,12 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       )}
       {status && <output>{status}</output>}
       <div className="modal-actions">
-        <Button label="キャンセル" isDisabled={busy} onClick={close} />
+        <Button label="キャンセル" disabled={busy} onClick={close} />
         <Button
           label="インポート"
           variant="primary"
-          isDisabled={!preview || busy}
-          isLoading={busy}
+          disabled={!preview || busy}
+          busy={busy}
           onClick={confirmImport}
         />
       </div>
