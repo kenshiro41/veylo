@@ -29,7 +29,11 @@ function relativePath(source: string, target: string) {
   return parts.join("/");
 }
 
-type ResolveImportLink = (url: string, media: boolean) => string | undefined;
+interface ResolvedImportLink {
+  url: string;
+  name?: string;
+}
+type ResolveImportLink = (url: string, media: boolean) => ResolvedImportLink | undefined;
 interface ImportLinks {
   files: Map<string, Uint8Array>;
   pages: Map<string, Item>;
@@ -66,10 +70,10 @@ export function importLinkResolver(
     }
     return { handled: false as const, url: undefined };
   };
-  const resolve = (url: string, media: boolean): string | undefined => {
+  const resolve: ResolveImportLink = (url, media) => {
     const external = externalLink(url, media);
-    if (external.handled) return external.url;
-    if (url.startsWith("#")) return `#page=${pageId}`;
+    if (external.handled) return external.url ? { url: external.url } : undefined;
+    if (url.startsWith("#")) return { url: `#page=${pageId}` };
     const { target, decoded } = decodePathTarget(url);
     const candidates = [relativePath(path, decoded), relativePath(path, target)];
     const found = candidates.find((p) => p !== undefined && files.has(p));
@@ -78,13 +82,16 @@ export function importLinkResolver(
       return;
     }
     const page = pages.get(found);
-    if (page) return `#page=${page.id}`;
+    if (page) return { url: `#page=${page.id}` };
     let asset = attachments.get(found);
     if (!asset) {
       asset = { reference: crypto.randomUUID(), bytes: requireValue(files.get(found)) };
       attachments.set(found, asset);
     }
-    return media ? `veylo-file:${asset.reference}` : `#file=${asset.reference}`;
+    return {
+      url: media ? `veylo-file:${asset.reference}` : `#file=${asset.reference}`,
+      name: requireValue(found.split("/").at(-1)),
+    };
   };
   return resolve;
 }
@@ -94,8 +101,9 @@ function mediaName(value: unknown, fallback: string) {
 function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink) {
   const props = v.parse(recordSchema, node.props);
   const original = typeof props.url === "string" ? props.url : "";
-  const url = resolve(original, true);
-  if (!url?.startsWith("veylo-file:"))
+  const resolved = resolve(original, true);
+  const url = resolved?.url;
+  if (!url?.startsWith("veylo-file:") || !resolved?.name)
     return {
       type: "paragraph",
       content: url
@@ -114,12 +122,11 @@ function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink)
             },
           ],
     };
-  const { decoded } = decodePathTarget(original);
-  const name = requireValue(decoded.split("/").at(-1));
+  const name = resolved.name;
   return {
     ...node,
     type: /\.(svg|html?)$/i.test(name) ? "file" : node.type,
-    props: { ...props, url, name: props.name || name },
+    props: { ...props, url, name },
   };
 }
 export function importContentRewriter(resolve: ResolveImportLink) {
@@ -138,8 +145,8 @@ export function importContentRewriter(resolve: ResolveImportLink) {
     if (typeof value !== "object" || value === null) return value;
     const node = v.parse(recordSchema, value);
     if (node.type === "link" && typeof node.href === "string") {
-      const href = resolve(node.href, false);
-      return href ? { ...node, href } : node.content;
+      const resolved = resolve(node.href, false);
+      return resolved ? { ...node, href: resolved.url } : node.content;
     }
     if (typeof node.type === "string" && ["image", "video", "audio", "file"].includes(node.type))
       return rewriteMedia(node, resolve);
