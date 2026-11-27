@@ -20,6 +20,7 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { Icon } from "@/ui/icon";
+import loadingStyles from "@/ui/loading.module.css";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
@@ -109,7 +110,7 @@ function VaultScreen({
   const workspaceId = useVault((state) => state.workspaceId);
   if (phase === "loading")
     return (
-      <div className="loading">
+      <div className={loadingStyles.loading}>
         <Brand />
         <span>保管庫を準備しています…</span>
         {showError && <ErrorNotice />}

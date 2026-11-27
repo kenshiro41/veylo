@@ -1,6 +1,7 @@
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
 @import "@astryxdesign/theme-neutral/theme.css";
+@import "./tokens.css";
 
 :root {
   scrollbar-gutter: stable;
@@ -10,8 +11,8 @@
   font-synthesis: none;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  color: #303a4b;
-  background: #f8faff;
+  color: var(--ink);
+  background: var(--canvas);
 }
 * {
   box-sizing: border-box;
@@ -45,8 +46,8 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--accent, #2563eb);
-  outline-offset: 3px;
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 button:disabled {
   cursor: wait;
@@ -61,7 +62,7 @@ select {
 }
 input::placeholder,
 textarea::placeholder {
-  color: var(--faint, #94a3b8);
+  color: var(--faint);
 }
 :is(.astryx-selector-search, .astryx-multi-selector-search) input:focus-visible {
   outline: none;
@@ -70,35 +71,6 @@ textarea::placeholder {
 .astryx-multi-selector-option,
 :is(.astryx-selector-search, .astryx-multi-selector-search) > div {
   min-height: var(--selector-row-height);
-}
-.app,
-.veylo-editor {
-  --text-xs: 0.75rem;
-  --text-sm: 0.875rem;
-  --text-base: 1rem;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --space-7: 48px;
-  --paper: #fff;
-  --canvas: #f8faff;
-  --sidebar: #f1f5fc;
-  --ink: #303a4b;
-  --muted: #66758a;
-  --faint: #94a3b8;
-  --line: #e2e8f0;
-  --accent: #2563eb;
-  --wash: #eaf1ff;
-  --hover: #edf3ff;
-  --color-accent: var(--accent);
-  --color-accent-muted: var(--wash);
-  --color-text-accent: var(--accent);
-  --color-icon-accent: var(--accent);
-  --color-on-accent: #fff;
-  --color-text-primary: var(--ink);
 }
 .app {
   --selector-row-height: 36px;
@@ -110,21 +82,6 @@ textarea::placeholder {
   line-height: 1.65;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", sans-serif;
 }
-.app.dark,
-.veylo-editor.dark {
-  --paper: #182131;
-  --canvas: #141d2c;
-  --sidebar: #101827;
-  --ink: #e2e8f0;
-  --muted: #a2b1c7;
-  --faint: #74849b;
-  --line: #2c3c54;
-  --accent: #93c5fd;
-  --wash: #243b60;
-  --hover: #202f48;
-  --color-on-accent: #0f172a;
-  color-scheme: dark;
-}
 .brand {
   display: flex;
   align-items: center;
@@ -134,7 +91,7 @@ textarea::placeholder {
   line-height: 1;
   letter-spacing: -1.7px;
   font-weight: 600;
-  color: var(--accent, #2563eb);
+  color: var(--accent);
 }
 .brand-mark {
   width: 36px;
@@ -180,15 +137,6 @@ textarea::placeholder {
   text-decoration: underline;
 }
 .muted {
-  color: var(--muted);
-}
-.loading {
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 30px;
   color: var(--muted);
 }
 .field {
@@ -1201,7 +1149,7 @@ textarea::placeholder {
   position: fixed;
   right: var(--space-5);
   bottom: var(--space-5);
-  z-index: 40;
+  z-index: var(--layer-notification);
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -1349,7 +1297,7 @@ textarea::placeholder {
     position: fixed;
     inset: 0 auto 0 0;
     width: min(320px, calc(100vw - 48px));
-    z-index: 60;
+    z-index: var(--layer-sidebar);
     box-shadow: 5px 0 40px #0002;
   }
   .sidebar-backdrop {
@@ -1357,7 +1305,7 @@ textarea::placeholder {
     position: fixed;
     inset: 0;
     background: #0f172a66;
-    z-index: 50;
+    z-index: var(--layer-backdrop);
   }
   .topbar {
     min-height: 52px;
