@@ -200,9 +200,7 @@ function useGateFocus(contentKey: string) {
 function renderGateChoice({ chooseSync, chooseLocal, online }: ReturnType<typeof useGateModel>) {
   return (
     <>
-      <h2 tabIndex={-1}>
-        どこで使いますか？
-      </h2>
+      <h2 tabIndex={-1}>どこで使いますか？</h2>
       <Button
         label="複数の端末で使う"
         variant="primary"
@@ -240,9 +238,7 @@ function GateContent({
   if (step === "pending-logout")
     return (
       <>
-        <h2 tabIndex={-1}>
-          ログアウトを完了してください
-        </h2>
+        <h2 tabIndex={-1}>ログアウトを完了してください</h2>
         <p className="notice">
           サーバーセッションの終了がまだ完了していません。オンラインに戻ってからログアウトを再試行してください。
         </p>
@@ -259,9 +255,7 @@ function GateContent({
   if (step === "approval")
     return (
       <>
-        <h2 tabIndex={-1}>
-          この端末を承認する
-        </h2>
+        <h2 tabIndex={-1}>この端末を承認する</h2>
         <PendingDeviceApproval />
         <Button label="端末の承認を確認する" onClick={confirmApproval} isLoading={busy} />
       </>
@@ -269,9 +263,7 @@ function GateContent({
   if (step === "new")
     return (
       <>
-        <h2 tabIndex={-1}>
-          Veylo を使い始める
-        </h2>
+        <h2 tabIndex={-1}>Veylo を使い始める</h2>
         <Button
           label="新しく始める"
           variant="primary"
@@ -297,9 +289,7 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
   const signedIn = Boolean(session?.approved);
   return (
     <>
-      <h2 tabIndex={-1}>
-        {signedIn ? "保管庫のロックを解除" : "保管庫にログイン"}
-      </h2>
+      <h2 tabIndex={-1}>{signedIn ? "保管庫のロックを解除" : "保管庫にログイン"}</h2>
       {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
       <Button
         label={signedIn ? "パスキーで解除" : "パスキーでログイン"}
