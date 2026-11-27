@@ -8,6 +8,15 @@ export const sourceId = (path: string) =>
     .replaceAll("-", "")
     .toLowerCase();
 
+function decodePathTarget(url: string) {
+  const target = url.split(/[?#]/)[0];
+  try {
+    return { target, decoded: decodeURIComponent(target) };
+  } catch {
+    return { target, decoded: target };
+  }
+}
+
 function relativePath(source: string, target: string) {
   const parts = source.split("/").slice(0, -1);
   for (const part of target.normalize("NFC").split("/")) {
@@ -36,7 +45,13 @@ export function importLinkResolver(
   const { files, pages, ids, attachments, warnings } = context;
   const externalLink = (url: string, media: boolean) => {
     if (/^https?:/i.test(url)) {
-      const parsed = new URL(url);
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        warnings.add("安全でないリンクを除去しました。");
+        return { handled: true as const, url: undefined };
+      }
       const notion =
         /(^|\.)notion\.(so|site|com)$/i.test(parsed.hostname) && sourceId(parsed.pathname);
       if (notion && ids.has(notion))
@@ -55,13 +70,7 @@ export function importLinkResolver(
     const external = externalLink(url, media);
     if (external.handled) return external.url;
     if (url.startsWith("#")) return `#page=${pageId}`;
-    const target = url.split(/[?#]/)[0];
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(target);
-    } catch {
-      decoded = target;
-    }
+    const { target, decoded } = decodePathTarget(url);
     const candidates = [relativePath(path, decoded), relativePath(path, target)];
     const found = candidates.find((p) => p !== undefined && files.has(p));
     if (found === undefined) {
@@ -105,7 +114,8 @@ function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink)
             },
           ],
     };
-  const name = requireValue(original.split("/").at(-1));
+  const { decoded } = decodePathTarget(original);
+  const name = requireValue(decoded.split("/").at(-1));
   return {
     ...node,
     type: /\.(svg|html?)$/i.test(name) ? "file" : node.type,

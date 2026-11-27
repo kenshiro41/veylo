@@ -38,6 +38,7 @@ async function readFiles(file: File) {
   if (!file.size || file.size > MAX_TOTAL) throw new Error("インポートファイルは64MBまでです");
   const files = new Map<string, Uint8Array>();
   let total = 0;
+  let nestedTotal = 0;
   let count = 0;
   async function extract(bytes: Uint8Array, directory = "", depth = 0) {
     if (depth > 3) throw new Error("ZIPの入れ子は3階層までです");
@@ -65,8 +66,9 @@ async function readFiles(file: File) {
       entry.ondata = (error, chunk, final) => {
         if (error) throw new Error("ZIPファイルを展開できません");
         size += chunk.length;
-        total += chunk.length;
-        if (size > limit || total > MAX_TOTAL)
+        if (isZip) nestedTotal += chunk.length;
+        else total += chunk.length;
+        if (size > limit || total > MAX_TOTAL || nestedTotal > MAX_TOTAL)
           throw new Error("展開後のサイズが上限を超えています（合計64MB・各ファイル5MB）");
         chunks.push(chunk);
         if (!final) return;
