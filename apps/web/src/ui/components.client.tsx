@@ -7,7 +7,7 @@ import { Icon } from "@/ui/icon";
 export function Brand() {
   return (
     <div className="brand">
-      <img className="brand-mark" src="/icon.svg" alt="" width={36} height={36} />
+      <img className="brand-mark" src="/icon.svg" alt="" width={28} height={28} />
       <span>
         veylo<span className="brand-dot">.</span>
       </span>

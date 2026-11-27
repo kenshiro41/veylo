@@ -1,5 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
-import { type ChangeEvent, type SubmitEvent, useState } from "react";
+import { type ChangeEvent, type RefObject, type SubmitEvent, useState } from "react";
 import { createVault, openVault } from "@/application/vault.client";
 import { Field } from "@/ui/components.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -68,14 +68,14 @@ export function SecretForm({
   onCreated,
   keyUpdate,
   legacyUpdate,
-  focusHeading,
+  headingRef,
 }: {
   mode: "password" | "local" | "recover";
   action: ReturnType<typeof useAsyncAction>;
   onCreated: (key: string) => void;
   keyUpdate: boolean;
   legacyUpdate: boolean;
-  focusHeading: (heading: HTMLHeadingElement | null) => void;
+  headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const labels = secretLabels[mode];
   const {
@@ -92,11 +92,13 @@ export function SecretForm({
   } = useSecretForm(mode, action, onCreated);
   return (
     <>
-      <h2 ref={focusHeading} tabIndex={-1}>
+      <h2 ref={headingRef} tabIndex={-1}>
         {labels.title}
       </h2>
       {recovering && (
-        <p>この端末にあるデータを開きます。同期にはパスキーでログインしてください。</p>
+        <p className="gate-description">
+          この端末にあるデータを開きます。同期にはパスキーでログインしてください。
+        </p>
       )}
       {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
       <form onSubmit={submit}>
@@ -132,6 +134,7 @@ export function SecretForm({
           label={labels.action}
           variant="primary"
           type="submit"
+          size="lg"
           isLoading={busy}
           width="100%"
         />
