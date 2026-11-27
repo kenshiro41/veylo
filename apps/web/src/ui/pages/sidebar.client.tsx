@@ -1,10 +1,7 @@
 const lock = () => run(lockVault);
 const createPage = () => run(() => add());
-const changeWorkspace: NonNullable<ComponentProps<typeof Selector>["onChange"]> = (value: string) =>
+const changeWorkspace: NonNullable<ComponentProps<typeof SearchSelect>["onChange"]> = (value: string) =>
   run(() => switchWorkspace(value));
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
-import { Selector } from "@astryxdesign/core/Selector";
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -18,11 +15,11 @@ import { Brand, IconButton, SecurityIcon } from "@/ui/components.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
 import { Icon } from "@/ui/icon";
+import { SearchSelect } from "@/ui/select.client";
 import { PageTree } from "@/ui/pages/page-tree.client";
 import { type Panel } from "@/ui/panel";
 import { type Item } from "@veylo/core";
 import { version as appVersion } from "../../../../../package.json";
-const messages = { "ja-JP": jaJP };
 function useSidebarModel({
   choose,
   panel,
@@ -232,20 +229,15 @@ function WorkspacePicker({ handleClick }: { handleClick: () => void }) {
   return (
     <div className="profile">
       <span className="avatar">{currentWorkspace?.name.slice(0, 1)}</span>
-      <InternationalizationProvider locale="ja-JP" messages={messages}>
-        <Selector
-          label="ワークスペースを切り替え"
-          isLabelHidden
-          containerClassName="workspace-select"
-          size="md"
-          variant="ghost"
-          options={state.workspaces.map((w) => ({ value: w.id, label: w.name }))}
-          value={state.workspaceId ?? ""}
-          hasSearch
-          searchPlaceholder="ワークスペースを検索"
-          onChange={changeWorkspace}
-        />
-      </InternationalizationProvider>
+      <SearchSelect
+        label="ワークスペースを切り替え"
+        className="workspace-select"
+
+        options={state.workspaces.map((w) => ({ value: w.id, label: w.name }))}
+        value={state.workspaceId ?? ""}
+        searchLabel="ワークスペースを検索"
+        onChange={changeWorkspace}
+      />
       <IconButton name="settings" label="ワークスペースの設定" onClick={handleClick} />
     </div>
   );
