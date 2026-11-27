@@ -52,7 +52,7 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
             <span className={styles.selectText}>{selectedLabel}</span>
             <Icon name="chevron" size={13} />
           </Select>
-          <SelectPopover portal={false} sameWidth gutter={4} className={styles.popup}>
+          <SelectPopover portal={false} fixed sameWidth gutter={4} className={styles.popup}>
             <Combobox aria-label={props.searchLabel} placeholder={props.placeholder ?? props.searchLabel} className={styles.search} autoSelect />
             <ComboboxList>
               {visible.map((option) => (
@@ -87,7 +87,7 @@ export function TagSelect({ options, value, onChange, onCreate, ...props }: TagP
             <span className={styles.selectText}>{value.join("、") || "タグを選択・追加"}</span>
             <Icon name="chevron" size={13} />
           </Select>
-          <SelectPopover portal={false} sameWidth gutter={4} className={styles.popup}>
+          <SelectPopover portal={false} fixed sameWidth gutter={4} className={styles.popup}>
             <Combobox aria-label={props.searchLabel} placeholder={props.placeholder ?? props.searchLabel} className={styles.search} autoSelect />
             <ComboboxList>
               {visible.map((option) => (
