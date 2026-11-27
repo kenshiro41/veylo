@@ -1,5 +1,5 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
-import { chooseLocalVault, master } from "./veylo.fixture";
+import { chooseLocalVault, passkey } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
 
@@ -40,16 +40,14 @@ async function loadedAssets(page: Page, tracker: ReturnType<typeof trackAssets>)
           .filter((url) => url.origin === location.origin && /\.(js|css)$/u.test(url.pathname))
           .map((url) => url.pathname),
       ),
-    ].sort(),
+    ].toSorted(),
   );
 }
 
 async function createBaselineVault(page: Page) {
+  await passkey(page, true);
   await chooseLocalVault(page);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByLabel("マスターパスワード（確認）").fill(master);
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
-  await page.getByRole("button", { name: "安全な場所に保管しました" }).click();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 }
 
@@ -64,7 +62,9 @@ for (const viewport of [
 ]) {
   test.describe(`design baseline ${viewport.width}px`, () => {
     test.use({ viewport });
-    test("capture initial and editor assets and synthetic UI screenshots", async ({ page }, info) => {
+    test("capture initial and editor assets and synthetic UI screenshots", async ({
+      page,
+    }, info) => {
       test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
       const tracker = trackAssets(page);
       await page.goto("/");
@@ -100,7 +100,13 @@ for (const viewport of [
         body: await page.screenshot({ animations: "disabled" }),
         contentType: "image/png",
       });
-      await toggleTheme(page, true);
+      if (viewport.width <= 960) {
+        await page.getByRole("button", { name: "メニュー", exact: true }).click();
+        await toggleTheme(page, true);
+        await page.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+      } else {
+        await toggleTheme(page, true);
+      }
       await info.attach("editor-dark", {
         body: await page.screenshot({ animations: "disabled" }),
         contentType: "image/png",

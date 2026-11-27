@@ -1,20 +1,28 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import {
-  activeStore,
-  openAccountStore,
-  openVault,
-  save,
-  useVault,
-} from "@/application/vault.client";
+import { passkey } from "@/application/account/passkey-mock";
+vi.mock("@simplewebauthn/browser", async () => {
+  const mock = await import("@/application/account/passkey-mock");
+  return {
+    startRegistration: mock.passkey.registration,
+    startAuthentication: mock.passkey.authentication,
+  };
+});
+import { openAccountStore, openVault, save, useVault } from "@/application/vault.client";
 import { registerFixtureHooks, container, initial, mount } from "@/ui/ui.fixture";
 import { createItem } from "@veylo/core";
 import { encryptItem, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
 import { registerAccount } from "@veylo/storage";
+import { VirtualPasskeyAuthenticator } from "../../../../tests/fixtures/local-passkey";
 import { requireValue } from "../../../../tests/fixtures/required";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
-it("shows password mismatch errors, permits recovery, and clears secrets when locking", async () => {
+it("creates a local passkey-first vault, retries after cancel, and clears secrets when locking", async () => {
+  const authenticator = new VirtualPasskeyAuthenticator();
+  passkey.registration
+    .mockRejectedValueOnce(new DOMException("User cancelled", "NotAllowedError"))
+    .mockImplementation(authenticator.registerInput);
+  passkey.authentication.mockImplementation(authenticator.authenticateInput);
   mount();
   await expect
     .element(page.getByRole("heading", { name: "Veylo を使い始める", exact: true }))
@@ -23,24 +31,18 @@ it("shows password mismatch errors, permits recovery, and clears secrets when lo
   expect(localStorage.getItem("veylo-theme")).toBe("dark");
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
-  await page
-    .getByLabelText("マスターパスワード", { exact: true })
-    .fill("component test master password");
-  await page.getByLabelText("マスターパスワード（確認）").fill("different master password");
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
-  await expect.element(page.getByRole("alert")).toMatchTextContent(/パスワードが一致しません/);
-  expect(activeStore()).toBeNull();
-  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
-  await page.getByLabelText("マスターパスワード（確認）").fill("component test master password");
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
   await expect.element(page.getByRole("dialog")).toMatchTextContent(/復旧キーを保管してください/);
   const key = requireValue(document.querySelector(".recovery-key")).textContent;
   expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  await page.getByRole("button", { name: "安全な場所に保管しました", exact: true }).click();
+  await page.getByLabelText("パスキーの表示名（任意）").fill("テストPC");
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/パスキーの確認が完了しません/);
+  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
+    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
     .toBeVisible();
   expect(document.body.textContent).not.toContain(key);
   expect(document.querySelector(".bn-editor")).toBeNull();
@@ -99,7 +101,7 @@ it("renders untrusted page fields and rich text without executing HTML or unsafe
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);
   await store.meta.put({ key: "bundle", value: initial.bundle });
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   const item = {
     ...createItem(),
     title: attack,

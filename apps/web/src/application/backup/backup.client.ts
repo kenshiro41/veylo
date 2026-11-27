@@ -157,17 +157,8 @@ export async function writeBackup(
   assertBackupSize(new TextEncoder().encode(text).length);
   return text;
 }
-export async function readBackup(
-  text: string,
-  password: string,
-  recovery: boolean,
-  existing?: KeyBundle,
-) {
-  const { backup: data, keys: restoredKeys } = await verifyBackup(
-    JSON.parse(text),
-    password,
-    recovery,
-  );
+export async function readBackup(text: string, recoveryKey: string, existing?: KeyBundle) {
+  const { backup: data, keys: restoredKeys } = await verifyBackup(JSON.parse(text), recoveryKey);
   try {
     assertCompatible(existing, data.bundle);
     await validateBackupPages(data, restoredKeys);

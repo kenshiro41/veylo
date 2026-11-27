@@ -294,8 +294,13 @@ export class VaultCore {
     const browser: Partial<Pick<Navigator, "locks">> = navigator;
     const locks = browser.locks;
     if (this.runtime.releaseEditorLock || !locks) return;
+    if (this.runtime.editorLockReleased) {
+      await this.runtime.editorLockReleased;
+      this.assertNotLocked(epoch);
+    }
     await new Promise<void>((candidateResolve, candidateReject) => {
-      locks
+      let settled!: Promise<void>;
+      settled = locks
         .request("veylo-editor", { ifAvailable: true }, async (lock) => {
           if (epoch !== this.runtime.lockGeneration) {
             candidateReject(new Error("保管庫はロックされています"));
@@ -312,7 +317,13 @@ export class VaultCore {
             candidateResolve();
           });
         })
-        .catch(candidateReject);
+        .catch(candidateReject)
+        .finally(() => {
+          if (this.runtime.editorLockReleased === settled) {
+            this.runtime.editorLockReleased = undefined;
+          }
+        });
+      this.runtime.editorLockReleased = settled;
     });
   };
   releaseEditor = () => {

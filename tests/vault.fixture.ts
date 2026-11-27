@@ -8,7 +8,7 @@ import {
   openVault,
   useVault,
 } from "@/application/vault.client";
-import { setup } from "../packages/crypto/src/index";
+import { generateRecoveryKey, setupVault } from "../packages/crypto/src/index";
 import {
   requireValue,
   type SyncEvent,
@@ -17,11 +17,11 @@ import {
 } from "../packages/shared/src/index";
 import { deleteAllAccountStores, registerAccount } from "../packages/storage/src/index";
 import { jsonBody, requestPath } from "./fixtures/http";
-export const password = "vault behavior test master password";
-export let initial: Awaited<ReturnType<typeof setup>>;
+export let initial: Awaited<ReturnType<typeof setupVault>>;
 export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
-  initial = await setup(password);
+  initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
 };
 const beforeEachFixture2 = async () => {
   await deleteAllAccountStores();
@@ -37,7 +37,7 @@ const beforeEachFixture2 = async () => {
     true,
   );
   await store.meta.put({ key: "bundle", value: initial.bundle });
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
 };
 const afterEachFixture3 = async () => {
   vi.restoreAllMocks();

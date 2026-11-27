@@ -17,8 +17,8 @@ import {
   closeAccountStore,
   closeLocalAccount,
   connect,
+  createLocalVault,
   createSyncedVault,
-  createVault,
   deleteLocalData,
   history,
   initialize,
@@ -31,6 +31,7 @@ import {
   restore,
   save,
   syncNow,
+  unlockWithPasskey,
   updatePage,
   uploadAttachment,
   useVault,
@@ -54,6 +55,7 @@ import {
 } from "../packages/storage/src/index";
 import { syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody, requestPath } from "./fixtures/http";
+import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 
 const prf = (id: string, byte: number, userId?: string) => ({
@@ -358,7 +360,11 @@ it("isolates Account A and B storage while preserving device, pins, outbox, atta
 });
 
 it("flushes offline edits before logout and aborts logout if persisting edits fails", async () => {
-  const recovery = await createVault("offline-edit-master-pass");
+  const authenticator = new VirtualPasskeyAuthenticator();
+  passkey.registration.mockImplementationOnce(authenticator.registerInput);
+  passkey.authentication.mockImplementationOnce(authenticator.authenticateInput);
+  const recovery = generateRecoveryKey();
+  await createLocalVault(recovery);
   const item = { ...createItem(), title: "Persisted On Logout" };
   await save(item);
 
@@ -380,7 +386,7 @@ it("flushes offline edits before logout and aborts logout if persisting edits fa
   await logout();
   expect(useVault.getState()).toMatchObject({ phase: "setup", items: [], selected: null });
   await openLocalAccount();
-  await openVault(recovery, true);
+  await openVault(recovery);
   expect(useVault.getState().items.some((entry) => entry.title === "Flushed Before Logout")).toBe(
     true,
   );
@@ -440,12 +446,16 @@ it("persists pendingLogout across offline failure and reload, then finishes when
 });
 
 it("handles explicit deleteLocalData, local-only account switching, and backup restore from setup", async () => {
+  const authenticator = new VirtualPasskeyAuthenticator();
+  passkey.registration.mockImplementation(authenticator.registerInput);
+  passkey.authentication.mockImplementation(authenticator.authenticateInput);
   // Create a local-only vault A with data and verify closeLocalAccount / openLocalAccount
-  const recLocal = await createVault("local-vault-master-pass");
+  const recLocal = generateRecoveryKey();
+  await createLocalVault(recLocal);
   const localId = requireValue(useVault.getState().accountId);
   const localItem = { ...createItem(), title: "Local Vault Secret" };
   await save(localItem);
-  const localBackup = await backup("local-vault-master-pass");
+  const localBackup = await backup(recLocal);
 
   await closeLocalAccount();
   expect(useVault.getState()).toMatchObject({
@@ -456,16 +466,16 @@ it("handles explicit deleteLocalData, local-only account switching, and backup r
   });
   expect(readAccountRegistry().activeAccountId).toBeNull();
 
-  // Reopen local-only account from setup gate
+  // Reopen local-only account from setup gate via Passkey
   await openLocalAccount();
-  await openVault("local-vault-master-pass");
+  await unlockWithPasskey();
   expect(useVault.getState().items.some((entry) => entry.title === "Local Vault Secret")).toBe(
     true,
   );
 
   // Create a second local-only vault B so deleting A leaves B intact
   await closeLocalAccount();
-  await createVault("local-vault-b-pass");
+  await createLocalVault(generateRecoveryKey());
   const localBId = requireValue(useVault.getState().accountId);
   expect(localBId).not.toBe(localId);
 
@@ -482,7 +492,7 @@ it("handles explicit deleteLocalData, local-only account switching, and backup r
   expect(await accountStoreExists(localId)).toBe(false);
   expect(useVault.getState().hasLocalVault).toBe(false);
 
-  await restore(localBackup, recLocal, true);
+  await restore(localBackup, recLocal);
   expect(useVault.getState()).toMatchObject({
     phase: "open",
     accountId: localId,
@@ -494,7 +504,11 @@ it("handles explicit deleteLocalData, local-only account switching, and backup r
 });
 
 it("coordinates logout/delete-local across BroadcastChannel tabs and ignores delayed stale-account responses", async () => {
-  const recovery = await createVault("channel-test-password");
+  const authenticator = new VirtualPasskeyAuthenticator();
+  passkey.registration.mockImplementation(authenticator.registerInput);
+  passkey.authentication.mockImplementation(authenticator.authenticateInput);
+  const recovery = generateRecoveryKey();
+  await createLocalVault(recovery);
   const accA = requireValue(useVault.getState().accountId);
   const channel = new BroadcastChannel("veylo-vault");
   const tellPeer = channel.postMessage.bind(channel);
@@ -508,7 +522,7 @@ it("coordinates logout/delete-local across BroadcastChannel tabs and ignores del
     expect(() => pageDocument("missing")).toThrow();
 
     // Non-matching accountId event is ignored
-    await openVault(recovery, true);
+    await openVault(recovery);
     tellPeer({ type: "logout", accountId: crypto.randomUUID() });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(useVault.getState().phase).toBe("open");

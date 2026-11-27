@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 import { notionZip } from "../fixtures/notion-export";
-import { registerFixtureHooks, master, createVault } from "./veylo.fixture";
+import { registerFixtureHooks, createVault, unlockPasskey } from "./veylo.fixture";
 registerFixtureHooks();
 test("階層を開閉し、親子関係を保ってページ順を変更・保存する", async ({ page }) => {
   await createVault(page);
@@ -43,12 +43,10 @@ test("階層を開閉し、親子関係を保ってページ順を変更・保�
   const expected = ["親ページC", "親ページB", "親ページA更新", "子ページA"];
   await expect(titles).toHaveText(expected);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
   await expect(titles).toHaveText(expected);
   await page.reload();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
   await expect(titles).toHaveText(expected);
 });
 test("Notion ZIPをオフラインで取り込み、階層・内部リンク・表・添付を編集して再解除できる", async ({
@@ -99,8 +97,7 @@ test("Notion ZIPをオフラインで取り込み、階層・内部リンク・�
   await expect(page.locator(".bn-editor table")).toContainText("一行目");
   await page.getByLabel("ページタイトル").fill("取り込み後の編集");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
   await page.locator(".page-tree .page-link").filter({ hasText: "取り込み後の編集" }).click();
   await expect(page.locator(".bn-editor table")).toContainText("タスク, 1");
   await context.setOffline(false);

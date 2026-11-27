@@ -8,7 +8,6 @@ import {
   currentDb,
   initial,
   passkey,
-  password,
   registerFixtureHooks,
 } from "@/application/account/vault-auth.fixture";
 import {
@@ -25,7 +24,7 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
-import { derivePasskeyKey, enablePasskeyAccess, generateRecoveryKey } from "@veylo/crypto";
+import { derivePasskeyKey, enableDeviceKeyAccess, generateRecoveryKey } from "@veylo/crypto";
 import {
   type KeyBundle,
   type Session,
@@ -119,15 +118,12 @@ function server(initialSession: Session) {
   };
 }
 async function migrated() {
-  return enablePasskeyAccess(
-    initial.bundle,
-    initial.recoveryKey,
-    {
-      id: primary,
-      key: await derivePasskeyKey(new Uint8Array(32), primary),
-    },
-    initial.keys,
-  );
+  const res = await enableDeviceKeyAccess(initial.bundle, initial.recoveryKey, initial.keys, {
+    id: primary,
+    key: await derivePasskeyKey(new Uint8Array(32), primary),
+  });
+  res.vakBytes.fill(0);
+  return res.bundle;
 }
 
 it("keeps one verified PRF result during an interrupted keys download and never transmits it", async () => {
@@ -184,8 +180,7 @@ it("leaves the active vault locked when a valid assertion returns an invalid PRF
   expect(
     new Uint8Array(assertion.clientExtensionResults.prf.results.first).every((n) => n === 0),
   ).toBe(true);
-  await expect(openVault(password, false, true)).rejects.toThrow("パスキーまたは復旧キー");
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().phase).toBe("open");
 });
 

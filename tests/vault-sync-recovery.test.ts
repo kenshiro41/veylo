@@ -31,7 +31,7 @@ import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("SA-02: preserves pending shared edits and merges a valid repair after key rotation", async () => {
   const sharedKeys = new Map(initial.keys);
@@ -267,14 +267,14 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   const item = createItem();
   await save(item);
   await uploadAttachment(new File(["secret bytes"], "secret.txt"), item);
-  const text = await backup(password);
+  const text = await backup(initial.recoveryKey);
   expect(text).not.toContain("secret bytes");
-  const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey, true);
+  const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey);
   expect(verified.backup.items).toHaveLength(1);
   expect(verified.backup.attachments).toHaveLength(1);
   await save({ ...item, title: "newer edit" });
   const newer = await currentDb().items.get(item.id);
-  await restore(text, initial.recoveryKey, true);
+  await restore(text, initial.recoveryKey);
   expect(await currentDb().items.get(item.id)).toEqual(newer);
   expect(useVault.getState().items[0].title).toBe("newer edit");
   expect(await currentDb().items.count()).toBe(1);
@@ -288,8 +288,8 @@ it.each(["backup", "delete"])("flushes pending editor changes before %s", async 
   window.addEventListener("veylo:flush", flush, { once: true });
   try {
     if (operation === "backup") {
-      const text = await backup(password);
-      const { backup: data, keys } = await verifyBackup(JSON.parse(text), password);
+      const text = await backup(initial.recoveryKey);
+      const { backup: data, keys } = await verifyBackup(JSON.parse(text), initial.recoveryKey);
       expect(await decryptItem(itemKey(keys, data.items[0]), data.items[0])).toMatchObject({
         title: "Pending editor change",
       });
@@ -330,8 +330,8 @@ it("downloads linked remote files before creating a complete offline backup", as
   };
   await save(item);
   const fetch = mockApi(() => asset);
-  const text = await backup(password);
-  const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey, true);
+  const text = await backup(initial.recoveryKey);
+  const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey);
   expect(verified.backup.attachments).toEqual([asset]);
   expect(fetch).toHaveBeenCalledWith(
     `/api/files/${asset.id}`,

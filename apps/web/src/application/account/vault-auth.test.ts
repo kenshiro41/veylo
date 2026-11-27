@@ -102,7 +102,7 @@ it.each([false, true])(
     ).rejects.toThrow();
     expect(await currentDb().queue.count()).toBe(0);
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     expect(useVault.getState().items).toEqual([item]);
   },
 );

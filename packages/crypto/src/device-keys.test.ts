@@ -1,12 +1,16 @@
+import { parse } from "valibot";
 import { expect, it } from "vite-plus/test";
 import {
   deviceGrantSignTranscript,
   deviceRecoveryTranscript,
+  keyBundleSchema,
   preservesPasskeyAccess,
   preservesRecoveryKeys,
   recoveryRegistrationTranscript,
   requireValue,
 } from "@veylo/shared";
+import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
+import { legacyRecoveryKey } from "./crypto.fixture";
 import {
   addPasskeyWrapWithAccessKey,
   computeDeviceFingerprint,
@@ -29,7 +33,6 @@ import {
   newWorkspace,
   rotateVaultWithNewAccessKey,
   rotateWorkspace,
-  setup,
   setupSyncedVault,
   signDeviceProof,
   signRecoveryChallenge,
@@ -253,22 +256,20 @@ it("derives deterministic Ed25519 recovery keys per account and verifies recover
 });
 
 it("supports PRF-optional passkey migration, spare PRF addition without recovery key, and VAK+VMK rotation", async () => {
-  const legacy = await setup("a long legacy master password");
-  const vault = legacy.bundle.vaults[0];
+  const legacyBundle = parse(keyBundleSchema, legacyBackup.bundle);
+  const legacyKeys = await unlock(legacyBundle, legacyRecoveryKey);
+  const vault = legacyBundle.vaults[0];
   const oldNote = await encryptItem(
-    itemKey(legacy.keys, { vaultId: vault.id, keyVersion: 1 }),
+    itemKey(legacyKeys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
     vault.id,
-    1,
+    vault.keyVersion,
     crypto.randomUUID(),
     { title: "legacy" },
   );
 
-  const migrated = await enableDeviceKeyAccess(legacy.bundle, legacy.recoveryKey, legacy.keys);
+  const migrated = await enableDeviceKeyAccess(legacyBundle, legacyRecoveryKey, legacyKeys);
   expect(migrated.bundle.kdf).toBeNull();
   expect(migrated.bundle.passkeyAccess?.credentials).toEqual([]);
-  await expect(unlock(migrated.bundle, "a long legacy master password")).rejects.toThrow(
-    "パスキー",
-  );
 
   const opened = await unlockWithAccessKey(migrated.bundle, migrated.vakBytes);
   expect(await decryptItem(itemKey(opened, oldNote), oldNote)).toEqual({ title: "legacy" });
@@ -287,12 +288,12 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
   expect(fromPrf).toEqual(migrated.vakBytes);
   expect(await unlockWithPasskey(withPrf, prfCred)).toBeInstanceOf(Map);
 
-  const fromRecovery = await unwrapAccessKeyWithRecovery(withPrf, legacy.recoveryKey);
+  const fromRecovery = await unwrapAccessKeyWithRecovery(withPrf, legacyRecoveryKey);
   expect(fromRecovery).toEqual(migrated.vakBytes);
 
-  const rotated = await rotateVaultWithNewAccessKey(withPrf, vault.id, legacy.recoveryKey);
+  const rotated = await rotateVaultWithNewAccessKey(withPrf, vault.id, legacyRecoveryKey);
   expect(rotated.accessKeyVersion).toBe(2);
-  expect(rotated.bundle.vaults[0].keyVersion).toBe(2);
+  expect(rotated.bundle.vaults[0].keyVersion).toBe(vault.keyVersion + 1);
   expect(rotated.vakBytes).not.toEqual(migrated.vakBytes);
   expect(rotated.bundle.passkeyAccess?.credentials).toEqual([]);
   await expect(unlockWithPasskey(rotated.bundle, prfCred)).rejects.toThrow();
@@ -300,9 +301,9 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
   const afterRotate = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
   expect(await decryptItem(itemKey(afterRotate, oldNote), oldNote)).toEqual({ title: "legacy" });
   const newNote = await encryptItem(
-    itemKey(afterRotate, { vaultId: vault.id, keyVersion: 2 }),
+    itemKey(afterRotate, { vaultId: vault.id, keyVersion: vault.keyVersion + 1 }),
     vault.id,
-    2,
+    vault.keyVersion + 1,
     crypto.randomUUID(),
     { title: "after rotate" },
   );
@@ -556,7 +557,7 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
     [assetV1, assetV2, assetV3],
     [rotatedShared],
   );
-  expect((await verifyBackup(backup, recoveryKey, true)).backup).toEqual(backup);
+  expect((await verifyBackup(backup, recoveryKey)).backup).toEqual(backup);
 
   created.vakBytes.fill(0);
   rotated2.vakBytes.fill(0);

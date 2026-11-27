@@ -14,7 +14,7 @@ import {
 } from "@/application/vault.client";
 import App from "@/ui/app.client";
 import { createItem } from "@veylo/core";
-import { setup } from "@veylo/crypto";
+import { generateRecoveryKey, setupVault } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import css from "@/styles.css?inline";
@@ -22,10 +22,11 @@ let stylesheet: HTMLStyleElement;
 let root: Root;
 export let container: HTMLDivElement;
 let viewport: HTMLMetaElement;
-export let initial: Awaited<ReturnType<typeof setup>>;
+export let initial: Awaited<ReturnType<typeof setupVault>>;
 export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
-  initial = await setup("component test master password");
+  initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
 };
 const beforeEachFixture2 = async () => {
   stylesheet = document.createElement("style");
@@ -64,7 +65,7 @@ export async function workspace() {
   registerAccount(initial.bundle.id, "local", true);
   useVault.setState({ accountId: initial.bundle.id, hasLocalVault: true });
   await store.meta.put({ key: "bundle", value: initial.bundle });
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   const a = {
     ...createItem(),
     id: "00000000-0000-4000-8000-000000000001",
@@ -83,7 +84,7 @@ export async function workspace() {
   await lockVault();
   mount();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
+    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
     .toBeVisible();
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
