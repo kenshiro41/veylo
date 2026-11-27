@@ -1,19 +1,20 @@
 import * as v from "valibot";
-export const deploymentConfigSchema = v.looseObject({
+import { checkedLooseObject } from "../packages/shared/src/validation";
+export const deploymentConfigSchema = checkedLooseObject({
   name: v.string(),
-  vars: v.looseObject({
+  vars: checkedLooseObject({
     APP_ORIGIN: v.string(),
     RP_ID: v.string(),
     TURNSTILE_SITE_KEY: v.optional(v.string()),
   }),
   d1_databases: v.array(
-    v.looseObject({
+    checkedLooseObject({
       binding: v.string(),
       database_name: v.string(),
       database_id: v.optional(v.string()),
     }),
   ),
-  r2_buckets: v.array(v.looseObject({ binding: v.string(), bucket_name: v.string() })),
+  r2_buckets: v.array(checkedLooseObject({ binding: v.string(), bucket_name: v.string() })),
 });
 export const workerRuntimeConfigSchema = v.object({
   compatibility_date: v.string(),

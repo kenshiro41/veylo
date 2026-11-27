@@ -42,7 +42,8 @@ export class VaultPages {
     if (!key || state.phase !== "open")
       return Promise.reject(new Error("保管庫はロックされています"));
     const parsed = v.safeParse(itemSchema, currentItem);
-    if (!parsed.success) throw new Error(parsed.issues[0].message);
+    if (!parsed.success)
+      throw new Error(this.actions().errorMessage(new v.ValiError(parsed.issues)));
     currentItem = parsed.output;
     if (!deleted) assertParent(currentItem, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);

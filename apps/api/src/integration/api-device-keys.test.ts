@@ -152,9 +152,8 @@ it("handles wiped local keys and revoked-race safely in login/options and login/
   );
   expect(freshOpts.status).toBe(200);
   expect(freshOpts.body).toMatchObject({ newDevice: true, enrollDeviceKey: false });
-  expect(v.parse(v.partial(loginOptionsResponseSchema.pipe[1]), freshOpts.body).deviceId).not.toBe(
-    deviceId,
-  );
+  const partialOptions = v.partial(v.looseObject(loginOptionsResponseSchema.entries));
+  expect(v.parse(partialOptions, freshOpts.body).deviceId).not.toBe(deviceId);
 
   authentication();
   const { deviceProof } = await makeDeviceProof("login", "challenge", deviceId, enrolled);

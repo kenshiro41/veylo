@@ -82,6 +82,13 @@ function browserErrorMessage(error: unknown) {
   if (error instanceof Error && error.cause instanceof DOMException)
     return browserErrorMessages.get(error.cause.name) ?? error.message;
 }
+const validationMessages = new Set([
+  "タグ名は40文字以内で入力してください。",
+  "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+  "ページが大きすぎます。複数のページに分けてください。",
+  "名前を入力してください",
+  "名前は100文字以内にしてください",
+]);
 export class VaultCore {
   constructor(
     private runtime: VaultRuntime,
@@ -329,6 +336,8 @@ export class VaultCore {
     set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
+    if (error instanceof v.ValiError)
+      return validationMessages.has(error.message) ? error.message : "入力データの形式が不正です";
     if (!(error instanceof ApiError))
       return (
         browserErrorMessage(error) ??

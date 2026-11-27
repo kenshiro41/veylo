@@ -365,19 +365,19 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
 export const loginOptionsResponseSchema = checkedLooseObject({
-  ...authenticationOptionsSchema.pipe[1].entries,
+  ...authenticationOptionsSchema.entries,
   deviceId: idSchema,
   newDevice: v.optional(v.boolean()),
   enrollDeviceKey: v.optional(v.boolean()),
 });
 export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSchema>;
 export const registerOptionsResponseSchema = checkedLooseObject({
-  ...registrationOptionsSchema.pipe[1].entries,
+  ...registrationOptionsSchema.entries,
   deviceId: idSchema,
 });
 export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
 export const reauthOptionsResponseSchema = checkedLooseObject({
-  ...authenticationOptionsSchema.pipe[1].entries,
+  ...authenticationOptionsSchema.entries,
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
 });

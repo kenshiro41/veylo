@@ -48,3 +48,22 @@ it("maintains UUID and numeric coercion boundaries", () => {
     expect(v.safeParse(syncCursorSchema, value).success).toBe(false);
   }
 });
+
+it("preserves own unknown WebAuthn fields without copying prototype setters", () => {
+  const input = {
+    challenge: "challenge",
+    constructor: 1,
+    prototype: 2,
+    allowCredentials: [{ id: "credential", type: "public-key", prototype: "extension" }],
+  };
+  Object.defineProperty(input, "__proto__", { value: { polluted: true }, enumerable: true });
+  const output = v.parse(authenticationOptionsSchema, input);
+  expect(output).toEqual({
+    challenge: "challenge",
+    constructor: 1,
+    prototype: 2,
+    allowCredentials: [{ id: "credential", type: "public-key", prototype: "extension" }],
+  });
+  expect(Object.getPrototypeOf(output)).toBe(Object.prototype);
+  expect(Object.hasOwn(output, "__proto__")).toBe(false);
+});

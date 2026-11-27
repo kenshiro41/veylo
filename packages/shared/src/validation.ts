@@ -12,7 +12,32 @@ export function checkedObject<const Entries extends v.ObjectEntries>(entries: En
 
 export function checkedLooseObject<const Entries extends v.ObjectEntries>(entries: Entries) {
   const schema = v.looseObject(entries);
-  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
+  const pipeline = v.pipe(
+    v.custom<v.InferInput<typeof schema>>(isObjectInput),
+    v.rawTransform(({ dataset, addIssue, NEVER }) => {
+      const input = dataset.value;
+      const parsed = v.safeParse(schema, input);
+      if (!parsed.success) {
+        for (const issue of parsed.issues) {
+          addIssue({ message: issue.message, path: issue.path });
+        }
+        return NEVER;
+      }
+      // Preserve Zod's own unknown JSON fields without restoring __proto__ or inherited keys.
+      for (const key of ["constructor", "prototype"]) {
+        if (Object.hasOwn(entries, key) || !Object.prototype.propertyIsEnumerable.call(input, key))
+          continue;
+        Object.defineProperty(parsed.output, key, {
+          value: input[key],
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      return parsed.output;
+    }),
+  );
+  return { ...pipeline, entries };
 }
 
 export function checkedVariant<
