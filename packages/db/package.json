@@ -9,7 +9,8 @@
   "dependencies": {
     "@veylo/core": "workspace:*",
     "@veylo/shared": "workspace:*",
-    "drizzle-orm": "0.45.4"
+    "drizzle-orm": "0.45.4",
+    "valibot": "1.5.0"
   },
   "devDependencies": {
     "vite": "catalog:",

@@ -8,6 +8,7 @@
   "dependencies": {
     "@veylo/api-client": "workspace:*",
     "@veylo/shared": "workspace:*",
-    "@veylo/storage": "workspace:*"
+    "@veylo/storage": "workspace:*",
+    "valibot": "1.5.0"
   }
 }

@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
@@ -46,7 +47,7 @@ export class VaultSyncConflicts {
     if (!row) return;
     const localValue = await decryptItem(itemKey(currentKeys, row.item), row.item);
     const remoteValue = await decryptItem(itemKey(currentKeys, conflict.remote), conflict.remote); // Unrelated legacy snapshots retain the existing explicit conflict recovery.
-    if (!recordSchema.parse(localValue).crdt || !recordSchema.parse(remoteValue).crdt) return;
+    if (!v.parse(recordSchema, localValue).crdt || !v.parse(recordSchema, remoteValue).crdt) return;
     const remote = requireValue(this.runtime.crdt).loadPage(
       remoteValue,
       conflict.remote.revisionId,

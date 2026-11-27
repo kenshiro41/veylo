@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { idSchema } from "@veylo/shared";
 import {
@@ -21,14 +22,14 @@ workspacesRoutes.get("/api/workspaces", async (c) =>
 );
 
 workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
-  const id = idSchema.parse(c.req.param("id"));
+  const id = v.parse(idSchema, c.req.param("id"));
   const userId = await requireWorkspaceOwner(c, id);
   return c.json(await accounts(c).listWorkspaceMembers(userId, id));
 });
 workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
-  const id = idSchema.parse(c.req.param("id"));
-  const memberId = idSchema.parse(c.req.param("memberId"));
-  const { role } = workspaceMemberUpdateSchema.parse(await c.req.json());
+  const id = v.parse(idSchema, c.req.param("id"));
+  const memberId = v.parse(idSchema, c.req.param("memberId"));
+  const { role } = v.parse(workspaceMemberUpdateSchema, await c.req.json());
   const userId = await requireWorkspaceOwner(c, id);
   if (!(await accounts(c).changeWorkspaceRole(userId, id, memberId, role)))
     throw new HTTPException(404);
@@ -37,7 +38,7 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
 });
 
 workspacesRoutes.post("/api/workspaces", async (c) => {
-  const workspace = workspaceCreateSchema.parse(await c.req.json());
+  const workspace = v.parse(workspaceCreateSchema, await c.req.json());
   const userId = currentSession(c).userId;
   if (workspace.ownerId !== userId) throw new HTTPException(400);
   await validAccess(c, workspace.access);
@@ -45,8 +46,8 @@ workspacesRoutes.post("/api/workspaces", async (c) => {
   return c.json({ ...workspace, keyVersion: 1, role: "editor" }, 201);
 });
 workspacesRoutes.put("/api/workspaces/:id", async (c) => {
-  const id = idSchema.parse(c.req.param("id"));
-  const { metadata } = workspaceUpdateSchema.parse(await c.req.json());
+  const id = v.parse(idSchema, c.req.param("id"));
+  const { metadata } = v.parse(workspaceUpdateSchema, await c.req.json());
   const userId = currentSession(c).userId;
   const vault = await accounts(c).vault(userId, id);
   if (!vault || vault.userId !== userId || !["notes", "workspace"].includes(vault.kind))
@@ -57,8 +58,8 @@ workspacesRoutes.put("/api/workspaces/:id", async (c) => {
 });
 workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   recent(c);
-  const id = idSchema.parse(c.req.param("id"));
-  const { access, metadata, baseVersion } = workspaceStopSharingSchema.parse(await c.req.json());
+  const id = v.parse(idSchema, c.req.param("id"));
+  const { access, metadata, baseVersion } = v.parse(workspaceStopSharingSchema, await c.req.json());
   const userId = currentSession(c).userId;
   const vault = await accounts(c).vault(userId, id);
   if (!vault || vault.userId !== userId || vault.kind !== "workspace" || vault.deleted)
@@ -77,9 +78,11 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
 });
 
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
-  const workspaceId = idSchema.parse(c.req.param("id"));
-  const { id, token, encryptedKey, keyVersion, role } =
-    workspaceInvitationCreateSchema.parse(await c.req.json());
+  const workspaceId = v.parse(idSchema, c.req.param("id"));
+  const { id, token, encryptedKey, keyVersion, role } = v.parse(
+    workspaceInvitationCreateSchema,
+    await c.req.json(),
+  );
   const userId = await requireWorkspaceOwner(c, workspaceId);
   const expiresAt = Date.now() + 7 * 86400000;
   const result = await accounts(c).addInvitation(
@@ -91,13 +94,13 @@ workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   return c.json({ expiresAt }, 201);
 });
 workspacesRoutes.post("/api/workspaces/invitations/preview", async (c) => {
-  const { id, token } = invitationTokenSchema.parse(await c.req.json());
+  const { id, token } = v.parse(invitationTokenSchema, await c.req.json());
   const invitation = await accounts(c).invitation(id, await tokenHash(token));
   if (!invitation) throw new HTTPException(404, { message: "INVITATION_EXPIRED" });
   return c.json(invitation);
 });
 workspacesRoutes.post("/api/workspaces/join", async (c) => {
-  const { id, token, access } = workspaceJoinSchema.parse(await c.req.json());
+  const { id, token, access } = v.parse(workspaceJoinSchema, await c.req.json());
   await validAccess(c, access);
   if (
     !(await accounts(c).joinWorkspace(currentSession(c).userId, id, await tokenHash(token), access))

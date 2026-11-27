@@ -1,5 +1,5 @@
 import { HTTPException } from "hono/http-exception";
-import { type z } from "zod";
+import * as v from "valibot";
 import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
 import { verifyRecoverySignature } from "@veylo/crypto";
 import { deviceRecoveryTranscript, recoveryRegistrationTranscript, requireValue } from "@veylo/shared";
@@ -35,7 +35,7 @@ export async function recoverOptions(c: Ctx) {
 async function verifyRecoveryInputs(
   c: Ctx,
   ch: { challenge: string; userId: string | null; sessionId: string | null; deviceId: string },
-  body: z.infer<typeof recoverVerifySchema>,
+  body: v.InferOutput<typeof recoverVerifySchema>,
 ) {
   const { userId, id: sessionId, deviceId } = currentSession(c);
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
@@ -78,7 +78,7 @@ export async function recoverVerify(c: Ctx) {
   recent(c);
   const { userId, id: sessionId, deviceId } = currentSession(c);
   const ch = await consumeChallenge(c, "device-recover");
-  const body = recoverVerifySchema.parse(await c.req.json());
+  const body = v.parse(recoverVerifySchema, await c.req.json());
   const { device, verified, recoveryPublicKey, accessKeyVersion } = await verifyRecoveryInputs(
     c,
     ch,
@@ -138,7 +138,7 @@ export async function recoveryKeyVerify(c: Ctx) {
   const ch = await consumeChallenge(c, "register-recovery");
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
     throw new HTTPException(400);
-  const body = registerRecoveryVerifySchema.parse(await c.req.json());
+  const body = v.parse(registerRecoveryVerifySchema, await c.req.json());
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);
   if (!device || device.status !== "approved")

@@ -1,12 +1,13 @@
 import { getSignedCookie, setSignedCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
+import * as v from "valibot";
 import { turnstileVerifySchema } from "@veylo/shared/requests";
+import { checkedObject } from "@veylo/shared/validation";
 import { type Ctx, secure, cookieName, turnstileConfigured } from "../context";
 import { logOperation, operationForPath } from "../observability/log-failure";
 
 export async function verifyTurnstile(c: Ctx) {
-  const { token } = turnstileVerifySchema.parse(await c.req.json());
+  const { token } = v.parse(turnstileVerifySchema, await c.req.json());
   const origin = new URL(c.env.APP_ORIGIN);
   const testKey = c.env.TURNSTILE_SECRET_KEY === "1x0000000000000000000000000000000AA";
   if (!turnstileConfigured(c))
@@ -24,14 +25,16 @@ export async function verifyTurnstile(c: Ctx) {
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error("Siteverify failed");
-    verification = z
-      .object({
-        success: z.boolean().optional(),
-        hostname: z.string().optional(),
-        action: z.string().optional(),
-      })
-      .nullable()
-      .parse(await response.json());
+    verification = v.parse(
+      v.nullable(
+        checkedObject({
+          success: v.optional(v.boolean()),
+          hostname: v.optional(v.string()),
+          action: v.optional(v.string()),
+        }),
+      ),
+      await response.json(),
+    );
   } catch {
     throw new HTTPException(503, { message: "TURNSTILE_UNAVAILABLE" });
   }

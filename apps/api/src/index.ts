@@ -4,7 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
-import { z } from "zod";
+import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
 import { accountRoutes } from "./account/account-routes";
@@ -22,7 +22,12 @@ import {
   assertRequestOrigin,
 } from "./context";
 import { deviceRoutes } from "./devices/device-routes";
-import { correlationId, logFailure, logOperation, operationForPath } from "./observability/log-failure";
+import {
+  correlationId,
+  logFailure,
+  logOperation,
+  operationForPath,
+} from "./observability/log-failure";
 import { syncRoutes } from "./sync/sync-routes";
 import { workspacesRoutes } from "./workspaces/workspaces-routes";
 export type { Env } from "./context";
@@ -96,7 +101,7 @@ app.onError((error, c) => {
     logOperation(context.operation, code, { ...context, status });
     return c.json({ error: code }, status);
   }
-  if (error instanceof z.ZodError || error instanceof SyntaxError) {
+  if (error instanceof v.ValiError || error instanceof SyntaxError) {
     logOperation(context.operation, "INVALID_REQUEST", { ...context, status: 400 });
     return c.json({ error: "INVALID_REQUEST" }, 400);
   }

@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -28,7 +29,7 @@ type Socket = NonNullable<Awaited<ReturnType<Runtime["dispatchFetch"]>>["webSock
 type Scenario = Awaited<ReturnType<typeof prepare>>;
 
 function next(socket: Socket) {
-  return new Promise<ReturnType<typeof pageSocketMessageSchema.parse>>((resolve, reject) => {
+  return new Promise<v.InferOutput<typeof pageSocketMessageSchema>>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("WS delivery timed out")), 5_000);
     socket.addEventListener(
       "message",
@@ -36,7 +37,7 @@ function next(socket: Socket) {
         clearTimeout(timer);
         try {
           if (typeof data !== "string") throw new Error("Expected a WS text frame");
-          resolve(pageSocketMessageSchema.parse(JSON.parse(data)));
+          resolve(v.parse(pageSocketMessageSchema, JSON.parse(data)));
         } catch (error) {
           reject(error);
         }
@@ -69,7 +70,7 @@ async function httpPull(runtime: Runtime, cookie: string, cursor: number) {
     headers: { Cookie: cookie },
   });
   const wire = await response.text();
-  const page = pullSchema.parse(JSON.parse(wire));
+  const page = v.parse(pullSchema, JSON.parse(wire));
   return {
     page,
     sample: {
@@ -95,7 +96,7 @@ async function prepare(worker: string, details: boolean, metrics: Metric[], sele
     [createItem(), createItem()].map(async (item) => {
       const ref = { id: item.id, vaultId, keyVersion: 1, deleted: false };
       const navigation = selective
-        ? await encryptPageMetadata(key, ref, pageMetadata.parse(item))
+        ? await encryptPageMetadata(key, ref, v.parse(pageMetadata, item))
         : undefined;
       const encrypted = await encryptItem(key, vaultId, 1, item.id, item, false, navigation);
       const seedPage = selective

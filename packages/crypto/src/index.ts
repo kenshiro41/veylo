@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import {
   requireValue,
   keyBundleSchema,
@@ -9,6 +10,7 @@ import {
   type Attachment,
   type Workspace,
 } from "@veylo/shared";
+import { checkedObject } from "@veylo/shared/validation";
 import { decryptItem } from "./items";
 import {
   compressBytes,
@@ -101,7 +103,7 @@ export async function unlock(
   password: string,
   recovery = false,
 ): Promise<Unlocked> {
-  const bundle = keyBundleSchema.parse(input);
+  const bundle = v.parse(keyBundleSchema, input);
   if (!recovery && !bundle.kdf) throw new Error("パスキーまたは復旧キーで開いてください");
   const key = recovery ? await recoveryWrappingKey(password) : await derive(password, bundle.kdf);
   return unlockWithKey(bundle, key, recovery);
@@ -183,7 +185,7 @@ export async function enablePasskeyAccess(
       })
     : random();
   try {
-    const next = keyBundleSchema.parse({
+    const next = v.parse(keyBundleSchema, {
       ...bundle,
       kdf: null,
       vaults: access ? bundle.vaults : await rewrapVaults(bundle, recovery, await aes(raw)),
@@ -207,34 +209,34 @@ export async function changePassword(
   password: string,
   recovery = false,
 ) {
-  const bundle = keyBundleSchema.parse(input);
+  const bundle = v.parse(keyBundleSchema, input);
   if (!bundle.kdf) throw new Error("パスキーを使用する保管庫のパスワードは変更できません");
   await validateNewPassword(password);
   const oldKey = recovery ? await recoveryWrappingKey(old) : await derive(old, bundle.kdf);
   const kdf = { ...bundle.kdf, salt: encode(random(16)) };
   const next = await derive(password, kdf);
   const vaults = [];
-  for (const v of bundle.vaults) {
-    const rewrap = async (wrapped: (typeof v.previous)[number]) => {
+  for (const vault of bundle.vaults) {
+    const rewrap = async (wrapped: (typeof vault.previous)[number]) => {
       const raw = await unwrapVaultKey(
         oldKey,
-        { bundleId: bundle.id, vaultId: v.id },
+        { bundleId: bundle.id, vaultId: vault.id },
         wrapped,
         recovery ? "recovery" : "master",
       );
       try {
         return {
           ...wrapped,
-          master: await seal(next, raw, wrapAAD(bundle.id, v.id, wrapped.keyVersion, "master")),
+          master: await seal(next, raw, wrapAAD(bundle.id, vault.id, wrapped.keyVersion, "master")),
         };
       } finally {
         raw.fill(0);
       }
     };
     vaults.push({
-      ...v,
-      ...(await rewrap(v)),
-      previous: await Promise.all(v.previous.map(rewrap)),
+      ...vault,
+      ...(await rewrap(vault)),
+      previous: await Promise.all(vault.previous.map(rewrap)),
     });
   }
   return { ...bundle, kdf, vaults };
@@ -245,12 +247,12 @@ export async function rotateVault(
   password: string,
   recoveryKey: string,
 ) {
-  const bundle = keyBundleSchema.parse(input);
+  const bundle = v.parse(keyBundleSchema, input);
   const rk = await recoveryWrappingKey(recoveryKey);
   const kek = bundle.passkeyAccess
     ? await recoverAccessKey(bundle, rk, bundle.passkeyAccess.recovery)
     : await derive(password, bundle.kdf);
-  const vault = bundle.vaults.find((v) => v.id === vaultId);
+  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
   if (!vault) throw new Error("Vault が見つかりません");
   const identity = { bundleId: bundle.id, vaultId };
   const old = await unwrapVaultKey(kek, identity, vault, "master");
@@ -275,9 +277,9 @@ export async function rotateVault(
         { keyVersion: vault.keyVersion, master: vault.master, recovery: vault.recovery },
       ],
     };
-    return keyBundleSchema.parse({
+    return v.parse(keyBundleSchema, {
       ...bundle,
-      vaults: bundle.vaults.map((v) => (v.id === vaultId ? next : v)),
+      vaults: bundle.vaults.map((entry) => (entry.id === vaultId ? next : entry)),
     });
   } finally {
     raw.fill(0);
@@ -336,7 +338,7 @@ export async function createBackup(
     workspaces?: Workspace[],
   ]
 ): Promise<Backup> {
-  const body = backupSchema.omit({ manifest: true }).parse({
+  const body = v.parse(checkedObject(v.omit(backupSchema.pipe[1], ["manifest"]).entries), {
     format: "veylo-backup",
     version: 1,
     bundle,
@@ -344,7 +346,7 @@ export async function createBackup(
     attachments,
     ...(workspaces?.length ? { workspaces } : {}),
   });
-  const vault = requireValue(bundle.vaults.find((v) => v.kind === "notes"));
+  const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),
   );
@@ -358,11 +360,11 @@ export async function createBackup(
   };
 }
 export async function verifyBackup(input: unknown, password: string, recovery = false) {
-  const backup = backupSchema.parse(input);
+  const backup = v.parse(backupSchema, input);
   const keys = await unlock(backup.bundle, password, recovery);
   await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? []);
   const { manifest, ...body } = backup;
-  const vault = requireValue(backup.bundle.vaults.find((v) => v.kind === "notes"));
+  const vault = requireValue(backup.bundle.vaults.find((entry) => entry.kind === "notes"));
   const expected = await open(
     itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
     manifest,

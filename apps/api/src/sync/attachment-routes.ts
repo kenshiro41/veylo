@@ -1,13 +1,9 @@
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { type Attachment, attachmentSchema, idSchema } from "@veylo/shared";
 import { currentSession, type Ctx, accounts } from "../context";
 
-async function storeImmutableAttachment(
-  c: Ctx,
-  id: string,
-  objectKey: string,
-  asset: Attachment,
-) {
+async function storeImmutableAttachment(c: Ctx, id: string, objectKey: string, asset: Attachment) {
   let currentObjectKey = objectKey;
   const db = accounts(c);
   await db.assertAuthorized(currentSession(c).userId);
@@ -28,12 +24,7 @@ async function storeImmutableAttachment(
   }
   return { objectKey: currentObjectKey, created: !existing };
 }
-async function uploadAttachment(
-  c: Ctx,
-  asset: Attachment,
-  ownerId: string,
-  objectKey: string,
-) {
+async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, objectKey: string) {
   const { id } = asset;
   const userId = currentSession(c).userId;
   const db = accounts(c);
@@ -66,8 +57,8 @@ async function uploadAttachment(
 }
 
 export async function putAttachment(c: Ctx) {
-  const asset = attachmentSchema.parse(await c.req.json());
-  const id = idSchema.parse(c.req.param("id"));
+  const asset = v.parse(attachmentSchema, await c.req.json());
+  const id = v.parse(idSchema, c.req.param("id"));
   const userId = currentSession(c).userId;
   const db = accounts(c);
   const vault = await db.vault(userId, asset.vaultId);
@@ -83,12 +74,12 @@ export async function putAttachment(c: Ctx) {
 }
 
 export async function getAttachment(c: Ctx) {
-  const id = idSchema.parse(c.req.param("id"));
+  const id = v.parse(idSchema, c.req.param("id"));
   const db = accounts(c);
   const userId = currentSession(c).userId;
   const attachment = await db.attachment(id);
   if (!attachment || !(await db.vault(userId, attachment.vaultId))) throw new HTTPException(404);
   const file = await c.env.FILES.get(attachment.objectKey);
   if (!file) throw new HTTPException(404);
-  return c.json(attachmentSchema.parse(JSON.parse(await file.text())));
+  return c.json(v.parse(attachmentSchema, JSON.parse(await file.text())));
 }

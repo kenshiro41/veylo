@@ -1,4 +1,4 @@
-import { ZodError } from "zod";
+import * as v from "valibot";
 import type { VaultSocket } from "@/application/sync/page-socket.client";
 import { db, useVault, type VaultRuntime } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
@@ -21,7 +21,7 @@ import {
 import { applyReceivedEvent } from "@veylo/sync";
 
 export async function openNavigation(keys: Unlocked, page: NavigationEvent["page"]) {
-  const value = pageMetadata.parse(await decryptPageMetadata(itemKey(keys, page), page));
+  const value = v.parse(pageMetadata, await decryptPageMetadata(itemKey(keys, page), page));
   if (value.id !== page.id) throw new SyntaxError("ページ一覧の識別情報が一致しません");
   return value;
 }
@@ -33,7 +33,7 @@ export async function encryptPage(
   previous?: EncryptedItem,
 ) {
   const ref = { id, vaultId, keyVersion, deleted };
-  const metadata = pageMetadata.parse(value);
+  const metadata = v.parse(pageMetadata, value);
   let navigation =
     previous?.keyVersion === keyVersion && previous.deleted === deleted
       ? previous.navigation
@@ -84,7 +84,7 @@ export class VaultStream {
       if (
         !(
           error instanceof SyntaxError ||
-          error instanceof ZodError ||
+          error instanceof v.ValiError ||
           (error instanceof DOMException && error.name === "OperationError")
         )
       )
@@ -96,7 +96,7 @@ export class VaultStream {
       const key = `${navigationPrefix(vaultId)}${event.page.id}`;
       const warning = `unverified-navigation:${vaultId}:${event.page.id}`;
       if (verified) {
-        const known = navigationEventSchema.optional().parse((await db.meta.get(key))?.value);
+        const known = v.parse(v.optional(navigationEventSchema), (await db.meta.get(key))?.value);
         if (!known || known.version < event.version) await db.meta.put({ key, value: event });
         await db.meta.delete(warning);
       } else {

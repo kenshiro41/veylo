@@ -1,8 +1,9 @@
-import { z } from "zod";
+import * as v from "valibot";
 import { recordSchema } from "../packages/shared/src/index";
-const tableSchema = z.object({
-  content: z.object({
-    rows: z.array(z.object({ cells: z.array(z.array(z.object({ text: z.string() }))) })),
+import { checkedObject } from "../packages/shared/src/validation";
+const tableSchema = checkedObject({
+  content: checkedObject({
+    rows: v.array(checkedObject({ cells: v.array(v.array(checkedObject({ text: v.string() }))) })),
   }),
 });
 import { Zip, ZipDeflate, zipSync, strToU8 } from "fflate";
@@ -38,7 +39,7 @@ it("restores page hierarchy, headings, lists, code, tables, attachments and page
   expect(record.parentId).toBe(csv.id);
   expect(JSON.stringify(root.blocks).match(new RegExp(`#page=${child.id}`, "g"))).toHaveLength(2);
   expect(JSON.stringify(child.blocks)).toContain(`#page=${root.id}`);
-  expect(child.blocks.map((block) => recordSchema.parse(block).type)).toEqual(
+  expect(child.blocks.map((block) => v.parse(recordSchema, block).type)).toEqual(
     expect.arrayContaining([
       "heading",
       "checkListItem",
@@ -90,7 +91,7 @@ it("keeps unsafe links and external media out of imported blocks and reports mis
   );
   const blocks = JSON.stringify(data.pages[0].blocks);
   expect(blocks).not.toContain("javascript:");
-  expect(data.pages[0].blocks.some((b) => recordSchema.parse(b).type === "image")).toBe(false);
+  expect(data.pages[0].blocks.some((b) => v.parse(recordSchema, b).type === "image")).toBe(false);
   expect(data.warnings.some((w) => w.includes("外部"))).toBe(true);
   expect(data.warnings.some((w) => w.includes("missing.pdf"))).toBe(true);
 });
@@ -110,7 +111,7 @@ it("preserves empty quoted cells, CR-only rows, escaped quotes, trailing commas 
   const data = await prepareNotionImport(
     file(strToU8('\uFEFFa,b,c\r"","a""b",\rshort\r'), "table.csv"),
   );
-  const block = tableSchema.parse(data.pages[0].blocks[0]);
+  const block = v.parse(tableSchema, data.pages[0].blocks[0]);
   expect(block.content.rows.map((row) => row.cells.map((cell) => cell[0].text))).toEqual([
     ["a", "b", "c"],
     ["", 'a"b', ""],
@@ -125,7 +126,7 @@ it("preserves empty quoted cells, CR-only rows, escaped quotes, trailing commas 
 it("enforces CSV column and total-cell limits including padding of ragged rows", async () => {
   const row = Array(100).fill("a").join(",");
   const accepted = await prepareNotionImport(file(strToU8(row), "limit.csv"));
-  expect(tableSchema.parse(accepted.pages[0].blocks[0]).content.rows[0].cells).toHaveLength(100);
+  expect(v.parse(tableSchema, accepted.pages[0].blocks[0]).content.rows[0].cells).toHaveLength(100);
   for (const text of [
     row + ",a",
     Array(501).fill(row).join("\n"),
@@ -260,7 +261,9 @@ it("uses filename titles, truncates headings, and resolves safe local and extern
     "https://example.org",
   ])
     expect(blocks).toContain(link);
-  expect(child.blocks.filter((block) => recordSchema.parse(block).type === "file")).toHaveLength(2);
+  expect(child.blocks.filter((block) => v.parse(recordSchema, block).type === "file")).toHaveLength(
+    2,
+  );
   expect(data.warnings).toEqual(
     expect.arrayContaining([
       expect.stringContaining("missing.md") as unknown,
@@ -297,9 +300,9 @@ it("stores only encrypted pages and files atomically and can retry after a faile
   expect(persisted).not.toContain("Notion attachment test");
   expect(persisted).not.toContain("manual.pdf");
   const child = requireValue(useVault.getState().items.find((page) => page.title === "子ページ"));
-  const image = child.blocks.find((block) => recordSchema.parse(block).type === "image");
+  const image = child.blocks.find((block) => v.parse(recordSchema, block).type === "image");
   const url = await attachmentUrl(
-    z.string().parse(recordSchema.parse(recordSchema.parse(image).props).url),
+    v.parse(v.string(), v.parse(recordSchema, v.parse(recordSchema, image).props).url),
   );
   expect(new Uint8Array(await (await fetch(url)).arrayBuffer())).toEqual(png);
   URL.revokeObjectURL(url);

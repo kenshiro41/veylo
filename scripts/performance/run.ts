@@ -1,5 +1,5 @@
 import { type Browser, type Page, chromium, expect } from "@playwright/test";
-import { z } from "zod";
+import * as v from "valibot";
 import {
   pageSocketMessageSchema,
   pullSchema,
@@ -25,23 +25,23 @@ import {
 } from "./report";
 import { buildWorker, createRuntime, type Metric, origin, password, seed } from "./runtime";
 
-const options = z.object({
-  items: z.union([z.literal(10), z.literal(100), z.literal(1000), z.literal(10000)]).default(1000),
-  history: z.union([z.literal(1), z.literal(100), z.literal(1000)]).default(1),
-  devices: z.union([z.literal(1), z.literal(3), z.literal(10)]).default(3),
-  latency: z.number().int().nonnegative().default(0),
-  idleMs: z.number().int().positive().default(31_000),
-  samples: z.number().int().positive().default(3),
-  mode: z.enum(["timing", "profile"]).default("timing"),
-  legacySocket: z.boolean(),
-  longIdle: z.boolean(),
+const options = v.object({
+  items: v.optional(v.picklist([10, 100, 1000, 10000]), 1000),
+  history: v.optional(v.picklist([1, 100, 1000]), 1),
+  devices: v.optional(v.picklist([1, 3, 10]), 3),
+  latency: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0)), 0),
+  idleMs: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1)), 31_000),
+  samples: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1)), 3),
+  mode: v.optional(v.picklist(["timing", "profile"]), "timing"),
+  legacySocket: v.boolean(),
+  longIdle: v.boolean(),
 });
 
 function numberFromEnv(value: string | undefined) {
   return value === undefined ? undefined : Number(value);
 }
 
-const config = options.parse({
+const config = v.parse(options, {
   items: numberFromEnv(process.env.PERF_ITEMS),
   history: numberFromEnv(process.env.PERF_HISTORY),
   devices: numberFromEnv(process.env.PERF_DEVICES),
@@ -84,9 +84,9 @@ function observeHttp(page: Page, http: Promise<HttpSample>[], pulledCursors: Set
   page.on("websocket", (socket) => {
     socket.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string") return;
-      const parsed = pageSocketMessageSchema.safeParse(JSON.parse(payload));
-      if (!parsed.success || parsed.data.type !== "history") return;
-      for (const event of parsed.data.history.events) pulledCursors.add(event.cursor);
+      const parsed = v.safeParse(pageSocketMessageSchema, JSON.parse(payload));
+      if (!parsed.success || parsed.output.type !== "history") return;
+      for (const event of parsed.output.history.events) pulledCursors.add(event.cursor);
     });
   });
   page.on("requestfinished", (request) => {
@@ -107,7 +107,7 @@ function observeHttp(page: Page, http: Promise<HttpSample>[], pulledCursors: Set
         }
         if (request.method() === "GET" && url.pathname === "/api/sync" && response.ok()) {
           const schema = url.searchParams.has("stream") ? streamPageSchema : pullSchema;
-          const pulled = schema.parse(await response.json());
+          const pulled = v.parse(schema, await response.json());
           sample.events = pulled.events.length;
           for (const event of pulled.events) pulledCursors.add(event.cursor);
         }

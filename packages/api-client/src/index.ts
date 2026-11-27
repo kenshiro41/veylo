@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import {
   type Attachment,
   type Mutation,
@@ -54,7 +55,7 @@ export { ApiError, setTurnstileHandler };
 
 export const api = {
   v1: {
-    me: async (signal?: AbortSignal) => sessionSchema.parse(await get("/me", signal)),
+    me: async (signal?: AbortSignal) => v.parse(sessionSchema, await get("/me", signal)),
     logout: async () => {
       await request("/logout", {});
     },
@@ -69,35 +70,36 @@ export const api = {
     auth: {
       login: {
         options: async (body: LoginOptionsBody) =>
-          loginOptionsResponseSchema.parse(await request("/auth/login/options", body)),
+          v.parse(loginOptionsResponseSchema, await request("/auth/login/options", body)),
         verify: async (body: AuthVerifyBody) =>
-          sessionSchema.parse(await request("/auth/login/verify", body)),
+          v.parse(sessionSchema, await request("/auth/login/verify", body)),
       },
       register: {
         options: async (body: RegisterOptionsBody) =>
-          registerOptionsResponseSchema.parse(await request("/auth/register/options", body)),
+          v.parse(registerOptionsResponseSchema, await request("/auth/register/options", body)),
         verify: async (body: RegisterVerifyBody) =>
-          sessionSchema.parse(await request("/auth/register/verify", body)),
+          v.parse(sessionSchema, await request("/auth/register/verify", body)),
       },
       reauth: {
         options: async () =>
-          reauthOptionsResponseSchema.parse(await request("/auth/reauth/options", {})),
+          v.parse(reauthOptionsResponseSchema, await request("/auth/reauth/options", {})),
         verify: async (body: AuthVerifyBody) => {
           await request("/auth/reauth/verify", body);
         },
       },
       passkeys: {
         list: async (signal?: AbortSignal) =>
-          accountPasskeysSchema.parse(await get("/auth/passkeys", signal)),
+          v.parse(accountPasskeysSchema, await get("/auth/passkeys", signal)),
         options: async () =>
-          registrationOptionsSchema.parse(await request("/auth/passkeys/options", {})),
+          v.parse(registrationOptionsSchema, await request("/auth/passkeys/options", {})),
         verify: async (body: PasskeyAddBody) => {
           await request("/auth/passkeys/verify", body);
         },
         verifyUnlock: async (body: PasskeyUnlockBody) =>
-          keyVersionSchema.parse(await request("/auth/passkeys/verify", body)),
+          v.parse(keyVersionSchema, await request("/auth/passkeys/verify", body)),
         revoke: async (id: string) =>
-          passkeyRevokeResponseSchema.parse(
+          v.parse(
+            passkeyRevokeResponseSchema,
             await request(`/auth/passkeys/${encodeURIComponent(id)}/revoke`, {}),
           ),
       },
@@ -105,19 +107,20 @@ export const api = {
     account: {
       recoveryKey: {
         options: async () =>
-          deviceChallengeSchema.parse(await request("/account/recovery-key/options", {})),
+          v.parse(deviceChallengeSchema, await request("/account/recovery-key/options", {})),
         verify: async (body: RegisterRecoveryVerifyBody) => {
           await request("/account/recovery-key/verify", body);
         },
       },
     },
     keys: {
-      get: async (signal?: AbortSignal) => keyResponseSchema.parse(await get("/keys", signal)),
-      update: async (body: KeysUpdateBody) => keyVersionSchema.parse(await request("/keys", body)),
+      get: async (signal?: AbortSignal) => v.parse(keyResponseSchema, await get("/keys", signal)),
+      update: async (body: KeysUpdateBody) =>
+        v.parse(keyVersionSchema, await request("/keys", body)),
     },
     devices: {
       list: async (signal?: AbortSignal) =>
-        deviceSchema.array().parse(await get("/devices", signal)),
+        v.parse(v.array(deviceSchema), await get("/devices", signal)),
       approve: async (id: string, body: ApproveBody) => {
         await request(`/devices/${id}/approve`, body);
       },
@@ -129,22 +132,23 @@ export const api = {
       },
       grant: {
         options: async () =>
-          deviceChallengeSchema.parse(await request("/devices/grant/options", {})),
+          v.parse(deviceChallengeSchema, await request("/devices/grant/options", {})),
         claim: async (body: ClaimGrantBody) =>
-          deviceGrantClaimResponseSchema.parse(await request("/devices/grant/claim", body)),
+          v.parse(deviceGrantClaimResponseSchema, await request("/devices/grant/claim", body)),
         storeSelf: async (body: SelfGrantBody) => {
           await request("/devices/grant/self", body);
         },
       },
       recover: {
         options: async () =>
-          deviceChallengeSchema.parse(await request("/devices/recover/options", {})),
+          v.parse(deviceChallengeSchema, await request("/devices/recover/options", {})),
         verify: async (body: RecoverVerifyBody) =>
-          deviceRecoverResponseSchema.parse(await request("/devices/recover/verify", body)),
+          v.parse(deviceRecoverResponseSchema, await request("/devices/recover/verify", body)),
       },
     },
     sessions: {
-      list: async (signal?: AbortSignal) => sessionListSchema.parse(await get("/sessions", signal)),
+      list: async (signal?: AbortSignal) =>
+        v.parse(sessionListSchema, await get("/sessions", signal)),
       revoke: async () => {
         await request("/sessions/revoke", {});
       },
@@ -154,25 +158,25 @@ export const api = {
         const path = workspaceId
           ? `/sync?workspace=${workspaceId}&cursor=${cursor}`
           : `/sync?cursor=${cursor}`;
-        return pullSchema.parse(await request(path));
+        return v.parse(pullSchema, await request(path));
       },
       stream: async ({ cursor, stream, workspaceId }: SyncStreamBody) => {
         const query = new URLSearchParams({ cursor: String(cursor), stream });
         if (workspaceId) query.set("workspace", workspaceId);
-        return streamPageSchema.parse(await request(`/sync?${query}`));
+        return v.parse(streamPageSchema, await request(`/sync?${query}`));
       },
-      push: async (mutation: Mutation) => eventSchema.parse(await request("/sync", mutation)),
+      push: async (mutation: Mutation) => v.parse(eventSchema, await request("/sync", mutation)),
     },
     files: {
       get: async (id: string, signal?: AbortSignal) =>
-        attachmentSchema.parse(await get(`/files/${id}`, signal)),
+        v.parse(attachmentSchema, await get(`/files/${id}`, signal)),
       put: async (id: string, asset: Attachment) => {
         await request(`/files/${id}`, asset, "PUT");
       },
     },
     workspaces: {
       list: async (signal?: AbortSignal) =>
-        workspaceSchema.array().parse(await get("/workspaces", signal)),
+        v.parse(v.array(workspaceSchema), await get("/workspaces", signal)),
       create: async (workspace: Workspace) => {
         await request("/workspaces", workspace);
       },
@@ -187,9 +191,10 @@ export const api = {
       },
       members: {
         list: async (workspaceId: string, signal?: AbortSignal) =>
-          workspaceMemberSchema
-            .array()
-            .parse(await get(`/workspaces/${workspaceId}/members`, signal)),
+          v.parse(
+            v.array(workspaceMemberSchema),
+            await get(`/workspaces/${workspaceId}/members`, signal),
+          ),
         update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },
@@ -199,7 +204,8 @@ export const api = {
           await request(`/workspaces/${workspaceId}/invitations`, body);
         },
         preview: async (body: InvitationTokenBody) =>
-          workspaceInvitationPreviewSchema.parse(
+          v.parse(
+            workspaceInvitationPreviewSchema,
             await request("/workspaces/invitations/preview", body),
           ),
       },

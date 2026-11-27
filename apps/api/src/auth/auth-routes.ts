@@ -3,6 +3,7 @@ import {
   type AuthenticationResponseJSON,
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
+import * as v from "valibot";
 import { authVerifyBodySchema, loginOptionsBodySchema } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 import { consumeChallenge, issueChallenge } from "../devices/device-proof";
@@ -21,7 +22,7 @@ authRoutes.post("/api/auth/register/options", registerOptions);
 authRoutes.post("/api/auth/register/verify", registerVerify);
 
 authRoutes.post("/api/auth/login/options", async (c) => {
-  const { expectedUserId, knownDeviceId } = loginOptionsBodySchema.parse(await c.req.json());
+  const { expectedUserId, knownDeviceId } = v.parse(loginOptionsBodySchema, await c.req.json());
   const options = await generateAuthenticationOptions({
     rpID: c.env.RP_ID,
     userVerification: "required",
@@ -56,7 +57,7 @@ authRoutes.post("/api/auth/reauth/options", async (c) => {
 
 async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   const ch = await consumeChallenge(c, purpose);
-  const { response, deviceProof } = loginVerifySchema.parse(await c.req.json());
+  const { response, deviceProof } = v.parse(loginVerifySchema, await c.req.json());
   const { credential, newCounter } = await verifyAssertion(c, purpose, ch, response);
   if (purpose === "reauth") return finishReauth({ c, ch, deviceProof, credential, newCounter });
   return loginSession({ c, ch, deviceProof, credential, newCounter });

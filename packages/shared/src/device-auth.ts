@@ -1,48 +1,51 @@
-import { z } from "zod";
+import * as v from "valibot";
 import { type Envelope, envelopeSchema, idSchema } from "./primitives";
+import { checkedObject, checkedVariant } from "./validation";
 
-export const devicePublicKeySchema = z
-  .string()
-  .min(40)
-  .max(256)
-  .regex(/^[A-Za-z0-9_-]+$/);
+export const devicePublicKeySchema = v.pipe(
+  v.string(),
+  v.minLength(40),
+  v.maxLength(256),
+  v.regex(/^[A-Za-z0-9_-]+$/),
+);
 
-export const signatureSchema = z
-  .string()
-  .min(64)
-  .max(160)
-  .regex(/^[A-Za-z0-9_-]+$/);
+export const signatureSchema = v.pipe(
+  v.string(),
+  v.minLength(64),
+  v.maxLength(160),
+  v.regex(/^[A-Za-z0-9_-]+$/),
+);
 
-export const fingerprintSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const fingerprintSchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
-export const approvalRequestSchema = z.object({
+export const approvalRequestSchema = checkedObject({
   userId: idSchema,
   deviceId: idSchema,
   fingerprint: fingerprintSchema,
   nonce: fingerprintSchema,
 });
 
-const devicePinSchema = z.object({
+const devicePinSchema = checkedObject({
   id: idSchema,
   signPublicKey: devicePublicKeySchema,
   encryptPublicKey: devicePublicKeySchema,
   keyFingerprint: fingerprintSchema,
 });
 
-export const deviceTrustSchema = z.object({
-  pins: z.array(devicePinSchema),
-  revoked: z.array(idSchema),
+export const deviceTrustSchema = checkedObject({
+  pins: v.array(devicePinSchema),
+  revoked: v.array(idSchema),
 });
 
-export const recoveryPublicKeySchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const recoveryPublicKeySchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
-export const deviceStatusSchema = z.enum(["pending", "approved", "revoked", "rejected"]);
-export type DeviceStatus = z.infer<typeof deviceStatusSchema>;
+export const deviceStatusSchema = v.picklist(["pending", "approved", "revoked", "rejected"]);
+export type DeviceStatus = v.InferOutput<typeof deviceStatusSchema>;
 
-export const passkeyDeviceTypeSchema = z.enum(["singleDevice", "multiDevice"]).nullable();
-export type PasskeyDeviceType = z.infer<typeof passkeyDeviceTypeSchema>;
+export const passkeyDeviceTypeSchema = v.nullable(v.picklist(["singleDevice", "multiDevice"]));
+export type PasskeyDeviceType = v.InferOutput<typeof passkeyDeviceTypeSchema>;
 
-export const deviceProofPurposeSchema = z.enum([
+export const deviceProofPurposeSchema = v.picklist([
   "register",
   "login",
   "reauth",
@@ -51,79 +54,79 @@ export const deviceProofPurposeSchema = z.enum([
   "device-enroll",
   "register-recovery",
 ]);
-export type DeviceProofPurpose = z.infer<typeof deviceProofPurposeSchema>;
+export type DeviceProofPurpose = v.InferOutput<typeof deviceProofPurposeSchema>;
 
-export const deviceProofSchema = z.object({
+export const deviceProofSchema = checkedObject({
   deviceId: idSchema,
   signPublicKey: devicePublicKeySchema,
   encryptPublicKey: devicePublicKeySchema,
   signature: signatureSchema,
 });
-export type DeviceProof = z.infer<typeof deviceProofSchema>;
+export type DeviceProof = v.InferOutput<typeof deviceProofSchema>;
 
-export const deviceKeyGrantSchema = z.object({
+export const deviceKeyGrantSchema = checkedObject({
   id: idSchema,
   targetDeviceId: idSchema,
   approverDeviceId: idSchema,
-  approverKind: z.enum(["device", "recovery"]),
-  accessKeyVersion: z.number().int().positive(),
+  approverKind: v.picklist(["device", "recovery"]),
+  accessKeyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   ephemeralPublicKey: devicePublicKeySchema,
   wrappedKey: envelopeSchema,
   signature: signatureSchema,
-  createdAt: z.number().int().nonnegative(),
+  createdAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
 });
-export type DeviceKeyGrant = z.infer<typeof deviceKeyGrantSchema>;
+export type DeviceKeyGrant = v.InferOutput<typeof deviceKeyGrantSchema>;
 
-export const deviceGrantClaimResponseSchema = z.object({
+export const deviceGrantClaimResponseSchema = checkedObject({
   grant: deviceKeyGrantSchema,
-  approverSignPublicKey: devicePublicKeySchema.nullable(),
-  recoveryPublicKey: recoveryPublicKeySchema.nullable(),
+  approverSignPublicKey: v.nullable(devicePublicKeySchema),
+  recoveryPublicKey: v.nullable(recoveryPublicKeySchema),
   targetSignPublicKey: devicePublicKeySchema,
   targetEncryptPublicKey: devicePublicKeySchema,
 });
-export type DeviceGrantClaimResponse = z.infer<typeof deviceGrantClaimResponseSchema>;
+export type DeviceGrantClaimResponse = v.InferOutput<typeof deviceGrantClaimResponseSchema>;
 
-export const deviceChallengeSchema = z.object({
-  challenge: z.string().min(1),
+export const deviceChallengeSchema = checkedObject({
+  challenge: v.pipe(v.string(), v.minLength(1)),
   deviceId: idSchema,
-  enrollDeviceKey: z.boolean().optional(),
+  enrollDeviceKey: v.optional(v.boolean()),
 });
-export type DeviceChallenge = z.infer<typeof deviceChallengeSchema>;
+export type DeviceChallenge = v.InferOutput<typeof deviceChallengeSchema>;
 
-export const passkeyRevokeResponseSchema = z.object({
-  ok: z.literal(true).optional(),
-  sessionEnded: z.boolean().optional(),
+export const passkeyRevokeResponseSchema = checkedObject({
+  ok: v.optional(v.literal(true)),
+  sessionEnded: v.optional(v.boolean()),
 });
-export type PasskeyRevokeResponse = z.infer<typeof passkeyRevokeResponseSchema>;
+export type PasskeyRevokeResponse = v.InferOutput<typeof passkeyRevokeResponseSchema>;
 
-export const deviceRecoverResponseSchema = z.object({
-  approved: z.literal(true),
-  revokedOtherDevices: z.boolean(),
+export const deviceRecoverResponseSchema = checkedObject({
+  approved: v.literal(true),
+  revokedOtherDevices: v.boolean(),
 });
-export type DeviceRecoverResponse = z.infer<typeof deviceRecoverResponseSchema>;
+export type DeviceRecoverResponse = v.InferOutput<typeof deviceRecoverResponseSchema>;
 
-export const deviceSocketMessageSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("status"),
-    role: z.enum(["approved", "pending"]),
-    hasPending: z.boolean().optional(),
-    status: deviceStatusSchema.optional(),
+export const deviceSocketMessageSchema = checkedVariant("type", [
+  v.object({
+    type: v.literal("status"),
+    role: v.picklist(["approved", "pending"]),
+    hasPending: v.optional(v.boolean()),
+    status: v.optional(deviceStatusSchema),
   }),
-  z.object({
-    type: z.literal("devices"),
-    hasPending: z.boolean(),
+  v.object({
+    type: v.literal("devices"),
+    hasPending: v.boolean(),
   }),
-  z.object({
-    type: z.literal("approval"),
-    status: z.enum(["approved", "rejected", "revoked"]),
+  v.object({
+    type: v.literal("approval"),
+    status: v.picklist(["approved", "rejected", "revoked"]),
   }),
 ]);
-export type DeviceSocketMessage = z.infer<typeof deviceSocketMessageSchema>;
+export type DeviceSocketMessage = v.InferOutput<typeof deviceSocketMessageSchema>;
 
 const VERIFICATION_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export function formatVerificationCode(fingerprint: string): string {
-  const parsed = fingerprintSchema.parse(fingerprint);
+  const parsed = v.parse(fingerprintSchema, fingerprint);
   const bin = atob(parsed.replace(/-/g, "+").replace(/_/g, "/"));
   let bits = 0;
   let value = 0;

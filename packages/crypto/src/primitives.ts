@@ -1,4 +1,5 @@
 import { argon2id } from "hash-wasm";
+import * as v from "valibot";
 import { kdfSchema, envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
 const AES_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
@@ -40,7 +41,12 @@ export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Prom
       data: encode(
         new Uint8Array(
           await crypto.subtle.encrypt(
-            { name: "AES-GCM", iv, additionalData: encoder.encode(aad), tagLength: AES_GCM_TAG_BITS },
+            {
+              name: "AES-GCM",
+              iv,
+              additionalData: encoder.encode(aad),
+              tagLength: AES_GCM_TAG_BITS,
+            },
             key,
             plaintext,
           ),
@@ -52,9 +58,9 @@ export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Prom
   }
 }
 export async function open(key: CryptoKey, input: unknown, aad: string) {
-  const result = envelopeSchema.safeParse(input);
+  const result = v.safeParse(envelopeSchema, input);
   if (!result.success) throw new Error("暗号形式が不正です");
-  const envelope = result.data;
+  const envelope = result.output;
   const iv = decode(envelope.iv);
   return new Uint8Array(
     await crypto.subtle.decrypt(
@@ -65,9 +71,9 @@ export async function open(key: CryptoKey, input: unknown, aad: string) {
   );
 }
 export async function derive(password: string, input: unknown) {
-  const result = kdfSchema.safeParse(input);
+  const result = v.safeParse(kdfSchema, input);
   if (!result.success) throw new Error("KDF パラメータが不正です");
-  const kdf = result.data;
+  const kdf = result.output;
   const salt = decode(kdf.salt);
   if (salt.length !== KDF_SALT_BYTES) throw new Error("KDF パラメータが不正です");
   const raw = await argon2id({

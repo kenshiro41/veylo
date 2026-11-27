@@ -1,5 +1,5 @@
 import { HTTPException } from "hono/http-exception";
-import { type z } from "zod";
+import * as v from "valibot";
 import { type DeviceKeyGrant, requireValue } from "@veylo/shared";
 import { approveBodySchema } from "@veylo/shared/requests";
 import { type Ctx, accounts, currentSession } from "../context";
@@ -38,7 +38,7 @@ async function approveKeyEnrolledDevice(
     encryptPublicKey: string;
     keyFingerprint: string;
   },
-  body: z.infer<typeof approveBodySchema>,
+  body: v.InferOutput<typeof approveBodySchema>,
   currentAkv: number,
 ) {
   const { userId, deviceId: approverDeviceId } = currentSession(c);
@@ -58,7 +58,7 @@ async function approveKeyEnrolledDevice(
 
 export async function handleApprove(c: Ctx, targetId: string) {
   const { userId, deviceId } = currentSession(c);
-  const body = approveBodySchema.parse(await c.req.json());
+  const body = v.parse(approveBodySchema, await c.req.json());
   const db = accounts(c, true);
   const target = await db.deviceById(userId, targetId);
   if (!target) throw new HTTPException(404);

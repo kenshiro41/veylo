@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { type Mutation, encryptedItemSchema } from "@veylo/shared";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
@@ -85,10 +86,10 @@ it("rejects an unknown vault without discarding its pending change", async () =>
 it("syncs notes while retaining retired vault data locally", async () => {
   const db = store();
   await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
-  for (const item of legacyBackup.items) await db.save(encryptedItemSchema.parse(item));
+  for (const item of legacyBackup.items) await db.save(v.parse(encryptedItemSchema, item));
   const transport = server();
   await synchronize(db, transport);
-  const notesId = requireValue(legacyBackup.bundle.vaults.find((v) => v.kind === "notes")).id;
+  const notesId = requireValue(legacyBackup.bundle.vaults.find((row) => row.kind === "notes")).id;
   expect(transport.events).toHaveLength(1);
   expect(transport.events[0].item.vaultId).toBe(notesId);
   expect(await db.items.count()).toBe(2);
@@ -97,8 +98,9 @@ it("syncs notes while retaining retired vault data locally", async () => {
 it("advances the personal cursor through historical retired-vault events", async () => {
   const db = store();
   await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
-  const notesId = requireValue(legacyBackup.bundle.vaults.find((v) => v.kind === "notes")).id;
-  const retired = encryptedItemSchema.parse(
+  const notesId = requireValue(legacyBackup.bundle.vaults.find((row) => row.kind === "notes")).id;
+  const retired = v.parse(
+    encryptedItemSchema,
     legacyBackup.items.find((item) => item.vaultId !== notesId),
   );
   const transport = server();

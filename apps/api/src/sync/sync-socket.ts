@@ -1,5 +1,6 @@
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { syncWorkspaceSchema } from "@veylo/shared/requests";
 import { currentSession, type Ctx, accounts } from "../context";
 import { logOperation } from "../observability/log-failure";
@@ -13,7 +14,7 @@ export async function upgradeSocket(c: Ctx, pageId: string) {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
     return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
   const session = currentSession(c);
-  const workspaceId = syncWorkspaceSchema.parse(c.req.query("workspace"));
+  const workspaceId = v.parse(syncWorkspaceSchema, c.req.query("workspace"));
   if (workspaceId) {
     const vault = await accounts(c).vault(session.userId, workspaceId);
     if (!vault || vault.deleted || vault.kind !== "workspace") throw new HTTPException(404);

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
+import * as v from "valibot";
 import { idSchema } from "@veylo/shared";
 import { type AppEnv, accounts, currentSession, recent } from "../context";
 import { handleApprove } from "./device-approval";
@@ -33,8 +33,8 @@ deviceRoutes.post("/api/account/recovery-key/verify", recoveryKeyVerify);
 
 deviceRoutes.post("/api/devices/:id/:action", async (c) => {
   recent(c);
-  const id = idSchema.parse(c.req.param("id"));
-  const action = z.enum(["approve", "reject", "revoke"]).parse(c.req.param("action"));
+  const id = v.parse(idSchema, c.req.param("id"));
+  const action = v.parse(v.picklist(["approve", "reject", "revoke"]), c.req.param("action"));
   const userId = currentSession(c).userId;
   if (action === "approve") return handleApprove(c, id);
   if (action === "reject") {

@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
@@ -14,10 +15,35 @@ import {
 } from "@veylo/shared";
 import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 
+export const BACKUP_LIMIT_MIB = 64;
+
+export function assertBackupSize(bytes: number) {
+  if (bytes > BACKUP_LIMIT_MIB * 1024 * 1024)
+    throw new Error(`暗号化バックアップは ${BACKUP_LIMIT_MIB} MiB までです`);
+}
+
+function ciphertextBytes(record: { content?: { data?: unknown } } | undefined) {
+  const data = record?.content?.data;
+  return typeof data === "string" ? data.length : 0;
+}
+
+export function estimateBackupSize(db: LocalStore) {
+  return db.transaction("r", [db.items, db.attachments], async () => {
+    let bytes = 0;
+    await db.items.each(({ item }) => {
+      bytes += ciphertextBytes(item);
+    });
+    await db.attachments.each(({ asset }) => {
+      bytes += ciphertextBytes(asset);
+    });
+    return bytes;
+  });
+}
+
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
   if (existing && existing.id !== bundle.id)
     throw new Error("別の保管庫への復元は新しいブラウザプロファイルで実行してください");
-  if (existing && JSON.stringify(keyBundleSchema.parse(existing)) !== JSON.stringify(bundle))
+  if (existing && JSON.stringify(v.parse(keyBundleSchema, existing)) !== JSON.stringify(bundle))
     throw new Error(
       "既存の鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
     );
@@ -26,7 +52,7 @@ async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: S
   const versions = new Map(rows.map(({ id, version }) => [id, version]));
   const navigation = await db.meta.where("key").startsWith("navigation:").toArray();
   for (const { value } of navigation) {
-    const { page, version } = navigationEventSchema.parse(value);
+    const { page, version } = v.parse(navigationEventSchema, value);
     if (!vaultIds.has(page.vaultId)) continue;
     if ((versions.get(page.id) ?? 0) < version)
       throw new Error("ページ本文を同期してからバックアップを作成してください");
@@ -90,6 +116,9 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
     assets.push(await recoverBackupAttachment(entry.id, context));
     collected.add(entry.id);
   }
+  for (const id of context.referenced.keys()) {
+    if (!collected.has(id)) assets.push(await recoverBackupAttachment(id, context));
+  }
   return assets;
 }
 export async function writeBackup(
@@ -99,7 +128,10 @@ export async function writeBackup(
   loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>,
 ) {
   const rows = await db.items.toArray();
-  const workspaces = workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
+  const workspaces = v.parse(
+    v.array(workspaceSchema),
+    (await db.meta.get("workspaces"))?.value ?? [],
+  );
   const activeVaultIds = new Set([
     ...bundle.vaults.map(({ id }) => id),
     ...workspaces.filter(({ revoked }) => !revoked).map(({ id }) => id),
@@ -110,7 +142,6 @@ export async function writeBackup(
   ]);
   await assertBackupBodies(db, rows, activeVaultIds);
   const referenced = await collectReferencedAttachments(rows, keys);
-  for (const [id, vaultId] of referenced) await loadAttachment(id, vaultId);
   const assets = await collectBackupAttachments({
     db,
     keys,
@@ -118,19 +149,12 @@ export async function writeBackup(
     referenced,
     loadAttachment,
   });
-  const text = JSON.stringify(
-    await createBackup(
-      bundle,
-      keys,
-      rows.map((r) => r.item),
-      assets,
-      workspaces,
-    ),
-    null,
-    2,
-  );
-  if (new TextEncoder().encode(text).length > 64 * 1024 * 1024)
-    throw new Error("バックアップは64MBまでです。添付ファイルを整理してください");
+  const items = rows.map(({ item }) => item);
+  // Base64url payloads alone can exceed the cap before manifest hashing or JSON serialization.
+  const itemBytes = items.reduce((sum, item) => sum + ciphertextBytes(item), 0);
+  assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
+  const text = JSON.stringify(await createBackup(bundle, keys, items, assets, workspaces), null, 2);
+  assertBackupSize(new TextEncoder().encode(text).length);
   return text;
 }
 export async function readBackup(
@@ -155,7 +179,7 @@ export async function readBackup(
 }
 function isBackupPage(data: Backup, vaultId: string) {
   return (
-    data.bundle.vaults.some((v) => v.id === vaultId && v.kind === "notes") ||
+    data.bundle.vaults.some((vault) => vault.id === vaultId && vault.kind === "notes") ||
     !!data.workspaces?.some((w) => w.id === vaultId && w.access)
   );
 }
@@ -164,7 +188,8 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
   for (const item of data.items) {
     if (!isBackupPage(data, item.vaultId)) continue;
     const raw = await decryptItem(itemKey(keys, item), item);
-    if (itemSchema.parse(raw).id !== item.id) throw new Error("バックアップの識別情報が不正です");
+    if (v.parse(itemSchema, raw).id !== item.id)
+      throw new Error("バックアップの識別情報が不正です");
     const document = crdt.loadPage(raw, item.revisionId, item.deleted);
     try {
       if (crdt.pageDeleted(document) !== item.deleted)
@@ -176,7 +201,7 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
 }
 async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
   if (!workspaces) return;
-  const cached = workspaceSchema.array().parse((await db.meta.get("workspaces"))?.value ?? []);
+  const cached = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
   await db.meta.put({
     key: "workspaces",
     value: [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))],

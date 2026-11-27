@@ -62,8 +62,8 @@ export function validKeyBundleTransition(userId: string, previous: KeyBundle, ne
     next.id === userId &&
     preservesPasskeyAccess(previous, next) &&
     preservesRecoveryKeys(previous, next) &&
-    previous.vaults.every((v) =>
-      next.vaults.some((n) => n.id === v.id && n.keyVersion <= v.keyVersion + 1),
+    previous.vaults.every((vault) =>
+      next.vaults.some((n) => n.id === vault.id && n.keyVersion <= vault.keyVersion + 1),
     )
   );
 }

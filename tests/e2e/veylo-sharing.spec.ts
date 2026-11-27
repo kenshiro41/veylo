@@ -1,5 +1,6 @@
 import type { Page, BrowserContext, Request } from "@playwright/test";
 import { test, expect } from "@playwright/test";
+import * as v from "valibot";
 import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
 import { requireValue } from "../fixtures/required";
 import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
@@ -39,9 +40,8 @@ async function publishWorkspaceInvitation(page: Page) {
   await passkey(page);
   await register(page, recovery);
   const personalId = requireValue(
-    workspaceSchema
-      .array()
-      .parse((await api(page, "/workspaces")).body)
+    v
+      .parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body)
       .find((workspace) => !workspace.access),
   ).id;
   await page.getByLabel("ページタイトル").fill("所有者の個人メモ");
@@ -53,9 +53,8 @@ async function publishWorkspaceInvitation(page: Page) {
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
   await expect(page.locator(".workspace-select button")).toHaveText("チームA");
   const sharedId = requireValue(
-    workspaceSchema
-      .array()
-      .parse((await api(page, "/workspaces")).body)
+    v
+      .parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body)
       .find((workspace) => workspace.id !== personalId),
   ).id;
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
@@ -149,7 +148,7 @@ async function joinAndEditSharedWorkspace({
   await grantEditing(page, member);
   await member.getByLabel("ページタイトル").fill("メンバーによる編集");
   await expect(page.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
-  const rows = workspaceSchema.array().parse((await api(member, "/workspaces")).body);
+  const rows = v.parse(v.array(workspaceSchema), (await api(member, "/workspaces")).body);
   const joined = requireValue(rows.find((w) => w.id === sharedId));
   expect(
     (await api(member, `/workspaces/${sharedId}`, { metadata: joined.metadata }, "PUT")).status,
@@ -157,7 +156,7 @@ async function joinAndEditSharedWorkspace({
   expect((await api(member, "/workspaces/join", { id, token, access: joined.access })).status).toBe(
     409,
   );
-  const personalEvents = pullSchema.parse((await api(member, "/sync?cursor=0")).body).events;
+  const personalEvents = v.parse(pullSchema, (await api(member, "/sync?cursor=0")).body).events;
   expect(
     personalEvents.every(
       (e: { item: { vaultId: string } }) =>
@@ -217,8 +216,8 @@ async function revokeAndRenewWorkspaceInvitation({
   await page.getByLabel("ページタイトル").fill("共有停止後のメモ");
   await expect
     .poll(async () =>
-      pullSchema
-        .parse((await api(page, `/sync?workspace=${sharedId}`)).body)
+      v
+        .parse(pullSchema, (await api(page, `/sync?workspace=${sharedId}`)).body)
         .events.some((event) => event.item.keyVersion === 2),
     )
     .toBe(true);

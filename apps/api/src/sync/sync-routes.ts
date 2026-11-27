@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import * as v from "valibot";
 import { D1ItemRepository } from "@veylo/db";
 import { idSchema, mutationSchema } from "@veylo/shared";
 import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/shared/requests";
@@ -11,10 +12,10 @@ import { upgradeSocket } from "./sync-socket";
 
 export const syncRoutes = new Hono<AppEnv>();
 syncRoutes.get("/api/sync", async (c) => {
-  const workspaceId = syncWorkspaceSchema.parse(c.req.query("workspace"));
+  const workspaceId = v.parse(syncWorkspaceSchema, c.req.query("workspace"));
   const { userId, id: sessionId } = currentSession(c);
-  const cursor = syncCursorSchema.parse(c.req.query("cursor") ?? "0");
-  const stream = syncStreamSchema.parse(c.req.query("stream"));
+  const cursor = v.parse(syncCursorSchema, c.req.query("cursor") ?? "0");
+  const stream = v.parse(syncStreamSchema, c.req.query("stream"));
   const items = new D1ItemRepository(c.env.DB, sessionId);
   const logPull = () =>
     logOperation("sync_pull", null, {
@@ -39,7 +40,7 @@ syncRoutes.get("/api/sync", async (c) => {
   return c.json(page);
 });
 syncRoutes.post("/api/sync", async (c) => {
-  const mutation = mutationSchema.parse(await c.req.json());
+  const mutation = v.parse(mutationSchema, await c.req.json());
   const { userId, id: sessionId, expiresAt: sessionExpiresAt } = currentSession(c);
   const { result, vault } = await pushPage(
     c.env,
@@ -72,7 +73,9 @@ syncRoutes.post("/api/sync", async (c) => {
   return c.json(result.event);
 });
 
-syncRoutes.get("/api/pages/:id/socket", (c) => upgradeSocket(c, idSchema.parse(c.req.param("id"))));
+syncRoutes.get("/api/pages/:id/socket", (c) =>
+  upgradeSocket(c, v.parse(idSchema, c.req.param("id"))),
+);
 syncRoutes.get("/api/sync/socket", (c) => upgradeSocket(c, scopeRoom));
 
 syncRoutes.put("/api/files/:id", putAttachment);

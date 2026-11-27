@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
@@ -55,22 +56,22 @@ it("projects independently encrypted navigation and preserves the legacy wire sh
 });
 it.each([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-00000000000g"])(
   "rejects invalid UUID %j",
-  (value) => expect(idSchema.safeParse(value).success).toBe(false),
+  (value) => expect(v.safeParse(idSchema, value).success).toBe(false),
 );
 it("accepts an authentic legacy bundle and supplies missing key history", () => {
-  expect(keyBundleSchema.parse(legacy.bundle)).toEqual(legacy.bundle);
+  expect(v.parse(keyBundleSchema, legacy.bundle)).toEqual(legacy.bundle);
   const { previous: _previous, ...vault } = legacy.bundle.vaults[0];
-  expect(vaultKeySchema.parse(vault).previous).toEqual([]);
-  expect(kdfSchema.parse(legacy.bundle.kdf)).toEqual(legacy.bundle.kdf);
+  expect(v.parse(vaultKeySchema, vault).previous).toEqual([]);
+  expect(v.parse(kdfSchema, legacy.bundle.kdf)).toEqual(legacy.bundle.kdf);
 });
 it("requires a coherent passkey bundle and protects its recovery wrap", () => {
   const key = { v: 1, iv: "A".repeat(16), data: "A".repeat(64) };
   const passkeyAccess = { v: 1, recovery: key, credentials: [{ id: "credential", key }] };
-  const enabled = keyBundleSchema.parse({ ...legacy.bundle, kdf: null, passkeyAccess });
-  expect(keyBundleSchema.safeParse({ ...legacy.bundle, passkeyAccess }).success).toBe(false);
-  expect(keyBundleSchema.safeParse({ ...legacy.bundle, kdf: null }).success).toBe(false);
+  const enabled = v.parse(keyBundleSchema, { ...legacy.bundle, kdf: null, passkeyAccess });
+  expect(v.safeParse(keyBundleSchema, { ...legacy.bundle, passkeyAccess }).success).toBe(false);
+  expect(v.safeParse(keyBundleSchema, { ...legacy.bundle, kdf: null }).success).toBe(false);
   expect(
-    keyBundleSchema.safeParse({
+    v.safeParse(keyBundleSchema, {
       ...enabled,
       passkeyAccess: {
         ...passkeyAccess,
@@ -78,12 +79,12 @@ it("requires a coherent passkey bundle and protects its recovery wrap", () => {
       },
     }).success,
   ).toBe(false);
-  const next = keyBundleSchema.parse({
+  const next = v.parse(keyBundleSchema, {
     ...enabled,
     passkeyAccess: { ...passkeyAccess, recovery: { ...key, iv: "B".repeat(16) } },
   });
   expect(preservesPasskeyAccess(enabled, next)).toBe(false);
-  expect(preservesPasskeyAccess(enabled, keyBundleSchema.parse(legacy.bundle))).toBe(false);
+  expect(preservesPasskeyAccess(enabled, v.parse(keyBundleSchema, legacy.bundle))).toBe(false);
 });
 it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
   const [notes, retired] = legacy.bundle.vaults;
@@ -95,8 +96,8 @@ it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
     [notes, { ...retired, kind: "notes" }],
     [notes, retired, { ...notes, id: crypto.randomUUID() }],
   ])
-    expect(keyBundleSchema.safeParse({ ...legacy.bundle, vaults }).success).toBe(false);
-  expect(keyBundleSchema.safeParse({ ...legacy.bundle, vaults: [notes] }).success).toBe(true);
+    expect(v.safeParse(keyBundleSchema, { ...legacy.bundle, vaults }).success).toBe(false);
+  expect(v.safeParse(keyBundleSchema, { ...legacy.bundle, vaults: [notes] }).success).toBe(true);
 });
 it.each([
   { v: 2 },
@@ -108,7 +109,9 @@ it.each([
   { data: null },
   { data: "a b" },
 ])("rejects malformed envelopes %j", (change) => {
-  expect(envelopeSchema.safeParse({ ...encryptedItem().content, ...change }).success).toBe(false);
+  expect(v.safeParse(envelopeSchema, { ...encryptedItem().content, ...change }).success).toBe(
+    false,
+  );
 });
 it.each([
   { keyVersion: 0 },
@@ -122,18 +125,18 @@ it.each([
   { vaultId: "" },
   { revisionId: null },
 ])("rejects invalid encrypted item metadata %j", (change) => {
-  expect(encryptedItemSchema.safeParse({ ...encryptedItem(), ...change }).success).toBe(false);
+  expect(v.safeParse(encryptedItemSchema, { ...encryptedItem(), ...change }).success).toBe(false);
 });
 it("accepts the page ciphertext limit and rejects one byte beyond it", () => {
   const item = encryptedItem({ updatedAt: 0 });
   expect(
-    encryptedItemSchema.parse({
+    v.parse(encryptedItemSchema, {
       ...item,
       content: { ...item.content, data: "A".repeat(1_000_000) },
     }).updatedAt,
   ).toBe(0);
   expect(
-    encryptedItemSchema.safeParse({
+    v.safeParse(encryptedItemSchema, {
       ...item,
       content: { ...item.content, data: "A".repeat(1_000_001) },
     }).success,
@@ -142,25 +145,25 @@ it("accepts the page ciphertext limit and rejects one byte beyond it", () => {
 it("binds mutations and sync events to the exact revision and validates version boundaries", () => {
   const item = encryptedItem();
   const mutation = { id: item.revisionId, baseVersion: 0, item };
-  expect(mutationSchema.parse(mutation)).toEqual(mutation);
-  expect(eventSchema.parse(syncEvent(item))).toEqual(syncEvent(item));
+  expect(v.parse(mutationSchema, mutation)).toEqual(mutation);
+  expect(v.parse(eventSchema, syncEvent(item))).toEqual(syncEvent(item));
   for (const baseVersion of [-1, 0.5, NaN, Infinity])
-    expect(mutationSchema.safeParse({ ...mutation, baseVersion }).success).toBe(false);
-  expect(mutationSchema.safeParse({ ...mutation, id: crypto.randomUUID() }).success).toBe(false);
+    expect(v.safeParse(mutationSchema, { ...mutation, baseVersion }).success).toBe(false);
+  expect(v.safeParse(mutationSchema, { ...mutation, id: crypto.randomUUID() }).success).toBe(false);
   for (const change of [
     { cursor: 0 },
     { version: 0 },
     { version: 1.5 },
     { mutationId: crypto.randomUUID() },
   ])
-    expect(eventSchema.safeParse({ ...syncEvent(item), ...change }).success).toBe(false);
-  expect(pullSchema.parse({ events: [], cursor: 0, more: false })).toEqual({
+    expect(v.safeParse(eventSchema, { ...syncEvent(item), ...change }).success).toBe(false);
+  expect(v.parse(pullSchema, { events: [], cursor: 0, more: false })).toEqual({
     events: [],
     cursor: 0,
     more: false,
   });
-  expect(conflictSchema.parse({ item, version: 1 })).toEqual({ item, version: 1 });
-  expect(conflictSchema.safeParse({ item, version: 0 }).success).toBe(false);
+  expect(v.parse(conflictSchema, { item, version: 1 })).toEqual({ item, version: 1 });
+  expect(v.safeParse(conflictSchema, { item, version: 0 }).success).toBe(false);
 });
 it.each([
   [0, true],
@@ -169,7 +172,7 @@ it.each([
   [1.5, false],
 ] as const)("validates selected page version %s in a sync status", (version, accepted) => {
   expect(
-    syncStatusSchema.safeParse({
+    v.safeParse(syncStatusSchema, {
       type: "status",
       cursor: 0,
       keys: "0".repeat(64),
@@ -179,16 +182,16 @@ it.each([
   ).toBe(accepted);
 });
 it("validates backup format and limits while accepting empty collections", () => {
-  expect(backupSchema.parse({ ...legacy, items: [], attachments: [] }).items).toEqual([]);
+  expect(v.parse(backupSchema, { ...legacy, items: [], attachments: [] }).items).toEqual([]);
   for (const change of [
     { format: "other" },
     { version: 2 },
     { manifest: null },
     { items: Array(10001).fill(legacy.items[0]) },
   ])
-    expect(backupSchema.safeParse({ ...legacy, ...change }).success).toBe(false);
+    expect(v.safeParse(backupSchema, { ...legacy, ...change }).success).toBe(false);
   const item = encryptedItem();
-  expect(attachmentSchema.safeParse({ ...item, keyVersion: 0 }).success).toBe(false);
+  expect(v.safeParse(attachmentSchema, { ...item, keyVersion: 0 }).success).toBe(false);
 });
 it("accepts backups with more than 1000 attachments and still validates each attachment", () => {
   const asset = {
@@ -199,27 +202,27 @@ it("accepts backups with more than 1000 attachments and still validates each att
     content: legacy.manifest,
   };
   const attachments = Array.from({ length: 1001 }, () => ({ ...asset }));
-  expect(backupSchema.parse({ ...legacy, attachments }).attachments).toHaveLength(1001);
+  expect(v.parse(backupSchema, { ...legacy, attachments }).attachments).toHaveLength(1001);
   attachments[1000] = { ...asset, keyVersion: 0 };
-  expect(backupSchema.safeParse({ ...legacy, attachments }).success).toBe(false);
+  expect(v.safeParse(backupSchema, { ...legacy, attachments }).success).toBe(false);
 });
 it("accepts all device states and rejects unrecognized states and oversized names", () => {
   const device = { id: crypto.randomUUID(), name: "", createdAt: 0, lastSeenAt: 0 };
   for (const status of ["pending", "approved", "revoked", "rejected"])
-    expect(deviceSchema.parse({ ...device, status }).status).toBe(status);
+    expect(v.parse(deviceSchema, { ...device, status }).status).toBe(status);
   for (const change of [{ status: "unknown" }, { status: "approved", name: "A".repeat(101) }])
-    expect(deviceSchema.safeParse({ ...device, ...change }).success).toBe(false);
+    expect(v.safeParse(deviceSchema, { ...device, ...change }).success).toBe(false);
 });
 
 it("supports PRF-optional passkeyAccess and single-step VAK rotation in preservesPasskeyAccess", () => {
   const key = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
-  const noPrf = keyBundleSchema.parse({
+  const noPrf = v.parse(keyBundleSchema, {
     ...legacy.bundle,
     kdf: null,
     passkeyAccess: { v: 1, keyVersion: 1, recovery: key, credentials: [] },
   });
   expect(noPrf.passkeyAccess?.credentials).toEqual([]);
-  const rotated = keyBundleSchema.parse({
+  const rotated = v.parse(keyBundleSchema, {
     ...noPrf,
     passkeyAccess: {
       v: 1,
@@ -228,7 +231,7 @@ it("supports PRF-optional passkeyAccess and single-step VAK rotation in preserve
       credentials: [],
     },
   });
-  const skipped = keyBundleSchema.parse({
+  const skipped = v.parse(keyBundleSchema, {
     ...noPrf,
     passkeyAccess: { v: 1, keyVersion: 3, recovery: key, credentials: [] },
   });
@@ -247,14 +250,14 @@ it("formats verification codes without ambiguous characters and validates device
   const pub = "A".repeat(64);
   const sig = "B".repeat(86);
   expect(
-    deviceProofSchema.parse({
+    v.parse(deviceProofSchema, {
       deviceId,
       signPublicKey: pub,
       encryptPublicKey: pub,
       signature: sig,
     }),
   ).toBeTruthy();
-  const grant = deviceKeyGrantSchema.parse({
+  const grant = v.parse(deviceKeyGrantSchema, {
     id: crypto.randomUUID(),
     targetDeviceId: deviceId,
     approverDeviceId: deviceId,
@@ -266,7 +269,7 @@ it("formats verification codes without ambiguous characters and validates device
     createdAt: 1,
   });
   expect(
-    deviceGrantClaimResponseSchema.parse({
+    v.parse(deviceGrantClaimResponseSchema, {
       grant,
       approverSignPublicKey: pub,
       recoveryPublicKey: null,
@@ -275,7 +278,7 @@ it("formats verification codes without ambiguous characters and validates device
     }).grant.id,
   ).toBe(grant.id);
   expect(
-    sessionSchema.parse({
+    v.parse(sessionSchema, {
       approved: true,
       userId: crypto.randomUUID(),
       deviceId,
@@ -286,7 +289,7 @@ it("formats verification codes without ambiguous characters and validates device
     }).hasRecoveryKey,
   ).toBe(true);
   expect(
-    passkeySummarySchema.parse({
+    v.parse(passkeySummarySchema, {
       id: "cred-1",
       unlocks: false,
       name: "MacBook",
@@ -297,10 +300,10 @@ it("formats verification codes without ambiguous characters and validates device
     }).deviceType,
   ).toBe("multiDevice");
   expect(
-    loginOptionsResponseSchema.parse({ challenge: "c", deviceId, newDevice: true }).newDevice,
+    v.parse(loginOptionsResponseSchema, { challenge: "c", deviceId, newDevice: true }).newDevice,
   ).toBe(true);
   expect(
-    registerOptionsResponseSchema.parse({
+    v.parse(registerOptionsResponseSchema, {
       challenge: "c",
       rp: { name: "Veylo" },
       user: { id: "u", name: "u", displayName: "u" },
@@ -309,7 +312,7 @@ it("formats verification codes without ambiguous characters and validates device
     }).deviceId,
   ).toBe(deviceId);
   expect(
-    reauthOptionsResponseSchema.parse({ challenge: "c", deviceId, enrollDeviceKey: true })
+    v.parse(reauthOptionsResponseSchema, { challenge: "c", deviceId, enrollDeviceKey: true })
       .enrollDeviceKey,
   ).toBe(true);
   expect(
@@ -346,7 +349,7 @@ it("formats verification codes without ambiguous characters and validates device
     targetSignPublicKey: pub,
     targetEncryptPublicKey: pub,
     ephemeralPublicKey: pub,
-    wrappedKey: envelopeSchema.parse(legacy.manifest),
+    wrappedKey: v.parse(envelopeSchema, legacy.manifest),
     accessKeyVersion: 1,
     createdAt: 1,
   });
@@ -372,31 +375,31 @@ it("formats verification codes without ambiguous characters and validates device
   ).toContain("register-recovery");
 
   expect(
-    deviceSocketMessageSchema.parse({ type: "status", role: "approved", hasPending: true }),
+    v.parse(deviceSocketMessageSchema, { type: "status", role: "approved", hasPending: true }),
   ).toEqual({
     type: "status",
     role: "approved",
     hasPending: true,
   });
   expect(
-    deviceSocketMessageSchema.parse({ type: "status", role: "pending", status: "pending" }),
+    v.parse(deviceSocketMessageSchema, { type: "status", role: "pending", status: "pending" }),
   ).toEqual({
     type: "status",
     role: "pending",
     status: "pending",
   });
-  expect(deviceSocketMessageSchema.parse({ type: "devices", hasPending: false })).toEqual({
+  expect(v.parse(deviceSocketMessageSchema, { type: "devices", hasPending: false })).toEqual({
     type: "devices",
     hasPending: false,
   });
-  expect(deviceSocketMessageSchema.parse({ type: "approval", status: "approved" })).toEqual({
+  expect(v.parse(deviceSocketMessageSchema, { type: "approval", status: "approved" })).toEqual({
     type: "approval",
     status: "approved",
   });
-  expect(deviceSocketMessageSchema.safeParse({ type: "approval", status: "pending" }).success).toBe(
-    false,
-  );
-  expect(deviceSocketMessageSchema.safeParse({ type: "unknown" }).success).toBe(false);
+  expect(
+    v.safeParse(deviceSocketMessageSchema, { type: "approval", status: "pending" }).success,
+  ).toBe(false);
+  expect(v.safeParse(deviceSocketMessageSchema, { type: "unknown" }).success).toBe(false);
 });
 
 it("requires a value without rejecting falsey data", () => {

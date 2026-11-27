@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { deriveRecoveryPublicKey } from "./device-keys";
 import { aes, itemKey, random, seal, type Unlocked } from "./primitives";
@@ -37,7 +38,7 @@ export async function setupSyncedVault(recoveryKey: string, credential?: Passkey
           },
         ]
       : [];
-    const bundle = keyBundleSchema.parse({
+    const bundle = v.parse(keyBundleSchema, {
       v: 1,
       id,
       kdf: null,
@@ -101,7 +102,7 @@ export async function addPasskeyWrapWithAccessKey(
   if (vakBytes.length !== 32) throw new Error("保管庫の解除鍵の長さが不正です");
   const version = access.keyVersion ?? 1;
   const key = await seal(credential.key, vakBytes, accessAAD(bundle.id, credential.id, version));
-  const next = keyBundleSchema.parse({
+  const next = v.parse(keyBundleSchema, {
     ...bundle,
     passkeyAccess: {
       ...access,
@@ -157,7 +158,7 @@ export async function enableDeviceKeyAccess(
           ]
         : []),
     ];
-    const next = keyBundleSchema.parse({
+    const next = v.parse(keyBundleSchema, {
       ...bundle,
       kdf: null,
       vaults: access ? bundle.vaults : await rewrapVaults(bundle, recovery, await aes(raw)),
@@ -188,7 +189,7 @@ async function assertVaultRecoveryMatch(
   rk: CryptoKey,
   oldVak: Uint8Array,
 ) {
-  const vault = bundle.vaults.find((v) => v.id === vaultId);
+  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
   if (!vault) throw new Error("Vault が見つかりません");
   const identity = { bundleId: bundle.id, vaultId };
   const oldVmk = await unwrapVaultKey(await aes(oldVak), identity, vault, "master");
@@ -212,7 +213,7 @@ export async function rotateVaultWithNewAccessKey(
   recoveryKey: string,
   credential?: PasskeyKey,
 ) {
-  const bundle = keyBundleSchema.parse(input);
+  const bundle = v.parse(keyBundleSchema, input);
   const access = bundle.passkeyAccess;
   if (!access) throw new Error("パスキー解除が有効ではありません");
   const rk = await recoveryWrappingKey(recoveryKey);
@@ -246,7 +247,7 @@ export async function rotateVaultWithNewAccessKey(
     };
     const withRotatedVault = {
       ...bundle,
-      vaults: bundle.vaults.map((v) => (v.id === vaultId ? updatedVault : v)),
+      vaults: bundle.vaults.map((entry) => (entry.id === vaultId ? updatedVault : entry)),
     };
     const rewrappedVaults = await rewrapVaults(withRotatedVault, rk, vakKey);
     const credentials = credential
@@ -261,7 +262,7 @@ export async function rotateVaultWithNewAccessKey(
           },
         ]
       : [];
-    const next = keyBundleSchema.parse({
+    const next = v.parse(keyBundleSchema, {
       ...withRotatedVault,
       vaults: rewrappedVaults,
       passkeyAccess: {

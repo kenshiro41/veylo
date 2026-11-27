@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
+import * as v from "valibot";
 import { report, switchWorkspace, useVault } from "@/application/vault.client";
 import { type getRouter } from "@/router";
 import { idSchema } from "@veylo/shared";
@@ -15,8 +16,8 @@ function selectDefaultPage(
 }
 function accessiblePage(requested: string, workspaceId: string, workspaces: { id: string }[]) {
   return (
-    idSchema.safeParse(requested).success &&
-    idSchema.safeParse(workspaceId).success &&
+    v.safeParse(idSchema, requested).success &&
+    v.safeParse(idSchema, workspaceId).success &&
     workspaces.some((workspace) => workspace.id === workspaceId)
   );
 }

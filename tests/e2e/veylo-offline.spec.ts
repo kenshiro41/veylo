@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import * as v from "valibot";
 import { deviceSchema } from "../../packages/shared/src/index";
 import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
 registerFixtureHooks();
@@ -63,6 +64,7 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
   await expect(page.getByRole("navigation", { name: "保管庫" })).not.toContainText("パスワード");
   await page.getByLabel("ページタイトル").fill("Private note");
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect(page.getByText(/^端末内の暗号文 約 .* MiB · 書き出し上限 64 MiB$/)).toBeVisible();
   await page.getByLabel("マスターパスワードで確認").fill(master);
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "バックアップを書き出す", exact: true }).click();
@@ -93,7 +95,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   await page.getByLabel("ページタイトル").fill("再ログイン後も残るメモ");
   await page.locator(".sync-button").click();
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
-  const devices = deviceSchema.array().parse((await api(page, "/devices")).body);
+  const devices = v.parse(v.array(deviceSchema), (await api(page, "/devices")).body);
   expect(await api(page, `/devices/${devices[0].id}/revoke`, {})).toEqual({
     status: 409,
     body: { error: "LAST_APPROVED_DEVICE" },

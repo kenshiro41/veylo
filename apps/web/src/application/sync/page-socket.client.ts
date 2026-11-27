@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { api, ApiError } from "@veylo/api-client";
 import {
   type Mutation,
@@ -10,7 +11,7 @@ import {
   navigationEvent,
 } from "@veylo/shared";
 
-type SocketMessage = ReturnType<typeof pageSocketMessageSchema.parse>;
+type SocketMessage = v.InferOutput<typeof pageSocketMessageSchema>;
 type History = StreamPage;
 type Update = StreamUpdate;
 type Pending<T> = {
@@ -114,7 +115,7 @@ export class VaultSocket {
   }
   private receive(data: unknown) {
     if (typeof data !== "string") return this.invalidResponse();
-    const message = pageSocketMessageSchema.parse(JSON.parse(data));
+    const message = v.parse(pageSocketMessageSchema, JSON.parse(data));
     switch (message.type) {
       case "status":
         this.receiveStatus(message);

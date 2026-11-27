@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.101",
+  "version": "0.1.102",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -57,11 +57,11 @@
     "jscpd": "5.0.16",
     "knip": "6.45.1",
     "miniflare": "5.20261103.0-beta",
+    "valibot": "1.5.0",
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:",
-    "wrangler": "4.162.0",
-    "zod": "4.6.7"
+    "wrangler": "4.162.0"
   },
   "overrides": {
     "esbuild": "0.28.2",

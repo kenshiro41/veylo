@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { testSession } from "./fixtures/session";
 const fail = () => {
   throw new DOMException("disk full", "QuotaExceededError");
@@ -232,8 +233,8 @@ it("leaves the local key bundle alone when the server responds with an empty bun
   expect((await db.meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it("keeps the vault unlocked when remote keys differ only in JSON property order", async () => {
-  const { v, id, kdf, vaults } = initial.bundle;
-  mockApi(() => ({ bundle: { vaults, kdf, id, v }, version: 1 }));
+  const { v: bundleVersion, id, kdf, vaults } = initial.bundle;
+  mockApi(() => ({ bundle: { vaults, kdf, id, v: bundleVersion }, version: 1 }));
   await connectKeys();
   expect(useVault.getState().phase).toBe("open");
   await save(createItem());
@@ -294,7 +295,7 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
       return {
         item: body.item,
         mutationId: body.id,
-        version: mutationSchema.parse(body).baseVersion + 1,
+        version: v.parse(mutationSchema, body).baseVersion + 1,
         cursor: 1,
       };
     return { events: [], cursor: 0, more: false };

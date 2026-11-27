@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import {
   loginOptionsResponseSchema,
   pageSocketMessageSchema,
@@ -56,9 +57,10 @@ test.each(
     env,
   );
   const challengeCookie = requireValue(options.headers.get("Set-Cookie")).split(";")[0];
-  const optionsBody = (
-    purpose === "login" ? loginOptionsResponseSchema : reauthOptionsResponseSchema
-  ).parse(await options.json());
+  const optionsBody = v.parse(
+    purpose === "login" ? loginOptionsResponseSchema : reauthOptionsResponseSchema,
+    await options.json(),
+  );
   const devicePair = await generateDeviceKeyPair(optionsBody.deviceId);
   const deviceProof = {
     deviceId: devicePair.deviceId,
@@ -221,7 +223,7 @@ test.each(
         socket,
         JSON.stringify({ id: next.revisionId, baseVersion, item: next }),
       );
-      expect(messages.map((message) => pageSocketMessageSchema.parse(JSON.parse(message)))).toEqual(
+      expect(messages.map((message) => v.parse(pageSocketMessageSchema, JSON.parse(message)))).toEqual(
         [
           {
             type: "error",

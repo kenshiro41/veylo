@@ -69,38 +69,38 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 10,
     file: "packages/shared/src/primitives.ts",
-    legacyFrom: "v: z.literal(1),",
-    match: { mutator: "ZodContracts", original: "z.literal(1)", replacement: "z.number()" },
+    legacyFrom: "v: v.literal(1),",
+    match: { mutator: "ValibotContracts", original: "v.literal(1)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 11,
     file: "packages/shared/src/primitives.ts",
-    legacyFrom: "iv: b64.length(16)",
-    match: { mutator: "ZodContracts", original: "b64.length(16)", replacement: "b64" },
+    legacyFrom: "iv: v.pipe(b64, v.length(16))",
+    match: { mutator: "ValibotContracts", original: "v.pipe(b64, v.length(16))", replacement: "b64" },
   },
   {
     id: 12,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "memory: z.literal(65536)",
-    match: { mutator: "ZodContracts", original: "z.literal(65536)", replacement: "z.number()" },
+    legacyFrom: "memory: v.literal(65536)",
+    match: { mutator: "ValibotContracts", original: "v.literal(65536)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 13,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "iterations: z.literal(3)",
-    match: { mutator: "ZodContracts", original: "z.literal(3)", replacement: "z.number()" },
+    legacyFrom: "iterations: v.literal(3)",
+    match: { mutator: "ValibotContracts", original: "v.literal(3)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 14,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "parallelism: z.literal(1)",
-    match: { mutator: "ZodContracts", original: "z.literal(1)", replacement: "z.number()" },
+    legacyFrom: "parallelism: v.literal(1)",
+    match: { mutator: "ValibotContracts", original: "v.literal(1)", replacement: "v.pipe(v.number(), v.finite())" },
   },
   {
     id: 15,
     file: "packages/crypto/src/primitives.ts",
-    legacyFrom: "salt.length !== 16",
-    match: { mutator: "ConditionalExpression", original: "salt.length !== 16", replacement: "false" },
+    legacyFrom: "salt.length !== KDF_SALT_BYTES",
+    match: { mutator: "ConditionalExpression", original: "salt.length !== KDF_SALT_BYTES", replacement: "false" },
   },
   {
     id: 16,
@@ -176,10 +176,10 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 27,
     file: "packages/shared/src/index.ts",
-    legacyFrom: 'b.vaults.some((v) => v.kind === "notes")',
+    legacyFrom: 'b.vaults.some((vault) => vault.kind === "notes")',
     match: {
       mutator: "ConditionalExpression",
-      original: '(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((v) => v.kind === "notes")',
+      original: '(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((vault) => vault.kind === "notes")',
       replacement: "true",
       enclosing: true,
     },
@@ -187,19 +187,19 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 28,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "new Set(b.vaults.map((v) => v.id)).size === b.vaults.length",
-    match: { mutator: "ConditionalExpression", original: "new Set(b.vaults.map((v) => v.id)).size === b.vaults.length", replacement: "true" },
+    legacyFrom: "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
+    match: { mutator: "ConditionalExpression", original: "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length", replacement: "true" },
   },
   {
     id: 29,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "b64.max(1_000_000,",
+    legacyFrom: "v.maxLength(1_000_000,",
     match: { mutator: "NumericBoundary", original: "1_000_000", replacement: "1000001" },
   },
   {
     id: 30,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "z.array(encryptedItemSchema).max(10000)",
+    legacyFrom: "v.pipe(v.array(encryptedItemSchema), v.maxLength(10000))",
     match: { mutator: "NumericBoundary", original: "10000", replacement: "10001" },
   },
   {
@@ -342,14 +342,14 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 51,
     file: "packages/api-client/src/index.ts",
-    legacyFrom: "pullSchema.parse(await request(path))",
-    match: { mutator: "ZodContracts", original: "pullSchema.parse(await request(path))", replacement: "await request(path)" },
+    legacyFrom: "v.parse(pullSchema, await request(path))",
+    match: { mutator: "ValibotContracts", original: "v.parse(pullSchema, await request(path))", replacement: "await request(path)" },
   },
   {
     id: 52,
     file: "packages/api-client/src/index.ts",
-    legacyFrom: 'eventSchema.parse(await request("/sync", mutation))',
-    match: { mutator: "ZodContracts", original: 'eventSchema.parse(await request("/sync", mutation))', replacement: 'await request("/sync", mutation)' },
+    legacyFrom: 'v.parse(eventSchema, await request("/sync", mutation))',
+    match: { mutator: "ValibotContracts", original: 'v.parse(eventSchema, await request("/sync", mutation))', replacement: 'await request("/sync", mutation)' },
   },
   {
     id: 53,
@@ -394,14 +394,14 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 59,
     file: "apps/api/src/account/key-update-validation.ts",
-    legacyFrom: "n.id === v.id",
-    match: { mutator: "ConditionalExpression", original: "n.id === v.id", replacement: "true" },
+    legacyFrom: "n.id === vault.id",
+    match: { mutator: "ConditionalExpression", original: "n.id === vault.id", replacement: "true" },
   },
   {
     id: 60,
     file: "apps/api/src/account/key-update-validation.ts",
-    legacyFrom: "n.keyVersion <= v.keyVersion + 1",
-    match: { mutator: "ConditionalExpression", original: "n.keyVersion <= v.keyVersion + 1", replacement: "true" },
+    legacyFrom: "n.keyVersion <= vault.keyVersion + 1",
+    match: { mutator: "ConditionalExpression", original: "n.keyVersion <= vault.keyVersion + 1", replacement: "true" },
   },
   {
     id: 61,
@@ -650,8 +650,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 96,
     file: "packages/shared/src/index.ts",
-    legacyFrom: "version: z.number().int().nonnegative()",
-    match: { mutator: "ZodContracts", original: "z.number().int()", replacement: "z.number()" },
+    legacyFrom: "version: v.pipe(v.number(), v.safeInteger(), v.minValue(0))",
+    match: { mutator: "ValibotContracts", original: "v.pipe(v.number(), v.safeInteger(), v.minValue(0))", replacement: "v.pipe(v.number(), v.minValue(0))" },
   },
   {
     id: 97,

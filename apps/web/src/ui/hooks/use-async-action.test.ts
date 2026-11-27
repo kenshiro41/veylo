@@ -1,10 +1,12 @@
 import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
+import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { useVault } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { workspaceNameSchema } from "@veylo/shared";
 import { requireValue } from "../../../../../tests/fixtures/required";
 let root: Root;
 let container: HTMLDivElement;
@@ -90,3 +92,19 @@ it.each(["success", "failure"])(
     await expect.element(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   },
 );
+
+it("does not display validation input in errors and preserves authored messages", async () => {
+  const schema = v.pipe(v.string(), v.regex(/^allowed$/));
+  const input = "confidential-input";
+  const parsed = v.safeParse(schema, input);
+  if (parsed.success) throw new Error("Expected invalid data");
+  expect(parsed.issues[0].message).toContain(input);
+
+  mount(async () => v.parse(schema, input));
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => useVault.getState().error).toBe("入力データの形式が不正です");
+
+  mount(async () => v.parse(workspaceNameSchema, ""));
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => useVault.getState().error).toBe("名前を入力してください");
+});

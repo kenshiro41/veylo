@@ -1,20 +1,25 @@
-import { z } from "zod";
-import { requireValue } from "@veylo/shared";
+import * as v from "valibot";
+import { idSchema, requireValue } from "@veylo/shared";
+import { checkedObject } from "@veylo/shared/validation";
 export type { ItemRepository } from "./repository";
-export const itemSchema = z.object({
-  id: z.uuid(),
-  kind: z.literal("notes"),
-  title: z.string().max(300),
-  icon: z.string().max(16),
-  tags: z
-    .array(z.string().max(40, "タグ名は40文字以内で入力してください。"))
-    .max(20, "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。"),
-  parentId: z.uuid().nullable(),
-  favorite: z.boolean(),
-  order: z.number().default(0),
-  blocks: z.array(z.unknown()).max(10000),
+export const itemSchema = checkedObject({
+  id: idSchema,
+  kind: v.literal("notes"),
+  title: v.pipe(v.string(), v.maxLength(300)),
+  icon: v.pipe(v.string(), v.maxLength(16)),
+  tags: v.pipe(
+    v.array(v.pipe(v.string(), v.maxLength(40, "タグ名は40文字以内で入力してください。"))),
+    v.maxLength(
+      20,
+      "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+    ),
+  ),
+  parentId: v.nullable(idSchema),
+  favorite: v.boolean(),
+  order: v.optional(v.pipe(v.number(), v.finite()), 0),
+  blocks: v.pipe(v.array(v.unknown()), v.maxLength(10000)),
 });
-export type Item = z.infer<typeof itemSchema>;
+export type Item = v.InferOutput<typeof itemSchema>;
 export function createItem(parentId: string | null = null): Item {
   return {
     id: crypto.randomUUID(),
@@ -28,7 +33,7 @@ export function createItem(parentId: string | null = null): Item {
     blocks: [],
   };
 }
-export const pageMetadata = itemSchema.omit({ blocks: true });
+export const pageMetadata = checkedObject(v.omit(itemSchema.pipe[1], ["blocks"]).entries);
 const compareOrder = (a: Item, b: Item) => a.order - b.order || a.id.localeCompare(b.id);
 export function pageHierarchy(items: Item[]) {
   const pages = new Map(items.map((item) => [item.id, item]));

@@ -12,8 +12,8 @@ import { type DeviceProofPurpose } from "@veylo/shared";
 import { unusedDatabase } from "../../../../tests/fixtures/cloudflare";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
-import { accounts, items, webauthn } from "./api-mocks";
 import { app, type Env } from "../index";
+import { accounts, items, webauthn } from "./api-mocks";
 export const bundle = legacy.bundle;
 export const userId = bundle.id;
 export const deviceId = crypto.randomUUID();

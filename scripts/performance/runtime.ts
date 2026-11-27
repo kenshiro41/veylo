@@ -9,16 +9,16 @@ import {
   requireValue,
   type EncryptedItem,
 } from "../../packages/shared/src/index";
-import { z } from "zod";
+import * as v from "valibot";
 import { workerRuntimeConfigSchema } from "../deploy-config";
 import { humanCookie } from "../../tests/fixtures/human";
 
 export const origin = "http://localhost:4318";
 const secret = "local-performance-test-only";
 export const password = "Synthetic benchmark vault password";
-const metricSchema = z.union([
-  z.object({
-    performance: z.enum([
+const metricSchema = v.union([
+  v.object({
+    performance: v.picklist([
       "rateLimit",
       "doFetch",
       "r2Read",
@@ -30,31 +30,31 @@ const metricSchema = z.union([
       "wsDelivery",
       "wsClosed",
     ]),
-    bytes: z.number().optional(),
+    bytes: v.optional(v.pipe(v.number(), v.finite())),
   }),
-  z.object({
-    performance: z.literal("d1"),
-    query: z.string(),
-    ms: z.number().nullable(),
-    sqlMs: z.number(),
-    rowsRead: z.number(),
-    rowsWritten: z.number(),
+  v.object({
+    performance: v.literal("d1"),
+    query: v.string(),
+    ms: v.nullable(v.pipe(v.number(), v.finite())),
+    sqlMs: v.pipe(v.number(), v.finite()),
+    rowsRead: v.pipe(v.number(), v.finite()),
+    rowsWritten: v.pipe(v.number(), v.finite()),
   }),
-  z.object({ performance: z.literal("d1Batch"), ms: z.number(), statements: z.number() }),
-  z.object({
-    performance: z.literal("plan"),
-    query: z.string(),
-    steps: z.array(z.object({ method: z.string(), index: z.string().optional() })),
+  v.object({ performance: v.literal("d1Batch"), ms: v.pipe(v.number(), v.finite()), statements: v.pipe(v.number(), v.finite()) }),
+  v.object({
+    performance: v.literal("plan"),
+    query: v.string(),
+    steps: v.array(v.object({ method: v.string(), index: v.optional(v.string()) })),
   }),
-  z.object({
-    performance: z.literal("invocation"),
-    durableObject: z.boolean(),
-    failed: z.boolean(),
-    cpuMs: z.number(),
-    wallMs: z.number(),
+  v.object({
+    performance: v.literal("invocation"),
+    durableObject: v.boolean(),
+    failed: v.boolean(),
+    cpuMs: v.pipe(v.number(), v.finite()),
+    wallMs: v.pipe(v.number(), v.finite()),
   }),
 ]);
-export type Metric = z.infer<typeof metricSchema>;
+export type Metric = v.InferOutput<typeof metricSchema>;
 
 export async function buildWorker() {
   const build = await Bun.build({
@@ -72,7 +72,8 @@ export async function createRuntime(
   metrics: Metric[],
   port = 4318,
 ) {
-  const config = workerRuntimeConfigSchema.parse(
+  const config = v.parse(
+    workerRuntimeConfigSchema,
     Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
   );
   const main = {
@@ -120,8 +121,8 @@ export async function createRuntime(
     port,
     handleStructuredLogs(log) {
       if (!log.message.startsWith('{"performance":')) return;
-      const parsed = metricSchema.safeParse(JSON.parse(log.message));
-      if (parsed.success) metrics.push(parsed.data);
+      const parsed = v.safeParse(metricSchema, JSON.parse(log.message));
+      if (parsed.success) metrics.push(parsed.output);
     },
     workers: [
       main,
@@ -237,9 +238,18 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
       .first<string>("ciphertext");
     const value = await decryptItem(
       key,
-      encryptedItemSchema.parse(JSON.parse(requireValue(ciphertext))),
+      v.parse(encryptedItemSchema, JSON.parse(requireValue(ciphertext))),
     );
-    const { crdt } = z.object({ crdt: z.object({ state: z.string() }).optional() }).parse(value);
+    const crdtFieldsSchema = v.object({ crdt: v.optional(v.object({ state: v.string() })) });
+    const { crdt } = v.parse(
+      v.pipe(
+        v.custom<v.InferInput<typeof crdtFieldsSchema>>(
+          (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+        ),
+        crdtFieldsSchema,
+      ),
+      value,
+    );
     return crdt ? decode(crdt.state).byteLength : 0;
   }
   async function latestVersion(id: string) {

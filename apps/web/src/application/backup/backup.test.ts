@@ -2,9 +2,24 @@ const fail = () => {
   throw new Error("Attachment storage failed");
 };
 import { afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
-import { readBackup, restoreMissing, writeBackup } from "@/application/backup/backup.client";
+import {
+  BACKUP_LIMIT_MIB,
+  estimateBackupSize,
+  readBackup,
+  restoreMissing,
+  writeBackup,
+} from "@/application/backup/backup.client";
 import { createItem } from "@veylo/core";
-import { setup, encryptItem, encryptAttachment, createBackup, encode } from "@veylo/crypto";
+import {
+  setup,
+  encryptItem,
+  encryptAttachment,
+  createBackup,
+  decryptAttachment,
+  decryptItem,
+  encode,
+  itemKey,
+} from "@veylo/crypto";
 import { type Backup } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { requireValue } from "../../../../../tests/fixtures/required";
@@ -58,6 +73,62 @@ it("authenticates backup content and adds only missing records on repeated resto
   expect(await db.revisions.count()).toBe(1);
   expect(await db.attachments.count()).toBe(1);
 });
+it("estimates a small backup and restores the page, its uncached attachment, and a cached attachment", async () => {
+  const cached = data.attachments[0];
+  const key = requireValue(initial.keys.get(cached.vaultId));
+  const bytes = new Uint8Array([4, 5, 6]);
+  const linked = await encryptAttachment(key, cached.vaultId, 1, bytes);
+  const page = {
+    ...createItem(),
+    title: "Backup with an uncached attachment",
+    blocks: [{ type: "paragraph", content: `#file=${linked.id}` }],
+  };
+  const item = await encryptItem(key, cached.vaultId, 1, page.id, page);
+  await db.items.put({ id: item.id, item, version: 1 });
+  await db.attachments.put({ id: cached.id, asset: cached, uploaded: 1 });
+  const estimate = await estimateBackupSize(db);
+  expect(estimate).toBe(item.content.data.length + cached.content.data.length);
+
+  const text = await writeBackup(db, initial.bundle, initial.keys, async (id, vaultId) => {
+    expect(id).toBe(linked.id);
+    expect(vaultId).toBe(linked.vaultId);
+    return linked;
+  });
+  expect(new TextEncoder().encode(text).length).toBeGreaterThan(estimate);
+  const verified = await readBackup(text, initial.recoveryKey, true);
+  const restored = new LocalStore(`backup-restore-${crypto.randomUUID()}`);
+  try {
+    await restoreMissing(restored, verified.backup);
+    const restoredItem = requireValue(await restored.items.get(item.id)).item;
+    expect(await decryptItem(itemKey(verified.keys, restoredItem), restoredItem)).toEqual(page);
+    expect(await restored.attachments.count()).toBe(2);
+    const restoredLinked = requireValue(await restored.attachments.get(linked.id)).asset;
+    expect(await decryptAttachment(verified.keys, restoredLinked)).toEqual(bytes);
+    const restoredCached = requireValue(await restored.attachments.get(cached.id)).asset;
+    expect(await decryptAttachment(verified.keys, restoredCached)).toEqual(new Uint8Array([1]));
+  } finally {
+    await restored.delete();
+  }
+});
+it("estimates and rejects ten 5 MiB attachments without removing any cached records", async () => {
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const bytes = new Uint8Array(5 * 1024 * 1024);
+  const ids = [];
+  for (let i = 0; i < 10; i++) {
+    const asset = await encryptAttachment(key, vault.id, 1, bytes);
+    await db.attachments.put({ id: asset.id, asset, uploaded: i % 2 });
+    ids.push(asset.id);
+  }
+  const estimate = await estimateBackupSize(db);
+  expect(estimate).toBe(69_905_280);
+  expect(estimate).toBeGreaterThan(BACKUP_LIMIT_MIB * 1024 * 1024);
+  await expect(writeBackup(db, initial.bundle, initial.keys, async () => fail())).rejects.toThrow(
+    `暗号化バックアップは ${BACKUP_LIMIT_MIB} MiB までです`,
+  );
+  expect(await db.attachments.toCollection().primaryKeys()).toEqual(ids.toSorted());
+  expect(await db.quarantinedAttachments()).toEqual([]);
+}, 60_000);
 it("exports and restores 1001 small attachments accumulated in the vault", async () => {
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));

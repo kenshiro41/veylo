@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
@@ -81,6 +82,13 @@ function browserErrorMessage(error: unknown) {
   if (error instanceof Error && error.cause instanceof DOMException)
     return browserErrorMessages.get(error.cause.name) ?? error.message;
 }
+const validationMessages = new Set([
+  "タグ名は40文字以内で入力してください。",
+  "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
+  "ページが大きすぎます。複数のページに分けてください。",
+  "名前を入力してください",
+  "名前は100文字以内にしてください",
+]);
 export class VaultCore {
   constructor(
     private runtime: VaultRuntime,
@@ -159,9 +167,9 @@ export class VaultCore {
   private watchSelection(connection: VaultSocket, vaultId: string) {
     return useVault.subscribe((next, previous) => {
       const currentSelected =
-        next.selected && idSchema.safeParse(next.selected).success ? next.selected : null;
+        next.selected && v.safeParse(idSchema, next.selected).success ? next.selected : null;
       const prevSelected =
-        previous.selected && idSchema.safeParse(previous.selected).success
+        previous.selected && v.safeParse(idSchema, previous.selected).success
           ? previous.selected
           : null;
       if (
@@ -302,7 +310,7 @@ export class VaultCore {
     this.runtime.releaseEditorLock?.();
     this.runtime.releaseEditorLock = undefined;
   };
-  personalVault = () => useVault.getState().bundle?.vaults.find((v) => v.kind === "notes");
+  personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {
     const state = useVault.getState();
     const workspace = state.workspaces.find((w) => w.id === state.workspaceId && w.access);
@@ -328,6 +336,8 @@ export class VaultCore {
     set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
+    if (error instanceof v.ValiError)
+      return validationMessages.has(error.message) ? error.message : "入力データの形式が不正です";
     if (!(error instanceof ApiError))
       return (
         browserErrorMessage(error) ??

@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { api, ApiError } from "@veylo/api-client";
 import {
   type EncryptedItem,
@@ -18,8 +19,8 @@ function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
     event.item.revisionId !== queued.id ||
     event.item.id !== queued.item.id ||
     event.version !== queued.baseVersion + 1 ||
-    JSON.stringify(encryptedItemSchema.parse(event.item)) !==
-      JSON.stringify(encryptedItemSchema.parse(queued.item))
+    JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==
+      JSON.stringify(v.parse(encryptedItemSchema, queued.item))
   )
     throw new Error("同期応答が送信した変更と一致しません");
 }
@@ -68,7 +69,7 @@ async function recordConflict(
   validate?: ValidateItem,
 ) {
   if (!(error instanceof ApiError) || error.status !== 409) throw error;
-  const conflict = conflictSchema.parse(error.data);
+  const conflict = v.parse(conflictSchema, error.data);
   const remote = conflict.item;
   if (remote.id !== mutation.item.id || remote.vaultId !== mutation.item.vaultId)
     throw new Error("同期応答が送信した変更と一致しません");
@@ -111,7 +112,7 @@ async function pushQueue(
 ) {
   for (const mutation of await db.queue.toArray()) {
     if (vaultId && mutation.item.vaultId !== vaultId) continue;
-    const vault = bundle?.vaults.find((v) => v.id === mutation.item.vaultId);
+    const vault = bundle?.vaults.find((entry) => entry.id === mutation.item.vaultId);
     assertQueuedVault(bundle, vault, vaultId);
     if (vault && vault.kind !== "notes") continue;
     if (await db.conflicts.get(mutation.item.id)) continue;
@@ -135,7 +136,7 @@ async function pushMutation(
   }
 }
 function inScope(bundle: KeyBundle | undefined, vaultId: string | undefined, id: string) {
-  return vaultId ? id === vaultId : !bundle || bundle.vaults.some((v) => v.id === id);
+  return vaultId ? id === vaultId : !bundle || bundle.vaults.some((vault) => vault.id === id);
 }
 function assertCursor(page: Awaited<ReturnType<SyncTransport["pull"]>>, cursor: number) {
   if (page.cursor < cursor || (page.more && page.cursor === cursor))
@@ -167,7 +168,7 @@ async function pullChanges(
     validate,
   }: { bundle: KeyBundle | undefined; vaultId?: string; validate?: ValidateItem },
 ) {
-  const personalScope = !vaultId || bundle?.vaults.some((v) => v.id === vaultId);
+  const personalScope = !vaultId || bundle?.vaults.some((vault) => vault.id === vaultId);
   const sharedVaultId = personalScope ? undefined : vaultId;
   const cursorKey = sharedVaultId ? `cursor:${sharedVaultId}` : "cursor";
   let cursor = Number((await db.meta.get(cursorKey))?.value ?? 0);

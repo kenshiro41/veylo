@@ -1,5 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
+import { assertBackupSize } from "@/application/backup/backup.client";
 import { restore } from "@/application/vault.client";
 import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -13,7 +14,7 @@ function useRestoreDialogModel({ close }: { close: () => void }) {
     return perform(
       async () => {
         if (!file) throw new Error("ファイルを選択してください");
-        if (file.size > 64 * 1024 * 1024) throw new Error("バックアップは64MBまでです");
+        assertBackupSize(file.size);
         await restore(await file.text(), password, recovery);
       },
       "",
