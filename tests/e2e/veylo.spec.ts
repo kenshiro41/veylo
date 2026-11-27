@@ -1,6 +1,27 @@
 import { test, expect } from "@playwright/test";
 import { registerFixtureHooks, master, createVault, passkey, register } from "./veylo.fixture";
 registerFixtureHooks();
+test("初期ロック画面で自動フォーカスせず、キーボード操作と画面遷移時のフォーカスを維持する", async ({
+  page,
+}) => {
+  await createVault(page);
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.reload();
+  const heading = page.getByRole("heading", { name: "保管庫を開く", exact: true });
+  const password = page.getByLabel("マスターパスワード", { exact: true });
+  await expect(heading).toBeVisible();
+  await expect(heading).not.toBeFocused();
+  await expect(password).not.toBeFocused();
+  await expect(page.getByRole("button", { name: "保管庫を解除", exact: true })).not.toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(password).toBeFocused();
+  expect(await password.evaluate((input) => input.matches(":focus-visible"))).toBe(true);
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "アクセスを回復する", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "戻る", exact: true }).click();
+  await expect(heading).toBeFocused();
+});
 test("ページURLを履歴に積み、戻る・進む・再読込で本文とロックを維持する", async ({ page }) => {
   await createVault(page);
   const firstURL = page.url();
