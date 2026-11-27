@@ -47,6 +47,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 export function SecurityIcon({ name, label }: { name: string; label: string }) {
   const tooltip = useTooltipStore();
+  const showTooltip = () => tooltip.show();
   return (
     <>
       <TooltipAnchor
@@ -54,7 +55,7 @@ export function SecurityIcon({ name, label }: { name: string; label: string }) {
         render={<button type="button" />}
         className="icon-button"
         aria-label={label}
-        onClick={() => tooltip.show()}
+        onClick={showTooltip}
       >
         <Icon name={name} size={16} />
       </TooltipAnchor>
