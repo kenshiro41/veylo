@@ -11,8 +11,8 @@
   font-synthesis: none;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  color: #303a4b;
-  background: #f8faff;
+  color: var(--ink);
+  background: var(--canvas);
 }
 * {
   box-sizing: border-box;
@@ -46,8 +46,8 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--accent, #2563eb);
-  outline-offset: 3px;
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 button:disabled {
   cursor: wait;
@@ -62,7 +62,7 @@ select {
 }
 input::placeholder,
 textarea::placeholder {
-  color: var(--faint, #94a3b8);
+  color: var(--faint);
 }
 :is(.astryx-selector-search, .astryx-multi-selector-search) input:focus-visible {
   outline: none;
@@ -91,7 +91,7 @@ textarea::placeholder {
   line-height: 1;
   letter-spacing: -1.7px;
   font-weight: 600;
-  color: var(--accent, #2563eb);
+  color: var(--accent);
 }
 .brand-mark {
   width: 36px;
