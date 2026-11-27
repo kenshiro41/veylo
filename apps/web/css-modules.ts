@@ -6,12 +6,11 @@ import { type CSSOptions } from "vite";
 export function scopedCssName(root: string, production: boolean, auditPath?: string) {
   const owners = new Map<string, string>();
   return (name: string, filename: string): string => {
-    const path = relative(root, filename).split(sep).join("/");
+    const cleanFilename = filename.split("?", 1)[0];
+    const path = relative(root, cleanFilename).split(sep).join("/");
     const identity = `${path}:${name}`;
     const hash = createHash("sha256").update(identity).digest("base64url").slice(0, 6);
-    const scoped = production
-      ? `_${hash}`
-      : `${basename(path, ".module.css")}__${name}__${hash}`;
+    const scoped = production ? `_${hash}` : `${basename(path, ".module.css")}__${name}__${hash}`;
     const owner = owners.get(scoped);
     if (owner !== undefined && owner !== identity) {
       throw new Error(`CSS Modules class collision: ${owner} and ${identity}`);
@@ -24,7 +23,11 @@ export function scopedCssName(root: string, production: boolean, auditPath?: str
   };
 }
 
-export function cssModulesConfig(root: string, production: boolean, auditPath?: string): CSSOptions {
+export function cssModulesConfig(
+  root: string,
+  production: boolean,
+  auditPath?: string,
+): CSSOptions {
   return {
     transformer: "postcss",
     modules: { generateScopedName: scopedCssName(root, production, auditPath) },
