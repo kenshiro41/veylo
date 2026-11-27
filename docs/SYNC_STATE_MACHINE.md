@@ -1,18 +1,18 @@
 # 同期状態遷移と責務設計
 
-Veylo の同期制御における**状態遷移の単一所有者（Single Owner）**、**状態遷移表・状態図**、**境界契約**、および**再接続・競合・認証変化時の復旧不変条件**を定義します。全体のデータフローと暗号設計は [アーキテクチャ](ARCHITECTURE.md) と [認証・保管庫・復旧](AUTHENTICATION.md) を参照してください。
+Veylo の同期制御における状態遷移の単一所有者（Single Owner）、状態遷移図・遷移表、境界契約、および再接続・競合・認証変化時の復旧不変条件の正本です。全体のデータフローと暗号設計は [アーキテクチャ](ARCHITECTURE.md) と [認証・保管庫・復旧](AUTHENTICATION.md) を参照してください。
 
 ## 1. モジュール別の単一責務境界
 
 | モジュール                                                       | 所有する責務                                                                                                                                                                                            | 持たない責務（他層への境界）                                      |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | `packages/sync/src/index.ts`                                     | ブラウザ全体の同期ロック `withSyncLock("veylo-sync")`、IndexedDB outbox の集約・送信・ACK 照合・単調版管理・pull 適用                                                                                   | WebSocket 接続管理、UI ストア状態、鍵束/ワークスペース選択        |
-| `apps/web/src/application/sync/vault-sync.client.ts`             | `VaultSync`（同期コーディネーター）: 同期スケジューリング・合流、push/pull/catchUp 調整、CRDT 自動統合、公開状態遷移                                                                                    | WebSocket の再接続タイマー直接操作、`VaultAccount` の認証処理     |
-| `apps/web/src/application/sync/page-socket.client.ts`            | `VaultSocket`: WebSocket 接続寿命、指数バックオフ、Turnstile/401 検証再接続、429 抑止、HTTP フォールバック起動                                                                                          | IndexedDB へのイベント適用、ローカル outbox 管理                  |
+| `apps/web/src/application/sync/vault-sync.client.ts`             | `VaultSync`（同期コーディネーター）: 同期スケジューリング・合流、`push` / `pull` / `catchUp` 調整、CRDT 自動統合、公開状態遷移                                                                          | WebSocket の再接続タイマー直接操作、`VaultAccount` の認証処理     |
+| `apps/web/src/application/sync/page-socket.client.ts`            | `VaultSocket`: WebSocket 接続寿命、指数バックオフ、Turnstile / セッション検証再接続、レート制限抑止、HTTP フォールバック起動                                                                            | IndexedDB へのイベント適用、ローカル outbox 管理                  |
 | `apps/web/src/application/sync/vault-stream.client.ts`           | `VaultStream`: 選択購読ストリームからの差分適用・欠落追いつき（`catchUp`）・単調 `navigation-cursor` 管理                                                                                               | 同期ループのスケジューリング、ワークスペース/アカウント切替判断   |
 | `apps/web/src/application/vault-core.client.ts`                  | `watchVault` / `createVaultSocket` / `watchSelection`: 選択ページ購読、`stopWatching` 単一クリーンアップ所有                                                                                            | 独自の再接続タイマー、同期エラー状態の上書き                      |
-| `apps/web/src/application/workspaces/vault-workspaces.client.ts` | ワークスペース変更と切替、切替中（`changingWorkspace`）の遅延通知保持、必要時のみの差分同期                                                                                                             | 切替ごとに強制的な HTTP 全同期を起動しない                        |
-| `apps/web/src/application/pages/vault-pages.client.ts`           | `save` / `movePage` による書込み列への暗号化保存と `{ push: true }` の明示的同期要求                                                                                                                    | 同期ループ自体の再試行制御                                        |
+| `apps/web/src/application/workspaces/vault-workspaces.client.ts` | ワークスペース変更と切替、切替中（`changingWorkspace`）の遅延通知保持、必要時のみの差分同期                                                                                                             | 切替ごとの強制的な HTTP 全同期起動                                |
+| `apps/web/src/application/pages/vault-pages.client.ts`           | `save` / `movePage` による書き込み列への暗号化保存と `{ push: true }` の明示的同期要求                                                                                                                  | 同期ループ自体の再試行制御                                        |
 | `apps/web/src/application/account/vault-account.client.ts`       | クラウドセッション確立・切替（アカウント/端末一致検証）、別アカウント検知時のキュー/購読クリア、`logout()`（フラッシュ後の停止・サーバーセッション終了・メモリ破棄・DB クローズ）と `deleteLocalData()` | 暗号化データや未確認 `accountId` の永続残留、保存失敗時の無断破棄 |
 | `apps/web/src/application/lifecycle/vault-lifecycle.client.ts`   | 保管庫の作成・解除・ロック、`lockVault()` 時の同期キュー初期化と平文/鍵破棄、`openLocalAccount` / `closeLocalAccount` によるローカル保管庫切替                                                          | ロック後のバックグラウンド通信継続                                |
 | `apps/web/src/application/lifecycle/browser-lifecycle.client.ts` | `subscribeVaultConnection` の購読スコープ（`userId:deviceId:workspaceId` かつ `!pendingKeys`）、オンライン・フォーカス再同期                                                                            | UI コンポーネント内での直接的な通信・タイマー管理                 |
@@ -25,31 +25,31 @@ Veylo の同期制御における**状態遷移の単一所有者（Single Owner
 stateDiagram-v2
   [*] --> Closed
   Closed --> Connecting : "connect() / resume() (not rate-limited)"
-  Connecting --> Open : "onopen (arm keepalive)"
+  Connecting --> Open : "onopen (arm 60s heartbeat)"
   Connecting --> Reconnecting : "close / !opened (count upgradeFailures)"
   Open --> Reconnecting : "unexpected close (armFallback 2000ms)"
-  Open --> TerminalClosed : "close 4001/4003/4401/4403 or close()"
-  Open --> RateLimited : "error 429 (set rateLimitedUntil)"
+  Open --> TerminalClosed : "close 1008 SESSION_EXPIRED / 4004 / close()"
+  Open --> RateLimited : "close 1008 RATE_LIMITED (set rateLimitedUntil 60s)"
   RateLimited --> Connecting : "onOnline() / retry after rateLimitedUntil"
-  Reconnecting --> VerifyingSession : "2x !opened failures -> fallback()"
-  VerifyingSession --> Connecting : "check() ok -> connect()"
-  VerifyingSession --> FallbackHTTP : "Turnstile unverified or offline"
-  VerifyingSession --> TerminalClosed : "401/403 (AUTH_REQUIRED / REVOKED)"
-  FallbackHTTP --> Connecting : "resume() / onOnline() / reconnectNow()"
+  Reconnecting --> VerifyingSession : "code 4003 (turnstile) or !opened (session)"
+  VerifyingSession --> Connecting : "verifyReconnect ok -> connect()"
+  VerifyingSession --> Reconnecting : "recoverable error while online -> scheduleRetry"
+  VerifyingSession --> TerminalClosed : "401 or !session.approved (403 DEVICE_APPROVAL_REQUIRED)"
   TerminalClosed --> Closed : "new watchVault() scope"
 ```
 
-| 現在状態                    | トリガー / 条件                                 | 遷移先             | 動作・不変条件                                                                           |
-| --------------------------- | ----------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| `Closed`                    | `watchVault()` で生成、`connect()`              | `Connecting`       | `rateLimitedUntil > now` ならアップグレードせず遅延タイマーで再評価                      |
-| `Connecting`                | `onopen`                                        | `Open`             | `upgradeFailures` と `fallbackTimer` を解除し、keepalive を開始                          |
-| `Connecting` / `Open`       | 古いソケットからの遅延イベント                  | 状態維持           | `this.socket !== socket` ガードで古いソケットの `close` / `message` を無視               |
-| `Connecting`                | `close` 発生（`!opened`）                       | `Reconnecting`     | 2回連続 `!opened` なら `fallback()` 起動、それ以外は指数バックオフ再接続                 |
-| `Open`                      | 非正常 `close`（`4001`/`4003`/`4401`/`4403`外） | `Reconnecting`     | `armFallback(2000)` を設定。接続が2秒以内に復旧しなければ HTTP `fallback` を通知         |
-| `Reconnecting`              | `verifyAndReconnect` 実行                       | `VerifyingSession` | Turnstile 失敗時は `connect()` を呼ばず停止。`/api/keys` で 401/403 ならセッションクリア |
-| `Open`                      | `error` フレーム（`status === 429`）            | `RateLimited`      | `rateLimitedUntil` を設定し即座の再接続を抑制、`onSync` でバックオフ待機                 |
-| `Open` / `Connecting`       | `close(1000)` または禁止コード（4401 等）       | `TerminalClosed`   | すべてのタイマー（reconnect / keepalive / fallback）を停止し再接続しない                 |
-| `Reconnecting` / `Fallback` | `resume()` / `onOnline()` / `reconnectNow()`    | `Connecting`       | `socket.readyState === 0` の重複接続は避けつつ即時接続を試行                             |
+| 現在状態                | トリガー / 条件                                                        | 遷移先             | 動作・不変条件                                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Closed`                | `watchVault()` で生成、`connect()`                                     | `Connecting`       | `rateLimitedUntil > now` の場合はアップグレードせず遅延タイマーで再評価。接続開始時に `armFallback()`（2000ms）を設定                            |
+| `Connecting`            | `onopen`                                                               | `Open`             | `upgradeFailures` を 0 にリセットし、初回 `check()` と 60 秒間隔の `heartbeat` を開始                                                            |
+| `Connecting` / `Open`   | 古いソケットからの遅延イベント                                         | 状態維持           | `this.socket !== socket` ガードで古いソケットの `close` / `message` を無視                                                                       |
+| `Connecting`            | `close` 発生（`!opened`）                                              | `Reconnecting`     | 2 回連続 `!opened` で `fallback()` を起動。指数バックオフ（上限 30 秒 + ジッタ）後に `verifyAndReconnect("session")` を実行                      |
+| `Open`                  | 非正常 `close`（`1008 SESSION_EXPIRED`・`4004` 以外）                  | `Reconnecting`     | 接続失敗や切断が続く場合は HTTP `fallback` を通知し、指数バックオフで再接続（`code === 4003` は Turnstile 確認モードへ）                         |
+| `Open`                  | `close`（`code === 1008` かつ `reason === "RATE_LIMITED"`）            | `RateLimited`      | `delay = 60000` と `rateLimitedUntil = Date.now() + 60000` を設定し、即座の再接続を抑止                                                          |
+| `Open`                  | `error` フレーム受信                                                   | 状態維持 / 切断    | `mutationId` / `readId` に一致する待機中 Promise を `ApiError` で reject。該当しないエラーは `failed` へ通知してソケットを閉じる                 |
+| `Reconnecting`          | `verifyAndReconnect` 実行                                              | `VerifyingSession` | `mode === "turnstile"` は `api.v1.turnstile.status()`、`mode === "session"` は `api.v1.me()` を検証。401 または `!session.approved`（403）で終了 |
+| `Open` / `Connecting`   | `close()`、`1008 SESSION_EXPIRED`、または `4004`（権限・アクセス変化） | `TerminalClosed`   | 全タイマー（`retry` / `heartbeat` / `fallback`）を停止して再接続しない（`1008 SESSION_EXPIRED` は `failed(401)`、`4004` は `accessChanged()`）   |
+| `Reconnecting` / 待機中 | `resume()` / `onOnline()` / `reconnectNow()`                           | `Connecting`       | `socket.readyState === 0` の重複接続を避けつつ、条件を満たせば即時接続を試行                                                                     |
 
 ### 2.2 同期コーディネーター（`VaultSync`）
 
@@ -73,29 +73,34 @@ stateDiagram-v2
 | ------------- | --------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
 | `Idle`        | `syncNow()` / `syncInBackground()` / `request()`    | `Running`          | タブ内で単一の `syncPromise` を共有                                                              |
 | `Running`     | `changingWorkspace` 中に同期要求が到着              | `DeferredSwitch`   | 要求を破棄せず `pendingSyncVaultIds` へ保持し、ワークスペース切替完了後に再実行                  |
-| `Running`     | 反復中に Socket 更新や `request({ push })` が到着   | `Coalesced`        | `absorbSocketUpdates()` により同じ完了済み同期を重複実行せず、未完了更新だけ次反復へ合流         |
+| `Running`     | 反復中に Socket 更新や `request({ push })` が到着   | `Coalesced`        | `absorbSocketUpdates()` により完了済み同期を重複実行せず、未完了更新のみ次反復へ合流             |
 | `Running`     | `lockVault()` / 別アカウント切替 / `lockEpoch` 変化 | `Aborted`          | 例外（`"ロック"` 等）または未コミット中断。`publishSyncResult` は古い結果を状態・UI に反映しない |
-| `Running`     | `KEY_REFRESH_REQUIRED` / メタデータ 422             | `Running` (再試行) | 鍵リフレッシュ後に元の `SyncWork`（`hydrate`/`page`/`push`/`updates`）を保持したまま再試行       |
+| `Running`     | `KEY_REFRESH_REQUIRED` / メタデータ 422             | `Running` (再試行) | 鍵リフレッシュ後に元の `SyncWork`（`hydrate` / `page` / `push` / `updates`）を保持したまま再試行 |
 | `Running`     | バックグラウンドでの一時的通信障害                  | `Retrying`         | `syncStatus: "error"` として再試行タイマーを予約。`syncNow()` からはエラーを呼び出し元へ伝播     |
 
 ### 2.3 受信適用・競合復旧・鍵更新
 
-| ケース                          | 検知ポイント                    | 状態遷移・復旧動作                                                                                | データ保全不変条件                                                                     |
-| ------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| 遅延 ACK / 逆順イベント         | `packages/sync/src/index.ts`    | `event.version > latest.version` のときのみ `db.items.version` 更新、`> baseVersion` のみリベース | 後続編集の `queue` エントリや新しい版番号を遅延 ACK で巻き戻さない                     |
-| 選択一覧カーソル逆行            | `VaultStream`                   | `navigation-cursor:<vaultId>` は単調増加時のみ更新、422 / 検証失敗時はカーソル更新なし            | 欠落や順不同イベントで既確認の一覧カーソルを後退させない                               |
-| `409` 競合（CRDT 共通履歴あり） | `VaultSync` / `mergeConflict`   | 両暗号文を復号して Yjs マージ後、`request({ push: true })` で新リビジョンを再暗号化・再送         | 元の `queue` / `conflicts` は書込み・検証成功後の単一 IndexedDB トランザクションで確定 |
-| `409` 競合（共通履歴なし）      | `packages/sync/src/index.ts`    | ローカルとリモートの両暗号文を `conflicts` ストアに保持                                           | ユーザー選択完了まで元の暗号文と履歴を保持し無断上書きしない                           |
-| `422 KEY_REFRESH_REQUIRED`      | `VaultSync` / `VaultStream`     | 鍵束再取得と全チェック通過後に鍵世代を更新して元ワークを再実行                                    | 既存暗号文を検証できるまで新鍵束を確定しない（失敗時は `pendingKeys` 退避・原状保持）  |
-| 検証失敗（改ざん・不正署）      | `packages/sync` / `VaultStream` | 例外を返し `cursor`・`items`・`queue`・`conflicts` のトランザクションを確定しない                 | 元データ・outbox・確認済みカーソルを完全に保持                                         |
+| ケース                          | 検知ポイント                    | 状態遷移・復旧動作                                                                                | データ保全不変条件                                                                       |
+| ------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 遅延 ACK / 逆順イベント         | `packages/sync/src/index.ts`    | `event.version > latest.version` のときのみ `db.items.version` 更新、`> baseVersion` のみリベース | 後続編集の `queue` エントリや新しい版番号を遅延 ACK で巻き戻さない                       |
+| 選択一覧カーソル逆行            | `VaultStream`                   | `navigation-cursor:<vaultId>` は単調増加時のみ更新、422 / 検証失敗時はカーソル更新なし            | 欠落や順不同イベントで既確認の一覧カーソルを後退させない                                 |
+| `409` 競合（CRDT 共通履歴あり） | `VaultSync` / `mergeConflict`   | 両暗号文を復号して Yjs マージ後、`request({ push: true })` で新リビジョンを再暗号化・再送         | 元の `queue` / `conflicts` は書き込み・検証成功後の単一 IndexedDB トランザクションで確定 |
+| `409` 競合（共通履歴なし）      | `packages/sync/src/index.ts`    | ローカルとリモートの両暗号文を `conflicts` ストアに保持                                           | ユーザー選択完了まで元の暗号文と履歴を保持し無断上書きしない                             |
+| `422 KEY_REFRESH_REQUIRED`      | `VaultSync` / `VaultStream`     | 鍵束再取得と全チェック通過後に鍵世代を更新して元ワークを再実行                                    | 既存暗号文を検証できるまで新鍵束を確定しない（失敗時は `pendingKeys` 退避・原状保持）    |
+| 検証失敗（改ざん・不正署名）    | `packages/sync` / `VaultStream` | 例外を返し `cursor`・`items`・`queue`・`conflicts` のトランザクションを確定しない                 | 元データ・outbox・確認済みカーソルを完全に保持                                           |
 
 ## 3. タイマー・リスナー・BroadcastChannel 所有ルール
 
-1. **WebSocket タイマー（再接続・keepalive・fallback）**: `VaultSocket` のみが所有し、`clearSocketTimers()` と世代一致チェック（`this.socket !== socket`）で停止漏れを防止。
-2. **同期バックオフタイマー**: `VaultSync` のみが所有し、`resetSyncQueue()`・`lockVault()`・アカウント切替で確実にクリア。
-3. **選択・ストリーム購読**: `VaultCore`（`watchVault` / `watchSelection`）が単一の `stopWatching` を保持し、`useVaultConnection` のスコープ（`${userId}:${deviceId}:${workspaceId}` かつ `!pendingKeys`）変更時および `clearPages` / `clearCloudSession` 時に必ず解放。
-4. **BroadcastChannel (`veylo-vault`) と世代隔離**: 受信した `"lock"`・`"session"`・`"device-revoked"`・`"logout-start"`・`"logout"`・`"delete-local"` は他タブへ再送せず、`logout-start` / `logout` / `delete-local` は対象 `accountId` が一致するタブのみを停止・初期化する。同期中であっても `lockEpoch` / `accountGeneration` / `sessionGeneration` により完了後の状態公開・カーソル確定・遅延 `/api/me` 応答の書戻しを抑止する。未バンドル状態でセッション失効を受信した場合は `accountId` もクリア。また `logout()` 後も `veylo-account-<accountId>` の outbox と同期カーソルを保持するため、同一アカウントへの再ログイン時は `cursor=0` へ戻らず保存済みカーソルから差分同期を再開する。
+1. **WebSocket タイマー（再接続・heartbeat・fallback）**: `VaultSocket` のみが所有し、`clearSocketTimers()` と世代一致チェック（`this.socket !== socket`）で停止漏れを防止します。
+2. **同期バックオフタイマー**: `VaultSync` のみが所有し、`resetSyncQueue()`・`lockVault()`・アカウント切替で確実にクリアします。
+3. **選択・ストリーム購読**: `VaultCore`（`watchVault` / `watchSelection`）が単一の `stopWatching` を保持し、`useVaultConnection` のスコープ（`${userId}:${deviceId}:${workspaceId}` かつ `!pendingKeys`）変更時および `clearPages` / `clearCloudSession` 時に必ず解放します。
+4. **BroadcastChannel (`veylo-vault`) と世代隔離**:
+   - 受信した `"lock"`・`"session"`・`"device-revoked"`・`"logout-start"`・`"logout"`・`"delete-local"` は他タブへ再送しません。
+   - `"logout-start"`・`"logout"`・`"delete-local"` は対象 `accountId` が一致するタブのみを停止・初期化します。
+   - 同期中であっても `lockEpoch` / `accountGeneration` / `sessionGeneration` により、完了後の状態公開・カーソル確定・遅延 `/api/me` 応答の書き戻しを抑止します。
+   - 未バンドル状態でセッション失効を受信した場合は `accountId` もクリアします。
+   - `logout()` 後も `veylo-account-<accountId>` の outbox と同期カーソルを保持するため、同一アカウントへの再ログイン時は `cursor=0` へ戻らず保存済みカーソルから差分同期を再開します。
 
 ## 4. 再試行・重複通信の前後比較（実測）
 
-過去の再接続・ワークスペース切替・保存・Turnstile・端末失効・未選択時の read の比較値と条件は [当時の計測記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/SYNC_STATE_MACHINE.md) を参照してください。現行版の保証値ではありません。
+過去の再接続・ワークスペース切替・保存・Turnstile・端末失効・未選択時の read の比較値と条件は [当時の計測記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/SYNC_STATE_MACHINE.md) を参照してください（現行版の保証値ではありません）。
