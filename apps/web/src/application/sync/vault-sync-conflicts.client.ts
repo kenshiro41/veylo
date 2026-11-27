@@ -51,7 +51,13 @@ export class VaultSyncConflicts {
       "rw",
       [store.items, store.queue, store.conflicts, store.revisions],
       async () => {
-        await store.items.put({ id: rowId, item: conflict.remote, version: conflict.version });
+        const current = await store.items.get(rowId);
+        await store.items.put({
+          id: rowId,
+          item: conflict.remote,
+          version: conflict.version,
+          ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
+        });
         await store.revisions.put({
           id: conflict.remote.revisionId,
           itemId: rowId,

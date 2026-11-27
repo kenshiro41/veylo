@@ -115,7 +115,7 @@ it("coalesces only the edited item, retains history, and uses its acknowledged b
   await db.save(edited);
   const final = { ...edited, revisionId: crypto.randomUUID(), deleted: true };
   await db.save(final);
-  expect(await db.items.get(a.id)).toEqual({ id: a.id, item: final, version: 7 });
+  expect(await db.items.get(a.id)).toEqual({ id: a.id, item: final, version: 7, localOrder: 2 });
   expect(await db.queue.toArray()).toEqual(
     expect.arrayContaining([
       { id: final.revisionId, baseVersion: 7, item: final },
@@ -138,7 +138,13 @@ it("rolls back items, revisions, and pending mutations together on a failed tran
   expect((await db.items.get(item.id))?.item).toEqual(item);
   expect(await db.queue.toArray()).toEqual([{ id: item.revisionId, baseVersion: 0, item }]);
   expect(await db.revisions.toArray()).toEqual([
-    { id: item.revisionId, itemId: item.id, item, baseVersion: 0, localOrder: 1 },
+    expect.objectContaining({
+      id: item.revisionId,
+      itemId: item.id,
+      item,
+      baseVersion: 0,
+      localOrder: 1,
+    }) as unknown,
   ]);
 });
 it("rejects substitution at an acknowledged version without changing stored data", async () => {
@@ -166,7 +172,12 @@ it("retains local and remote edits when pull discovers a concurrent revision", a
   await db.save(local);
   await db.apply(syncEvent(remote, 2));
   expect(await db.conflicts.get(item.id)).toEqual({ id: item.id, local, remote, version: 2 });
-  expect(await db.items.get(item.id)).toEqual({ id: item.id, item: local, version: 1 });
+  expect(await db.items.get(item.id)).toEqual({
+    id: item.id,
+    item: local,
+    version: 1,
+    localOrder: 1,
+  });
   expect((await db.queue.toArray())[0].item).toEqual(local);
   expect((await db.revisions.get(remote.revisionId))?.version).toBe(2);
 });
@@ -217,7 +228,7 @@ it("does not conflict with its own pending revision or another item's pending ed
   await db.save(item);
   await db.save(encryptedItem());
   await db.apply(syncEvent(item));
-  expect(await db.items.get(item.id)).toEqual({ id: item.id, item, version: 1 });
+  expect(await db.items.get(item.id)).toEqual({ id: item.id, item, version: 1, localOrder: 1 });
   expect(await db.conflicts.count()).toBe(0);
   const next = { ...item, revisionId: crypto.randomUUID() };
   await db.apply(syncEvent(next, 2));
@@ -390,4 +401,178 @@ it("upgrades v1 IndexedDB stores to v2 vault indexes and executes vault-scoped q
   } finally {
     await upgraded.delete();
   }
+});
+
+it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and continues monotonic localOrder", async () => {
+  const name = `storage-v2-upgrade-${crypto.randomUUID()}`;
+  const itemId = crypto.randomUUID();
+  const vaultId = crypto.randomUUID();
+  const legacyOlder = encryptedItem({ id: itemId, vaultId, updatedAt: 100 });
+  const legacyNewer = encryptedItem({ id: itemId, vaultId, updatedAt: 300 });
+  const confirmedV1 = encryptedItem({ id: itemId, vaultId, updatedAt: 500 });
+  const confirmedV2 = encryptedItem({ id: itemId, vaultId, updatedAt: 200 });
+  const draftV2First = encryptedItem({ id: itemId, vaultId, updatedAt: 400 });
+  const draftV2Second = encryptedItem({ id: itemId, vaultId, updatedAt: 50 });
+
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open(name, 20);
+    req.addEventListener(
+      "upgradeneeded",
+      () => {
+        const rawDb = req.result;
+        rawDb
+          .createObjectStore("items", { keyPath: "id" })
+          .createIndex("item.vaultId", "item.vaultId");
+        const queueStore = rawDb.createObjectStore("queue", { keyPath: "id" });
+        queueStore.createIndex("item.id", "item.id");
+        queueStore.createIndex("item.vaultId", "item.vaultId");
+        rawDb
+          .createObjectStore("conflicts", { keyPath: "id" })
+          .createIndex("local.vaultId", "local.vaultId");
+        rawDb.createObjectStore("revisions", { keyPath: "id" }).createIndex("itemId", "itemId");
+        rawDb.createObjectStore("meta", { keyPath: "key" });
+        rawDb
+          .createObjectStore("attachments", { keyPath: "id" })
+          .createIndex("uploaded", "uploaded");
+      },
+      { once: true },
+    );
+    req.addEventListener("error", () => reject(req.error ?? new Error("open failed")), {
+      once: true,
+    });
+    req.addEventListener(
+      "success",
+      () => {
+        const rawDb = req.result;
+        const tx = rawDb.transaction(["items", "revisions"], "readwrite");
+        tx.objectStore("items").put({ id: itemId, item: draftV2Second, version: 2 });
+        tx.objectStore("revisions").put({ id: legacyOlder.revisionId, itemId, item: legacyOlder });
+        tx.objectStore("revisions").put({ id: legacyNewer.revisionId, itemId, item: legacyNewer });
+        tx.objectStore("revisions").put({
+          id: confirmedV1.revisionId,
+          itemId,
+          item: confirmedV1,
+          version: 1,
+          localOrder: 1,
+        });
+        tx.objectStore("revisions").put({
+          id: confirmedV2.revisionId,
+          itemId,
+          item: confirmedV2,
+          version: 2,
+          localOrder: 2,
+        });
+        tx.objectStore("revisions").put({
+          id: draftV2First.revisionId,
+          itemId,
+          item: draftV2First,
+          baseVersion: 2,
+          localOrder: 3,
+        });
+        tx.objectStore("revisions").put({
+          id: draftV2Second.revisionId,
+          itemId,
+          item: draftV2Second,
+          baseVersion: 2,
+          localOrder: 4,
+        });
+        tx.addEventListener(
+          "complete",
+          () => {
+            rawDb.close();
+            resolve();
+          },
+          { once: true },
+        );
+        tx.addEventListener("error", () => reject(tx.error ?? new Error("seed failed")), {
+          once: true,
+        });
+      },
+      { once: true },
+    );
+  });
+
+  const upgraded = new LocalStore(name);
+  try {
+    await upgraded.open();
+    const first = await upgraded.revisionsPage(itemId, { limit: 2 });
+    expect(first.hasMore).toBe(true);
+    expect(first.revisions.map((r) => r.id)).toEqual([
+      draftV2Second.revisionId,
+      draftV2First.revisionId,
+    ]);
+    const second = await upgraded.revisionsPage(itemId, {
+      limit: 2,
+      cursor: first.nextCursor ?? undefined,
+    });
+    expect(second.hasMore).toBe(true);
+    expect(second.revisions.map((r) => r.id)).toEqual([
+      confirmedV2.revisionId,
+      confirmedV1.revisionId,
+    ]);
+    const third = await upgraded.revisionsPage(itemId, {
+      limit: 2,
+      cursor: second.nextCursor ?? undefined,
+    });
+    expect(third.hasMore).toBe(false);
+    expect(third.nextCursor).toBeNull();
+    expect(third.revisions.map((r) => r.id)).toEqual([
+      legacyNewer.revisionId,
+      legacyOlder.revisionId,
+    ]);
+
+    const nextSave = encryptedItem({ id: itemId, vaultId, updatedAt: 10 });
+    await upgraded.save(nextSave);
+    expect((await upgraded.revisions.get(nextSave.revisionId))?.localOrder).toBe(5);
+    expect((await upgraded.items.get(itemId))?.localOrder).toBe(5);
+  } finally {
+    await upgraded.delete();
+  }
+});
+
+it("paginates revisions stably across concurrent saves, rejects foreign cursors, and retains localOrder across apply", async () => {
+  const base = encryptedItem();
+  const revIds: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const next = { ...base, revisionId: crypto.randomUUID(), updatedAt: 1000 + i };
+    await db.save(next);
+    revIds.push(next.revisionId);
+  }
+
+  const page1 = await db.revisionsPage(base.id, { limit: 2 });
+  expect(page1.hasMore).toBe(true);
+  expect(page1.revisions.map((r) => r.id)).toEqual([revIds[4], revIds[3]]);
+
+  // Saving a newer revision while paging must not shift or duplicate older pages.
+  const concurrent = { ...base, revisionId: crypto.randomUUID(), updatedAt: 2000 };
+  await db.save(concurrent);
+  expect((await db.revisions.get(concurrent.revisionId))?.localOrder).toBe(6);
+
+  const page2 = await db.revisionsPage(base.id, {
+    limit: 2,
+    cursor: page1.nextCursor ?? undefined,
+  });
+  expect(page2.hasMore).toBe(true);
+  expect(page2.revisions.map((r) => r.id)).toEqual([revIds[2], revIds[1]]);
+
+  const page3 = await db.revisionsPage(base.id, {
+    limit: 2,
+    cursor: page2.nextCursor ?? undefined,
+  });
+  expect(page3.hasMore).toBe(false);
+  expect(page3.nextCursor).toBeNull();
+  expect(page3.revisions.map((r) => r.id)).toEqual([revIds[0]]);
+
+  await expect(
+    db.revisionsPage(crypto.randomUUID(), { limit: 2, cursor: page1.nextCursor ?? undefined }),
+  ).rejects.toThrow("カーソル");
+
+  // Remote apply must preserve localOrder counter so subsequent local saves keep increasing.
+  const remote = { ...base, revisionId: crypto.randomUUID(), updatedAt: 3000 };
+  await db.queue.clear();
+  await db.apply(syncEvent(remote, 10));
+  expect((await db.items.get(base.id))?.localOrder).toBe(6);
+  const afterApply = { ...base, revisionId: crypto.randomUUID(), updatedAt: 100 };
+  await db.save(afterApply);
+  expect((await db.revisions.get(afterApply.revisionId))?.localOrder).toBe(7);
 });

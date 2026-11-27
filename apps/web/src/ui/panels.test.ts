@@ -59,13 +59,13 @@ afterEach(() => {
 it("shows empty state in HistoryDialog when no revisions exist instead of infinite loading", async () => {
   const item = createItem();
   useVault.setState({ items: [item], selected: item.id });
-  const deferred = Promise.withResolvers<[]>();
+  const deferred = Promise.withResolvers<{ items: []; nextCursor: null; hasMore: false }>();
   mocks.history.mockReturnValueOnce(deferred.promise);
   flushSync(() =>
     root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })),
   );
   await expect.element(page.getByText("履歴を読み込んでいます…")).toBeVisible();
-  deferred.resolve([]);
+  deferred.resolve({ items: [], nextCursor: null, hasMore: false });
   await expect.element(page.getByText("変更履歴はまだありません。")).toBeVisible();
   await expect.element(page.getByText("履歴を読み込んでいます…")).not.toBeInTheDocument();
 });
@@ -103,4 +103,32 @@ it("auto-closes ConflictsDialog after resolving the last conflict and shows empt
     root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })),
   );
   await expect.element(page.getByText("未解決の競合はありません。")).toBeVisible();
+});
+
+it("paginates HistoryDialog with a load-more button and appends older revisions", async () => {
+  const item = createItem();
+  useVault.setState({ items: [item], selected: item.id });
+  const cursor = [item.id, 2, 0, 2, 200, "rev-2"] as const;
+  mocks.history
+    .mockResolvedValueOnce({
+      items: [{ id: "rev-2", date: 200, item: { ...item, title: "Revision 2" } }],
+      nextCursor: cursor,
+      hasMore: true,
+    })
+    .mockResolvedValueOnce({
+      items: [{ id: "rev-1", date: 100, item: { ...item, title: "Revision 1" } }],
+      nextCursor: null,
+      hasMore: false,
+    });
+  flushSync(() =>
+    root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })),
+  );
+  await expect.element(page.getByText("Revision 2")).toBeVisible();
+  const moreButton = page.getByRole("button", { name: "さらに読み込む", exact: true });
+  await expect.element(moreButton).toBeVisible();
+  await moreButton.click();
+  await expect.element(page.getByText("Revision 1")).toBeVisible();
+  await expect.element(moreButton).not.toBeInTheDocument();
+  expect(mocks.history).toHaveBeenNthCalledWith(1, item.id);
+  expect(mocks.history).toHaveBeenNthCalledWith(2, item.id, { cursor });
 });

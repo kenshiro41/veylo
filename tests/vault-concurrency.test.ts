@@ -203,7 +203,7 @@ it("reparents children before tombstoning their parent and keeps both revisions 
   expect(useVault.getState().items).toEqual([{ ...child, parentId: null }]);
   expect(useVault.getState().selected).toBe(child.id);
   expect((await currentDb().items.get(parent.id))?.item.deleted).toBe(true);
-  expect((await history(parent.id)).map((row) => row.item)).toEqual([parent, parent]);
+  expect((await history(parent.id)).items.map((row) => row.item)).toEqual([parent, parent]);
   await remove({ ...child, parentId: null });
   expect(useVault.getState().selected).toBeNull();
 });
@@ -260,13 +260,17 @@ it("keeps history newest first and returns no revisions for an unknown page", as
   await save(item);
   vi.spyOn(Date, "now").mockReturnValue(200);
   await save({ ...item, title: "new title" });
-  const entries = await history(item.id);
+  const { items: entries } = await history(item.id);
   expect(entries.map((entry) => [entry.date, entry.item.title])).toEqual([
     [200, "new title"],
     [100, item.title],
   ]);
   expect(new Set(entries.map((entry) => entry.id)).size).toBe(2);
-  expect(await history(crypto.randomUUID())).toEqual([]);
+  expect(await history(crypto.randomUUID())).toEqual({
+    items: [],
+    nextCursor: null,
+    hasMore: false,
+  });
 });
 it.each([100, 200])(
   "keeps offline history in save order when the clock changes to %s",
@@ -282,7 +286,7 @@ it.each([100, 200])(
     await openVault(initial.recoveryKey, true);
     clock.mockReturnValue(50);
     await save({ ...item, title: "third save" });
-    expect((await history(item.id)).map((entry) => [entry.date, entry.item.title])).toEqual([
+    expect((await history(item.id)).items.map((entry) => [entry.date, entry.item.title])).toEqual([
       [50, "third save"],
       [time, "second save"],
       [200, item.title],
@@ -299,7 +303,7 @@ it("orders remote history by acknowledged version despite a backwards clock", as
   clock.mockReturnValue(100);
   const second = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "remote edit" });
   await currentDb().apply(syncEvent(second, 8));
-  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+  expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
     "remote edit",
     item.title,
   ]);

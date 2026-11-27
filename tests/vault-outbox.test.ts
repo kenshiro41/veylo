@@ -69,18 +69,18 @@ it.each(["coalesced", "in-flight", "legacy in-flight"])(
     };
     const expected = ["third save", "second save", item.title];
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
     expect(await currentDb().queue.count()).toBe(0);
     clock.mockReturnValue(50);
     await save({ ...item, title: "fourth save" });
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
       "fourth save",
       ...expected,
     ]);
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
       "fourth save",
       ...expected,
     ]);

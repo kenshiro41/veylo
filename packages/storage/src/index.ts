@@ -12,7 +12,17 @@ import {
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
 import { resolveLegacyAccount } from "./legacy";
+import {
+  computeHistoryOrder,
+  computeUpdatedHistoryOrder,
+  queryRevisionsPage,
+  resolveNextLocalOrder,
+  type HistoryOrderKey,
+  type LocalRevision,
+  type RevisionPage,
+} from "./revisions";
 export * from "./accounts";
+export * from "./revisions";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 
@@ -53,6 +63,7 @@ export interface LocalItem {
   id: string;
   item: EncryptedItem;
   version: number;
+  localOrder?: number;
 }
 export interface Conflict {
   id: string;
@@ -84,17 +95,7 @@ export class LocalStore extends Dexie {
   items!: EntityTable<LocalItem, "id">;
   queue!: EntityTable<Mutation, "id">;
   conflicts!: EntityTable<Conflict, "id">;
-  revisions!: EntityTable<
-    {
-      id: string;
-      itemId: string;
-      item: EncryptedItem;
-      version?: number;
-      baseVersion?: number;
-      localOrder?: number;
-    },
-    "id"
-  >;
+  revisions!: EntityTable<LocalRevision, "id">;
   meta!: EntityTable<Meta, "key">;
   attachments!: EntityTable<{ id: string; asset: Attachment; uploaded: number }, "id">;
   constructor(
@@ -118,6 +119,29 @@ export class LocalStore extends Dexie {
       meta: "key",
       attachments: "id, uploaded",
     });
+    this.version(3)
+      .stores({
+        items: "id, item.vaultId",
+        queue: "id, item.id, item.vaultId",
+        conflicts: "id, local.vaultId",
+        revisions: "id, itemId, historyOrder",
+        meta: "key",
+        attachments: "id, uploaded",
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table<LocalRevision, string>("revisions")
+          .toCollection()
+          .modify((revision) => {
+            revision.historyOrder = computeHistoryOrder(revision);
+          });
+      });
+    this.revisions.hook("creating", (_primKey, obj) => {
+      obj.historyOrder = computeHistoryOrder(obj);
+    });
+    this.revisions.hook("updating", (modifications, _primKey, obj) => ({
+      historyOrder: computeUpdatedHistoryOrder(obj, modifications),
+    }));
   }
   itemsByVault(vaultId: string): Promise<LocalItem[]> {
     return this.items.where("item.vaultId").equals(vaultId).toArray();
@@ -143,17 +167,24 @@ export class LocalStore extends Dexie {
       throw new Error("保管庫のアカウント識別子が一致しません");
     return bundle;
   }
+  revisionsPage(
+    itemId: string,
+    options: { limit?: number; cursor?: HistoryOrderKey } = {},
+  ): Promise<RevisionPage> {
+    return queryRevisionsPage(this.revisions, itemId, options);
+  }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
+      const localOrder = await resolveNextLocalOrder(this.revisions, item.id, previous?.localOrder);
       await this.revisions.put({
         id: item.revisionId,
         itemId: item.id,
         item,
         baseVersion: previous?.version ?? 0,
-        localOrder: (await this.revisions.where("itemId").equals(item.id).count()) + 1,
+        localOrder,
       });
-      await this.items.put({ id: item.id, item, version: previous?.version ?? 0 });
+      await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
       await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
     });
@@ -228,7 +259,12 @@ export class LocalStore extends Dexie {
             version: event.version,
           });
         } else {
-          await this.items.put({ id: event.item.id, item: event.item, version: event.version });
+          await this.items.put({
+            id: event.item.id,
+            item: event.item,
+            version: event.version,
+            ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
+          });
         }
         await this.revisions.put({
           ...known,
