@@ -90,9 +90,7 @@ export function SecretForm({
   } = useSecretForm(mode, action, onCreated);
   return (
     <>
-      <h2 tabIndex={-1}>
-        {labels.title}
-      </h2>
+      <h2 tabIndex={-1}>{labels.title}</h2>
       {recovering && (
         <p>この端末にあるデータを開きます。同期にはパスキーでログインしてください。</p>
       )}
