@@ -68,14 +68,12 @@ export function SecretForm({
   onCreated,
   keyUpdate,
   legacyUpdate,
-  focusHeading,
 }: {
   mode: "password" | "local" | "recover";
   action: ReturnType<typeof useAsyncAction>;
   onCreated: (key: string) => void;
   keyUpdate: boolean;
   legacyUpdate: boolean;
-  focusHeading: (heading: HTMLHeadingElement | null) => void;
 }) {
   const labels = secretLabels[mode];
   const {
@@ -92,7 +90,7 @@ export function SecretForm({
   } = useSecretForm(mode, action, onCreated);
   return (
     <>
-      <h2 ref={focusHeading} tabIndex={-1}>
+      <h2 tabIndex={-1}>
         {labels.title}
       </h2>
       {recovering && (
