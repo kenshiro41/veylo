@@ -90,6 +90,13 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   );
   const assetResponse = await context.request.get(asset);
   expect(assetResponse.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  const deepLinkResponse = await context.request.get("/workspace-test/pages/page-test");
+  expect(deepLinkResponse.status()).toBe(200);
+  expect(deepLinkResponse.headers()["content-type"]).toContain("text/html");
+  expect(deepLinkResponse.headers()["cache-control"]).toBe("no-cache");
+  const swResponse = await context.request.get("/sw.js");
+  expect(swResponse.status()).toBe(200);
+  expect(swResponse.headers()["cache-control"]).toBe("no-cache");
   await chooseLocalVault(page);
   await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
   await page.getByLabel("マスターパスワード（確認）").fill("offline production password");
