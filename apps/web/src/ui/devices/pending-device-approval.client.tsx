@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { deviceApprovalHashPrefix } from "@/application/app-link.client";
 import { formatApprovalRequest } from "@/application/devices/device-trust.client";
@@ -8,6 +7,7 @@ import {
   renewDeviceApproval,
   useVault,
 } from "@/application/vault.client";
+import { Button } from "@/ui/button.client";
 import { Field } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 
@@ -38,7 +38,7 @@ export function PendingDeviceApproval() {
   return (
     <>
       <p>承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。</p>
-      <Button label="承認リンクをコピー" onClick={copy} isLoading={busy} isDisabled={!token} />
+      <Button label="承認リンクをコピー" onClick={copy} busy={busy} disabled={!token} />
       {message && <output className="success">{message}</output>}
       <details className="gate-options">
         <summary>リンクを開けない場合</summary>
@@ -63,14 +63,14 @@ export function PendingDeviceApproval() {
             label="確認して解除"
             type="submit"
             variant="primary"
-            isLoading={busy}
-            isDisabled={!token}
+            busy={busy}
+            disabled={!token}
           />
           <Button
             label="承認リンクを作り直す"
             onClick={renew}
-            isLoading={busy}
-            isDisabled={!token}
+            busy={busy}
+            disabled={!token}
           />
         </div>
       </form>
@@ -124,7 +124,7 @@ function PendingDeviceRecovery() {
           />
           他の端末をすべて失効させる
         </label>
-        <Button label="復旧キーでこの端末を承認" type="submit" variant="primary" isLoading={busy} />
+        <Button label="復旧キーでこの端末を承認" type="submit" variant="primary" busy={busy} />
       </form>
     </details>
   );
