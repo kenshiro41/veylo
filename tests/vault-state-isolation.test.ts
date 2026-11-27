@@ -729,12 +729,9 @@ it.each([
       return Response.json({ status: 1 });
     });
     vi.stubGlobal("fetch", posthogFetch);
-    const posthogCleanup = initPostHogErrorTracking({
-      production: true,
-      apiKey: "phc_valid_project_key_12345",
-      dedupeWindowMs: 0,
-    });
+    let posthogCleanup: (() => void) | undefined;
     try {
+      useVault.setState({ session: null });
       const shared = await newWorkspace(bundle, runtime.keys, "Shared");
       await store.meta.put({ key: "workspaces", value: [shared] });
       await actions.loadWorkspaces(false);
@@ -743,6 +740,11 @@ it.each([
       await actions.add();
       await actions.add();
       const [first, second] = useVault.getState().items;
+      posthogCleanup = initPostHogErrorTracking({
+        production: true,
+        apiKey: "phc_valid_project_key_12345",
+        dedupeWindowMs: 0,
+      });
 
       let moving: Promise<void>;
       if (mode === "workspace-load-mid-encrypt") {
@@ -783,7 +785,7 @@ it.each([
       await Promise.resolve();
       expect(sentPayloads).toHaveLength(0);
     } finally {
-      posthogCleanup();
+      posthogCleanup?.();
       resetPostHogErrorTracking();
       await cleanup();
     }
