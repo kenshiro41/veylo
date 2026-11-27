@@ -4,19 +4,18 @@ import {
 } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-// These globals exist in workerd; importing their types leaves browser/Bun globals intact.
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
-  requireValue,
+  type StreamRequest,
   idSchema,
+  isRecord,
   keyBundleSchema,
   mutationSchema,
+  requireValue,
+  streamRequestSchema,
   syncFingerprint,
   workspaceFingerprint,
   workspaceSchema,
-  streamRequestSchema,
-  type StreamRequest,
-  isRecord,
 } from "@veylo/shared";
 import { type Env } from "../context";
 import {
@@ -46,11 +45,11 @@ import {
   workspaceNotification,
 } from "./page-room-protocol";
 export {
+  roomName,
+  scopeRoom,
   type RoomContext,
   type RoomRequest,
   type RoomSocket,
-  roomName,
-  scopeRoom,
 } from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
