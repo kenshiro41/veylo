@@ -1,7 +1,7 @@
 import type { Request as WorkerRequest } from "@cloudflare/workers-types";
 import { currentSession, type Ctx } from "../context";
 import { logFailure } from "../observability/log-failure";
-import { roomName, scopeRoom } from "../sync/page-room";
+import { roomName, scopeRoom } from "../sync/page-room-protocol";
 
 declare const Request: typeof WorkerRequest;
 

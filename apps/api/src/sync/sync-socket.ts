@@ -4,7 +4,7 @@ import * as v from "valibot";
 import { syncWorkspaceSchema } from "@veylo/shared/requests";
 import { currentSession, type Ctx, accounts } from "../context";
 import { logOperation } from "../observability/log-failure";
-import { roomName } from "./page-room";
+import { roomName } from "./page-room-protocol";
 
 declare const Request: typeof WorkerRequest;
 

@@ -2,7 +2,7 @@ import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { type SyncEvent } from "@veylo/shared";
 import { type AppEnv } from "../context";
 import { logFailure, type ObservabilityLogContext } from "../observability/log-failure";
-import { roomName, scopeRoom } from "./page-room";
+import { roomName, scopeRoom } from "./page-room-protocol";
 
 declare const Request: typeof WorkerRequest;
 

@@ -6,7 +6,8 @@ import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/
 import { currentSession, type AppEnv, accounts } from "../context";
 import { logOperation } from "../observability/log-failure";
 import { getAttachment, putAttachment } from "./attachment-routes";
-import { pushPage, scopeRoom } from "./page-room";
+import { pushPage } from "./page-room-mutation";
+import { scopeRoom } from "./page-room-protocol";
 import { notifySaved } from "./sync-notification";
 import { upgradeSocket } from "./sync-socket";
 
