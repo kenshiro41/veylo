@@ -1,4 +1,4 @@
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { type ComponentProps, useRef, useState, useSyncExternalStore } from "react";
 import styles from "@/ui/sidebar-resize.module.css";
 
 const storageKey = "veylo-sidebar-width";
@@ -10,17 +10,18 @@ const clamp = (width: number) => Math.min(maximum(), Math.max(minimum, width));
 function initialWidth() {
   if (typeof window === "undefined") return defaultWidth;
   const saved = Number(localStorage.getItem(storageKey));
-  return clamp(saved > 0 && Number.isFinite(saved) ? saved : defaultWidth);
+  return Number.isFinite(saved) && saved >= minimum ? saved : defaultWidth;
+}
+
+function subscribeToViewport(onChange: () => void) {
+  window.addEventListener("resize", onChange);
+  return () => window.removeEventListener("resize", onChange);
 }
 
 export function useSidebarWidth() {
-  const [width, setWidth] = useState(initialWidth);
-  useEffect(() => {
-    const resize = () => setWidth((current) => clamp(current));
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
-  return { width, setWidth };
+  const [preferredWidth, setWidth] = useState(initialWidth);
+  const maxWidth = useSyncExternalStore(subscribeToViewport, maximum, () => defaultWidth);
+  return { width: Math.min(preferredWidth, maxWidth), setWidth };
 }
 
 type ResizeProps = {
