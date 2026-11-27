@@ -1241,7 +1241,9 @@ textarea::placeholder {
   .workspace {
     display: block;
   }
-  .sidebar,
+  .sidebar {
+    display: none;
+  }
   .sidebar.shown {
     display: flex;
     position: fixed;
