@@ -1,5 +1,5 @@
-import { Selector } from "@astryxdesign/core/Selector";
-import type * as Selectors from "@astryxdesign/core/Selector";
+import { SearchSelect } from "@/ui/select.client";
+import type * as Selectors from "@/ui/select.client";
 import { type ComponentProps, createElement, Profiler } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
@@ -16,12 +16,12 @@ const counters = vi.hoisted(() => ({
   pageTree: 0,
   sidebar: 0,
 }));
-vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
+vi.mock("@/ui/select.client", async (importOriginal) => {
   const original = await importOriginal<typeof Selectors>();
   return {
     ...original,
-    Selector: vi.fn((props: ComponentProps<typeof original.Selector>) =>
-      createElement(original.Selector, props),
+    SearchSelect: vi.fn((props: ComponentProps<typeof original.SearchSelect>) =>
+      createElement(original.SearchSelect, props),
     ),
   };
 });
@@ -86,7 +86,7 @@ function mountWorkspace() {
     ),
   );
   for (const item of items.slice(1, 4)) flushSync(() => useVault.setState({ selected: item.id }));
-  vi.mocked(Selector).mockClear();
+  vi.mocked(SearchSelect).mockClear();
   counters.document = 0;
   counters.pageTree = 0;
   counters.sidebar = 0;
@@ -96,7 +96,7 @@ function mountWorkspace() {
 it("updates page selection without rendering the workspace selector again", () => {
   const { items } = mountWorkspace();
   for (const item of items.slice(10, 20)) flushSync(() => useVault.setState({ selected: item.id }));
-  const selectorRenders = vi.mocked(Selector).mock.calls.length;
+  const selectorRenders = vi.mocked(SearchSelect).mock.calls.length;
   expect(container.querySelector("article")?.textContent).toBe("Page 19");
   expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("Page 19");
   expect(selectorRenders).toBe(0);
@@ -152,7 +152,7 @@ it("avoids re-rendering workspace selector, sidebar, page tree, and document on 
     );
     flushSync(() => useVault.setState({ items: updated }));
   }
-  expect(vi.mocked(Selector).mock.calls.length).toBe(0);
+  expect(vi.mocked(SearchSelect).mock.calls.length).toBe(0);
   expect(counters.sidebar).toBe(0);
   expect(counters.pageTree).toBe(0);
   expect(counters.document).toBe(0);
