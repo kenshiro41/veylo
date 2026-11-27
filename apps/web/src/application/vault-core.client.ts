@@ -128,9 +128,12 @@ export class VaultCore {
     if (this.runtime.dirtyPages.size)
       throw new Error("この端末に保存できていない変更があります。保存を再試行してください");
   };
+  hasPageDocument = (id: string) => this.runtime.pageDocuments.has(id);
   pageDocument = (id: string) => {
     const page = this.runtime.pageDocuments.get(id);
     if (!page) throw new Error("ページが見つかりません");
+    this.runtime.pageDocuments.delete(id);
+    this.runtime.pageDocuments.set(id, page);
     return page;
   };
   private createVaultSocket(vaultId: string, workspaceId?: string) {
@@ -275,6 +278,12 @@ export class VaultCore {
     }
     for (const page of this.runtime.pageDocuments.values()) page.doc.destroy();
     this.runtime.pageDocuments.clear();
+    this.runtime.loadedPages.clear();
+    this.runtime.loadedNavigation.clear();
+    this.runtime.displayedItems.clear();
+    this.runtime.loadedVaultId = null;
+    this.runtime.loadedGeneration = -1;
+    this.runtime.loadedAccountGeneration = -1;
     for (const url of this.runtime.attachmentUrls) URL.revokeObjectURL(url);
     this.runtime.attachmentUrls.clear();
     this.runtime.dirtyPages.clear();
@@ -319,12 +328,11 @@ export class VaultCore {
       : this.personalVault();
   };
   pendingCount = () => (this.runtime.store ? this.runtime.store.queue.count() : Promise.resolve(0));
-  conflictCount = () =>
-    this.runtime.store
-      ? this.runtime.store.conflicts
-          .filter((c) => c.local.vaultId === this.notesVault()?.id)
-          .count()
-      : Promise.resolve(0);
+  conflictCount = () => {
+    const vaultId = this.notesVault()?.id;
+    if (!this.runtime.store || !vaultId) return Promise.resolve(0);
+    return this.runtime.store.conflictCountByVault(vaultId);
+  };
   report = (e: unknown) => {
     if (isDeviceRevokedError(e)) {
       reportFrontendException(e);

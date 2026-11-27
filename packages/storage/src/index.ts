@@ -8,16 +8,10 @@ import {
   type SyncEvent,
   type Attachment,
   keyBundleSchema,
-  keyResponseSchema,
   recordSchema,
 } from "@veylo/shared";
-import {
-  type AccountKind,
-  LEGACY_DB_NAME,
-  accountDbName,
-  readAccountRegistry,
-  registerAccount,
-} from "./accounts";
+import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
+import { resolveLegacyAccount } from "./legacy";
 export * from "./accounts";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
@@ -116,6 +110,32 @@ export class LocalStore extends Dexie {
       meta: "key",
       attachments: "id, uploaded",
     });
+    this.version(2).stores({
+      items: "id, item.vaultId",
+      queue: "id, item.id, item.vaultId",
+      conflicts: "id, local.vaultId",
+      revisions: "id, itemId",
+      meta: "key",
+      attachments: "id, uploaded",
+    });
+  }
+  itemsByVault(vaultId: string): Promise<LocalItem[]> {
+    return this.items.where("item.vaultId").equals(vaultId).toArray();
+  }
+  itemsByIds(ids: string[]): Promise<(LocalItem | undefined)[]> {
+    return this.items.bulkGet(ids);
+  }
+  async itemVaultIds(): Promise<string[]> {
+    return v.parse(v.array(idSchema), await this.items.orderBy("item.vaultId").uniqueKeys());
+  }
+  queueByVault(vaultId: string): Promise<Mutation[]> {
+    return this.queue.where("item.vaultId").equals(vaultId).toArray();
+  }
+  conflictsByVault(vaultId: string): Promise<Conflict[]> {
+    return this.conflicts.where("local.vaultId").equals(vaultId).toArray();
+  }
+  conflictCountByVault(vaultId: string): Promise<number> {
+    return this.conflicts.where("local.vaultId").equals(vaultId).count();
   }
   async bundle() {
     const bundle = v.parse(v.optional(keyBundleSchema), (await this.meta.get("bundle"))?.value);
@@ -273,29 +293,6 @@ async function readLegacySnapshot(legacy: LocalStore) {
     legacy.attachments.toArray(),
   ]);
   return { items, queue, conflicts, revisions, meta, attachments };
-}
-
-function resolveLegacyAccount(meta: Meta[]): { accountId: string; kind: AccountKind } {
-  const map = new Map(meta.map((entry) => [entry.key, entry.value]));
-  const bundle = v.parse(v.optional(keyBundleSchema), map.get("bundle"));
-  const pendingKeys = v.parse(v.optional(keyResponseSchema), map.get("pendingKeys"));
-  const userId = v.parse(v.optional(idSchema), map.get("userId"));
-  const candidates = new Set(
-    [bundle?.id, pendingKeys?.bundle.id, userId].filter(
-      (value): value is string => value !== undefined,
-    ),
-  );
-  if (candidates.size !== 1)
-    throw new Error("旧ローカルストレージのアカウント識別子が一致しません");
-  const accountId = [...candidates][0];
-  const kind: AccountKind =
-    userId !== undefined ||
-    map.get("keyVersion") !== undefined ||
-    bundle?.passkeyAccess !== undefined ||
-    pendingKeys !== undefined
-      ? "cloud"
-      : "local";
-  return { accountId, kind };
 }
 
 async function copyLegacySnapshot(

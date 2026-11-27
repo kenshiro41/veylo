@@ -123,8 +123,9 @@ export class VaultSyncConflicts {
     }
   };
 
-  mergeConflicts = async () => {
-    if (useVault.getState().phase !== "open") return;
+  mergeConflicts = async (): Promise<Set<string>> => {
+    const touchedIds = new Set<string>();
+    if (useVault.getState().phase !== "open") return touchedIds;
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
@@ -134,7 +135,8 @@ export class VaultSyncConflicts {
     const merge = this.runtime.writes
       .catch(() => {})
       .then(async () => {
-        for (const conflict of await store.conflicts.toArray())
+        for (const conflict of await store.conflictsByVault(vault.id)) {
+          touchedIds.add(conflict.id);
           await this.mergeConflict(conflict, {
             epoch,
             accountEpoch,
@@ -143,9 +145,11 @@ export class VaultSyncConflicts {
             key,
             store,
           });
+        }
         return;
       });
     this.runtime.writes = merge;
     await merge;
+    return touchedIds;
   };
 }

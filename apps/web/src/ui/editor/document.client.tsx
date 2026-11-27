@@ -3,9 +3,17 @@ import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
 import { MultiSelector } from "@astryxdesign/core/MultiSelector";
 import { Selector } from "@astryxdesign/core/Selector";
-import { type ComponentProps, lazy, Suspense } from "react";
+import { type ComponentProps, lazy, Suspense, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { add, updatePage, useVault, isWorkspaceReadOnly } from "@/application/vault.client";
+import {
+  add,
+  ensurePageDocument,
+  hasPageDocument,
+  isWorkspaceReadOnly,
+  report,
+  updatePage,
+  useVault,
+} from "@/application/vault.client";
 import { IconButton } from "@/ui/components.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
@@ -44,6 +52,23 @@ export default function Document({
   const workspaceReadOnly = useVault(isWorkspaceReadOnly);
   const loading = useVault((state) => !!item && state.uncachedPages.has(item.id));
   const readOnly = workspaceReadOnly || loading;
+  const [, setDocTick] = useState(0);
+  const docReady = Boolean(item && hasPageDocument(item.id));
+  useEffect(() => {
+    if (!item || loading || hasPageDocument(item.id)) return;
+    let active = true;
+    ensurePageDocument(item.id)
+      .then(() => {
+        if (active) setDocTick((tick) => tick + 1);
+        return;
+      })
+      .catch((error: unknown) => {
+        if (active) report(error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [item, loading]);
   if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
   return (
     <article className="document">
@@ -62,6 +87,8 @@ export default function Document({
       <div className="document-rule" />
       {loading ? (
         <p className="muted">ページ本文の同期を待っています…</p>
+      ) : !docReady ? (
+        <p className="muted">エディタを開いています…</p>
       ) : (
         <Suspense fallback={<p className="muted">エディタを開いています…</p>}>
           <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />

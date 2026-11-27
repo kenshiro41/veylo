@@ -24,6 +24,22 @@ export interface SealedVak {
   keyVersion: number;
 }
 
+export interface LoadedPage {
+  item: Item;
+  storedRevision: string;
+  version: number;
+  deleted: boolean;
+  localSequence?: number;
+}
+
+export interface LoadedNavigation {
+  version: number;
+  keyVersion: number;
+  deleted: boolean;
+  fingerprint: string;
+  metadata: Omit<Item, "blocks">;
+}
+
 export interface VaultState {
   phase: "loading" | "setup" | "locked" | "open";
   bundle?: KeyBundle;
@@ -118,6 +134,12 @@ export class VaultRuntime {
   changingWorkspace = false;
   crdt?: typeof PageCrdt;
   pageDocuments = new Map<string, PageDocument>();
+  loadedVaultId: string | null = null;
+  loadedGeneration = -1;
+  loadedAccountGeneration = -1;
+  loadedPages = new Map<string, LoadedPage>();
+  loadedNavigation = new Map<string, LoadedNavigation>();
+  displayedItems = new Map<string, Item>();
   socket: VaultSocket | undefined;
   stopWatching?: () => void;
   deviceSocket: DeviceSocket | undefined;

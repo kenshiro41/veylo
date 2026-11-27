@@ -2,7 +2,7 @@ import * as v from "valibot";
 import type { VaultSocket } from "@/application/sync/page-socket.client";
 import { useVault, type VaultRuntime } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
-import { pageMetadata } from "@veylo/core";
+import { type Item, pageMetadata } from "@veylo/core";
 import {
   decryptPageMetadata,
   encryptItem,
@@ -71,6 +71,11 @@ export class VaultStream {
     private runtime: VaultRuntime,
     private validate: Validate,
     private report: (error: unknown) => void,
+    private onNavigationVerified?: (
+      vaultId: string,
+      event: NavigationEvent,
+      metadata: Omit<Item, "blocks">,
+    ) => void,
   ) {}
 
   private async applyNavigation(
@@ -98,6 +103,7 @@ export class VaultStream {
       this.report(new Error("認証できないページ一覧の更新を隔離しました"));
     });
     this.assertScope(scope.epoch, scope.accountEpoch);
+    let cachedMetadata: Omit<Item, "blocks"> | undefined;
     await store.transaction("rw", store.meta, async () => {
       const key = `${navigationPrefix(vaultId)}${event.page.id}`;
       const warning = `unverified-navigation:${vaultId}:${event.page.id}`;
@@ -106,7 +112,10 @@ export class VaultStream {
           v.optional(navigationEventSchema),
           (await store.meta.get(key))?.value,
         );
-        if (!known || known.version < event.version) await store.meta.put({ key, value: event });
+        if (!known || known.version < event.version) {
+          await store.meta.put({ key, value: event });
+          cachedMetadata = verified;
+        }
         await store.meta.delete(warning);
       } else {
         await store.meta.put({ key: warning, value: event });
@@ -115,6 +124,7 @@ export class VaultStream {
       if (event.cursor > currentCursor)
         await store.meta.put({ key: cursorKey(vaultId), value: event.cursor });
     });
+    if (cachedMetadata) this.onNavigationVerified?.(vaultId, event, cachedMetadata);
   }
 
   private assertScope(epoch: number, accountEpoch: number) {
@@ -154,29 +164,58 @@ export class VaultStream {
     });
   }
 
+  private async processLiveUpdate(
+    store: LocalStore,
+    update: StreamUpdate,
+    state: {
+      vaultId: string;
+      selected: string | null;
+      cursor: number;
+      scope: { epoch: number; accountEpoch: number };
+      changedIds: Set<string>;
+    },
+  ) {
+    const { event, previous } = update;
+    let cursor = state.cursor;
+    let navigation = false;
+    let page = false;
+    if (previous !== undefined && event.cursor > cursor) {
+      if (previous === cursor) {
+        const nav = "page" in event ? event : navigationEvent(event);
+        await this.applyNavigationEvent(store, nav, state.vaultId, state.scope);
+        state.changedIds.add("page" in nav ? nav.page.id : nav.item.id);
+        cursor = event.cursor;
+      } else navigation = true;
+    }
+    if (!("page" in event) && event.item.id === state.selected) {
+      const gap = await this.applyLiveBody(store, event, state.vaultId, state.scope);
+      page = gap || page;
+      if (!gap) state.changedIds.add(event.item.id);
+    }
+    return { cursor, navigation, page };
+  }
+
   async live(updates: StreamUpdate[], vaultId: string, selected: string | null) {
     const store = this.runtime.requireStore();
     const scope = { epoch: this.runtime.generation, accountEpoch: this.runtime.accountGeneration };
     let cursor = await navigationCursor(store, vaultId);
     let navigation = false;
     let page = false;
-    for (const { event, previous } of updates) {
+    const changedIds = new Set<string>();
+    for (const update of updates) {
       this.assertScope(scope.epoch, scope.accountEpoch);
-      if (previous !== undefined && event.cursor > cursor) {
-        if (previous === cursor) {
-          await this.applyNavigationEvent(
-            store,
-            "page" in event ? event : navigationEvent(event),
-            vaultId,
-            scope,
-          );
-          cursor = event.cursor;
-        } else navigation = true;
-      }
-      if (!("page" in event) && event.item.id === selected)
-        page = (await this.applyLiveBody(store, event, vaultId, scope)) || page;
+      const step = await this.processLiveUpdate(store, update, {
+        vaultId,
+        selected,
+        cursor,
+        scope,
+        changedIds,
+      });
+      cursor = step.cursor;
+      navigation = navigation || step.navigation;
+      page = page || step.page;
     }
-    return { navigation, page };
+    return { navigation, page, changedIds };
   }
 
   private async applyLiveBody(
@@ -198,25 +237,38 @@ export class VaultStream {
       ? await pageVersion(store, vaultId, target)
       : await navigationCursor(store, vaultId);
     const scope = { epoch: this.runtime.generation, accountEpoch: this.runtime.accountGeneration };
+    const changedIds = new Set<string>();
     let more: boolean;
     let first = true;
     do {
       this.assertScope(scope.epoch, scope.accountEpoch);
       const history = await socket.read(cursor, target, subscribe && first);
       this.assertScope(scope.epoch, scope.accountEpoch);
-      await this.applyHistory(store, history, cursor, { vaultId, ...scope, pageId: target });
+      await this.applyHistory(store, history, cursor, {
+        vaultId,
+        ...scope,
+        pageId: target,
+        changedIds,
+      });
       cursor = history.cursor;
       more = history.more;
       first = false;
-      if (target && subscribe && useVault.getState().selected !== target) return;
+      if (target && subscribe && useVault.getState().selected !== target) return changedIds;
     } while (more);
+    return changedIds;
   }
 
   private async applyHistory(
     store: LocalStore,
     { events, cursor, more }: Awaited<ReturnType<VaultSocket["read"]>>,
     start: number,
-    scope: { vaultId: string; epoch: number; accountEpoch: number; pageId?: string | null },
+    scope: {
+      vaultId: string;
+      epoch: number;
+      accountEpoch: number;
+      pageId?: string | null;
+      changedIds: Set<string>;
+    },
   ) {
     const position = (event: NavigationEvent | SyncEvent) =>
       scope.pageId ? event.version : event.cursor;
@@ -231,6 +283,7 @@ export class VaultStream {
       } else {
         await this.applyNavigationEvent(store, event, scope.vaultId, scope);
       }
+      scope.changedIds.add("page" in event ? event.page.id : event.item.id);
       after = position(event);
     }
   }

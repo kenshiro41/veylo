@@ -35,9 +35,9 @@ it("keeps pages created while a synchronization refresh reads older stored rows"
   const candidateBlocked6 = new Promise<void>((candidateResolve8) => {
     release = candidateResolve8;
   });
-  const readRows = currentDb().items.toArray.bind(currentDb().items);
-  const read = vi.spyOn(currentDb().items, "toArray").mockImplementationOnce(() =>
-    readRows().then(async (rows) => {
+  const readRows = currentDb().itemsByIds.bind(currentDb());
+  const read = vi.spyOn(currentDb(), "itemsByIds").mockImplementationOnce((ids) =>
+    readRows(ids).then(async (rows) => {
       await candidateBlocked6;
       return rows;
     }),

@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { persistNotionImport } from "@/application/notion-import/notion-import-storage.client";
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
+import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
@@ -32,8 +33,8 @@ export class VaultPages {
       return;
     this.actions().failedSave(error);
   }
-  private ensurePageDocument(item: Item, deleted: boolean) {
-    if (deleted || this.runtime.pageDocuments.has(item.id)) return false;
+  private ensureNewPageDocument(item: Item, previous: Item | undefined, deleted: boolean) {
+    if (previous || deleted || this.runtime.pageDocuments.has(item.id)) return false;
     const page = requireValue(this.runtime.crdt).loadPage(item, item.id);
     this.runtime.pageDocuments.set(item.id, page);
     return true;
@@ -59,7 +60,7 @@ export class VaultPages {
     if (!deleted) assertParent(currentItem, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
     const sequence = this.actions().markPageDirty(currentItem.id);
-    const created = this.ensurePageDocument(currentItem, deleted);
+    const created = this.ensureNewPageDocument(currentItem, previous, deleted);
     set({
       items: nextItemsList(state.items, currentItem, deleted),
       ...(select ? { selected: currentItem.id } : {}),
@@ -69,11 +70,17 @@ export class VaultPages {
       .then(async () => {
         this.assertWriteGeneration(epoch, accountEpoch);
         let page = this.runtime.pageDocuments.get(currentItem.id);
+        let shouldEdit = !created && Boolean(page);
         if (!page) {
-          page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
-          this.runtime.pageDocuments.set(currentItem.id, page);
+          page = await this.actions().ensurePageDocument(currentItem.id, {
+            createFrom: currentItem,
+            allowMissing: true,
+            deleted,
+          });
+          shouldEdit = Boolean(page.storedRevision);
+          this.assertWriteGeneration(epoch, accountEpoch);
         }
-        if (!created)
+        if (shouldEdit)
           requireValue(this.runtime.crdt).editPage(page, currentItem, previous, deleted);
         const encrypted = await encryptPage(
           key,
@@ -88,7 +95,10 @@ export class VaultPages {
         );
         this.assertWriteGeneration(epoch, accountEpoch);
         await store.save(encrypted);
+        page.storedRevision = encrypted.revisionId;
+        this.actions().recordLocalSave(currentItem, encrypted, deleted, sequence);
         this.actions().savedPage(currentItem.id, sequence);
+        await this.actions().evictIdlePageDocuments(vault.id, { epoch, accountEpoch });
         set({ pending: await this.actions().pendingCount() });
         if (this.runtime.socket && navigator.onLine)
           this.actions().syncInBackground({ work: { push: true } });
@@ -117,7 +127,7 @@ export class VaultPages {
       await pendingWrites.catch(() => {});
     } while (pendingWrites !== this.runtime.writes);
     for (const id of this.runtime.dirtyPages.keys()) {
-      const page = this.actions().pageDocument(id);
+      const page = await this.actions().ensurePageDocument(id);
       const candidateItem =
         useVault.getState().items.find((candidateItem2) => candidateItem2.id === id) ??
         requireValue(this.runtime.crdt).readPage(page);
@@ -161,14 +171,17 @@ export class VaultPages {
       .catch(() => {})
       .then(async () => {
         const encrypted: EncryptedItem[] = [];
+        const documents: PageDocument[] = [];
         for (const page of changes) {
           this.assertWriteGeneration(epoch, accountEpoch);
-          const document = this.actions().pageDocument(page.id);
+          const document = await this.actions().ensurePageDocument(page.id);
+          this.assertWriteGeneration(epoch, accountEpoch);
           requireValue(this.runtime.crdt).editPage(
             document,
             page,
             state.items.find((item) => item.id === page.id),
           );
+          documents.push(document);
           encrypted.push(
             await encryptPage(
               key,
@@ -187,7 +200,12 @@ export class VaultPages {
         await store.transaction("rw", [store.items, store.queue, store.revisions], async () => {
           for (const page of encrypted) await store.save(page);
         });
-        changes.forEach((page, index) => this.actions().savedPage(page.id, sequences[index]));
+        changes.forEach((page, index) => {
+          documents[index].storedRevision = encrypted[index].revisionId;
+          this.actions().recordLocalSave(page, encrypted[index], false, sequences[index]);
+          this.actions().savedPage(page.id, sequences[index]);
+        });
+        await this.actions().evictIdlePageDocuments(vault.id, { epoch, accountEpoch });
         set({ pending: await this.actions().pendingCount() });
         if (this.runtime.socket && navigator.onLine)
           this.actions().syncInBackground({ work: { push: true } });
@@ -218,23 +236,32 @@ export class VaultPages {
       .catch(() => {})
       .then(async () => {
         assertOpen();
-        const pages = await persistNotionImport(store, data, {
+        const { pages, encrypted } = await persistNotionImport(store, data, {
           vault: requireValue(vault),
           key: requireValue(key),
           getItems: () => useVault.getState().items,
           assertOpen,
         });
         const pending = await this.actions().pendingCount();
-        if (this.actions().isOpenGeneration(epoch)) {
-          for (const page of pages)
-            this.runtime.pageDocuments.set(
-              page.id,
-              requireValue(this.runtime.crdt).loadPage(page, page.id),
-            );
+        if (
+          this.actions().isOpenGeneration(epoch) &&
+          accountEpoch === this.runtime.accountGeneration
+        ) {
+          this.actions().recordImportedPages(requireValue(vault).id, pages, encrypted);
+          const first = pages.at(0);
+          if (first && !this.runtime.pageDocuments.has(first.id)) {
+            const firstDoc = requireValue(this.runtime.crdt).loadPage(first, first.id);
+            firstDoc.storedRevision = encrypted[0]?.revisionId;
+            this.runtime.pageDocuments.set(first.id, firstDoc);
+          }
           set({
             items: [...useVault.getState().items, ...pages],
-            selected: pages[0]?.id ?? null,
+            selected: first?.id ?? null,
             pending,
+          });
+          await this.actions().evictIdlePageDocuments(requireValue(vault).id, {
+            epoch,
+            accountEpoch,
           });
         }
         return;

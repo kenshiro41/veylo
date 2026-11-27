@@ -310,3 +310,84 @@ it("quarantines only matching uploaded remote caches and leaves outbox rows unto
   });
   await expect(db.quarantinedAttachments()).rejects.toThrow("日時が不正");
 });
+
+it("upgrades v1 IndexedDB stores to v2 vault indexes and executes vault-scoped queries", async () => {
+  const name = `storage-v1-upgrade-${crypto.randomUUID()}`;
+  const vaultA = crypto.randomUUID();
+  const vaultB = crypto.randomUUID();
+  const itemA = encryptedItem({ vaultId: vaultA });
+  const itemB = encryptedItem({ vaultId: vaultB });
+
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open(name, 10);
+    req.addEventListener(
+      "upgradeneeded",
+      () => {
+        const rawDb = req.result;
+        rawDb.createObjectStore("items", { keyPath: "id" });
+        rawDb.createObjectStore("queue", { keyPath: "id" }).createIndex("item.id", "item.id");
+        rawDb.createObjectStore("conflicts", { keyPath: "id" });
+        rawDb.createObjectStore("revisions", { keyPath: "id" }).createIndex("itemId", "itemId");
+        rawDb.createObjectStore("meta", { keyPath: "key" });
+        rawDb
+          .createObjectStore("attachments", { keyPath: "id" })
+          .createIndex("uploaded", "uploaded");
+      },
+      { once: true },
+    );
+    req.addEventListener("error", () => reject(req.error ?? new Error("open failed")), {
+      once: true,
+    });
+    req.addEventListener(
+      "success",
+      () => {
+        const rawDb = req.result;
+        const tx = rawDb.transaction(["items", "queue", "conflicts"], "readwrite");
+        tx.objectStore("items").put({ id: itemA.id, item: itemA, version: 1 });
+        tx.objectStore("items").put({ id: itemB.id, item: itemB, version: 2 });
+        tx.objectStore("queue").put({ id: itemA.revisionId, baseVersion: 1, item: itemA });
+        tx.objectStore("queue").put({ id: itemB.revisionId, baseVersion: 2, item: itemB });
+        tx.objectStore("conflicts").put({ id: itemA.id, local: itemA, remote: itemA, version: 2 });
+        tx.addEventListener(
+          "complete",
+          () => {
+            rawDb.close();
+            resolve();
+          },
+          { once: true },
+        );
+        tx.addEventListener("error", () => reject(tx.error ?? new Error("seed failed")), {
+          once: true,
+        });
+      },
+      { once: true },
+    );
+  });
+
+  const upgraded = new LocalStore(name);
+  try {
+    await upgraded.open();
+    expect(await upgraded.itemsByVault(vaultA)).toEqual([
+      { id: itemA.id, item: itemA, version: 1 },
+    ]);
+    expect(await upgraded.itemsByVault(vaultB)).toEqual([
+      { id: itemB.id, item: itemB, version: 2 },
+    ]);
+    expect(await upgraded.itemsByIds([])).toEqual([]);
+    expect(await upgraded.itemsByIds([itemB.id])).toEqual([
+      { id: itemB.id, item: itemB, version: 2 },
+    ]);
+    expect(new Set(await upgraded.itemVaultIds())).toEqual(new Set([vaultA, vaultB]));
+    expect(await upgraded.queueByVault(vaultA)).toEqual([
+      { id: itemA.revisionId, baseVersion: 1, item: itemA },
+    ]);
+    expect(await upgraded.conflictsByVault(vaultA)).toEqual([
+      { id: itemA.id, local: itemA, remote: itemA, version: 2 },
+    ]);
+    expect(await upgraded.conflictsByVault(vaultB)).toEqual([]);
+    expect(await upgraded.conflictCountByVault(vaultA)).toBe(1);
+    expect(await upgraded.conflictCountByVault(vaultB)).toBe(0);
+  } finally {
+    await upgraded.delete();
+  }
+});

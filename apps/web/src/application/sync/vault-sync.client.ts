@@ -54,6 +54,8 @@ export class VaultSync {
       runtime,
       (item) => transport.validateSyncItem(item),
       (error) => this.actions().report(error),
+      (vaultId, event, metadata) =>
+        this.actions().cacheVerifiedNavigation(vaultId, event, metadata),
     );
     this.mergeConflictPage = conflicts.mergeConflictPage;
     this.mergeConflict = conflicts.mergeConflict;
@@ -265,16 +267,17 @@ export class VaultSync {
     const workspaces = await this.actions().cachedWorkspaces(store);
     const socket = this.runtime.socket?.selective ? this.runtime.socket : undefined;
     const pull = await this.shouldPullWorkspace(work, workspaces, currentVaultId, Boolean(socket));
-    await this.syncVaults({ store, currentVaultId, workspaces, pull }, scope);
+    const changedIds = await this.syncVaults({ store, currentVaultId, workspaces, pull }, scope);
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return;
     this.status.assertOpenSyncScope(lockEpoch, scope.epoch);
-    if (!socket) return this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()));
+    if (!socket)
+      return this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()), changedIds);
     if (socket === this.runtime.socket) {
       await this.syncStreams(
         socket,
         this.absorbSocketUpdates(work, currentVaultId),
         currentVaultId,
-        scope,
+        { ...scope, changedIds },
       );
     }
   }
@@ -288,11 +291,25 @@ export class VaultSync {
     },
     scope: { lockEpoch: number; epoch: number; accountEpoch: number; session: Session | null },
   ) {
+    const changedIds = new Set<string>();
     for (const vaultId of await this.pendingSyncVaultIds(target.store, target.currentVaultId)) {
-      if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) return;
+      if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) return changedIds;
       this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
-      await this.syncVault(vaultId, target.currentVaultId, target.workspaces, target.pull);
+      const ids = await this.syncVault(
+        vaultId,
+        target.currentVaultId,
+        target.workspaces,
+        target.pull,
+      );
+      if (vaultId === target.currentVaultId) {
+        for (const id of ids) changedIds.add(id);
+      }
     }
+    return changedIds;
+  }
+
+  private async addStreamIds(target: Set<string>, promise: Promise<Set<string>>) {
+    for (const id of await promise) target.add(id);
   }
 
   private async catchUpStreams(socket: VaultSocket, work: SyncWork, vaultId: string) {
@@ -301,12 +318,15 @@ export class VaultSync {
       .filter((entry) => entry.vaultId === vaultId)
       .map((entry) => entry.update);
     const live = await this.stream.live(updates, vaultId, selected);
+    const changedIds = new Set(live.changedIds);
     const pull = work.pull || live.navigation;
-    if (pull) await this.stream.catchUp(socket, vaultId);
+    if (pull) await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId));
     const nextSelected = selectedPageId(useVault.getState().selected);
     if ((pull && nextSelected !== null) || work.page || live.page)
-      await this.stream.catchUp(socket, vaultId, nextSelected, true);
-    for (const id of work.hydrate ?? []) await this.stream.catchUp(socket, vaultId, id);
+      await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId, nextSelected, true));
+    for (const id of work.hydrate ?? [])
+      await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId, id));
+    return changedIds;
   }
 
   private isActiveOpenScope(epoch: number, accountEpoch: number) {
@@ -319,20 +339,27 @@ export class VaultSync {
     socket: VaultSocket,
     work: SyncWork,
     vaultId: string,
-    scope: { epoch: number; accountEpoch: number },
+    scope: { epoch: number; accountEpoch: number; changedIds: Set<string> },
   ) {
+    let streamIds = new Set<string>();
     await withSyncLock(async () => {
       if (!this.isActiveOpenScope(scope.epoch, scope.accountEpoch)) return;
-      await this.catchUpStreams(socket, work, vaultId);
+      streamIds = await this.catchUpStreams(socket, work, vaultId);
     });
+    for (const id of streamIds) scope.changedIds.add(id);
     if (this.isActiveOpenScope(scope.epoch, scope.accountEpoch))
-      await this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()));
+      await this.refreshSyncedWorkspace(
+        !isWorkspaceReadOnly(useVault.getState()),
+        scope.changedIds,
+      );
   }
 
-  private async refreshSyncedWorkspace(writable: boolean) {
-    if (writable) await this.mergeConflicts();
+  private async refreshSyncedWorkspace(writable: boolean, changedIds: Set<string>) {
+    if (writable) {
+      for (const id of await this.mergeConflicts()) changedIds.add(id);
+    }
     await this.runtime.writes.catch(() => {});
-    if (useVault.getState().phase === "open") await this.actions().refresh();
+    if (useVault.getState().phase === "open") await this.actions().refresh({ ids: changedIds });
   }
 
   private shouldRequeueOnError(

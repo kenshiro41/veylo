@@ -77,7 +77,7 @@ export async function persistNotionImport(
     );
     await db.attachments.bulkAdd(attachments);
   });
-  return pages;
+  return { pages, encrypted };
 }
 function appendToHierarchy(items: Item[], pages: Item[]) {
   const nextOrder = new Map<string | null, number>();

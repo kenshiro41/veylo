@@ -110,7 +110,7 @@ export class VaultRotation {
     accountEpoch: number;
   }) {
     const { store, vaultId, keyVersion, opened, epoch, accountEpoch } = params;
-    for (const row of await store.items.toArray()) {
+    for (const row of await store.itemsByVault(vaultId)) {
       if (row.item.vaultId !== vaultId) continue;
       this.assertSameScope(epoch, accountEpoch);
       const value = await decryptItem(itemKey(opened, row.item), row.item);

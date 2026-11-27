@@ -141,9 +141,9 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   const candidateBlocked3 = new Promise<void>((candidateResolve3) => {
     release = candidateResolve3;
   });
-  const read = currentDb().items.toArray.bind(currentDb().items);
-  const reading = vi.spyOn(currentDb().items, "toArray").mockImplementationOnce(() =>
-    read().then(async (rows) => {
+  const read = currentDb().itemsByVault.bind(currentDb());
+  const reading = vi.spyOn(currentDb(), "itemsByVault").mockImplementationOnce((vaultId) =>
+    read(vaultId).then(async (rows) => {
       await candidateBlocked3;
       return rows;
     }),

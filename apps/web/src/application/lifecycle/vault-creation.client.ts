@@ -144,15 +144,20 @@ export class VaultCreation {
     workspaces: Awaited<ReturnType<VaultActions["workspaceState"]>>;
     welcome: ReturnType<typeof createWelcomePage>;
     page: PageDocument;
+    encrypted: EncryptedItem;
   }) {
-    const { result, workspaces, welcome, page } = params;
+    const { result, workspaces, welcome, page, encrypted } = params;
     registerAccount(result.bundle.id, result.session ? "cloud" : "local", true);
     setPendingLogout(null);
     this.runtime.serverSessionConfirmedEnded = !result.session;
     this.runtime.keys = result.keys;
     this.runtime.sealedVak = result.sealedVak;
     this.runtime.generation++;
+    page.storedRevision = encrypted.revisionId;
     this.runtime.pageDocuments.set(welcome.id, page);
+    this.actions().recordLoadedVault(encrypted.vaultId, [
+      { item: welcome, storedRevision: encrypted.revisionId, version: 0, deleted: false },
+    ]);
     set({
       bundle: result.bundle,
       accountId: result.session?.userId ?? result.bundle.id,
@@ -220,7 +225,7 @@ export class VaultCreation {
         devicePair: result.devicePair,
       });
       this.actions().assertNotLocked(epoch);
-      return this.activateCreatedVault({ result, workspaces, welcome, page });
+      return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
     } catch (error) {
       createdKeys?.clear();
       page?.doc.destroy();

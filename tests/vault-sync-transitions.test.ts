@@ -117,7 +117,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     await expect.poll(() => useVault.getState().pending).toBe(0);
     expect(events[0].mutationId).toBe(firstMutationId);
 
-    const conflictsSpy = vi.spyOn(currentDb().conflicts, "toArray");
+    const conflictsSpy = vi.spyOn(currentDb(), "conflictsByVault");
     httpPaths.length = 0;
     await updatePage(item.id, { title: "Edited once" });
     await expect.poll(() => useVault.getState().pending).toBe(0);
