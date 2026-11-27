@@ -50,5 +50,11 @@ export default defineConfig({
         : []),
     ],
   },
-  build: { chunkSizeWarningLimit: 1500 },
+  css: {
+    modules: {
+      generateScopedName:
+        process.env.NODE_ENV === "production" ? "_[hash:base64:6]" : "[name]__[local]__[hash:base64:5]",
+    },
+  },
+  build: { chunkSizeWarningLimit: 1500, cssMinify: "lightningcss" },
 });
