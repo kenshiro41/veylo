@@ -19,6 +19,7 @@
   --layer-backdrop: 50;
   --layer-sidebar: 60;
   --focus-ring: 2px;
+  --focus-offset: 3px;
   --paper: #fff;
   --canvas: #f8faff;
   --sidebar: #f1f5fc;
@@ -29,6 +30,10 @@
   --accent: #2563eb;
   --wash: #eaf1ff;
   --hover: #edf3ff;
+}
+
+.app,
+.veylo-editor {
   --color-accent: var(--accent);
   --color-accent-muted: var(--wash);
   --color-text-accent: var(--accent);
@@ -52,4 +57,3 @@
   --color-on-accent: #0f172a;
   color-scheme: dark;
 }
-
