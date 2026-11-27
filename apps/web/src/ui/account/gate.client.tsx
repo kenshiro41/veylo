@@ -156,8 +156,8 @@ export default function Gate({
       </header>
       <section className="gate-intro" aria-labelledby="gate-title">
         <div className="gate-intro-inner">
-          <h1 id="gate-title">大切なメモを、ひとつの場所に。</h1>
-          <p>日々の記録から仕事のメモまで、暗号化して管理できるノートアプリ。</p>
+          <h1 id="gate-title">セキュアなノートアプリ</h1>
+          <p>メモの作成・管理、複数端末での同期に対応。</p>
         </div>
         <p className="gate-privacy">エンドツーエンド暗号化</p>
       </section>
