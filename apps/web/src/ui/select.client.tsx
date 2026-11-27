@@ -52,11 +52,11 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
             <span className={styles.selectText}>{selectedLabel}</span>
             <Icon name="chevron" size={13} />
           </Select>
-          <SelectPopover portal={false} fixed sameWidth gutter={4} className={styles.popup}>
+          <SelectPopover role="dialog" aria-label={props.label} portal={false} fixed sameWidth gutter={4} className={styles.popup}>
             <Combobox aria-label={props.searchLabel} placeholder={props.placeholder ?? props.searchLabel} className={styles.search} autoSelect />
             <ComboboxList>
               {visible.map((option) => (
-                <SelectItem key={option.value} value={option.value} render={<ComboboxItem />} className={styles.option}>
+                <SelectItem role="option" key={option.value} value={option.value} render={<ComboboxItem />} className={styles.option}>
                   {option.label}
                 </SelectItem>
               ))}
@@ -74,7 +74,7 @@ export function TagSelect({ options, value, onChange, onCreate, ...props }: TagP
   const combobox = useComboboxStore({ resetValueOnHide: true, setValue: setQuery });
   const select = useSelectStore({ combobox, value, setValue: onChange });
   const visible = options.filter((option) => matches(option, query));
-  const create = query.trim() && !options.includes(query.trim());
+  const create = Boolean(query.trim()) && !options.includes(query.trim());
   const handleCreate = () => {
     onCreate(query);
     select.hide();
@@ -87,11 +87,11 @@ export function TagSelect({ options, value, onChange, onCreate, ...props }: TagP
             <span className={styles.selectText}>{value.join("、") || "タグを選択・追加"}</span>
             <Icon name="chevron" size={13} />
           </Select>
-          <SelectPopover portal={false} fixed sameWidth gutter={4} className={styles.popup}>
+          <SelectPopover role="dialog" aria-label={props.label} portal={false} fixed sameWidth gutter={4} className={styles.popup}>
             <Combobox aria-label={props.searchLabel} placeholder={props.placeholder ?? props.searchLabel} className={styles.search} autoSelect />
             <ComboboxList>
               {visible.map((option) => (
-                <SelectItem key={option} value={option} render={<ComboboxItem />} className={styles.option}>
+                <SelectItem role="option" key={option} value={option} render={<ComboboxItem />} className={styles.option}>
                   {option}
                 </SelectItem>
               ))}
