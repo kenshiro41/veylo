@@ -84,7 +84,7 @@ export function Modal({
       className={`modal ${styles.dialog}`}
     >
       <div className="modal-head">
-        <DialogHeading>{title}</DialogHeading>
+        <DialogHeading render={<h2 />}>{title}</DialogHeading>
         <IconButton name="close" label="閉じる" onClick={close} />
       </div>
       {children}
