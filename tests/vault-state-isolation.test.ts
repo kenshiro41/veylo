@@ -649,7 +649,7 @@ it.each([
           vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
             const url =
               typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-            if (url.includes("/capture")) {
+            if (url.endsWith("/i/v0/e/?ip=0")) {
               if (typeof init?.body === "string") sentPayloads.push(init.body);
               return Response.json({ status: 1 });
             }
@@ -663,6 +663,7 @@ it.each([
       expect(err401).toBeInstanceOf(ApiError);
       expect(err401).toMatchObject({ status: 401, data: null });
       actions.report(err401);
+      await Promise.resolve();
       expect(useVault.getState().session).toBeNull();
       expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
       expect(sentPayloads).toHaveLength(0);
@@ -682,10 +683,26 @@ it.each([
       await vi.waitFor(() => expect(sentPayloads).toHaveLength(2));
       const reported = sentPayloads.map((payload) => JSON.parse(payload) as unknown);
       expect(reported[0]).toMatchObject({
-        properties: { category: "sync", error_code: "SYNC_HTTP_5XX", http_status: 502 },
+        event: "$exception",
+        properties: {
+          category: "sync",
+          operation: "sync_pull",
+          error_code: "SYNC_HTTP_5XX",
+          http_status: 502,
+          $exception_type: "ApiError",
+          $exception_message: "SYNC_HTTP_5XX",
+        },
       });
       expect(reported[1]).toMatchObject({
-        properties: { category: "sync", error_code: "SYNC_HTTP_5XX", http_status: 503 },
+        event: "$exception",
+        properties: {
+          category: "sync",
+          operation: "sync_pull",
+          error_code: "SYNC_HTTP_5XX",
+          http_status: 503,
+          $exception_type: "ApiError",
+          $exception_message: "SYNC_HTTP_5XX",
+        },
       });
     } finally {
       posthogCleanup();
@@ -695,11 +712,22 @@ it.each([
   },
 );
 
-it.each(["lock", "workspace-switch"] as const)(
-  "treats movePage during %s as locked without setting saveFailed or sending PostHog exceptions",
-  async (interruption) => {
-    const { runtime, actions, cleanup } = await seedSyncedIsolatedVault();
-    const posthogFetch = vi.fn(async () => Response.json({ status: 1 }));
+it.each([
+  "workspace-load-queued",
+  "workspace-load-mid-encrypt",
+  "account-change",
+  "phase-locked",
+] as const)(
+  "treats movePage interrupted by %s as locked without setting saveFailed or sending PostHog exceptions",
+  async (mode) => {
+    const { runtime, actions, store, bundle, cleanup } = await seedSyncedIsolatedVault();
+    const sentPayloads: string[] = [];
+    const posthogFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string")
+        sentPayloads.push(init.body);
+      return Response.json({ status: 1 });
+    });
     vi.stubGlobal("fetch", posthogFetch);
     const posthogCleanup = initPostHogErrorTracking({
       production: true,
@@ -707,28 +735,53 @@ it.each(["lock", "workspace-switch"] as const)(
       dedupeWindowMs: 0,
     });
     try {
+      const shared = await newWorkspace(bundle, runtime.keys, "Shared");
+      await store.meta.put({ key: "workspaces", value: [shared] });
+      await actions.loadWorkspaces(false);
+      await actions.switchWorkspace(shared.id);
+
       await actions.add();
       await actions.add();
       const [first, second] = useVault.getState().items;
-      const priorWrite = Promise.withResolvers<void>();
-      runtime.writes = priorWrite.promise;
 
-      const moving = actions.movePage(second.id, first.id, "before");
-      runtime.generation++;
-      actions.clearPages();
-      if (interruption === "lock")
-        useVault.setState({ phase: "locked", items: [], selected: null });
-      priorWrite.resolve();
+      let moving: Promise<void>;
+      if (mode === "workspace-load-mid-encrypt") {
+        let triggered = false;
+        const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+        vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
+          const buffer = await origEncrypt(...args);
+          if (!triggered) {
+            triggered = true;
+            await actions.loadWorkspaces(true, []);
+          }
+          return buffer;
+        });
+        moving = actions.movePage(second.id, first.id, "before");
+      } else {
+        const priorWrite = Promise.withResolvers<void>();
+        runtime.writes = priorWrite.promise;
+        moving = actions.movePage(second.id, first.id, "before");
+        if (mode === "workspace-load-queued") {
+          await actions.loadWorkspaces(true, []);
+        } else if (mode === "account-change") {
+          runtime.closeStore();
+        } else {
+          useVault.setState({ phase: "locked" });
+        }
+        priorWrite.resolve();
+      }
 
       const error = await moving.catch((e: unknown) => e);
       expect(error).toBeInstanceOf(Error);
       expect(error).toMatchObject({ message: "保管庫はロックされています" });
       await Promise.resolve();
       expect(useVault.getState().saveFailed).toBe(false);
+      if (mode === "workspace-load-queued" || mode === "workspace-load-mid-encrypt")
+        expect(useVault.getState().workspaceId).toBe(bundle.vaults[0].id);
 
       actions.report(error);
       await Promise.resolve();
-      expect(posthogFetch).not.toHaveBeenCalled();
+      expect(sentPayloads).toHaveLength(0);
     } finally {
       posthogCleanup();
       resetPostHogErrorTracking();
@@ -736,3 +789,44 @@ it.each(["lock", "workspace-switch"] as const)(
     }
   },
 );
+
+it("sets saveFailed and reports to PostHog when movePage fails within the same open generation", async () => {
+  const { actions, store, cleanup } = await seedSyncedIsolatedVault();
+  const sentPayloads: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string")
+        sentPayloads.push(init.body);
+      return Response.json({ status: 1 });
+    }),
+  );
+  const posthogCleanup = initPostHogErrorTracking({
+    production: true,
+    apiKey: "phc_valid_project_key_12345",
+    dedupeWindowMs: 0,
+  });
+  try {
+    await actions.add();
+    await actions.add();
+    const [first, second] = useVault.getState().items;
+    vi.spyOn(store, "save").mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(actions.movePage(second.id, first.id, "before")).rejects.toThrow("disk full");
+    expect(useVault.getState().saveFailed).toBe(true);
+    await vi.waitFor(() => expect(sentPayloads).toHaveLength(1));
+    expect(JSON.parse(sentPayloads[0] ?? "{}")).toMatchObject({
+      event: "$exception",
+      properties: {
+        category: "indexeddb",
+        operation: "idb_save",
+        error_code: "IDB_STORAGE_FAILED",
+      },
+    });
+  } finally {
+    posthogCleanup();
+    resetPostHogErrorTracking();
+    await cleanup();
+  }
+});
