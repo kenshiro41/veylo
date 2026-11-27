@@ -1,4 +1,5 @@
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { randomToken } from "@veylo/auth";
 import { requireValue } from "@veylo/shared";
 import { claimGrantSchema, selfGrantSchema } from "@veylo/shared/requests";
@@ -25,7 +26,7 @@ export async function claimGrant(c: Ctx) {
   const ch = await consumeChallenge(c, "device-grant");
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
     throw new HTTPException(400);
-  const { deviceProof } = claimGrantSchema.parse(await c.req.json());
+  const { deviceProof } = v.parse(claimGrantSchema, await c.req.json());
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);
   if (!device || device.status !== "approved")
@@ -45,7 +46,7 @@ export async function claimGrant(c: Ctx) {
 
 export async function selfGrant(c: Ctx) {
   recent(c);
-  const { grant } = selfGrantSchema.parse(await c.req.json());
+  const { grant } = v.parse(selfGrantSchema, await c.req.json());
   const { userId, deviceId } = currentSession(c);
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);

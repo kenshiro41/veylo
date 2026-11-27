@@ -1,24 +1,30 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { z } from "zod";
+import * as v from "valibot";
 import { resolveTargets } from "./check";
 
-const mteMutantSchema = z.object({
-  id: z.string(),
-  mutatorName: z.string(),
-  replacement: z.string(),
-  status: z.string(),
-  killedBy: z.array(z.string()).default([]),
-  coveredBy: z.array(z.string()).default([]),
-  statusReason: z.string().optional(),
+const mteMutantSchema = v.object({
+  id: v.string(),
+  mutatorName: v.string(),
+  replacement: v.string(),
+  status: v.string(),
+  killedBy: v.optional(v.array(v.string()), () => []),
+  coveredBy: v.optional(v.array(v.string()), () => []),
+  statusReason: v.optional(v.string()),
 });
 
-const mteReportSchema = z.object({
-  files: z.record(
-    z.string(),
-    z.object({
-      mutants: z.array(mteMutantSchema),
-    }),
+const reportFilesSchema = v.record(
+  v.string(),
+  v.object({
+    mutants: v.array(mteMutantSchema),
+  }),
+  );
+const mteReportSchema = v.object({
+  files: v.pipe(
+    v.custom<v.InferInput<typeof reportFilesSchema>>(
+      (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+    ),
+    reportFilesSchema,
   ),
 });
 
@@ -58,8 +64,8 @@ if (exitCode !== 0 && exitCode !== 2) {
   throw new Error(`mutator exited with unexpected code ${exitCode}`);
 }
 
-const report = mteReportSchema.parse(JSON.parse(await readFile(reportFile, "utf8")));
-const byKey = new Map<string, { file: string; mutant: z.infer<typeof mteMutantSchema> }>();
+const report = v.parse(mteReportSchema, JSON.parse(await readFile(reportFile, "utf8")));
+const byKey = new Map<string, { file: string; mutant: v.InferOutput<typeof mteMutantSchema> }>();
 for (const [file, data] of Object.entries(report.files)) {
   for (const mutant of data.mutants) byKey.set(mutant.id, { file, mutant });
 }

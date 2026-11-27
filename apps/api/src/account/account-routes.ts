@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import {
   type DeviceKeyGrant,
   type KeyBundle,
@@ -66,8 +67,8 @@ function validKeyBundleTransition(userId: string, previous: KeyBundle, next: Key
     next.id === userId &&
     preservesPasskeyAccess(previous, next) &&
     preservesRecoveryKeys(previous, next) &&
-    previous.vaults.every((v) =>
-      next.vaults.some((n) => n.id === v.id && n.keyVersion <= v.keyVersion + 1),
+    previous.vaults.every((vault) =>
+      next.vaults.some((n) => n.id === vault.id && n.keyVersion <= vault.keyVersion + 1),
     )
   );
 }
@@ -139,13 +140,13 @@ accountRoutes.get("/api/keys", async (c) => {
 
 accountRoutes.post("/api/keys", async (c) => {
   recent(c);
-  const input = keysUpdateSchema.parse(await c.req.json());
+  const input = v.parse(keysUpdateSchema, await c.req.json());
   const db = accounts(c, true);
   const userId = currentSession(c).userId;
   const current = await db.account(userId);
   if (!current || current.bundleVersion !== input.baseVersion)
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
-  const previous = keyBundleSchema.parse(current.bundle);
+  const previous = v.parse(keyBundleSchema, current.bundle);
   if (!validKeyBundleTransition(userId, previous, input.bundle))
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
   await validateKeyUpdateOptions(c, { userId, current, input });

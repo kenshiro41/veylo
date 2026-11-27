@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
@@ -19,6 +20,7 @@ import {
   registrationOptionsSchema,
 } from "@veylo/shared";
 import { REAUTH_LIFETIME, randomToken } from "../../../../packages/auth/src/index";
+import { assertDeviceProof } from "../devices/device-proof";
 import {
   registerFixtureHooks,
   accounts,
@@ -41,7 +43,6 @@ import {
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
-import { assertDeviceProof } from "../devices/device-proof";
 
 registerFixtureHooks();
 
@@ -151,7 +152,9 @@ it("handles wiped local keys and revoked-race safely in login/options and login/
   );
   expect(freshOpts.status).toBe(200);
   expect(freshOpts.body).toMatchObject({ newDevice: true, enrollDeviceKey: false });
-  expect(loginOptionsResponseSchema.partial().parse(freshOpts.body).deviceId).not.toBe(deviceId);
+  expect(v.parse(v.partial(loginOptionsResponseSchema.pipe[1]), freshOpts.body).deviceId).not.toBe(
+    deviceId,
+  );
 
   authentication();
   const { deviceProof } = await makeDeviceProof("login", "challenge", deviceId, enrolled);
@@ -591,8 +594,10 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
     pubKeyCredParams: [{ type: "public-key", alg: -7 }],
   });
   expect(
-    registrationOptionsSchema.parse((await result(await call("/auth/passkeys/options", {}))).body)
-      .challenge,
+    v.parse(
+      registrationOptionsSchema,
+      (await result(await call("/auth/passkeys/options", {}))).body,
+    ).challenge,
   ).toBe("add-ch");
 
   const bareResponse = {

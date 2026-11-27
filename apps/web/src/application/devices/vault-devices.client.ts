@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import {
   loginWithPasskey,
   reauthenticate,
@@ -95,7 +96,7 @@ export class VaultDevices {
     if (!approver || approver.deviceId !== session.deviceId)
       throw new Error("この端末の暗号鍵が見つかりません");
     const keys = await db.transaction("r", db.meta, async () =>
-      keyResponseSchema.parse({
+      v.parse(keyResponseSchema, {
         bundle: await db.bundle(),
         version: (await db.meta.get("keyVersion"))?.value,
       }),
@@ -181,9 +182,9 @@ export class VaultDevices {
       parts.length !== 4 ||
       userId !== session.userId ||
       id === session.deviceId ||
-      !idSchema.safeParse(id).success ||
-      !devicePublicKeySchema.safeParse(signPublicKey).success ||
-      !devicePublicKeySchema.safeParse(encryptPublicKey).success
+      !v.safeParse(idSchema, id).success ||
+      !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
+      !v.safeParse(devicePublicKeySchema, encryptPublicKey).success
     )
       throw new Error("照合情報がこのアカウントの別端末と一致しません");
     const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);

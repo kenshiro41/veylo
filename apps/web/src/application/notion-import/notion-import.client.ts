@@ -1,5 +1,6 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { Unzip, UnzipInflate } from "fflate";
+import * as v from "valibot";
 import {
   importContentRewriter,
   importLinkResolver,
@@ -173,7 +174,7 @@ function parseMarkdownPage(item: Item, editor: BlockNoteEditor, text: string) {
   if (first?.type === "heading" && first.props.level === 1) {
     item.title =
       first.content
-        .map((c) => (c.type === "text" ? c.text : c.content.map((v) => v.text).join("")))
+        .map((c) => (c.type === "text" ? c.text : c.content.map((node) => node.text).join("")))
         .join("")
         .slice(0, 300) || item.title;
     blocks.shift();
@@ -243,8 +244,8 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
     parseImportedPage(item, path, requireValue(files.get(path)), { parents, editor, decoder });
     const resolve = importLinkResolver(path, item.id, { files, pages, ids, attachments, warnings });
     const rewrite = importContentRewriter(resolve);
-    item.blocks = itemSchema.shape.blocks.parse(rewrite(item.blocks));
-    itemSchema.parse(item);
+    item.blocks = v.parse(itemSchema.pipe[1].entries.blocks, rewrite(item.blocks));
+    v.parse(itemSchema, item);
     await new Promise<void>((candidateResolve) => setTimeout(candidateResolve, 0));
   }
   const remaining = [...files].filter(([path]) => !pages.has(path) && !attachments.has(path));

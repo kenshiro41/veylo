@@ -1,5 +1,6 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { _blocksToProsemirrorNode, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
+import * as v from "valibot";
 import { prosemirrorToYXmlFragment } from "y-prosemirror";
 import * as Y from "yjs";
 import { itemSchema, type Item } from "@veylo/core";
@@ -11,7 +12,7 @@ import {
   encodeItemPayload,
   MAX_ITEM_PLAINTEXT_BYTES,
 } from "@veylo/crypto";
-import { recordSchema, requireValue, encryptedItemSchema, idSchema, isRecord } from "@veylo/shared";
+import { recordSchema, encryptedItemSchema, idSchema, isRecord } from "@veylo/shared";
 export interface PageDocument {
   doc: Y.Doc;
   id: string;
@@ -19,13 +20,14 @@ export interface PageDocument {
   storedRevision?: string;
 }
 let converter: BlockNoteEditor | undefined;
-const maxContentLength = requireValue(encryptedItemSchema.shape.content.shape.data.maxLength);
-const itemFields = itemSchema.keyof().options;
+const maxContentLength =
+  encryptedItemSchema.pipe[1].entries.content.pipe[1].entries.data.pipe[1].requirement;
+const itemFields = v.keyof(itemSchema.pipe[1]).options;
 const editor = () => (converter ??= BlockNoteEditor.create());
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const identify = (blocks: unknown[], path: string): unknown[] =>
   blocks.map((value, i) => {
-    const block = recordSchema.parse(value);
+    const block = v.parse(recordSchema, value);
     const id = `${path}-${i}`;
     return {
       ...block,
@@ -52,7 +54,7 @@ export function readPage(page: PageDocument): Item {
   const fields = page.doc.getMap("page").toJSON();
   if (fields.richText)
     fields.blocks = yXmlFragmentToBlocks(editor(), page.doc.getXmlFragment("body"));
-  const item = itemSchema.parse(fields);
+  const item = v.parse(itemSchema, fields);
   if (item.id !== page.id) throw new Error("CRDT のページIDが一致しません");
   return item;
 }
@@ -60,8 +62,12 @@ function assertSnapshotState(
   state: unknown,
 ): asserts state is { v: 1 | 2; base: string; state: string } {
   if (!isRecord(state)) throw new Error("CRDT の形式が不正です");
-  const { v, base, state: bytes } = state;
-  if ((v !== 1 && v !== 2) || !idSchema.safeParse(base).success || !validSnapshotBytes(bytes))
+  const { v: version, base, state: bytes } = state;
+  if (
+    (version !== 1 && version !== 2) ||
+    !v.safeParse(idSchema, base).success ||
+    !validSnapshotBytes(bytes)
+  )
     throw new Error("CRDT の形式が不正です");
 }
 function validSnapshotBytes(state: unknown): state is string {
@@ -83,8 +89,8 @@ function applySnapshotState(doc: Y.Doc, state: { v: 1 | 2; state: string }) {
   }
 }
 export function loadPage(value: unknown, revisionId: string, deleted = false): PageDocument {
-  const item = itemSchema.parse(value);
-  const state: unknown = recordSchema.parse(value).crdt;
+  const item = v.parse(itemSchema, value);
+  const state: unknown = v.parse(recordSchema, value).crdt;
   const doc = new Y.Doc();
   let base = revisionId;
   try {

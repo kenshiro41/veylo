@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
@@ -54,7 +55,7 @@ function stubSelectiveSocket(
     }
     const parsed = parseWsFrame(data);
     if (parsed.type === "read") {
-      const req = streamRequestSchema.parse(parsed);
+      const req = v.parse(streamRequestSchema, parsed);
       const list = req.pageId
         ? events.filter((e) => e.item.id === req.pageId && e.version > req.cursor)
         : events.filter((e) => e.cursor > req.cursor).map((e) => navigationEvent(e));
@@ -65,7 +66,7 @@ function stubSelectiveSocket(
       });
       return;
     }
-    const mutation = mutationSchema.parse(parsed);
+    const mutation = v.parse(mutationSchema, parsed);
     const ev = syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);
     events.push(ev);
     sock.deliver({
@@ -205,7 +206,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
   const otherNav = await encryptPageMetadata(
     key,
     { id: other.id, vaultId: w1.id, keyVersion: 1, deleted: false },
-    pageMetadata.parse(other),
+    v.parse(pageMetadata, other),
   );
   const otherEv1 = await encryptItem(key, w1.id, 1, other.id, other, false, otherNav);
   const navEvents = [
@@ -276,7 +277,7 @@ function installConflictWs(
     }
     const parsed = parseWsFrame(data);
     if (parsed.type === "read") {
-      const req = streamRequestSchema.parse(parsed);
+      const req = v.parse(streamRequestSchema, parsed);
       const { serverVersion, currentRemote } = state.getState();
       const events = req.pageId
         ? [syncEvent(currentRemote, serverVersion, serverVersion)]
@@ -285,7 +286,7 @@ function installConflictWs(
       sock.deliver({ type: "history", id: req.id, history: { events, cursor, more: false } });
       return;
     }
-    const m = mutationSchema.parse(parsed);
+    const m = v.parse(mutationSchema, parsed);
     const { serverVersion, currentRemote } = state.getState();
     if (m.baseVersion !== serverVersion) {
       sock.deliver({
@@ -317,7 +318,7 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
   const nav = await encryptPageMetadata(
     key,
     { id: uncached.id, vaultId: w1.id, keyVersion: 1, deleted: false },
-    pageMetadata.parse(uncached),
+    v.parse(pageMetadata, uncached),
   );
   const remoteItem = await encryptItem(key, w1.id, 1, uncached.id, uncached, false, nav);
   await db.meta.bulkPut([
@@ -359,7 +360,7 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     }
     const parsed = parseWsFrame(data);
     if (parsed.type === "read") {
-      const req = streamRequestSchema.parse(parsed);
+      const req = v.parse(streamRequestSchema, parsed);
       if (req.pageId === uncached.id && ++hydrateAttempts === 1) {
         sock.deliver({
           type: "error",

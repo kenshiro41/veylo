@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { expect, test } from "bun:test";
 import { tokenHash } from "../packages/auth/src/index";
 import {
@@ -16,10 +17,10 @@ import { connect, db, registerFixtureHooks, request } from "./worker-runtime.fix
 registerFixtureHooks();
 
 function nextDeviceMessage(socket: Awaited<ReturnType<typeof connect>>) {
-  return new Promise<ReturnType<typeof deviceSocketMessageSchema.parse>>((resolve) => {
+  return new Promise<v.InferOutput<typeof deviceSocketMessageSchema>>((resolve) => {
     const listener = (event: { data: unknown }) => {
       socket.removeEventListener("message", listener);
-      resolve(deviceSocketMessageSchema.parse(JSON.parse(String(event.data))));
+      resolve(v.parse(deviceSocketMessageSchema, JSON.parse(String(event.data))));
     };
     socket.addEventListener("message", listener);
   });

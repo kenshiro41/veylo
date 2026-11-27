@@ -9,7 +9,7 @@ flowchart LR
   APP --> CRYPTO[Argon2id / Web Crypto]
   APP --> LOCAL[Dexie: 暗号文 / outbox / 履歴]
   APP --> SYNC[同期制御]
-  SYNC --> HTTP[API client / Zod]
+  SYNC --> HTTP[API client / Valibot]
   HTTP --> HONO[Hono / 認証 / 端末認可]
   APP --> CRDT[ページごとの Y.Doc / BlockNote XML]
   SYNC --> WS[暗号文の WebSocket]

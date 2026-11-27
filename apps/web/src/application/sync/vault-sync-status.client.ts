@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -11,7 +12,7 @@ import {
 } from "@veylo/shared";
 
 export function selectedPageId(selected: string | null): string | null {
-  return selected && idSchema.safeParse(selected).success ? selected : null;
+  return selected && v.safeParse(idSchema, selected).success ? selected : null;
 }
 function pageStatusChanged(status: SyncStatus, selected: string | null, version: number) {
   return (status.page?.id ?? null) !== selected || (status.page?.version ?? 0) !== version;

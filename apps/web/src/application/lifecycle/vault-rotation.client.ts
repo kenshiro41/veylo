@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { assertPasskey, reauthenticate } from "@/application/account/passkeys.client";
 import {
   createGrantsForDevices,
@@ -105,7 +106,7 @@ export class VaultRotation {
       if (row.item.vaultId !== vaultId) continue;
       this.actions().assertNotLocked(epoch);
       const value = await decryptItem(itemKey(opened, row.item), row.item);
-      itemSchema.parse(value);
+      v.parse(itemSchema, value);
       await db.save(
         await encryptPage(
           requireValue(opened.get(vaultId)),
@@ -167,7 +168,7 @@ export class VaultRotation {
       }
       this.actions().assertNotLocked(epoch);
       await this.actions().saveKeyBundle(next, version);
-      const vault = requireValue(next.vaults.find((v) => v.id === vaultId));
+      const vault = requireValue(next.vaults.find((entry) => entry.id === vaultId));
       await this.reencryptVaultItems(vaultId, vault.keyVersion, opened, epoch);
       this.actions().assertNotLocked(epoch);
       completeRevocationRotation(followUp, confirmation, vault.keyVersion);

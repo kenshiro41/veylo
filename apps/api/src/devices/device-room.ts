@@ -4,9 +4,10 @@ import {
   type WebSocket,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
-import { z } from "zod";
+import * as v from "valibot";
 import { D1AccountRepository } from "@veylo/db";
 import { type DeviceSocketMessage, idSchema, requireValue } from "@veylo/shared";
+import { checkedObject } from "@veylo/shared/validation";
 import { type Env } from "../index";
 import { logFailure, type ObservabilityLogContext } from "../observability/log-failure";
 import { type RoomContext, type RoomRequest, type RoomSocket } from "../sync/page-room";
@@ -21,39 +22,39 @@ export const deviceRoomName = (userId: string) => `devices:${userId}`;
 const MAX_DEVICE_MESSAGE_LENGTH = 64;
 const DEVICE_NOTIFY_BACKOFF_FACTOR = 3;
 
-const deviceRoleSchema = z.enum(["approved", "pending"]);
+const deviceRoleSchema = v.picklist(["approved", "pending"]);
 
-const deviceConnectionSchema = z.object({
-  channel: z.literal("devices"),
-  sessionId: z.string().min(1),
+const deviceConnectionSchema = checkedObject({
+  channel: v.literal("devices"),
+  sessionId: v.pipe(v.string(), v.minLength(1)),
   userId: idSchema,
   deviceId: idSchema,
   role: deviceRoleSchema,
-  sessionExpiresAt: z.number().finite(),
+  sessionExpiresAt: v.pipe(v.number(), v.finite()),
 });
 
-export type DeviceConnection = z.infer<typeof deviceConnectionSchema>;
+export type DeviceConnection = v.InferOutput<typeof deviceConnectionSchema>;
 
-export const deviceRoomNotificationSchema = z.object({
+export const deviceRoomNotificationSchema = checkedObject({
   userId: idSchema,
-  event: z.enum(["pending", "approved", "rejected", "revoked", "recovered"]),
-  targetDeviceId: idSchema.optional(),
-  revokeOtherDevices: z.boolean().optional(),
+  event: v.picklist(["pending", "approved", "rejected", "revoked", "recovered"]),
+  targetDeviceId: v.optional(idSchema),
+  revokeOtherDevices: v.optional(v.boolean()),
 });
 
-export type DeviceRoomNotification = z.infer<typeof deviceRoomNotificationSchema>;
+export type DeviceRoomNotification = v.InferOutput<typeof deviceRoomNotificationSchema>;
 
 export function isDeviceRoomRequest(request: { url: string }): boolean {
   return new URL(request.url).pathname === deviceRoomPath;
 }
 
 export function isDeviceSocketAttachment(value: unknown): DeviceConnection | null {
-  const parsed = deviceConnectionSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
+  const parsed = v.safeParse(deviceConnectionSchema, value);
+  return parsed.success ? parsed.output : null;
 }
 
 function parseConnectionHeader(request: RoomRequest): DeviceConnection | null {
-  const parsed = deviceConnectionSchema.safeParse({
+  const parsed = v.safeParse(deviceConnectionSchema, {
     channel: "devices",
     sessionId: request.headers.get("X-Veylo-Session") ?? "",
     userId: request.headers.get("X-Veylo-User") ?? "",
@@ -61,7 +62,7 @@ function parseConnectionHeader(request: RoomRequest): DeviceConnection | null {
     role: request.headers.get("X-Veylo-Device-Role") ?? "",
     sessionExpiresAt: Number(request.headers.get("X-Veylo-Session-Expires")),
   });
-  return parsed.success ? parsed.data : null;
+  return parsed.success ? parsed.output : null;
 }
 
 function closeBrokenSocket(socket: Pick<RoomSocket, "close">) {
@@ -175,9 +176,9 @@ function notifyPendingSockets(
 }
 
 async function handleDeviceRoomNotify(ctx: RoomContext, env: Env, request: RoomRequest) {
-  const parsed = deviceRoomNotificationSchema.safeParse(await request.json());
+  const parsed = v.safeParse(deviceRoomNotificationSchema, await request.json());
   if (!parsed.success) return new Response(null, { status: 400 });
-  const notification = parsed.data;
+  const notification = parsed.output;
   if (!ctx.id.equals(env.PAGES.idFromName(deviceRoomName(notification.userId))))
     return new Response(null, { status: 403 });
   const { approved, pending } = activeDeviceSockets(ctx);

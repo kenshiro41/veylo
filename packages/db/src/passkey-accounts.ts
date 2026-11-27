@@ -1,4 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
+import * as v from "valibot";
 import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { D1DeviceRepository } from "./device-accounts";
 import { users, sessions, passkeys } from "./schema";
@@ -74,7 +75,7 @@ export class D1PasskeyRepository extends D1DeviceRepository {
     const credentials = access?.credentials.filter((entry) => entry.id !== id);
     const next =
       access && credentials
-        ? keyBundleSchema.parse({ ...bundle, passkeyAccess: { ...access, credentials } })
+        ? v.parse(keyBundleSchema, { ...bundle, passkeyAccess: { ...access, credentials } })
         : bundle;
     const [, removed] = await this.db.batch([
       this.db

@@ -2,7 +2,7 @@ import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 declare const Request: typeof WorkerRequest;
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
+import * as v from "valibot";
 import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
 import { verifyRecoverySignature } from "@veylo/crypto";
 import {
@@ -18,6 +18,7 @@ import {
   registerRecoveryVerifySchema,
 } from "@veylo/shared/requests";
 import { type AppEnv, type Ctx, accounts, currentSession, recent } from "../context";
+import { logOperation } from "../observability/log-failure";
 import { grantOptions, claimGrant, selfGrant } from "./device-grant-routes";
 import {
   assertDeviceProof,
@@ -27,7 +28,6 @@ import {
   issueChallenge,
 } from "./device-proof";
 import { deviceRoomName, deviceRoomPath, notifyDeviceRoom } from "./device-room";
-import { logOperation } from "../observability/log-failure";
 
 export const deviceRoutes = new Hono<AppEnv>();
 
@@ -102,7 +102,7 @@ deviceRoutes.post("/api/devices/recover/options", async (c) => {
 async function verifyRecoveryInputs(
   c: Ctx,
   ch: { challenge: string; userId: string | null; sessionId: string | null; deviceId: string },
-  body: z.infer<typeof recoverVerifySchema>,
+  body: v.InferOutput<typeof recoverVerifySchema>,
 ) {
   const { userId, id: sessionId, deviceId } = currentSession(c);
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
@@ -145,7 +145,7 @@ deviceRoutes.post("/api/devices/recover/verify", async (c) => {
   recent(c);
   const { userId, id: sessionId, deviceId } = currentSession(c);
   const ch = await consumeChallenge(c, "device-recover");
-  const body = recoverVerifySchema.parse(await c.req.json());
+  const body = v.parse(recoverVerifySchema, await c.req.json());
   const { device, verified, recoveryPublicKey, accessKeyVersion } = await verifyRecoveryInputs(
     c,
     ch,
@@ -205,7 +205,7 @@ deviceRoutes.post("/api/account/recovery-key/verify", async (c) => {
   const ch = await consumeChallenge(c, "register-recovery");
   if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
     throw new HTTPException(400);
-  const body = registerRecoveryVerifySchema.parse(await c.req.json());
+  const body = v.parse(registerRecoveryVerifySchema, await c.req.json());
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);
   if (!device || device.status !== "approved")
@@ -265,7 +265,7 @@ async function approveKeyEnrolledDevice(
     encryptPublicKey: string;
     keyFingerprint: string;
   },
-  body: z.infer<typeof approveBodySchema>,
+  body: v.InferOutput<typeof approveBodySchema>,
   currentAkv: number,
 ) {
   const { userId, deviceId: approverDeviceId } = currentSession(c);
@@ -285,7 +285,7 @@ async function approveKeyEnrolledDevice(
 
 async function handleApprove(c: Ctx, targetId: string) {
   const { userId, deviceId } = currentSession(c);
-  const body = approveBodySchema.parse(await c.req.json());
+  const body = v.parse(approveBodySchema, await c.req.json());
   const db = accounts(c, true);
   const target = await db.deviceById(userId, targetId);
   if (!target) throw new HTTPException(404);
@@ -319,8 +319,8 @@ async function handleApprove(c: Ctx, targetId: string) {
 
 deviceRoutes.post("/api/devices/:id/:action", async (c) => {
   recent(c);
-  const id = idSchema.parse(c.req.param("id"));
-  const action = z.enum(["approve", "reject", "revoke"]).parse(c.req.param("action"));
+  const id = v.parse(idSchema, c.req.param("id"));
+  const action = v.parse(v.picklist(["approve", "reject", "revoke"]), c.req.param("action"));
   const userId = currentSession(c).userId;
   if (action === "approve") return handleApprove(c, id);
   if (action === "reject") {

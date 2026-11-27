@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, db, useVault } from "@/application/vault-state.client";
@@ -71,7 +72,7 @@ export class VaultSyncTransport {
       // A lost upload response may leave an immutable historical file on the server.
       try {
         const existing = await api.v1.files.get(row.id);
-        if (JSON.stringify(existing) !== JSON.stringify(attachmentSchema.parse(asset)))
+        if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, asset)))
           throw new Error("添付データの差し替えを検出しました");
         await db.attachments.update(row.id, { uploaded: 1 });
         return;

@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { type D1Database } from "@cloudflare/workers-types";
 import { pullSchema, requireValue } from "../../packages/shared/src/index";
 import { encryptedItem } from "../../tests/fixtures/encrypted";
@@ -73,7 +74,7 @@ async function samplePage(
   });
   if (!response.ok) throw new Error(`Sync pull failed (${response.status})`);
   const body = await response.text();
-  const page = pullSchema.parse(JSON.parse(body));
+  const page = v.parse(pullSchema, JSON.parse(body));
   const expected = expectedCursors(scope.events, start);
   if (page.events.map((event) => event.cursor).join() !== expected.join())
     throw new Error("Sync returned unexpected event cursors");

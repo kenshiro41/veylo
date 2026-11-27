@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { decryptAttachment, type Unlocked } from "@veylo/crypto";
 import { attachmentSchema, type Attachment } from "@veylo/shared";
 import { type AttachmentQuarantineReason } from "@veylo/storage";
@@ -61,10 +62,10 @@ export async function verifyAttachment(
     expectedVaultId?: string;
   },
 ): Promise<AttachmentVerification> {
-  const parsed = attachmentSchema.safeParse(rawAsset);
+  const parsed = v.safeParse(attachmentSchema, rawAsset);
   if (!parsed.success)
     return { ok: false, kind: "corrupt", error: new Error("添付形式が不正です") };
-  const asset = parsed.data;
+  const asset = parsed.output;
   if (asset.id !== id) return { ok: false, kind: "corrupt", error: new Error("添付IDが不正です") };
   if (!context.knownVaults.has(asset.vaultId))
     return {

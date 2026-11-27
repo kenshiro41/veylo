@@ -6,11 +6,10 @@ import {
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
 import { type DeviceProof } from "@veylo/shared";
 import { authVerifyBodySchema, loginOptionsBodySchema } from "@veylo/shared/requests";
-import { authPasskeyRoutes } from "./auth-passkey-routes";
-import { registerOptions, registerVerify } from "./auth-registration";
 import {
   currentSession,
   type AppEnv,
@@ -30,6 +29,8 @@ import {
   issueChallenge,
 } from "../devices/device-proof";
 import { notifyDeviceRoom } from "../devices/device-room";
+import { authPasskeyRoutes } from "./auth-passkey-routes";
+import { registerOptions, registerVerify } from "./auth-registration";
 
 export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);
@@ -55,7 +56,7 @@ async function pickLoginCookieDevice(
 }
 
 authRoutes.post("/api/auth/login/options", async (c) => {
-  const { expectedUserId, knownDeviceId } = loginOptionsBodySchema.parse(await c.req.json());
+  const { expectedUserId, knownDeviceId } = v.parse(loginOptionsBodySchema, await c.req.json());
   const options = await generateAuthenticationOptions({
     rpID: c.env.RP_ID,
     userVerification: "required",
@@ -313,7 +314,7 @@ async function loginSession(params: {
 
 async function authenticate(c: Ctx, purpose: "login" | "reauth") {
   const ch = await consumeChallenge(c, purpose);
-  const { response, deviceProof } = loginVerifySchema.parse(await c.req.json());
+  const { response, deviceProof } = v.parse(loginVerifySchema, await c.req.json());
   const { credential, newCounter } = await verifyAssertion(c, purpose, ch, response);
   if (purpose === "reauth") return finishReauth({ c, ch, deviceProof, credential, newCounter });
   return loginSession({ c, ch, deviceProof, credential, newCounter });

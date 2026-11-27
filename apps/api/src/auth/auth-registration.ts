@@ -1,13 +1,13 @@
 import { type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
 import {
   registerOptionsSchema,
   registerVerifySchema,
   type SyncedKeyBundle,
 } from "@veylo/shared/requests";
-import { registrationOptions, verifiedCredential } from "./auth-passkey-routes";
 import { type Ctx, accounts, cookieName, cookie } from "../context";
 import { deviceName } from "../devices/device-name";
 import {
@@ -16,20 +16,18 @@ import {
   consumeChallenge,
   issueChallenge,
 } from "../devices/device-proof";
+import { registrationOptions, verifiedCredential } from "./auth-passkey-routes";
 
 const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>();
 
-function assertInitialPasskeyAccess(
-  bundle: SyncedKeyBundle,
-  credentialId: string,
-) {
+function assertInitialPasskeyAccess(bundle: SyncedKeyBundle, credentialId: string) {
   const creds = bundle.passkeyAccess.credentials;
   if (creds.length > 1 || (creds.length === 1 && creds[0]?.id !== credentialId))
     throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
 }
 
 export async function registerOptions(c: Ctx) {
-  const { bundleId } = registerOptionsSchema.parse(await c.req.json());
+  const { bundleId } = v.parse(registerOptionsSchema, await c.req.json());
   if (await accounts(c).account(bundleId))
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
   const options = await registrationOptions(c, bundleId);
@@ -39,8 +37,10 @@ export async function registerOptions(c: Ctx) {
 
 export async function registerVerify(c: Ctx) {
   const ch = await consumeChallenge(c, "register");
-  const { response, bundle, deviceProof, recoveryPublicKey, passkeyName, deviceGrant } =
-    registrationVerifySchema.parse(await c.req.json());
+  const { response, bundle, deviceProof, recoveryPublicKey, passkeyName, deviceGrant } = v.parse(
+    registrationVerifySchema,
+    await c.req.json(),
+  );
   if (ch.userId !== bundle.id) throw new HTTPException(400);
   const credential = await verifiedCredential(c, response, ch.challenge);
   assertInitialPasskeyAccess(bundle, credential.id);

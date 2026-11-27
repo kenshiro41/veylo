@@ -1,4 +1,5 @@
 import { deflateSync } from "fflate";
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { readBackup, restoreMissing } from "@/application/backup/backup.client";
 import {
@@ -51,9 +52,9 @@ function paragraph(id: string, text: string) {
 }
 
 function blockText(item: ReturnType<typeof createItem>) {
-  const first = recordSchema.parse(item.blocks[0]);
+  const first = v.parse(recordSchema, item.blocks[0]);
   const content = Array.isArray(first.content) ? first.content : [];
-  const span = recordSchema.parse(content[0]);
+  const span = v.parse(recordSchema, content[0]);
   return typeof span.text === "string" ? span.text : "";
 }
 
@@ -64,7 +65,7 @@ function installCasMock(
   let postAttempts = 0;
   const handlePost = (init?: RequestInit) => {
     postAttempts++;
-    const mutation = mutationSchema.parse(jsonBody(init));
+    const mutation = v.parse(mutationSchema, jsonBody(init));
     const existing = events.find((e) => e.mutationId === mutation.id);
     const head = events.at(-1);
     const headVersion = head ? head.version : 0;
@@ -245,15 +246,15 @@ it("recovers cleanly after 50 offline remote revisions and concurrent local edit
   prepareBody(peerDoc);
   const events: SyncEvent[] = [syncEvent(baseRow.item, 1, 1)];
 
-  for (let v = 2; v <= 51; v++) {
+  for (let rev = 2; rev <= 51; rev++) {
     const cur = readPage(peerDoc);
     editPage(peerDoc, {
       ...cur,
-      ...(v === 51 ? { tags: ["peer-tag"] } : {}),
-      blocks: [paragraph("p1", `start r${v}`)],
+      ...(rev === 51 ? { tags: ["peer-tag"] } : {}),
+      blocks: [paragraph("p1", `start r${rev}`)],
     });
     const enc = await encryptItem(key, vault.id, 1, item.id, snapshotPage(peerDoc));
-    events.push(syncEvent(enc, v, v));
+    events.push(syncEvent(enc, rev, rev));
   }
   peerDoc.doc.destroy();
 

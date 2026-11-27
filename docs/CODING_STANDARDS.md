@@ -10,7 +10,7 @@
 
 Worker型は必要な場所からtype importし、ブラウザやBunへグローバル展開しない。Drizzleが要求するD1のグローバル型だけは `worker-types.d.ts` で提供する。ローカル変数は推論し、公開関数・境界・状態の契約には型を付ける。
 
-HTTP、WebSocket、JSON、IndexedDB、バックアップ、復号結果は外部入力として扱う。必要な範囲を `unknown` で受け、Zodまたは型ガードで検証する。`request<T>` の型引数だけでは実行時の検証にならない。
+HTTP、WebSocket、JSON、IndexedDB、バックアップ、復号結果は外部入力として扱う。必要な範囲を `unknown` で受け、Valibotまたは型ガードで検証する。`request<T>` の型引数だけでは実行時の検証にならない。
 
 ```ts
 const input: unknown = await response.json();

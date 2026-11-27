@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as v from "valibot";
 import {
   deviceKeyGrantSchema,
   deviceProofSchema,
@@ -15,168 +15,190 @@ import {
   workspaceSchema,
 } from "./index";
 import { envelopeSchema, idSchema } from "./primitives";
+import { checkedObject } from "./validation";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
 // preserves the existing opaque JSON object check without importing its SDK.
 const passkeyResponseSchema = <T>() =>
-  z.custom<T>((v) => !!v && typeof v === "object" && !Array.isArray(v));
-const passkeyNameSchema = z.string().trim().max(100);
+  v.custom<T>((value) => !!value && typeof value === "object" && !Array.isArray(value));
+const passkeyNameSchema = v.pipe(v.string(), v.trim(), v.maxLength(100));
 
-export const turnstileVerifySchema = z.object({ token: z.string().min(1).max(2048) });
-export type TurnstileVerifyBody = z.input<typeof turnstileVerifySchema>;
-
-export const loginOptionsBodySchema = z.object({
-  expectedUserId: idSchema.optional(),
-  knownDeviceId: idSchema.nullable().optional(),
+export const turnstileVerifySchema = checkedObject({
+  token: v.pipe(v.string(), v.minLength(1), v.maxLength(2048)),
 });
-export type LoginOptionsBody = z.input<typeof loginOptionsBodySchema>;
+export type TurnstileVerifyBody = v.InferInput<typeof turnstileVerifySchema>;
+
+export const loginOptionsBodySchema = checkedObject({
+  expectedUserId: v.optional(idSchema),
+  knownDeviceId: v.optional(v.nullable(idSchema)),
+});
+export type LoginOptionsBody = v.InferInput<typeof loginOptionsBodySchema>;
 
 export const authVerifyBodySchema = <T>() =>
-  z.object({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
-export type AuthVerifyBody = z.input<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
+  checkedObject({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
+export type AuthVerifyBody = v.InferInput<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
 
-export const registerOptionsSchema = z.object({ bundleId: idSchema });
-export type RegisterOptionsBody = z.input<typeof registerOptionsSchema>;
+export const registerOptionsSchema = checkedObject({ bundleId: idSchema });
+export type RegisterOptionsBody = v.InferInput<typeof registerOptionsSchema>;
 
-const syncedKeyBundleSchema = keyBundleSchema.refine(
-  (
-    bundle,
-  ): bundle is KeyBundle & {
-    kdf: null;
-    passkeyAccess: NonNullable<KeyBundle["passkeyAccess"]>;
-  } => bundle.kdf === null && Boolean(bundle.passkeyAccess),
+export type SyncedKeyBundle = KeyBundle & {
+  kdf: null;
+  passkeyAccess: NonNullable<KeyBundle["passkeyAccess"]>;
+};
+const syncedKeyBundleSchema = v.pipe(
+  keyBundleSchema,
+  v.rawTransform(({ dataset, addIssue, NEVER }): SyncedKeyBundle => {
+    const bundle = dataset.value;
+    if (bundle.kdf !== null || !bundle.passkeyAccess) {
+      addIssue({ message: "Invalid synchronized key bundle" });
+      return NEVER;
+    }
+    return { ...bundle, kdf: bundle.kdf, passkeyAccess: bundle.passkeyAccess };
+  }),
 );
 
-export type SyncedKeyBundle = z.output<typeof syncedKeyBundleSchema>;
-
 export const registerVerifySchema = <T>() =>
-  z.object({
+  checkedObject({
     response: passkeyResponseSchema<T>(),
     bundle: syncedKeyBundleSchema,
     deviceProof: deviceProofSchema,
     recoveryPublicKey: recoveryPublicKeySchema,
-    passkeyName: passkeyNameSchema.optional(),
+    passkeyName: v.optional(passkeyNameSchema),
     deviceGrant: deviceKeyGrantSchema,
   });
 // Existing callers send a normalized KeyBundle. The server additionally
 // enforces the registration-only synchronized bundle refinement.
 export type RegisterVerifyBody = Omit<
-  z.input<ReturnType<typeof registerVerifySchema<PasskeyResponse>>>,
+  v.InferInput<ReturnType<typeof registerVerifySchema<PasskeyResponse>>>,
   "bundle"
 > & { bundle: KeyBundle };
 
 export const passkeyAddBodySchema = <T>() =>
-  z.object({
+  checkedObject({
     response: passkeyResponseSchema<T>(),
-    passkeyName: passkeyNameSchema.optional(),
+    passkeyName: v.optional(passkeyNameSchema),
   });
 export type PasskeyAddBody =
   | PasskeyResponse
-  | z.input<ReturnType<typeof passkeyAddBodySchema<PasskeyResponse>>>;
+  | v.InferInput<ReturnType<typeof passkeyAddBodySchema<PasskeyResponse>>>;
 
 export const passkeyUnlockBodySchema = <T>() =>
-  z.object({
+  checkedObject({
     response: passkeyResponseSchema<T>(),
     bundle: keyBundleSchema,
-    baseVersion: z.number().int().positive(),
-    passkeyName: passkeyNameSchema.optional(),
+    baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+    passkeyName: v.optional(passkeyNameSchema),
   });
-export type PasskeyUnlockBody = z.output<ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>>;
+export type PasskeyUnlockBody = v.InferOutput<
+  ReturnType<typeof passkeyUnlockBodySchema<PasskeyResponse>>
+>;
 
 // Preserve the server's legacy/raw versus wrapped dispatch before applying
 // the branch-specific schema, including malformed bundle/baseVersion values.
 export const passkeyVerifyBodySchema = <T>() =>
   passkeyResponseSchema<
-    T | (z.input<ReturnType<typeof passkeyAddBodySchema<T>>> & {
-      bundle?: unknown;
-      baseVersion?: unknown;
-    })
+    | T
+    | (v.InferInput<ReturnType<typeof passkeyAddBodySchema<T>>> & {
+        bundle?: unknown;
+        baseVersion?: unknown;
+      })
   >();
 
-export const keysUpdateSchema = z.object({
+export const keysUpdateSchema = checkedObject({
   bundle: keyBundleSchema,
-  baseVersion: z.number().int().positive(),
-  recoveryPublicKey: recoveryPublicKeySchema.optional(),
-  nextAccessKeyVersion: z.number().int().positive().optional(),
-  grants: z.array(deviceKeyGrantSchema).max(64).optional(),
+  baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  recoveryPublicKey: v.optional(recoveryPublicKeySchema),
+  nextAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(64))),
 });
-export type KeysUpdateBody = z.output<typeof keysUpdateSchema>;
+export type KeysUpdateBody = v.InferOutput<typeof keysUpdateSchema>;
 
-export const approveBodySchema = z.object({
+export const approveBodySchema = checkedObject({
   targetKeyFingerprint: fingerprintSchema,
-  expectedAccessKeyVersion: z.number().int().positive().optional(),
-  renewApproval: z.boolean().default(false),
+  expectedAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  renewApproval: v.optional(v.boolean(), false),
   grant: deviceKeyGrantSchema,
 });
-export type ApproveBody = z.input<typeof approveBodySchema>;
+export type ApproveBody = v.InferInput<typeof approveBodySchema>;
 
-export const recoverVerifySchema = z.object({
+export const recoverVerifySchema = checkedObject({
   deviceProof: deviceProofSchema,
   recoverySignature: signatureSchema,
-  revokeOtherDevices: z.boolean().default(false),
-  grant: deviceKeyGrantSchema.optional(),
+  revokeOtherDevices: v.optional(v.boolean(), false),
+  grant: v.optional(deviceKeyGrantSchema),
 });
-export type RecoverVerifyBody = z.input<typeof recoverVerifySchema>;
+export type RecoverVerifyBody = v.InferInput<typeof recoverVerifySchema>;
 
-export const registerRecoveryVerifySchema = z.object({
+export const registerRecoveryVerifySchema = checkedObject({
   recoveryPublicKey: recoveryPublicKeySchema,
   deviceProof: deviceProofSchema,
   recoverySignature: signatureSchema,
 });
-export type RegisterRecoveryVerifyBody = z.input<typeof registerRecoveryVerifySchema>;
+export type RegisterRecoveryVerifyBody = v.InferInput<typeof registerRecoveryVerifySchema>;
 
-export const claimGrantSchema = z.object({ deviceProof: deviceProofSchema });
-export type ClaimGrantBody = z.input<typeof claimGrantSchema>;
+export const claimGrantSchema = checkedObject({ deviceProof: deviceProofSchema });
+export type ClaimGrantBody = v.InferInput<typeof claimGrantSchema>;
 
-export const selfGrantSchema = z.object({ grant: deviceKeyGrantSchema });
-export type SelfGrantBody = z.input<typeof selfGrantSchema>;
+export const selfGrantSchema = checkedObject({ grant: deviceKeyGrantSchema });
+export type SelfGrantBody = v.InferInput<typeof selfGrantSchema>;
 
-export const workspaceCreateSchema = workspaceSchema
-  .pick({ id: true, ownerId: true })
-  .extend({ access: workspaceAccessSchema, metadata: envelopeSchema });
+export const workspaceCreateSchema = checkedObject({
+  ...v.pick(workspaceSchema.pipe[1], ["id", "ownerId"]).entries,
+  access: workspaceAccessSchema,
+  metadata: envelopeSchema,
+});
 
-export const workspaceUpdateSchema = z.object({ metadata: envelopeSchema });
+export const workspaceUpdateSchema = checkedObject({ metadata: envelopeSchema });
 // The original client permits nullable metadata from cached Workspace values;
 // keep that public type while the server continues rejecting null.
 export type WorkspaceUpdateBody = {
-  metadata: z.input<typeof workspaceUpdateSchema>["metadata"] | null;
+  metadata: v.InferInput<typeof workspaceUpdateSchema>["metadata"] | null;
 };
 
-export const workspaceStopSharingSchema = z.object({
+export const workspaceStopSharingSchema = checkedObject({
   access: workspaceAccessSchema,
   metadata: envelopeSchema,
-  baseVersion: z.number().int().min(1).max(100),
+  baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(100)),
 });
-export type WorkspaceStopSharingBody = z.input<typeof workspaceStopSharingSchema>;
+export type WorkspaceStopSharingBody = v.InferInput<typeof workspaceStopSharingSchema>;
 
-export const workspaceMemberUpdateSchema = z.object({ role: workspaceRoleSchema });
-export type WorkspaceMemberUpdateBody = z.input<typeof workspaceMemberUpdateSchema>;
+export const workspaceMemberUpdateSchema = checkedObject({ role: workspaceRoleSchema });
+export type WorkspaceMemberUpdateBody = v.InferInput<typeof workspaceMemberUpdateSchema>;
 
-export const invitationTokenSchema = z.object({
+export const invitationTokenSchema = checkedObject({
   id: idSchema,
-  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  token: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/)),
 });
-export type InvitationTokenBody = z.input<typeof invitationTokenSchema>;
+export type InvitationTokenBody = v.InferInput<typeof invitationTokenSchema>;
 
-export const workspaceInvitationCreateSchema = invitationTokenSchema.extend({
+export const workspaceInvitationCreateSchema = checkedObject({
+  ...invitationTokenSchema.pipe[1].entries,
   encryptedKey: envelopeSchema,
-  keyVersion: z.number().int().positive().default(1),
-  role: workspaceRoleSchema.default("editor"),
+  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1)), 1),
+  role: v.optional(workspaceRoleSchema, "editor"),
 });
 // Keep the client's explicit keyVersion/role while accepting legacy omissions
 // at the server boundary.
-export type WorkspaceInvitationCreateBody = z.output<typeof workspaceInvitationCreateSchema>;
+export type WorkspaceInvitationCreateBody = v.InferOutput<typeof workspaceInvitationCreateSchema>;
 
-export const workspaceJoinSchema = invitationTokenSchema.extend({ access: workspaceAccessSchema });
-export type WorkspaceJoinBody = z.input<typeof workspaceJoinSchema>;
+export const workspaceJoinSchema = checkedObject({
+  ...invitationTokenSchema.pipe[1].entries,
+  access: workspaceAccessSchema,
+});
+export type WorkspaceJoinBody = v.InferInput<typeof workspaceJoinSchema>;
 
-export const syncCursorSchema = z.coerce.number().int().nonnegative();
-export const syncStreamSchema = z.union([z.literal("navigation"), idSchema]).optional();
-export const syncWorkspaceSchema = idSchema.optional();
-export type SyncCursor = z.output<typeof syncCursorSchema>;
-export type SyncWorkspace = z.output<typeof syncWorkspaceSchema>;
+export const syncCursorSchema = v.pipe(
+  v.string(),
+  v.regex(/^\d+$/),
+  v.transform(Number),
+  v.safeInteger(),
+);
+export const syncStreamSchema = v.optional(v.union([v.literal("navigation"), idSchema]));
+export const syncWorkspaceSchema = v.optional(idSchema);
+export type SyncCursor = v.InferOutput<typeof syncCursorSchema>;
+export type SyncWorkspace = v.InferOutput<typeof syncWorkspaceSchema>;
 export type SyncStreamBody = {
   cursor: SyncCursor;
-  stream: NonNullable<z.output<typeof syncStreamSchema>>;
+  stream: NonNullable<v.InferOutput<typeof syncStreamSchema>>;
   workspaceId?: SyncWorkspace;
 };

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import type { MutatorPlugin } from "@mizchi/mutator";
-import { z } from "zod";
+import * as v from "valibot";
 import plugin from "./plugin";
 import { type MutationTargetSpec, mutationTargets } from "./targets";
 
@@ -30,7 +30,16 @@ export interface ResolvedTarget {
   mutant: CoreMutant;
 }
 
-const acceptedSchema = z.record(z.string(), z.object({ reason: z.string().min(1) }));
+const acceptedEntriesSchema = v.record(
+  v.string(),
+  v.object({ reason: v.pipe(v.string(), v.minLength(1)) }),
+);
+const acceptedSchema = v.pipe(
+  v.custom<v.InferInput<typeof acceptedEntriesSchema>>(
+    (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+  ),
+  acceptedEntriesSchema,
+);
 
 function loadCore(): CoreModule {
   const requireHere = createRequire(import.meta.url);
@@ -92,7 +101,7 @@ export async function resolveTargets(root = process.cwd()): Promise<{
 
   const acceptedPath = resolve(root, "mutator.accepted.json");
   const accepted: Record<string, { reason: string }> = existsSync(acceptedPath)
-    ? acceptedSchema.parse(JSON.parse(readFileSync(acceptedPath, "utf8")))
+    ? v.parse(acceptedSchema, JSON.parse(readFileSync(acceptedPath, "utf8")))
     : {};
   const expectedAccepted = new Map<string, string>();
   for (const { spec, mutant } of resolved) {

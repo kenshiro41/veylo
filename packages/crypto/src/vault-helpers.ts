@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { type Envelope, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { aes, decode, open, seal, type Unlocked } from "./primitives";
 
@@ -135,5 +136,5 @@ export async function verifyKeysMatch(
 }
 
 export function parseBundle(input: unknown): KeyBundle {
-  return keyBundleSchema.parse(input);
+  return v.parse(keyBundleSchema, input);
 }

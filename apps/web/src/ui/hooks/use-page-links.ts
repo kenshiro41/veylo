@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { type MouseEvent, type MouseEventHandler, useEffect, useState } from "react";
+import * as v from "valibot";
 import { attachmentUrl, report, useVault } from "@/application/vault.client";
 import { type getRouter } from "@/router";
 import { run } from "@/ui/hooks/use-async-action";
@@ -55,7 +56,7 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
     path: RegExpExecArray,
   ) => {
     if (!isPlainClick(event, anchor)) return;
-    if (!idSchema.safeParse(path[1]).success || !idSchema.safeParse(path[2]).success) return;
+    if (!v.safeParse(idSchema, path[1]).success || !v.safeParse(idSchema, path[2]).success) return;
     event.preventDefault();
     event.stopPropagation();
     window.dispatchEvent(new Event("veylo:flush"));

@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
@@ -15,6 +16,7 @@ import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { recordSchema } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { requireValue } from "../../../../tests/fixtures/required";
+import { app } from "../index";
 import {
   registerFixtureHooks,
   accounts,
@@ -28,7 +30,6 @@ import {
   call,
   result,
 } from "./api.fixture";
-import { app } from "../index";
 registerFixtureHooks();
 it.each(["notes", "workspace"])(
   "publishes a saved %s rename and tolerates notification failure",
@@ -125,7 +126,7 @@ it("validates workspace keys and ownership for creation, renaming and invitation
     1,
     userId,
   );
-  expect(recordSchema.parse(accounts.addInvitation.mock.calls[0][0]).tokenHash).not.toBe(
+  expect(v.parse(recordSchema, accounts.addInvitation.mock.calls[0][0]).tokenHash).not.toBe(
     invitation.token,
   );
   accounts.vault.mockResolvedValue({ ...sharedVault, userId: crypto.randomUUID() });

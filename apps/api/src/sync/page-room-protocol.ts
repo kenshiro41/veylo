@@ -1,7 +1,8 @@
 import { type WebSocket } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
-import { z } from "zod";
+import * as v from "valibot";
 import { type Mutation, eventSchema, idSchema } from "@veylo/shared";
+import { checkedObject } from "@veylo/shared/validation";
 
 export interface RoomSocket {
   send(message: string): void;
@@ -14,31 +15,35 @@ export interface RoomContext {
   acceptWebSocket(socket: WebSocket): void;
   getWebSockets(): RoomSocket[];
 }
-export const connectionSchema = z.object({
-  sessionId: z.string(),
-  userId: z.string(),
-  pageId: z.string(),
-  workspaceId: z.string().optional(),
-  sessionExpiresAt: z.number(),
-  cursorNotifications: z.boolean().optional(),
-  selective: z.boolean().optional(),
-  subscribedPage: idSchema.nullable().optional(),
-  selection: z.number().int().positive().optional(),
+export const connectionSchema = checkedObject({
+  sessionId: v.string(),
+  userId: v.string(),
+  pageId: v.string(),
+  workspaceId: v.optional(v.string()),
+  sessionExpiresAt: v.pipe(v.number(), v.finite()),
+  cursorNotifications: v.optional(v.boolean()),
+  selective: v.optional(v.boolean()),
+  subscribedPage: v.optional(v.nullable(idSchema)),
+  selection: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 });
-export const notificationSchema = connectionSchema.extend({
-  cursor: z.number().int().positive(),
-  itemId: idSchema.optional(),
-  event: eventSchema.optional(),
-  previous: z.number().int().nonnegative().optional(),
+export const notificationSchema = checkedObject({
+  ...connectionSchema.pipe[1].entries,
+  cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  itemId: v.optional(idSchema),
+  event: v.optional(eventSchema),
+  previous: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
-export const workspaceNotification = connectionSchema.extend({ type: z.literal("workspace") });
+export const workspaceNotification = checkedObject({
+  ...connectionSchema.pipe[1].entries,
+  type: v.literal("workspace"),
+});
 export type RoomRequest = {
   url: string;
   method: string;
   headers: Pick<Headers, "get">;
   json(): Promise<unknown>;
 };
-export type Connection = z.infer<typeof connectionSchema>;
+export type Connection = v.InferOutput<typeof connectionSchema>;
 export const scopeRoom = "scope";
 export function roomName({
   userId,
@@ -50,7 +55,7 @@ export function roomName({
 }
 export function recipientConnection(socket: RoomSocket) {
   try {
-    return connectionSchema.parse(socket.deserializeAttachment());
+    return v.parse(connectionSchema, socket.deserializeAttachment());
   } catch {
     return null;
   }
@@ -83,7 +88,7 @@ const repositoryErrorStatus = new Map([
 ]);
 export function syncErrorStatus(error: unknown) {
   if (error instanceof HTTPException) return error.status;
-  if (error instanceof z.ZodError || error instanceof SyntaxError) return 400;
+  if (error instanceof v.ValiError || error instanceof SyntaxError) return 400;
   return (error instanceof Error && repositoryErrorStatus.get(error.message)) || 500;
 }
 export function syncErrorCode(error: unknown) {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import * as v from "valibot";
 import { unlock } from "../../packages/crypto/src/index";
 import {
   keyBundleSchema,
@@ -40,7 +41,7 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   await passkey(page, true);
   const recovery = await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  const response = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const response = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(response.bundle.kdf).toBeNull();
   expect(response.bundle.passkeyAccess?.credentials).toHaveLength(1);
   expect(await unlock(response.bundle, recovery, true)).toBeInstanceOf(Map);
@@ -54,8 +55,8 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   });
   await page.route("**/api/auth/reauth/verify", async (route) => {
     assertions++;
-    const payload = recordSchema.parse(route.request().postDataJSON());
-    const body = recordSchema.parse(payload.response);
+    const payload = v.parse(recordSchema, route.request().postDataJSON());
+    const body = v.parse(recordSchema, payload.response);
     expect(body.clientExtensionResults).toEqual({});
     expect(Object.keys(body).toSorted()).toEqual([
       "clientExtensionResults",
@@ -64,7 +65,7 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
       "response",
       "type",
     ]);
-    const proof = recordSchema.parse(payload.deviceProof);
+    const proof = v.parse(recordSchema, payload.deviceProof);
     expect(Object.keys(proof).toSorted()).toEqual([
       "deviceId",
       "encryptPublicKey",
@@ -94,10 +95,10 @@ test("an authenticator without PRF enables synced vault via device key grant", a
   await passkey(page);
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  const response = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const response = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(response.bundle.kdf).toBeNull();
   expect(response.bundle.passkeyAccess?.credentials).toEqual([]);
-  expect(sessionSchema.parse((await api(page, "/me")).body)).toMatchObject({
+  expect(v.parse(sessionSchema, (await api(page, "/me")).body)).toMatchObject({
     approved: true,
     hasGrant: true,
     hasRecoveryKey: true,
@@ -116,7 +117,7 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await expect(page.locator(".sync-button")).toHaveText("同期済み");
-  const originalSession = sessionSchema.parse((await api(page, "/me")).body);
+  const originalSession = v.parse(sessionSchema, (await api(page, "/me")).body);
   expect(originalSession.approved).toBe(true);
 
   for (const action of ["セッションを終了", "すべてのセッションを終了"]) {
@@ -155,7 +156,7 @@ test("choosing a different account's passkey keeps this browser's approval", asy
   const local = await passkey(page, true);
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  const originalSession = sessionSchema.parse((await api(page, "/me")).body);
+  const originalSession = v.parse(sessionSchema, (await api(page, "/me")).body);
   await settings(page);
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -210,7 +211,7 @@ async function readLocalBundle(page: Page) {
         };
       }),
   );
-  return keyBundleSchema.parse(raw);
+  return v.parse(keyBundleSchema, raw);
 }
 
 test("enabling sync migrates local password vaults to VAK and refuses password downgrade", async ({
@@ -229,7 +230,7 @@ test("enabling sync migrates local password vaults to VAK and refuses password d
   ).toBeVisible();
   await expect(page.getByText("パスキーでログインすると、保管庫も開きます。")).toBeVisible();
 
-  const migrated = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const migrated = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(migrated.bundle.kdf).toBeNull();
   expect(migrated.bundle.passkeyAccess?.credentials).toHaveLength(1);
   expect(migrated.bundle.vaults[0].recovery).toEqual(legacyBundle.vaults[0].recovery);
@@ -349,7 +350,7 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   const original = await passkey(page, true);
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  const before = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const before = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   const removedId = before.bundle.passkeyAccess?.credentials[0]?.id;
   expect(removedId).toBeTruthy();
   await page.route(
@@ -367,7 +368,7 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "予備のパスキーを登録" }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
-  const added = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const added = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(added.bundle.passkeyAccess?.credentials).toHaveLength(2);
   await page.getByRole("button", { name: "パスキーの一覧を表示" }).click();
   const row = page.getByRole("listitem").filter({ hasText: removedId?.slice(-8) });
@@ -376,7 +377,7 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   expect((await api(page, "/me")).status).toBe(401);
   await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  const after = keyResponseSchema.parse((await api(page, "/keys")).body);
+  const after = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(after.bundle.passkeyAccess?.credentials.map(({ id }) => id)).toEqual(
     added.bundle.passkeyAccess?.credentials
       .filter(({ id }) => id !== removedId)

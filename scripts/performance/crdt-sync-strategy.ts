@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import * as Y from "../../apps/web/node_modules/yjs";
 import {
@@ -27,7 +28,7 @@ import { buildWorker, createRuntime, origin, password, seed, seedRevision, type 
 type Strategy = "baseline" | "optionA" | "optionC" | "optionB_proto";
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
 type Socket = NonNullable<Awaited<ReturnType<Runtime["dispatchFetch"]>>["webSocket"]>;
-type Frame = ReturnType<typeof pageSocketMessageSchema.parse>;
+type Frame = v.InferOutput<typeof pageSocketMessageSchema>;
 
 const strategies: Strategy[] = ["baseline", "optionA", "optionC", "optionB_proto"];
 const encoder = new TextEncoder();
@@ -203,7 +204,7 @@ async function sealUncompressedItem(
       meta.deleted,
     ]);
   try {
-    return encryptedItemSchema.parse({
+    return v.parse(encryptedItemSchema, {
       ...meta,
       ...(navigation ? { navigation } : {}),
       wrappedKey: await seal(vmk, raw, aad("item-key")),
@@ -277,13 +278,13 @@ async function applyStrategyItem(
   targetDoc: Y.Doc,
   encrypted: EncryptedItem,
 ) {
-  const plain = recordSchema.parse(await decryptItem(key, encrypted));
+  const plain = v.parse(recordSchema, await decryptItem(key, encrypted));
   if (plain.kind === "delta") {
     const bytes = decode(String(plain.delta));
     Y.applyUpdateV2(targetDoc, bytes, "remote");
     return;
   }
-  const crdt = recordSchema.parse(plain.crdt);
+  const crdt = v.parse(recordSchema, plain.crdt);
   if (strategy === "baseline" || strategy === "optionA" || crdt.v === 1) {
     Y.applyUpdate(targetDoc, decode(String(crdt.state)), "remote");
     return;
@@ -302,7 +303,7 @@ function nextMessage(socket: Socket, predicate: (frame: Frame) => boolean) {
     const handler = ({ data }: { data: unknown }) => {
       try {
         if (typeof data !== "string") throw new Error("Expected string frame");
-        const parsed = pageSocketMessageSchema.parse(JSON.parse(data));
+        const parsed = v.parse(pageSocketMessageSchema, JSON.parse(data));
         if (!predicate(parsed)) return;
         clearTimeout(timer);
         socket.removeEventListener("message", handler);
@@ -348,7 +349,7 @@ async function pullPageStream(socket: Socket, pageId: string, startCursor: numbe
     const frame = await waiter;
     if (frame.type !== "history") throw new Error("Expected history frame");
     roundTrips++;
-    const page = streamPageSchema.parse(frame.history);
+    const page = v.parse(streamPageSchema, frame.history);
     for (const ev of page.events) {
       if ("item" in ev) events.push(ev);
     }
@@ -382,7 +383,7 @@ async function setupEnv(worker: string, details: boolean, metrics: Metric[]) {
   const navigation = await encryptPageMetadata(
     key,
     { id: baseItem.id, vaultId, keyVersion: 1, deleted: false },
-    pageMetadata.parse(baseItem),
+    v.parse(pageMetadata, baseItem),
   );
   return { runtime, db, bundle, vaultId, key, cookies, baseItem, navigation };
 }
@@ -557,7 +558,7 @@ async function runLongLivedPage(worker: string, strategy: Strategy, details: boo
       .bind(baseItem.id, startChk)
       .all<{ ciphertext: string }>();
     for (const row of tail.results)
-      await applyStrategyItem(strategy, key, peerDoc, encryptedItemSchema.parse(JSON.parse(row.ciphertext)));
+      await applyStrategyItem(strategy, key, peerDoc, v.parse(encryptedItemSchema, JSON.parse(row.ciphertext)));
   } else {
     Y.applyUpdateV2(peerDoc, Y.encodeStateAsUpdateV2(doc));
   }
@@ -695,8 +696,8 @@ async function runConcurrentTwoDevice(worker: string, strategy: Strategy, detail
         extraReads += pulled.roundTrips;
         for (const ev of pulled.events) await applyStrategyItem(strategy, key, docB, ev.item);
       } else {
-        const conflictData = recordSchema.parse(resB.data);
-        await applyStrategyItem(strategy, key, docB, encryptedItemSchema.parse(conflictData.item));
+        const conflictData = v.parse(recordSchema, resB.data);
+        await applyStrategyItem(strategy, key, docB, v.parse(encryptedItemSchema, conflictData.item));
       }
 
       const mergedItem = await encodeStrategyItem({

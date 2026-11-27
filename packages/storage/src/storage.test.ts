@@ -1,3 +1,4 @@
+import * as v from "valibot";
 const fail = () => {
   throw new Error("disk full");
 };
@@ -27,7 +28,7 @@ afterEach(async () => {
 });
 it("loads absent and persisted bundles", async () => {
   expect(await db.bundle()).toBeUndefined();
-  const value = keyBundleSchema.parse(legacy.bundle);
+  const value = v.parse(keyBundleSchema, legacy.bundle);
   await db.meta.put({ key: "bundle", value });
   expect(await db.bundle()).toEqual(value);
 });

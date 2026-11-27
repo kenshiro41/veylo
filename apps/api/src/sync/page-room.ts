@@ -3,21 +3,21 @@ import {
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
-// These globals exist in workerd; importing their types leaves browser/Bun globals intact.
+import * as v from "valibot";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
-  requireValue,
   type Mutation,
+  type StreamRequest,
   type SyncEvent,
   idSchema,
+  isRecord,
   keyBundleSchema,
   mutationSchema,
+  requireValue,
+  streamRequestSchema,
   syncFingerprint,
   workspaceFingerprint,
   workspaceSchema,
-  streamRequestSchema,
-  type StreamRequest,
-  isRecord,
 } from "@veylo/shared";
 import {
   handleDeviceRoomFetch,
@@ -46,11 +46,11 @@ import {
   workspaceNotification,
 } from "./page-room-protocol";
 export {
+  roomName,
+  scopeRoom,
   type RoomContext,
   type RoomRequest,
   type RoomSocket,
-  roomName,
-  scopeRoom,
 } from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair; // D1 remains the durable, idempotent encrypted history, shared by HTTP and WebSocket.
@@ -80,10 +80,10 @@ export class PageRoom {
   }
   private validConnection(connection: Connection) {
     return (
-      (connection.pageId === scopeRoom || idSchema.safeParse(connection.pageId).success) &&
+      (connection.pageId === scopeRoom || v.safeParse(idSchema, connection.pageId).success) &&
       Number.isFinite(connection.sessionExpiresAt) &&
       connection.sessionExpiresAt > Date.now() &&
-      (!connection.workspaceId || idSchema.safeParse(connection.workspaceId).success) &&
+      (!connection.workspaceId || v.safeParse(idSchema, connection.workspaceId).success) &&
       this.ctx.id.equals(this.env.PAGES.idFromName(roomName(connection)))
     );
   }
@@ -103,10 +103,10 @@ export class PageRoom {
   private async notify(request: RoomRequest) {
     const payload = await request.json();
     if (isRecord(payload) && payload.type === "workspace")
-      return this.notifyWorkspace(workspaceNotification.parse(payload));
-    const parsed = notificationSchema.safeParse(payload);
+      return this.notifyWorkspace(v.parse(workspaceNotification, payload));
+    const parsed = v.safeParse(notificationSchema, payload);
     if (!parsed.success) return new Response(null, { status: 400 });
-    const source = parsed.data;
+    const source = parsed.output;
     if (!this.validConnection(source)) return new Response(null, { status: 403 });
     const accepted = await this.broadcast(source, source);
     return new Response(null, { status: accepted ? 204 : 403 });
@@ -141,12 +141,12 @@ export class PageRoom {
         workspaceId,
         connection.selective ? "navigation" : undefined,
       ),
-      syncFingerprint([account.bundleVersion, keyBundleSchema.parse(account.bundle)]),
+      syncFingerprint([account.bundleVersion, v.parse(keyBundleSchema, account.bundle)]),
       connection.subscribedPage
         ? repository.head(account.ownerId, workspaceId, { pageId: connection.subscribedPage })
         : undefined,
     ]);
-    const workspaceList = workspaceSchema.array().parse(list);
+    const workspaceList = v.parse(v.array(workspaceSchema), list);
     const workspaces = await workspaceFingerprint(workspaceList);
     const page = connection.subscribedPage ? { id: connection.subscribedPage, version } : undefined;
     if (includeWorkspaces && !(await this.authorized(connection))) {
@@ -262,18 +262,18 @@ export class PageRoom {
     const startedAt = Date.now();
     const correlation = correlationId();
     try {
-      const parsed = connectionSchema.safeParse(socket.deserializeAttachment());
+      const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
       if (!parsed.success) {
         socket.close(1012, "SYNC_REQUIRED");
         return;
       }
-      const connection = parsed.data;
+      const connection = parsed.output;
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
       if (accepted === "ping") return await this.ping(socket, connection);
       const payload: unknown = JSON.parse(accepted);
       if (isRecord(payload) && payload.type === "read") {
-        const read = streamRequestSchema.parse(payload);
+        const read = v.parse(streamRequestSchema, payload);
         readId = read.id;
         await this.readStream(socket, connection, read);
         logOperation("ws_read", null, {
@@ -285,7 +285,7 @@ export class PageRoom {
         });
         return;
       }
-      const mutation = mutationSchema.parse(payload);
+      const mutation = v.parse(mutationSchema, payload);
       mutationId = mutation.id;
       assertRoomPage(connection, mutation);
       const result = await this.saveMutation(socket, connection, mutation);
@@ -323,7 +323,7 @@ export class PageRoom {
   }
   private async readStream(socket: RoomSocket, connection: Connection, read: StreamRequest) {
     if (connection.pageId !== scopeRoom || !connection.selective) throw new HTTPException(403);
-    const current = connectionSchema.parse(socket.deserializeAttachment());
+    const current = v.parse(connectionSchema, socket.deserializeAttachment());
     if (read.selection !== undefined && read.selection >= (current.selection ?? 0))
       socket.serializeAttachment({
         ...current,
