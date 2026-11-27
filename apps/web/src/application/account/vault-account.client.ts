@@ -21,6 +21,7 @@ export class VaultAccount {
   clearCloudSession: VaultAccountSession["clearCloudSession"];
   migrateToPasskey: VaultAccountKeys["migrateToPasskey"];
   addPasskey: VaultAccountKeys["addPasskey"];
+  updateAccountDisplayName: VaultAccountKeys["updateAccountDisplayName"];
   revokePasskey: VaultAccountKeys["revokePasskey"];
   saveKeyBundle: VaultAccountKeys["saveKeyBundle"];
   pendingKeys: VaultAccountKeys["pendingKeys"];
@@ -62,6 +63,7 @@ export class VaultAccount {
     this.clearCloudSession = session.clearCloudSession;
     this.migrateToPasskey = keys.migrateToPasskey;
     this.addPasskey = keys.addPasskey;
+    this.updateAccountDisplayName = keys.updateAccountDisplayName;
     this.revokePasskey = keys.revokePasskey;
     this.saveKeyBundle = keys.saveKeyBundle;
     this.pendingKeys = keys.pendingKeys;

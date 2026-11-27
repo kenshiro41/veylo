@@ -1,3 +1,7 @@
+import {
+  resolveAccountDisplayName,
+  syncActivePasskeyDisplayName,
+} from "@/application/account/account-display-name.client";
 import { withSessionChange } from "@/application/account/passkeys.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
@@ -88,6 +92,7 @@ export class VaultLifecycle {
           bundle: undefined,
           pendingKeys: undefined,
           accountId: undefined,
+          accountDisplayName: undefined,
           session: null,
           pendingLogout: false,
           hasLocalVault,
@@ -289,16 +294,22 @@ export class VaultLifecycle {
       if (accountEpoch !== this.runtime.accountGeneration)
         throw new Error("保管庫はロックされています");
       this.actions().clearPendingPasskey();
+      const accountDisplayName = await resolveAccountDisplayName(store, bundle, opened);
+      this.actions().assertNotLocked(epoch);
+      if (accountEpoch !== this.runtime.accountGeneration)
+        throw new Error("保管庫はロックされています");
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;
       this.runtime.generation++;
       set({
         bundle,
+        accountDisplayName,
         phase: "open",
         approvalNotice: undefined,
         error: "",
         syncStatus: localOnly ? "クラウドの鍵で解除すると同期できます" : "この端末に保存",
       });
+      syncActivePasskeyDisplayName(bundle.id, accountDisplayName);
       await this.openLocalPages(store, epoch, accountEpoch);
     } catch (e) {
       opened.clear();
@@ -315,6 +326,7 @@ export class VaultLifecycle {
     this.actions().releaseEditor();
     set({
       phase: "locked",
+      accountDisplayName: undefined,
       items: [],
       selected: null,
       workspaces: [],
@@ -370,6 +382,7 @@ export class VaultLifecycle {
     if (!keepEditor) this.actions().releaseEditor();
     set({
       phase: useVault.getState().bundle || useVault.getState().pendingKeys ? "locked" : "setup",
+      accountDisplayName: undefined,
       items: [],
       selected: null,
       conflicts: 0,

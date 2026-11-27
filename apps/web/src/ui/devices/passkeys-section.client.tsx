@@ -3,16 +3,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   addPasskey,
+  connect,
   migrateToPasskey,
   registerRecoveryKey,
   revokePasskey,
+  updateAccountDisplayName,
   useVault,
 } from "@/application/vault.client";
 import { Field } from "@/ui/components.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
-import { type PasskeySummary } from "@veylo/shared";
+import { MAX_ACCOUNT_DISPLAY_NAME_LENGTH, type PasskeySummary } from "@veylo/shared";
 
 function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {
   const [key, setKey] = useState("");
@@ -127,6 +129,65 @@ function RegisteredPasskeys() {
   );
 }
 
+function displayNameStatusMessage(result: "updated" | "unsupported" | "failed") {
+  if (result === "updated") return "アカウント表示名を更新しました";
+  if (result === "unsupported")
+    return "アカウント表示名を保存しました（このブラウザでは既存パスキーへの自動反映に未対応です）";
+  return "アカウント表示名を保存しました（既存パスキーへの自動反映に失敗しました）";
+}
+
+function useAccountDisplayNameForm(initialName: string) {
+  const [name, setName] = useState(initialName);
+  const [statusMessage, setStatusMessage] = useState("");
+  const { busy, perform } = useAsyncAction();
+  const changeName = (e: ChangeEvent<HTMLInputElement>) => setName(e.target.value);
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setStatusMessage("");
+    return perform(
+      () => updateAccountDisplayName(name),
+      "",
+      (result) => setStatusMessage(displayNameStatusMessage(result)),
+    );
+  };
+  return { name, statusMessage, busy, changeName, submit };
+}
+
+function AccountDisplayNameFormInner({
+  initialName,
+  disabled,
+}: {
+  initialName: string;
+  disabled: boolean;
+}) {
+  const { name, statusMessage, busy, changeName, submit } = useAccountDisplayNameForm(initialName);
+  return (
+    <form onSubmit={submit}>
+      <Field label="アカウント表示名">
+        <input
+          value={name}
+          onChange={changeName}
+          placeholder="例: 仕事用"
+          maxLength={MAX_ACCOUNT_DISPLAY_NAME_LENGTH}
+          autoComplete="off"
+          spellCheck={false}
+          required
+          disabled={busy || disabled}
+        />
+      </Field>
+      <Button label="表示名を保存" type="submit" isLoading={busy} isDisabled={disabled} />
+      {statusMessage && <output className="success">{statusMessage}</output>}
+    </form>
+  );
+}
+
+function AccountDisplayNameForm({ disabled }: { disabled: boolean }) {
+  const currentName = useVault((state) => state.accountDisplayName ?? "");
+  return (
+    <AccountDisplayNameFormInner key={currentName} initialName={currentName} disabled={disabled} />
+  );
+}
+
 function useSparePasskeyForm() {
   const userId = useVault((state) => state.session?.userId);
   const deviceId = useVault((state) => state.session?.deviceId);
@@ -181,6 +242,7 @@ export function PasskeySettings({
   return (
     <details className="gate-options">
       <summary>パスキーを管理</summary>
+      <AccountDisplayNameForm disabled={busy} />
       {hasAccess ? (
         <>
           <SparePasskeyForm disabled={busy} />
@@ -220,5 +282,63 @@ export function PasskeyMigration() {
       action={migrateToPasskey}
       success="パスキーで解除できます"
     />
+  );
+}
+
+function useEnableSync(perform: ReturnType<typeof useAsyncAction>["perform"]) {
+  const [key, setKey] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const changeKey: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
+    setKey(event.target.value);
+  const changeDisplayName = (event: ChangeEvent<HTMLInputElement>) =>
+    setDisplayName(event.target.value);
+  const clearFields = () => {
+    setKey("");
+    setDisplayName("");
+  };
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    return perform(
+      () => connect("register", key, undefined, displayName.trim() || undefined),
+      "パスキーを登録しました",
+      clearFields,
+    );
+  };
+  return { key, displayName, changeKey, changeDisplayName, submit };
+}
+
+export function EnableSync({
+  busy,
+  perform,
+}: {
+  busy: boolean;
+  perform: ReturnType<typeof useAsyncAction>["perform"];
+}) {
+  const { key, displayName, changeKey, changeDisplayName, submit } = useEnableSync(perform);
+  return (
+    <form onSubmit={submit}>
+      <Field label="復旧キー">
+        <input
+          type="password"
+          autoComplete="off"
+          required
+          value={key}
+          onChange={changeKey}
+          disabled={busy}
+        />
+      </Field>
+      <Field label="ユーザー名（任意）">
+        <input
+          value={displayName}
+          onChange={changeDisplayName}
+          placeholder="例: 仕事用"
+          maxLength={MAX_ACCOUNT_DISPLAY_NAME_LENGTH}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy}
+        />
+      </Field>
+      <Button label="パスキーを設定して同期" type="submit" variant="primary" isLoading={busy} />
+    </form>
   );
 }

@@ -54,6 +54,7 @@ export interface VaultState {
   syncStatus: string;
   session: Session | null;
   accountId?: string;
+  accountDisplayName?: string;
   hasLocalVault: boolean;
   pendingLogout: boolean;
   deviceFingerprint?: string;

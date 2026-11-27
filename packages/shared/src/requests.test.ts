@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
-import { backupSchema, type PasskeyResponse } from "./index";
+import { accountDisplayNameSchema, backupSchema, type PasskeyResponse } from "./index";
 import {
   approveBodySchema,
   authVerifyBodySchema,
@@ -9,7 +9,9 @@ import {
   invitationTokenSchema,
   keysUpdateSchema,
   loginOptionsBodySchema,
+  accountDisplayNameUpdateSchema,
   passkeyAddBodySchema,
+  passkeyOptionsBodySchema,
   passkeyUnlockBodySchema,
   passkeyVerifyBodySchema,
   recoverVerifySchema,
@@ -69,6 +71,37 @@ it("preserves optional and explicitly null login device IDs", () => {
   expect(v.safeParse(loginOptionsBodySchema, { expectedUserId: null }).success).toBe(false);
   expect(v.safeParse(loginOptionsBodySchema, { knownDeviceId: "invalid" }).success).toBe(false);
   expect(v.parse(registerOptionsSchema, { bundleId: id })).toEqual({ bundleId: id });
+  expect(v.parse(registerOptionsSchema, { bundleId: id, displayName: "  仕事用  " })).toEqual({
+    bundleId: id,
+    displayName: "仕事用",
+  });
+  expect(v.parse(passkeyOptionsBodySchema, {})).toEqual({});
+  expect(v.parse(passkeyOptionsBodySchema, { displayName: "個人用" })).toEqual({
+    displayName: "個人用",
+  });
+  expect(v.parse(accountDisplayNameUpdateSchema, { encryptedDisplayName: manifest })).toEqual({
+    encryptedDisplayName: manifest,
+  });
+  expect(v.safeParse(accountDisplayNameSchema, "a".repeat(64)).success).toBe(true);
+  for (const invalid of [
+    "",
+    "   ",
+    "\u3000",
+    "a".repeat(65),
+    "alice\nbob",
+    "alice\tbob",
+    "alice\rbob",
+    "alice\u0000bob",
+    "alice\u007fbob",
+    "alice\u202ebob",
+    "alice\u2028bob",
+  ]) {
+    expect(v.safeParse(accountDisplayNameSchema, invalid).success).toBe(false);
+    expect(v.safeParse(registerOptionsSchema, { bundleId: id, displayName: invalid }).success).toBe(
+      false,
+    );
+    expect(v.safeParse(passkeyOptionsBodySchema, { displayName: invalid }).success).toBe(false);
+  }
   expect(v.safeParse(registerOptionsSchema, { bundleId: null }).success).toBe(false);
 });
 

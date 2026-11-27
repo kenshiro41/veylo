@@ -9,7 +9,9 @@ import {
 import { ApiError, api } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
+  accountDisplayNameSchema,
   type DeviceKeyGrant,
+  type Envelope,
   type KeyBundle,
   type KeyVersion,
   type PasskeyResponse,
@@ -20,6 +22,45 @@ import { type LocalStore } from "@veylo/storage";
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 type Registration = Awaited<ReturnType<typeof startRegistration>>;
 export type PasskeyKey = { id: string; key: CryptoKey };
+export type PasskeySignalResult = "updated" | "unsupported" | "failed";
+
+type SignalCurrentUserDetailsFn = (options: {
+  rpId: string;
+  userId: string;
+  name: string;
+  displayName: string;
+}) => Promise<void>;
+
+export async function signalPasskeyUserDetails(params: {
+  rpId?: string;
+  userId: string;
+  displayName: string;
+}): Promise<PasskeySignalResult> {
+  if (typeof PublicKeyCredential === "undefined") return "unsupported";
+  const signal = (
+    PublicKeyCredential as typeof PublicKeyCredential & {
+      signalCurrentUserDetails?: SignalCurrentUserDetailsFn;
+    }
+  ).signalCurrentUserDetails;
+  if (typeof signal !== "function") return "unsupported";
+  const rpId =
+    params.rpId ?? (typeof window !== "undefined" ? window.location.hostname : undefined);
+  if (!rpId) return "unsupported";
+  const parsedUserId = v.safeParse(idSchema, params.userId);
+  const parsedName = v.safeParse(accountDisplayNameSchema, params.displayName);
+  if (!parsedUserId.success || !parsedName.success) return "failed";
+  try {
+    await signal.call(PublicKeyCredential, {
+      rpId,
+      userId: encode(new TextEncoder().encode(parsedUserId.output)),
+      name: parsedName.output,
+      displayName: parsedName.output,
+    });
+    return "updated";
+  } catch {
+    return "failed";
+  }
+}
 export const missingPRF =
   "このパスキーでは解除用の応答を取得できません。別のパスキーか復旧キーを使ってください";
 const prf = { eval: { first: new TextEncoder().encode("veylo:vault-unlock:1") } };
@@ -136,12 +177,20 @@ export async function registerPasskey(
     bundle: KeyBundle;
     recoveryPublicKey: string;
     deviceGrant: DeviceKeyGrant;
+    encryptedDisplayName?: Envelope;
   }>,
-  passkeyName?: string,
-  store?: LocalStore,
+  config?: { passkeyName?: string; store?: LocalStore; accountDisplayName?: string },
 ) {
   if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
-  const options = await api.v1.auth.register.options({ bundleId: bundle.id });
+  const { passkeyName, store, accountDisplayName } = config ?? {};
+  const normalizedDisplayName =
+    accountDisplayName !== undefined
+      ? v.parse(accountDisplayNameSchema, accountDisplayName)
+      : undefined;
+  const options = await api.v1.auth.register.options({
+    bundleId: bundle.id,
+    ...(normalizedDisplayName ? { displayName: normalizedDisplayName } : {}),
+  });
   const response = await startRegistration({
     optionsJSON: { ...options, extensions: { prf: {} } },
   });
@@ -155,6 +204,9 @@ export async function registerPasskey(
     deviceProof,
     recoveryPublicKey: prepared.recoveryPublicKey,
     ...(passkeyName ? { passkeyName } : {}),
+    ...(prepared.encryptedDisplayName
+      ? { encryptedDisplayName: prepared.encryptedDisplayName }
+      : {}),
     deviceGrant: prepared.deviceGrant,
   });
   if (store) await commitDeviceIdentity(store, pair);
@@ -210,9 +262,16 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
 
 export async function registerSpare(options?: {
   passkeyName?: string;
+  displayName?: string;
   prepareUnlock?: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>;
 }): Promise<KeyVersion | void> {
-  const regOptions = await api.v1.auth.passkeys.options();
+  const normalizedDisplayName =
+    options?.displayName !== undefined
+      ? v.parse(accountDisplayNameSchema, options.displayName)
+      : undefined;
+  const regOptions = await api.v1.auth.passkeys.options(
+    normalizedDisplayName ? { displayName: normalizedDisplayName } : {},
+  );
   const response = await startRegistration({
     optionsJSON: { ...regOptions, extensions: { prf: {} } },
   });

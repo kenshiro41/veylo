@@ -282,6 +282,7 @@ function buildActions() {
     registerRecoveryKey: devices.registerRecoveryKey,
     migrateToPasskey: account.migrateToPasskey,
     addPasskey: account.addPasskey,
+    updateAccountDisplayName: account.updateAccountDisplayName,
     revokePasskey: account.revokePasskey,
     clearPendingPasskey: account.clearPendingPasskey,
     refreshSession: account.refreshSession,

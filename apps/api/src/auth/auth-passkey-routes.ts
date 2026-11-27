@@ -5,6 +5,7 @@ import * as v from "valibot";
 import { credentialIdSchema, keyBundleSchema, requireValue } from "@veylo/shared";
 import {
   passkeyAddBodySchema,
+  passkeyOptionsBodySchema,
   passkeyUnlockBodySchema,
   passkeyVerifyBodySchema,
 } from "@veylo/shared/requests";
@@ -22,7 +23,13 @@ const verifyPasskeySchema = passkeyVerifyBodySchema<RegistrationResponseJSON>();
 authPasskeyRoutes.post("/api/auth/passkeys/options", async (c) => {
   recent(c);
   const { userId, id: sessionId, deviceId } = currentSession(c);
-  const options = await registrationOptions(c.env, userId, await accounts(c).passkeyIds(userId));
+  const { displayName } = v.parse(passkeyOptionsBodySchema, await c.req.json());
+  const options = await registrationOptions(
+    c.env,
+    userId,
+    await accounts(c).passkeyIds(userId),
+    displayName,
+  );
   await issueChallenge(c, "add-passkey", options.challenge, { userId, sessionId, deviceId });
   return c.json(options);
 });

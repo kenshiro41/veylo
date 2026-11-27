@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { registerPasskey, withSessionChange } from "@/application/account/passkeys.client";
 import {
   commitDeviceIdentity,
@@ -12,11 +13,19 @@ import { createItem } from "@veylo/core";
 import {
   addPasskeyWrapWithAccessKey,
   type DeviceKeyPair,
+  encryptAccountDisplayName,
   setup,
   setupSyncedVault,
   type Unlocked,
 } from "@veylo/crypto";
-import { type KeyBundle, type EncryptedItem, type Session, requireValue } from "@veylo/shared";
+import {
+  accountDisplayNameSchema,
+  type Envelope,
+  type KeyBundle,
+  type EncryptedItem,
+  type Session,
+  requireValue,
+} from "@veylo/shared";
 import {
   type LocalStore,
   deleteAccountStore,
@@ -35,19 +44,28 @@ export class VaultCreation {
 
   createVault = (password: string) => this.createInitialVault(() => setup(password));
 
-  createSyncedVault = async (recoveryKey: string, passkeyName?: string) => {
+  createSyncedVault = async (recoveryKey: string, passkeyName?: string, displayName?: string) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
+    const normalizedDisplayName =
+      displayName !== undefined ? v.parse(accountDisplayNameSchema, displayName) : undefined;
     await withSessionChange(() =>
-      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName)),
+      this.createInitialVault(() =>
+        this.registerNewVault(recoveryKey, passkeyName, normalizedDisplayName),
+      ),
     );
     this.runtime.lockChannel?.postMessage("session");
     this.actions().syncInBackground();
   };
 
-  private async registerNewVault(recoveryKey: string, passkeyName?: string) {
+  private async registerNewVault(
+    recoveryKey: string,
+    passkeyName?: string,
+    accountDisplayName?: string,
+  ) {
     const initial = await setupSyncedVault(recoveryKey);
     try {
       const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
+      let encryptedDisplayName: Envelope | undefined;
       const { session, bundle, devicePair } = await registerPasskey(
         initial.bundle,
         async (credential, pair) => {
@@ -65,13 +83,17 @@ export class VaultCreation {
             initial.vakBytes,
             1,
           );
+          encryptedDisplayName = accountDisplayName
+            ? await encryptAccountDisplayName(finalBundle, initial.keys, accountDisplayName)
+            : undefined;
           return {
             bundle: finalBundle,
             recoveryPublicKey: initial.recoveryPublicKey,
             deviceGrant,
+            ...(encryptedDisplayName ? { encryptedDisplayName } : {}),
           };
         },
-        passkeyName,
+        { passkeyName, accountDisplayName },
       );
       if (session.userId !== initial.bundle.id || !session.approved)
         throw new Error("登録したアカウントを確認できませんでした");
@@ -82,6 +104,8 @@ export class VaultCreation {
         sealedVak,
         devicePair,
         deviceFingerprint: devicePair.fingerprint,
+        accountDisplayName,
+        encryptedDisplayName,
       };
     } catch (error) {
       initial.keys.clear();
@@ -113,8 +137,9 @@ export class VaultCreation {
     encrypted: EncryptedItem;
     session?: Session;
     devicePair?: DeviceKeyPair;
+    encryptedDisplayName?: Envelope;
   }) {
-    const { store, bundle, encrypted, session, devicePair } = params;
+    const { store, bundle, encrypted, session, devicePair, encryptedDisplayName } = params;
     if (devicePair) await commitDeviceIdentity(store, devicePair);
     await store.transaction(
       "rw",
@@ -126,6 +151,9 @@ export class VaultCreation {
         if (session) {
           await store.meta.put({ key: "userId", value: session.userId });
           await store.meta.put({ key: "keyVersion", value: 1 });
+          if (encryptedDisplayName) {
+            await store.meta.put({ key: "encryptedDisplayName", value: encryptedDisplayName });
+          }
         }
         await store.save(encrypted);
       },
@@ -140,6 +168,7 @@ export class VaultCreation {
       session?: Session;
       sealedVak?: SealedVak;
       deviceFingerprint?: string;
+      accountDisplayName?: string;
     };
     workspaces: Awaited<ReturnType<VaultActions["workspaceState"]>>;
     welcome: ReturnType<typeof createWelcomePage>;
@@ -161,6 +190,7 @@ export class VaultCreation {
     set({
       bundle: result.bundle,
       accountId: result.session?.userId ?? result.bundle.id,
+      accountDisplayName: result.accountDisplayName,
       hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
       pendingLogout: false,
       ...(result.session ? { session: result.session } : {}),
@@ -185,6 +215,8 @@ export class VaultCreation {
       sealedVak?: SealedVak;
       devicePair?: DeviceKeyPair;
       deviceFingerprint?: string;
+      accountDisplayName?: string;
+      encryptedDisplayName?: Envelope;
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
@@ -223,6 +255,7 @@ export class VaultCreation {
         encrypted,
         session: result.session,
         devicePair: result.devicePair,
+        encryptedDisplayName: result.encryptedDisplayName,
       });
       this.actions().assertNotLocked(epoch);
       return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });

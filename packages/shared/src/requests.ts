@@ -14,7 +14,7 @@ import {
   workspaceRoleSchema,
   workspaceSchema,
 } from "./index";
-import { envelopeSchema, idSchema } from "./primitives";
+import { accountDisplayNameSchema, envelopeSchema, idSchema } from "./primitives";
 import { checkedObject } from "./validation";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
@@ -38,7 +38,10 @@ export const authVerifyBodySchema = <T>() =>
   checkedObject({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
 export type AuthVerifyBody = v.InferInput<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
 
-export const registerOptionsSchema = checkedObject({ bundleId: idSchema });
+export const registerOptionsSchema = checkedObject({
+  bundleId: idSchema,
+  displayName: v.optional(accountDisplayNameSchema),
+});
 export type RegisterOptionsBody = v.InferInput<typeof registerOptionsSchema>;
 
 export type SyncedKeyBundle = KeyBundle & {
@@ -64,6 +67,7 @@ export const registerVerifySchema = <T>() =>
     deviceProof: deviceProofSchema,
     recoveryPublicKey: recoveryPublicKeySchema,
     passkeyName: v.optional(passkeyNameSchema),
+    encryptedDisplayName: v.optional(envelopeSchema),
     deviceGrant: deviceKeyGrantSchema,
   });
 // Existing callers send a normalized KeyBundle. The server additionally
@@ -72,6 +76,16 @@ export type RegisterVerifyBody = Omit<
   v.InferInput<ReturnType<typeof registerVerifySchema<PasskeyResponse>>>,
   "bundle"
 > & { bundle: KeyBundle };
+
+export const passkeyOptionsBodySchema = checkedObject({
+  displayName: v.optional(accountDisplayNameSchema),
+});
+export type PasskeyOptionsBody = v.InferInput<typeof passkeyOptionsBodySchema>;
+
+export const accountDisplayNameUpdateSchema = checkedObject({
+  encryptedDisplayName: envelopeSchema,
+});
+export type AccountDisplayNameUpdateBody = v.InferInput<typeof accountDisplayNameUpdateSchema>;
 
 export const passkeyAddBodySchema = <T>() =>
   checkedObject({

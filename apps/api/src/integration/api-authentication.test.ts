@@ -11,6 +11,7 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { DEFAULT_ACCOUNT_DISPLAY_NAME } from "@veylo/shared";
 import { encryptedItem } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
   registerFixtureHooks,
@@ -44,7 +45,12 @@ it("binds spare credential registration to a recent approved passkey session", a
   expect(accounts.addChallenge).not.toHaveBeenCalled();
   expect((await call("/auth/passkeys/options", {})).status).toBe(200);
   expect(webauthn.generateRegistrationOptions).toHaveBeenCalledWith(
-    expect.objectContaining({ excludeCredentials: existing }) as unknown,
+    expect.objectContaining({
+      excludeCredentials: existing,
+      userID: new TextEncoder().encode(userId),
+      userName: DEFAULT_ACCOUNT_DISPLAY_NAME,
+      userDisplayName: DEFAULT_ACCOUNT_DISPLAY_NAME,
+    }) as unknown,
   );
   expect(accounts.addChallenge).toHaveBeenCalledWith(
     expect.objectContaining({ purpose: "add-passkey", userId, sessionId: session.id }) as unknown,
@@ -276,7 +282,10 @@ it("replaces the previous session for known approved devices and enrolls legacy 
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { userId, deviceId, approved: true } });
+  ).toEqual({
+    status: 200,
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
+  });
   expect(accounts.enrollDeviceKey).toHaveBeenCalledWith(userId, deviceId, {
     signPublicKey: pair.signPublicKey,
     encryptPublicKey: pair.encryptPublicKey,
@@ -358,7 +367,16 @@ it("allows a revoked browser to log in as a new pending device without restoring
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { userId, deviceId: replacement, approved: false } });
+  ).toEqual({
+    status: 200,
+    body: {
+      userId,
+      deviceId: replacement,
+      approved: false,
+      rpId: "localhost",
+      encryptedDisplayName: null,
+    },
+  });
   expect(accounts.addDevice).toHaveBeenCalledWith(
     expect.objectContaining({ id: replacement, userId, status: "pending" }) as unknown,
   );
@@ -388,7 +406,13 @@ it("creates pending devices when no cookie is present and fails if persistence c
   );
   expect(await result(response.clone())).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: false },
+    body: {
+      userId,
+      deviceId,
+      approved: false,
+      rpId: "localhost",
+      encryptedDisplayName: null,
+    },
   });
   expect(cookies()).toContain("veylo_device=");
   expect(accounts.addDevice).toHaveBeenCalledWith(
@@ -613,4 +637,103 @@ it("does not issue a session cookie when a credential or device changes before s
   expect(await result(response)).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.removeSession).not.toHaveBeenCalled();
   expect(cookies()).not.toMatch(/veylo_session=[A-Za-z0-9_-]/);
+});
+
+it("sets human-readable WebAuthn user.name and displayName while preserving stable UUID userID across accounts", async () => {
+  const firstAccountId = crypto.randomUUID();
+  const secondAccountId = crypto.randomUUID();
+  accounts.account.mockResolvedValue(undefined);
+  webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "reg-challenge" });
+
+  expect(
+    (await call("/auth/register/options", { bundleId: firstAccountId, displayName: "  仕事用  " }))
+      .status,
+  ).toBe(200);
+  expect(webauthn.generateRegistrationOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      userID: new TextEncoder().encode(firstAccountId),
+      userName: "仕事用",
+      userDisplayName: "仕事用",
+    }) as unknown,
+  );
+
+  // Duplicate display names across distinct accounts are permitted; userID remains unique UUID bytes.
+  expect(
+    (await call("/auth/register/options", { bundleId: secondAccountId, displayName: "仕事用" }))
+      .status,
+  ).toBe(200);
+  expect(webauthn.generateRegistrationOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      userID: new TextEncoder().encode(secondAccountId),
+      userName: "仕事用",
+      userDisplayName: "仕事用",
+    }) as unknown,
+  );
+
+  // Omitting displayName uses the non-UUID default label.
+  expect((await call("/auth/register/options", { bundleId: firstAccountId })).status).toBe(200);
+  expect(webauthn.generateRegistrationOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      userID: new TextEncoder().encode(firstAccountId),
+      userName: DEFAULT_ACCOUNT_DISPLAY_NAME,
+      userDisplayName: DEFAULT_ACCOUNT_DISPLAY_NAME,
+    }) as unknown,
+  );
+
+  // Spare passkey options also receive the validated displayName and keep session userId as userID.
+  accounts.passkeyIds.mockResolvedValue([{ id: "primary-cred" }]);
+  expect((await call("/auth/passkeys/options", { displayName: "  個人用  " })).status).toBe(200);
+  expect(webauthn.generateRegistrationOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      userID: new TextEncoder().encode(userId),
+      userName: "個人用",
+      userDisplayName: "個人用",
+    }) as unknown,
+  );
+
+  // Invalid display names are rejected on both registration and spare passkey options.
+  for (const invalid of ["", "   ", "bad\nname", "a".repeat(65)]) {
+    expect(
+      (await call("/auth/register/options", { bundleId: firstAccountId, displayName: invalid }))
+        .status,
+    ).toBe(400);
+    expect((await call("/auth/passkeys/options", { displayName: invalid })).status).toBe(400);
+  }
+});
+
+it("updates encrypted display name only for the authenticated approved account and exposes it in /api/me", async () => {
+  const encryptedDisplayName = bundle.vaults[0].master;
+  accounts.updateDisplayName.mockResolvedValue(true);
+  expect((await call("/account/display-name", { encryptedDisplayName })).status).toBe(200);
+  expect(accounts.updateDisplayName).toHaveBeenCalledExactlyOnceWith(userId, encryptedDisplayName);
+
+  // Invalid envelope is rejected.
+  expect((await call("/account/display-name", { encryptedDisplayName: "plaintext" })).status).toBe(
+    400,
+  );
+
+  // Pending device cannot update account display name.
+  accounts.session.mockResolvedValueOnce({
+    session,
+    device: { id: deviceId, name: "Pending", status: "pending" },
+  });
+  expect((await call("/account/display-name", { encryptedDisplayName })).status).toBe(403);
+
+  // /api/me exposes encryptedDisplayName and rpId for Signal API synchronization.
+  accounts.account.mockResolvedValueOnce({
+    id: userId,
+    bundle,
+    bundleVersion: 1,
+    recoveryPublicKey: null,
+    encryptedDisplayName,
+  });
+  accounts.hasDeviceGrant.mockResolvedValueOnce(true);
+  expect(await result(await call("/me", undefined, "GET", authHeaders))).toMatchObject({
+    status: 200,
+    body: {
+      userId,
+      encryptedDisplayName,
+      rpId: "localhost",
+    },
+  });
 });

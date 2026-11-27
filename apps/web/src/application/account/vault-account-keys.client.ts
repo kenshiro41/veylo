@@ -1,8 +1,10 @@
 import * as v from "valibot";
 import {
   assertPasskey,
+  type PasskeySignalResult,
   reauthenticate,
   registerSpare,
+  signalPasskeyUserDetails,
   withSessionChange,
 } from "@/application/account/passkeys.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
@@ -25,10 +27,12 @@ import {
   addPasskeyWrapWithAccessKey,
   changePassword,
   enableDeviceKeyAccess,
+  encryptAccountDisplayName,
   unlock,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
 import {
+  accountDisplayNameSchema,
   type DeviceKeyGrant,
   type KeyBundle,
   type KeyResponse,
@@ -124,19 +128,50 @@ export class VaultAccountKeys {
     }
   }
 
+  updateAccountDisplayName = async (displayName: string): Promise<PasskeySignalResult> => {
+    const normalized = v.parse(accountDisplayNameSchema, displayName);
+    await this.actions().requireKeyChangeCloud();
+    const store = this.runtime.requireStore();
+    const epoch = this.runtime.lockGeneration;
+    const { bundle, session } = useVault.getState();
+    if (!bundle || !session?.approved || session.userId !== bundle.id) {
+      throw new Error("承認済みのクラウドアカウントで保管庫を開いてください");
+    }
+    const encrypted = await encryptAccountDisplayName(bundle, this.runtime.keys, normalized);
+    this.actions().assertNotLocked(epoch);
+    await api.v1.account.displayName.update({ encryptedDisplayName: encrypted });
+    this.actions().assertNotLocked(epoch);
+    await store.meta.put({ key: "encryptedDisplayName", value: encrypted });
+    const latestSession = useVault.getState().session;
+    set({
+      accountDisplayName: normalized,
+      ...(latestSession?.userId === bundle.id
+        ? { session: { ...latestSession, encryptedDisplayName: encrypted } }
+        : {}),
+    });
+    return signalPasskeyUserDetails({
+      rpId: latestSession?.rpId ?? session.rpId,
+      userId: bundle.id,
+      displayName: normalized,
+    });
+  };
+
   addPasskey = async (recoveryKey?: string, passkeyName?: string) => {
     await this.actions().requireKeyChangeCloud();
     const store = this.runtime.requireStore();
     const bundle = requireValue(await store.bundle());
     const epoch = this.runtime.lockGeneration;
+    const { accountDisplayName, session } = useVault.getState();
+    const displayName = session?.userId === bundle.id ? accountDisplayName : undefined;
     await withSessionChange(async () => {
       await assertPasskey(false, store);
-      if (!bundle.passkeyAccess) return registerSpare({ passkeyName });
+      if (!bundle.passkeyAccess) return registerSpare({ passkeyName, displayName });
       const vakBytes = await this.resolveVakForSpare(bundle, recoveryKey);
       let candidate: KeyBundle | undefined;
       try {
         const result = await registerSpare({
           passkeyName,
+          displayName,
           prepareUnlock: async (credential) => {
             candidate = await addPasskeyWrapWithAccessKey(
               bundle,

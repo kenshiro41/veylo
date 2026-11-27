@@ -13,7 +13,16 @@ import {
   checkedVariant,
   stringRecordSchema,
 } from "./validation";
-export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+export {
+  accountDisplayNameSchema,
+  b64,
+  credentialIdSchema,
+  DEFAULT_ACCOUNT_DISPLAY_NAME,
+  type Envelope,
+  envelopeSchema,
+  idSchema,
+  MAX_ACCOUNT_DISPLAY_NAME_LENGTH,
+} from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = checkedObject({
   algorithm: v.literal("argon2id"),
@@ -328,6 +337,8 @@ export const sessionSchema = checkedObject({
   hasGrant: v.optional(v.boolean()),
   hasRecoveryKey: v.optional(v.boolean()),
   keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
+  encryptedDisplayName: v.optional(v.nullable(envelopeSchema)),
+  rpId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
 });
 export type Session = v.InferOutput<typeof sessionSchema>;
 export const keyResponseSchema = checkedObject({

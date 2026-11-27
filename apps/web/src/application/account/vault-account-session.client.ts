@@ -375,15 +375,25 @@ export class VaultAccountSession {
   };
 }
 
+function sessionEnvelopeKey(session: Session) {
+  const envelope = session.encryptedDisplayName;
+  return envelope ? `${envelope.iv}:${envelope.data}` : "";
+}
+
 function sessionChanged(previous: Session | null, next: Session) {
   if (!previous) return true;
+  const fields: (keyof Session)[] = [
+    "userId",
+    "deviceId",
+    "approved",
+    "deviceKeyEnrolled",
+    "hasGrant",
+    "hasRecoveryKey",
+    "keyFingerprint",
+    "rpId",
+  ];
   return (
-    previous.userId !== next.userId ||
-    previous.deviceId !== next.deviceId ||
-    previous.approved !== next.approved ||
-    previous.deviceKeyEnrolled !== next.deviceKeyEnrolled ||
-    previous.hasGrant !== next.hasGrant ||
-    previous.hasRecoveryKey !== next.hasRecoveryKey ||
-    previous.keyFingerprint !== next.keyFingerprint
+    fields.some((field) => previous[field] !== next[field]) ||
+    sessionEnvelopeKey(previous) !== sessionEnvelopeKey(next)
   );
 }

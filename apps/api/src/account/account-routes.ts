@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import { requireValue } from "@veylo/shared";
-import { keysUpdateSchema } from "@veylo/shared/requests";
+import { accountDisplayNameUpdateSchema, keysUpdateSchema } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, cookie, recent } from "../context";
 import { updateAccountKeys } from "./key-update";
 
@@ -17,6 +17,12 @@ accountRoutes.post("/api/keys", async (c) => {
   const input = v.parse(keysUpdateSchema, await c.req.json());
   const db = accounts(c, true);
   return c.json(await updateAccountKeys(db, currentSession(c), input));
+});
+
+accountRoutes.post("/api/account/display-name", async (c) => {
+  const { encryptedDisplayName } = v.parse(accountDisplayNameUpdateSchema, await c.req.json());
+  await accounts(c).updateDisplayName(currentSession(c).userId, encryptedDisplayName);
+  return c.json({ ok: true });
 });
 
 accountRoutes.get("/api/sessions", async (c) =>

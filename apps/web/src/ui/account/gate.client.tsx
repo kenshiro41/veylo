@@ -1,5 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
-import { useState, useSyncExternalStore } from "react";
+import { type ChangeEvent, useState, useSyncExternalStore } from "react";
 import {
   useVault,
   createSyncedVault,
@@ -14,7 +14,8 @@ import {
   closeLocalAccount,
 } from "@/application/vault.client";
 import { SecretForm } from "@/ui/account/gate-secret-form.client";
-import { Brand, ErrorNotice, Modal, SecurityIcon } from "@/ui/components.client";
+import { GateStory, SyncSetupModal } from "@/ui/account/gate-setup-modal.client";
+import { ErrorNotice } from "@/ui/components.client";
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/icon";
@@ -53,6 +54,7 @@ function useGateModel() {
   const online = useSyncExternalStore(subscribeConnection, isOnline);
   const [view, setView] = useState<"main" | "choose" | "local" | "recover">("main");
   const [newRecoveryKey, setNewRecoveryKey] = useState("");
+  const [accountDisplayName, setAccountDisplayName] = useState("");
   const action = useAsyncAction();
   const back = () => setView("main");
   const signIn = () => action.perform(() => connect("login"));
@@ -65,8 +67,18 @@ function useGateModel() {
   const signOut = () => action.perform(logout, "", back);
   const switchAccount = () => action.perform(closeLocalAccount, "", back);
   const openLocal = () => action.perform(() => openLocalAccount(), "", back);
-  const closeSetup = () => setNewRecoveryKey("");
-  const finishSetup = () => action.perform(() => createSyncedVault(newRecoveryKey), "", closeSetup);
+  const changeAccountDisplayName = (event: ChangeEvent<HTMLInputElement>) =>
+    setAccountDisplayName(event.target.value);
+  const closeSetup = () => {
+    setNewRecoveryKey("");
+    setAccountDisplayName("");
+  };
+  const finishSetup = () =>
+    action.perform(
+      () => createSyncedVault(newRecoveryKey, undefined, accountDisplayName.trim() || undefined),
+      "",
+      closeSetup,
+    );
   const confirmApproval = () => action.perform(checkApproval);
   return {
     step,
@@ -79,6 +91,8 @@ function useGateModel() {
     online,
     view,
     newRecoveryKey,
+    accountDisplayName,
+    changeAccountDisplayName,
     action,
     back,
     signIn,
@@ -145,7 +159,16 @@ export default function Gate({
 }) {
   const model = useGateModel();
   const approvalNotice = useVault((state) => state.approvalNotice);
-  const { step, view, newRecoveryKey, action, closeSetup, finishSetup } = model;
+  const {
+    step,
+    view,
+    newRecoveryKey,
+    accountDisplayName,
+    changeAccountDisplayName,
+    action,
+    closeSetup,
+    finishSetup,
+  } = model;
   const optionProps = step === "pending-logout" ? null : gateOptionProps(model, onRestore);
   return (
     <div className="gate">
@@ -159,49 +182,17 @@ export default function Gate({
         </div>
       </section>
       {newRecoveryKey && (
-        <Modal title="復旧キーを保管してください" close={closeSetup}>
-          <p>パスキーを失ったときに、保存済みのデータを開くために使います。</p>
-          <code className="recovery-key">{newRecoveryKey}</code>
-          <Button
-            label="保管したのでパスキーを設定"
-            variant="primary"
-            isLoading={action.busy}
-            onClick={finishSetup}
-          />
-        </Modal>
+        <SyncSetupModal
+          recoveryKey={newRecoveryKey}
+          accountDisplayName={accountDisplayName}
+          onChangeDisplayName={changeAccountDisplayName}
+          busy={action.busy}
+          close={closeSetup}
+          finishSetup={finishSetup}
+        />
       )}
       {showError && !newRecoveryKey && <ErrorNotice />}
     </div>
-  );
-}
-
-function GateStory() {
-  return (
-    <section className="gate-story">
-      <Brand />
-      <div className="gate-message">
-        <h1>
-          あなたの大切を、
-          <br />
-          <em>あなただけに。</em>
-        </h1>
-        <div className="vault-art" aria-hidden="true">
-          <div className="art-orbit orbit-one" />
-          <div className="art-orbit orbit-two" />
-          <div className="art-paper">
-            <div />
-            <div />
-            <div />
-          </div>
-          <div className="art-lock">
-            <Icon name="lock" size={38} />
-          </div>
-        </div>
-        <div className="gate-promises">
-          <SecurityIcon name="shield" label="エンドツーエンド暗号化" />
-        </div>
-      </div>
-    </section>
   );
 }
 

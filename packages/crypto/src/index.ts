@@ -46,6 +46,7 @@ export { encode, decode, seal, open, derive, itemKey, type Unlocked } from "./pr
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";
 export * from "./device-keys";
+export * from "./account-profile";
 export * from "./vault-access";
 async function validateNewPassword(password: string) {
   if (password.length < 12) throw new Error("マスターパスワードは12文字以上にしてください");
