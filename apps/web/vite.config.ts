@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
@@ -6,7 +7,7 @@ import react from "@vitejs/plugin-react";
 import * as v from "valibot";
 import { defineConfig } from "vite-plus";
 import { deploymentConfigSchema } from "../../scripts/deploy-config";
-import { prerenderHeaders, pwa } from "./pwa";
+import { prerenderHeaders, renderServiceWorker } from "./pwa";
 const configPath =
   process.env.VEYLO_DEPLOY_CONFIG ??
   fileURLToPath(new URL("./wrangler.dev.jsonc", import.meta.url));
@@ -21,11 +22,12 @@ export default defineConfig({
         prerender: {
           outputPath: "/index",
           onSuccess: ({ html }) => {
+            const clientDir = fileURLToPath(new URL("./dist/client", import.meta.url));
             const posthogHost = process.env.VITE_POSTHOG_KEY
               ? (process.env.VITE_POSTHOG_HOST ?? "https://us.i.posthog.com")
               : process.env.VITE_POSTHOG_HOST;
             writeFileSync(
-              new URL("./dist/client/_headers", import.meta.url),
+              join(clientDir, "_headers"),
               prerenderHeaders(
                 html,
                 v.parse(deploymentConfigSchema, Bun.JSONC.parse(readFileSync(configPath, "utf8")))
@@ -33,12 +35,12 @@ export default defineConfig({
                 posthogHost,
               ),
             );
+            writeFileSync(join(clientDir, "sw.js"), renderServiceWorker(clientDir, html));
           },
         },
       },
     }),
     react({ compiler: true }),
-    pwa(),
   ],
   resolve: {
     alias: [

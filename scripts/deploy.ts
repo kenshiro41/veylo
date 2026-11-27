@@ -68,11 +68,21 @@ function productionOrigin(appOrigin: string) {
     );
   return origin;
 }
+async function findTurnstileWidget(api: CloudflareApi, hostname: string) {
+  for (let page = 1; ; page++) {
+    const widgets = await api(
+      `challenges/widgets?per_page=100&page=${page}`,
+      v.array(widgetSchema),
+    );
+    if (!widgets) throw new Error("Turnstile Widget の一覧取得に失敗しました。");
+    const existing = widgets.find(
+      (widget) => widget.name === "Veylo" && widget.domains.includes(hostname),
+    );
+    if (existing || widgets.length < 100) return existing;
+  }
+}
 async function turnstileWidget(api: CloudflareApi, hostname: string) {
-  const widgets = await api("challenges/widgets", v.array(widgetSchema));
-  const existing = widgets?.find(
-    (widget) => widget.name === "Veylo" && widget.domains.includes(hostname),
-  );
+  const existing = await findTurnstileWidget(api, hostname);
   const widget = existing
     ? await api(`challenges/widgets/${encodeURIComponent(existing.sitekey)}`, widgetSchema)
     : await api("challenges/widgets", widgetSchema, {
