@@ -14,7 +14,7 @@ import {
   closeLocalAccount,
 } from "@/application/vault.client";
 import { SecretForm } from "@/ui/account/gate-secret-form.client";
-import { Brand, ErrorNotice, Modal, SecurityIcon } from "@/ui/components.client";
+import { Brand, ErrorNotice, Modal } from "@/ui/components.client";
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/icon";
@@ -149,9 +149,11 @@ export default function Gate({
   const optionProps = step === "pending-logout" ? null : gateOptionProps(model, onRestore);
   return (
     <div className="gate">
-      <GateStory />
       <section className="gate-form" aria-label="保管庫へのアクセス">
         <div className="gate-form-inner">
+          <header className="gate-brand">
+            <Brand />
+          </header>
           {approvalNotice && <p className="notice">{approvalNotice}</p>}
           {linkNotice && <p className="notice">{linkNotice}</p>}
           <GateContent key={view === "main" ? step : view} model={model} onCreated={onCreated} />
@@ -172,36 +174,6 @@ export default function Gate({
       )}
       {showError && !newRecoveryKey && <ErrorNotice />}
     </div>
-  );
-}
-
-function GateStory() {
-  return (
-    <section className="gate-story">
-      <Brand />
-      <div className="gate-message">
-        <h1>
-          あなたの大切を、
-          <br />
-          <em>あなただけに。</em>
-        </h1>
-        <div className="vault-art" aria-hidden="true">
-          <div className="art-orbit orbit-one" />
-          <div className="art-orbit orbit-two" />
-          <div className="art-paper">
-            <div />
-            <div />
-            <div />
-          </div>
-          <div className="art-lock">
-            <Icon name="lock" size={38} />
-          </div>
-        </div>
-        <div className="gate-promises">
-          <SecurityIcon name="shield" label="エンドツーエンド暗号化" />
-        </div>
-      </div>
-    </section>
   );
 }
 
