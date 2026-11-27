@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, createServer, type BuildOptions } from "vite";
 import { expect, test } from "vite-plus/test";
-import { cssModulesConfig } from "../apps/web/css-modules";
+import { cssModulesConfig, scopedCssName } from "../apps/web/css-modules";
 
 const root = fileURLToPath(new URL("../apps/web/", import.meta.url));
 
@@ -56,8 +56,12 @@ test("actual client and SSR artifacts share stable names across independent Vite
     const rebuilt = await compile(clientEntry, false);
     const clientNames = names(client.code);
     const serverNames = names(server.code);
-    expect(clientNames).toHaveLength(2);
-    expect(serverNames).toHaveLength(2);
+    const expected = scopedCssName(root, true);
+    const shared = expected("loading", join(root, "src/ui/loading.module.css"));
+    const clientOnly = expected("loading", join(directory, "client.module.css"));
+    const serverOnly = expected("loading", join(directory, "server.module.css"));
+    expect(clientNames).toEqual([shared, clientOnly].sort());
+    expect(serverNames).toEqual([shared, serverOnly].sort());
     expect(clientNames.filter((name) => serverNames.includes(name))).toHaveLength(1);
     expect(new Set([...clientNames, ...serverNames]).size).toBe(3);
     expect(names(rebuilt.code)).toEqual(clientNames);
