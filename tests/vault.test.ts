@@ -101,7 +101,7 @@ it.each(["personal", "shared"])(
     const attachment = await uploadAttachment(new File(["bytes"], "file.txt"), item);
     await switchWorkspace(destinationId);
     expect(useVault.getState()).toMatchObject({
-      pending: 1,
+      pending: 2,
       items: [],
       workspaceId: destinationId,
     });

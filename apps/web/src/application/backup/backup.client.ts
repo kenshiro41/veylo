@@ -3,12 +3,14 @@ import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
+import { ApiError } from "@veylo/api-client";
 import { itemSchema } from "@veylo/core";
 import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
 import {
   type KeyBundle,
   type Backup,
   type Attachment,
+  type Workspace,
   keyBundleSchema,
   workspaceSchema,
   navigationEventSchema,
@@ -58,15 +60,17 @@ async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: S
       throw new Error("ページ本文を同期してからバックアップを作成してください");
   }
 }
-async function collectReferencedAttachments(rows: LocalItem[], keys: Unlocked) {
-  const referenced = new Map<string, string>();
+async function collectReferencedAttachments(
+  rows: LocalItem[],
+  keys: Unlocked,
+  activeVaultIds: ReadonlySet<string>,
+) {
+  const referenced = new Set<string>();
   for (const row of rows) {
+    if (row.item.deleted || !activeVaultIds.has(row.item.vaultId)) continue;
     const content = JSON.stringify(await decryptItem(itemKey(keys, row.item), row.item));
     for (const match of content.matchAll(/(?:veylo-file:|#file=)([0-9a-f-]{36})/g)) {
-      const existing = referenced.get(match[1]);
-      if (existing && existing !== row.item.vaultId)
-        throw new Error("添付ファイルの保管庫が一致しません");
-      referenced.set(match[1], row.item.vaultId);
+      referenced.add(match[1]);
     }
   }
   return referenced;
@@ -75,30 +79,32 @@ type BackupAttachmentContext = {
   db: LocalStore;
   keys: Unlocked;
   knownVaults: ReadonlySet<string>;
-  referenced: ReadonlyMap<string, string>;
+  referenced: ReadonlySet<string>;
   loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>;
 };
 async function recoverBackupAttachment(id: string, context: BackupAttachmentContext) {
-  const expectedVaultId = context.referenced.get(id);
-  const fresh = await context.loadAttachment(id, expectedVaultId);
+  const fresh = await context.loadAttachment(id);
   const recheck = await verifyAttachment(id, fresh, {
     keys: context.keys,
     knownVaults: context.knownVaults,
-    expectedVaultId,
   });
   if (!recheck.ok) throw recheck.error;
   recheck.bytes.fill(0);
   await context.db.cacheAttachment(recheck.asset);
   return recheck.asset;
 }
-async function collectBackupAttachments(context: BackupAttachmentContext) {
-  const assets: Attachment[] = [];
-  const collected = new Set<string>();
+function isIgnorableMissingAttachmentError(error: unknown) {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+}
+async function collectCachedAttachments(
+  context: BackupAttachmentContext,
+  assets: Attachment[],
+  collected: Set<string>,
+) {
   for (const row of await context.db.attachments.toArray()) {
     const check = await verifyAttachment(row.id, row.asset, {
       keys: context.keys,
       knownVaults: context.knownVaults,
-      expectedVaultId: context.referenced.get(row.id),
     });
     if (check.ok) {
       check.bytes.fill(0);
@@ -111,14 +117,33 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
     assets.push(await recoverBackupAttachment(row.id, context));
     collected.add(row.id);
   }
+}
+async function collectReferencedBackupAttachments(
+  context: BackupAttachmentContext,
+  assets: Attachment[],
+  collected: Set<string>,
+) {
+  for (const id of context.referenced) {
+    if (collected.has(id)) continue;
+    try {
+      assets.push(await recoverBackupAttachment(id, context));
+      collected.add(id);
+    } catch (error) {
+      if (isIgnorableMissingAttachmentError(error)) continue;
+      throw error;
+    }
+  }
+}
+async function collectBackupAttachments(context: BackupAttachmentContext) {
+  const assets: Attachment[] = [];
+  const collected = new Set<string>();
+  await collectCachedAttachments(context, assets, collected);
   for (const entry of await context.db.quarantinedAttachments()) {
     if (collected.has(entry.id)) continue;
     assets.push(await recoverBackupAttachment(entry.id, context));
     collected.add(entry.id);
   }
-  for (const id of context.referenced.keys()) {
-    if (!collected.has(id)) assets.push(await recoverBackupAttachment(id, context));
-  }
+  await collectReferencedBackupAttachments(context, assets, collected);
   return assets;
 }
 export async function writeBackup(
@@ -141,7 +166,7 @@ export async function writeBackup(
     ...workspaces.filter(({ access }) => access).map(({ id }) => id),
   ]);
   await assertBackupBodies(db, rows, activeVaultIds);
-  const referenced = await collectReferencedAttachments(rows, keys);
+  const referenced = await collectReferencedAttachments(rows, keys, activeVaultIds);
   const assets = await collectBackupAttachments({
     db,
     keys,
@@ -183,6 +208,12 @@ function isBackupPage(data: Backup, vaultId: string) {
     !!data.workspaces?.some((w) => w.id === vaultId && w.access)
   );
 }
+function isWritableBackupVault(data: Backup, workspaces: Workspace[], vaultId: string) {
+  if (data.bundle.vaults.some((vault) => vault.id === vaultId && vault.kind === "notes"))
+    return true;
+  const workspace = workspaces.find((w) => w.id === vaultId && w.access);
+  return Boolean(workspace && !workspace.revoked && workspace.role !== "viewer");
+}
 async function validateBackupPages(data: Backup, keys: Unlocked) {
   const crdt = await import("@/application/pages/page-crdt.client");
   for (const item of data.items) {
@@ -200,12 +231,29 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
   }
 }
 async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
-  if (!workspaces) return;
   const cached = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
-  await db.meta.put({
-    key: "workspaces",
-    value: [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))],
-  });
+  if (!workspaces) return cached;
+  const merged = [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))];
+  await db.meta.put({ key: "workspaces", value: merged });
+  return merged;
+}
+async function restoreMissingRecords(db: LocalStore, data: Backup, workspaces: Workspace[]) {
+  for (const item of data.items)
+    if (!(await db.items.get(item.id))) {
+      await db.items.put({ id: item.id, item, version: 0 });
+      if (isWritableBackupVault(data, workspaces, item.vaultId))
+        await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
+      await db.revisions.put({ id: item.revisionId, itemId: item.id, item });
+    }
+  for (const asset of data.attachments)
+    if (!(await db.attachments.get(asset.id))) {
+      await db.attachments.put({
+        id: asset.id,
+        asset,
+        uploaded: isWritableBackupVault(data, workspaces, asset.vaultId) ? 0 : 1,
+      });
+      await db.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${asset.id}`);
+    }
 }
 export async function restoreMissing(db: LocalStore, data: Backup) {
   await db.transaction(
@@ -220,19 +268,8 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
         );
       assertCompatible(existing, data.bundle);
       if (!existing) await db.meta.put({ key: "bundle", value: data.bundle });
-      await restoreWorkspaces(db, data.workspaces);
-      for (const item of data.items)
-        if (!(await db.items.get(item.id))) {
-          await db.items.put({ id: item.id, item, version: 0 });
-          if (isBackupPage(data, item.vaultId))
-            await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
-          await db.revisions.put({ id: item.revisionId, itemId: item.id, item });
-        }
-      for (const asset of data.attachments)
-        if (!(await db.attachments.get(asset.id))) {
-          await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
-          await db.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${asset.id}`);
-        }
+      const workspaces = await restoreWorkspaces(db, data.workspaces);
+      await restoreMissingRecords(db, data, workspaces);
     },
   );
 }

@@ -16,6 +16,7 @@ import {
   restore,
   rotate,
   save,
+  switchWorkspace,
   updatePage,
   updatePassword,
   uploadAttachment,
@@ -29,8 +30,10 @@ import {
   encryptAttachment,
   encryptItem,
   itemKey,
+  newWorkspace,
   setup,
   unlock,
+  unlockWorkspaces,
   encode,
 } from "../packages/crypto/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
@@ -48,7 +51,7 @@ it("restores missing pages and attachments into an empty store and queues them f
   await deleteAllAccountStores();
   useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
   await restore(text, initial.recoveryKey, true);
-  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 1 });
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 2 });
   expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(await currentDb().revisions.count()).toBe(1);
   expect((await currentDb().attachments.toArray())[0].uploaded).toBe(0);
@@ -366,4 +369,78 @@ it("locks and clears content when rotation fails", async () => {
   ).rejects.toThrow();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
   expect(await currentDb().bundle()).toEqual(initial.bundle);
+});
+
+it("restores viewer and revoked workspace pages without queueing them and displays viewer pages", async () => {
+  const personalVault = initial.bundle.vaults[0];
+  const viewerWorkspace = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Viewer team")),
+    role: "viewer" as const,
+  };
+  const revokedWorkspace = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Revoked team")),
+    role: "editor" as const,
+    revoked: true,
+  };
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [viewerWorkspace, revokedWorkspace]);
+  const viewerKey = requireValue(keys.get(viewerWorkspace.id));
+  const revokedKey = requireValue(keys.get(revokedWorkspace.id));
+
+  const personalPage = { ...createItem(), title: "Personal page" };
+  await save(personalPage);
+  const viewerPage = { ...createItem(), title: "Viewer page" };
+  const revokedPage = { ...createItem(), title: "Revoked page" };
+  const viewerItem = await encryptItem(viewerKey, viewerWorkspace.id, 1, viewerPage.id, viewerPage);
+  const revokedItem = await encryptItem(
+    revokedKey,
+    revokedWorkspace.id,
+    1,
+    revokedPage.id,
+    revokedPage,
+  );
+  const viewerAsset = await encryptAttachment(
+    viewerKey,
+    viewerWorkspace.id,
+    1,
+    new Uint8Array([7, 8]),
+  );
+  const revokedAsset = await encryptAttachment(
+    revokedKey,
+    revokedWorkspace.id,
+    1,
+    new Uint8Array([9, 10]),
+  );
+
+  await currentDb().meta.put({ key: "workspaces", value: [viewerWorkspace, revokedWorkspace] });
+  await currentDb().items.bulkPut([
+    { id: viewerItem.id, item: viewerItem, version: 1 },
+    { id: revokedItem.id, item: revokedItem, version: 1 },
+  ]);
+  await currentDb().attachments.bulkPut([
+    { id: viewerAsset.id, asset: viewerAsset, uploaded: 1 },
+    { id: revokedAsset.id, asset: revokedAsset, uploaded: 1 },
+  ]);
+
+  await lockVault();
+  await openVault(initial.recoveryKey, true);
+  const text = await backup(initial.recoveryKey, true);
+
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  await restore(text, initial.recoveryKey, true);
+
+  const queuedVaultIds = (await currentDb().queue.toArray()).map((entry) => entry.item.vaultId);
+  expect(queuedVaultIds).toEqual([personalVault.id]);
+  expect((await currentDb().attachments.get(viewerAsset.id))?.uploaded).toBe(1);
+  expect((await currentDb().attachments.get(revokedAsset.id))?.uploaded).toBe(1);
+  expect(useVault.getState().pending).toBe(1);
+
+  await switchWorkspace(viewerWorkspace.id);
+  expect(useVault.getState().items).toEqual([viewerPage]);
+  const remainingQueue = await currentDb().queue.toArray();
+  expect(remainingQueue.filter((entry) => entry.item.vaultId === viewerWorkspace.id)).toEqual([]);
+  expect(remainingQueue.filter((entry) => entry.item.vaultId === revokedWorkspace.id)).toEqual([]);
 });

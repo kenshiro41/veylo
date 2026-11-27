@@ -74,7 +74,7 @@ export class VaultSyncStatus {
     const [cursor, metadata, pending, pendingName, version] = await Promise.all([
       navigationCursor(store, vaultId),
       this.localMetadata(store),
-      store.queue.count(),
+      this.actions().pendingCount(),
       store.meta.get("workspaceNamePending"),
       selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
@@ -101,7 +101,7 @@ export class VaultSyncStatus {
     const [cursor, metadata, pending, pendingName, bundle] = await Promise.all([
       this.syncCursor(workspaceId),
       this.localMetadata(store),
-      store.queue.count(),
+      this.actions().pendingCount(),
       store.meta.get("workspaceNamePending"),
       store.bundle(),
     ]);

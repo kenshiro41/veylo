@@ -7,6 +7,7 @@ import {
   lockVault,
   movePage,
   openVault,
+  renameWorkspace,
   save,
   updatePage,
   syncNow,
@@ -367,4 +368,48 @@ it("refuses writes and moves while locked without changing persisted content", a
   await expect(save({ ...item, title: "locked write" })).rejects.toThrow("ロック");
   await expect(movePage(item.id, item.id, "before")).rejects.toThrow("ロック");
   expect(await currentDb().revisions.count()).toBe(1);
+});
+
+it("clears workspaceNamePending on online personal workspace rename so fetchWorkspaces keeps the latest name", async () => {
+  const personalId = requireValue(useVault.getState().workspaceId);
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get");
+  try {
+    onlineSpy.mockReturnValue(false);
+    await renameWorkspace("Offline Name");
+    expect(await currentDb().meta.get("workspaceNamePending")).toBeDefined();
+
+    onlineSpy.mockReturnValue(true);
+    let serverMetadata: unknown = null;
+    const putMetadata: unknown[] = [];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/workspaces/${personalId}` && init?.method === "PUT") {
+        if (typeof init.body !== "string") throw new Error("expected string body");
+        const body = v.parse(v.object({ metadata: v.unknown() }), JSON.parse(init.body));
+        serverMetadata = body.metadata;
+        putMetadata.push(body.metadata);
+        return Response.json({ ok: true });
+      }
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") {
+        return Response.json([
+          { id: personalId, ownerId: initial.bundle.id, metadata: serverMetadata },
+        ]);
+      }
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ session: testSession() });
+
+    await renameWorkspace("Online Name");
+    expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
+    expect(putMetadata).toHaveLength(1);
+
+    await syncNow();
+    expect(putMetadata).toHaveLength(1);
+    expect(useVault.getState().workspaces.find((w) => w.id === personalId)?.name).toBe(
+      "Online Name",
+    );
+  } finally {
+    onlineSpy.mockRestore();
+  }
 });

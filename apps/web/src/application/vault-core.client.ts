@@ -318,7 +318,15 @@ export class VaultCore {
       ? { id: workspace.id, keyVersion: workspace.keyVersion ?? 1, kind: "notes" as const }
       : this.personalVault();
   };
-  pendingCount = () => (this.runtime.store ? this.runtime.store.queue.count() : Promise.resolve(0));
+  pendingCount = async () => {
+    const store = this.runtime.store;
+    if (!store) return 0;
+    const [queued, attachments] = await Promise.all([
+      store.queue.count(),
+      store.attachments.where("uploaded").equals(0).count(),
+    ]);
+    return queued + attachments;
+  };
   conflictCount = () =>
     this.runtime.store
       ? this.runtime.store.conflicts

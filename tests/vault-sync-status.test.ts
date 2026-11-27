@@ -2,7 +2,12 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { save, switchWorkspace, syncNow, useVault, watchVault } from "@/application/vault.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
-import { encryptItem, encryptPageMetadata, newWorkspace } from "../packages/crypto/src/index";
+import {
+  encryptAttachment,
+  encryptItem,
+  encryptPageMetadata,
+  newWorkspace,
+} from "../packages/crypto/src/index";
 import {
   keyBundleSchema,
   navigationEvent,
@@ -220,3 +225,41 @@ it("checks history when a saved ACK is newer than the server head and the pull c
     stop();
   }
 });
+
+it.each([false, true])(
+  "triggers sync on WS status when db.queue is empty but an unuploaded attachment exists (selective=%s)",
+  async (selective) => {
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await cloud();
+    const vaultId = personalWorkspace().id;
+    const key = requireValue(initial.keys.get(vaultId));
+    const asset = await encryptAttachment(key, vaultId, 1, new Uint8Array([1, 2, 3]));
+    await currentDb().attachments.put({ id: asset.id, asset, uploaded: 0 });
+    expect(await currentDb().queue.count()).toBe(0);
+
+    const uploaded: string[] = [];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/files/${asset.id}` && init?.method === "PUT") {
+        uploaded.push(path);
+        return Response.json({ ok: true });
+      }
+      if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
+      return Response.json({}, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const { send, stop } = watch();
+    try {
+      const base = await status(0, [personalWorkspace()]);
+      send(selective ? { ...base, selective: true } : base);
+      await expect
+        .poll(async () => (await currentDb().attachments.get(asset.id))?.uploaded)
+        .toBe(1);
+      expect(uploaded).toEqual([`/api/files/${asset.id}`]);
+      await expect.poll(() => useVault.getState().pending).toBe(0);
+    } finally {
+      stop();
+      onlineSpy.mockRestore();
+    }
+  },
+);
