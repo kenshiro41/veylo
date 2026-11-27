@@ -162,7 +162,11 @@ if (import.meta.main) {
   try {
     await deploy(resolve(import.meta.dir, ".."));
   } catch (error) {
-    console.error(String(error instanceof Error ? error.message : error) + "\n");
+    const message =
+      error instanceof v.ValiError
+        ? "デプロイ設定または Cloudflare API 応答の形式が不正です。"
+        : String(error instanceof Error ? error.message : error);
+    console.error(message + "\n");
     process.exitCode = 1;
   }
 }
