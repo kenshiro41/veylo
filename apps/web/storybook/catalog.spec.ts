@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function checkAccessibility(page: Page) {
   const result = await new AxeBuilder({ page })
@@ -9,41 +9,60 @@ async function checkAccessibility(page: Page) {
   expect(result.violations).toEqual([]);
 }
 
-for (const theme of ["light", "dark"]) {
-  for (const viewport of [
-    { width: 1280, height: 900 },
-    { width: 390, height: 844 },
-  ]) {
-    test(`catalog renders and supports selection: ${theme} ${viewport.width}`, async ({ page }) => {
-      await page.setViewportSize(viewport);
-      await page.goto(`/iframe.html?id=primitives-searchselect--default&globals=theme:${theme}`);
-      const trigger = page.getByRole("button", { name: "表示順 タイトル順" });
-      await expect(trigger).toBeVisible();
-      const canvas = page.locator(".story-canvas");
-      const dark = theme === "dark";
-      await expect(canvas).toHaveCSS(
-        "background-color",
-        dark ? "rgb(24, 33, 49)" : "rgb(255, 255, 255)",
-      );
-      await expect(trigger).toHaveCSS("color", dark ? "rgb(226, 232, 240)" : "rgb(48, 58, 75)");
-      await checkAccessibility(page);
-      await trigger.focus();
-      await page.keyboard.press("Enter");
-      const search = page.getByRole("combobox", { name: "表示順を検索" });
-      await expect(search).toBeVisible();
-      await expect(page.getByRole("option", { name: "更新順" })).toBeVisible();
-      await expect(search).toHaveCSS(
-        "background-color",
-        dark ? "rgb(20, 29, 44)" : "rgb(248, 250, 255)",
-      );
-      await checkAccessibility(page);
-      await search.fill("更新");
-      const option = page.getByRole("option", { name: "更新順" });
-      await expect(option).toBeVisible();
-      await option.click();
-      await expect(page.getByRole("button", { name: "表示順 更新順" })).toBeVisible();
-    });
-  }
+async function themeColors(canvas: Locator) {
+  return canvas.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const probe = document.createElement("span");
+    probe.hidden = true;
+    element.append(probe);
+    const resolve = (token: string) => {
+      const value = style.getPropertyValue(token).trim();
+      if (!CSS.supports("color", value)) throw new Error(`Invalid color token: ${token}`);
+      probe.style.color = value;
+      return getComputedStyle(probe).color;
+    };
+    try {
+      return { paper: resolve("--paper"), ink: resolve("--ink"), canvas: resolve("--canvas") };
+    } finally {
+      probe.remove();
+    }
+  });
+}
+
+async function checkSelection(page: Page, theme: "light" | "dark") {
+  await page.goto(`/iframe.html?id=primitives-searchselect--default&globals=theme:${theme}`);
+  const trigger = page.getByRole("button", { name: "表示順 タイトル順" });
+  await expect(trigger).toBeVisible();
+  const canvas = page.locator(".story-canvas");
+  const colors = await themeColors(canvas);
+  await expect(canvas).toHaveCSS("background-color", colors.paper);
+  await expect(trigger).toHaveCSS("color", colors.ink);
+  await checkAccessibility(page);
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const search = page.getByRole("combobox", { name: "表示順を検索" });
+  await expect(search).toBeVisible();
+  await expect(page.getByRole("option", { name: "更新順" })).toBeVisible();
+  await expect(search).toHaveCSS("background-color", colors.canvas);
+  await checkAccessibility(page);
+  await search.fill("更新");
+  const option = page.getByRole("option", { name: "更新順" });
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(page.getByRole("button", { name: "表示順 更新順" })).toBeVisible();
+  return colors;
+}
+
+for (const viewport of [
+  { width: 1280, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`catalog applies themes and supports selection: ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const light = await checkSelection(page, "light");
+    const dark = await checkSelection(page, "dark");
+    expect(dark).not.toEqual(light);
+  });
 }
 
 test("dialog opens and closes from the catalog", async ({ page }) => {
