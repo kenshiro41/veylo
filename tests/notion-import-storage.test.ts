@@ -1,6 +1,5 @@
-import * as v from "valibot";
-import { recordSchema } from "../packages/shared/src/index";
 import { zipSync, strToU8 } from "fflate";
+import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import {
@@ -14,6 +13,7 @@ import {
   useVault,
   attachmentUrl,
 } from "@/application/vault.client";
+import { recordSchema } from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { notionZip, png } from "./fixtures/notion-export";
