@@ -5,6 +5,7 @@ import {
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
 import {
+  type RegistrationControl,
   RegistrationIncompleteError,
   registerPasskey,
   withSessionChange,
@@ -60,26 +61,28 @@ export class VaultCreation {
     recoveryKey: string,
     passkeyName?: string,
     accountLabel?: string,
-    signal?: AbortSignal,
+    control?: RegistrationControl,
   ) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
     let registered = false;
     try {
-      await withSessionChange(() =>
-        this.createInitialVault(async () => {
-          signal?.throwIfAborted();
-          const result = await this.registerNewVault(
-            recoveryKey,
-            passkeyName,
-            accountLabel,
-            signal,
-          );
-          registered = true;
-          return result;
-        }),
+      await withSessionChange(
+        () =>
+          this.createInitialVault(async () => {
+            control?.signal?.throwIfAborted();
+            const result = await this.registerNewVault(
+              recoveryKey,
+              passkeyName,
+              accountLabel,
+              control,
+            );
+            registered = true;
+            return result;
+          }),
+        control?.signal,
       );
     } catch (error) {
-      if (registered && signal) throw new RegistrationIncompleteError();
+      if (registered) throw new RegistrationIncompleteError("registered");
       throw error;
     }
     this.runtime.lockChannel?.postMessage("session");
@@ -124,7 +127,7 @@ export class VaultCreation {
     recoveryKey: string,
     passkeyName?: string,
     accountLabel?: string,
-    signal?: AbortSignal,
+    control?: RegistrationControl,
   ) {
     const initial = await setupVault(recoveryKey);
     let registered = false;
@@ -156,7 +159,7 @@ export class VaultCreation {
           };
         },
         passkeyName,
-        { signal },
+        { kind: "new-vault", ...control },
       );
       registered = true;
       if (session.userId !== initial.bundle.id || !session.approved)
@@ -176,7 +179,7 @@ export class VaultCreation {
       };
     } catch (error) {
       initial.keys.clear();
-      if (registered && signal) throw new RegistrationIncompleteError();
+      if (registered) throw new RegistrationIncompleteError("registered");
       throw error;
     } finally {
       initial.vakBytes.fill(0);
