@@ -1,11 +1,11 @@
 import { afterEach, expect, it } from "vite-plus/test";
+import { derToP1363 } from "@/application/account/local-passkeys-verify.client";
 import {
   clearLocalChallenges,
   consumeLocalChallenge,
   issueLocalChallenge,
   sanitizeAccountLabel,
 } from "@/application/account/local-passkeys.client";
-import { derToP1363 } from "@/application/account/local-passkeys-verify.client";
 
 afterEach(clearLocalChallenges);
 
