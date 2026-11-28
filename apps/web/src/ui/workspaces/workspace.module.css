@@ -213,6 +213,7 @@
 }
 
 @media (pointer: coarse) {
+  .syncButton,
   .conflictChip {
     min-height: 44px;
   }

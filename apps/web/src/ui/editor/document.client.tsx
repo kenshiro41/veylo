@@ -68,7 +68,7 @@ export default function Document({
   const docReady = usePageDocumentReady(item?.id, loading);
   if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
   return (
-    <article className={`document ${styles.document}`} data-testid="document">
+    <article className={styles.document} data-testid="document">
       <div className={styles.headerRow}>
         <PageIcon item={item} readOnly={readOnly} />
         <DocumentActions item={item} panel={panel} readOnly={readOnly} />
@@ -135,8 +135,15 @@ function DocumentActions({
           onClick={favorite}
         />
       )}
-      <IconButton name="history" label="変更履歴" onClick={history} />
-      {!readOnly && <IconButton name="trash" label="削除" onClick={remove} />}
+      <IconButton
+        name="history"
+        label="変更履歴"
+        className={styles.actionButton}
+        onClick={history}
+      />
+      {!readOnly && (
+        <IconButton name="trash" label="削除" className={styles.actionButton} onClick={remove} />
+      )}
     </div>
   );
 }

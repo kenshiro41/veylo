@@ -37,12 +37,12 @@
   gap: 2px;
 }
 
-.actions :global(.icon-button) {
+.actions .actionButton {
   width: 32px;
   height: 32px;
 }
 
-.actions :global(.icon-button) svg {
+.actions .actionButton svg {
   width: 15px;
   height: 15px;
 }
@@ -197,7 +197,7 @@
 }
 
 @media (pointer: coarse) {
-  .actions :global(.icon-button) {
+  .actions .actionButton {
     width: 44px;
     height: 44px;
   }

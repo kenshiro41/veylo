@@ -21,11 +21,11 @@ import { usePageLinks } from "@/ui/hooks/use-page-links";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type Panel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
+import { IconButton } from "@/ui/primitives/icon-button.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
 import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
-import iconStyles from "@/ui/primitives/icon-button.module.css";
 import syncPopupStyles from "@/ui/workspaces/sync-status.module.css";
 import styles from "@/ui/workspaces/workspace.module.css";
 
@@ -83,17 +83,14 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
     useWorkspaceLayout(panel);
   const { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu } = menu;
   const menuTrigger = compact && (
-    <button
+    <IconButton
       ref={menuButton}
-      type="button"
-      className={`icon-button ${iconStyles.iconButton}`}
-      aria-label="メニュー"
+      name="menu"
+      label="メニュー"
       aria-controls="workspace-sidebar"
       aria-expanded={menuOpen}
       onClick={openMenu}
-    >
-      <Icon name="menu" />
-    </button>
+    />
   );
   return (
     <div className={styles.workspace} data-testid="workspace" style={style}>
@@ -104,15 +101,12 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
       >
         <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
           {menuOpen ? (
-            <button
+            <IconButton
               ref={closeButton}
-              type="button"
-              className={`icon-button ${iconStyles.iconButton}`}
-              aria-label="メニューを閉じる"
+              name="close"
+              label="メニューを閉じる"
               onClick={closeMenu}
-            >
-              <Icon name="close" />
-            </button>
+            />
           ) : null}
         </Sidebar>
       </aside>
@@ -257,11 +251,14 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
     return (
       <PopoverProvider placement="bottom-end">
         <PopoverDisclosure
-          className={`icon-button ${styles.syncStatusTrigger} ${iconStyles.iconButton}`}
-          aria-label={`同期ステータス（${status.label}）`}
-        >
-          <Icon name={status.conflicts ? "alert" : status.icon} />
-        </PopoverDisclosure>
+          render={
+            <IconButton
+              name={status.conflicts ? "alert" : status.icon}
+              label={`同期ステータス（${status.label}）`}
+              className={styles.syncStatusTrigger}
+            />
+          }
+        />
         <Popover
           aria-label="同期ステータス"
           portal={false}

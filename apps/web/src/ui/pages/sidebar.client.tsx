@@ -145,8 +145,18 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
           )}
           {!readOnly && (
             <div className={styles.sectionActions}>
-              <IconButton name="download" label="Notionからインポート" onClick={openImport} />
-              <IconButton name="plus" label="ページを追加" onClick={createPage} />
+              <IconButton
+                name="download"
+                label="Notionからインポート"
+                className={styles.sectionActionButton}
+                onClick={openImport}
+              />
+              <IconButton
+                name="plus"
+                label="ページを追加"
+                className={styles.sectionActionButton}
+                onClick={createPage}
+              />
             </div>
           )}
         </div>

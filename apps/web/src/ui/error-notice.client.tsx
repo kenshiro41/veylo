@@ -24,7 +24,12 @@ export function ErrorNotice() {
         <div ref={notice} popover="manual" role="alert" className={styles.toast}>
           <Icon name="shield" />
           <span>{error}</span>
-          <IconButton name="close" label="エラーを閉じる" onClick={dismissError} />
+          <IconButton
+            name="close"
+            label="エラーを閉じる"
+            className={styles.closeButton}
+            onClick={dismissError}
+          />
         </div>
       )}
     </div>

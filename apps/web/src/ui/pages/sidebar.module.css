@@ -138,12 +138,12 @@
   gap: 2px;
 }
 
-.sectionActions :global(.icon-button) {
+.sectionActions .sectionActionButton {
   width: 24px;
   height: 24px;
 }
 
-.sectionActions :global(.icon-button) svg {
+.sectionActions .sectionActionButton svg {
   width: 14px;
   height: 14px;
 }
@@ -326,7 +326,7 @@
     font-size: var(--text-base);
   }
 
-  .sectionActions :global(.icon-button) {
+  .sectionActions .sectionActionButton {
     width: 44px;
     height: 44px;
   }

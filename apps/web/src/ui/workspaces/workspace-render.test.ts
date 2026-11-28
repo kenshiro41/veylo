@@ -202,16 +202,9 @@ it("disables the desktop sync button when offline or unable to retry", () => {
 });
 
 it("keeps the conflict button at least 44px tall inside the compact sync popover", async () => {
-  const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
-    matches: query === "(max-width: 960px)",
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }));
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(390, 844);
   try {
     mountWorkspace();
     flushSync(() => useVault.setState({ conflicts: 2 }));
@@ -222,6 +215,6 @@ it("keeps the conflict button at least 44px tall inside the compact sync popover
     expect(conflictButton?.textContent).toBe("2件の競合");
     expect(conflictButton?.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   } finally {
-    matchMediaSpy.mockRestore();
+    await page.viewport(previousWidth, previousHeight);
   }
 });
