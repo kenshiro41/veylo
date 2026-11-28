@@ -1,6 +1,7 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -18,8 +19,13 @@ if (mode !== undefined && mode !== "update" && mode !== "rebaseline") {
   throw new Error("Unknown visual test mode");
 }
 
-function run(args: string[], cwd = root) {
-  const result = Bun.spawnSync(args, { cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+function run(args: string[]) {
+  const result = Bun.spawnSync(args, {
+    cwd: root,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
   if (result.exitCode !== 0) throw new Error(`${args[0]} failed (${result.exitCode})`);
 }
 
@@ -32,9 +38,10 @@ function stageSource(directory: string) {
   for (const path of new Set(result.stdout.toString().split("\0").filter(Boolean))) {
     const source = join(root, path);
     if (!existsSync(source)) continue;
+    if (!lstatSync(source).isFile()) throw new Error(`Expected regular project file: ${path}`);
     const target = join(directory, path);
     mkdirSync(dirname(target), { recursive: true });
-    cpSync(source, target, { dereference: true });
+    cpSync(source, target);
   }
 }
 
@@ -66,7 +73,9 @@ function publishBaselines(directory: string) {
       throw error;
     }
   } finally {
-    rmSync(staging, { recursive: true, force: true });
+    if (existsSync(target) || !existsSync(previous)) {
+      rmSync(staging, { recursive: true, force: true });
+    }
   }
 }
 
@@ -75,6 +84,9 @@ const output = join(root, "test-results/visual-container");
 try {
   stageSource(directory);
   if (mode === "rebaseline") rmSync(join(directory, snapshots), { recursive: true, force: true });
+  const buildContext = join(directory, ".docker-build");
+  mkdirSync(buildContext);
+  cpSync(join(directory, "tests/e2e/visual.Dockerfile"), join(buildContext, "Dockerfile"));
   run([
     "docker",
     "build",
@@ -82,9 +94,7 @@ try {
     "linux/amd64",
     "-t",
     image,
-    "-f",
-    join(directory, "tests/e2e/visual.Dockerfile"),
-    directory,
+    buildContext,
   ]);
   const update = mode === undefined ? "none" : "all";
   run([
