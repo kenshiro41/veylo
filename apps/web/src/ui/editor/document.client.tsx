@@ -132,6 +132,7 @@ function DocumentActions({
           name="star"
           label="お気に入りに切り替え"
           active={item.favorite}
+          className={styles.actionButton}
           onClick={favorite}
         />
       )}

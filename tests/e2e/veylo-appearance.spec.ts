@@ -80,8 +80,8 @@ for (const blockColor of [true, false]) {
       blockColor
         ? paragraphs.nth(index).locator("..")
         : paragraphs.nth(index).locator('[data-style-type="backgroundColor"]').first();
-    await expect(text(0)).toHaveCSS("color", "rgb(224, 62, 62)");
-    await expect(background(0)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+    await expect(text(0)).toHaveCSS("color", "rgb(185, 28, 28)");
+    await expect(background(0)).toHaveCSS("background-color", "rgb(254, 252, 232)");
     await paragraphs.first().click();
     await page.keyboard.press("ControlOrMeta+a");
     const toolbar = page.locator(".bn-formatting-toolbar");
@@ -100,8 +100,8 @@ for (const blockColor of [true, false]) {
     await page.keyboard.type("soft break");
     await expect(paragraphs).toHaveCount(4);
     for (const index of [0, 1, 3]) {
-      await expect(text(index)).toHaveCSS("color", "rgb(224, 62, 62)");
-      await expect(background(index)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+      await expect(text(index)).toHaveCSS("color", "rgb(185, 28, 28)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(254, 252, 232)");
     }
     await page.getByRole("button", { name: "ロック", exact: true }).click();
     await page.reload();
@@ -112,13 +112,13 @@ for (const blockColor of [true, false]) {
       .click();
     await expect(paragraphs.nth(3)).toContainText("soft break");
     for (const index of [0, 1, 3]) {
-      await expect(text(index)).toHaveCSS("color", "rgb(224, 62, 62)");
-      await expect(background(index)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+      await expect(text(index)).toHaveCSS("color", "rgb(185, 28, 28)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(254, 252, 232)");
     }
     await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
     for (const index of [0, 1, 3]) {
-      await expect(text(index)).toHaveCSS("color", "rgb(236, 64, 64)");
-      await expect(background(index)).toHaveCSS("background-color", "rgb(181, 139, 0)");
+      await expect(text(index)).toHaveCSS("color", "rgb(252, 165, 165)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(53, 46, 21)");
     }
   });
 }
