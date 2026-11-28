@@ -54,9 +54,11 @@ export interface VaultState {
   syncStatus: string;
   session: Session | null;
   accountId?: string;
+  accountKind?: "cloud" | "local";
   hasLocalVault: boolean;
   pendingLogout: boolean;
   deviceFingerprint?: string;
+  deviceRevoked?: boolean;
   approvalNotice?: string;
   approvalRequest?: ApprovalRequest;
   revocationRotation?: { userId: string; deviceId: string; notesKeyVersion?: number };
@@ -90,12 +92,12 @@ export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "wor
 }
 
 export function isCloudAccount(
-  state: Pick<VaultState, "session" | "accountId" | "bundle" | "pendingKeys">,
+  state: Pick<VaultState, "session" | "accountId" | "accountKind" | "bundle" | "pendingKeys">,
 ) {
-  if (state.session || state.bundle?.passkeyAccess || state.pendingKeys?.bundle.passkeyAccess)
-    return true;
+  if (state.session || state.pendingKeys || state.accountKind === "cloud") return true;
+  if (state.accountKind === "local") return false;
   if (!state.accountId) return false;
-  if (!state.bundle && !state.pendingKeys) return true;
+  if (!state.bundle) return true;
   return readAccountRegistry().accounts.some(
     (entry) => entry.id === state.accountId && entry.kind === "cloud",
   );
@@ -151,6 +153,7 @@ export class VaultRuntime {
   dirtyPages = new Map<string, number>();
   editSequence = 0;
   releaseEditorLock: (() => void) | undefined;
+  editorLockReleased?: Promise<void>;
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");

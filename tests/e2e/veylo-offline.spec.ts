@@ -1,10 +1,30 @@
 import { test, expect } from "@playwright/test";
 import * as v from "valibot";
 import { deviceSchema } from "../../packages/shared/src/index";
-import { registerFixtureHooks, master, createVault, api, passkey, register } from "./veylo.fixture";
+import {
+  registerFixtureHooks,
+  createVault,
+  chooseLocalVault,
+  api,
+  human,
+  passkey,
+  register,
+  unlockPasskey,
+} from "./veylo.fixture";
 registerFixtureHooks();
 test("メモ編集・階層・検索・暗号化保存・オフライン解除・履歴", async ({ page, context }) => {
-  await createVault(page);
+  await page.goto("/");
+  await passkey(page, true);
+  await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
+  const apiRequests: string[] = [];
+  await page.route("**/api/**", async (route) => {
+    apiRequests.push(route.request().url());
+    await route.continue();
+  });
+  await chooseLocalVault(page);
+  const recovery = await page.locator(".recovery-key").innerText();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await expect(page.locator(".bn-editor")).toBeVisible();
   await page.getByLabel("ページタイトル").fill("秘密のプロジェクト");
   await page.getByRole("button", { name: "タグ", exact: true }).click();
@@ -15,13 +35,15 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   await page.locator(".bn-editor").press("Enter");
   await page.keyboard.type("offline private memo");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("offline private memo", { exact: true })).toHaveCount(0);
   await context.setOffline(true);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("秘密のプロジェクト");
   await expect(page.locator(".bn-editor")).toContainText("offline private memo");
+  expect(apiRequests).toEqual([]);
   await page.getByRole("button", { name: "ページを追加", exact: true }).click();
   await page.getByLabel("ページタイトル").fill("子ページ");
   await page.getByRole("button", { name: /^親ページ / }).click();
@@ -69,16 +91,16 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   );
   expect(persisted).not.toContain("秘密のプロジェクト");
   expect(persisted).not.toContain("offline private memo");
-  expect(persisted).not.toContain(master);
+  expect(persisted).not.toContain(recovery);
   await context.setOffline(false);
 });
 test("メモ専用保管庫の暗号化バックアップと復元", async ({ page, browser }) => {
-  await createVault(page);
+  const recovery = await createVault(page);
   await expect(page.getByRole("navigation", { name: "保管庫" })).not.toContainText("パスワード");
   await page.getByLabel("ページタイトル").fill("Private note");
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await expect(page.getByText(/^端末内の暗号文 約 .* MiB · 書き出し上限 64 MiB$/)).toBeVisible();
-  await page.getByLabel("マスターパスワードで確認").fill(master);
+  await page.getByLabel("復旧キーで確認", { exact: true }).fill(recovery);
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "バックアップを書き出す", exact: true }).click();
   const download = await downloading;
@@ -90,7 +112,7 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
   await restored.getByText("別の方法を使用", { exact: true }).click();
   await restored.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
   await restored.getByLabel("バックアップファイル").setInputFiles(path);
-  await restored.getByRole("dialog").getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await restored.getByRole("dialog").getByLabel("復旧キー", { exact: true }).fill(recovery);
   await restored.getByRole("button", { name: "検証して復元", exact: true }).click();
   await expect(restored.getByLabel("ページタイトル")).toHaveValue("Private note");
   await expect(restored.getByRole("dialog")).not.toBeVisible();
@@ -98,6 +120,23 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
     "パスワード",
   );
   await clean.close();
+});
+test("同期有効化後はオフラインでもPRFパスキーで保管庫を解除できる", async ({ page, context }) => {
+  const recovery = await createVault(page);
+  await human(page);
+  await passkey(page, true);
+  await register(page, recovery);
+  await page.getByLabel("ページタイトル").fill("Offline Synced Passkey Note");
+  await page.locator(".sync-button").click();
+  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await context.setOffline(true);
+  await expect(
+    page.getByRole("button", { name: "パスキーで解除（オフライン）", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "パスキーで解除（オフライン）", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("Offline Synced Passkey Note");
+  await context.setOffline(false);
 });
 test("セッション失効・ログアウト後も同じパスキーで再ログインし、最後の承認済み端末を保護する", async ({
   page,

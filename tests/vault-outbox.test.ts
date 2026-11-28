@@ -9,7 +9,8 @@ import {
   checkApproval,
   closeAccountStore,
   connectKeys,
-  createVault,
+  createLocalVault,
+  generateRecoveryKey,
   history,
   initialize,
   lockVault,
@@ -28,8 +29,18 @@ import { type Mutation, type SyncEvent, mutationSchema } from "../packages/share
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
 import { syncEvent } from "./fixtures/encrypted";
+import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
-import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
+const authenticator = new VirtualPasskeyAuthenticator();
+vi.mock("@simplewebauthn/browser", () => ({
+  startRegistration: vi.fn((input: Parameters<typeof authenticator.registerInput>[0]) =>
+    authenticator.registerInput(input),
+  ),
+  startAuthentication: vi.fn((input: Parameters<typeof authenticator.authenticateInput>[0]) =>
+    authenticator.authenticateInput(input),
+  ),
+}));
 registerFixtureHooks();
 it.each(["coalesced", "in-flight", "legacy in-flight"])(
   "keeps coalesced history ordered across sync (%s)",
@@ -94,21 +105,21 @@ it("persists reordering and treats already ordered moves as a no-op", async () =
   expect(await currentDb().revisions.count()).toBe(2);
   await movePage(b.id, a.id, "before");
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(orderedPages(useVault.getState().items).map((item) => item.id)).toEqual([b.id, a.id]);
   expect(await currentDb().revisions.count()).toBe(3);
 });
-it("rejects an incorrect password and clears decrypted state after encountering corrupted stored data", async () => {
+it("rejects an incorrect recovery key and clears decrypted state after encountering corrupted stored data", async () => {
   await save(createItem());
   await lockVault();
-  await expect(openVault("wrong password")).rejects.toThrow();
+  await expect(openVault("wrong recovery key")).rejects.toThrow();
   expect(useVault.getState().phase).toBe("locked");
   const row = (await currentDb().items.toArray())[0];
   await currentDb().items.put({
     ...row,
     item: { ...row.item, content: { ...row.item.content, data: "AAAA" } },
   });
-  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow();
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
 });
 it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking", async (kind) => {
@@ -123,13 +134,13 @@ it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking
   );
   await currentDb().items.put({ id: item.id, item: encrypted, version: 0 });
   await lockVault();
-  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow(
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow(
     kind === "unknown-vault" ? "不正な保管庫" : "識別情報",
   );
   expect(useVault.getState().items).toEqual([]);
 });
 it("keeps an existing vault when creation is requested again", async () => {
-  await expect(createVault(password)).rejects.toThrow("既に作成");
+  await expect(createLocalVault(generateRecoveryKey())).rejects.toThrow("既に作成");
   expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(useVault.getState().phase).toBe("locked");
 });
@@ -148,7 +159,7 @@ it.each(["meta", "items", "queue", "revisions"] as const)(
     const unsubscribe = useVault.subscribe((state) => phases.push(state.phase));
     store[table].hook("creating", fail);
     try {
-      await expect(createVault(password)).rejects.toThrow("disk full");
+      await expect(createLocalVault(generateRecoveryKey())).rejects.toThrow("disk full");
     } finally {
       store[table].hook("creating").unsubscribe(fail);
       unsubscribe();
@@ -175,17 +186,18 @@ it.each(["meta", "items", "queue", "revisions"] as const)(
       expect(lock).not.toBeNull();
     });
     const retrySpy = vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => targetId);
-    const recoveryKey = await createVault(password).finally(() => {
+    const recoveryKey = generateRecoveryKey();
+    await createLocalVault(recoveryKey).finally(() => {
       retrySpy.mockImplementation(randomUuid);
     });
     const bundle = requireValue(await currentDb().bundle());
-    expect((await unlock(bundle, recoveryKey, true)).has(bundle.vaults[0].id)).toBe(true);
+    expect((await unlock(bundle, recoveryKey)).has(bundle.vaults[0].id)).toBe(true);
     expect(useVault.getState()).toMatchObject({ phase: "open", pending: 1 });
     await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
       expect(lock).toBeNull();
     });
     await lockVault();
-    await openVault(recoveryKey, true);
+    await openVault(recoveryKey);
     expect(useVault.getState().items).toEqual([
       expect.objectContaining({ title: "使い方" }) as unknown,
     ]);
@@ -206,7 +218,7 @@ it("initializes for local use when unauthenticated and does not bind a different
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
   await initialize();
   expect(useVault.getState().phase).toBe("setup");
-  await expect(openVault(password)).resolves.toBeUndefined();
+  await expect(openVault(initial.recoveryKey)).resolves.toBeUndefined();
 });
 it("loads remote keys, rejects rollback and substitution, and locks after a key change", async () => {
   await currentDb().meta.put({ key: "keyVersion", value: 2 });
@@ -216,7 +228,7 @@ it("loads remote keys, rejects rollback and substitution, and locks after a key 
   await expect(connectKeys()).rejects.toThrow("別の保管庫");
   const changed = {
     ...initial.bundle,
-    kdf: { ...initial.bundle.kdf, salt: "AAAAAAAAAAAAAAAAAAAAAA" },
+    vaults: [{ ...initial.bundle.vaults[0], master: initial.bundle.vaults[0].recovery }],
   };
   mockApi(() => ({ bundle: changed, version: 2 }));
   await expect(connectKeys()).rejects.toThrow("差し替え");
@@ -247,8 +259,8 @@ it("leaves the local key bundle alone when the server responds with an empty bun
   expect((await currentDb().meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it("keeps the vault unlocked when remote keys differ only in JSON property order", async () => {
-  const { v: bundleVersion, id, kdf, vaults } = initial.bundle;
-  mockApi(() => ({ bundle: { vaults, kdf, id, v: bundleVersion }, version: 1 }));
+  const { v: bundleVersion, id, kdf, vaults, passkeyAccess } = initial.bundle;
+  mockApi(() => ({ bundle: { vaults, passkeyAccess, kdf, id, v: bundleVersion }, version: 1 }));
   await connectKeys();
   expect(useVault.getState().phase).toBe("open");
   await save(createItem());
@@ -265,9 +277,9 @@ it("stages a first remote bundle and commits it only when the new device can unl
     phase: "locked",
     pendingKeys: { bundle: initial.bundle },
   });
-  await expect(openVault("incorrect password")).rejects.toThrow();
+  await expect(openVault("incorrect recovery key")).rejects.toThrow();
   expect(await currentDb().bundle()).toBeUndefined();
-  await openVault(password);
+  await openVault(initial.recoveryKey);
   expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(useVault.getState()).toMatchObject({
     phase: "open",

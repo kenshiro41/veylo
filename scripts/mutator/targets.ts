@@ -99,8 +99,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 15,
     file: "packages/crypto/src/primitives.ts",
-    legacyFrom: "salt.length !== KDF_SALT_BYTES",
-    match: { mutator: "ConditionalExpression", original: "salt.length !== KDF_SALT_BYTES", replacement: "false" },
+    legacyFrom: "if (encode(bytes) !== value)",
+    match: { mutator: "ConditionalExpression", original: "encode(bytes) !== value", replacement: "false" },
   },
   {
     id: 16,
@@ -111,8 +111,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 17,
     file: "packages/crypto/src/index.ts",
-    legacyFrom: "password.length < 12",
-    match: { mutator: "NumericBoundary", original: "12", replacement: "11" },
+    legacyFrom: "prf.length !== 32",
+    match: { mutator: "ConditionalExpression", original: "prf.length !== 32", replacement: "false" },
   },
   {
     id: 18,

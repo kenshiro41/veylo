@@ -1,78 +1,110 @@
+import { parse } from "valibot";
 import { expect, it, vi } from "vite-plus/test";
+import { encryptedItemSchema, keyBundleSchema } from "@veylo/shared";
+import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
+import { legacyRecoveryKey } from "./crypto.fixture";
 import {
   addPasskeyWrapWithAccessKey,
-  changePassword,
   createBackup,
   decryptItem,
   derivePasskeyKey,
-  enablePasskeyAccess,
-  encryptItem,
+  enableDeviceKeyAccess,
   generateRecoveryKey,
   itemKey,
-  rotateVault,
+  removePasskeyWrap,
+  rotateVaultWithNewAccessKey,
   seal,
-  setup,
-  setupSyncedVault,
+  setupVault,
   unlock,
   unlockWithPasskey,
   verifyBackup,
 } from "./index";
 
-const password = "correct master password for migration";
 async function credential(id: string, prf = crypto.getRandomValues(new Uint8Array(32))) {
   return { id, key: await derivePasskeyKey(prf, id) };
 }
 
-it("keeps previous generations and recovery backups readable and replaces password wraps", async () => {
-  const initial = await setup(password);
-  const vault = initial.bundle.vaults[0];
-  const legacy = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
-  const keys = await unlock(legacy, password);
+it("keeps previous generations and recovery backups readable and migrates legacy KDF wraps", async () => {
+  const legacyBundle = parse(keyBundleSchema, legacyBackup.bundle);
+  const keys = await unlock(legacyBundle, legacyRecoveryKey);
+  const vault = legacyBundle.vaults[0];
   const first = await credential("first");
-  const next = await enablePasskeyAccess(legacy, initial.recoveryKey, first, keys);
+  const { bundle: next, vakBytes } = await enableDeviceKeyAccess(
+    legacyBundle,
+    legacyRecoveryKey,
+    keys,
+    first,
+  );
+  vakBytes.fill(0);
   expect(next.kdf).toBeNull();
-  await expect(unlock(next, password)).rejects.toThrow("パスキー");
-  await expect(changePassword(next, initial.recoveryKey, password, true)).rejects.toThrow(
-    "変更できません",
-  );
-  const historical = await encryptItem(
-    itemKey(keys, { vaultId: vault.id, keyVersion: 1 }),
-    vault.id,
-    1,
-    crypto.randomUUID(),
-    { text: "before rotation" },
-  );
+  const historical = parse(encryptedItemSchema, legacyBackup.items[0]);
   const opened = await unlockWithPasskey(next, first);
-  expect(await decryptItem(itemKey(opened, historical), historical)).toEqual({
-    text: "before rotation",
+  expect(await decryptItem(itemKey(opened, historical), historical)).toMatchObject({
+    title: "旧メモ",
   });
   const second = await credential("second");
-  const added = await enablePasskeyAccess(next, initial.recoveryKey, second, keys);
-  const rotated = await rotateVault(added, vault.id, "", initial.recoveryKey);
-  const restoredKeys = await unlockWithPasskey(rotated, second);
-  expect(await decryptItem(itemKey(restoredKeys, historical), historical)).toEqual({
-    text: "before rotation",
+  const { bundle: added, vakBytes: addedVak } = await enableDeviceKeyAccess(
+    next,
+    legacyRecoveryKey,
+    opened,
+    second,
+  );
+  addedVak.fill(0);
+  const rotated = await rotateVaultWithNewAccessKey(added, vault.id, legacyRecoveryKey, second);
+  rotated.vakBytes.fill(0);
+  const restoredKeys = await unlockWithPasskey(rotated.bundle, second);
+  expect(await decryptItem(itemKey(restoredKeys, historical), historical)).toMatchObject({
+    title: "旧メモ",
   });
-  const backup = await createBackup(rotated, restoredKeys, [historical], []);
-  expect((await verifyBackup(backup, initial.recoveryKey, true)).backup).toEqual(backup);
-  expect(await unlockWithPasskey(rotated, first)).toBeInstanceOf(Map);
+  const backup = await createBackup(rotated.bundle, restoredKeys, [historical], []);
+  expect((await verifyBackup(backup, legacyRecoveryKey)).backup).toEqual(backup);
+  await expect(unlockWithPasskey(rotated.bundle, first)).rejects.toThrow("開けません");
+});
+
+it("removes spare passkey wraps while forbidding removing the last credential, and supports replaceCredentials", async () => {
+  const first = await credential("first");
+  const second = await credential("second");
+  const created = await setupVault(generateRecoveryKey(), first);
+  const added = await addPasskeyWrapWithAccessKey(
+    created.bundle,
+    created.vakBytes,
+    second,
+    created.keys,
+  );
+  const removed = await removePasskeyWrap(added, first.id);
+  expect(removed.passkeyAccess?.credentials.map((entry) => entry.id)).toEqual([second.id]);
+  await expect(unlockWithPasskey(removed, first)).rejects.toThrow("開けません");
+  await expect(unlockWithPasskey(removed, second)).resolves.toBeInstanceOf(Map);
+  await expect(removePasskeyWrap(removed, second.id)).rejects.toThrow("最後の有効なパスキー");
+
+  const third = await credential("third");
+  const replaced = await enableDeviceKeyAccess(removed, created.recoveryKey, created.keys, {
+    credential: third,
+    replaceCredentials: true,
+  });
+  replaced.vakBytes.fill(0);
+  expect(replaced.bundle.passkeyAccess?.credentials.map((entry) => entry.id)).toEqual([third.id]);
+  await expect(unlockWithPasskey(replaced.bundle, second)).rejects.toThrow("開けません");
+  await expect(unlockWithPasskey(replaced.bundle, third)).resolves.toBeInstanceOf(Map);
+  created.vakBytes.fill(0);
+  created.keys.clear();
 });
 
 it("rejects an authenticated credential wrap that does not contain a 256-bit key", async () => {
-  const { bundle, keys, recoveryKey } = await setup(password);
   const first = await credential("first");
-  const next = await enablePasskeyAccess(bundle, recoveryKey, first, keys);
+  const { bundle, vakBytes } = await setupVault(generateRecoveryKey(), first);
+  vakBytes.fill(0);
   const key = await seal(
     first.key,
     new Uint8Array(16),
     JSON.stringify(["veylo", 1, "vault-access", bundle.id, first.id]),
   );
-  if (!next.passkeyAccess) throw new Error("passkey setup did not produce wraps");
+  if (!bundle.passkeyAccess) throw new Error("passkey setup did not produce wraps");
   await expect(
     unlockWithPasskey(
       {
-        ...next,
-        passkeyAccess: { ...next.passkeyAccess, credentials: [{ id: first.id, key }] },
+        ...bundle,
+        passkeyAccess: { ...bundle.passkeyAccess, credentials: [{ id: first.id, key }] },
       },
       first,
     ),
@@ -80,23 +112,28 @@ it("rejects an authenticated credential wrap that does not contain a 256-bit key
 });
 
 it("rejects missing or incorrect PRF, substituted wraps and mismatched recovery keys", async () => {
-  const { bundle, keys, recoveryKey } = await setup(password);
   const first = await credential("first");
-  const next = await enablePasskeyAccess(bundle, recoveryKey, first, keys);
+  const { bundle, keys, recoveryKey, vakBytes } = await setupVault(generateRecoveryKey(), first);
+  vakBytes.fill(0);
   await expect(derivePasskeyKey(new Uint8Array(31), first.id)).rejects.toThrow("不正");
-  await expect(unlockWithPasskey(next, { ...first, id: "another" })).rejects.toThrow("開けません");
-  await expect(unlockWithPasskey(next, await credential(first.id))).rejects.toThrow("一致しません");
-  await expect(unlockWithPasskey({ ...next, id: crypto.randomUUID() }, first)).rejects.toThrow(
+  await expect(unlockWithPasskey(bundle, { ...first, id: "another" })).rejects.toThrow(
+    "開けません",
+  );
+  await expect(unlockWithPasskey(bundle, await credential(first.id))).rejects.toThrow(
     "一致しません",
   );
-  await expect(enablePasskeyAccess(bundle, "A".repeat(43), first, keys)).rejects.toThrow();
-  await expect(enablePasskeyAccess(bundle, recoveryKey, first, new Map())).rejects.toThrow();
-  await expect(enablePasskeyAccess(next, "A".repeat(43), first, keys)).rejects.toThrow();
+  await expect(unlockWithPasskey({ ...bundle, id: crypto.randomUUID() }, first)).rejects.toThrow(
+    "一致しません",
+  );
+  await expect(enableDeviceKeyAccess(bundle, "A".repeat(43), keys, first)).rejects.toThrow();
+  await expect(enableDeviceKeyAccess(bundle, recoveryKey, new Map(), first)).rejects.toThrow();
+  await expect(enableDeviceKeyAccess(bundle, "A".repeat(43), keys)).rejects.toThrow();
+  keys.clear();
 });
 
 it("zeroizes transient decrypted VAK buffers after addPasskeyWrapWithAccessKey verifies the wrap", async () => {
   const first = await credential("first");
-  const initial = await setupSyncedVault(generateRecoveryKey(), first);
+  const initial = await setupVault(generateRecoveryKey(), first);
   const second = await credential("second");
   const originalDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
   const decryptedKeyBuffers: Uint8Array[] = [];

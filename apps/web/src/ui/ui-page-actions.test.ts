@@ -21,7 +21,7 @@ it("accepts a corrected 40-character tag at the 20-tag limit and persists it", a
   await page.getByRole("option", { name: `「${name}, タグ0」を追加`, exact: true }).click();
   await page.getByLabelText("ページタイトル").click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([...tags, name]);
 });
 it("loads history, cancels deletion, and confirms deletion without losing child pages", async () => {

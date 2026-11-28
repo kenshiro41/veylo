@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createVault, master } from "./veylo.fixture";
+import { createVault, unlockPasskey } from "./veylo.fixture";
 
 for (const touch of [false, true]) {
   test.describe(touch ? "セキュリティアイコン（タッチ）" : "セキュリティアイコン（マウス）", () => {
@@ -105,8 +105,7 @@ for (const blockColor of [true, false]) {
     }
     await page.getByRole("button", { name: "ロック", exact: true }).click();
     await page.reload();
-    await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-    await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+    await unlockPasskey(page);
     await page
       .getByRole("navigation", { name: "ページ一覧" })
       .getByRole("button", { name: /色の保持/ })

@@ -23,7 +23,7 @@ export function prerenderHeaders(html: string, origin: string, posthogHost?: str
     .map((match) => `'sha256-${createHash("sha256").update(match[1]).digest("base64")}'`);
   const posthogOrigin = posthogConnectOrigin(posthogHost);
   return `/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com/turnstile/v0/api.js ${hashes.join(" ")} 'wasm-unsafe-eval'; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self' ${new URL(origin).origin.replace(/^http/, "ws")}${posthogOrigin}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com/turnstile/v0/api.js ${hashes.join(" ")}; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self' ${new URL(origin).origin.replace(/^http/, "ws")}${posthogOrigin}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
