@@ -57,7 +57,9 @@ test("dialog opens and closes from the catalog", async ({ page }) => {
   await expect(trigger).toBeFocused();
 });
 
-test("tag catalog adds comma-separated tags and retains options when selection changes", async ({ page }) => {
+test("tag catalog adds comma-separated tags and retains options when selection changes", async ({
+  page,
+}) => {
   await page.goto("/iframe.html?id=primitives-tagselect--default");
   const trigger = page.getByRole("button", { name: /^タグ /u });
   const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
