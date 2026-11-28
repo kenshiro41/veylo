@@ -70,6 +70,9 @@ it("searches edited page bodies without case sensitivity and restores the unfilt
   await save({ ...a, blocks: [{ type: "paragraph", content: "internal-block-id" }] });
   await expect.element(navigation).toMatchTextContent(/Alpha/);
   await expect.element(navigation).not.toMatchTextContent(/Beta/);
+  await page.getByLabelText("ページを検索").fill("PERSONAL");
+  await expect.element(navigation).toMatchTextContent(/Beta/);
+  await expect.element(navigation).not.toMatchTextContent(/Alpha/);
   await page.getByLabelText("ページを検索").fill("");
   await expect.element(navigation).toMatchTextContent(/Alpha.*Beta/);
 });

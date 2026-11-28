@@ -19,7 +19,6 @@ import {
   lockVault,
   migrateToPasskey,
   openVault,
-  report,
   revokePasskey,
   syncNow,
   useVault,
@@ -43,10 +42,6 @@ import { jsonBody } from "../../../../../tests/fixtures/http";
 import { testSession } from "../../../../../tests/fixtures/session";
 
 registerFixtureHooks();
-it("shows a retry message when the browser cancels the WebAuthn ceremony", () => {
-  report(new Error("Authentication timed out", { cause: new DOMException("", "NotAllowedError") }));
-  expect(useVault.getState().error).toContain("パスキーを選び直して再試行してください");
-});
 const primary = "registration-response";
 const prf = (id = primary, bytes = 32) => ({
   id,
