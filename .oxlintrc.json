@@ -34,8 +34,18 @@
         "variant": "classic"
       }
     ],
-    "max-depth": ["error", { "max": 3 }],
-    "max-params": ["error", { "max": 4 }],
+    "max-depth": [
+      "error",
+      {
+        "max": 3
+      }
+    ],
+    "max-params": [
+      "error",
+      {
+        "max": 4
+      }
+    ],
     "max-lines-per-function": [
       "error",
       {
@@ -176,7 +186,10 @@
                 "regex": "^(?:\\.\\./)+(?:apps|packages)/",
                 "message": "Use workspace package exports."
               },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
+              {
+                "regex": "^@veylo/[^/]+/src(?:/|$)",
+                "message": "Use workspace package exports."
+              },
               {
                 "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)",
                 "message": "Use workspace package exports."
@@ -219,7 +232,10 @@
                 "regex": "^(?:\\.\\./)+(?:apps|packages)/",
                 "message": "Use workspace package exports."
               },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
+              {
+                "regex": "^@veylo/[^/]+/src(?:/|$)",
+                "message": "Use workspace package exports."
+              },
               {
                 "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)",
                 "message": "Use workspace package exports."
@@ -262,7 +278,10 @@
                 "regex": "^(?:\\.\\./)+(?:apps|packages)/",
                 "message": "Use workspace package exports."
               },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
+              {
+                "regex": "^@veylo/[^/]+/src(?:/|$)",
+                "message": "Use workspace package exports."
+              },
               {
                 "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)",
                 "message": "Use workspace package exports."
@@ -289,6 +308,12 @@
       "excludeFiles": ["apps/web/src/routes/**"],
       "rules": {
         "unicorn/filename-case": "error"
+      }
+    },
+    {
+      "files": ["packages/storage/src/revisions.ts"],
+      "rules": {
+        "unicorn/no-array-reverse": "off"
       }
     }
   ]

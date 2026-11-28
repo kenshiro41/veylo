@@ -66,6 +66,18 @@ export function withHistoryOrder(revision: Omit<LocalRevision, "historyOrder">):
   };
 }
 
+function sameHistoryOrder(a: HistoryOrderKey | undefined, b: HistoryOrderKey | undefined): boolean {
+  if (!a || !b) return false;
+  return (
+    a[0] === b[0] &&
+    a[1] === b[1] &&
+    a[2] === b[2] &&
+    a[3] === b[3] &&
+    a[4] === b[4] &&
+    a[5] === b[5]
+  );
+}
+
 export async function bumpHistoryEpochInMeta(
   metaTable: EntityTable<{ key: string; value: unknown }, "key">,
   itemId: string,
@@ -74,6 +86,51 @@ export async function bumpHistoryEpochInMeta(
   const next = Number((await metaTable.get(key))?.value ?? 0) + 1;
   await metaTable.put({ key, value: next });
   return next;
+}
+
+export async function confirmRevisionRecord(
+  revisionsTable: EntityTable<LocalRevision, "id">,
+  metaTable: EntityTable<{ key: string; value: unknown }, "key">,
+  item: EncryptedItem,
+  version: number,
+): Promise<void> {
+  const known = await revisionsTable.get(item.revisionId);
+  const next = withHistoryOrder({
+    ...known,
+    id: item.revisionId,
+    itemId: item.id,
+    item,
+    version,
+  });
+  await revisionsTable.put(next);
+  if (known && !sameHistoryOrder(known.historyOrder, next.historyOrder)) {
+    await bumpHistoryEpochInMeta(metaTable, item.id);
+  }
+}
+
+export async function acknowledgeRevisionRecords(
+  revisionsTable: EntityTable<LocalRevision, "id">,
+  metaTable: EntityTable<{ key: string; value: unknown }, "key">,
+  target: { itemId: string; revisionId: string; version: number },
+): Promise<void> {
+  const { itemId, revisionId, version } = target;
+  const acknowledged = await revisionsTable.get(revisionId);
+  const localOrder = acknowledged?.localOrder ?? 0; // Saves made during the push follow its version; legacy rows predate localOrder.
+  await revisionsTable
+    .where("itemId")
+    .equals(itemId)
+    .filter((r) => r.version === undefined && (r.localOrder ?? 0) > localOrder)
+    .modify((r) => {
+      r.baseVersion = version;
+      r.historyOrder = computeHistoryOrder(r);
+    });
+  if (acknowledged) {
+    await revisionsTable.update(revisionId, {
+      version,
+      historyOrder: computeHistoryOrder({ ...acknowledged, version }),
+    });
+  }
+  await bumpHistoryEpochInMeta(metaTable, itemId);
 }
 
 export async function upgradeRevisionsToV3(tx: Transaction): Promise<void> {
@@ -119,13 +176,12 @@ export async function queryRevisionsPage(
     const effectiveCursor = stale ? undefined : options.cursor;
     const lower = [itemId, Number.NEGATIVE_INFINITY];
     const upper = effectiveCursor ? effectiveCursor.key : [itemId, Dexie.maxKey];
-    const range = store.revisions
+    const rows = await store.revisions
       .where("historyOrder")
-      .between(lower, upper, true, !effectiveCursor);
-    // Dexie Collection#reverse sets cursor direction to "prev" without mutating an array.
-    const reverseMethod = "reverse" as const;
-    const descending = range[reverseMethod]();
-    const rows = await descending.limit(limit + 1).toArray();
+      .between(lower, upper, true, !effectiveCursor)
+      .reverse()
+      .limit(limit + 1)
+      .toArray();
     const hasMore = rows.length > limit;
     const revisions = hasMore ? rows.slice(0, limit) : rows;
     const last = revisions.at(-1);

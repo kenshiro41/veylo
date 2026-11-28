@@ -13,7 +13,8 @@ import {
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
 import { resolveLegacyAccount } from "./legacy";
 import {
-  bumpHistoryEpochInMeta,
+  acknowledgeRevisionRecords,
+  confirmRevisionRecord,
   queryRevisionsPage,
   resolveNextLocalOrder,
   upgradeRevisionsToV3,
@@ -165,8 +166,11 @@ export class LocalStore extends Dexie {
       options,
     );
   }
-  bumpHistoryEpoch(itemId: string): Promise<number> {
-    return bumpHistoryEpochInMeta(this.meta, itemId);
+  confirmRevision(item: EncryptedItem, version: number): Promise<void> {
+    return confirmRevisionRecord(this.revisions, this.meta, item, version);
+  }
+  acknowledgeRevision(itemId: string, revisionId: string, version: number): Promise<void> {
+    return acknowledgeRevisionRecords(this.revisions, this.meta, { itemId, revisionId, version });
   }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
@@ -242,7 +246,6 @@ export class LocalStore extends Dexie {
         const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
         const applicable = await this.shouldApply(event, current);
         if (!applicable) return;
-        const { known } = applicable;
         const pending = await this.queue
           .where("item.id")
           .equals(event.item.id)
@@ -263,16 +266,7 @@ export class LocalStore extends Dexie {
             ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
           });
         }
-        await this.revisions.put(
-          withHistoryOrder({
-            ...known,
-            id: event.item.revisionId,
-            itemId: event.item.id,
-            item: event.item,
-            version: event.version,
-          }),
-        );
-        if (known) await this.bumpHistoryEpoch(event.item.id);
+        await this.confirmRevision(event.item, event.version);
         await this.meta.delete(quarantineKey);
       },
     );

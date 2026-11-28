@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { history, lockVault, openVault, resolve, save } from "@/application/vault.client";
+import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { encryptItem } from "../packages/crypto/src/index";
 import { type Mutation, type SyncEvent } from "../packages/shared/src/index";
@@ -284,4 +285,95 @@ it("discards in-flight paginated history results when locked during IDB read or 
     decryptMidSpy.mockRestore();
   }
   expect(await pendingDecrypt).toBeInstanceOf(Error);
+});
+
+it("resets stale history cursor and preserves localOrder/baseVersion when manual conflict resolution confirms an existing draft after lost ACK", async () => {
+  const item = createItem();
+  await save({ ...item, title: "draft-A" });
+  const revA = requireValue(await currentDb().items.get(item.id)).item;
+  await save({ ...item, title: "draft-B" });
+
+  // Simulate lost ACK for draft-A: pushing draft-B receives 409 with remote = draft-A (v1).
+  const transport = {
+    async push() {
+      throw new ApiError(409, { item: revA, version: 1 });
+    },
+  };
+  await synchronize(currentDb(), transport);
+  expect(await currentDb().conflicts.get(item.id)).toBeDefined();
+
+  // Read page 1 before conflict resolution -> gets draft-B with epoch 0 cursor.
+  const page1 = await history(item.id, { limit: 1 });
+  expect(page1.reset).toBe(false);
+  expect(page1.hasMore).toBe(true);
+  expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+  const staleCursor = requireValue(page1.nextCursor);
+
+  // Manual conflict resolution confirms draft-A at version=1 (moving it above staleCursor).
+  await resolve(item.id, "remote");
+
+  const confirmedA = await currentDb().revisions.get(revA.revisionId);
+  expect(confirmedA).toMatchObject({ version: 1, baseVersion: 0, localOrder: 1 });
+
+  // Next page with stale cursor must reset so draft-A is never lost.
+  const after1 = await history(item.id, { limit: 1, cursor: staleCursor });
+  expect(after1.reset).toBe(true);
+  expect(after1.hasMore).toBe(true);
+  expect(after1.items.map((entry) => entry.item.title)).toEqual(["draft-A"]);
+
+  const after2 = await history(item.id, { limit: 1, cursor: requireValue(after1.nextCursor) });
+  expect(after2.reset).toBe(false);
+  expect(after2.hasMore).toBe(false);
+  expect(after2.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+});
+
+it("resets stale history cursor and preserves localOrder/baseVersion when automatic conflict merge confirms an existing draft", async () => {
+  const item = createItem();
+  await save({ ...item, title: "draft-A" });
+  const revA = requireValue(await currentDb().items.get(item.id)).item;
+  await save({ ...item, title: "draft-B" });
+
+  const transport = {
+    async push() {
+      throw new ApiError(409, { item: revA, version: 1 });
+    },
+  };
+  await synchronize(currentDb(), transport);
+
+  const page1 = await history(item.id, { limit: 1 });
+  const staleCursor = requireValue(page1.nextCursor);
+
+  // Simulate automatic mergeConflict commit path (confirmRevision + save merged revision in one tx).
+  const store = currentDb();
+  const conflict = requireValue(await store.conflicts.get(item.id));
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const merged = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "merged-AB" });
+  await store.transaction(
+    "rw",
+    [store.items, store.queue, store.conflicts, store.revisions, store.meta],
+    async () => {
+      const current = await store.items.get(item.id);
+      await store.items.put({
+        id: item.id,
+        item: conflict.remote,
+        version: conflict.version,
+        ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
+      });
+      await store.confirmRevision(conflict.remote, conflict.version);
+      await store.save(merged);
+      await store.conflicts.delete(item.id);
+    },
+  );
+
+  expect(await store.revisions.get(revA.revisionId)).toMatchObject({
+    version: 1,
+    baseVersion: 0,
+    localOrder: 1,
+  });
+
+  const resetPage = await history(item.id, { limit: 2, cursor: staleCursor });
+  expect(resetPage.reset).toBe(true);
+  expect(resetPage.items.map((entry) => entry.id)).toEqual([merged.revisionId, revA.revisionId]);
+  expect(resetPage.hasMore).toBe(true);
 });

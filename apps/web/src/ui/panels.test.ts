@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { StrictMode, createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -175,4 +175,73 @@ it("resets HistoryDialog revisions when load-more returns a stale-cursor reset p
   await moreButton.click();
   await expect.element(page.getByText("Rev B")).toBeVisible();
   expect(container.querySelectorAll(".history-list strong").length).toBe(2);
+});
+
+it("ignores delayed stale history responses and rejections after StrictMode effect re-execution", async () => {
+  const item = createItem();
+  useVault.setState({ items: [item], selected: item.id });
+  type Page = {
+    items: { id: string; date: number; item: typeof item }[];
+    nextCursor: null;
+    hasMore: false;
+    reset: false;
+  };
+  const stale = Promise.withResolvers<Page>();
+  const fresh = Promise.withResolvers<Page>();
+  mocks.history.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+
+  flushSync(() =>
+    root.render(
+      createElement(
+        StrictMode,
+        null,
+        createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() }),
+      ),
+    ),
+  );
+  expect(mocks.history).toHaveBeenCalledTimes(2);
+
+  fresh.resolve({
+    items: [{ id: "rev-fresh", date: 200, item: { ...item, title: "Fresh B" } }],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
+  await expect.element(page.getByText("Fresh B")).toBeVisible();
+
+  stale.resolve({
+    items: [{ id: "rev-stale", date: 100, item: { ...item, title: "Stale A" } }],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
+  await Promise.resolve();
+  await expect.element(page.getByText("Fresh B")).toBeVisible();
+  await expect.element(page.getByText("Stale A")).not.toBeInTheDocument();
+
+  // Also ensure a delayed rejection from a superseded StrictMode effect does not flip ready to error.
+  flushSync(() => root.render(null));
+  const staleFail = Promise.withResolvers<Page>();
+  const freshOk = Promise.withResolvers<Page>();
+  mocks.history.mockReturnValueOnce(staleFail.promise).mockReturnValueOnce(freshOk.promise);
+  flushSync(() =>
+    root.render(
+      createElement(
+        StrictMode,
+        null,
+        createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() }),
+      ),
+    ),
+  );
+  freshOk.resolve({
+    items: [{ id: "rev-fresh-2", date: 300, item: { ...item, title: "Fresh C" } }],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
+  await expect.element(page.getByText("Fresh C")).toBeVisible();
+  staleFail.reject(new Error("stale failure"));
+  await Promise.resolve();
+  await expect.element(page.getByText("Fresh C")).toBeVisible();
+  expect(mocks.report).not.toHaveBeenCalled();
 });

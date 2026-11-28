@@ -6,13 +6,7 @@ import { type VaultRuntime, assertWorkspaceWritable } from "@/application/vault-
 import { itemSchema, type Item } from "@veylo/core";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
-import {
-  type LocalStore,
-  type LocalItem,
-  type Conflict,
-  type HistoryCursor,
-  withHistoryOrder,
-} from "@veylo/storage";
+import { type LocalStore, type LocalItem, type Conflict, type HistoryCursor } from "@veylo/storage";
 
 export const DEFAULT_HISTORY_PAGE_SIZE = 30;
 
@@ -130,7 +124,7 @@ export class VaultHistory {
     const id = conflict.id; // Authenticate and encrypt both choices before atomically replacing the outbox.
     await store.transaction(
       "rw",
-      [store.items, store.queue, store.conflicts, store.revisions],
+      [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
         const current = await store.conflicts.get(id);
         if (
@@ -147,14 +141,7 @@ export class VaultHistory {
           version: conflict.version,
           ...(row.localOrder !== undefined ? { localOrder: row.localOrder } : {}),
         });
-        await store.revisions.put(
-          withHistoryOrder({
-            id: conflict.remote.revisionId,
-            itemId: id,
-            item: conflict.remote,
-            version: conflict.version,
-          }),
-        );
+        await store.confirmRevision(conflict.remote, conflict.version);
         if (encrypted) await store.save(encrypted);
         await store.conflicts.delete(id);
       },

@@ -270,6 +270,7 @@ it("keeps history newest first and returns no revisions for an unknown page", as
     items: [],
     nextCursor: null,
     hasMore: false,
+    reset: false,
   });
 });
 it.each([100, 200])(

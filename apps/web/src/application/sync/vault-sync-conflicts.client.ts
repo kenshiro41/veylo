@@ -6,7 +6,7 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, recordSchema, requireValue } from "@veylo/shared";
-import { type LocalStore, type LocalItem, type Conflict, withHistoryOrder } from "@veylo/storage";
+import { type LocalStore, type LocalItem, type Conflict } from "@veylo/storage";
 
 export class VaultSyncConflicts {
   constructor(
@@ -49,7 +49,7 @@ export class VaultSyncConflicts {
   ) {
     await store.transaction(
       "rw",
-      [store.items, store.queue, store.conflicts, store.revisions],
+      [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
         const current = await store.items.get(rowId);
         await store.items.put({
@@ -58,14 +58,7 @@ export class VaultSyncConflicts {
           version: conflict.version,
           ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
         });
-        await store.revisions.put(
-          withHistoryOrder({
-            id: conflict.remote.revisionId,
-            itemId: rowId,
-            item: conflict.remote,
-            version: conflict.version,
-          }),
-        );
+        await store.confirmRevision(conflict.remote, conflict.version);
         await store.save(encrypted);
         await store.conflicts.delete(rowId);
       },

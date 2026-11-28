@@ -105,27 +105,27 @@ function readyHistoryState(
 }
 function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close: () => void }) {
   const { perform } = useAsyncAction();
-  const activeRef = useRef(true);
+  const requestSeqRef = useRef(0);
   const [state, setState] = useState<HistoryState>(() =>
     itemId
       ? { status: "loading" }
       : readyHistoryState({ items: [], nextCursor: null, hasMore: false, reset: false }),
   );
   useEffect(() => {
-    activeRef.current = true;
+    const seq = ++requestSeqRef.current;
     if (!itemId) return;
     history(itemId)
       .then((page) => {
-        if (activeRef.current) setState(readyHistoryState(page));
+        if (requestSeqRef.current === seq) setState(readyHistoryState(page));
         return;
       })
       .catch((error) => {
-        if (!activeRef.current) return;
+        if (requestSeqRef.current !== seq) return;
         setState({ status: "error" });
         report(error);
       });
     return () => {
-      activeRef.current = false;
+      requestSeqRef.current += 1;
     };
   }, [itemId]);
   const loadMore = () => {
@@ -138,12 +138,13 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     )
       return;
     const cursor = state.nextCursor;
+    const seq = ++requestSeqRef.current;
     setState((current) =>
       current.status === "ready" ? { ...current, loadingMore: true } : current,
     );
     history(itemId, { cursor })
       .then((page) => {
-        if (activeRef.current)
+        if (requestSeqRef.current === seq)
           setState((current) =>
             current.status === "ready"
               ? readyHistoryState(page, page.reset ? [] : current.revisions)
@@ -152,7 +153,7 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
         return;
       })
       .catch((error) => {
-        if (!activeRef.current) return;
+        if (requestSeqRef.current !== seq) return;
         setState((current) =>
           current.status === "ready" ? { ...current, loadingMore: false } : current,
         );
