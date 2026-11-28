@@ -178,7 +178,7 @@ test("ツールバーと色メニューに不要なスクロールバーを出�
   }
 });
 
-test("日本語IME入力・リンク編集・チェックリスト・トグル・サイドメニュー操作が動作する", async ({
+test("日本語IME入力・リンク編集・チェックリスト・トグル・実ドラッグ並び替え・表/画像リサイズが動作する", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -222,11 +222,65 @@ test("日本語IME入力・リンク編集・チェックリスト・トグル�
   await toggleButton.click();
   await expect(page.getByText("詳細の内容", { exact: true })).toBeVisible();
 
+  const image = page.locator(".bn-editor .bn-visual-media").first();
+  await image.scrollIntoViewIfNeeded();
+  const beforeImage = await image.boundingBox();
+  if (!beforeImage) throw new Error("Missing image bounds");
+  await image.hover();
+  const resizeHandle = page.locator(".bn-editor .bn-resize-handle").last();
+  await expect(resizeHandle).toBeVisible();
+  const handleBox = await resizeHandle.boundingBox();
+  if (!handleBox) throw new Error("Missing resize handle bounds");
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x - 150, handleBox.y + handleBox.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await image.boundingBox())?.width ?? Number.POSITIVE_INFINITY)
+    .toBeLessThan(beforeImage.width - 50);
+
+  const firstHeader = page.locator(".bn-editor table th").first();
+  await firstHeader.scrollIntoViewIfNeeded();
+  const beforeCell = await firstHeader.boundingBox();
+  if (!beforeCell) throw new Error("Missing table header bounds");
+  await page.mouse.move(beforeCell.x + beforeCell.width - 1, beforeCell.y + beforeCell.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    beforeCell.x + beforeCell.width + 80,
+    beforeCell.y + beforeCell.height / 2,
+    { steps: 8 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await firstHeader.boundingBox())?.width ?? 0)
+    .toBeGreaterThan(beforeCell.width + 40);
+
+  const heading = page.getByRole("heading", { name: "大きな見出し", exact: true });
   const quote = page.getByText("引用文の読みやすさを確認します。", { exact: true });
-  await quote.scrollIntoViewIfNeeded();
+  await heading.scrollIntoViewIfNeeded();
   await quote.hover({ position: { x: 40, y: 10 } });
-  await expect(page.locator('.bn-side-menu [draggable="true"]')).toBeVisible();
-  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
-  await expect(page.getByRole("listbox")).toBeVisible();
-  await page.keyboard.press("Escape");
+  const dragHandle = page.locator('.bn-side-menu [draggable="true"]');
+  await expect(dragHandle).toBeVisible();
+  const targetBox = await heading.boundingBox();
+  if (!targetBox) throw new Error("Missing drop target bounds");
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await dragHandle.dispatchEvent("dragstart", { dataTransfer });
+  await heading.dispatchEvent("dragover", {
+    dataTransfer,
+    clientX: targetBox.x + 20,
+    clientY: targetBox.y + 4,
+  });
+  await heading.dispatchEvent("drop", {
+    dataTransfer,
+    clientX: targetBox.x + 20,
+    clientY: targetBox.y + 4,
+  });
+  await dragHandle.dispatchEvent("dragend", { dataTransfer });
+  await expect
+    .poll(async () => {
+      const moved = await quote.boundingBox();
+      const target = await heading.boundingBox();
+      return moved && target ? moved.y < target.y : false;
+    })
+    .toBe(true);
 });
