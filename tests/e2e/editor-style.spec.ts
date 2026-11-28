@@ -71,7 +71,7 @@ test.describe("スマートフォンのブロック追加", () => {
     await expect(input).toHaveAttribute("accept", "image/*");
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      panel.locator(".editor-attachment-picker").tap(),
+      panel.getByText("画像をアップロード", { exact: true }).tap(),
     ]);
     await chooser.setFiles({
       name: "toolbar.png",
@@ -90,7 +90,7 @@ test.describe("スマートフォンのブロック追加", () => {
     await toolbar.getByRole("button", { name: "画像を置換", exact: true }).tap();
     const replacement = page.locator(".bn-ak-panel-popover .bn-panel");
     await expect(replacement).toHaveCSS("background-color", editorBackground);
-    await expect(replacement.locator(".editor-attachment-picker")).toBeVisible();
+    await expect(replacement.getByText("画像をアップロード", { exact: true })).toBeVisible();
   });
 });
 
@@ -176,4 +176,57 @@ test("ツールバーと色メニューに不要なスクロールバーを出�
     expect(surface.background).not.toBe(surface.color);
     await page.keyboard.press("Escape");
   }
+});
+
+test("日本語IME入力・リンク編集・チェックリスト・トグル・サイドメニュー操作が動作する", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
+
+  await page.locator(".bn-trailing-block").click();
+  await expect(page.getByLabel("ページ本文")).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", {
+    text: "にほんご",
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  await cdp.send("Input.insertText", { text: "日本語入力テスト" });
+  const imeLine = page.getByText("日本語入力テスト", { exact: true });
+  await expect(imeLine).toBeVisible();
+
+  await imeLine.click({ clickCount: 3 });
+  await page.getByRole("button", { name: "リンク", exact: true }).click();
+  const popover = page.locator(".bn-form-popover");
+  await expect(popover).toBeVisible();
+  const urlInput = popover.getByPlaceholder("URLを編集");
+  await urlInput.fill("https://example.org/veylo");
+  await urlInput.press("Enter");
+  await expect(page.getByRole("link", { name: "日本語入力テスト", exact: true })).toHaveAttribute(
+    "href",
+    "https://example.org/veylo",
+  );
+
+  const todo = page.getByRole("checkbox", { name: "完了のタスク", exact: true });
+  await todo.click();
+  await expect(todo).not.toBeChecked();
+  await todo.click();
+  await expect(todo).toBeChecked();
+
+  const toggleButton = page.locator(".bn-toggle-button").first();
+  await toggleButton.click();
+  await expect(page.getByText("詳細の内容", { exact: true })).toBeHidden();
+  await toggleButton.click();
+  await expect(page.getByText("詳細の内容", { exact: true })).toBeVisible();
+
+  const quote = page.getByText("引用文の読みやすさを確認します。", { exact: true });
+  await quote.scrollIntoViewIfNeeded();
+  await quote.hover({ position: { x: 40, y: 10 } });
+  await expect(page.locator('.bn-side-menu [draggable="true"]')).toBeVisible();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
 });
