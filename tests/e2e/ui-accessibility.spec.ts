@@ -3,7 +3,13 @@ import { type Page, type TestInfo, expect, test } from "@playwright/test";
 import { openSettings, waitForEditor } from "./ui-regression.fixture";
 import { createVault, createVaultOnPage, unlockWithRecovery } from "./veylo.fixture";
 
-async function checkAccessibility(page: Page, info: TestInfo, screen: string) {
+async function checkAccessibility(
+  page: Page,
+  info: TestInfo,
+  screen: string,
+  theme: "light" | "dark",
+) {
+  await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
@@ -25,7 +31,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("初期画面・入力エラーを検査する", async ({ page }, info) => {
       await page.goto("/");
       await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
-      await checkAccessibility(page, info, "gate");
+      await checkAccessibility(page, info, "gate", colorScheme);
       const recoveryKey = await createVaultOnPage(page);
       await page.getByRole("button", { name: "ロック", exact: true }).click();
       await expect(
@@ -36,7 +42,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(alert).toBeVisible();
       await expect(alert).not.toBeEmpty();
       await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
-      await checkAccessibility(page, info, "validation-error");
+      await checkAccessibility(page, info, "validation-error", colorScheme);
       await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
       await expect(alert).toHaveCount(0);
       await page.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
@@ -47,16 +53,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await waitForEditor(page);
-      await checkAccessibility(page, info, "editor");
+      await checkAccessibility(page, info, "editor", colorScheme);
       const dialog = await openSettings(page);
-      await checkAccessibility(page, info, "settings");
+      await checkAccessibility(page, info, "settings", colorScheme);
       await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
       await expect(dialog).toBeHidden();
       await context.setOffline(true);
       try {
         const status = page.getByRole("button", { name: "オフライン", exact: true });
         await expect(status).toBeVisible();
-        await checkAccessibility(page, info, "offline");
+        await checkAccessibility(page, info, "offline", colorScheme);
       } finally {
         await context.setOffline(false);
       }
