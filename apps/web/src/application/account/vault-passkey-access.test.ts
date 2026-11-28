@@ -32,6 +32,7 @@ import {
   mutationSchema,
   keyBundleSchema,
 } from "@veylo/shared";
+import { LocalStore } from "@veylo/storage";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 import { testSession } from "../../../../../tests/fixtures/session";
@@ -65,7 +66,7 @@ function server(initialSession: Session) {
       "/api/auth/register/verify",
       (init) => {
         bundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
-        state = { ...state, userId: bundle.id };
+        state = { ...state, userId: bundle.id, deviceId: options.deviceId };
         return Response.json(state);
       },
     ],
@@ -227,14 +228,69 @@ it("enables sync on an existing local vault only after matching the newly regist
 
 it("creates a new synced vault without storing a password wrapper", async () => {
   server(testSession());
-  await lockVault();
-  await currentDb().meta.clear();
-  closeAccountStore();
-  useVault.setState({ phase: "setup", bundle: undefined, accountId: undefined });
-  const recovery = generateRecoveryKey();
-  passkey.authentication.mockResolvedValueOnce(prf());
+  const recovery = await prepareNewRegistration();
   await createSyncedVault(recovery);
   await syncNow();
   expect(useVault.getState()).toMatchObject({ phase: "open", session: { approved: true } });
   expect((await currentDb().bundle())?.kdf).toBeNull();
+});
+
+async function prepareNewRegistration() {
+  await lockVault();
+  await currentDb().meta.clear();
+  closeAccountStore();
+  useVault.setState({ phase: "setup", bundle: undefined, accountId: undefined });
+  passkey.authentication.mockResolvedValueOnce(prf());
+  return generateRecoveryKey();
+}
+
+it("reports a server-expired WebAuthn challenge as unregistered without creating a second credential", async () => {
+  const recovery = await prepareNewRegistration();
+  const cloud = server(testSession());
+  const normal = cloud.fetch.getMockImplementation();
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/auth/register/verify")
+      return Response.json({ error: "CHALLENGE_EXPIRED" }, { status: 400 });
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
+  await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
+  expect(passkey.registration).toHaveBeenCalledOnce();
+  expect(useVault.getState().phase).toBe("setup");
+});
+
+it.each([false, true])(
+  "reconciles a lost registration response only with the matching server session: %s",
+  async (committed) => {
+    const recovery = await prepareNewRegistration();
+    const cloud = server(testSession());
+    const normal = cloud.fetch.getMockImplementation();
+    cloud.fetch.mockImplementation(async (path, init) => {
+      if (path === "/api/auth/register/verify") {
+        if (committed) await normal?.(path, init);
+        throw new TypeError("response lost");
+      }
+      return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+    });
+    if (committed) {
+      await createSyncedVault(recovery);
+      expect(useVault.getState().phase).toBe("open");
+    } else {
+      await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unknown" });
+      expect(useVault.getState().phase).toBe("setup");
+    }
+    expect(passkey.registration).toHaveBeenCalledOnce();
+  },
+);
+
+it("distinguishes a confirmed server registration from a failed local persistence", async () => {
+  const recovery = await prepareNewRegistration();
+  const cloud = server(testSession());
+  vi.spyOn(LocalStore.prototype, "save").mockRejectedValueOnce(new Error("storage unavailable"));
+  await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "registered" });
+  expect(passkey.registration).toHaveBeenCalledOnce();
+  expect(useVault.getState().phase).toBe("setup");
+  const verify = cloud.fetch.mock.calls.find(([path]) => path === "/api/auth/register/verify");
+  const bundle = v.parse(keyBundleSchema, jsonBody(verify?.[1]).bundle);
+  const session = await cloud.fetch("/api/me");
+  expect(await session.json()).toMatchObject({ userId: bundle.id, approved: true });
 });

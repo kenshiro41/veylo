@@ -110,7 +110,7 @@ it("issues single-use registration challenges with secure production cookie attr
   const response = await call("/auth/register/options", { bundleId: userId });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({
-    expiresAt: expect.any(Number) as unknown,
+    expiresAt: accounts.addChallenge.mock.calls[0]?.[0].expiresAt,
   });
   expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
   expect(

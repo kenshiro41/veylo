@@ -92,7 +92,8 @@ function useTurnstileChallenge() {
   return { view, retry: coordinator.retry, abandon: coordinator.abandon };
 }
 
-const InlineTargetContext = createContext<((element: HTMLDivElement | null) => void) | null>(null);
+type InlineTarget = (element: HTMLDivElement | null) => void;
+const InlineTargetContext = createContext<InlineTarget | null>(null);
 
 export function InlineTurnstileSlot() {
   const attach = useContext(InlineTargetContext);

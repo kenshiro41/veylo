@@ -13,6 +13,7 @@ import {
   type KeyBundle,
   type KeyVersion,
   type PasskeyResponse,
+  type Session,
   idSchema,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -162,25 +163,35 @@ function registrationRejected(error: unknown) {
   return error.status === 400 && (code === "CHALLENGE_MISSING" || code === "CHALLENGE_EXPIRED");
 }
 
+function matchesRegistration(
+  session: Session | null,
+  body: PreparedRegistration,
+): session is Session {
+  return (
+    session !== null &&
+    session.userId === body.bundle.id &&
+    session.deviceId === body.deviceProof.deviceId &&
+    session.approved
+  );
+}
+
 async function verifyNewRegistration(
   body: PreparedRegistration,
   retryUntil: number,
   signal?: AbortSignal,
 ) {
+  if (signal?.aborted || retryUntil <= Date.now())
+    throw new RegistrationIncompleteError("unregistered");
   try {
-    return await api.v1.auth.register.verify(body, { signal, retryUntil });
+    const session = await api.v1.auth.register.verify(body, { signal, retryUntil });
+    if (matchesRegistration(session, body)) return session;
   } catch (error) {
     if (registrationRejected(error)) throw new RegistrationIncompleteError("unregistered");
-    // A failed response is not evidence that the server transaction failed.
-    const session = await api.v1.me().catch(() => null);
-    if (
-      session?.userId === body.bundle.id &&
-      session.deviceId === body.deviceProof.deviceId &&
-      session.approved
-    )
-      return session;
-    throw new RegistrationIncompleteError();
   }
+  // A failed or mismatched response is not evidence that the server transaction failed.
+  const session = await api.v1.me().catch(() => null);
+  if (matchesRegistration(session, body)) return session;
+  throw new RegistrationIncompleteError();
 }
 
 type RegistrationContext = {

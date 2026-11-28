@@ -152,7 +152,7 @@ const outcomeMessages: Record<RegistrationIncompleteError["outcome"], string> = 
   unknown:
     "登録が完了している可能性があります。パスキーを削除せず、既存アカウントでログインして確認してください。復旧キーは保管してください。",
   registered:
-    "アカウントは登録済みですが、この端末の設定を完了できませんでした。パスキーを削除せず、既存アカウントでログインしてください。",
+    "アカウントは登録済みですが、この端末の設定を完了できませんでした。パスキーを削除せず、復旧キーを保管して既存アカウントでログインしてください。",
 };
 
 function IncompleteRegistration({
