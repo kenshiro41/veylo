@@ -1,17 +1,16 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, jest, mock, spyOn } from "bun:test";
 import {
   type ChallengeView,
   TurnstileCoordinator,
 } from "@/ui/account/turnstile-coordinator.client";
 
 afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
+  jest.useRealTimers();
+  mock.restore();
 });
 
 function fixture() {
-  const fetch = vi.fn(async () => Response.json({ ok: true }));
-  vi.stubGlobal("fetch", fetch);
+  spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ ok: true }));
   let view: ChallengeView | undefined;
   const coordinator = new TurnstileCoordinator((next) => {
     view = next;
@@ -58,7 +57,7 @@ it("lets a normal caller cancel without abandoning the paused registration", asy
 });
 
 it("expires the registration by monotonic elapsed time despite wall-clock changes", async () => {
-  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  jest.useFakeTimers();
   const { coordinator, challenge, view } = fixture();
   const pending = coordinator.wait("sitekey", {
     kind: "bounded",
@@ -68,11 +67,11 @@ it("expires the registration by monotonic elapsed time despite wall-clock change
   const rejected = expect(pending).rejects.toThrow("期限");
   challenge().cancel();
   const other = coordinator.wait("sitekey", { kind: "challenge" });
-  vi.setSystemTime(Date.now() + 600000);
-  await vi.advanceTimersByTimeAsync(500);
+  jest.setSystemTime(Date.now() + 600000);
+  jest.advanceTimersByTime(500);
   expect(view()?.kind).toBe("active");
-  vi.setSystemTime(Date.now() - 1200000);
-  await vi.advanceTimersByTimeAsync(500);
+  jest.setSystemTime(Date.now() - 1200000);
+  jest.advanceTimersByTime(500);
   await rejected;
   challenge().submit("test-token");
   await expect(other).resolves.toBeUndefined();

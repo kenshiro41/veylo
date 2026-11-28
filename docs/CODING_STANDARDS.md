@@ -97,7 +97,7 @@ if (epoch !== generation) throw new Error("保管庫はロックされていま�
 
 ## 命名とコメント
 
-- 変数・関数は `camelCase`、型・コンポーネントは `PascalCase` とする。既存のファイル命名規則（`*.client.ts(x)`、`use-*.ts`、`*.test.ts`）を維持する。
+- 変数・関数は `camelCase`、型・コンポーネントは `PascalCase` とする。既存のファイル命名規則（`*.client.ts(x)`、`use-*.ts`、`*.test.ts`、`*.browser.test.ts`）を維持する。
 - Boolean は `approved` / `pending` / `is...` / `has...` など判定内容が明確な名前にする。`data` / `result` は狭いスコープに限定し、役割が異なる値には固有の名前を付ける。
 - コメントは設計意図・互換性・セキュリティや実行環境の制約を記述し、処理の逐語訳は書かない。公開 API で型と名前だけでは伝わらない制約には JSDoc を付け、実装変更時に併せて更新する。
 

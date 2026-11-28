@@ -72,11 +72,7 @@ export default defineConfig({
         test: {
           name: "browser",
           testTimeout: 30000,
-          include: [
-            "apps/web/src/{application,ui}/**/*.test.ts",
-            "packages/{crypto,storage,sync}/src/**/*.test.ts",
-            "tests/**/*.test.ts",
-          ],
+          include: ["**/*.browser.test.ts"],
           browser: {
             enabled: true,
             headless: true,

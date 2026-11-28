@@ -82,5 +82,5 @@
 ### 回帰検証コマンド
 
 ```sh
-bun run test apps/web/src/ui/workspaces/workspace-render.test.ts apps/web/src/ui/state-ownership.test.ts apps/web/src/ui/workspaces/workspace-settings.test.ts tests/vault-state-isolation.test.ts
+bun run test:browser apps/web/src/ui/workspaces/workspace-render.browser.test.ts apps/web/src/ui/state-ownership.browser.test.ts apps/web/src/ui/workspaces/workspace-settings.browser.test.ts tests/vault-state-isolation.browser.test.ts
 ```

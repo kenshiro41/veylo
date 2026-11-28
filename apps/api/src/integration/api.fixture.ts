@@ -53,12 +53,12 @@ const afterEachFixture1 = () => mock.restore();
 const beforeEachFixture2 = () => {
   appendHeader = spyOn(Headers.prototype, "append");
   setHeader = spyOn(Headers.prototype, "set");
-  for (const mock of [
+  for (const repositoryMock of [
     ...Object.values(accounts),
     ...Object.values(items),
     ...Object.values(webauthn),
   ])
-    mock.mockReset();
+    repositoryMock.mockReset();
   files = {
     get: mock().mockResolvedValue(null),
     put: mock().mockResolvedValue({ etag: "etag" }),

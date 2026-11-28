@@ -41,7 +41,7 @@ Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../
 bun run test
 bun run test:logic
 bun run test:browser
-bun run test:browser apps/web/src/application/pages/page-crdt.test.ts
+bun run test:browser apps/web/src/application/pages/page-crdt.browser.test.ts
 bun run test:browser packages/sync
 bun run test:e2e tests/e2e/veylo-security.spec.ts
 ```
@@ -66,7 +66,7 @@ bun audit
 
 ## テストの役割とツール選定
 
-全体の単体テストと PR CI は `bun run test` を使用します。ロジック・API・DB・ビルド設定のテストは `bun run test:logic`、ブラウザ固有テストは `bun run test:browser` で実行します。Bun の探索対象と preload は [bunfig.logic.toml](../bunfig.logic.toml) で管理し、個別のロジックテストも `bun run test:logic ./<ファイルパス>` で実行します。独立した workerd・デプロイ・変異ランナー・セキュリティ監査の検証は通常のロジックテストと分離します。
+全体の単体テストと PR CI は `bun run test` を使用します。ロジック・API・DB・ビルド設定のテストは `bun run test:logic`、ブラウザ固有テストは `bun run test:browser` で実行します。ロジックテストは `*.test.ts`、実ブラウザ固有テストは `*.browser.test.ts`、Playwright は `*.spec.ts` を使用します。Bun の探索除外と preload は [bunfig.logic.toml](../bunfig.logic.toml) で管理し、個別のロジックテストも `bun run test:logic ./<ファイルパス>` で実行します。独立した workerd・デプロイ・変異ランナー・セキュリティ監査の検証は通常のロジックテストと分離します。
 
 | 種別 / コマンド                 | 対象と役割                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
