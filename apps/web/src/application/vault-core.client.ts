@@ -344,7 +344,7 @@ export class VaultCore {
     if (!this.runtime.store || !vaultId) return Promise.resolve(0);
     return this.runtime.store.conflictCountByVault(vaultId);
   };
-  report = (e: unknown) => {
+  report = (e: unknown, options?: { notify?: boolean }) => {
     if (isDeviceRevokedError(e)) {
       reportFrontendException(e);
       if (useVault.getState().session) {
@@ -356,7 +356,7 @@ export class VaultCore {
     }
     if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
     reportFrontendException(e);
-    set({ error: this.errorMessage(e) });
+    if (options?.notify !== false) set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
     if (error instanceof v.ValiError)

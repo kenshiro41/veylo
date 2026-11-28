@@ -179,6 +179,7 @@ export const {
   stopSharing,
   joinWorkspace,
   report,
+  errorMessage,
   initialize,
   createLocalVault,
   createSyncedVault,

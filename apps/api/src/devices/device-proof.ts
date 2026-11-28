@@ -23,6 +23,7 @@ export async function issueChallenge(
 ) {
   const raw = randomToken();
   const deviceId = options.deviceId ?? crypto.randomUUID();
+  const lifetimeSeconds = 300;
   const entry = {
     id: await tokenHash(raw),
     challenge: value,
@@ -30,7 +31,7 @@ export async function issueChallenge(
     userId: options.userId,
     sessionId: options.sessionId ?? null,
     deviceId,
-    expiresAt: Date.now() + 300000,
+    expiresAt: Date.now() + lifetimeSeconds * 1000,
   };
   if (options.pendingOnly) {
     const inserted = await accounts(c).addPendingChallenge(entry);
@@ -38,8 +39,8 @@ export async function issueChallenge(
   } else {
     await accounts(c).addChallenge(entry);
   }
-  cookie(c, "challenge", raw, 300);
-  return deviceId;
+  cookie(c, "challenge", raw, lifetimeSeconds);
+  return { deviceId, expiresAt: entry.expiresAt };
 }
 
 export async function consumeChallenge(c: Ctx, purpose: ChallengePurpose) {
