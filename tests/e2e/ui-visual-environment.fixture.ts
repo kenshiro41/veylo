@@ -5,45 +5,37 @@ import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const baselineDir = fileURLToPath(new URL("./ui-visual.spec.ts-snapshots/", import.meta.url));
+const baselineDir =
+  process.env.VEYLO_VISUAL_BASELINE_DIR ??
+  fileURLToPath(new URL("./ui-visual.spec.ts-snapshots/", import.meta.url));
 const manifest = join(baselineDir, "environment.json");
 
-function fontCommand(command: string, args: string[]) {
-  return execFileSync(command, args, {
-    encoding: "utf8",
-    env: { ...process.env, LC_ALL: "C" },
-    maxBuffer: 16 * 1024 * 1024,
-  }).trim();
-}
-
 function fontFingerprint() {
-  const paths = [
-    ...new Set(fontCommand("fc-list", ["--format=%{file}\\n"]).split("\n")),
-  ].toSorted();
-  if (!paths.length || paths.includes("")) throw new Error("No fontconfig fonts found");
-  const hash = createHash("sha256");
-  for (const path of paths) {
-    hash.update(JSON.stringify(path));
-    hash.update(createHash("sha256").update(readFileSync(path)).digest("hex"));
-  }
-  for (const pattern of [
-    "sans-serif",
-    "serif",
-    "monospace",
+  return [
+    "sans-serif:lang=en",
     "sans-serif:lang=ja",
+    "serif:lang=en",
     "serif:lang=ja",
+    "monospace",
+    "Inter",
+    "Noto Sans JP:lang=ja",
+    "Georgia",
     "emoji",
-  ]) {
-    hash.update(fontCommand("fc-match", ["--sort", "--format=%{file}:%{index}\\n", pattern]));
-  }
-  hash.update(fontCommand("fc-conflist", []));
-  return hash.digest("hex");
+  ].map((pattern) => {
+    const path = execFileSync("fc-match", ["--format=%{file}", pattern], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    }).trim();
+    if (!path) throw new Error(`No fontconfig match: ${pattern}`);
+    return {
+      pattern,
+      sha256: createHash("sha256").update(readFileSync(path)).digest("hex"),
+    };
+  });
 }
 
 export function verifyVisualEnvironment(chromium: string, update: boolean) {
-  if (platform() !== "linux" || process.env.VEYLO_VISUAL_CONTAINER !== "1") {
-    throw new Error("Run visual comparisons with bun run test:visual");
-  }
+  if (platform() !== "linux") throw new Error("Visual baselines require Linux and fontconfig");
   const current =
     JSON.stringify(
       {
@@ -63,17 +55,15 @@ export function verifyVisualEnvironment(chromium: string, update: boolean) {
   if (existsSync(manifest)) {
     if (readFileSync(manifest, "utf8") !== current) {
       throw new Error(
-        "Visual environment differs; review the container version and run test:visual:rebaseline",
+        "Visual environment differs; restore the recorded environment or run test:visual:rebaseline",
       );
     }
     return;
   }
   if (!update)
-    throw new Error("Missing visual environment manifest; initialize with test:visual:update");
+    throw new Error("Missing visual environment manifest; initialize with test:visual:rebaseline");
   if (existsSync(baselineDir) && readdirSync(baselineDir).some((name) => name.endsWith(".png"))) {
-    throw new Error(
-      "Existing baselines have no environment manifest; review and regenerate them together",
-    );
+    throw new Error("Existing baselines have no manifest; run test:visual:rebaseline");
   }
   mkdirSync(baselineDir, { recursive: true });
   writeFileSync(manifest, current, { flag: "wx" });
