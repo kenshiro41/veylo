@@ -1,5 +1,5 @@
+import { afterEach, beforeEach, mock, spyOn, type Mock } from "bun:test";
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
-import { type MockInstance, afterEach, beforeEach, vi } from "vite-plus/test";
 import {
   deriveRecoveryAuthKeyPair,
   type DeviceKeyPair,
@@ -12,8 +12,11 @@ import { type DeviceProofPurpose } from "@veylo/shared";
 import { unusedDatabase } from "../../../../tests/fixtures/cloudflare";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
-import { app, type Env } from "../index";
+import { type Env } from "../index";
 import { accounts, items, webauthn } from "./api-mocks";
+
+const { app, scheduled } = await import("../index");
+export { app, scheduled };
 export const bundle = legacy.bundle;
 export const userId = bundle.id;
 export const deviceId = crypto.randomUUID();
@@ -28,28 +31,28 @@ export const session = {
   createdAt: Date.now(),
 };
 export let env: Env;
-export let notifyRoom: ReturnType<typeof vi.fn<(request: WorkerRequest) => Promise<Response>>>;
+export let notifyRoom: ReturnType<typeof mock<(request: WorkerRequest) => Promise<Response>>>;
 export let pages: {
-  idFromName: ReturnType<typeof vi.fn<(name: string) => string>>;
+  idFromName: ReturnType<typeof mock<(name: string) => string>>;
   get: ReturnType<
-    typeof vi.fn<
-      () => { fetch: ReturnType<typeof vi.fn<(request: WorkerRequest) => Promise<Response>>> }
+    typeof mock<
+      () => { fetch: ReturnType<typeof mock<(request: WorkerRequest) => Promise<Response>>> }
     >
   >;
 };
-export let rateLimit: ReturnType<typeof vi.fn<NonNullable<Env["RATE_LIMITER"]>["limit"]>>;
-export let authLimit: ReturnType<typeof vi.fn<NonNullable<Env["AUTH_LIMITER"]>["limit"]>>;
+export let rateLimit: ReturnType<typeof mock<NonNullable<Env["RATE_LIMITER"]>["limit"]>>;
+export let authLimit: ReturnType<typeof mock<NonNullable<Env["AUTH_LIMITER"]>["limit"]>>;
 export let files: {
-  get: ReturnType<typeof vi.fn<Env["FILES"]["get"]>>;
-  put: ReturnType<typeof vi.fn<Env["FILES"]["put"]>>;
-  delete: ReturnType<typeof vi.fn<Env["FILES"]["delete"]>>;
+  get: ReturnType<typeof mock<Env["FILES"]["get"]>>;
+  put: ReturnType<typeof mock<Env["FILES"]["put"]>>;
+  delete: ReturnType<typeof mock<Env["FILES"]["delete"]>>;
 };
-let appendHeader: MockInstance<Headers["append"]>;
-let setHeader: MockInstance<Headers["set"]>;
-const afterEachFixture1 = () => vi.restoreAllMocks();
+let appendHeader: Mock<Headers["append"]>;
+let setHeader: Mock<Headers["set"]>;
+const afterEachFixture1 = () => mock.restore();
 const beforeEachFixture2 = () => {
-  appendHeader = vi.spyOn(Headers.prototype, "append");
-  setHeader = vi.spyOn(Headers.prototype, "set");
+  appendHeader = spyOn(Headers.prototype, "append");
+  setHeader = spyOn(Headers.prototype, "set");
   for (const mock of [
     ...Object.values(accounts),
     ...Object.values(items),
@@ -57,19 +60,18 @@ const beforeEachFixture2 = () => {
   ])
     mock.mockReset();
   files = {
-    get: vi.fn().mockResolvedValue(null),
-    put: vi.fn().mockResolvedValue({ etag: "etag" }),
-    delete: vi.fn(),
+    get: mock().mockResolvedValue(null),
+    put: mock().mockResolvedValue({ etag: "etag" }),
+    delete: mock(),
   };
-  notifyRoom = vi
-    .fn<(request: WorkerRequest) => Promise<Response>>()
+  notifyRoom = mock<(request: WorkerRequest) => Promise<Response>>()
     .mockResolvedValue(new Response(null, { status: 204 }));
   pages = {
-    idFromName: vi.fn((name: string) => name),
-    get: vi.fn(() => ({ fetch: notifyRoom })),
+    idFromName: mock((name: string) => name),
+    get: mock(() => ({ fetch: notifyRoom })),
   };
-  rateLimit = vi.fn().mockResolvedValue({ success: true });
-  authLimit = vi.fn().mockResolvedValue({ success: true });
+  rateLimit = mock().mockResolvedValue({ success: true });
+  authLimit = mock().mockResolvedValue({ success: true });
   env = {
     DB: unusedDatabase,
     FILES: files,

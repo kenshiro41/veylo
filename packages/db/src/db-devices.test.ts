@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, spyOn } from "bun:test";
 import { d1 } from "../../../tests/fixtures/d1";
 import { requireValue } from "../../../tests/fixtures/required";
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
@@ -167,7 +167,7 @@ it("uses one indexed query for page candidates and their ciphertext", async () =
   await items.push(owner.bundle.id, personal);
   await items.push(other.bundle.id, mutation(other.bundle.vaults[0].id));
   const prepare = d1.prepare.bind(d1);
-  const queries = vi.spyOn(d1, "prepare");
+  const queries = spyOn(d1, "prepare");
   try {
     const page = await items.pull(owner.bundle.id, 0);
     expect(page.events.map((event) => event.item.id)).toEqual([personal.item.id]);

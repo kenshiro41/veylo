@@ -1,21 +1,9 @@
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { expect, it, spyOn } from "bun:test";
 import { REAUTH_LIFETIME } from "../../../../packages/auth/src/index";
 import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
-import { app } from "../index";
 import {
+  app,
   registerFixtureHooks,
   accounts,
   items,
@@ -143,7 +131,7 @@ it("removes an unpublished attachment when edit permission is lost during upload
     body: { error: "WORKSPACE_READ_ONLY" },
   });
   expect(files.put).toHaveBeenCalledOnce();
-  expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
+  expect(files.delete.mock.calls).toEqual([[files.put.mock.calls[0][0]]]);
 });
 it.each([undefined, { deleted: true, kind: "notes" }, { deleted: false, kind: "passwords" }])(
   "denies sync into unavailable or retired vault %j",
@@ -263,7 +251,7 @@ it("routes the scoped socket after origin and session checks", async () => {
   const headers = { Upgrade: "websocket", Origin: env.APP_ORIGIN };
   const response = await call("/sync/socket", undefined, "GET", headers);
   expect(response.status).toBe(204);
-  expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`personal:${userId}`);
+  expect(pages.idFromName.mock.calls).toEqual([[`personal:${userId}`]]);
   expect(notifyRoom.mock.calls[0][0].headers.get("X-Veylo-Session")).toBe(session.id);
 });
 it.each([403, 503])("acknowledges a durable save when the room returns %s", async (status) => {
@@ -271,7 +259,7 @@ it.each([403, 503])("acknowledges a durable save when the room returns %s", asyn
   const event = syncEvent(item);
   items.push.mockResolvedValueOnce({ ok: true, event });
   notifyRoom.mockResolvedValueOnce(new Response(null, { status }));
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = spyOn(console, "error").mockImplementation(() => {});
   expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
     status: 200,
     body: event,

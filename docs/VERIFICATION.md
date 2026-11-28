@@ -40,10 +40,9 @@ Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../
 ```sh
 bun run test
 bun run test:logic
-bun run test:vitest --project node
-bun run test:vitest --project browser
-bun run test:vitest apps/web/src/application/pages/page-crdt.test.ts
-bun run test:vitest packages/sync
+bun run test:browser
+bun run test:browser apps/web/src/application/pages/page-crdt.test.ts
+bun run test:browser packages/sync
 bun run test:e2e tests/e2e/veylo-security.spec.ts
 ```
 
@@ -67,12 +66,12 @@ bun audit
 
 ## テストの役割とツール選定
 
-全体の単体テストと PR CI は `bun run test` を使用します。Bun のロジックテストは `bun run test:logic`、残りの Vitest テストは `bun run test:vitest` で実行します。個別の Bun テストは `bun test --isolate ./<ファイルパス>` で実行します。
+全体の単体テストと PR CI は `bun run test` を使用します。ロジック・API・DB・ビルド設定のテストは `bun run test:logic`、ブラウザ固有テストは `bun run test:browser` で実行します。個別の Bun テストは `bun test --isolate --preload ./scripts/bun-compat.ts ./<ファイルパス>` で実行します。
 
 | 種別 / コマンド                 | 対象と役割                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run test:vitest` (`node`)         | 純粋関数、スキーマ、API / Server ルート、直接 Miniflare D1 を使う DB テスト（[vite.config.ts](../vite.config.ts) の Vitest Projects 構成）                                                                                                                                                                                                                                            |
-| `bun run test:vitest` (`browser`)      | 実 Chromium（Vitest Browser Mode）による Web Crypto、IndexedDB、Web Locks、Yjs / BlockNote、UI、実ブラウザ `fetch` の検証                                                                                                                                                                                                                                                             |
+| `bun run test:logic` | 純粋関数、スキーマ、API / Server ルート、直接 Miniflare D1 を使う DB テスト、ビルド設定の検証 |
+| `bun run test:browser`      | 実 Chromium（Vitest Browser Mode）による Web Crypto、IndexedDB、Web Locks、Yjs / BlockNote、UI、実ブラウザ `fetch` の検証                                                                                                                                                                                                                                                             |
 | `bun run test:coverage`         | 未読み込みの実装も含めてカバレッジを計測し、`coverage/index.html` と JSON を生成                                                                                                                                                                                                                                                                                                      |
 | `bun run test:cloudflare`       | 実 workerd / D1 / SQLite Durable Objects / R2 / WebSocket における永続化・冪等再送・Hibernation 復帰・端末失効の検証                                                                                                                                                                                                                                                                  |
 | `bun run test:deploy`           | デプロイスクリプトと設定生成の検証                                                                                                                                                                                                                                                                                                                                                    |

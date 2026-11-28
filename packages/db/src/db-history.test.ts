@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, spyOn } from "bun:test";
 import { d1 } from "../../../tests/fixtures/d1";
 import { requireValue } from "../../../tests/fixtures/required";
 import { registerFixtureHooks, accounts, register, mutation } from "./db.fixture";
@@ -102,7 +102,7 @@ it("updates a page without reading through its previous revisions", async () => 
   expect(history.events.map((event) => event.version)).toEqual(
     Array.from({ length: 21 }, (_, index) => index + 1),
   );
-  const queries = vi.spyOn(d1, "prepare");
+  const queries = spyOn(d1, "prepare");
   try {
     await repository.push(owner.bundle.id, mutation(vaultId, page.item.id, 21));
     expect(queries).toHaveBeenCalledTimes(1);

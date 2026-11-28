@@ -1,5 +1,5 @@
+import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import * as v from "valibot";
-import { afterEach, expect, it, vi } from "vite-plus/test";
 import { backupSchema } from "@veylo/shared";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
 import { api, ApiError } from "./index";
@@ -7,8 +7,7 @@ import { api, ApiError } from "./index";
 const legacy = v.parse(backupSchema, legacyJson);
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  mock.restore();
 });
 
 function createEndpointFixtures() {
@@ -168,13 +167,10 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`POST /api/workspaces/${f.workspaceId}/invitations`, { expiresAt: 1 }],
     ["POST /api/workspaces/invitations/preview", { ...f.workspace, encryptedKey: legacy.manifest }],
   ]);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
+  return spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       init?.signal?.throwIfAborted();
       return Response.json(routes.get(`${init?.method ?? "GET"} ${url}`));
-    }),
-  );
+  });
 }
 
 it("calls versioned auth, account, and device endpoints with validation", async () => {
@@ -296,14 +292,13 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   const aborted = AbortSignal.abort();
   await expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
   await expect(api.v1.devices.list(aborted)).rejects.toMatchObject({ name: "AbortError" });
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ invalid: true })));
+  spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ invalid: true }));
   await expect(api.v1.me()).rejects.toThrow();
 });
 
 it("preserves client wire payloads without applying server defaults or transforms", async () => {
   const f = createEndpointFixtures();
-  stubApiRoutes(f);
-  const fetch = vi.mocked(globalThis.fetch);
+  const fetch = stubApiRoutes(f);
 
   await api.v1.auth.login.options({ knownDeviceId: null });
   await api.v1.auth.passkeys.verify({ response: f.passkeyResponse, passkeyName: " Browser " });
@@ -327,13 +322,8 @@ it.each([
 ] as const)(
   "throws ApiError(%i) on non-JSON or empty error response (%j)",
   async (status, body) => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(body, { status, headers: { "Content-Type": "text/html" } }),
-        ),
+    spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(body, { status, headers: { "Content-Type": "text/html" } }),
     );
     const error = await api.v1.me().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);

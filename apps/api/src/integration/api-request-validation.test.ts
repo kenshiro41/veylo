@@ -1,19 +1,7 @@
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { expect, it, mock } from "bun:test";
 import { tokenHash } from "../../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
-import { app } from "../index";
 import {
+  app,
   registerFixtureHooks,
   accounts,
   webauthn,
@@ -68,10 +56,10 @@ it("fails closed without a rate limiter and rejects exhausted API and auth limit
     status: 503,
     body: { error: "RATE_LIMITER_REQUIRED" },
   });
-  env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
+  env.RATE_LIMITER = { limit: mock().mockResolvedValue({ success: false }) };
   expect((await call("/health")).status).toBe(429);
-  env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: true }) };
-  env.AUTH_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
+  env.RATE_LIMITER = { limit: mock().mockResolvedValue({ success: true }) };
+  env.AUTH_LIMITER = { limit: mock().mockResolvedValue({ success: false }) };
   expect((await call("/auth/login/options", {})).status).toBe(429);
   env.AUTH_LIMITER = undefined;
   expect((await call("/auth/login/options", {})).status).toBe(429);
@@ -151,11 +139,11 @@ it.each(["approved", "pending"])(
         keyFingerprint: null,
       },
     });
-    expect(accounts.updateDeviceName).toHaveBeenCalledExactlyOnceWith(
+    expect(accounts.updateDeviceName.mock.calls).toEqual([[
       userId,
       deviceId,
       "Windows · Chrome 142.0.0.0",
-    );
+    ]]);
     accounts.updateDeviceName.mockClear();
     device.name = "Windows · Chrome 142.0.0.0";
     await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });
@@ -211,7 +199,7 @@ it("ends all account sessions after recent authentication while preserving appro
     status: 200,
     body: { ok: true },
   });
-  expect(accounts.removeSessions).toHaveBeenCalledExactlyOnceWith(userId);
+  expect(accounts.removeSessions.mock.calls).toEqual([[userId]]);
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   for (const name of ["session", "human", "challenge"])
     expect(cookies()).toContain(`veylo_${name}=;`);

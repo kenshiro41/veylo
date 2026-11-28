@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "bun:test";
 import { type Workspace } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
 import { requireValue } from "../../../tests/fixtures/required";

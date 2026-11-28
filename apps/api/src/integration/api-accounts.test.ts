@@ -1,16 +1,4 @@
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { expect, it, spyOn } from "bun:test";
 import { REAUTH_LIFETIME } from "../../../../packages/auth/src/index"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { encryptedItem } from "../../../../tests/fixtures/encrypted";
 import {
@@ -38,7 +26,7 @@ it("returns only the current account's keys, devices, and sessions", async () =>
 });
 it("requires recent authentication for key and device changes at the exact expiry boundary", async () => {
   const now = 1_800_000_000_000;
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
   try {
     accounts.session.mockResolvedValue({
       session: { ...session, reauthAt: now - REAUTH_LIFETIME - 1 },
@@ -233,7 +221,7 @@ it.each(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
   },
 );
 it("defaults a missing cursor to zero and preserves repository error semantics", async () => {
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const logged = spyOn(console, "error").mockImplementation(() => {});
   items.pull.mockResolvedValueOnce({ events: [], cursor: 0, more: false });
   expect(await result(await call("/sync"))).toEqual({
     status: 200,
@@ -264,7 +252,7 @@ it("defaults a missing cursor to zero and preserves repository error semantics",
   });
 });
 it("logs only a fixed failure code when a database write error contains private parameters", async () => {
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const logged = spyOn(console, "error").mockImplementation(() => {});
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   items.push.mockRejectedValueOnce(
     new Error(

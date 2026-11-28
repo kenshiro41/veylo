@@ -1,23 +1,11 @@
+import { expect, it, mock } from "bun:test";
 import * as v from "valibot";
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { recordSchema } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { requireValue } from "../../../../tests/fixtures/required";
-import { app } from "../index";
 import {
+  app,
   registerFixtureHooks,
   accounts,
   items,
@@ -83,7 +71,7 @@ it("uses the current approved passkey session for creation without requiring ano
     status: 201,
     body: { ...workspace, keyVersion: 1, role: "editor" },
   });
-  expect(accounts.createWorkspace).toHaveBeenCalledExactlyOnceWith(userId, workspace);
+  expect(accounts.createWorkspace.mock.calls).toEqual([[userId, workspace]]);
 });
 it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
   const workspace = {
@@ -192,7 +180,7 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   items.pull.mockRejectedValueOnce(new Error("ITEM_NOT_FOUND"));
   expect((await call(`/sync?workspace=${workspaceId}`)).status).toBe(404);
   expect((await call("/sync", mutation)).status).toBe(404);
-  expect(items.push).toHaveBeenCalledExactlyOnceWith(ownerId, mutation, userId);
+  expect(items.push.mock.calls).toEqual([[ownerId, mutation, userId]]);
   expect(notifyRoom).toHaveBeenCalledOnce();
 });
 it.each([undefined, { userId, kind: "passwords" }])(
@@ -225,7 +213,7 @@ it("acknowledges a durable sync event when notification delivery fails", async (
     status: 200,
     body: syncEvent(item),
   });
-  expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
+  expect(items.push.mock.calls).toEqual([[userId, mutation, userId]]);
 });
 it.each(["workspace", "notes", undefined])(
   "checks workspace membership before forwarding a shared socket: %s",
@@ -233,15 +221,14 @@ it.each(["workspace", "notes", undefined])(
     const id = crypto.randomUUID();
     const workspaceId = crypto.randomUUID();
     accounts.vault.mockResolvedValue(kind ? { id: workspaceId, kind } : undefined);
-    const forward = vi
-      .fn<(request: WorkerRequest) => Promise<Response>>()
+    const forward = mock<(request: WorkerRequest) => Promise<Response>>()
       .mockResolvedValue(new Response(null, { status: 204 }));
     pages.get.mockReturnValue({ fetch: forward });
     const path = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
     const response = await call(path, undefined, "GET", { Upgrade: "websocket" });
     expect(response.status).toBe(kind === "workspace" ? 204 : 404);
     if (kind === "workspace") {
-      expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${id}`);
+      expect(pages.idFromName.mock.calls).toEqual([[`${workspaceId}:${id}`]]);
       expect(requireValue(forward.mock.calls[0])[0].headers.get("X-Veylo-Notify")).toBe("cursor");
       const request = forward.mock.calls[0][0];
       expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);

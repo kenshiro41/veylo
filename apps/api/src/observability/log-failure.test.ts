@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { version as appVersion } from "../../../../package.json";
 import {
   buildLogEntry,
@@ -12,7 +12,7 @@ import {
 
 afterEach(() => {
   setObservabilitySampleRate(0.05);
-  vi.restoreAllMocks();
+  mock.restore();
 });
 
 it("resolves environment from APP_ORIGIN and validates correlation IDs", () => {
@@ -38,7 +38,7 @@ it("maps API paths and methods to fixed observability operations", () => {
 });
 
 it("builds and logs structured failure entries with default and explicit operations", () => {
-  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const errSpy = spyOn(console, "error").mockImplementation(() => {});
   const cid = crypto.randomUUID();
   const entry = logFailure("API_REQUEST_FAILED", {
     appOrigin: "https://veylo.ken41.com",
@@ -74,7 +74,7 @@ it("builds and logs structured failure entries with default and explicit operati
 });
 
 it("samples normal operation logs while always recording error and conflict operations", () => {
-  const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+  const infoSpy = spyOn(console, "info").mockImplementation(() => {});
   setObservabilitySampleRate(0.1);
   expect(
     logOperation("sync_pull", null, { status: 200, durationMs: 5, d1Writes: 0 }, 0.5),

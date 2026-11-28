@@ -1,17 +1,5 @@
+import { expect, it } from "bun:test";
 import * as v from "valibot";
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import {
   deviceRecoveryTranscript,
   formatVerificationCode,

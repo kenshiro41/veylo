@@ -1,8 +1,8 @@
+import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, createServer, type BuildOptions } from "vite";
-import { expect, test } from "vite-plus/test";
 import { cssModulesConfig, scopedCssName } from "../apps/web/css-modules";
 
 const root = fileURLToPath(new URL("../apps/web/", import.meta.url));

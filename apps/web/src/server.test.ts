@@ -1,13 +1,13 @@
-import { beforeEach, expect, it, vi } from "vite-plus/test";
-import server from "@/server";
+import { beforeEach, expect, it, mock } from "bun:test";
 import { workerEnv } from "../../../tests/fixtures/cloudflare";
-const handlers = vi.hoisted(() => ({
-  html: vi.fn<(request: Request, options: { context: { nonce: string } }) => Promise<Response>>(),
-  api: vi.fn(),
-  scheduled: vi.fn(),
-}));
-vi.mock("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
-vi.mock("@veylo/api", () => ({ app: { fetch: handlers.api }, scheduled: handlers.scheduled }));
+const handlers = {
+  html: mock<(request: Request, options: { context: { nonce: string } }) => Promise<Response>>(),
+  api: mock(),
+  scheduled: mock(),
+};
+mock.module("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
+mock.module("@veylo/api", () => ({ app: { fetch: handlers.api }, scheduled: handlers.scheduled }));
+const { default: server } = await import("@/server");
 beforeEach(() => {
   handlers.html
     .mockReset()
@@ -17,7 +17,7 @@ beforeEach(() => {
   handlers.api.mockReset().mockResolvedValue(Response.json({ ok: true }));
 });
 const env = (origin: string) => workerEnv({ APP_ORIGIN: origin });
-const context = { props: {}, waitUntil: vi.fn(), passThroughOnException: vi.fn() };
+const context = { props: {}, waitUntil: mock(), passThroughOnException: mock() };
 it("exports the API's scheduled handler on the deployed worker", () => {
   expect(server.scheduled).toBe(handlers.scheduled);
 });
@@ -28,7 +28,7 @@ it.each(["/api", "/api/me"])(
     const bindings = env("https://vault.example.org");
     const response = await server.fetch(request, bindings, context);
     expect(await response.json()).toEqual({ ok: true });
-    expect(handlers.api).toHaveBeenCalledExactlyOnceWith(request, bindings, context);
+    expect(handlers.api.mock.calls).toEqual([[request, bindings, context]]);
     expect(handlers.html).not.toHaveBeenCalled();
   },
 );

@@ -1,5 +1,5 @@
+import { beforeEach, expect, it, mock, spyOn } from "bun:test";
 import * as v from "valibot";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { deviceSocketMessageSchema } from "../../../../packages/shared/src/index";
 import { workerEnv, unavailable } from "../../../../tests/fixtures/cloudflare";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
@@ -9,13 +9,13 @@ const userId = legacy.bundle.id;
 const approvedDeviceId = crypto.randomUUID();
 const pendingDeviceId = crypto.randomUUID();
 
-const deviceRoomSession = vi.fn();
-const approvedSessions = vi.fn();
-const hasPendingDevices = vi.fn();
-const deviceById = vi.fn();
-const revokedDeviceIds = vi.fn();
+const deviceRoomSession = mock();
+const approvedSessions = mock();
+const hasPendingDevices = mock();
+const deviceById = mock();
+const revokedDeviceIds = mock();
 
-vi.mock("@veylo/db", () => ({
+mock.module("@veylo/db", () => ({
   D1AccountRepository: class {
     deviceRoomSession = deviceRoomSession;
     approvedSessions = approvedSessions;
@@ -23,7 +23,7 @@ vi.mock("@veylo/db", () => ({
     deviceById = deviceById;
     revokedDeviceIds = revokedDeviceIds;
   },
-  D1ItemRepository: vi.fn(),
+  D1ItemRepository: mock(),
 }));
 
 const { notifyDeviceRoom } = await import("./device-room");
@@ -44,10 +44,10 @@ function makeSocket(
     sessionExpiresAt,
   };
   return {
-    send: vi.fn<(message: string) => void>(),
-    close: vi.fn(),
+    send: mock<(message: string) => void>(),
+    close: mock(),
     deserializeAttachment: () => attachment,
-    serializeAttachment: vi.fn((value: unknown) => {
+    serializeAttachment: mock((value: unknown) => {
       attachment = value;
     }),
   };
@@ -57,7 +57,7 @@ function parseDeviceMsg(raw: string) {
   return v.parse(deviceSocketMessageSchema, JSON.parse(raw));
 }
 
-let rateLimit: ReturnType<typeof vi.fn<() => Promise<{ success: boolean }>>>;
+let rateLimit: ReturnType<typeof mock<() => Promise<{ success: boolean }>>>;
 let env: Env;
 
 beforeEach(() => {
@@ -66,7 +66,7 @@ beforeEach(() => {
   hasPendingDevices.mockReset();
   deviceById.mockReset();
   revokedDeviceIds.mockReset().mockResolvedValue([]);
-  rateLimit = vi.fn(async () => ({ success: true }));
+  rateLimit = mock(async () => ({ success: true }));
   env = workerEnv({
     PAGES: { get: unavailable, idFromName: (name: string) => name },
     RATE_LIMITER: { limit: rateLimit },
@@ -414,10 +414,9 @@ it("notifies recovery target pending sockets, isolates revokeOtherDevices and cr
 });
 
 it("retries transient DO notification failures with bounded attempts and closes broken sockets", async () => {
-  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const errorSpy = spyOn(console, "error").mockImplementation(() => {});
   const delays: number[] = [];
-  const fetchStub = vi
-    .fn<() => Promise<Response>>()
+  const fetchStub = mock<() => Promise<Response>>()
     .mockRejectedValueOnce(new Error("DO_UNAVAILABLE"))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));

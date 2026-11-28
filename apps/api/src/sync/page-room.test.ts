@@ -1,5 +1,5 @@
+import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import * as v from "valibot";
-import { beforeEach, expect, vi, test } from "vite-plus/test";
 import { type D1ItemRepository } from "../../../../packages/db/src/index";
 import { pageSocketMessageSchema, pageMetadataSchema } from "../../../../packages/shared/src/index";
 import { workerEnv, unavailable } from "../../../../tests/fixtures/cloudflare";
@@ -9,19 +9,19 @@ import { requireValue } from "../../../../tests/fixtures/required";
 import { type Env } from "../index";
 const userId = legacy.bundle.id;
 const pageId = crypto.randomUUID();
-const session = vi.fn(async (id: string) => id === "approved");
+const session = mock(async (id: string) => id === "approved");
 const notesVault = { ...legacy.bundle.vaults[0], userId, deleted: false };
-const roomMutationVault = vi.fn(async (id: string) => ({
+const roomMutationVault = mock(async (id: string) => ({
   approved: Number(id === "approved"),
   vault: notesVault,
 }));
-const approvedRoomRecipients = vi.fn(
+const approvedRoomRecipients = mock(
   async (_scope: { userId: string }, ids: string[], source?: string) => [
     ...(source === "approved" ? [{ id: null }] : []),
     ...ids.filter((id) => id !== "revoked").map((id) => ({ id })),
   ],
 );
-const push = vi.fn(
+const push = mock(
   async (
     _userId: string,
     mutation: { item: ReturnType<typeof encryptedItem> },
@@ -31,31 +31,31 @@ const push = vi.fn(
     navigationPrevious: null,
   }),
 );
-const readHistory = vi.fn(
+const readHistory = mock(
   async (_user: string, cursor: number, _workspace?: string, _page?: string) => ({
     events: [],
     cursor,
     more: false,
   }),
 );
-const roomAccount = vi.fn(async (_session: string) => ({
+const roomAccount = mock(async (_session: string) => ({
   bundle: legacy.bundle,
   ownerId: userId,
   bundleVersion: 1,
 }));
 const workspaces = [{ id: legacy.bundle.vaults[0].id, ownerId: userId, metadata: null }];
-vi.mock("@veylo/db", () => ({
+mock.module("@veylo/db", () => ({
   D1AccountRepository: class {
     approvedRoomSession = session;
     roomMutationVault = roomMutationVault;
     approvedRoomRecipients = approvedRoomRecipients;
     roomAccount = roomAccount;
-    listWorkspaces = vi.fn(async () => workspaces);
+    listWorkspaces = mock(async () => workspaces);
   },
   D1ItemRepository: class {
     push = push;
     pullStream = readHistory;
-    head = vi.fn(async () => 7);
+    head = mock(async () => 7);
   },
 }));
 const { PageRoom } = await import("./page-room");
@@ -83,10 +83,10 @@ function socket(
     ...scope,
   };
   return {
-    send: vi.fn<(message: string) => void>(),
-    close: vi.fn(),
+    send: mock<(message: string) => void>(),
+    close: mock(),
     deserializeAttachment: () => attachment,
-    serializeAttachment: vi.fn((value: unknown) => {
+    serializeAttachment: mock((value: unknown) => {
       attachment = value;
     }),
   };
@@ -107,7 +107,7 @@ beforeEach(() => {
   revoked = socket("revoked");
   env = workerEnv({
     PAGES: { get: unavailable, idFromName: (name: string) => name },
-    RATE_LIMITER: { limit: vi.fn(async () => ({ success: true })) },
+    RATE_LIMITER: { limit: mock(async () => ({ success: true })) },
   });
   room = new PageRoom(
     {
@@ -236,7 +236,7 @@ test("a sender disconnecting during ACK does not suppress delivery to approved p
   sender.send.mockImplementationOnce(() => {
     throw new Error("socket closed");
   });
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = spyOn(console, "error").mockImplementation(() => {});
   try {
     await room.webSocketMessage(sender, JSON.stringify(change));
     expect(push).toHaveBeenCalledTimes(1);
@@ -351,7 +351,7 @@ test("revalidates idle sessions on ping and rate limits WebSocket frames", async
   await room.webSocketMessage(sender, "ping");
   expect(sender.send).toHaveBeenCalledWith("pong");
   expect(session).toHaveBeenCalledWith("approved", userId, undefined);
-  requireValue(env.RATE_LIMITER).limit = vi.fn(async () => ({ success: false }));
+  requireValue(env.RATE_LIMITER).limit = mock(async () => ({ success: false }));
   await room.webSocketMessage(sender, JSON.stringify(mutation()));
   expect(sender.close).toHaveBeenCalledWith(1008, "RATE_LIMITED");
   expect(push).not.toHaveBeenCalled();
@@ -392,7 +392,7 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
     `Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${pageId},${JSON.stringify(change.item)}`,
     { cause: new Error("private database diagnostic") },
   );
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const logged = spyOn(console, "error").mockImplementation(() => {});
   try {
     push.mockRejectedValueOnce(failure);
     await room.webSocketMessage(sender, JSON.stringify(change));

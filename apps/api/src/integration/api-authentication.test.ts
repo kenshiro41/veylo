@@ -1,16 +1,4 @@
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { expect, it } from "bun:test";
 import { encryptedItem } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
   registerFixtureHooks,
@@ -69,7 +57,7 @@ it("adds a spare credential only when the registration challenge belongs to this
   });
   accounts.addPasskey.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   expect((await call(path, {}, "POST", authHeaders)).status).toBe(201);
-  expect(accounts.addPasskey).toHaveBeenCalledExactlyOnceWith(userId, {
+  expect(accounts.addPasskey.mock.calls).toEqual([[userId, {
     id: "spare",
     publicKey: "-_8",
     counter: 0,
@@ -77,7 +65,7 @@ it("adds a spare credential only when the registration challenge belongs to this
     deviceType: "multiDevice",
     backedUp: true,
     name: "",
-  });
+  }]]);
   expect(await result(await call(path, {}, "POST", authHeaders))).toEqual({
     status: 409,
     body: { error: "PASSKEY_EXISTS" },

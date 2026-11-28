@@ -1,5 +1,5 @@
+import { expect, it } from "bun:test";
 import * as v from "valibot";
-import { expect, it } from "vite-plus/test";
 import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
 import { accounts, mutation, register, registerFixtureHooks } from "./db.fixture";

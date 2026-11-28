@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, spyOn } from "bun:test";
 import { d1 } from "../../../tests/fixtures/d1";
 import { requireValue } from "../../../tests/fixtures/required";
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
@@ -74,7 +74,7 @@ it("registers the maximum key history within D1's per-statement parameter limit"
 });
 it("consumes challenges exactly once and enforces purpose and strict expiry", async () => {
   const now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
   try {
     const id = crypto.randomUUID();
     const challenge = {
@@ -99,7 +99,7 @@ it("consumes challenges exactly once and enforces purpose and strict expiry", as
 it("expires sessions precisely and only lists active sessions owned by the account", async () => {
   const input = await register();
   const now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
   try {
     await accounts.startSession({
       id: "expired-" + crypto.randomUUID(),
@@ -145,7 +145,7 @@ it("removes only expired auth data and preserves devices, keys, and note history
     schema.workspaceMembers,
   ];
   const now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
   try {
     for (const expiresAt of [now - 1, now, now + 1]) {
       for (const purpose of ["register", "login", "reauth", "add-passkey"] as const)
@@ -227,7 +227,7 @@ it("ends every account session without losing device approval or affecting other
 it("reauthenticates only the selected session and removes it on logout", async () => {
   const input = await register();
   const now = Date.now() + 100;
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
   try {
     await accounts.reauthenticate(input.sessionHash);
     expect((await accounts.session(input.sessionHash))?.session.reauthAt).toBe(now);

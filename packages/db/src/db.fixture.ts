@@ -1,5 +1,5 @@
+import { afterAll, beforeAll, mock } from "bun:test";
 import * as v from "valibot";
-import { afterAll, beforeAll, vi } from "vite-plus/test";
 import { type Mutation, keyBundleSchema } from "@veylo/shared";
 import { d1, disposeD1, initD1 } from "../../../tests/fixtures/d1";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
@@ -9,7 +9,7 @@ const beforeAllFixture1 = async () => {
   await initD1();
 };
 const afterAllFixture2 = async () => {
-  vi.restoreAllMocks();
+  mock.restore();
   await disposeD1();
 };
 export const accounts = new D1AccountRepository(d1);

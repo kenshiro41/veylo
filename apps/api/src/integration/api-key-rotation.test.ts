@@ -1,17 +1,5 @@
+import { expect, it, spyOn } from "bun:test";
 import * as v from "valibot";
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import { tokenHash } from "@veylo/auth";
 import { encryptedItem } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
@@ -109,7 +97,7 @@ it("issues single-use registration challenges with secure production cookie attr
   accounts.account.mockImplementationOnce(async () => {});
   webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "challenge-value" });
   const now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const clock = spyOn(Date, "now").mockReturnValue(now);
   accounts.addChallenge.mockImplementationOnce(async () => {
     clock.mockReturnValue(now + 1000);
   });

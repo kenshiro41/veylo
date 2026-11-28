@@ -1,20 +1,8 @@
-import { vi, expect, it } from "vite-plus/test";
-vi.mock("@veylo/db", async () => {
-  const { accounts, items } = await import("./api-mocks");
-  return {
-    D1AccountRepository: function () {
-      return accounts;
-    },
-    D1ItemRepository: function () {
-      return items;
-    },
-  };
-});
-vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { expect, it, spyOn } from "bun:test";
 import { jsonBody } from "../../../../tests/fixtures/http";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
-import { scheduled } from "../index";
 import {
+  scheduled,
   registerFixtureHooks,
   accounts,
   items,
@@ -39,7 +27,7 @@ it("waits for scheduled auth cleanup and reports database failures", async () =>
   cleanup.resolve();
   await task;
   expect(finished).toBe(true);
-  expect(accounts.removeExpiredAuthData).toHaveBeenCalledExactlyOnceWith();
+  expect(accounts.removeExpiredAuthData.mock.calls).toEqual([[]]);
   accounts.removeExpiredAuthData.mockRejectedValueOnce(new Error("D1 unavailable"));
   await expect(
     scheduled({ scheduledTime: Date.now(), cron: "0 * * * *", noRetry() {} }, env),
@@ -134,8 +122,7 @@ it("allows valid authenticated sessions on data and reauth APIs without Turnstil
 });
 it("validates Turnstile on the server and grants a signed Secure cookie without a login session", async () => {
   env.APP_ORIGIN = "https://vault.example.org";
-  const fetch = vi
-    .spyOn(globalThis, "fetch")
+  const fetch = spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(
       Response.json({ success: true, hostname: "vault.example.org", action: "api" }),
     );
@@ -182,7 +169,7 @@ it.each([
 ])(
   "rejects invalid, replayed or incorrectly scoped Turnstile responses %j",
   async (verification) => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(verification));
+    spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(verification));
     expect(
       await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false)),
     ).toEqual({ status: 403, body: { error: "TURNSTILE_INVALID" } });
@@ -190,7 +177,7 @@ it.each([
   },
 );
 it("fails closed when Siteverify is unavailable or its response is malformed", async () => {
-  const fetch = vi.spyOn(globalThis, "fetch");
+  const fetch = spyOn(globalThis, "fetch");
   for (const response of [
     new Error("network"),
     new Response("{}", { status: 503 }),
@@ -205,7 +192,7 @@ it("fails closed when Siteverify is unavailable or its response is malformed", a
   expect(cookies()).toBe("");
 });
 it("rejects missing configuration and test keys outside local development", async () => {
-  const fetch = vi.spyOn(globalThis, "fetch");
+  const fetch = spyOn(globalThis, "fetch");
   for (const [origin, sitekey, secret] of [
     ["https://vault.example.org", "", "secret"],
     ["https://vault.example.org", "sitekey", ""],
@@ -228,7 +215,7 @@ it("rejects missing configuration and test keys outside local development", asyn
 it("accepts official dummy verification only on local development origins", async () => {
   env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
   env.TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA";
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+  spyOn(globalThis, "fetch").mockResolvedValueOnce(
     Response.json({ success: true, hostname: "example.com" }),
   );
   expect(
@@ -238,7 +225,7 @@ it("accepts official dummy verification only on local development origins", asyn
 it.each([undefined, "", "x".repeat(2049), 123])(
   "rejects an invalid Turnstile token before validation",
   async (token) => {
-    const fetch = vi.spyOn(globalThis, "fetch");
+    const fetch = spyOn(globalThis, "fetch");
     expect((await call("/turnstile/verify", { token }, "POST", {}, false)).status).toBe(400);
     expect(fetch).not.toHaveBeenCalled();
   },

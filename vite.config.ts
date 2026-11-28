@@ -62,22 +62,6 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias: { "@": webAlias } },
-        test: {
-          name: "node",
-          environment: "node",
-          testTimeout: 30000,
-          include: [
-            "apps/api/src/**/*.test.ts",
-            "apps/web/src/server.test.ts",
-            "scripts/css-modules-build.test.ts",
-            "packages/api-client/src/api-v1.test.ts",
-            "packages/db/src/**/*.test.ts",
-          ],
-          exclude: ["apps/api/src/devices/device-name.test.ts"],
-        },
-      },
-      {
-        resolve: { alias: { "@": webAlias } },
         plugins: [mutatorBrowserSetupPlugin()],
         server: { preTransformRequests: false },
         optimizeDeps: {
@@ -90,7 +74,6 @@ export default defineConfig({
           testTimeout: 30000,
           include: [
             "apps/web/src/{application,ui}/**/*.test.ts",
-            "packages/api-client/src/api-client.test.ts",
             "packages/{crypto,storage,sync}/src/**/*.test.ts",
             "tests/**/*.test.ts",
           ],
