@@ -224,6 +224,18 @@ async function completeRegistration(context: RegistrationContext, policy: Regist
   return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
 }
 
+async function beginRegistration(bundleId: string, control?: RegistrationControl) {
+  const options = await api.v1.auth.register.options({ bundleId }, control?.signal);
+  control?.signal?.throwIfAborted();
+  const { expiresAt, ...optionsJSON } = options;
+  if (expiresAt <= Date.now()) throw new Error("登録の有効期限が切れました");
+  control?.onStage?.("ceremony");
+  const response = await startRegistration({
+    optionsJSON: { ...optionsJSON, extensions: { prf: {} } },
+  });
+  return { response, options };
+}
+
 export async function registerPasskey(
   bundle: KeyBundle | undefined,
   prepare: PrepareRegistration,
@@ -232,18 +244,11 @@ export async function registerPasskey(
 ) {
   if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
   const control = policy.kind === "new-vault" ? policy : undefined;
-  const options = await api.v1.auth.register.options({ bundleId: bundle.id }, control?.signal);
-  control?.signal?.throwIfAborted();
-  const { expiresAt, ...optionsJSON } = options;
-  if (expiresAt <= Date.now()) throw new Error("登録の有効期限が切れました");
-  control?.onStage?.("ceremony");
-  const response = await startRegistration({
-    optionsJSON: { ...optionsJSON, extensions: { prf: {} } },
-  });
+  const registration = await beginRegistration(bundle.id, control);
   try {
     control?.onStage?.("credential");
     control?.signal?.throwIfAborted();
-    return await completeRegistration({ response, options, prepare, passkeyName }, policy);
+    return await completeRegistration({ ...registration, prepare, passkeyName }, policy);
   } catch (error) {
     if (policy.kind === "new-vault" && !(error instanceof RegistrationIncompleteError))
       throw new RegistrationIncompleteError("unregistered");

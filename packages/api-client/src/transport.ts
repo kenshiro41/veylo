@@ -82,15 +82,17 @@ export async function request(
   const { signal } = wait;
   const init = requestInit(body, method);
   let result = await send(path, init, signal);
-  while (turnstileHandler) {
-    const sitekey = requiredSitekey(path, result);
-    if (sitekey === undefined) break;
+  let sitekey = requiredSitekey(path, result);
+  while (sitekey !== undefined) {
+    const handler = turnstileHandler;
+    if (!handler) break;
     signal?.throwIfAborted();
     assertWaitDeadline(wait);
-    await turnstileHandler(sitekey, wait);
+    await handler(sitekey, wait);
     assertWaitDeadline(wait);
     result = await send(path, init, signal);
     if (wait.retryUntil === undefined) break;
+    sitekey = requiredSitekey(path, result);
   }
   if (!result.response.ok) throw new ApiError(result.response.status, result.data);
   return result.data;

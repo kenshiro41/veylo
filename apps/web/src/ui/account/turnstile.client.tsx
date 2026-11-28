@@ -4,7 +4,6 @@ import {
   type Challenge,
   type ChallengeView,
   TurnstileCoordinator,
-  cancelled,
   failed,
 } from "@/ui/account/turnstile-coordinator.client";
 import { Button } from "@/ui/primitives/button.client";
@@ -129,7 +128,7 @@ function ChallengePresentation({
   if (view.kind === "retry") {
     const content = (
       <>
-        <p role="status">{view.message}</p>
+        <output>{view.message}</output>
         <Button label="安全確認を再試行" onClick={retry} />
         <Button label="登録を中止" onClick={abandon} />
       </>
@@ -142,20 +141,19 @@ function ChallengePresentation({
     );
   }
   const { challenge } = view;
-  const close = () => challenge.reject(cancelled());
   const content = (
     <>
       {view.kind === "verifying" ? (
-        <p role="status">安全確認を検証中…</p>
+        <output>安全確認を検証中…</output>
       ) : (
         <TurnstileWidget challenge={challenge} compact={Boolean(target)} />
       )}
-      <Button label="安全確認を中止" onClick={close} />
+      <Button label="安全確認を中止" onClick={challenge.cancel} />
     </>
   );
   if (target) return createPortal(content, target);
   return (
-    <Modal title="安全確認" close={close}>
+    <Modal title="安全確認" close={challenge.cancel}>
       <p>クラウドへの接続を続けるため、安全確認を完了してください。</p>
       {content}
     </Modal>

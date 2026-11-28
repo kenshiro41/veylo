@@ -1,6 +1,6 @@
 import { api, type TurnstileWait, TurnstileWaitError } from "@veylo/api-client";
 
-export const cancelled = () => new TurnstileWaitError("安全確認を中止しました");
+const cancelled = () => new TurnstileWaitError("安全確認を中止しました");
 export const failed = () => new TurnstileWaitError("安全確認に失敗しました");
 const expired = () => new TurnstileWaitError("登録の安全確認期限が切れました");
 
@@ -8,6 +8,7 @@ export type Challenge = {
   sitekey: string;
   signal: AbortSignal;
   reject: (error: Error) => void;
+  cancel: () => void;
   submit: (token: string) => void;
 };
 
@@ -25,7 +26,7 @@ export class TurnstileCoordinator {
   private controller?: AbortController;
   private sitekey = "";
 
-  constructor(private publish: (view: ChallengeView | undefined) => void) {}
+  constructor(private publish: (view?: ChallengeView) => void) {}
 
   wait = (sitekey: string, { signal, retryUntil }: TurnstileWait) => {
     if (signal?.aborted) return Promise.reject(cancelled());
@@ -74,6 +75,7 @@ export class TurnstileCoordinator {
       sitekey: this.sitekey,
       signal: controller.signal,
       reject: finish,
+      cancel: () => finish(cancelled()),
       submit: (token) => {
         if (controller.signal.aborted || verifying) return;
         verifying = true;
@@ -113,6 +115,6 @@ export class TurnstileCoordinator {
   private clear() {
     this.controller?.abort();
     this.controller = undefined;
-    this.publish(undefined);
+    this.publish();
   }
 }

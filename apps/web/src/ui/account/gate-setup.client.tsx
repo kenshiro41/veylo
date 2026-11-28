@@ -122,16 +122,16 @@ function SetupControls({
     return <IncompleteRegistration outcome={phase.outcome} close={leaveIncomplete} />;
   return (
     <>
-      {phase.kind === "checking" && <p role="status">安全確認中…</p>}
+      {phase.kind === "checking" && <output>安全確認中…</output>}
       {phase.kind === "preparing" && (
         <>
-          <p role="status">登録の準備中…</p>
+          <output>登録の準備中…</output>
           <Button label="登録準備を中止" onClick={cancelPreparation} />
         </>
       )}
       {phase.kind === "failed" && (
         <>
-          <p role="status">登録の準備または安全確認を完了できませんでした。</p>
+          <output>登録の準備または安全確認を完了できませんでした。</output>
           <Button label="安全確認を再試行" onClick={retry} disabled={busy} />
         </>
       )}
@@ -164,7 +164,7 @@ function IncompleteRegistration({
 }) {
   return (
     <>
-      <p role="status">{outcomeMessages[outcome]}</p>
+      <output>{outcomeMessages[outcome]}</output>
       <Button label="登録画面を閉じる" onClick={close} />
     </>
   );
