@@ -92,13 +92,7 @@ export function SecretForm({
             />
           </Field>
         )}
-        <Button
-          label={labels.action}
-          variant="primary"
-          type="submit"
-          busy={busy}
-          width="100%"
-        />
+        <Button label={labels.action} variant="primary" type="submit" busy={busy} width="100%" />
       </form>
     </>
   );

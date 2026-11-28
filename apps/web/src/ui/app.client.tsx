@@ -243,9 +243,7 @@ function AppShell() {
       />
       {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
       {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
-      {activeLink && (
-        <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
-      )}
+      {activeLink && <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />}
       {showApprovalBanner && (
         <DeviceApprovalBanner
           pendingDevices={notifications.pendingDevices}
