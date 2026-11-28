@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
 import { notionZip } from "../fixtures/notion-export";
 import { requireValue } from "../fixtures/required";
-import { chooseLocalVault } from "./veylo.fixture";
+import { chooseLocalVault, passkey, unlockPasskey } from "./veylo.fixture";
 test("production assets preserve CSP and API navigation reaches the Worker", async ({
   page,
   request,
@@ -97,11 +97,9 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   const swResponse = await context.request.get("/sw.js");
   expect(swResponse.status()).toBe(200);
   expect(swResponse.headers()["cache-control"]).toBe("no-cache");
+  await passkey(page, true);
   await chooseLocalVault(page);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
-  await page.getByLabel("マスターパスワード（確認）").fill("offline production password");
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
-  await page.getByRole("button", { name: "安全な場所に保管しました", exact: true }).click();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.locator(".bn-editor")).toBeVisible();
   await page.getByLabel("ページタイトル").fill("PWA private note");
   await page.evaluate(async () => {
@@ -123,9 +121,10 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill("offline production password");
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
+  await unlockPasskey(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("PWA private note");
   await expect(page.locator(".bn-editor")).toBeVisible();
   await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");

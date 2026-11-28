@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test, type TestInfo } from "@playwright/test";
+import { type Page, type TestInfo, expect, test } from "@playwright/test";
 import { openSettings, waitForEditor } from "./ui-regression.fixture";
-import { chooseLocalVault, createVault, master } from "./veylo.fixture";
+import { createVault, createVaultOnPage, unlockWithRecovery } from "./veylo.fixture";
 
 async function checkAccessibility(page: Page, info: TestInfo, screen: string) {
   const result = await new AxeBuilder({ page })
@@ -26,14 +26,22 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.goto("/");
       await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
       await checkAccessibility(page, info, "gate");
-      await chooseLocalVault(page);
-      await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-      await page.getByLabel("マスターパスワード（確認）").fill("different test password");
-      await page.getByRole("button", { name: "保管庫をつくる", exact: true }).press("Enter");
-      await expect(page.getByRole("alert")).toContainText("パスワードが一致しません");
+      const recoveryKey = await createVaultOnPage(page);
+      await page.getByRole("button", { name: "ロック", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+      ).toBeVisible();
+      await unlockWithRecovery(page, "invalid-recovery-key");
+      const alert = page.getByRole("alert");
+      await expect(alert).toBeVisible();
+      await expect(alert).not.toBeEmpty();
+      await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
       await checkAccessibility(page, info, "validation-error");
       await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
-      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
+      await page.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
+      await page.getByRole("button", { name: "保管庫を解除", exact: true }).press("Enter");
+      await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
     });
 
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {

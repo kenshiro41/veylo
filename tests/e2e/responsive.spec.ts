@@ -1,6 +1,6 @@
 import { type Page, type Locator, test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
-import { createVault, chooseLocalVault } from "./veylo.fixture";
+import { createVault, chooseLocalVault, passkey } from "./veylo.fixture";
 async function expectContentFits(locator: Locator) {
   const metrics = await locator.evaluate((element) => ({
     width: element.clientWidth,
@@ -19,21 +19,14 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
     test("文字・余白を保ち、本文・メニュー・設定が画面内で操作できる", async ({ page }) => {
       await page.goto("/");
       await expectContentFits(page.locator("html"));
+      await passkey(page, true);
       await chooseLocalVault(page);
-      await expect(page.getByLabel("マスターパスワード", { exact: true })).toHaveCSS(
-        "font-size",
-        "16px",
-      );
+      await expect(page.getByLabel("パスキーの表示名（任意）")).toHaveCSS("font-size", "16px");
       expect(
-        requireValue(await page.getByLabel("マスターパスワード", { exact: true }).boundingBox())
-          .height,
+        requireValue(await page.getByLabel("パスキーの表示名（任意）").boundingBox()).height,
       ).toBeGreaterThanOrEqual(44);
-      const password = "responsive interface test password";
-      await page.getByLabel("マスターパスワード", { exact: true }).fill(password);
-      await page.getByLabel("マスターパスワード（確認）").fill(password);
-      await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
       await expectContentFits(page.locator(".modal > div:first-child"));
-      await page.getByRole("button", { name: "安全な場所に保管しました" }).click();
+      await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
       const editor = page.locator(".bn-editor");
       await expect(editor).toBeVisible();
       const title = page.getByLabel("ページタイトル");
@@ -70,7 +63,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         // The drawer remains usable even when fixed sections cannot fit vertically.
         await page.getByRole("button", { name: "ロック", exact: true }).click();
         await expect(
-          page.getByRole("heading", { name: "保管庫を開く", exact: true }),
+          page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
         ).toBeVisible();
       } else {
         const headerY = requireValue(await page.locator(".topbar").boundingBox()).y;

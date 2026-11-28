@@ -409,7 +409,7 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     await syncNow();
     expect((await currentDb().queue.toArray())[0].id).toBe(savedQueue[0].id);
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     expect(await currentDb().queue.count()).toBe(1);
   } finally {
     stop();

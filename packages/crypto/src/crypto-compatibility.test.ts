@@ -1,46 +1,38 @@
+import { parse } from "valibot";
 import { expect, it } from "vite-plus/test";
+import { keyBundleSchema, encryptedItemSchema } from "@veylo/shared";
+import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { requireValue } from "../../../tests/fixtures/required";
-import { registerFixtureHooks, initial, password } from "./crypto.fixture";
+import { registerFixtureHooks, initial, legacyRecoveryKey } from "./crypto.fixture";
 import {
   unlock,
   encryptItem,
   decryptItem,
   itemKey,
-  changePassword,
-  rotateVault,
+  enableDeviceKeyAccess,
+  rotateVaultWithNewAccessKey,
   createBackup,
   verifyBackup,
   encryptAttachment,
   decryptAttachment,
-  derive,
   encode,
   seal,
   open,
 } from "./index";
 registerFixtureHooks();
-it("still unlocks weak legacy passwords and upgrades them without changing item keys", async () => {
-  const vault = initial.bundle.vaults[0];
-  const aad = JSON.stringify(["veylo", 1, "vmk", initial.bundle.id, vault.id, 1, "master"]);
-  const raw = await open(await derive(password, initial.bundle.kdf), vault.master, aad);
-  const legacy = {
-    ...initial.bundle,
-    vaults: [
-      { ...vault, master: await seal(await derive("aaaaaaaaaaaa", initial.bundle.kdf), raw, aad) },
-    ],
-  };
-  raw.fill(0);
-  const item = await encryptItem(
-    requireValue(initial.keys.get(vault.id)),
-    vault.id,
-    1,
-    crypto.randomUUID(),
-    "legacy",
-  );
-  const backup = await createBackup(legacy, initial.keys, [item], []);
-  await expect(verifyBackup(backup, "aaaaaaaaaaaa")).resolves.toHaveProperty("keys");
-  const changed = await changePassword(legacy, "aaaaaaaaaaaa", password);
-  expect(await decryptItem(itemKey(await unlock(changed, password), item), item)).toBe("legacy");
-  await expect(unlock(changed, "aaaaaaaaaaaa")).rejects.toThrow();
+it("unlocks legacy KDF bundles via recovery key and migrates them without changing item keys", async () => {
+  const bundle = parse(keyBundleSchema, legacyBackup.bundle);
+  const keys = await unlock(bundle, legacyRecoveryKey);
+  const changed = await enableDeviceKeyAccess(bundle, legacyRecoveryKey, keys);
+  changed.vakBytes.fill(0);
+  expect(changed.bundle.kdf).toBeNull();
+  const reopened = await unlock(changed.bundle, legacyRecoveryKey);
+  for (const rawItem of legacyBackup.items) {
+    const item = parse(encryptedItemSchema, rawItem);
+    expect(await decryptItem(itemKey(reopened, item), item)).toEqual(
+      await decryptItem(itemKey(keys, item), item),
+    );
+  }
 });
 it("rejects unsupported envelope versions, invalid IVs, and mismatched AAD", async () => {
   const key = requireValue(initial.keys.get(initial.bundle.vaults[0].id));
@@ -108,16 +100,13 @@ it("round-trips empty and exactly 5MiB attachments and rejects one byte above th
     encryptAttachment(key, v.id, 1, new Uint8Array(5 * 1024 * 1024 + 1)),
   ).rejects.toThrow("5MB");
 });
-it("rejects rotations for missing vaults or either incorrect credential", async () => {
+it("rejects rotations for missing vaults or an incorrect recovery key", async () => {
   const v = initial.bundle.vaults[0];
   await expect(
-    rotateVault(initial.bundle, crypto.randomUUID(), password, initial.recoveryKey),
+    rotateVaultWithNewAccessKey(initial.bundle, crypto.randomUUID(), initial.recoveryKey),
   ).rejects.toThrow("見つかりません");
   await expect(
-    rotateVault(initial.bundle, v.id, "wrong master password", initial.recoveryKey),
-  ).rejects.toThrow();
-  await expect(
-    rotateVault(initial.bundle, v.id, password, encode(new Uint8Array(32))),
+    rotateVaultWithNewAccessKey(initial.bundle, v.id, encode(new Uint8Array(32))),
   ).rejects.toThrow();
 });
 it("rejects a forged digest of the wrong length and corrupted authenticated backup contents", async () => {
@@ -125,7 +114,7 @@ it("rejects a forged digest of the wrong length and corrupted authenticated back
   const key = requireValue(initial.keys.get(v.id));
   const backup = await createBackup(initial.bundle, initial.keys, [], []);
   const manifest = await seal(key, new Uint8Array(31), `veylo:backup:1:${initial.bundle.id}`);
-  await expect(verifyBackup({ ...backup, manifest }, initial.recoveryKey, true)).rejects.toThrow(
+  await expect(verifyBackup({ ...backup, manifest }, initial.recoveryKey)).rejects.toThrow(
     "改ざん",
   );
   const invalidItem = await encryptItem(key, v.id, 1, crypto.randomUUID(), "damaged");
@@ -142,7 +131,7 @@ it("rejects a forged digest of the wrong length and corrupted authenticated back
       [...items],
       [...attachments],
     );
-    await expect(verifyBackup(authenticated, initial.recoveryKey, true)).rejects.toThrow();
+    await expect(verifyBackup(authenticated, initial.recoveryKey)).rejects.toThrow();
   }
 });
 it("creates only a notes vault with independent item keys and random IVs", async () => {

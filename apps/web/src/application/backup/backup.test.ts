@@ -11,7 +11,8 @@ import {
 } from "@/application/backup/backup.client";
 import { createItem } from "@veylo/core";
 import {
-  setup,
+  setupVault,
+  generateRecoveryKey,
   encryptItem,
   encryptAttachment,
   createBackup,
@@ -23,11 +24,12 @@ import {
 import { type Backup } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { requireValue } from "../../../../../tests/fixtures/required";
-let initial: Awaited<ReturnType<typeof setup>>;
+let initial: Awaited<ReturnType<typeof setupVault>>;
 let data: Backup;
 let db: LocalStore;
 beforeAll(async () => {
-  initial = await setup("backup module test master password");
+  initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));
   const page = createItem();
@@ -58,11 +60,11 @@ it("prevents an incomplete backup while an accessible page has only its navigati
   const backup = () => writeBackup(db, initial.bundle, initial.keys, async () => fail());
   await expect(backup()).rejects.toThrow("ページ本文を同期してから");
   await db.items.put({ id: item.id, item, version: 1 });
-  const verified = await readBackup(await backup(), initial.recoveryKey, true);
+  const verified = await readBackup(await backup(), initial.recoveryKey);
   expect(verified.backup.items).toEqual([item]);
 });
 it("authenticates backup content and adds only missing records on repeated restoration", async () => {
-  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey, true);
+  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
   await restoreMissing(db, verified.backup);
   const current = { ...data.items[0], revisionId: crypto.randomUUID() };
   await db.items.put({ id: current.id, item: current, version: 5 });
@@ -95,7 +97,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
     return linked;
   });
   expect(new TextEncoder().encode(text).length).toBeGreaterThan(estimate);
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   const restored = new LocalStore(`backup-restore-${crypto.randomUUID()}`);
   try {
     await restoreMissing(restored, verified.backup);
@@ -143,7 +145,7 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
     async (id) => requireValue(await db.attachments.get(id)).asset,
   );
   expect(new TextEncoder().encode(text).length).toBeLessThan(64 * 1024 * 1024);
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toEqual(
     (await db.attachments.toArray()).map((row) => row.asset),
   );
@@ -165,7 +167,7 @@ it("rolls back the whole restore if attachment storage fails", async () => {
     expect(await table.count()).toBe(0);
 });
 it("checks key compatibility again at commit time if the stored bundle has changed", async () => {
-  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey, true);
+  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
   await db.meta.put({ key: "bundle", value: { ...initial.bundle, id: crypto.randomUUID() } });
   await expect(restoreMissing(db, verified.backup)).rejects.toThrow("別の保管庫");
   expect(await db.items.count()).toBe(0);
@@ -200,7 +202,7 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
     }
     return requireValue(await db.attachments.get(id)).asset;
   });
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toHaveLength(2);
   expect(await db.quarantinedAttachments()).toEqual([]);
 });
@@ -272,7 +274,7 @@ it("quarantines schema-corrupt and non-OperationError attachments during backup 
   expect(await db.quarantinedAttachments()).toMatchObject([{ id: good.id, reason: "corrupt" }]);
 
   const text = await writeBackup(db, initial.bundle, initial.keys, async () => good);
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toEqual([good]);
   expect(await db.quarantinedAttachments()).toEqual([]);
 });

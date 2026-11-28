@@ -59,9 +59,12 @@ export function verifyVisualEnvironment(chromium: string, update: boolean) {
     }
     return;
   }
-  if (!update) throw new Error("Missing visual environment manifest; initialize with test:visual:update");
+  if (!update)
+    throw new Error("Missing visual environment manifest; initialize with test:visual:update");
   if (existsSync(baselineDir) && readdirSync(baselineDir).some((name) => name.endsWith(".png"))) {
-    throw new Error("Existing baselines have no environment manifest; review and regenerate them together");
+    throw new Error(
+      "Existing baselines have no environment manifest; review and regenerate them together",
+    );
   }
   mkdirSync(baselineDir, { recursive: true });
   writeFileSync(manifest, current, { flag: "wx" });

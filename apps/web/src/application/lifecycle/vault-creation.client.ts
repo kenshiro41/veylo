@@ -1,3 +1,9 @@
+import {
+  extractLocalPasskeyRecord,
+  registerLocalPasskey,
+  saveAccountLabel,
+  saveLocalPasskeys,
+} from "@/application/account/local-passkeys.client";
 import { registerPasskey, withSessionChange } from "@/application/account/passkeys.client";
 import {
   commitDeviceIdentity,
@@ -12,11 +18,16 @@ import { createItem } from "@veylo/core";
 import {
   addPasskeyWrapWithAccessKey,
   type DeviceKeyPair,
-  setup,
-  setupSyncedVault,
+  setupVault,
   type Unlocked,
 } from "@veylo/crypto";
-import { type KeyBundle, type EncryptedItem, type Session, requireValue } from "@veylo/shared";
+import {
+  type EncryptedItem,
+  type KeyBundle,
+  type LocalPasskeyRecord,
+  type Session,
+  requireValue,
+} from "@veylo/shared";
 import {
   type LocalStore,
   deleteAccountStore,
@@ -33,24 +44,66 @@ export class VaultCreation {
     private actions: () => VaultActions,
   ) {}
 
-  createVault = (password: string) => this.createInitialVault(() => setup(password));
+  createLocalVault = async (
+    recoveryKey: string,
+    options?: { passkeyName?: string; accountLabel?: string },
+  ) => {
+    await this.createInitialVault(() => this.registerNewLocalVault(recoveryKey, options));
+    this.runtime.lockChannel?.postMessage("session");
+  };
 
-  createSyncedVault = async (recoveryKey: string, passkeyName?: string) => {
+  createSyncedVault = async (recoveryKey: string, passkeyName?: string, accountLabel?: string) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
     await withSessionChange(() =>
-      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName)),
+      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName, accountLabel)),
     );
     this.runtime.lockChannel?.postMessage("session");
     this.actions().syncInBackground();
   };
 
-  private async registerNewVault(recoveryKey: string, passkeyName?: string) {
-    const initial = await setupSyncedVault(recoveryKey);
+  private async registerNewLocalVault(
+    recoveryKey: string,
+    options?: { passkeyName?: string; accountLabel?: string },
+  ) {
+    const initial = await setupVault(recoveryKey);
     try {
       const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
-      const { session, bundle, devicePair } = await registerPasskey(
+      const { record, key } = await registerLocalPasskey({
+        vaultId: initial.bundle.id,
+        passkeyName: options?.passkeyName,
+        accountLabel: options?.accountLabel,
+        purpose: "local-register",
+      });
+      const bundle = await addPasskeyWrapWithAccessKey(
+        initial.bundle,
+        initial.vakBytes,
+        key,
+        initial.keys,
+      );
+      return {
+        ...initial,
+        bundle,
+        sealedVak,
+        localPasskey: record,
+        accountLabel: options?.accountLabel,
+      };
+    } catch (error) {
+      initial.keys.clear();
+      throw error;
+    } finally {
+      initial.vakBytes.fill(0);
+    }
+  }
+
+  private async registerNewVault(recoveryKey: string, passkeyName?: string, accountLabel?: string) {
+    const initial = await setupVault(recoveryKey);
+    try {
+      const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
+      const prfState = { enabled: false };
+      const { session, bundle, devicePair, registration } = await registerPasskey(
         initial.bundle,
         async (credential, pair) => {
+          prfState.enabled = Boolean(credential);
           const finalBundle = credential
             ? await addPasskeyWrapWithAccessKey(
                 initial.bundle,
@@ -75,6 +128,9 @@ export class VaultCreation {
       );
       if (session.userId !== initial.bundle.id || !session.approved)
         throw new Error("登録したアカウントを確認できませんでした");
+      const localPasskey = prfState.enabled
+        ? extractLocalPasskeyRecord(registration, passkeyName)
+        : undefined;
       return {
         ...initial,
         bundle,
@@ -82,6 +138,8 @@ export class VaultCreation {
         sealedVak,
         devicePair,
         deviceFingerprint: devicePair.fingerprint,
+        localPasskey,
+        accountLabel,
       };
     } catch (error) {
       initial.keys.clear();
@@ -98,7 +156,7 @@ export class VaultCreation {
     this.actions().assertNotLocked(epoch);
     if (existing) {
       set({ bundle: existing, phase: "locked" });
-      throw new Error("保管庫は既に作成されています。マスターパスワードで解除してください");
+      throw new Error("保管庫は既に作成されています。パスキーまたは復旧キーで解除してください");
     }
     if (
       (await existingStore.meta.get("userId")) ||
@@ -113,8 +171,10 @@ export class VaultCreation {
     encrypted: EncryptedItem;
     session?: Session;
     devicePair?: DeviceKeyPair;
+    localPasskey?: LocalPasskeyRecord;
+    accountLabel?: string;
   }) {
-    const { store, bundle, encrypted, session, devicePair } = params;
+    const { store, bundle, encrypted, session, devicePair, localPasskey, accountLabel } = params;
     if (devicePair) await commitDeviceIdentity(store, devicePair);
     await store.transaction(
       "rw",
@@ -123,6 +183,8 @@ export class VaultCreation {
         if ((await store.meta.get("userId")) || (await this.actions().pendingKeys(store)))
           throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
         await store.meta.put({ key: "bundle", value: bundle });
+        if (localPasskey) await saveLocalPasskeys(store, [localPasskey]);
+        if (accountLabel) await saveAccountLabel(store, accountLabel);
         if (session) {
           await store.meta.put({ key: "userId", value: session.userId });
           await store.meta.put({ key: "keyVersion", value: 1 });
@@ -161,6 +223,8 @@ export class VaultCreation {
     set({
       bundle: result.bundle,
       accountId: result.session?.userId ?? result.bundle.id,
+      accountKind: result.session ? "cloud" : "local",
+      deviceRevoked: false,
       hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
       pendingLogout: false,
       ...(result.session ? { session: result.session } : {}),
@@ -185,6 +249,8 @@ export class VaultCreation {
       sealedVak?: SealedVak;
       devicePair?: DeviceKeyPair;
       deviceFingerprint?: string;
+      localPasskey?: LocalPasskeyRecord;
+      accountLabel?: string;
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
@@ -223,6 +289,8 @@ export class VaultCreation {
         encrypted,
         session: result.session,
         devicePair: result.devicePair,
+        localPasskey: result.localPasskey,
+        accountLabel: result.accountLabel,
       });
       this.actions().assertNotLocked(epoch);
       return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });

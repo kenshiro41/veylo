@@ -8,7 +8,6 @@ import {
   report,
   save,
   syncNow,
-  updatePassword,
   useVault,
   verifyMaster,
 } from "@/application/vault.client";
@@ -17,7 +16,7 @@ import { createItem } from "../packages/core/src/index";
 import {
   encryptAttachment,
   unlock,
-  rotateVault,
+  rotateVaultWithNewAccessKey,
   decryptAttachment,
 } from "../packages/crypto/src/index";
 import { type SyncEvent, mutationSchema } from "../packages/shared/src/index";
@@ -25,7 +24,7 @@ import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it.each([false, true])(
   "upgrades offline edits and attachments after rotation, including lost uploads: %s",
@@ -40,7 +39,13 @@ it.each([false, true])(
       new Uint8Array([7, 8, 9]),
     );
     await currentDb().attachments.put({ id: original.id, asset: original, uploaded: 0 });
-    const next = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
+    const rotated = await rotateVaultWithNewAccessKey(
+      initial.bundle,
+      vault.id,
+      initial.recoveryKey,
+    );
+    rotated.vakBytes.fill(0);
+    const next = rotated.bundle;
     let fail = !alreadyUploaded;
     const events: SyncEvent[] = [];
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
@@ -68,7 +73,7 @@ it.each([false, true])(
     await syncNow();
     expect(useVault.getState().phase).toBe("locked");
     expect((await currentDb().queue.toArray())[0].item.keyVersion).toBe(1);
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     if (fail) {
       await expect(syncNow()).rejects.toThrow("upload interrupted");
       expect(await currentDb().queue.count()).toBe(1);
@@ -83,9 +88,9 @@ it.each([false, true])(
       uploaded: 1,
       asset: { id: original.id, keyVersion: alreadyUploaded ? 1 : 2 },
     });
-    expect(
-      await decryptAttachment(await unlock(next, initial.recoveryKey, true), stored.asset),
-    ).toEqual(new Uint8Array([7, 8, 9]));
+    expect(await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset)).toEqual(
+      new Uint8Array([7, 8, 9]),
+    );
     if (alreadyUploaded)
       expect(
         fetch.mock.calls.filter(
@@ -99,7 +104,9 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
   await save(item);
   const original = requireValue(await currentDb().items.get(item.id)).item;
   const vault = initial.bundle.vaults[0];
-  const next = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
+  const rotated = await rotateVaultWithNewAccessKey(initial.bundle, vault.id, initial.recoveryKey);
+  rotated.vakBytes.fill(0);
+  const next = rotated.bundle;
   const events = [syncEvent(original)];
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
@@ -124,7 +131,7 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   await syncNow();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   await syncNow();
   expect(events).toHaveLength(2);
   expect(await currentDb().queue.count()).toBe(0);
@@ -161,11 +168,10 @@ it.each([
   report(error);
   expect(useVault.getState().error).toContain(expected);
 });
-it("refuses password verification and registration when no vault exists", async () => {
+it("refuses recovery verification and registration when no vault exists", async () => {
   await lockVault();
   await currentDb().meta.delete("bundle");
   useVault.setState({ bundle: undefined });
-  await expect(verifyMaster(password)).rejects.toThrow("保管庫がありません");
+  await expect(verifyMaster(initial.recoveryKey)).rejects.toThrow("保管庫がありません");
   await expect(connect("register")).rejects.toThrow("先に");
-  await expect(updatePassword(password, "new password here")).resolves.toBeUndefined();
 });

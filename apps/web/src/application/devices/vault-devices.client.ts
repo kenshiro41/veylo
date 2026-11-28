@@ -321,7 +321,7 @@ export class VaultDevices {
     }
     this.runtime.lockChannel?.postMessage("session");
     await this.actions().syncNow();
-    await this.actions().openVault(recoveryKey, true);
+    await this.actions().openVault(recoveryKey);
     this.actions().syncInBackground();
   };
 
