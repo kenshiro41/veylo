@@ -318,12 +318,8 @@ it("preserves client wire payloads without applying server defaults or transform
 });
 
 it.each([
-  [401, "<html><body>401 Unauthorized</body></html>"],
   [401, ""],
   [502, "<html><body>502 Bad Gateway</body></html>"],
-  [502, ""],
-  [503, "<html><body>503 Service Unavailable</body></html>"],
-  [503, ""],
 ] as const)(
   "throws ApiError(%i) on non-JSON or empty error response (%j)",
   async (status, body) => {

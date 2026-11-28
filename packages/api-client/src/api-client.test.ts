@@ -149,7 +149,7 @@ it("honors an explicit method", async () => {
     expect.objectContaining({ method: "PUT" }) as unknown,
   );
 });
-it("cancels requests through the browser's AbortSignal", async () => {
+it("rejects requests with an already aborted caller signal", async () => {
   const controller = new AbortController();
   controller.abort();
   await expect(request("/me", undefined, "GET", controller.signal)).rejects.toMatchObject({

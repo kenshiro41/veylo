@@ -69,11 +69,11 @@ export default defineConfig({
           include: [
             "apps/api/src/**/*.test.ts",
             "apps/web/src/server.test.ts",
-            "apps/web/src/{application,ui}/**/*.node.test.ts",
+            "apps/web/src/**/*.node.test.ts",
+            "packages/crypto/src/**/*.node.test.ts",
             "scripts/css-modules.test.ts",
             "scripts/css-modules-build.test.ts",
-            "packages/api-client/src/api-v1.test.ts",
-            "packages/{auth,core,db,shared}/src/**/*.test.ts",
+            "packages/{api-client,auth,core,db,shared}/src/**/*.test.ts",
           ],
         },
       },
@@ -91,11 +91,10 @@ export default defineConfig({
           testTimeout: 30000,
           include: [
             "apps/web/src/{application,ui}/**/*.test.ts",
-            "packages/api-client/src/api-client.test.ts",
             "packages/{crypto,storage,sync}/src/**/*.test.ts",
             "tests/**/*.test.ts",
           ],
-          exclude: ["apps/web/src/{application,ui}/**/*.node.test.ts"],
+          exclude: ["**/*.node.test.ts"],
           browser: {
             enabled: true,
             headless: true,

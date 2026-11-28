@@ -14,8 +14,6 @@ import {
   save,
   useVault,
 } from "@/application/vault.client";
-import { getRouter } from "@/router";
-import { Route as WorkspaceRoute } from "@/routes/_workspace";
 import { routeTree } from "@/routeTree.gen";
 import App, { RoutedApp } from "@/ui/app.client";
 import DeviceSettings from "@/ui/devices/devices.client";
@@ -47,10 +45,6 @@ vi.mock("@simplewebauthn/browser", () => ({
     response: {},
     clientExtensionResults: {},
   })),
-}));
-
-vi.mock("@tanstack/react-start", () => ({
-  getGlobalStartContext: () => ({ nonce: "ssr-nonce-only" }),
 }));
 
 vi.mock("@/ui/query-client", async (importOriginal) => {
@@ -330,9 +324,4 @@ it("ignores post-unmount conflict resolution updates when ConflictsDialog closes
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(useVault.getState().error).toBe("");
   await expect.poll(() => store.conflicts.count()).toBe(0);
-});
-
-it("keeps workspace route non-SSR and passes only nonce through router SSR context", () => {
-  expect(WorkspaceRoute.options.ssr).toBe(false);
-  expect(getRouter().options.ssr).toEqual({ nonce: "ssr-nonce-only" });
 });

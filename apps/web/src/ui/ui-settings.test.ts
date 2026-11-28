@@ -3,10 +3,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
+import { version as appVersion } from "../../../../package.json";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
-it("fetches device data only when device settings are opened", async () => {
+it("shows the release version and fetches device data only when device settings are opened", async () => {
   await workspace();
+  const version = `Veylo ${appVersion}`;
+  await expect
+    .element(page.getByRole("complementary").getByText(version, { exact: true }))
+    .toBeVisible();
   flushSync(() => useVault.setState({ selected: null, session: testSession() }));
   const requests = vi.fn(async (path: string) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
@@ -20,6 +25,7 @@ it("fetches device data only when device settings are opened", async () => {
   vi.stubGlobal("fetch", requests);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await expect.element(page.getByRole("tablist", { name: "設定セクション" })).toBeVisible();
+  await expect.element(page.getByRole("dialog").getByText(version, { exact: true })).toBeVisible();
   await expect
     .element(page.getByRole("tab", { name: "データとバックアップ", exact: true }))
     .toHaveAttribute("aria-selected", "true");

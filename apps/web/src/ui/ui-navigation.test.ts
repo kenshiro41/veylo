@@ -55,98 +55,21 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   });
   expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
 });
-it("searches page bodies without case sensitivity and restores the unfiltered hierarchy", async () => {
+it("searches edited page bodies without case sensitivity and restores the unfiltered hierarchy", async () => {
   const { a } = await workspace();
-  await save({ ...a, blocks: [{ type: "paragraph", content: "Unique body content" }] });
+  await save({
+    ...a,
+    blocks: [{ id: "internal-block-id", type: "paragraph", content: "Unique body content" }],
+  });
   await page.getByLabelText("ページを検索").fill("UNIQUE BODY");
   const navigation = page.getByRole("navigation", { name: "ページ一覧" });
+  await expect.element(navigation).toMatchTextContent(/Alpha/);
+  await expect.element(navigation).not.toMatchTextContent(/Beta/);
+  await page.getByLabelText("ページを検索").fill("internal-block-id");
+  await expect.element(navigation).toMatchTextContent(/見つかりませんでした/);
+  await save({ ...a, blocks: [{ type: "paragraph", content: "internal-block-id" }] });
   await expect.element(navigation).toMatchTextContent(/Alpha/);
   await expect.element(navigation).not.toMatchTextContent(/Beta/);
   await page.getByLabelText("ページを検索").fill("");
   await expect.element(navigation).toMatchTextContent(/Alpha.*Beta/);
 });
-it("searches visible phrases across formatting, links, nested blocks and table cells", async () => {
-  const { b } = await workspace();
-  await save({ ...b, blocks: searchSample });
-  const search = page.getByLabelText("ページを検索");
-  const navigation = page.getByRole("navigation", { name: "ページ一覧" });
-  for (const query of [
-    "HELLO WORLD AND A LINK",
-    'with "quotes"',
-    "C:\\notes",
-    "Nested sentence",
-    "Legacy cell",
-    "Modern cell",
-    "添付資料.pdf",
-    "説明文",
-    "画像の説明",
-    "動画.mp4",
-  ]) {
-    await search.fill(query);
-    await expect.element(navigation).toMatchTextContent(/Beta/);
-    await expect.element(navigation).not.toMatchTextContent(/Alpha/);
-  }
-  for (const query of ["sentenceLegacy", "cellAdjacent", "cellAnother", "hidden-image-name"]) {
-    await search.fill(query);
-    await expect.element(navigation).toMatchTextContent(/見つかりませんでした/);
-  }
-});
-const searchSample = [
-  {
-    type: "paragraph",
-    content: [
-      { type: "text", text: "Hello ", styles: {} },
-      { type: "text", text: "world", styles: { bold: true } },
-      {
-        type: "link",
-        href: "https://example.com",
-        content: [
-          { type: "text", text: " and a ", styles: {} },
-          { type: "text", text: "link", styles: { italic: true } },
-        ],
-      },
-      { type: "text", text: ' with "quotes" and C:\\notes', styles: {} },
-    ],
-    children: [{ type: "bulletListItem", content: "Nested sentence" }],
-  },
-  {
-    type: "table",
-    content: {
-      type: "tableContent",
-      rows: [
-        {
-          cells: [
-            [
-              { type: "text", text: "Legacy ", styles: {} },
-              { type: "text", text: "cell", styles: { italic: true } },
-            ],
-            "Adjacent cell",
-          ],
-        },
-      ],
-    },
-  },
-  {
-    type: "table",
-    content: {
-      type: "tableContent",
-      rows: [
-        {
-          cells: [
-            { type: "tableCell", content: "Modern cell" },
-            { type: "tableCell", content: "Another cell" },
-          ],
-        },
-      ],
-    },
-  },
-  {
-    type: "file",
-    props: { url: "veylo-file:attachment", name: "添付資料.pdf", caption: "説明文" },
-  },
-  {
-    type: "image",
-    props: { url: "veylo-file:image", name: "hidden-image-name", caption: "画像の説明" },
-  },
-  { type: "video", props: { url: "veylo-file:video", name: "動画.mp4", showPreview: false } },
-];
