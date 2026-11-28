@@ -45,7 +45,7 @@
   color: var(--faint);
 }
 
-:where(.importRoot p, .importRoot li, .importRoot summary) {
+:where(.importRoot li, .importRoot summary) {
   font-size: var(--text-sm);
   line-height: 1.7;
 }
