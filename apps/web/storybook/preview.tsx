@@ -23,7 +23,9 @@ const preview: Preview = {
   },
   decorators: [
     (Story, context) => (
-      <div className={context.globals.theme === "dark" ? "app dark story-canvas" : "app story-canvas"}>
+      <div
+        className={context.globals.theme === "dark" ? "app dark story-canvas" : "app story-canvas"}
+      >
         <Story />
       </div>
     ),

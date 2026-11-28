@@ -1,8 +1,19 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 const colors = [
-  "paper", "canvas", "sidebar", "ink", "muted", "faint", "line", "accent",
-  "on-accent", "danger", "on-danger", "wash", "hover",
+  "paper",
+  "canvas",
+  "sidebar",
+  "ink",
+  "muted",
+  "faint",
+  "line",
+  "accent",
+  "on-accent",
+  "danger",
+  "on-danger",
+  "wash",
+  "hover",
 ];
 const typography = ["text-xs", "text-sm", "text-base"];
 const spacing = ["space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7"];
@@ -45,7 +56,11 @@ function Spacing() {
   return (
     <ul className="token-grid">
       {spacing.map((name) => {
-        const style = { width: varName(name), height: "var(--space-5)", background: "var(--accent)" };
+        const style = {
+          width: varName(name),
+          height: "var(--space-5)",
+          background: "var(--accent)",
+        };
         return (
           <li key={name} className="token-card">
             <span style={style} />

@@ -29,7 +29,11 @@ const meta = {
   },
   render: (args) => <SearchSelectExample key={args.value} {...args} />,
   parameters: {
-    docs: { description: { component: "検索で絞り込み、単一の選択肢を選ぶ。矢印キーと Enter で操作する。" } },
+    docs: {
+      description: {
+        component: "検索で絞り込み、単一の選択肢を選ぶ。矢印キーと Enter で操作する。",
+      },
+    },
   },
 } satisfies Meta<typeof SearchSelect>;
 

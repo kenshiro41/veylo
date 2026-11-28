@@ -2,7 +2,10 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 for (const theme of ["light", "dark"]) {
-  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+  for (const viewport of [
+    { width: 1280, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
     test(`catalog renders and supports selection: ${theme} ${viewport.width}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.goto(`/iframe.html?id=primitives-searchselect--default&globals=theme:${theme}`);

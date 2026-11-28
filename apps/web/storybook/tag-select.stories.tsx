@@ -18,7 +18,9 @@ function TagSelectExample(args: ComponentProps<typeof TagSelect>) {
     onChange([...value, tag]);
     args.onCreate(query);
   };
-  return <TagSelect {...args} options={options} value={value} onChange={onChange} onCreate={onCreate} />;
+  return (
+    <TagSelect {...args} options={options} value={value} onChange={onChange} onCreate={onCreate} />
+  );
 }
 
 const meta = {
@@ -36,7 +38,11 @@ const meta = {
   },
   render: (args) => <TagSelectExample key={JSON.stringify(args.value)} {...args} />,
   parameters: {
-    docs: { description: { component: "複数タグの選択と追加。Story の変更はローカル状態にのみ保存する。" } },
+    docs: {
+      description: {
+        component: "複数タグの選択と追加。Story の変更はローカル状態にのみ保存する。",
+      },
+    },
   },
 } satisfies Meta<typeof TagSelect>;
 

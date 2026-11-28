@@ -7,7 +7,9 @@ const meta = {
   tags: ["autodocs"],
   args: { name: "alert", label: "補足情報" },
   parameters: {
-    docs: { description: { component: "hover、キーボードフォーカス、クリックで補足情報を表示する。" } },
+    docs: {
+      description: { component: "hover、キーボードフォーカス、クリックで補足情報を表示する。" },
+    },
   },
 } satisfies Meta<typeof IconTooltip>;
 

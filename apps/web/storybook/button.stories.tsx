@@ -9,7 +9,11 @@ const meta = {
   tags: ["autodocs"],
   args: { label: "保存", onClick: fn() },
   parameters: {
-    docs: { description: { component: "通常の操作ボタン。Tab でフォーカスし、Enter / Space で操作する。" } },
+    docs: {
+      description: {
+        component: "通常の操作ボタン。Tab でフォーカスし、Enter / Space で操作する。",
+      },
+    },
   },
 } satisfies Meta<typeof Button>;
 
