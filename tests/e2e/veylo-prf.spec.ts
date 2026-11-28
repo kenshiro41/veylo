@@ -55,42 +55,44 @@ async function stubTurnstileWidget(page: Page) {
   });
 }
 
-test("new synced setup verifies inline and resumes the same registration after clearance expires", async ({
-  page,
-}) => {
-  await stubTurnstileWidget(page);
-  await page.goto("/");
-  const { cdp, authenticatorId } = await passkey(page);
-  let verifyAttempts = 0;
-  await page.route("**/api/auth/register/verify", async (route) => {
-    verifyAttempts++;
-    if (verifyAttempts === 1) {
-      await page.context().clearCookies({ name: "veylo_human" });
-      await route.fulfill({
-        status: 403,
-        json: { error: "TURNSTILE_REQUIRED", sitekey: "1x00000000000000000000AA" },
-      });
-    } else await route.fallback();
+for (const phase of ["options", "verify"] as const) {
+  test(`new synced setup verifies inline and resumes register/${phase} after clearance expires`, async ({
+    page,
+  }) => {
+    await stubTurnstileWidget(page);
+    await page.goto("/");
+    const { cdp, authenticatorId } = await passkey(page);
+    let attempts = 0;
+    await page.route(`**/api/auth/register/${phase}`, async (route) => {
+      attempts++;
+      if (attempts === 1) {
+        await page.context().clearCookies({ name: "veylo_human" });
+        await route.fulfill({
+          status: 403,
+          json: { error: "TURNSTILE_REQUIRED", sitekey: "1x00000000000000000000AA" },
+        });
+      } else await route.fallback();
+    });
+    await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+    await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "復旧キーを保管してください" });
+    const submit = dialog.getByRole("button", { name: "保管したのでパスキーを設定" });
+    const confirm = dialog.getByRole("button", { name: "安全確認を完了（テスト）" });
+    await expect(confirm).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await dialog.getByLabel("パスキーの表示名（任意）").fill("テストPC");
+    await confirm.click();
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(confirm).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await confirm.click();
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+    expect(attempts).toBe(2);
+    expect((await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials).toHaveLength(1);
   });
-  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
-  await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "復旧キーを保管してください" });
-  const submit = dialog.getByRole("button", { name: "保管したのでパスキーを設定" });
-  const confirm = dialog.getByRole("button", { name: "安全確認を完了（テスト）" });
-  await expect(confirm).toBeVisible();
-  await expect(submit).toBeDisabled();
-  await dialog.getByLabel("パスキーの表示名（任意）").fill("テストPC");
-  await confirm.click();
-  await expect(submit).toBeEnabled();
-  await submit.click();
-  await expect(confirm).toBeVisible();
-  await expect(submit).toBeDisabled();
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await confirm.click();
-  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  expect(verifyAttempts).toBe(2);
-  expect((await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials).toHaveLength(1);
-});
+}
 
 test("a single verified assertion opens a synced vault and never sends PRF output", async ({
   page,

@@ -32,10 +32,11 @@ function challengeResponse() {
   return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
 }
 
-function installServer(initialClearance = false) {
+function installServer(initialClearance = false, verification?: Promise<void>) {
   let cleared = initialClearance;
   const fetch = vi.fn(async (path: string) => {
     if (path === "/api/turnstile/verify") {
+      if (verification) await verification;
       cleared = true;
       return Response.json({ ok: true });
     }
@@ -66,7 +67,9 @@ it("requires server clearance in the recovery dialog and keeps the setup input d
   const key = document.querySelector(".recovery-key")?.textContent;
   await expect.element(dialog.getByRole("button", { name: "確認を完了" })).toBeVisible();
   await expect.element(setupButton()).toBeDisabled();
-  await expect.element(page.getByRole("dialog", { name: "安全確認", exact: true })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("dialog", { name: "安全確認", exact: true }))
+    .not.toBeInTheDocument();
 
   for (const failure of ["確認に失敗", "確認が期限切れ", "確認がタイムアウト", "安全確認を中止"]) {
     await dialog.getByRole("button", { name: failure, exact: true }).click();
@@ -108,4 +111,27 @@ it("discards a closed setup and ignores callbacks from its obsolete widget", asy
   expect(fetch.mock.calls.filter(([path]) => path === "/api/turnstile/verify")).toHaveLength(0);
   await setupDialog().getByRole("button", { name: "確認を完了" }).click();
   await expect.element(setupButton()).toBeEnabled();
+});
+
+it("keeps registration disabled until server verification completes", async () => {
+  installWidget();
+  const verification = Promise.withResolvers<void>();
+  const fetch = installServer(false, verification.promise);
+  await chooseSync();
+  await setupDialog().getByRole("button", { name: "確認を完了" }).click();
+  await expect
+    .poll(() => fetch.mock.calls.some(([path]) => path === "/api/turnstile/verify"))
+    .toBe(true);
+  await expect.element(setupButton()).toBeDisabled();
+  verification.resolve();
+  await expect.element(setupButton()).toBeEnabled();
+});
+
+it("does not require clearance to prepare a local vault", async () => {
+  const fetch = installServer();
+  mount();
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
+  await expect.element(setupButton()).toBeEnabled();
+  expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/turnstile/"))).toHaveLength(0);
 });
