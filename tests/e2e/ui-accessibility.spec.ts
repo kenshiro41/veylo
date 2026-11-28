@@ -70,7 +70,9 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({ page }, info) => {
+test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({
+  page,
+}, info) => {
   await createVault(page);
   const trigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
   await trigger.focus();

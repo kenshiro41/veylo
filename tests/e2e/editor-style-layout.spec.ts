@@ -103,9 +103,7 @@ for (const dark of [false, true]) {
     expect(metrics.checkboxSquare).toBeLessThan(1);
     expect(metrics.checkboxTarget).toBeGreaterThanOrEqual(24);
     await expect(page.getByRole("checkbox", { name: "完了のタスク", exact: true })).toBeChecked();
-    await expect(
-      page.getByRole("checkbox", { name: /^長いタスクの本文/ }),
-    ).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /^長いタスクの本文/ })).not.toBeChecked();
     expect(metrics.codeWrap).toBe("pre");
     expect(metrics.codeScrollable).toBe(true);
     const expectedBorder = await page.evaluate((value) => {

@@ -5,7 +5,9 @@ function nameCheckbox(block: Element) {
   if (!checkbox) return;
   const name = block.querySelector(".bn-inline-content")?.textContent?.trim();
   const label = name || "空のチェック項目";
-  if (checkbox.getAttribute("aria-label") !== label) checkbox.setAttribute("aria-label", label);
+  if (checkbox.getAttribute("aria-label") !== label) {
+    checkbox.setAttribute("aria-label", label);
+  }
 }
 
 function collectChecklists(node: Node, blocks: Set<Element>) {

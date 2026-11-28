@@ -31,8 +31,8 @@ import {
 } from "@/application/vault.client";
 import { Icon } from "@/ui/icon";
 import { type Item } from "@veylo/core";
-import editorStyles from "@/ui/editor/editor.css?url";
 import { observeChecklistNames } from "@/ui/editor/checklist-accessibility.client";
+import editorStyles from "@/ui/editor/editor.css?url";
 
 function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
@@ -60,19 +60,6 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
     }),
     [page.doc],
   );
-  useEffect(() => {
-    let disconnect: (() => void) | undefined;
-    const observe = () => {
-      disconnect?.();
-      if (editor.domElement) disconnect = observeChecklistNames(editor.domElement);
-    };
-    observe();
-    const unsubscribe = editor.onMount(observe);
-    return () => {
-      unsubscribe();
-      disconnect?.();
-    };
-  }, [editor]);
   useEffect(
     () => () => {
       resources.generation++;
@@ -167,26 +154,32 @@ export default function Editor({
 }) {
   const editor = useEditorModel(item, readOnly);
   const compact = useMediaQuery("(max-width: 960px)");
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (root.current) return observeChecklistNames(root.current);
+  }, []);
   return (
     <>
       <link rel="stylesheet" href={editorStyles} />
-      <ComponentsContext.Provider value={editorComponents}>
-        <BlockNoteViewRaw
-          className="bn-ariakit veylo-editor"
-          editor={editor}
-          editable={!readOnly}
-          theme={dark ? "dark" : "light"}
-          sideMenu={false}
-          formattingToolbar={!readOnly && !compact}
-        >
-          {!readOnly &&
-            (compact ? (
-              <CompactFormattingToolbarController />
-            ) : (
-              <SideMenuController floatingUIOptions={floatingUIOptions} />
-            ))}
-        </BlockNoteViewRaw>
-      </ComponentsContext.Provider>
+      <div ref={root}>
+        <ComponentsContext.Provider value={editorComponents}>
+          <BlockNoteViewRaw
+            className="bn-ariakit veylo-editor"
+            editor={editor}
+            editable={!readOnly}
+            theme={dark ? "dark" : "light"}
+            sideMenu={false}
+            formattingToolbar={!readOnly && !compact}
+          >
+            {!readOnly &&
+              (compact ? (
+                <CompactFormattingToolbarController />
+              ) : (
+                <SideMenuController floatingUIOptions={floatingUIOptions} />
+              ))}
+          </BlockNoteViewRaw>
+        </ComponentsContext.Provider>
+      </div>
     </>
   );
 }
