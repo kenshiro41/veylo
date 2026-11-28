@@ -151,6 +151,40 @@ for (const hasTouch of [false, true]) {
       });
       await expect(page.locator(".sidebar-search")).not.toContainText("⌕");
     });
+
+    test("長い日本語の親ページ名を省略せず区別して選択できる", async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await createVault(page);
+      const prefix = "長い日本語の共通ページ名".repeat(8);
+      const names = [`${prefix}甲`, `${prefix}乙`];
+      const title = page.getByLabel("ページタイトル");
+      const add = page.getByRole("button", { name: "ページを追加", exact: true });
+      for (const name of names) {
+        await title.fill(name);
+        await add.click();
+        await expect(title).toHaveValue("無題のページ");
+      }
+      await title.fill("子ページ");
+      if (hasTouch) await page.setViewportSize({ width: 390, height: 900 });
+      const trigger = page.getByRole("button", { name: /^親ページ / });
+      await trigger.click();
+      const short = page.getByRole("option", { name: "親ページなし", exact: true });
+      const shortHeight = requireValue(await short.boundingBox()).height;
+      for (const name of names) {
+        const option = page.getByRole("option", { name, exact: true });
+        await expect(option).toBeVisible();
+        await expect(option).toHaveCSS("white-space", "normal");
+        await expectContentFits(option);
+        expect(requireValue(await option.boundingBox()).height).toBeGreaterThan(shortHeight);
+        expect(await option.evaluate((element) => element.scrollHeight)).toBeLessThanOrEqual(
+          await option.evaluate((element) => element.clientHeight + 1),
+        );
+      }
+      const target = page.getByRole("option", { name: names[1], exact: true });
+      if (hasTouch) await target.tap();
+      else await target.click();
+      await expect(trigger).toHaveAccessibleName(`親ページ ${names[1]}`);
+    });
   });
 }
 

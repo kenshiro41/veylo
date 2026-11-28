@@ -204,7 +204,7 @@ export class D1VaultRepository {
       .onConflictDoUpdate({
         target: workspaces.id,
         set: { metadata },
-        setWhere: eq(workspaces.ownerId, userId),
+        where: eq(workspaces.ownerId, userId),
       })
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
