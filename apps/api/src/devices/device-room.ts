@@ -35,7 +35,7 @@ const deviceConnectionSchema = checkedObject({
 
 export type DeviceConnection = v.InferOutput<typeof deviceConnectionSchema>;
 
-export const deviceRoomNotificationSchema = checkedObject({
+const deviceRoomNotificationSchema = checkedObject({
   userId: idSchema,
   event: v.picklist(["pending", "approved", "rejected", "revoked", "recovered"]),
   targetDeviceId: v.optional(idSchema),

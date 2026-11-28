@@ -3,14 +3,14 @@ import { decryptAttachment, type Unlocked } from "@veylo/crypto";
 import { attachmentSchema, type Attachment } from "@veylo/shared";
 import { type AttachmentQuarantineReason } from "@veylo/storage";
 
-export type AttachmentFailureKind =
+type AttachmentFailureKind =
   | "corrupt"
   | "foreign-vault"
   | "wrong-workspace"
   | "key-unavailable"
   | "unauthenticated";
 
-export type AttachmentVerification =
+type AttachmentVerification =
   | { ok: true; asset: Attachment; bytes: Uint8Array<ArrayBuffer> }
   | { ok: false; kind: AttachmentFailureKind; error: Error };
 

@@ -14,7 +14,6 @@ import type {
   PostHogExceptionProperties,
 } from "@/application/observability/error-tracking-types.client";
 
-
 const ALLOWED_MECHANISMS: ReadonlySet<string> = new Set<MechanismType>([
   "generic",
   "onuncaughtexception",

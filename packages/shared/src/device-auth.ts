@@ -79,9 +79,8 @@ export const deviceStatusSchema = v.picklist(["pending", "approved", "revoked", 
 export type DeviceStatus = v.InferOutput<typeof deviceStatusSchema>;
 
 export const passkeyDeviceTypeSchema = v.nullable(v.picklist(["singleDevice", "multiDevice"]));
-export type PasskeyDeviceType = v.InferOutput<typeof passkeyDeviceTypeSchema>;
 
-export const deviceProofPurposeSchema = v.picklist([
+const deviceProofPurposeSchema = v.picklist([
   "register",
   "login",
   "reauth",

@@ -25,11 +25,7 @@ import {
   type RevisionPage,
 } from "./revisions";
 export * from "./accounts";
-export {
-  withHistoryOrder,
-  type HistoryCursor,
-  type LocalRevision,
-} from "./revisions";
+export { withHistoryOrder, type HistoryCursor, type LocalRevision } from "./revisions";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 

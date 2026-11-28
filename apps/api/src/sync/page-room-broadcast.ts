@@ -15,7 +15,7 @@ function syncHint(pageId: string, cursor: number) {
   return { type: "sync" as const, pageId, cursor };
 }
 
-export async function authorizeBroadcast(
+async function authorizeBroadcast(
   env: Env,
   source: Connection,
   ids: string[],
@@ -32,7 +32,7 @@ export async function authorizeBroadcast(
   );
 }
 
-export function canDeliver(
+function canDeliver(
   socket: RoomSocket,
   connection: Connection,
   source: Connection,
@@ -52,7 +52,7 @@ export function canDeliver(
   }
   return true;
 }
-export function deliveries(
+function deliveries(
   source: Connection,
   {
     event,
@@ -74,7 +74,7 @@ export function deliveries(
     return connection.subscribedPage === pageId ? body : navigation;
   };
 }
-export function sendBroadcast(
+function sendBroadcast(
   socket: RoomSocket,
   connection: Connection,
   type: string,

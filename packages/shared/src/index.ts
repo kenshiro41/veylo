@@ -147,7 +147,7 @@ export const navigationEventSchema = checkedObject({
   }),
 });
 export type NavigationEvent = v.InferOutput<typeof navigationEventSchema>;
-export const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
+const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
 export const streamPageSchema = checkedObject({
   events: v.pipe(v.array(streamEventSchema), v.maxLength(100)),
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
