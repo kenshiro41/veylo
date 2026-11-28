@@ -132,9 +132,8 @@ function ChallengePresentation({
         <Button label="登録を中止" onClick={abandon} />
       </>
     );
-    return target ? (
-      createPortal(content, target)
-    ) : (
+    if (target) return createPortal(content, target);
+    return (
       <Modal title="安全確認" close={abandon}>
         {content}
       </Modal>
