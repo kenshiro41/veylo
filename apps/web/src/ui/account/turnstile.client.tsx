@@ -80,7 +80,7 @@ function useTurnstileChallenge() {
   const [view, setView] = useState<ChallengeView>();
   const [coordinator] = useState(() => new TurnstileCoordinator(setView));
   useEffect(() => {
-    const unregister = setTurnstileHandler(coordinator.wait, { manualRetry: true });
+    const unregister = setTurnstileHandler(coordinator.wait);
     return () => {
       unregister();
       coordinator.dispose();

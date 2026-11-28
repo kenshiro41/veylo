@@ -3,6 +3,8 @@ import { api, type TurnstileWait, TurnstileWaitError } from "@veylo/api-client";
 const cancelled = () => new TurnstileWaitError("安全確認を中止しました");
 export const failed = () => new TurnstileWaitError("安全確認に失敗しました");
 const expired = () => new TurnstileWaitError("登録の安全確認期限が切れました");
+const clearanceNotPreserved =
+  "安全確認の結果を保持できませんでした。Cookie の設定を確認して再試行してください";
 
 export type Challenge = {
   sitekey: string;
@@ -28,19 +30,18 @@ export class TurnstileCoordinator {
 
   constructor(private publish: (view?: ChallengeView) => void) {}
 
-  wait = (sitekey: string, { signal, retryDeadline, retryMessage }: TurnstileWait) => {
+  wait = (sitekey: string, wait: TurnstileWait) => {
+    const { signal } = wait;
     if (signal?.aborted) return Promise.reject(cancelled());
-    if (retryDeadline !== undefined && retryDeadline <= performance.now())
-      return Promise.reject(expired());
+    const deadline = wait.kind === "bounded" ? wait.deadline : undefined;
+    if (deadline !== undefined && deadline <= performance.now()) return Promise.reject(expired());
     const result = Promise.withResolvers<void>();
     const abort = () => this.leave(waiter, cancelled());
     const expire = () => this.leave(waiter, expired());
     const timeout =
-      retryDeadline === undefined
-        ? undefined
-        : setTimeout(expire, retryDeadline - performance.now());
+      deadline === undefined ? undefined : setTimeout(expire, deadline - performance.now());
     const waiter: Waiter = {
-      retry: retryDeadline !== undefined,
+      retry: wait.kind === "bounded",
       settle: (error) => {
         signal?.removeEventListener("abort", abort);
         clearTimeout(timeout);
@@ -52,12 +53,16 @@ export class TurnstileCoordinator {
     if (!this.waiters.size) this.sitekey = sitekey;
     this.waiters.add(waiter);
     signal?.addEventListener("abort", abort, { once: true });
-    if (!this.controller) {
-      if (retryMessage) this.publish({ kind: "retry", message: retryMessage });
-      else this.retry();
-    }
+    this.activate(wait);
     return result.promise;
   };
+
+  private activate(wait: TurnstileWait) {
+    if (this.controller) return;
+    if (wait.kind === "bounded" && wait.manualRetry)
+      this.publish({ kind: "retry", message: clearanceNotPreserved });
+    else this.retry();
+  }
 
   retry = () => {
     if (!this.waiters.size || this.controller) return;

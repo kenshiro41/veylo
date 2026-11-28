@@ -382,7 +382,7 @@ it("pauses for manual retry without looping when clearance is not preserved afte
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
   const { coordinator, view, activeChallenge } = createCoordinatorFixture();
-  const removeHandler = setTurnstileHandler(coordinator.wait, { manualRetry: true });
+  const removeHandler = setTurnstileHandler(coordinator.wait);
   try {
     const pending = createSyncedVault(recovery);
     await vi.waitFor(() => expect(view()?.kind).toBe("active"));
@@ -418,7 +418,7 @@ it("allows abandoning a paused registration after clearance is not preserved", a
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
   const { coordinator, view, activeChallenge } = createCoordinatorFixture();
-  const removeHandler = setTurnstileHandler(coordinator.wait, { manualRetry: true });
+  const removeHandler = setTurnstileHandler(coordinator.wait);
   try {
     const pending = expect(createSyncedVault(recovery)).rejects.toMatchObject({
       outcome: "unregistered",

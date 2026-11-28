@@ -20,7 +20,10 @@ it("keeps the current verification handler when an older registration is removed
     removePrevious();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
     expect(previous).not.toHaveBeenCalled();
-    expect(current).toHaveBeenCalledExactlyOnceWith("sitekey", {});
+    expect(current).toHaveBeenCalledExactlyOnceWith("sitekey", {
+      kind: "challenge",
+      signal: undefined,
+    });
     expect(fetch).toHaveBeenCalledTimes(2);
     removeCurrent();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
@@ -79,7 +82,10 @@ it("waits for human verification and retries only the rejected request once", as
   const unregister = setTurnstileHandler(verify);
   try {
     expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });
-    expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey", {});
+    expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey", {
+      kind: "challenge",
+      signal: undefined,
+    });
     expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
   } finally {
     unregister();
@@ -345,18 +351,32 @@ it.each([false, true])(
   },
 );
 
-it("does not loop automatically when a challenged registration replay is still denied", async () => {
+it("requests explicit manual retry instead of automatic challenge when a bounded replay is still denied", async () => {
   const fetch = vi.fn(async () =>
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
   );
   vi.stubGlobal("fetch", fetch);
-  const verify = vi.fn(async () => {});
+  const deadline = performance.now() + 60_000;
+  const verify = vi.fn(async (_sitekey: string, wait: { kind: string; manualRetry?: boolean }) => {
+    if (wait.kind === "bounded" && wait.manualRetry) throw new Error("abandoned");
+  });
   const unregister = setTurnstileHandler(verify);
   try {
     await expect(
-      request("/auth/register/verify", {}, "POST", { retryDeadline: performance.now() + 60_000 }),
-    ).rejects.toMatchObject({ status: 403 });
-    expect(verify).toHaveBeenCalledTimes(1);
+      request("/auth/register/verify", {}, "POST", { retryDeadline: deadline }),
+    ).rejects.toThrow("abandoned");
+    expect(verify).toHaveBeenNthCalledWith(1, "sitekey", {
+      kind: "bounded",
+      signal: undefined,
+      deadline,
+      manualRetry: false,
+    });
+    expect(verify).toHaveBeenNthCalledWith(2, "sitekey", {
+      kind: "bounded",
+      signal: undefined,
+      deadline,
+      manualRetry: true,
+    });
     expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
     unregister();

@@ -54,21 +54,19 @@ import {
   get,
   isTurnstileFailure,
   request,
+  type RequestOptions,
   setTurnstileHandler,
-  turnstileChallengeSitekey,
   type TurnstileWait,
   TurnstileWaitError,
-  waitForTurnstileRetry,
 } from "./transport";
 
 export {
   ApiError,
   isTurnstileFailure,
+  type RequestOptions,
   setTurnstileHandler,
-  turnstileChallengeSitekey,
   type TurnstileWait,
   TurnstileWaitError,
-  waitForTurnstileRetry,
 };
 
 export const api = {
@@ -98,7 +96,7 @@ export const api = {
             registerOptionsResponseSchema,
             await request("/auth/register/options", body, "POST", signal),
           ),
-        verify: async (body: RegisterVerifyBody, wait?: TurnstileWait) =>
+        verify: async (body: RegisterVerifyBody, wait?: RequestOptions) =>
           v.parse(sessionSchema, await request("/auth/register/verify", body, "POST", wait)),
       },
       reauth: {

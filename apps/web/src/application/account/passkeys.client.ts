@@ -6,13 +6,7 @@ import {
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import {
-  ApiError,
-  api,
-  isTurnstileFailure,
-  turnstileChallengeSitekey,
-  waitForTurnstileRetry,
-} from "@veylo/api-client";
+import { ApiError, api, isTurnstileFailure } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
@@ -181,23 +175,6 @@ function matchesRegistration(
   );
 }
 
-const CLEARANCE_NOT_PRESERVED_MESSAGE =
-  "安全確認の結果を保持できませんでした。Cookie の設定を確認して再試行してください";
-
-async function waitForClearanceRetry(error: unknown, retryDeadline: number, signal?: AbortSignal) {
-  const sitekey = turnstileChallengeSitekey(error);
-  if (sitekey === undefined) return false;
-  try {
-    return await waitForTurnstileRetry(sitekey, {
-      signal,
-      retryDeadline,
-      retryMessage: CLEARANCE_NOT_PRESERVED_MESSAGE,
-    });
-  } catch {
-    throw new RegistrationIncompleteError("unregistered");
-  }
-}
-
 async function verifyNewRegistration(
   body: PreparedRegistration,
   retryDeadline: number,
@@ -205,20 +182,11 @@ async function verifyNewRegistration(
 ) {
   if (signal?.aborted || retryDeadline <= performance.now())
     throw new RegistrationIncompleteError("unregistered");
-  for (let skipChallenge = false; ; skipChallenge = true) {
-    try {
-      const session = await api.v1.auth.register.verify(body, {
-        signal,
-        retryDeadline,
-        skipChallenge,
-      });
-      if (matchesRegistration(session, body)) return session;
-      break;
-    } catch (error) {
-      if (await waitForClearanceRetry(error, retryDeadline, signal)) continue;
-      if (registrationRejected(error)) throw new RegistrationIncompleteError("unregistered");
-      break;
-    }
+  try {
+    const session = await api.v1.auth.register.verify(body, { signal, retryDeadline });
+    if (matchesRegistration(session, body)) return session;
+  } catch (error) {
+    if (registrationRejected(error)) throw new RegistrationIncompleteError("unregistered");
   }
   // A failed or mismatched response is not evidence that the server transaction failed.
   const session = await api.v1.me().catch(() => null);
