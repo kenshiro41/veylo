@@ -28,10 +28,10 @@ export function Dialog({
       portal={false}
       onClose={close}
       backdrop={<div className={styles.backdrop} />}
-      className={`modal ${styles.dialog}`}
+      className={styles.dialog}
     >
       <FocusTrapRegion enabled>
-        <div className={`modal-head ${styles.heading}`}>
+        <div className={styles.heading}>
           <DialogHeading render={<Heading />}>{title}</DialogHeading>
           <DialogDismiss render={<IconButton name="close" label="閉じる" />} />
         </div>

@@ -25,7 +25,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       expect(
         requireValue(await page.getByLabel("パスキーの表示名（任意）").boundingBox()).height,
       ).toBeGreaterThanOrEqual(44);
-      await expectContentFits(page.locator(".modal"));
+      await expectContentFits(page.getByRole("dialog"));
       await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
       const editor = page.locator(".bn-editor");
       await expect(editor).toBeVisible();

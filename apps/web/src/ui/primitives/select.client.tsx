@@ -88,6 +88,7 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
           fixed
           sameWidth
           gutter={4}
+          unmountOnHide
           className={styles.popup}
         >
           <Combobox
@@ -131,6 +132,7 @@ export function TagSelect(props: TagProps) {
           fixed
           sameWidth
           gutter={4}
+          unmountOnHide
           className={styles.popup}
         >
           <Combobox

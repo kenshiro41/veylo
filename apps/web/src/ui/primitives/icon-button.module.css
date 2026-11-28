@@ -10,12 +10,12 @@
 }
 
 .iconButton:hover,
-.iconButton:global(.active) {
+.iconButton.active {
   background: var(--wash);
   color: var(--accent);
 }
 
-.iconButton:global(.active) svg {
+.iconButton.active svg {
   fill: var(--wash);
 }
 
