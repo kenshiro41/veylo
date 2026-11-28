@@ -2,7 +2,9 @@
   --tree-indent: 16px;
   --tree-toggle-width: 20px;
   --tree-toggle-offset: 2px;
+  --tree-min-content-width: 88px;
   --tree-guide-offset: calc(var(--tree-toggle-offset) + var(--tree-toggle-width) / 2);
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -10,6 +12,10 @@
 }
 
 .entry {
+  --tree-depth-offset: min(
+    calc(var(--page-depth) * var(--tree-indent)),
+    max(0px, calc(100cqi - var(--tree-toggle-width) - var(--tree-min-content-width)))
+  );
   position: relative;
   flex-shrink: 0;
 }
@@ -20,7 +26,7 @@
   top: -1px;
   bottom: 0;
   left: var(--tree-guide-offset);
-  width: calc(var(--page-depth) * var(--tree-indent));
+  width: var(--tree-depth-offset);
   background: repeating-linear-gradient(
     to right,
     var(--line) 0 1px,
@@ -34,10 +40,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: 5px var(--space-2) 5px
-    calc(
-      var(--tree-toggle-offset) + var(--tree-toggle-width) + 2px + var(--page-depth) *
-        var(--tree-indent)
-    );
+    calc(var(--tree-toggle-offset) + var(--tree-toggle-width) + 2px + var(--tree-depth-offset));
   width: 100%;
   min-height: 30px;
   border-radius: var(--radius-sm);
@@ -99,7 +102,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(var(--tree-toggle-offset) + var(--page-depth) * var(--tree-indent));
+  left: calc(var(--tree-toggle-offset) + var(--tree-depth-offset));
   width: var(--tree-toggle-width);
   display: grid;
   place-items: center;
