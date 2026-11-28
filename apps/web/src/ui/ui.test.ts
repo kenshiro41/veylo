@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { passkey } from "@/application/account/passkey-mock";
 vi.mock("@simplewebauthn/browser", async () => {
   const mock = await import("@/application/account/passkey-mock");
@@ -32,7 +32,7 @@ it("creates a local passkey-first vault, retries after cancel, and clears secret
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
   await expect.element(page.getByRole("dialog")).toMatchTextContent(/復旧キーを保管してください/);
-  const key = requireValue(document.querySelector(".recovery-key")).textContent;
+  const key = requireValue(document.querySelector('[data-testid="recovery-key"]')).textContent;
   expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
   await page.getByLabelText("パスキーの表示名（任意）").fill("テストPC");
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
@@ -41,9 +41,9 @@ it("creates a local passkey-first vault, retries after cancel, and clears secret
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await expect
-    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
-    .toBeVisible();
+  const lockedHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
+  await expect.element(lockedHeading).toBeVisible();
+  await expect.element(lockedHeading).toHaveFocus();
   expect(document.body.textContent).not.toContain(key);
   expect(document.querySelector(".bn-editor")).toBeNull();
 });
@@ -158,12 +158,11 @@ it("distinguishes unlocking a signed-in passkey vault from signing in again", as
     }),
   );
   mount();
-  await expect
-    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
-    .toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "パスキーで解除", exact: true }))
-    .toBeVisible();
+  const unlockHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
+  const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
+  await expect.element(unlockHeading).toBeVisible();
+  await expect.element(unlockButton).toBeVisible();
+  expect(document.activeElement).toBe(document.body);
   useVault.setState({ session: null });
   await expect
     .element(page.getByRole("heading", { name: "保管庫にログイン", exact: true }))
@@ -171,4 +170,28 @@ it("distinguishes unlocking a signed-in passkey vault from signing in again", as
   await expect
     .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
     .toBeVisible();
+});
+it("avoids unintended initial focus on saved-vault unlock screen while preserving keyboard Tab focus and step-transition focus", async () => {
+  const created = await setupSyncedVault(generateRecoveryKey());
+  created.vakBytes.fill(0);
+  created.keys.clear();
+  const store = await openAccountStore(created.bundle.id);
+  registerAccount(created.bundle.id, "local", true);
+  await store.meta.put({ key: "bundle", value: created.bundle });
+  mount();
+  const unlockHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
+  const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
+  await expect.element(unlockHeading).toBeVisible();
+  await expect.element(unlockButton).toBeVisible();
+  expect(document.activeElement).toBe(document.body);
+  await userEvent.keyboard("{Tab}");
+  await expect.element(unlockButton).toHaveFocus();
+  expect(document.activeElement?.matches(":focus-visible")).toBe(true);
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  const recoverHeading = page.getByRole("heading", { name: "アクセスを回復する", exact: true });
+  await expect.element(recoverHeading).toBeVisible();
+  await expect.element(recoverHeading).toHaveFocus();
+  await page.getByRole("button", { name: "戻る", exact: true }).click();
+  await expect.element(unlockHeading).toHaveFocus();
 });

@@ -7,6 +7,8 @@ import { importNotion, report } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import surface from "@/ui/primitives/surface.module.css";
+import styles from "@/ui/settings/settings.module.css";
 function useNotionImportFormModel({ close }: { close: () => void }) {
   const active = useRef(false);
   useEffect(() => {
@@ -68,7 +70,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
     close,
   });
   return (
-    <div className="notion-import">
+    <div className={styles.importRoot}>
       <ol>
         <li>Notionの「エクスポート」で「Markdown & CSV」を選択します。</li>
         <li>「サブページを含める」「サブページのフォルダーを作成」を有効にします。</li>
@@ -80,25 +82,25 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       <Field label="Notionエクスポートファイル">
         <input type="file" accept=".zip,.md,.markdown,.csv" disabled={busy} onChange={selectFile} />
       </Field>
-      <p className="muted">
+      <p className={surface.muted}>
         合計64MB、各添付5MB、Markdown・CSVは各512KBまで。解析と暗号化は端末内で行います。
       </p>
       {preview && (
         <>
-          <p className="notice">
+          <p className={surface.notice}>
             {preview.pages.length}ページ・{preview.attachments.length}
             件の添付を追加します。既存のページは変更しません。
           </p>
-          <ul className="import-preview">
+          <ul className={styles.importList}>
             {preview.pages.slice(0, 8).map((page) => (
               <li key={page.id}>{page.title}</li>
             ))}
             {preview.pages.length > 8 && <li>ほか{preview.pages.length - 8}ページ</li>}
           </ul>
           {preview.warnings.length > 0 && (
-            <details>
+            <details className={surface.disclosure}>
               <summary>取り込み時の注意（{preview.warnings.length}件）</summary>
-              <ul className="import-warnings">
+              <ul className={styles.importList}>
                 {preview.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
@@ -108,12 +110,12 @@ export default function NotionImportForm({ close }: { close: () => void }) {
         </>
       )}
       {error && (
-        <p role="alert" className="notice">
+        <p role="alert" className={surface.noticeError}>
           {error}
         </p>
       )}
       {status && <output>{status}</output>}
-      <div className="modal-actions">
+      <div className={surface.actions}>
         <Button label="キャンセル" disabled={busy} onClick={close} />
         <Button
           label="インポート"
