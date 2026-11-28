@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "vitest";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
 import {

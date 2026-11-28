@@ -38,7 +38,10 @@ Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../
 - 暗号・認可・鍵管理・永続化・同期の変更では、正常系に加え、失敗時のデータ保持・権限境界・回復動作を必ず確認します。
 
 ```sh
+bun run test:unit
+bun run test:logic
 bun run test --project node
+bun run test --project logic
 bun run test --project browser
 bun run test apps/web/src/application/pages/page-crdt.test.ts
 bun run test packages/sync
@@ -64,6 +67,8 @@ bun audit
 リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は重要変異 104 件と [mutator.accepted.json](../mutator.accepted.json) の一致検査、`bun run test:mutation:runner` は一致検査と不正対象の拒否検査であり、いずれも変異の検出能力そのものを検証するものではありません。
 
 ## テストの役割とツール選定
+
+通常の全体単体テストと PR CI は `bun run test:unit` を使用します。`logic` プロジェクトのテストは Bun が標準で対応する `vitest` インポートを使用し、`bun run test:logic` では Bun Test、`bun run test:coverage` と変異テストでは Vitest で同一のケースを実行します。通常実行では Vitest の `node` / `browser` のみを選択するため、同じテストを二重実行しません。個別の純粋ロジックテストは `bun test --isolate <ファイルパス>`、全 Vitest プロジェクトの検証は `bun run test` を使用します。
 
 | 種別 / コマンド                 | 対象と役割                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -104,7 +109,7 @@ bun audit
 - `bun run test:visual` は本番プレビューの初期画面・編集画面を PC (1280×900) / モバイル (390×844) × ライト / ダークで比較する。Chromium は lockfile の Playwright に合わせ、DPR 1、ja-JP、Asia/Tokyo、固定日時、reduce motion、カーソル非表示、架空のローカル保管庫を使用する。外部アカウントや本番データを使用せず、復旧キーの画面を撮影しない。編集画面はタイトルの反映・保存済みステータス・操作可能な状態を確認してから撮影する。
 - 視覚比較はローカルの Linux（既存基準は Ubuntu 24.04 / x64）で実行する。セットアップは lockfile に従う Bun・Playwright Chromium と fontconfig を使用する。Ubuntu では `sudo apt install fontconfig fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core` で基本フォントを導入し、基準環境と同じフォントを揃える。environment.json は OS・アーキテクチャ・Chromium・使用するフォント系統の照合結果を記録する。
 - 比較は `bun run test:visual`、同一環境での意図した UI 変更は `bun run test:visual:update`、初回または意図した環境変更は `bun run test:visual:rebaseline` を使う。再生成は一時ディレクトリに全8画像と manifest を作成し、全テスト成功後にまとめて置き換える。画像と manifest を同じ PR でレビューし、許容差は変更しない。
-- PR の標準 CI は既存の静的チェック・全 Vitest のままとする。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行する。従来の `design-baseline.spec.ts` はロードされた資産の計測と記録、視覚比較は `ui-visual.spec.ts` が担当する。
+- PR の標準 CI は静的チェックと `bun run test:unit` を実行する。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行する。従来の `design-baseline.spec.ts` はロードされた資産の計測と記録、視覚比較は `ui-visual.spec.ts` が担当する。
 
 ## 結果を記録する際の必須情報
 

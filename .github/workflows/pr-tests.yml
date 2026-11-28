@@ -95,5 +95,5 @@ jobs:
         if: steps.changes.outputs.run == 'true'
       - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
         if: steps.changes.outputs.run == 'true'
-      - run: bun run test
+      - run: bun run test:unit
         if: steps.changes.outputs.run == 'true'

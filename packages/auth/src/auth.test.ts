@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "vitest";
 import { randomToken, tokenHash, REAUTH_LIFETIME, SESSION_LIFETIME } from "./index";
 
 it("generates independent 256-bit tokens safe for cookies and URLs", () => {
