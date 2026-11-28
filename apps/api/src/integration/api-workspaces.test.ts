@@ -1,6 +1,6 @@
 import { expect, it, mock } from "bun:test";
-import * as v from "valibot";
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+import * as v from "valibot";
 import { recordSchema } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { requireValue } from "../../../../tests/fixtures/required";
@@ -221,8 +221,9 @@ it.each(["workspace", "notes", undefined])(
     const id = crypto.randomUUID();
     const workspaceId = crypto.randomUUID();
     accounts.vault.mockResolvedValue(kind ? { id: workspaceId, kind } : undefined);
-    const forward = mock<(request: WorkerRequest) => Promise<Response>>()
-      .mockResolvedValue(new Response(null, { status: 204 }));
+    const forward = mock<(request: WorkerRequest) => Promise<Response>>().mockResolvedValue(
+      new Response(null, { status: 204 }),
+    );
     pages.get.mockReturnValue({ fetch: forward });
     const path = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
     const response = await call(path, undefined, "GET", { Upgrade: "websocket" });

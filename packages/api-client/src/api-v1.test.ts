@@ -168,8 +168,8 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/workspaces/invitations/preview", { ...f.workspace, encryptedKey: legacy.manifest }],
   ]);
   return spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-      init?.signal?.throwIfAborted();
-      return Response.json(routes.get(`${init?.method ?? "GET"} ${url}`));
+    init?.signal?.throwIfAborted();
+    return Response.json(routes.get(`${init?.method ?? "GET"} ${url}`));
   });
 }
 

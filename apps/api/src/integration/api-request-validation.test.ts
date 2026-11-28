@@ -139,11 +139,9 @@ it.each(["approved", "pending"])(
         keyFingerprint: null,
       },
     });
-    expect(accounts.updateDeviceName.mock.calls).toEqual([[
-      userId,
-      deviceId,
-      "Windows · Chrome 142.0.0.0",
-    ]]);
+    expect(accounts.updateDeviceName.mock.calls).toEqual([
+      [userId, deviceId, "Windows · Chrome 142.0.0.0"],
+    ]);
     accounts.updateDeviceName.mockClear();
     device.name = "Windows · Chrome 142.0.0.0";
     await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });

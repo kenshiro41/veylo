@@ -64,8 +64,9 @@ const beforeEachFixture2 = () => {
     put: mock().mockResolvedValue({ etag: "etag" }),
     delete: mock(),
   };
-  notifyRoom = mock<(request: WorkerRequest) => Promise<Response>>()
-    .mockResolvedValue(new Response(null, { status: 204 }));
+  notifyRoom = mock<(request: WorkerRequest) => Promise<Response>>().mockResolvedValue(
+    new Response(null, { status: 204 }),
+  );
   pages = {
     idFromName: mock((name: string) => name),
     get: mock(() => ({ fetch: notifyRoom })),

@@ -122,10 +122,9 @@ it("allows valid authenticated sessions on data and reauth APIs without Turnstil
 });
 it("validates Turnstile on the server and grants a signed Secure cookie without a login session", async () => {
   env.APP_ORIGIN = "https://vault.example.org";
-  const fetch = spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(
-      Response.json({ success: true, hostname: "vault.example.org", action: "api" }),
-    );
+  const fetch = spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ success: true, hostname: "vault.example.org", action: "api" }),
+  );
   expect(
     await result(
       await call(

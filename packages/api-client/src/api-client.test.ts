@@ -21,10 +21,15 @@ it("keeps the current verification handler when an older registration is removed
     removePrevious();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
     expect(previous).not.toHaveBeenCalled();
-    expect(current.mock.calls).toEqual([["sitekey", {
-      kind: "challenge",
-      signal: undefined,
-    }]]);
+    expect(current.mock.calls).toEqual([
+      [
+        "sitekey",
+        {
+          kind: "challenge",
+          signal: undefined,
+        },
+      ],
+    ]);
     expect(fetch).toHaveBeenCalledTimes(2);
     removeCurrent();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
@@ -82,10 +87,15 @@ it("waits for human verification and retries only the rejected request once", as
   const unregister = setTurnstileHandler(verify);
   try {
     expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });
-    expect(verify.mock.calls).toEqual([["sitekey", {
-      kind: "challenge",
-      signal: undefined,
-    }]]);
+    expect(verify.mock.calls).toEqual([
+      [
+        "sitekey",
+        {
+          kind: "challenge",
+          signal: undefined,
+        },
+      ],
+    ]);
     expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
   } finally {
     unregister();
@@ -114,14 +124,19 @@ it("performs an uncached GET with same-origin credentials and no JSON body", asy
   const fetch = mock().mockResolvedValue(Response.json({ value: "ok" }));
   Object.assign(globalThis, { fetch });
   expect(await request("/me")).toEqual({ value: "ok" });
-  expect(fetch.mock.calls).toEqual([["/api/me", {
-    method: "GET",
-    credentials: "same-origin",
-    headers: {},
-    body: undefined,
-    cache: "no-store",
-    signal: expect.any(AbortSignal) as unknown,
-  }]]);
+  expect(fetch.mock.calls).toEqual([
+    [
+      "/api/me",
+      {
+        method: "GET",
+        credentials: "same-origin",
+        headers: {},
+        body: undefined,
+        cache: "no-store",
+        signal: expect.any(AbortSignal) as unknown,
+      },
+    ],
+  ]);
 });
 it.each([null, {}, [], "", false, 0])(
   "serializes %j as a POST body with CSRF headers",
@@ -129,14 +144,16 @@ it.each([null, {}, [], "", false, 0])(
     const fetch = mock().mockResolvedValue(Response.json({ ok: true }));
     Object.assign(globalThis, { fetch });
     expect(await request("/test", body)).toEqual({ ok: true });
-    expect(fetch.mock.calls).toEqual([[
-      "/api/test",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify(body),
-        headers: { "Content-Type": "application/json", "X-Veylo-Request": "1" },
-      }) as unknown,
-    ]]);
+    expect(fetch.mock.calls).toEqual([
+      [
+        "/api/test",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "Content-Type": "application/json", "X-Veylo-Request": "1" },
+        }) as unknown,
+      ],
+    ]);
   },
 );
 it("honors an explicit method", async () => {
@@ -179,12 +196,11 @@ it("gives the retry a fresh deadline after human verification", async () => {
     .mockReturnValueOnce(first.signal)
     .mockReturnValueOnce(retry.signal);
   const fetch = mock(async (_path: string, init?: RequestInit) => {
-      init?.signal?.throwIfAborted();
-      return Response.json({ ok: true });
-    })
-    .mockResolvedValueOnce(
-      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
-    );
+    init?.signal?.throwIfAborted();
+    return Response.json({ ok: true });
+  }).mockResolvedValueOnce(
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
   Object.assign(globalThis, { fetch });
   const unregister = setTurnstileHandler(async () => {
     first.abort(new DOMException("expired during verification", "TimeoutError"));
@@ -218,16 +234,15 @@ it("does not retry when the caller cancels during human verification", async () 
 it("also times out the request retried after human verification", async () => {
   spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
   const fetch = mock(
-      (_path: string, init?: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
-            once: true,
-          });
-        }),
-    )
-    .mockResolvedValueOnce(
-      Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
-    );
+    (_path: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+          once: true,
+        });
+      }),
+  ).mockResolvedValueOnce(
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
   Object.assign(globalThis, { fetch });
   const unregister = setTurnstileHandler(async () => {});
   try {
@@ -306,7 +321,9 @@ it.each([
   "converts non-JSON or empty %i error responses (%j) into ApiError instead of SyntaxError",
   async (status, body, contentType) => {
     const headers = contentType ? { "Content-Type": contentType } : undefined;
-    Object.assign(globalThis, { fetch: mock().mockResolvedValue(new Response(body, { status, headers })) });
+    Object.assign(globalThis, {
+      fetch: mock().mockResolvedValue(new Response(body, { status, headers })),
+    });
     const error = await request("/sync").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });

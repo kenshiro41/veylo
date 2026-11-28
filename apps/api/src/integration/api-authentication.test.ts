@@ -57,15 +57,20 @@ it("adds a spare credential only when the registration challenge belongs to this
   });
   accounts.addPasskey.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   expect((await call(path, {}, "POST", authHeaders)).status).toBe(201);
-  expect(accounts.addPasskey.mock.calls).toEqual([[userId, {
-    id: "spare",
-    publicKey: "-_8",
-    counter: 0,
-    transports: [],
-    deviceType: "multiDevice",
-    backedUp: true,
-    name: "",
-  }]]);
+  expect(accounts.addPasskey.mock.calls).toEqual([
+    [
+      userId,
+      {
+        id: "spare",
+        publicKey: "-_8",
+        counter: 0,
+        transports: [],
+        deviceType: "multiDevice",
+        backedUp: true,
+        name: "",
+      },
+    ],
+  ]);
   expect(await result(await call(path, {}, "POST", authHeaders))).toEqual({
     status: 409,
     body: { error: "PASSKEY_EXISTS" },
