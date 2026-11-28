@@ -6,7 +6,7 @@ import {
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import { ApiError, api, TurnstileWaitError } from "@veylo/api-client";
+import { ApiError, api, isTurnstileFailure } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
@@ -157,7 +157,7 @@ type PrepareRegistration = (
 }>;
 
 function registrationRejected(error: unknown) {
-  if (error instanceof TurnstileWaitError) return true;
+  if (isTurnstileFailure(error)) return true;
   if (!(error instanceof ApiError) || !error.data || typeof error.data !== "object") return false;
   const code = "error" in error.data ? error.data.error : undefined;
   return error.status === 400 && (code === "CHALLENGE_MISSING" || code === "CHALLENGE_EXPIRED");
@@ -177,13 +177,13 @@ function matchesRegistration(
 
 async function verifyNewRegistration(
   body: PreparedRegistration,
-  retryUntil: number,
+  retryDeadline: number,
   signal?: AbortSignal,
 ) {
-  if (signal?.aborted || retryUntil <= Date.now())
+  if (signal?.aborted || retryDeadline <= performance.now())
     throw new RegistrationIncompleteError("unregistered");
   try {
-    const session = await api.v1.auth.register.verify(body, { signal, retryUntil });
+    const session = await api.v1.auth.register.verify(body, { signal, retryDeadline });
     if (matchesRegistration(session, body)) return session;
   } catch (error) {
     if (registrationRejected(error)) throw new RegistrationIncompleteError("unregistered");
@@ -197,12 +197,13 @@ async function verifyNewRegistration(
 type RegistrationContext = {
   response: Registration;
   options: Awaited<ReturnType<typeof api.v1.auth.register.options>>;
+  retryDeadline: number;
   prepare: PrepareRegistration;
   passkeyName?: string;
 };
 
 async function completeRegistration(context: RegistrationContext, policy: RegistrationPolicy) {
-  const { response, options, prepare, passkeyName } = context;
+  const { response, options, retryDeadline, prepare, passkeyName } = context;
   const store = policy.kind === "existing-vault" ? policy.store : undefined;
   const pair = await prepareDeviceIdentity(store, options.deviceId);
   const credential = await optionalRegistrationPrf(response, options.rp.id);
@@ -218,7 +219,7 @@ async function completeRegistration(context: RegistrationContext, policy: Regist
   };
   const session =
     policy.kind === "new-vault"
-      ? await verifyNewRegistration(body, options.expiresAt, policy.signal)
+      ? await verifyNewRegistration(body, retryDeadline, policy.signal)
       : await api.v1.auth.register.verify(body);
   if (store) await commitDeviceIdentity(store, pair);
   return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
@@ -227,13 +228,14 @@ async function completeRegistration(context: RegistrationContext, policy: Regist
 async function beginRegistration(bundleId: string, control?: RegistrationControl) {
   const options = await api.v1.auth.register.options({ bundleId }, control?.signal);
   control?.signal?.throwIfAborted();
-  const { expiresAt, ...optionsJSON } = options;
-  if (expiresAt <= Date.now()) throw new Error("登録の有効期限が切れました");
+  const { expiresInMs, ...optionsJSON } = options;
+  const retryDeadline = performance.now() + expiresInMs;
+  if (expiresInMs === 0 && control) throw new Error("登録の有効期限が切れました");
   control?.onStage?.("ceremony");
   const response = await startRegistration({
     optionsJSON: { ...optionsJSON, extensions: { prf: {} } },
   });
-  return { response, options };
+  return { response, options, retryDeadline };
 }
 
 export async function registerPasskey(

@@ -28,16 +28,16 @@ export class TurnstileCoordinator {
 
   constructor(private publish: (view?: ChallengeView) => void) {}
 
-  wait = (sitekey: string, { signal, retryUntil }: TurnstileWait) => {
+  wait = (sitekey: string, { signal, retryDeadline }: TurnstileWait) => {
     if (signal?.aborted) return Promise.reject(cancelled());
-    if (retryUntil !== undefined && retryUntil <= Date.now()) return Promise.reject(expired());
+    if (retryDeadline !== undefined && retryDeadline <= performance.now()) return Promise.reject(expired());
     const result = Promise.withResolvers<void>();
     const abort = () => this.leave(waiter, cancelled());
     const expire = () => this.leave(waiter, expired());
     const timeout =
-      retryUntil === undefined ? undefined : setTimeout(expire, retryUntil - Date.now());
+      retryDeadline === undefined ? undefined : setTimeout(expire, retryDeadline - performance.now());
     const waiter: Waiter = {
-      retry: retryUntil !== undefined,
+      retry: retryDeadline !== undefined,
       settle: (error) => {
         signal?.removeEventListener("abort", abort);
         clearTimeout(timeout);
@@ -46,13 +46,10 @@ export class TurnstileCoordinator {
         else result.resolve();
       },
     };
-    const first = !this.waiters.size;
+    if (!this.waiters.size) this.sitekey = sitekey;
     this.waiters.add(waiter);
     signal?.addEventListener("abort", abort, { once: true });
-    if (first) {
-      this.sitekey = sitekey;
-      this.retry();
-    }
+    if (!this.controller) this.retry();
     return result.promise;
   };
 

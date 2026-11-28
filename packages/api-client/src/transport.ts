@@ -1,6 +1,10 @@
 export class TurnstileWaitError extends Error {}
 
-export type TurnstileWait = { signal?: AbortSignal; retryUntil?: number };
+export type TurnstileWait = {
+  signal?: AbortSignal;
+  /** Deadline in the current realm's monotonic performance.now() time base. */
+  retryDeadline?: number;
+};
 type TurnstileHandler = (sitekey: string, wait: TurnstileWait) => Promise<void>;
 
 let turnstileHandler: TurnstileHandler | undefined;
@@ -30,6 +34,13 @@ function turnstileChallenge(
     typeof data.sitekey === "string"
   );
 }
+export function isTurnstileFailure(error: unknown) {
+  return (
+    error instanceof TurnstileWaitError ||
+    (error instanceof ApiError && error.status === 403 && turnstileChallenge(error.data))
+  );
+}
+
 async function parseResponseBody(response: Response): Promise<unknown> {
   const text = await response.text();
   try {
@@ -66,8 +77,8 @@ function requiredSitekey(path: string, { response, data }: Awaited<ReturnType<ty
     return data.sitekey;
 }
 
-function assertWaitDeadline({ retryUntil }: TurnstileWait) {
-  if (retryUntil !== undefined && retryUntil <= Date.now())
+function assertWaitDeadline({ retryDeadline }: TurnstileWait) {
+  if (retryDeadline !== undefined && retryDeadline <= performance.now())
     throw new TurnstileWaitError("登録の安全確認期限が切れました");
 }
 
@@ -91,7 +102,7 @@ export async function request(
     await handler(sitekey, wait);
     assertWaitDeadline(wait);
     result = await send(path, init, signal);
-    if (wait.retryUntil === undefined) break;
+    if (wait.retryDeadline === undefined) break;
     sitekey = requiredSitekey(path, result);
   }
   if (!result.response.ok) throw new ApiError(result.response.status, result.data);

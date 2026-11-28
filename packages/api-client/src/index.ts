@@ -52,13 +52,14 @@ import type {
 import {
   ApiError,
   get,
+  isTurnstileFailure,
   request,
   setTurnstileHandler,
   type TurnstileWait,
   TurnstileWaitError,
 } from "./transport";
 
-export { ApiError, setTurnstileHandler, type TurnstileWait, TurnstileWaitError };
+export { ApiError, isTurnstileFailure, setTurnstileHandler, type TurnstileWait, TurnstileWaitError };
 
 export const api = {
   v1: {

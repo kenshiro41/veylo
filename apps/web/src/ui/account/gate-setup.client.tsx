@@ -3,18 +3,26 @@ import {
   RegistrationIncompleteError,
   type RegistrationStage,
 } from "@/application/account/passkeys.client";
-import { createLocalVault, createSyncedVault } from "@/application/vault.client";
+import { createLocalVault, createSyncedVault, useVault } from "@/application/vault.client";
 import { InlineTurnstileSlot } from "@/ui/account/turnstile.client";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Modal } from "@/ui/vault-dialog.client";
-import { api } from "@veylo/api-client";
+import { api, isTurnstileFailure } from "@veylo/api-client";
 
 export type Setup = { kind: "local" | "sync"; recoveryKey: string };
 type SetupPhase =
-  | { kind: "checking" | "ready" | "failed" | "preparing" | RegistrationStage }
+  | { kind: "checking" | "failed" | "preparing" | RegistrationStage }
+  | { kind: "ready"; registrationFailed?: boolean }
   | { kind: "incomplete"; outcome: RegistrationIncompleteError["outcome"] };
+
+function registrationFailure(error: unknown): SetupPhase {
+  if (error instanceof RegistrationIncompleteError)
+    return { kind: "incomplete", outcome: error.outcome };
+  if (isTurnstileFailure(error)) return { kind: "failed" };
+  return { kind: "ready", registrationFailed: true };
+}
 
 function useSetupPhase(kind: Setup["kind"]) {
   const [phase, setPhase] = useState<SetupPhase>({
@@ -60,9 +68,7 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
             onStage: (kind) => setPhase({ kind }),
           });
         } catch (error) {
-          if (error instanceof RegistrationIncompleteError)
-            setPhase({ kind: "incomplete", outcome: error.outcome });
-          else setPhase({ kind: "failed" });
+          setPhase(registrationFailure(error));
           throw error;
         } finally {
           registration.current = undefined;
@@ -118,6 +124,7 @@ function SetupControls({
   leaveIncomplete: () => void;
 }) {
   const { phase, retry, cancelPreparation, finishSetup } = form;
+  const error = useVault((state) => state.error);
   if (phase.kind === "incomplete")
     return <IncompleteRegistration outcome={phase.outcome} close={leaveIncomplete} />;
   return (
@@ -131,9 +138,12 @@ function SetupControls({
       )}
       {phase.kind === "failed" && (
         <>
-          <output>登録の準備または安全確認を完了できませんでした。</output>
+          <output>安全確認を完了できませんでした。</output>
           <Button label="安全確認を再試行" onClick={retry} disabled={busy} />
         </>
+      )}
+      {phase.kind === "ready" && phase.registrationFailed && (
+        <output>{error || "登録を完了できませんでした。もう一度お試しください。"}</output>
       )}
       <Button
         label="保管したのでパスキーを設定"

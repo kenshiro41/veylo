@@ -32,8 +32,10 @@ export async function registerOptions(c: Ctx) {
   if (await accounts(c).account(bundleId))
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
   const options = await registrationOptions(c.env, bundleId);
-  const challenge = await issueChallenge(c, "register", options.challenge, { userId: bundleId });
-  return c.json({ ...options, ...challenge });
+  const { deviceId, expiresAt } = await issueChallenge(c, "register", options.challenge, {
+    userId: bundleId,
+  });
+  return c.json({ ...options, deviceId, expiresInMs: Math.max(0, expiresAt - Date.now()) });
 }
 
 export async function registerVerify(c: Ctx) {
