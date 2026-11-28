@@ -7,7 +7,7 @@ const tableSchema = checkedObject({
   }),
 });
 import { Zip, ZipDeflate, zipSync, strToU8 } from "fflate";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import { notionZip, png } from "./fixtures/notion-export";
 const file = (bytes: Uint8Array, name = "notion.zip") => new File([new Uint8Array(bytes)], name);
@@ -37,6 +37,31 @@ it("restores page hierarchy, headings, lists, code, tables, attachments and page
   expect(JSON.stringify(csv.blocks)).toContain("タスク, 1");
   expect(JSON.stringify(csv.blocks)).toContain("一行目\\n二行目");
   expect(JSON.stringify(csv.blocks)).toContain('a\\"b');
+});
+it("yields to queued browser work after the import work slice expires", async () => {
+  const archive = file(notionZip());
+  const read = archive.arrayBuffer.bind(archive);
+  let yielded = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const readSpy = vi.spyOn(archive, "arrayBuffer").mockImplementation(async () => {
+    const bytes = await read();
+    timer = setTimeout(() => {
+      yielded = true;
+    }, 0);
+    return bytes;
+  });
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 8));
+  try {
+    const result = await prepareNotionImport(archive);
+    expect(yielded).toBe(true);
+    expect(result.pages).toHaveLength(4);
+    expect(result.attachments).toHaveLength(2);
+  } finally {
+    clearTimeout(timer);
+    clock.mockRestore();
+    readSpy.mockRestore();
+  }
 });
 it("reads nested exports and standalone Markdown and preserves unreferenced files", async () => {
   const nested = zipSync({ "Export.zip": notionZip(), "cover.png": png });
