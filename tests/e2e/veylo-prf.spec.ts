@@ -43,6 +43,16 @@ async function stubTurnstileWidget(page: Page) {
           button.textContent = "安全確認を完了（テスト）";
           button.onclick = () => options.callback("test-token");
           container.append(button);
+          const fail = document.createElement("button");
+          fail.type = "button";
+          fail.textContent = "安全確認を失敗（テスト）";
+          fail.onclick = () => options["error-callback"]();
+          container.append(fail);
+          const expire = document.createElement("button");
+          expire.type = "button";
+          expire.textContent = "安全確認を期限切れ（テスト）";
+          expire.onclick = () => options["expired-callback"]();
+          container.append(expire);
           return "test-widget";
         },
         remove() {}
@@ -56,22 +66,40 @@ async function stubTurnstileWidget(page: Page) {
 }
 
 for (const phase of ["options", "verify"] as const) {
-  test(`new synced setup verifies inline and resumes register/${phase} after clearance expires`, async ({
+  test(`new synced setup resumes register/${phase} after clearance expires`, async ({
     page,
-  }) => {
+  }, info) => {
     await stubTurnstileWidget(page);
     await page.goto("/");
     const { cdp, authenticatorId } = await passkey(page);
-    let attempts = 0;
+    let denied = 0;
+    let committed = 0;
+    let firstBody: string | null = null;
     await page.route(`**/api/auth/register/${phase}`, async (route) => {
-      attempts++;
-      if (attempts === 1) {
+      const request = route.request();
+      const headers = await request.allHeaders();
+      headers["cf-connecting-ip"] = `test-${info.testId}`;
+      if (!denied) {
+        headers.cookie = (headers.cookie ?? "")
+          .split(";")
+          .filter((cookie) => !cookie.trim().startsWith("veylo_human="))
+          .join(";");
+        firstBody = request.postData();
+      } else expect(request.postData() === firstBody).toBe(true);
+      const response = await route.fetch({ headers });
+      if (response.status() === 403) {
+        denied++;
+        expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
         await page.context().clearCookies({ name: "veylo_human" });
         await route.fulfill({
-          status: 403,
-          json: { error: "TURNSTILE_REQUIRED", sitekey: "1x00000000000000000000AA" },
+          status: response.status(),
+          headers: response.headers(),
+          body: await response.body(),
         });
-      } else await route.fallback();
+        return;
+      }
+      if (response.ok()) committed++;
+      await route.fulfill({ response });
     });
     await page.getByRole("button", { name: "新しく始める", exact: true }).click();
     await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
@@ -80,17 +108,41 @@ for (const phase of ["options", "verify"] as const) {
     const confirm = dialog.getByRole("button", { name: "安全確認を完了（テスト）" });
     await expect(confirm).toBeVisible();
     await expect(submit).toBeDisabled();
-    await dialog.getByLabel("パスキーの表示名（任意）").fill("テストPC");
+    const key = await dialog.locator(".recovery-key").innerText();
+    const label = dialog.getByLabel("パスキーの表示名（任意）");
+    await label.fill("テストPC");
     await confirm.click();
     await expect(submit).toBeEnabled();
     await submit.click();
     await expect(confirm).toBeVisible();
     await expect(submit).toBeDisabled();
     await expect(page.getByRole("dialog")).toHaveCount(1);
+    if (phase === "verify") {
+      for (const failure of [
+        "安全確認を中止",
+        "安全確認を失敗（テスト）",
+        "安全確認を期限切れ（テスト）",
+      ]) {
+        await dialog.getByRole("button", { name: failure, exact: true }).click();
+        await expect(submit).toBeDisabled();
+        await expect(label).toHaveValue("テストPC");
+        expect((await dialog.locator(".recovery-key").innerText()) === key).toBe(true);
+        const credentials = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
+        expect(credentials).toHaveLength(1);
+        await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
+        await expect(confirm).toBeVisible();
+      }
+    }
     await confirm.click();
     await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-    expect(attempts).toBe(2);
-    expect((await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials).toHaveLength(1);
+    expect(denied).toBe(1);
+    expect(committed).toBe(1);
+    const credentials = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
+    expect(credentials).toHaveLength(1);
+    const session = v.parse(sessionSchema, (await api(page, "/me")).body);
+    const bundle = v.parse(keyResponseSchema, (await api(page, "/keys")).body).bundle;
+    expect(session.userId).toBe(bundle.id);
+    expect((await api(page, "/auth/passkeys")).status).toBe(200);
   });
 }
 

@@ -33,8 +33,8 @@ export class TurnstileCoordinator {
     if (retryUntil !== undefined && retryUntil <= Date.now())
       return Promise.reject(new TurnstileError("登録の安全確認期限が切れました"));
     const result = Promise.withResolvers<void>();
-    const abort = () => waiter.settle(cancelled());
-    const expire = () => waiter.settle(new TurnstileError("登録の安全確認期限が切れました"));
+    const abort = () => this.leave(waiter, cancelled());
+    const expire = () => this.leave(waiter, new TurnstileError("登録の安全確認期限が切れました"));
     const timeout =
       retryUntil === undefined ? undefined : setTimeout(expire, retryUntil - Date.now());
     const waiter: Waiter = {
@@ -45,7 +45,6 @@ export class TurnstileCoordinator {
         this.waiters.delete(waiter);
         if (error) result.reject(error);
         else result.resolve();
-        if (!this.waiters.size) this.clear();
       },
     };
     const first = !this.waiters.size;
@@ -69,7 +68,8 @@ export class TurnstileCoordinator {
       for (const waiter of this.waiters) {
         if (!error || !waiter.retry) waiter.settle(error);
       }
-      if (error && this.waiters.size) this.publish({ kind: "retry", message: error.message });
+      if (!this.waiters.size) this.clear();
+      else if (error) this.publish({ kind: "retry", message: error.message });
     };
     this.publish({
       kind: "active",
@@ -81,6 +81,24 @@ export class TurnstileCoordinator {
       },
     });
   };
+
+  abandon = () => {
+    for (const waiter of this.waiters) {
+      if (waiter.retry) waiter.settle(cancelled());
+    }
+    this.reconcile();
+  };
+
+  private leave(waiter: Waiter, error: Error) {
+    waiter.settle(error);
+    this.reconcile();
+  }
+
+  private reconcile() {
+    if (!this.waiters.size) this.clear();
+    else if (!this.controller && !Array.from(this.waiters).some((waiter) => waiter.retry))
+      this.retry();
+  }
 
   dispose = () => {
     for (const waiter of this.waiters) waiter.settle(cancelled());

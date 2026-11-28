@@ -20,7 +20,7 @@ it("keeps the current verification handler when an older registration is removed
     removePrevious();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
     expect(previous).not.toHaveBeenCalled();
-    expect(current).toHaveBeenCalledExactlyOnceWith("sitekey");
+    expect(current).toHaveBeenCalledExactlyOnceWith("sitekey", {});
     expect(fetch).toHaveBeenCalledTimes(2);
     removeCurrent();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });

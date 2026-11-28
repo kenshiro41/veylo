@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { mount, registerFixtureHooks } from "@/ui/ui.fixture";
+import { api } from "@veylo/api-client";
 
 registerFixtureHooks();
 
@@ -40,7 +41,7 @@ function installServer(initialClearance = false, verification?: Promise<void>) {
       cleared = true;
       return Response.json({ ok: true });
     }
-    if (path === "/api/turnstile/status")
+    if (path === "/api/turnstile/status" || path === "/api/logout")
       return cleared ? Response.json({ ok: true }) : challengeResponse();
     return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
   });
@@ -134,4 +135,44 @@ it("does not require clearance to prepare a local vault", async () => {
   await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
   await expect.element(setupButton()).toBeEnabled();
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/turnstile/"))).toHaveLength(0);
+});
+
+it("closing setup cancels its own status wait without cancelling another protected request", async () => {
+  installWidget();
+  const fetch = installServer();
+  await chooseSync();
+  await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
+  const other = api.v1.logout();
+  await expect
+    .poll(() => fetch.mock.calls.some(([path]) => path === "/api/logout"))
+    .toBe(true);
+  await setupDialog().getByRole("button", { name: "閉じる", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "安全確認", exact: true });
+  await expect.element(modal.getByRole("button", { name: "確認を完了" })).toBeVisible();
+  await modal.getByRole("button", { name: "確認を完了" }).click();
+  await expect(other).resolves.toBeUndefined();
+  await expect.element(modal).not.toBeInTheDocument();
+});
+
+it("does not reopen a challenge for a status response received after closing setup", async () => {
+  installWidget();
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn(async (path: string) =>
+    path === "/api/turnstile/status"
+      ? response.promise
+      : Response.json({ error: "AUTH_REQUIRED" }, { status: 401 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await chooseSync();
+  await expect
+    .poll(() => fetch.mock.calls.some(([path]) => path === "/api/turnstile/status"))
+    .toBe(true);
+  await setupDialog().getByRole("button", { name: "閉じる", exact: true }).click();
+  response.resolve(challengeResponse());
+  await expect.element(setupDialog()).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
+  await expect.element(setupButton()).toBeEnabled();
+  await expect
+    .element(page.getByRole("dialog", { name: "安全確認", exact: true }))
+    .not.toBeInTheDocument();
 });

@@ -70,6 +70,7 @@ export async function request(
     turnstileHandler
   ) {
     signal?.throwIfAborted();
+    if (wait.retryUntil !== undefined && wait.retryUntil <= Date.now()) break;
     await turnstileHandler(data.sitekey, wait);
     signal?.throwIfAborted();
     ({ response, data } = await send());

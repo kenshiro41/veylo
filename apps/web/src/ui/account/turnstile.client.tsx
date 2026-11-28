@@ -89,7 +89,7 @@ function useTurnstileChallenge() {
       coordinator.dispose();
     };
   }, [coordinator]);
-  return { view, retry: coordinator.retry };
+  return { view, retry: coordinator.retry, abandon: coordinator.abandon };
 }
 
 const InlineTargetContext = createContext<((element: HTMLDivElement | null) => void) | null>(null);
@@ -101,11 +101,13 @@ export function InlineTurnstileSlot() {
 }
 
 export default function TurnstileChallenge({ children }: { children?: ReactNode }) {
-  const { view, retry } = useTurnstileChallenge();
+  const { view, retry, abandon } = useTurnstileChallenge();
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return (
     <InlineTargetContext.Provider value={setTarget}>
-      {view && <ChallengePresentation view={view} target={target} retry={retry} />}
+      {view && (
+        <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />
+      )}
       {children}
     </InlineTargetContext.Provider>
   );
@@ -115,22 +117,25 @@ function ChallengePresentation({
   view,
   target,
   retry,
+  abandon,
 }: {
   view: ChallengeView;
   target: HTMLDivElement | null;
   retry: () => void;
+  abandon: () => void;
 }) {
   if (view.kind === "retry") {
     const content = (
       <>
         <p role="status">{view.message}</p>
         <Button label="安全確認を再試行" onClick={retry} />
+        <Button label="登録を中止" onClick={abandon} />
       </>
     );
     return target ? (
       createPortal(content, target)
     ) : (
-      <Modal title="安全確認" close={retry} dismissible={false}>
+      <Modal title="安全確認" close={abandon}>
         {content}
       </Modal>
     );
