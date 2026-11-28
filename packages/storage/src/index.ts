@@ -28,15 +28,12 @@ export * from "./accounts";
 export {
   withHistoryOrder,
   type HistoryCursor,
-  type HistoryOrderKey,
   type LocalRevision,
-  type LocalRevisionInput,
-  type RevisionPage,
 } from "./revisions";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 
-export interface QuarantinedAttachment {
+interface QuarantinedAttachment {
   id: string;
   asset: unknown;
   reason: AttachmentQuarantineReason;
@@ -81,7 +78,7 @@ export interface Conflict {
   remote: EncryptedItem;
   version: number;
 }
-export interface Meta {
+interface Meta {
   key: string;
   value: unknown;
 }

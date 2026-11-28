@@ -3,13 +3,13 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { registerServiceWorker } from "@/application/lifecycle/browser-lifecycle.client";
+import { classifyFrontendError } from "@/application/observability/error-tracking-classify.client";
+import { sanitizePostHogEvent } from "@/application/observability/error-tracking-sanitize.client";
 import {
   captureFrontendException,
-  classifyFrontendError,
   getPostHogConfig,
   initPostHogErrorTracking,
   resetPostHogErrorTracking,
-  sanitizePostHogEvent,
 } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault-state.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";

@@ -1,37 +1,20 @@
+import { ALLOWED_SCREENS } from "@/application/observability/error-tracking-allowlist.client";
+import { classifyFrontendError } from "@/application/observability/error-tracking-classify.client";
 import {
-  ALLOWED_SCREENS,
-  classifyFrontendError,
   PROJECT_KEY_PATTERN,
   sanitizePostHogEvent,
-  sanitizeStackFrames,
-  type ErrorCaptureContext,
-  type PostHogExceptionEvent,
-  type PostHogStackFrame,
-  type ScreenCategory,
 } from "@/application/observability/error-tracking-sanitize.client";
+import { sanitizeStackFrames } from "@/application/observability/error-tracking-stack.client";
+import type {
+  ErrorCaptureContext,
+  PostHogExceptionEvent,
+  PostHogStackFrame,
+  ScreenCategory,
+} from "@/application/observability/error-tracking-types.client";
 import { useVault } from "@/application/vault-state.client";
 import { version as defaultAppVersion } from "../../../../../package.json";
 
-export {
-  classifyFrontendError,
-  parseStackLine,
-  sanitizeFilename,
-  sanitizeFunctionName,
-  sanitizePostHogEvent,
-  sanitizeStackFrames,
-  type ErrorCaptureContext,
-  type ErrorCategory,
-  type ErrorOperation,
-  type FrontendErrorCode,
-  type MechanismType,
-  type PostHogExceptionEntry,
-  type PostHogExceptionEvent,
-  type PostHogExceptionProperties,
-  type PostHogStackFrame,
-  type ScreenCategory,
-} from "@/application/observability/error-tracking-sanitize.client";
-
-export interface PostHogErrorTrackingConfig {
+interface PostHogErrorTrackingConfig {
   apiKey: string;
   apiHost: string;
   appVersion: string;
@@ -57,7 +40,7 @@ export interface PostHogErrorTrackingConfig {
   before_send: (event: PostHogExceptionEvent) => PostHogExceptionEvent | null;
 }
 
-export interface InitPostHogOptions {
+interface InitPostHogOptions {
   apiKey?: string;
   apiHost?: string;
   appVersion?: string;

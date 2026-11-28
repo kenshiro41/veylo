@@ -19,7 +19,7 @@ export {
 type Registration = Awaited<ReturnType<typeof startRegistration>>;
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 
-export type LocalChallengePurpose =
+type LocalChallengePurpose =
   | "local-register"
   | "local-unlock"
   | "local-add-passkey"

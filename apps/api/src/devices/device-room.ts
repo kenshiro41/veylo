@@ -42,7 +42,7 @@ export const deviceRoomNotificationSchema = checkedObject({
   revokeOtherDevices: v.optional(v.boolean()),
 });
 
-export type DeviceRoomNotification = v.InferOutput<typeof deviceRoomNotificationSchema>;
+type DeviceRoomNotification = v.InferOutput<typeof deviceRoomNotificationSchema>;
 
 export function isDeviceRoomRequest(request: { url: string }): boolean {
   return new URL(request.url).pathname === deviceRoomPath;
@@ -342,7 +342,7 @@ export async function handleDeviceRoomMessage(
 const DEVICE_NOTIFY_MAX_ATTEMPTS = 3;
 const DEVICE_NOTIFY_BASE_DELAY_MS = 150;
 
-export type NotifyDeviceRoomOptions = {
+type NotifyDeviceRoomOptions = {
   maxAttempts?: number;
   delay?: (ms: number) => Promise<void>;
 };

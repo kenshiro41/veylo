@@ -8,9 +8,9 @@ import { decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
 import { type LocalStore, type LocalItem, type Conflict, type HistoryCursor } from "@veylo/storage";
 
-export const DEFAULT_HISTORY_PAGE_SIZE = 30;
+const DEFAULT_HISTORY_PAGE_SIZE = 30;
 
-export interface HistoryEntry {
+interface HistoryEntry {
   id: string;
   date: number;
   item: Item;
@@ -23,7 +23,7 @@ export interface HistoryPage {
   reset: boolean;
 }
 
-export interface HistoryOptions {
+interface HistoryOptions {
   limit?: number;
   cursor?: HistoryCursor;
 }

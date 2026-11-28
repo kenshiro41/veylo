@@ -1,16 +1,30 @@
 {
-  "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
+  "$schema": "https://unpkg.com/knip@6.47.0/schema.json",
   "workspaces": {
     ".": {
       "entry": [
         "mutator.config.ts",
-        "scripts/bun-compat.ts",
+        "scripts/**/*.test.ts",
         "scripts/benchmark-hierarchy.ts",
+        "scripts/bun-compat.ts",
+        "scripts/measure-web-assets.ts",
         "scripts/mutator/cli.ts",
         "scripts/mutator/plugin.ts",
-        "scripts/**/*.test.ts"
+        "scripts/performance/crdt-sync-strategy.ts",
+        "scripts/performance/d1-indexes.ts",
+        "scripts/performance/local-refresh-harness.ts",
+        "scripts/performance/local-refresh.ts",
+        "scripts/performance/local-revisions-harness.ts",
+        "scripts/performance/local-revisions.ts",
+        "scripts/performance/revision-layout.ts",
+        "scripts/performance/selective-sync.ts",
+        "scripts/performance/sync-pull.ts",
+        "scripts/performance/sync-push.ts",
+        "scripts/verify-css-build.ts"
       ],
-      "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
+      "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"],
+      "ignoreBinaries": ["fc-match"],
+      "ignoreDependencies": ["undici"]
     },
     "apps/web": {
       "entry": [
