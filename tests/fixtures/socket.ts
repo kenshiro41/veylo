@@ -73,9 +73,12 @@ export function parseWsFrame(data: string) {
 }
 
 export function mountScopeWatcher() {
+  let activeScope = vaultScope(useVault.getState());
   let close = watchVault();
-  const unsub = useVault.subscribe((next, prev) => {
-    if (vaultScope(next) === vaultScope(prev)) return;
+  const unsub = useVault.subscribe((next) => {
+    const nextScope = vaultScope(next);
+    if (nextScope === activeScope) return;
+    activeScope = nextScope;
     close?.();
     close = watchVault();
   });

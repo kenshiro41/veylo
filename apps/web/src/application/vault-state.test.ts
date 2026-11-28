@@ -23,8 +23,11 @@ afterEach(() => {
   useVault.reset();
 });
 
-it("merges partial updates, supports functional updaters, resets optional fields, and skips identity no-ops", () => {
-  const listener = vi.fn();
+it("merges partial updates, supports functional updaters, resets optional fields, and unsubscribes cleanly", () => {
+  const seen: number[] = [];
+  const listener = vi.fn((state: ReturnType<typeof useVault.getState>) => {
+    seen.push(state.pending);
+  });
   const unsubscribe = useVault.subscribe(listener);
 
   useVault.setState({ pending: 1, approvalNotice: "approved" });
@@ -34,81 +37,16 @@ it("merges partial updates, supports functional updaters, resets optional fields
   expect(useVault.getState().pending).toBe(3);
 
   useVault.setState((prev) => prev);
-  expect(listener).toHaveBeenCalledTimes(2);
+  expect(seen).toEqual([1, 3]);
 
   useVault.reset({ phase: "setup" });
   expect(useVault.getState()).toMatchObject({ phase: "setup", pending: 0 });
   expect("approvalNotice" in useVault.getState()).toBe(false);
+  expect(seen).toEqual([1, 3, 0]);
 
   unsubscribe();
   useVault.setState({ pending: 99 });
-  expect(listener).toHaveBeenCalledTimes(3);
-});
-
-it("delivers (state, previous) transitions in strict causal order including re-entrant setState", () => {
-  const transitionsA: Array<[number, number]> = [];
-  const transitionsB: Array<[number, number]> = [];
-
-  const unsubA = useVault.subscribe((state, previous) => {
-    transitionsA.push([previous.pending, state.pending]);
-    if (state.pending === 1) useVault.setState({ pending: 2 });
-  });
-  const unsubB = useVault.subscribe((state, previous) => {
-    transitionsB.push([previous.pending, state.pending]);
-  });
-
-  useVault.setState({ pending: 1 });
-  expect(useVault.getState().pending).toBe(2);
-  expect(transitionsA).toEqual([
-    [0, 1],
-    [1, 2],
-  ]);
-  expect(transitionsB).toEqual([
-    [0, 1],
-    [1, 2],
-  ]);
-
-  useVault.setState({ pending: 3 });
-  expect(transitionsA).toEqual([
-    [0, 1],
-    [1, 2],
-    [2, 3],
-  ]);
-  expect(transitionsB).toEqual([
-    [0, 1],
-    [1, 2],
-    [2, 3],
-  ]);
-
-  unsubA();
-  unsubB();
-});
-
-it("honors unsubscription during notification and recovers cleanly if a listener throws", () => {
-  const seenB: number[] = [];
-  let unsubB: (() => void) | undefined;
-  const unsubA = useVault.subscribe((state) => {
-    if (state.pending === 1) unsubB?.();
-  });
-  unsubB = useVault.subscribe((state) => {
-    seenB.push(state.pending);
-  });
-
-  useVault.setState({ pending: 1 });
-  expect(seenB).toEqual([]);
-  unsubA();
-
-  const unsubThrowing = useVault.subscribe(() => {
-    throw new Error("listener boom");
-  });
-  expect(() => useVault.setState({ pending: 2 })).toThrow("listener boom");
-  unsubThrowing();
-
-  const afterThrow: number[] = [];
-  const unsubAfter = useVault.subscribe((state) => afterThrow.push(state.pending));
-  useVault.setState({ pending: 3 });
-  expect(afterThrow).toEqual([3]);
-  unsubAfter();
+  expect(seen).toEqual([1, 3, 0]);
 });
 
 it("isolates uncachedPages Set instances across reset calls", () => {

@@ -68,7 +68,6 @@ export interface VaultState {
 }
 
 type VaultStatePatch = Partial<VaultState> | ((state: VaultState) => Partial<VaultState>);
-type VaultListener = (state: VaultState, previous: VaultState) => void;
 
 function initialVaultState(): VaultState {
   return {
@@ -91,38 +90,6 @@ function initialVaultState(): VaultState {
 }
 
 const vaultStore = new Store<VaultState>(initialVaultState());
-const listeners = new Set<VaultListener>();
-const pendingTransitions: Array<[state: VaultState, previous: VaultState]> = [];
-let notifying = false;
-
-/**
- * Applies a new VaultState snapshot to TanStack Store and synchronously delivers
- * every (state, previous) transition in strict FIFO causal order, including
- * re-entrant updates triggered inside a subscriber.
- */
-function notifyListeners(state: VaultState, previous: VaultState): void {
-  for (const listener of Array.from(listeners)) {
-    if (listeners.has(listener)) listener(state, previous);
-  }
-}
-
-function commitVaultState(next: VaultState): void {
-  const previous = vaultStore.state;
-  if (Object.is(next, previous)) return;
-  vaultStore.setState(() => next);
-  pendingTransitions.push([next, previous]);
-  if (notifying) return;
-  notifying = true;
-  try {
-    while (pendingTransitions.length > 0) {
-      const transition = pendingTransitions.shift();
-      if (transition) notifyListeners(transition[0], transition[1]);
-    }
-  } finally {
-    pendingTransitions.length = 0;
-    notifying = false;
-  }
-}
 
 function useVaultState<TSelected>(
   selector: (state: VaultState) => TSelected,
@@ -134,19 +101,19 @@ function useVaultState<TSelected>(
 export const useVault = Object.assign(useVaultState, {
   getState: (): VaultState => vaultStore.state,
   setState: (partial: VaultStatePatch): void => {
-    const previous = vaultStore.state;
-    const patch = typeof partial === "function" ? partial(previous) : partial;
-    if (Object.is(patch, previous)) return;
-    commitVaultState({ ...previous, ...patch });
+    vaultStore.setState((previous) => {
+      const patch = typeof partial === "function" ? partial(previous) : partial;
+      return Object.is(patch, previous) ? previous : { ...previous, ...patch };
+    });
   },
   reset: (overrides?: Partial<VaultState>): void => {
-    commitVaultState(overrides ? { ...initialVaultState(), ...overrides } : initialVaultState());
+    vaultStore.setState(() =>
+      overrides ? { ...initialVaultState(), ...overrides } : initialVaultState(),
+    );
   },
-  subscribe: (listener: VaultListener): (() => void) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
+  subscribe: (listener: (state: VaultState) => void): (() => void) => {
+    const { unsubscribe } = vaultStore.subscribe(listener);
+    return unsubscribe;
   },
 });
 
