@@ -203,7 +203,7 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
         )}
         {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
         {hasMore && (
-          <div className="modal-actions">
+          <div className={styles.actions}>
             <Button label="さらに読み込む" size="sm" busy={loadingMore} onClick={loadMore} />
           </div>
         )}
