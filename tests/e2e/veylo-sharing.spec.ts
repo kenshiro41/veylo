@@ -63,7 +63,8 @@ async function publishWorkspaceInvitation(page: Page) {
   const sharedURL = page.url();
   expect(new URL(sharedURL).pathname).toMatch(new RegExp(`^/${sharedId}/pages/[0-9a-f-]{36}$`));
   await page.locator(".bn-editor").click();
-  await page.keyboard.type("Shared text");
+  await page.keyboard.type("[] Shared text");
+  await expect(page.getByRole("checkbox", { name: "Shared text", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await page.getByLabel("新しいワークスペース名").fill("チームB");
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
@@ -141,11 +142,17 @@ async function joinAndEditSharedWorkspace({
   await expect(member.locator(".bn-editor")).toContainText("Shared text");
   await expect(member.getByLabel("ページタイトル")).toHaveAttribute("readonly", "");
   await expect(member.locator(".bn-editor")).toHaveAttribute("contenteditable", "false");
+  const sharedTask = member.getByRole("checkbox", { name: "Shared text", exact: true });
+  await expect(sharedTask).toBeDisabled();
+  await expect(sharedTask).not.toBeChecked();
   await expect(member.getByRole("button", { name: "ページを追加", exact: true })).toHaveCount(0);
   await expect(member.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "所有者の個人メモ",
   );
   await grantEditing(page, member);
+  await expect(sharedTask).toBeEnabled();
+  await sharedTask.check();
+  await expect(page.getByRole("checkbox", { name: "Shared text", exact: true })).toBeChecked();
   await member.getByLabel("ページタイトル").fill("メンバーによる編集");
   await expect(page.getByLabel("ページタイトル")).toHaveValue("メンバーによる編集");
   const rows = v.parse(v.array(workspaceSchema), (await api(member, "/workspaces")).body);

@@ -17,8 +17,37 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
   await page.getByLabel("ページタイトル").fill("次のページ");
   const secondURL = page.url();
   expect(secondURL).not.toBe(firstURL);
-  await page.locator(".bn-editor").click();
+  const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+  await editor.click();
+  await page.keyboard.type("[] ");
+  const empty = editor.getByRole("checkbox", { name: "空のチェック項目", exact: true });
+  await expect(empty).toBeVisible();
   await page.keyboard.type("saved before browser back");
+  const originalTask = editor.getByRole("checkbox", {
+    name: "saved before browser back",
+    exact: true,
+  });
+  await expect(originalTask).not.toBeChecked();
+  await page.keyboard.type(" and reload");
+  const task = editor.getByRole("checkbox", {
+    name: "saved before browser back and reload",
+    exact: true,
+  });
+  await expect(task).toBeVisible();
+  await expect(originalTask).toHaveCount(0);
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(empty).toBeVisible();
+  await page.keyboard.type("temporary task");
+  await expect(editor.getByRole("checkbox", { name: "temporary task", exact: true })).toBeVisible();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await page.keyboard.press("Backspace");
+  await expect(empty).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(editor.getByRole("checkbox")).toHaveCount(1);
+  await task.check();
+  await expect(task).toBeChecked();
   await page.getByRole("button", { name: "削除", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "このページを削除しますか？" })).toBeVisible();
   await page.goBack();
@@ -28,7 +57,8 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
   await page.goForward();
   await expect(page).toHaveURL(secondURL);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("次のページ");
-  await expect(page.locator(".bn-editor")).toContainText("saved before browser back");
+  await expect(task).toBeChecked();
+  await expect(editor.getByRole("checkbox")).toHaveCount(1);
   const length = await page.evaluate(() => history.length);
   await page
     .getByRole("navigation", { name: "ページ一覧" })
@@ -36,15 +66,21 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
     .click();
   expect(await page.evaluate(() => history.length)).toBe(length);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("saved before browser back")).toHaveCount(0);
   await page.reload();
   await expect(page).toHaveURL(secondURL);
   await expect(
     page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("saved before browser back")).toHaveCount(0);
+  await expect(task).toHaveCount(0);
   await unlockPasskey(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("次のページ");
-  await expect(page.locator(".bn-editor")).toContainText("saved before browser back");
+  await expect(task).toBeChecked();
+  await expect(editor.getByRole("checkbox")).toHaveCount(1);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.goto(firstURL);
   await unlockPasskey(page);

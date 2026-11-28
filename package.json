@@ -29,7 +29,7 @@
     "check:unused": "knip-bun --config knip.json",
     "check:duplicates": "jscpd --config .jscpd.json",
     "check:duplicates:tests": "jscpd --config .jscpd-tests.json",
-    "check:release": "bun run ci && bun run format --check && bun audit && bun run check:unused && bun run check:duplicates && bun run check:duplicates:tests && bun run test:coverage && bun run test:e2e && bun run test:pwa && bun run deploy:check",
+    "check:release": "bun run ci && bun run format --check && bun audit && bun run check:unused && bun run check:duplicates && bun run check:duplicates:tests && bun run test:coverage && bun run test:e2e && bun run test:pwa && bun run test:visual && bun run deploy:check",
     "ci": "bun run check:structure && bun run typecheck && bun run lint && bun run lint:types && bun run test:mutation:runner && bun run test:deploy && bun run test:cloudflare",
     "test:e2e": "bun scripts/run.ts e2e",
     "test:pwa": "bun run build && VEYLO_PWA_TEST=1 bun scripts/run.ts e2e tests/e2e/pwa.spec.ts",
@@ -39,9 +39,14 @@
     "deploy:check": "bun scripts/run.ts deploy:check",
     "deploy": "bun scripts/deploy.ts",
     "test:deploy": "bun test scripts/deploy.test.ts",
-    "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/worker-runtime*.test.ts"
+    "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/worker-runtime*.test.ts",
+    "test:ui:a11y": "bun run test:e2e tests/e2e/ui-accessibility.spec.ts",
+    "test:visual": "bun run build && VEYLO_PWA_TEST=1 VEYLO_UI_VISUAL=1 bun run test:e2e tests/e2e/ui-visual.spec.ts --update-snapshots=none",
+    "test:visual:update": "bun run build && VEYLO_PWA_TEST=1 VEYLO_UI_VISUAL=1 bun run test:e2e tests/e2e/ui-visual.spec.ts --update-snapshots=all",
+    "test:visual:rebaseline": "bun scripts/visual-rebaseline.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@cloudflare/workers-types": "5.20261115.1",
     "@mizchi/mutator": "0.4.5",
     "@playwright/test": "1.65.1",
