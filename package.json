@@ -18,7 +18,7 @@
     "typecheck": "bun check",
     "test": "bun run test:logic && bun run test:browser",
     "test:browser": "bun scripts/run.ts test --project browser",
-    "test:logic": "bun test --parallel --isolate --timeout 30000 --preload ./scripts/bun-compat.ts apps/api/src apps/web/src/server.test.ts packages/api-client/src packages/auth/src packages/core/src packages/db/src packages/shared/src scripts/css-modules.test.ts scripts/css-modules-build.test.ts",
+    "test:logic": "bun test --config bunfig.logic.toml --parallel --timeout 30000",
     "test:coverage": "bun scripts/run.ts test --coverage",
     "perf": "VEYLO_PERFORMANCE=1 bun run build >&2 && bun --preload ./scripts/bun-compat.ts scripts/performance/run.ts",
     "test:mutation": "bun scripts/run.ts mutator",

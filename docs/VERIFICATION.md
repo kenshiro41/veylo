@@ -3,7 +3,7 @@
 検証の選択・実行条件・結果記録の正本です。各設定の正本は次のファイルとし、閾値や CI コマンド列は本書へ転記しません。
 
 - 実行コマンド: [package.json](../package.json)
-- テスト対象・カバレッジ基準: [vite.config.ts](../vite.config.ts)
+- テスト対象: [bunfig.logic.toml](../bunfig.logic.toml) / [vite.config.ts](../vite.config.ts)（カバレッジ基準も含む）
 - E2E 設定: [playwright.config.ts](../playwright.config.ts)
 - PR の CI: [.github/workflows/pr-tests.yml](../.github/workflows/pr-tests.yml)
 
@@ -66,7 +66,7 @@ bun audit
 
 ## テストの役割とツール選定
 
-全体の単体テストと PR CI は `bun run test` を使用します。ロジック・API・DB・ビルド設定のテストは `bun run test:logic`、ブラウザ固有テストは `bun run test:browser` で実行します。個別の Bun テストは `bun test --isolate --preload ./scripts/bun-compat.ts ./<ファイルパス>` で実行します。
+全体の単体テストと PR CI は `bun run test` を使用します。ロジック・API・DB・ビルド設定のテストは `bun run test:logic`、ブラウザ固有テストは `bun run test:browser` で実行します。Bun の探索対象と preload は [bunfig.logic.toml](../bunfig.logic.toml) で管理し、個別のロジックテストも `bun run test:logic ./<ファイルパス>` で実行します。独立した workerd・デプロイ・変異ランナー・セキュリティ監査の検証は通常のロジックテストと分離します。
 
 | 種別 / コマンド                 | 対象と役割                                                                                                                                                                                                                                                                                                                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

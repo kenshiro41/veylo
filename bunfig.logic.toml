@@ -1,0 +1,23 @@
+[test]
+preload = ["./scripts/bun-compat.ts"]
+pathIgnorePatterns = [
+  # Real-browser suites (Vitest Browser Mode and Playwright).
+  "apps/web/src/application/**",
+  "apps/web/src/ui/**",
+  "apps/web/storybook/**",
+  "packages/crypto/**",
+  "packages/storage/**",
+  "packages/sync/**",
+  "tests/**",
+  # Dedicated runtime, deployment, mutation and security checks.
+  "scripts/cloudflare.test.ts",
+  "scripts/worker-runtime*.test.ts",
+  "scripts/deploy.test.ts",
+  "scripts/mutator/**",
+  "scripts/security-audit*.test.ts",
+  # Generated assets.
+  "**/dist/**",
+  "**/storybook-static/**",
+  "**/test-results/**",
+  "**/coverage/**",
+]
