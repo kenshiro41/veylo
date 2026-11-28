@@ -39,15 +39,14 @@ it("registers account, credential, session and normalized vault keys atomically"
   const normalized = await database(d1).select().from(schema.vaultKeys);
   expect(normalized).toEqual(
     expect.arrayContaining(
-      input.bundle.vaults.map(
-        (v) =>
-          expect.objectContaining({
-            id: `${v.id}:1`,
-            master: v.master,
-            recovery: v.recovery,
-          }) as unknown,
+      input.bundle.vaults.map((v) =>
+        expect.objectContaining({
+          id: `${v.id}:1`,
+          master: v.master,
+          recovery: v.recovery,
+        }),
       ),
-    ) as unknown,
+    ),
   );
   const newId = crypto.randomUUID();
   expect(

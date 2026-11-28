@@ -1,4 +1,4 @@
-import { afterEach, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, expect, it, mock } from "bun:test";
 import * as v from "valibot";
 import { backupSchema } from "@veylo/shared";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
@@ -6,8 +6,10 @@ import { api, ApiError } from "./index";
 
 const legacy = v.parse(backupSchema, legacyJson);
 
+const originalFetch = globalThis.fetch;
+
 afterEach(() => {
-  mock.restore();
+  globalThis.fetch = originalFetch;
 });
 
 function createEndpointFixtures() {
@@ -167,11 +169,12 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`POST /api/workspaces/${f.workspaceId}/invitations`, { expiresAt: 1 }],
     ["POST /api/workspaces/invitations/preview", { ...f.workspace, encryptedKey: legacy.manifest }],
   ]);
-  return spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+  const fetch = mock(async (url: string, init?: RequestInit) => {
     init?.signal?.throwIfAborted();
-    if (typeof url !== "string") throw new Error("Expected a string request path");
     return Response.json(routes.get(`${init?.method ?? "GET"} ${url}`));
   });
+  Object.assign(globalThis, { fetch });
+  return fetch;
 }
 
 it("calls versioned auth, account, and device endpoints with validation", async () => {
@@ -293,7 +296,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   const aborted = AbortSignal.abort();
   expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
   expect(api.v1.devices.list(aborted)).rejects.toMatchObject({ name: "AbortError" });
-  spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ invalid: true }));
+  Object.assign(globalThis, { fetch: mock().mockResolvedValue(Response.json({ invalid: true })) });
   expect(api.v1.me()).rejects.toThrow();
 });
 
@@ -323,9 +326,11 @@ it.each([
 ] as const)(
   "throws ApiError(%i) on non-JSON or empty error response (%j)",
   async (status, body) => {
-    spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(body, { status, headers: { "Content-Type": "text/html" } }),
-    );
+    Object.assign(globalThis, {
+      fetch: mock().mockResolvedValue(
+        new Response(body, { status, headers: { "Content-Type": "text/html" } }),
+      ),
+    });
     const error = await api.v1.me().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });

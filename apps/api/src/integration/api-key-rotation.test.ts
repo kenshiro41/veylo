@@ -112,13 +112,7 @@ it("issues single-use registration challenges with secure production cookie attr
       .split(";")
       .map((attribute) => attribute.trim()),
   ).toEqual(
-    expect.arrayContaining([
-      "Max-Age=300",
-      "Path=/",
-      "HttpOnly",
-      "Secure",
-      "SameSite=Strict",
-    ]) as unknown,
+    expect.arrayContaining(["Max-Age=300", "Path=/", "HttpOnly", "Secure", "SameSite=Strict"]),
   );
   expect(accounts.addChallenge).toHaveBeenCalledWith(
     expect.objectContaining({

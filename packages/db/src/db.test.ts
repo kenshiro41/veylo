@@ -126,7 +126,7 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   });
   expect(await accounts.vault(member.bundle.id, other.id)).toBeUndefined();
   expect(await accounts.approvedWorkspaceSessions(workspace.id)).toEqual(
-    expect.arrayContaining([{ id: owner.sessionHash }, { id: member.sessionHash }]) as unknown,
+    expect.arrayContaining([{ id: owner.sessionHash }, { id: member.sessionHash }]),
   );
   const personal = mutation(owner.bundle.vaults[0].id);
   const shared = mutation(workspace.id);

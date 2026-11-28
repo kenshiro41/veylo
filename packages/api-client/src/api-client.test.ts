@@ -1,6 +1,6 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-import { api, ApiError, setTurnstileHandler } from "./index";
+import { api, ApiError, setTurnstileHandler, type TurnstileWait } from "./index";
 import { request } from "./transport";
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -14,7 +14,7 @@ it("keeps the current verification handler when an older registration is removed
   );
   Object.assign(globalThis, { fetch });
   const previous = mock(async () => {});
-  const current = mock(async () => {});
+  const current = mock<(_sitekey: string, _wait: TurnstileWait) => Promise<void>>(async () => {});
   const removePrevious = setTurnstileHandler(previous);
   const removeCurrent = setTurnstileHandler(current);
   try {
@@ -83,7 +83,7 @@ it("waits for human verification and retries only the rejected request once", as
     )
     .mockResolvedValueOnce(Response.json({ ok: true }));
   Object.assign(globalThis, { fetch });
-  const verify = mock(async () => {});
+  const verify = mock<(_sitekey: string, _wait: TurnstileWait) => Promise<void>>(async () => {});
   const unregister = setTurnstileHandler(verify);
   try {
     expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });

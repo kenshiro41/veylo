@@ -1,16 +1,19 @@
-import { afterEach, expect, it, jest, mock, spyOn } from "bun:test";
+import { afterEach, expect, it, jest, mock } from "bun:test";
 import {
   type ChallengeView,
   TurnstileCoordinator,
 } from "@/ui/account/turnstile-coordinator.client";
 
+const originalFetch = globalThis.fetch;
+
 afterEach(() => {
   jest.useRealTimers();
-  mock.restore();
+  globalThis.fetch = originalFetch;
 });
 
 function fixture() {
-  spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ ok: true }));
+  const fetch = mock(async () => Response.json({ ok: true }));
+  Object.assign(globalThis, { fetch });
   let view: ChallengeView | undefined;
   const coordinator = new TurnstileCoordinator((next) => {
     view = next;

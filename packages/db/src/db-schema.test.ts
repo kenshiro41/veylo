@@ -28,15 +28,14 @@ it("keeps declared columns, indexes and foreign keys consistent with the applied
       } = foreignKey.reference();
       expect(foreignKeys.results).toEqual(
         expect.arrayContaining(
-          candidateColumns.map(
-            (column, i) =>
-              expect.objectContaining({
-                from: snakeCase(column.name),
-                to: snakeCase(candidateForeignColumns[i].name),
-                table: getTableConfig(candidateForeignTable).name,
-              }) as unknown,
+          candidateColumns.map((column, i) =>
+            expect.objectContaining({
+              from: snakeCase(column.name),
+              to: snakeCase(candidateForeignColumns[i].name),
+              table: getTableConfig(candidateForeignTable).name,
+            }),
           ),
-        ) as unknown,
+        ),
       );
     }
   }

@@ -59,10 +59,10 @@ it.each([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-0000000
   (value) => expect(v.safeParse(idSchema, value).success).toBe(false),
 );
 it("accepts an authentic legacy bundle and supplies missing key history", () => {
-  expect(v.parse(keyBundleSchema, legacy.bundle)).toEqual(legacy.bundle);
+  expect(v.parse(keyBundleSchema, legacy.bundle)).toEqual<typeof legacy.bundle>(legacy.bundle);
   const { previous: _previous, ...vault } = legacy.bundle.vaults[0];
   expect(v.parse(vaultKeySchema, vault).previous).toEqual([]);
-  expect(v.parse(kdfSchema, legacy.bundle.kdf)).toEqual(legacy.bundle.kdf);
+  expect(v.parse(kdfSchema, legacy.bundle.kdf)).toEqual<typeof legacy.bundle.kdf>(legacy.bundle.kdf);
 });
 it("requires a coherent passkey bundle and protects its recovery wrap", () => {
   const key = { v: 1, iv: "A".repeat(16), data: "A".repeat(64) };
@@ -208,7 +208,7 @@ it("accepts backups with more than 1000 attachments and still validates each att
 });
 it("accepts all device states and rejects unrecognized states and oversized names", () => {
   const device = { id: crypto.randomUUID(), name: "", createdAt: 0, lastSeenAt: 0 };
-  for (const status of ["pending", "approved", "revoked", "rejected"])
+  for (const status of ["pending", "approved", "revoked", "rejected"] as const)
     expect(v.parse(deviceSchema, { ...device, status }).status).toBe(status);
   for (const change of [{ status: "unknown" }, { status: "approved", name: "A".repeat(101) }])
     expect(v.safeParse(deviceSchema, { ...device, ...change }).success).toBe(false);

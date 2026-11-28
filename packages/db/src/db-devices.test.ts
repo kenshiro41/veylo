@@ -41,7 +41,7 @@ it("updates only the named account device and preserves its approval and tokens"
   const other = await register();
   await accounts.updateDeviceName(other.bundle.id, input.deviceId, "wrong account");
   expect((await accounts.listDevices(input.bundle.id))[0].name).toBe(input.name);
-  const before = await accounts.deviceByToken(input.bundle.id, input.deviceHash);
+  const before = requireValue(await accounts.deviceByToken(input.bundle.id, input.deviceHash));
   await accounts.updateDeviceName(input.bundle.id, input.deviceId, "Windows · Chrome 142.0.0.0");
   expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toEqual({
     ...before,
@@ -89,7 +89,7 @@ it("stores one revision per mutation, replays it and rejects mutation ID reuse",
   expect(page.events).toHaveLength(1);
   expect(page.more).toBe(false);
   expect(await database(d1).select().from(schema.syncEvents)).toEqual([
-    expect.objectContaining({ mutationId: m.id, version: 1, ciphertext: m.item }) as unknown,
+    expect.objectContaining({ mutationId: m.id, version: 1, ciphertext: m.item }),
   ]);
 });
 it("preserves remote content on stale CAS and never discloses or overwrites another account's item", async () => {
