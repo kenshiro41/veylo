@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   useVault,
@@ -10,12 +9,13 @@ import {
   resolve,
   report,
 } from "@/application/vault.client";
-import { Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";
+import { Button } from "@/ui/primitives/button.client";
 import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
+import { Modal } from "@/ui/vault-dialog.client";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
   panel,
@@ -67,7 +67,7 @@ function DeleteDialog({ close }: { close: () => void }) {
       <p>削除は端末間で同期されます。暗号化された変更履歴は保持されます。</p>
       <div className="modal-actions">
         <Button label="キャンセル" onClick={close} />
-        <Button label="削除する" variant="destructive" isLoading={busy} onClick={handleClick} />
+        <Button label="削除する" variant="destructive" busy={busy} onClick={handleClick} />
       </div>
     </Modal>
   );
@@ -198,7 +198,7 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
         {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
         {hasMore && (
           <div className="modal-actions">
-            <Button label="さらに読み込む" size="sm" isLoading={loadingMore} onClick={loadMore} />
+            <Button label="さらに読み込む" size="sm" busy={loadingMore} onClick={loadMore} />
           </div>
         )}
       </div>

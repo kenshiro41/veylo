@@ -1,8 +1,8 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { migrateLegacyLocalVault, openVault } from "@/application/vault.client";
-import { Field } from "@/ui/components.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 
 const secretLabels = {
   recover: {
@@ -92,13 +92,7 @@ export function SecretForm({
             />
           </Field>
         )}
-        <Button
-          label={labels.action}
-          variant="primary"
-          type="submit"
-          isLoading={busy}
-          width="100%"
-        />
+        <Button label={labels.action} variant="primary" type="submit" busy={busy} width="100%" />
       </form>
     </>
   );

@@ -18,28 +18,23 @@
   --layer-notification: 40;
   --layer-backdrop: 50;
   --layer-sidebar: 60;
+  --layer-popover: 70;
+  --layer-modal: 80;
   --focus-ring: 2px;
   --focus-offset: 3px;
   --paper: #fff;
   --canvas: #f8faff;
   --sidebar: #f1f5fc;
   --ink: #303a4b;
-  --muted: #66758a;
-  --faint: #94a3b8;
+  --muted: #536176;
+  --faint: #5c6b7f;
   --line: #e2e8f0;
   --accent: #2563eb;
+  --on-accent: #fff;
+  --danger: #b91c1c;
+  --on-danger: #fff;
   --wash: #eaf1ff;
   --hover: #edf3ff;
-}
-
-.app,
-.veylo-editor {
-  --color-accent: var(--accent);
-  --color-accent-muted: var(--wash);
-  --color-text-accent: var(--accent);
-  --color-icon-accent: var(--accent);
-  --color-on-accent: #fff;
-  --color-text-primary: var(--ink);
 }
 
 .app.dark,
@@ -49,11 +44,13 @@
   --sidebar: #101827;
   --ink: #e2e8f0;
   --muted: #a2b1c7;
-  --faint: #74849b;
+  --faint: #a0aec3;
   --line: #2c3c54;
   --accent: #93c5fd;
   --wash: #243b60;
   --hover: #202f48;
-  --color-on-accent: #0f172a;
+  --on-accent: #0f172a;
+  --danger: #f87171;
+  --on-danger: #0f172a;
   color-scheme: dark;
 }

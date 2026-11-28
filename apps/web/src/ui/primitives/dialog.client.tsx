@@ -1,0 +1,42 @@
+import {
+  Dialog as AriakitDialog,
+  DialogDismiss,
+  DialogHeading,
+  FocusTrapRegion,
+} from "@ariakit/react";
+import { type ComponentProps, type ReactNode } from "react";
+import { IconButton } from "@/ui/primitives/icon-button.client";
+import styles from "@/ui/primitives/dialog.module.css";
+
+function Heading({ children, ...props }: ComponentProps<"h2">) {
+  return <h2 {...props}>{children}</h2>;
+}
+
+export function Dialog({
+  title,
+  children,
+  close,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+}) {
+  return (
+    <AriakitDialog
+      open
+      modal
+      portal={false}
+      onClose={close}
+      backdrop={<div className={styles.backdrop} />}
+      className={`modal ${styles.dialog}`}
+    >
+      <FocusTrapRegion enabled>
+        <div className={`modal-head ${styles.heading}`}>
+          <DialogHeading render={<Heading />}>{title}</DialogHeading>
+          <DialogDismiss render={<IconButton name="close" label="閉じる" />} />
+        </div>
+        {children}
+      </FocusTrapRegion>
+    </AriakitDialog>
+  );
+}

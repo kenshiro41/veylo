@@ -154,6 +154,12 @@
   },
   "overrides": [
     {
+      "files": ["apps/web/storybook/preview.tsx"],
+      "rules": {
+        "import/no-unassigned-import": "off"
+      }
+    },
+    {
       "files": ["**/*.test.*", "**/*.spec.*", "**/tests/**"],
       "rules": {
         "max-lines": "off",

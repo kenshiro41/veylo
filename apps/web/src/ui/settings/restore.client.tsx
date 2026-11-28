@@ -1,9 +1,10 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
 import { assertBackupSize } from "@/application/backup/backup.client";
 import { restore } from "@/application/vault.client";
-import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Modal } from "@/ui/vault-dialog.client";
 function useRestoreDialogModel({ close }: { close: () => void }) {
   const { busy, perform } = useAsyncAction();
   const [recoveryKey, setRecoveryKey] = useState("");
@@ -56,7 +57,7 @@ export default function RestoreDialog({ close }: { close: () => void }) {
             disabled={busy}
           />
         </Field>
-        <Button label="検証して復元" type="submit" variant="primary" isLoading={busy} />
+        <Button label="検証して復元" type="submit" variant="primary" busy={busy} />
       </form>
     </Modal>
   );

@@ -9,7 +9,7 @@
   --bn-colors-hovered-background: var(--hover);
   --bn-colors-hovered-text: var(--ink);
   --bn-colors-selected-background: var(--accent);
-  --bn-colors-selected-text: var(--color-on-accent);
+  --bn-colors-selected-text: var(--on-accent);
   --bn-colors-border: var(--line);
   --bn-colors-side-menu: var(--muted);
   --bn-font-family:
@@ -129,10 +129,60 @@
 }
 
 .document .bn-editor input[type="checkbox"] {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+
+.document .bn-editor input[type="checkbox"]::before {
+  content: "";
+  grid-area: 1 / 1;
+  box-sizing: border-box;
   width: 16px;
   height: 16px;
-  margin: 0 4px;
-  accent-color: var(--accent);
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+.document .bn-editor input[type="checkbox"]:checked::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.document .bn-editor input[type="checkbox"]:checked::after {
+  content: "";
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 5px;
+  height: 9px;
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.document .bn-editor input[type="checkbox"]:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+@media (forced-colors: active) {
+  .document .bn-editor input[type="checkbox"] {
+    appearance: auto;
+  }
+
+  .document .bn-editor input[type="checkbox"]::before,
+  .document .bn-editor input[type="checkbox"]:checked::after {
+    content: none;
+  }
 }
 
 .document .bn-editor a {
@@ -312,7 +362,7 @@
   padding-inline: var(--space-3);
   border-radius: 7px;
   background: var(--accent);
-  color: var(--color-on-accent);
+  color: var(--on-accent);
   font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
