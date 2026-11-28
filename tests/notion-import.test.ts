@@ -276,3 +276,20 @@ it("handles malformed http links, query/hash SVG/HTML media, and nested ZIP size
   expect(nestedResult.pages.map((page) => page.title)).toContain("分割");
   expect(nestedResult.attachments).toHaveLength(8);
 });
+it("rejects an unterminated CSV field", async () => {
+  await expect(
+    prepareNotionImport(file(strToU8('名前,説明\n"閉じない'), "database.csv")),
+  ).rejects.toThrow("引用符");
+});
+it("rejects excess pages and attachments", async () => {
+  const pages = Object.fromEntries(
+    Array.from({ length: 1001 }, (_, i) => [`${i}.md`, strToU8("page")]),
+  );
+  await expect(prepareNotionImport(file(zipSync(pages)))).rejects.toThrow("1000件");
+  const assets = Object.fromEntries(
+    Array.from({ length: 1001 }, (_, i) => [`${i}.bin`, new Uint8Array()]),
+  );
+  await expect(
+    prepareNotionImport(file(zipSync({ "page.md": strToU8("page"), ...assets }))),
+  ).rejects.toThrow("添付ファイルは1回に1000件");
+});

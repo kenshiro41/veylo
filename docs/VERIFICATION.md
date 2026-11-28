@@ -91,6 +91,8 @@ bun audit
 
 ## テスト設計と障害注入
 
+- Web の application / ui 配下では、実ブラウザ固有 API に依存しないテストを `*.node.test.ts` とし、Node project で実行します。その他の `*.test.ts` は Browser Mode で実行します。Node 対象は Browser Mode から除外し、実ブラウザ固有の保証をモックによって置換しません。
+
 `bun run ci` は API の実署名・認可の永続化境界を検証する `test:security-audit` と、性能レポートの集計・失敗時出力を検証する `test:performance:report` も実行します。
 
 - 純粋な変換と境界条件は対象モジュールの隣で検証します。暗号は実 Web Crypto と独立した固定ベクトル、同期は実 IndexedDB と制御された通信を使います。API ルートテストで外部境界を置き換える場合も、永続化や認可の契約は workerd の統合テストで確認します。

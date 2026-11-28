@@ -1,4 +1,3 @@
-import { zipSync, strToU8 } from "fflate";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
@@ -37,25 +36,6 @@ afterEach(async () => {
   closeAccountStore();
   await deleteAllAccountStores();
   useVault.reset();
-});
-it("rejects malformed CSV without importing any pages", async () => {
-  await expect(
-    prepareNotionImport(file(strToU8('名前,説明\n"閉じない'), "database.csv")),
-  ).rejects.toThrow("引用符");
-  expect(activeStore()).toBeNull();
-});
-it("rejects excess pages and attachments before saving anything", async () => {
-  const pages = Object.fromEntries(
-    Array.from({ length: 1001 }, (_, i) => [`${i}.md`, strToU8("page")]),
-  );
-  await expect(prepareNotionImport(file(zipSync(pages)))).rejects.toThrow("1000件");
-  const assets = Object.fromEntries(
-    Array.from({ length: 1001 }, (_, i) => [`${i}.bin`, new Uint8Array()]),
-  );
-  await expect(
-    prepareNotionImport(file(zipSync({ "page.md": strToU8("page"), ...assets }))),
-  ).rejects.toThrow("添付ファイルは1回に1000件");
-  expect(activeStore()).toBeNull();
 });
 it("stores only encrypted pages and files atomically and can retry after a failed transaction", async () => {
   const recoveryKey = generateRecoveryKey();

@@ -69,7 +69,7 @@ export default defineConfig({
           include: [
             "apps/api/src/**/*.test.ts",
             "apps/web/src/server.test.ts",
-            "apps/web/src/application/vault-state.test.ts",
+            "apps/web/src/{application,ui}/**/*.node.test.ts",
             "scripts/css-modules.test.ts",
             "scripts/css-modules-build.test.ts",
             "packages/api-client/src/api-v1.test.ts",
@@ -95,7 +95,7 @@ export default defineConfig({
             "packages/{crypto,storage,sync}/src/**/*.test.ts",
             "tests/**/*.test.ts",
           ],
-          exclude: ["apps/web/src/application/vault-state.test.ts"],
+          exclude: ["apps/web/src/{application,ui}/**/*.node.test.ts"],
           browser: {
             enabled: true,
             headless: true,
