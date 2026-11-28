@@ -7,7 +7,7 @@ import {
   ComboboxSelect,
   useComboboxStore,
 } from "@ariakit/react";
-import { type ComponentProps, useId, useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/primitives/select.module.css";
 
@@ -112,7 +112,6 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
 
 export function TagSelect(props: TagProps) {
   const { combobox, query, visible, create, handleCreate } = useTagSelectModel(props);
-  const valueId = useId();
   const selectedText = props.value.join(", ") || "未選択（選択・追加）";
   return (
     <ComboboxProvider store={combobox}>
@@ -121,12 +120,9 @@ export function TagSelect(props: TagProps) {
           render={<SelectTrigger />}
           className={styles.selectTrigger}
           aria-label={`${props.label} ${selectedText}`}
-          aria-describedby={valueId}
           disabled={props.disabled}
         >
-          <span id={valueId} className={styles.selectText}>
-            {selectedText}
-          </span>
+          <span className={styles.selectText}>{selectedText}</span>
           <Icon name="chevron" size={13} />
         </ComboboxSelect>
         <ComboboxPopover

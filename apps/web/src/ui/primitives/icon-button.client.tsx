@@ -1,24 +1,23 @@
+import { type ComponentProps } from "react";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/primitives/icon-button.module.css";
 
-export function IconButton({
-  name,
-  label,
-  onClick,
-  active = false,
-}: {
+type IconButtonProps = Omit<ComponentProps<"button">, "children" | "type"> & {
   name: string;
   label: string;
-  onClick: () => void;
   active?: boolean;
-}) {
+};
+
+export function IconButton({ name, label, active = false, className, ...props }: IconButtonProps) {
   return (
     <button
+      {...props}
       type="button"
-      className={`icon-button ${styles.iconButton} ${active ? "active" : ""}`}
+      className={["icon-button", styles.iconButton, active ? "active" : "", className]
+        .filter(Boolean)
+        .join(" ")}
       aria-label={label}
       title={label}
-      onClick={onClick}
     >
       <Icon name={name} />
     </button>
