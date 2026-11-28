@@ -61,6 +61,7 @@ function createEndpointFixtures() {
     user: { id: userId, name: userId, displayName: userId },
     pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],
     deviceId,
+    expiresAt: Date.now() + 300000,
   };
   const asset = {
     id: fileId,

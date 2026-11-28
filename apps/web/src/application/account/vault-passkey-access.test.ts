@@ -48,6 +48,7 @@ const prf = (id = primary, bytes = 32) => ({
 });
 const options = {
   challenge: "challenge",
+  expiresAt: Date.now() + 300000,
   rp: { name: "Veylo" },
   user: { id: "user", name: "user", displayName: "user" },
   pubKeyCredParams: [{ type: "public-key", alg: -7 }],

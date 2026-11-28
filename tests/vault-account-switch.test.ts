@@ -91,6 +91,7 @@ function createMultiAccountServer(accounts: Record<string, CloudAccountSpec>) {
     pendingLoginAccount = target;
     return Response.json({
       challenge: "reg-ch",
+      expiresAt: Date.now() + 300000,
       rp: { name: "Veylo" },
       user: { id: "u", name: "u", displayName: "u" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }],

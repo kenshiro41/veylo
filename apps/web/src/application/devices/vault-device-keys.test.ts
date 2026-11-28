@@ -97,6 +97,7 @@ const nativeFetch = globalThis.fetch.bind(globalThis);
 
 const regOptions = (deviceId: string) => ({
   challenge: "ch-1",
+  expiresAt: Date.now() + 300000,
   rp: { name: "Veylo" },
   user: { id: "u", name: "u", displayName: "u" },
   pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],

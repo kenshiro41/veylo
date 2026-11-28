@@ -109,6 +109,9 @@ it("issues single-use registration challenges with secure production cookie attr
   webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "challenge-value" });
   const response = await call("/auth/register/options", { bundleId: userId });
   expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    expiresAt: expect.any(Number) as unknown,
+  });
   expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
   expect(
     cookies()
