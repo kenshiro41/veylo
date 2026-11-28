@@ -28,11 +28,7 @@
       "storybook": {
         "config": ["storybook/main.ts"]
       },
-      "entry": [
-        "storybook/preview.tsx",
-        "storybook/*.stories.tsx",
-        "storybook/*.spec.ts"
-      ],
+      "entry": ["storybook/preview.tsx", "storybook/*.stories.tsx", "storybook/*.spec.ts"],
       "project": ["src/**/*.{ts,tsx,mdx}", "*.ts", "storybook/*.{ts,tsx,mdx}"],
       "ignoreUnresolved": ["^\\./scripts/bun-compat\\.ts$"]
     },

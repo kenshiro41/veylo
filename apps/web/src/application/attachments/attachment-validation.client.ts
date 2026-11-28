@@ -20,10 +20,7 @@ export function isQuarantinableAttachmentFailure(
   return kind === "unauthenticated" || kind === "foreign-vault" || kind === "corrupt";
 }
 
-function hasAttachmentKey(
-  keys: Unlocked,
-  asset: Pick<Attachment, "vaultId" | "keyVersion">,
-) {
+function hasAttachmentKey(keys: Unlocked, asset: Pick<Attachment, "vaultId" | "keyVersion">) {
   return Boolean(
     keys.get(`${asset.vaultId}:${asset.keyVersion}`) ??
     (asset.keyVersion === 1 ? keys.get(asset.vaultId) : undefined),
