@@ -7,7 +7,6 @@
         "scripts/benchmark-hierarchy.ts",
         "scripts/measure-web-assets.ts",
         "scripts/verify-css-build.ts",
-        "scripts/mutator/cli.ts",
         "scripts/mutator/plugin.ts",
         "scripts/performance/crdt-sync-strategy.ts",
         "scripts/performance/d1-indexes.ts",
@@ -27,12 +26,7 @@
       "storybook": {
         "config": ["storybook/main.ts"]
       },
-      "entry": [
-        "storybook/preview.tsx",
-        "storybook/playwright.config.ts",
-        "storybook/*.stories.tsx",
-        "storybook/*.spec.ts"
-      ],
+      "entry": ["storybook/preview.tsx", "storybook/*.stories.tsx", "storybook/*.spec.ts"],
       "project": ["src/**/*.{ts,tsx}", "*.ts", "storybook/*.{ts,tsx}"]
     },
     "packages/*": {
