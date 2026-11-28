@@ -118,6 +118,10 @@
   overflow-wrap: anywhere;
 }
 
+.syncStatusDetails .conflictChip {
+  min-height: 44px;
+}
+
 .syncStatusAction {
   color: var(--accent);
   font-size: var(--text-sm);
@@ -210,6 +214,6 @@
 
 @media (pointer: coarse) {
   .conflictChip {
-    min-height: 36px;
+    min-height: 44px;
   }
 }
