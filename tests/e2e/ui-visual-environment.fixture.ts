@@ -17,7 +17,9 @@ function fontCommand(command: string, args: string[]) {
 }
 
 function fontFingerprint() {
-  const paths = [...new Set(fontCommand("fc-list", ["--format=%{file}\\n"]).split("\n"))].sort();
+  const paths = [
+    ...new Set(fontCommand("fc-list", ["--format=%{file}\\n"]).split("\n")),
+  ].toSorted();
   if (!paths.length || paths.includes("")) throw new Error("No fontconfig fonts found");
   const hash = createHash("sha256");
   for (const path of paths) {
@@ -55,7 +57,9 @@ export function verifyVisualEnvironment(chromium: string, update: boolean) {
     ) + "\n";
   if (existsSync(manifest)) {
     if (readFileSync(manifest, "utf8") !== current) {
-      throw new Error("Visual baseline environment differs: use the recorded OS, Chromium and fonts");
+      throw new Error(
+        "Visual baseline environment differs: use the recorded OS, Chromium and fonts",
+      );
     }
     return;
   }
