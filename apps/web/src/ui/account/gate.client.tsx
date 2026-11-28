@@ -13,12 +13,21 @@ import {
 } from "@/application/vault.client";
 import { SecretForm } from "@/ui/account/gate-secret-form.client";
 import { GateSetupDialog, type Setup } from "@/ui/account/gate-setup.client";
-import { GateOptions, GateStory } from "@/ui/account/gate-views.client";
+import {
+  GateChoice,
+  GateFooter,
+  GateHeader,
+  GateHeading,
+  GateOptions,
+  GateStart,
+} from "@/ui/account/gate-views.client";
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
+import styles from "@/ui/account/gate.module.css";
+import surface from "@/ui/primitives/surface.module.css";
 
 type GateStep = "approval" | "new" | "passkey" | "migrate" | "pending-logout";
 function pendingBundle(state: ReturnType<typeof useVault.getState>) {
@@ -61,13 +70,17 @@ const isOnline = () => navigator.onLine;
 
 function useGateSetupModel() {
   const [setup, setSetup] = useState<Setup | null>(null);
-  const chooseLocal = () => setSetup({ kind: "local", recoveryKey: generateRecoveryKey() });
-  const chooseSync = () => setSetup({ kind: "sync", recoveryKey: generateRecoveryKey() });
+  const openSetup = (kind: Setup["kind"]) => {
+    useVault.setState({ error: "" });
+    setSetup({ kind, recoveryKey: generateRecoveryKey() });
+  };
+  const chooseLocal = () => openSetup("local");
+  const chooseSync = () => openSetup("sync");
   const closeSetup = () => setSetup(null);
   return { setup, chooseLocal, chooseSync, closeSetup };
 }
 
-function useGateModel() {
+function useGateModel(focusInitialHeading: boolean) {
   const step = useVault<GateStep>(gateStep);
   const hasBundle = useVault((state) => !!(state.pendingKeys || state.bundle));
   const hasLocalVault = useVault((state) => state.hasLocalVault);
@@ -79,17 +92,25 @@ function useGateModel() {
   const keyUpdate = useVault((state) => !!state.pendingKeys && !!state.bundle);
   const online = useSyncExternalStore(subscribeConnection, isOnline);
   const [view, setView] = useState<"main" | "choose" | "recover">("main");
+  const viewKey = view === "main" ? step : view;
+  const [lastViewKey, setLastViewKey] = useState(viewKey);
+  const [focusOnMount, setFocusOnMount] = useState(focusInitialHeading);
+  if (viewKey !== lastViewKey) {
+    setLastViewKey(viewKey);
+    setFocusOnMount(true);
+  }
   const action = useAsyncAction();
   const setup = useGateSetupModel();
-  const back = () => setView("main");
+  const navigate = (next: "main" | "choose" | "recover") => setView(next);
+  const back = () => navigate("main");
   const leaveIncomplete = () => {
     setup.closeSetup();
     back();
   };
   const signIn = () => action.perform(() => connect("login"));
   const unlockPasskey = () => action.perform(unlockWithPasskey);
-  const choose = () => setView("choose");
-  const recover = () => setView("recover");
+  const choose = () => navigate("choose");
+  const recover = () => navigate("recover");
   const endSession = () => action.perform(disconnect, "", back);
   const signOut = () => action.perform(logout, "", back);
   const switchAccount = () => action.perform(closeLocalAccount, "", back);
@@ -105,6 +126,7 @@ function useGateModel() {
     keyUpdate,
     online,
     view,
+    focusOnMount,
     ...setup,
     leaveIncomplete,
     action,
@@ -161,26 +183,30 @@ export default function Gate({
   onRestore,
   linkNotice,
   showError,
+  focusInitialHeading = false,
 }: {
   onRestore: () => void;
   linkNotice?: string;
   showError: boolean;
+  focusInitialHeading?: boolean;
 }) {
-  const model = useGateModel();
+  const model = useGateModel(focusInitialHeading);
   const approvalNotice = useVault((state) => state.approvalNotice);
   const { step, view, setup, action, closeSetup, leaveIncomplete } = model;
+  const viewKey = view === "main" ? step : view;
   const optionProps = step === "pending-logout" ? null : gateOptionProps(model, onRestore);
   return (
-    <div className="gate">
-      <GateStory />
-      <section className="gate-form" aria-label="保管庫へのアクセス">
-        <div className="gate-form-inner">
-          {approvalNotice && <p className="notice">{approvalNotice}</p>}
-          {linkNotice && <p className="notice">{linkNotice}</p>}
-          <GateContent key={view === "main" ? step : view} model={model} />
+    <div className={styles.gate}>
+      <main className={styles.panel}>
+        <GateHeader />
+        <section className={styles.card} aria-label="保管庫へのアクセス">
+          {approvalNotice && <p className={surface.notice}>{approvalNotice}</p>}
+          {linkNotice && <p className={surface.notice}>{linkNotice}</p>}
+          <GateContent key={viewKey} model={model} />
           {optionProps && <GateOptions {...optionProps} />}
-        </div>
-      </section>
+        </section>
+        <GateFooter />
+      </main>
       {setup && (
         <GateSetupDialog
           setup={setup}
@@ -194,49 +220,44 @@ export default function Gate({
   );
 }
 
-function focusHeading(heading: HTMLHeadingElement | null) {
-  heading?.focus();
-}
-
-function renderGateChoice({ chooseSync, chooseLocal, online }: ReturnType<typeof useGateModel>) {
-  return (
-    <>
-      <h2 ref={focusHeading} tabIndex={-1}>
-        どこで使いますか？
-      </h2>
-      <Button
-        label="複数の端末で使う"
-        variant="primary"
-        width="100%"
-        onClick={chooseSync}
-        disabled={!online}
-      />
-      <Button label="この端末だけで使う" width="100%" onClick={chooseLocal} />
-      {!online && <p className="notice">同期の設定にはインターネット接続が必要です。</p>}
-    </>
-  );
-}
-
 function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
-  const { step, view, keyUpdate, online, action, signIn, confirmApproval, choose } = model;
+  const {
+    step,
+    view,
+    focusOnMount,
+    keyUpdate,
+    online,
+    action,
+    signIn,
+    confirmApproval,
+    choose,
+    chooseSync,
+    chooseLocal,
+  } = model;
   const { busy } = action;
-  if (view === "choose") return renderGateChoice(model);
+  if (view === "choose")
+    return (
+      <GateChoice
+        chooseSync={chooseSync}
+        chooseLocal={chooseLocal}
+        online={online}
+        focusOnMount={focusOnMount}
+      />
+    );
   if (view === "recover" || step === "migrate")
     return (
       <SecretForm
         mode={view === "recover" ? "recover" : "migrate"}
         action={action}
         keyUpdate={keyUpdate}
-        focusHeading={focusHeading}
+        focusOnMount={focusOnMount}
       />
     );
   if (step === "pending-logout")
     return (
       <>
-        <h2 ref={focusHeading} tabIndex={-1}>
-          ログアウトを完了してください
-        </h2>
-        <p className="notice">
+        <GateHeading focusOnMount={focusOnMount}>ログアウトを完了してください</GateHeading>
+        <p className={surface.notice}>
           サーバーセッションの終了がまだ完了していません。オンラインに戻ってからログアウトを再試行してください。
         </p>
         <Button
@@ -252,35 +273,20 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
   if (step === "approval")
     return (
       <>
-        <h2 ref={focusHeading} tabIndex={-1}>
-          この端末を承認する
-        </h2>
+        <GateHeading focusOnMount={focusOnMount}>この端末を承認する</GateHeading>
         <PendingDeviceApproval />
-        <Button label="端末の承認を確認する" onClick={confirmApproval} busy={busy} />
+        <Button label="端末の承認を確認する" onClick={confirmApproval} busy={busy} width="100%" />
       </>
     );
   if (step === "new")
     return (
-      <>
-        <h2 ref={focusHeading} tabIndex={-1}>
-          Veylo を使い始める
-        </h2>
-        <Button
-          label="新しく始める"
-          variant="primary"
-          width="100%"
-          onClick={choose}
-          disabled={busy}
-        />
-        <Button
-          label="既存アカウントでログイン"
-          icon={<Icon name="key" />}
-          width="100%"
-          onClick={signIn}
-          busy={busy}
-          disabled={!online}
-        />
-      </>
+      <GateStart
+        choose={choose}
+        signIn={signIn}
+        busy={busy}
+        online={online}
+        focusOnMount={focusOnMount}
+      />
     );
   return <PasskeyGate model={model} />;
 }
@@ -324,15 +330,13 @@ function passkeyGatePresentation(model: ReturnType<typeof useGateModel>) {
 }
 
 function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
-  const { keyUpdate, online, action } = model;
+  const { keyUpdate, online, action, focusOnMount } = model;
   const { signedIn, localOnly, canOffline, heading, label, disabled, onClick } =
     passkeyGatePresentation(model);
   return (
     <>
-      <h2 ref={focusHeading} tabIndex={-1}>
-        {heading}
-      </h2>
-      {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
+      <GateHeading focusOnMount={focusOnMount}>{heading}</GateHeading>
+      {keyUpdate && <p className={surface.notice}>新しい鍵で解除すると同期を再開できます。</p>}
       <Button
         label={label}
         variant="primary"
@@ -344,7 +348,7 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
       />
       {signedIn && <DevicePairing />}
       {!localOnly && !online && (
-        <p className="notice">
+        <p className={surface.notice}>
           {canOffline
             ? "オフラインです。パスキーで保存済みの保管庫を開けます（オンライン復帰後に同期）。"
             : "オフラインです。保存済みの保管庫は復旧キーで開けます。"}

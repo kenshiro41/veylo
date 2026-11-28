@@ -171,10 +171,10 @@ it("resets HistoryDialog revisions when load-more returns a stale-cursor reset p
   const moreButton = page.getByRole("button", { name: "さらに読み込む", exact: true });
   await moreButton.click();
   await expect.element(page.getByText("Rev C")).toBeVisible();
-  expect(container.querySelectorAll(".history-list strong").length).toBe(1);
+  expect(container.querySelectorAll('[data-testid="history-list"] strong').length).toBe(1);
   await moreButton.click();
   await expect.element(page.getByText("Rev B")).toBeVisible();
-  expect(container.querySelectorAll(".history-list strong").length).toBe(2);
+  expect(container.querySelectorAll('[data-testid="history-list"] strong').length).toBe(2);
 });
 
 it("ignores delayed stale history responses and rejections after StrictMode effect re-execution", async () => {

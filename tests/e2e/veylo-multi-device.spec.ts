@@ -30,7 +30,7 @@ async function createSyncedAccount(page: Page, hasPrf = true) {
   const auth = await passkey(page, hasPrf);
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
-  const recovery = await page.locator(".recovery-key").innerText();
+  const recovery = await page.getByTestId("recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   return { auth, recovery };
@@ -98,7 +98,7 @@ async function ensurePasskeyListVisible(page: Page) {
 async function rejectPendingDevice(page: Page, deviceId: string) {
   await openDeviceSettings(page);
   await page
-    .locator(".device-row")
+    .getByTestId("device-row")
     .filter({ hasText: deviceId.slice(0, 8) })
     .getByRole("button", { name: "拒否", exact: true })
     .click();
@@ -607,7 +607,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   // Revoke Device 2 from Device 1 -> Device 2 locks immediately and sibling tab clears its session
   await openDeviceSettings(page);
   await page
-    .locator(".device-row")
+    .getByTestId("device-row")
     .filter({ hasText: device2.deviceId.slice(0, 8) })
     .getByRole("button", { name: "失効", exact: true })
     .click();
@@ -666,7 +666,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   // Self-device revocation on Device 1 immediately locks Device 1 and clears plaintext UI
   await openDeviceSettings(page);
   await page
-    .locator(".device-row")
+    .getByTestId("device-row")
     .filter({ hasText: "この端末 ·" })
     .getByRole("button", { name: "失効", exact: true })
     .click();

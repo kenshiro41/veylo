@@ -9,6 +9,7 @@ import { Field } from "@/ui/primitives/field.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type WorkspaceMember, type WorkspaceRole, workspaceRoleSchema } from "@veylo/shared";
+import styles from "@/ui/primitives/surface.module.css";
 
 function useWorkspaceSharingModel({
   workspaceId,
@@ -115,7 +116,7 @@ export function WorkspaceSharing({
     });
   return (
     <>
-      <h3 className="settings-heading">メンバーを招待</h3>
+      <h3 className={styles.sectionHeading}>メンバーを招待</h3>
       <p>招待リンクは7日間有効で、1回だけ使えます。</p>
       <Field label="招待するメンバーの権限">
         <select value={role} onChange={changeInviteRole} disabled={!connected || busy}>
@@ -129,10 +130,10 @@ export function WorkspaceSharing({
             <textarea value={invitation} readOnly rows={3} spellCheck={false} />
           </Field>
           <Button label="招待リンクをコピー" onClick={copy} />
-          <p className="muted">招待リンクは、参加してほしい相手だけに送ってください。</p>
+          <p className={styles.muted}>招待リンクは、参加してほしい相手だけに送ってください。</p>
         </>
       )}
-      <h3 className="settings-heading">メンバーの権限</h3>
+      <h3 className={styles.sectionHeading}>メンバーの権限</h3>
       {rows.map((member) => (
         <Field key={member.id} label={`アカウント ${member.userId}`}>
           <select value={member.role} onChange={member.changeRole} disabled={!connected || busy}>
@@ -141,13 +142,14 @@ export function WorkspaceSharing({
         </Field>
       ))}
       <Button label="メンバー一覧を更新" disabled={!connected || busy} onClick={reload} />
-      <h3 className="settings-heading">共有を停止</h3>
+      <h3 className={styles.sectionHeading}>共有を停止</h3>
       <p>
         自分以外の全員と未使用の招待を失効し、今後の編集に使う鍵を更新します。
         必要な人は新しいリンクで再招待してください。取得済みの平文や過去の鍵は回収できません。
       </p>
       <Button
         label="全員への共有を停止して鍵を更新"
+        variant="destructive"
         busy={busy}
         disabled={!connected}
         onClick={revoke}

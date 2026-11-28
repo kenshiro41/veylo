@@ -1,9 +1,11 @@
+import styles from "@/ui/brand.module.css";
+
 export function Brand() {
   return (
-    <div className="brand">
-      <img className="brand-mark" src="/icon.svg" alt="" width={36} height={36} />
+    <div className={styles.brand}>
+      <img className={styles.mark} src="/icon.svg" alt="" width={28} height={28} />
       <span>
-        veylo<span className="brand-dot">.</span>
+        veylo<span className={styles.dot}>.</span>
       </span>
     </div>
   );

@@ -14,6 +14,8 @@ import { Field } from "@/ui/primitives/field.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type PasskeySummary } from "@veylo/shared";
+import deviceStyles from "@/ui/devices/devices.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 
 function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {
   const [key, setKey] = useState("");
@@ -53,7 +55,7 @@ export function RecoveryConfirmation({
         />
       </Field>
       <Button label={label} type="submit" variant="primary" busy={busy} disabled={disabled} />
-      {message && <output className="success">{message}</output>}
+      {message && <output className={styles.success}>{message}</output>}
     </form>
   );
 }
@@ -103,12 +105,17 @@ function useRegisteredPasskeys() {
 
 function RegisteredPasskeys() {
   const { rows, busy, load } = useRegisteredPasskeys();
-  if (!rows) return <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />;
+  if (!rows)
+    return (
+      <div className={styles.actions}>
+        <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />
+      </div>
+    );
   return (
-    <ul>
+    <ul className={deviceStyles.list}>
       {rows.map(({ id, label, revoke, disabled }) => (
-        <li key={id} className="device-row">
-          <span>{label}</span>
+        <li key={id} className={deviceStyles.row}>
+          <span className={deviceStyles.body}>{label}</span>
           <Button
             label="パスキーを失効"
             size="sm"
@@ -159,7 +166,7 @@ function SparePasskeyForm({ disabled }: { disabled: boolean }) {
         />
       </Field>
       <Button label="予備のパスキーを登録" type="submit" busy={busy} disabled={disabled} />
-      {message && <output className="success">{message}</output>}
+      {message && <output className={styles.success}>{message}</output>}
     </form>
   );
 }
@@ -174,13 +181,13 @@ export function PasskeySettings({
   const hasAccess = useVault((state) => !!state.bundle?.passkeyAccess);
   const hasRecoveryKey = useVault((state) => state.session?.hasRecoveryKey);
   return (
-    <details className="gate-options">
+    <details className={styles.disclosure}>
       <summary>パスキーを管理</summary>
       {hasAccess ? (
         <>
           <SparePasskeyForm disabled={busy} />
           {hasRecoveryKey === false && (
-            <details>
+            <details className={styles.disclosure}>
               <summary>全端末喪失時の復旧を有効化</summary>
               <RecoveryConfirmation
                 label="復旧用認証鍵を登録"
@@ -189,7 +196,7 @@ export function PasskeySettings({
               />
             </details>
           )}
-          <details>
+          <details className={styles.disclosure}>
             <summary>登録済みのパスキーに保管庫の解除を追加</summary>
             <RecoveryConfirmation
               label="このパスキーで解除できるようにする"
@@ -281,7 +288,7 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
   const model = useLocalPasskeyManager();
   const isBusy = busy || model.busy;
   return (
-    <details className="gate-options">
+    <details className={styles.disclosure}>
       <summary>この端末のパスキーを管理</summary>
       <form onSubmit={model.submit}>
         <Field label="パスキー名（任意）">
@@ -303,15 +310,17 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
           />
         </Field>
         <Button label="予備のパスキーを追加" type="submit" busy={isBusy} />
-        {model.message && <output className="success">{model.message}</output>}
+        {model.message && <output className={styles.success}>{model.message}</output>}
       </form>
       {!model.rows ? (
-        <Button label="登録済みパスキーを表示" onClick={model.load} busy={isBusy} />
+        <div className={styles.actions}>
+          <Button label="登録済みパスキーを表示" onClick={model.load} busy={isBusy} />
+        </div>
       ) : (
-        <ul>
+        <ul className={deviceStyles.list}>
           {model.rows.map(({ id, label, revoke, disabled }) => (
-            <li key={id} className="device-row">
-              <span>{label}</span>
+            <li key={id} className={deviceStyles.row}>
+              <span className={deviceStyles.body}>{label}</span>
               <Button
                 label="パスキーを失効"
                 size="sm"

@@ -12,7 +12,7 @@ registerFixtureHooks();
 
 async function createVaultWithoutReset(page: Page) {
   await chooseLocalVault(page);
-  const recoveryKey = await page.locator(".recovery-key").innerText();
+  const recoveryKey = await page.getByTestId("recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await expect(page.locator(".bn-editor")).toBeVisible();
