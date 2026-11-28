@@ -102,8 +102,8 @@ bun audit
 - `bun run test:ui:a11y` はライト・ダークの初期画面、復旧キーの入力エラー、編集、設定、オフラインを axe-core の WCAG 2.0/2.1/2.2 A・AA タグで検査する。違反は失敗とし、一律のルール無効化は行わない。添付 JSON の incomplete は手動で確認する。
 - 手動検証: NVDA/VoiceOver の読み上げ順とライブ通知、全操作のキーボード到達性・フォーカス可視性、200% 拡大と文字サイズ変更、タッチ操作・実機ソフトキーボード、色だけに頼らない状態表現、実機 Passkey のシステム UI。axe 成功だけで WCAG 適合を宣言しない。
 - `bun run test:visual` は本番プレビューの初期画面・編集画面を PC (1280×900) / モバイル (390×844) × ライト / ダークで比較する。Chromium は lockfile の Playwright に合わせ、DPR 1、ja-JP、Asia/Tokyo、固定日時、reduce motion、カーソル非表示、架空のローカル保管庫を使用する。外部アカウントや本番データを使用せず、復旧キーの画面を撮影しない。編集画面はタイトルの反映・保存済みステータス・操作可能な状態を確認してから撮影する。
-- 初回と更新時は同一の Linux 環境・同一 Chromium とフォント環境を使用する。Linux の fontconfig（fc-list、fc-match、fc-conflist）を使用する。初回更新時に OS・CPU アーキテクチャ・Chromium の実バージョン・フォントファイルの SHA-256 とフォールバック順の指紋を environment.json に記録する。比較と更新の両方で一致を検証し、不一致は撮影前に失敗させる。フォントの準備完了も待つ。フォント構成を意図的に変更する場合のみ、専用 PR で全 baseline と manifest をまとめて再生成し、差分をレビューする。
-- baseline が存在しない場合は比較コマンドを失敗させる。初回および意図した変更のみ `bun run test:visual:update` で画像を生成し、`tests/e2e/ui-visual.spec.ts-snapshots/` の PNG と environment.json を Git に追加する。UI 変更前後の実画像と差分を PR でレビューし、意図した差分だけを承認する。失敗を隠すための全画像更新や許容差の引き上げは行わない。
+- 視覚比較は Docker が必要。実行環境の正本は [tests/e2e/visual.Dockerfile](../tests/e2e/visual.Dockerfile) の固定バージョンの Playwright Ubuntu Noble イメージと Bun で、Linux/amd64 を使用する。イメージに含まれるフォントのみを利用し、ホストのフォント・環境変数・node_modules は持ち込まない。依存は lockfile から導入する。environment.json はコンテナ内の OS・Chromium・フォント指紋の一致確認に使用する。
+- 比較では既存 baseline を変更しない。通常の UI 変更は同一環境で `bun run test:visual:update`、初回または意図した環境変更は `bun run test:visual:rebaseline` を実行する。後者は隔離した作業コピーで全8画像と manifest を生成し、全テスト成功後にのみ元の baseline を置き換える。環境変更時は Dockerfile と lockfile の Playwright/Bun のバージョンを揃える。画像と manifest を同じ PR でレビューし、許容差は変更しない。失敗時の画像・trace は `test-results/visual-container/` に出力する。
 - PR の標準 CI は既存の静的チェック・全 Vitest のままとする。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行する。従来の `design-baseline.spec.ts` はロードされた資産の計測と記録、視覚比較は `ui-visual.spec.ts` が担当する。
 
 ## 結果を記録する際の必須情報

@@ -66,11 +66,16 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
     .click();
   expect(await page.evaluate(() => history.length)).toBe(length);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("saved before browser back")).toHaveCount(0);
   await page.reload();
   await expect(page).toHaveURL(secondURL);
   await expect(
     page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText("saved before browser back")).toHaveCount(0);
   await expect(task).toHaveCount(0);
   await unlockPasskey(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("次のページ");

@@ -41,14 +41,19 @@ function fontFingerprint() {
 }
 
 export function verifyVisualEnvironment(chromium: string, update: boolean) {
-  if (platform() !== "linux") throw new Error("Visual baselines require Linux and fontconfig");
+  if (platform() !== "linux" || process.env.VEYLO_VISUAL_CONTAINER !== "1") {
+    throw new Error("Run visual comparisons with bun run test:visual");
+  }
   const current =
     JSON.stringify(
       {
-        schema: 1,
+        schema: 2,
         platform: platform(),
         arch: arch(),
-        os: readFileSync("/etc/os-release", "utf8"),
+        os: readFileSync("/etc/os-release", "utf8")
+          .split("\n")
+          .filter((line) => /^(ID|VERSION_ID)=/.test(line))
+          .join("\n"),
         chromium,
         fonts: fontFingerprint(),
       },
@@ -58,7 +63,7 @@ export function verifyVisualEnvironment(chromium: string, update: boolean) {
   if (existsSync(manifest)) {
     if (readFileSync(manifest, "utf8") !== current) {
       throw new Error(
-        "Visual baseline environment differs: use the recorded OS, Chromium and fonts",
+        "Visual environment differs; review the container version and run test:visual:rebaseline",
       );
     }
     return;
