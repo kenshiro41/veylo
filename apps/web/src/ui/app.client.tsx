@@ -235,30 +235,31 @@ function AppShell() {
   } = useAppModel(queryClient);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
-      <TurnstileChallenge />
-      <VaultScreen
-        dark={dark}
-        toggleDark={toggleDark}
-        panel={setPanel}
-        linkNotice={linkNotice}
-        showError={showError}
-      />
-      {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-      {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
-      {activeLink && <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />}
-      {showApprovalBanner && (
-        <DeviceApprovalBanner
-          pendingDevices={notifications.pendingDevices}
-          onReview={notifications.openModal}
+      <TurnstileChallenge>
+        <VaultScreen
+          dark={dark}
+          toggleDark={toggleDark}
+          panel={setPanel}
+          linkNotice={linkNotice}
+          showError={showError}
         />
-      )}
-      {showApprovalModal && (
-        <PendingApprovalModal
-          pendingDevices={notifications.pendingDevices}
-          isLoading={notifications.isLoading}
-          close={notifications.closeModal}
-        />
-      )}
+        {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
+        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
+        {activeLink && <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />}
+        {showApprovalBanner && (
+          <DeviceApprovalBanner
+            pendingDevices={notifications.pendingDevices}
+            onReview={notifications.openModal}
+          />
+        )}
+        {showApprovalModal && (
+          <PendingApprovalModal
+            pendingDevices={notifications.pendingDevices}
+            isLoading={notifications.isLoading}
+            close={notifications.closeModal}
+          />
+        )}
+      </TurnstileChallenge>
     </div>
   );
 }

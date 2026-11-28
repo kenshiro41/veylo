@@ -58,7 +58,13 @@ export async function request(
     return { response, data };
   };
   let { response, data } = await send();
-  if (response.status === 403 && turnstileChallenge(data) && turnstileHandler) {
+  if (
+    path !== "/turnstile/verify" &&
+    response.status === 403 &&
+    turnstileChallenge(data) &&
+    turnstileHandler
+  ) {
+    signal?.throwIfAborted();
     await turnstileHandler(data.sitekey);
     signal?.throwIfAborted();
     ({ response, data } = await send());

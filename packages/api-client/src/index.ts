@@ -63,8 +63,8 @@ export const api = {
       status: async (signal?: AbortSignal) => {
         await get("/turnstile/status", signal);
       },
-      verify: async (body: TurnstileVerifyBody) => {
-        await request("/turnstile/verify", body);
+      verify: async (body: TurnstileVerifyBody, signal?: AbortSignal) => {
+        await request("/turnstile/verify", body, "POST", signal);
       },
     },
     auth: {

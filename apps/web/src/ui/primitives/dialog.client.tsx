@@ -16,24 +16,28 @@ export function Dialog({
   title,
   children,
   close,
+  dismissible = true,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
+  dismissible?: boolean;
 }) {
   return (
     <AriakitDialog
       open
       modal
       portal={false}
-      onClose={close}
+      onClose={dismissible ? close : undefined}
+      hideOnEscape={dismissible ? undefined : false}
+      hideOnInteractOutside={dismissible ? undefined : false}
       backdrop={<div className={styles.backdrop} />}
       className={`modal ${styles.dialog}`}
     >
       <FocusTrapRegion enabled>
         <div className={`modal-head ${styles.heading}`}>
           <DialogHeading render={<Heading />}>{title}</DialogHeading>
-          <DialogDismiss render={<IconButton name="close" label="閉じる" />} />
+          <DialogDismiss disabled={!dismissible} render={<IconButton name="close" label="閉じる" />} />
         </div>
         {children}
       </FocusTrapRegion>
