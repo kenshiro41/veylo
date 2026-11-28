@@ -17,7 +17,7 @@ const renderAccessibleChecklist: typeof renderChecklist = function (block, edito
       if (!checkbox.hasAttribute("aria-labelledby")) {
         checkbox.setAttribute("aria-labelledby", content.id);
       }
-    } else {
+    } else if (checkbox.hasAttribute("aria-labelledby")) {
       checkbox.removeAttribute("aria-labelledby");
     }
   };
@@ -27,6 +27,16 @@ const renderAccessibleChecklist: typeof renderChecklist = function (block, edito
 
   return {
     ...view,
+    ignoreMutation(mutation) {
+      if (
+        mutation.type === "attributes" &&
+        mutation.target === checkbox &&
+        mutation.attributeName === "aria-labelledby"
+      ) {
+        return true;
+      }
+      return view.ignoreMutation?.(mutation) ?? false;
+    },
     destroy() {
       observer.disconnect();
       view.destroy?.();
