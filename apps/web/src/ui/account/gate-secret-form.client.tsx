@@ -1,8 +1,10 @@
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { migrateLegacyLocalVault, openVault } from "@/application/vault.client";
+import { GateHeading } from "@/ui/account/gate-views.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import styles from "@/ui/account/gate.module.css";
 
 const secretLabels = {
   recover: {
@@ -47,30 +49,30 @@ export function SecretForm({
   mode,
   action,
   keyUpdate,
-  focusHeading,
+  focusOnMount,
 }: {
   mode: "recover" | "migrate";
   action: ReturnType<typeof useAsyncAction>;
   keyUpdate: boolean;
-  focusHeading: (heading: HTMLHeadingElement | null) => void;
+  focusOnMount: boolean;
 }) {
   const labels = secretLabels[mode];
   const { migrating, secret, passkeyName, busy, submit, changeSecret, changePasskeyName } =
     useSecretForm(mode, action);
   return (
     <>
-      <h2 ref={focusHeading} tabIndex={-1}>
-        {labels.title}
-      </h2>
+      <GateHeading focusOnMount={focusOnMount}>{labels.title}</GateHeading>
       {migrating ? (
-        <p>
+        <p className={styles.description}>
           旧形式のローカル保管庫です。復旧キーを確認して、この端末用のパスキーを設定してください。
         </p>
       ) : (
-        <p>この端末にあるデータを開きます。同期にはパスキーでログインしてください。</p>
+        <p className={styles.description}>
+          この端末にあるデータを開きます。同期にはパスキーでログインしてください。
+        </p>
       )}
-      {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
-      <form onSubmit={submit}>
+      {keyUpdate && <p className={styles.notice}>新しい鍵で解除すると同期を再開できます。</p>}
+      <form className={styles.form} onSubmit={submit}>
         <Field label={labels.field}>
           <input
             type="password"

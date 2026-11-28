@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { passkey } from "@/application/account/passkey-mock";
 vi.mock("@simplewebauthn/browser", async () => {
   const mock = await import("@/application/account/passkey-mock");
@@ -32,7 +32,7 @@ it("creates a local passkey-first vault, retries after cancel, and clears secret
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
   await expect.element(page.getByRole("dialog")).toMatchTextContent(/復旧キーを保管してください/);
-  const key = requireValue(document.querySelector(".recovery-key")).textContent;
+  const key = requireValue(document.querySelector('[data-testid="recovery-key"]')).textContent;
   expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
   await page.getByLabelText("パスキーの表示名（任意）").fill("テストPC");
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
@@ -171,4 +171,17 @@ it("distinguishes unlocking a signed-in passkey vault from signing in again", as
   await expect
     .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
     .toBeVisible();
+});
+it("avoids unintended initial focus on Gate while preserving keyboard Tab focus and step-transition focus", async () => {
+  mount();
+  const startHeading = page.getByRole("heading", { name: "Veylo を使い始める", exact: true });
+  await expect.element(startHeading).toBeVisible();
+  expect(document.activeElement).toBe(document.body);
+  await userEvent.keyboard("{Tab}");
+  const startButton = page.getByRole("button", { name: "新しく始める", exact: true });
+  await expect.element(startButton).toHaveFocus();
+  await startButton.click();
+  const choiceHeading = page.getByRole("heading", { name: "どこで使いますか？", exact: true });
+  await expect.element(choiceHeading).toBeVisible();
+  await expect.element(choiceHeading).toHaveFocus();
 });

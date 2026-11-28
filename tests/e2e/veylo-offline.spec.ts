@@ -22,7 +22,7 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
     await route.continue();
   });
   await chooseLocalVault(page);
-  const recovery = await page.locator(".recovery-key").innerText();
+  const recovery = await page.getByTestId("recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await expect(page.locator(".bn-editor")).toBeVisible();
@@ -56,7 +56,7 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   );
   await page.getByLabel("ページを検索").fill("");
   await page.getByRole("button", { name: "変更履歴", exact: true }).click();
-  await expect(page.locator(".history-list")).toContainText("子ページ");
+  await expect(page.getByTestId("history-list")).toContainText("子ページ");
   const persisted = await page.evaluate(
     async () =>
       new Promise<string>((resolve, reject) => {

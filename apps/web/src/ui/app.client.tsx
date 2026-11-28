@@ -24,6 +24,7 @@ import { createQueryClient, queryKeys } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
+import gateStyles from "@/ui/account/gate.module.css";
 import loadingStyles from "@/ui/loading.module.css";
 import iconStyles from "@/ui/primitives/icon-button.module.css";
 
@@ -126,7 +127,7 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
   return (
     <button
       type="button"
-      className={`gate-theme icon-button ${iconStyles.iconButton}`}
+      className={`${gateStyles.themeSwitch} ${iconStyles.iconButton}`}
       aria-label="テーマ切り替え"
       onClick={toggleDark}
     >

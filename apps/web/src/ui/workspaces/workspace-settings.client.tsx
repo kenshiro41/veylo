@@ -13,6 +13,7 @@ import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import { type Workspace } from "@veylo/shared";
+import styles from "@/ui/settings/settings.module.css";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
     useShallow((candidateState) => ({
@@ -95,7 +96,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
         perform={perform}
       />
       {!connected && <WorkspaceConnection devices={devices} busy={busy} perform={perform} />}
-      <h3 className="settings-heading">ワークスペースを作成</h3>
+      <h3 className={styles.sectionHeading}>ワークスペースを作成</h3>
       <p>ワークスペースごとにメモを分けられます。作成後に他の人を招待できます。</p>
       <form onSubmit={handleSubmit}>
         <Field label="新しいワークスペース名">
@@ -123,7 +124,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
           <input readOnly value={accountId ?? ""} />
         </Field>
       )}
-      <h3 className="settings-heading">ワークスペースに参加</h3>
+      <h3 className={styles.sectionHeading}>ワークスペースに参加</h3>
       <form onSubmit={handleSubmit2}>
         <Field label="受け取った招待リンクまたはコード">
           <textarea
@@ -139,7 +140,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
         </Field>
         <Button label="ワークスペースに参加" type="submit" busy={busy} disabled={!connected} />
       </form>
-      {message && <output className="success">{message}</output>}
+      {message && <output className={styles.success}>{message}</output>}
     </>
   );
 }
@@ -163,20 +164,26 @@ function WorkspaceConnection({
 }) {
   const { session, loginOrCheck } = useWorkspaceConnection(perform);
   if (session?.approved)
-    return <p className="notice">クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。</p>;
+    return (
+      <p className={styles.notice}>
+        クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。
+      </p>
+    );
   return (
-    <div className="notice">
+    <div className={styles.notice}>
       <p>
         {session
           ? "別の承認済み端末でこの端末を承認してください。"
           : "作成・招待・参加には、パスキーでログインしてください。"}
       </p>
-      <Button
-        label={session ? "承認状態を確認" : "パスキーでログイン"}
-        busy={busy}
-        onClick={loginOrCheck}
-      />
-      <Button label="端末管理を開く" onClick={devices} />
+      <div className={styles.actionsCompact}>
+        <Button
+          label={session ? "承認状態を確認" : "パスキーでログイン"}
+          busy={busy}
+          onClick={loginOrCheck}
+        />
+        <Button label="端末管理を開く" onClick={devices} />
+      </div>
     </div>
   );
 }
@@ -219,7 +226,9 @@ function WorkspaceName({
   });
   return (
     <>
-      <h3 className="settings-heading">現在のワークスペース</h3>
+      <h3 className={`${styles.sectionHeading} ${styles.sectionHeadingFirst}`}>
+        現在のワークスペース
+      </h3>
       <p>
         {current?.access
           ? owner
@@ -240,7 +249,7 @@ function WorkspaceName({
         {owner ? (
           <Button label="名前を保存" type="submit" busy={busy} />
         ) : (
-          <p className="muted">名前は所有者が変更できます。</p>
+          <p className={styles.muted}>名前は所有者が変更できます。</p>
         )}
       </form>
     </>

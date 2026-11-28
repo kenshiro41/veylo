@@ -1,9 +1,17 @@
-export function Brand() {
+import styles from "@/ui/brand.module.css";
+
+export function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="brand">
-      <img className="brand-mark" src="/icon.svg" alt="" width={36} height={36} />
+    <div className={compact ? `${styles.brand} ${styles.compact}` : styles.brand}>
+      <img
+        className={styles.mark}
+        src="/icon.svg"
+        alt=""
+        width={compact ? 24 : 28}
+        height={compact ? 24 : 28}
+      />
       <span>
-        veylo<span className="brand-dot">.</span>
+        veylo<span className={styles.dot}>.</span>
       </span>
     </div>
   );

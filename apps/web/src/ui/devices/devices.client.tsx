@@ -32,6 +32,8 @@ import { Icon } from "@/ui/primitives/icon";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";
+import deviceStyles from "@/ui/devices/devices.module.css";
+import styles from "@/ui/settings/settings.module.css";
 
 export {
   DeviceApprovalBanner,
@@ -73,9 +75,11 @@ export default function DeviceSettings({ close }: { close: () => void }) {
     useDeviceSettingsModel(close);
   return (
     <>
-      <div className="settings-banner">
-        <Icon name="cloud" size={28} />
-        <div>
+      <div className={styles.banner}>
+        <span className={styles.bannerIcon} aria-hidden="true">
+          <Icon name="cloud" size={24} />
+        </span>
+        <div className={styles.bannerBody}>
           <h3>端末間同期</h3>
           <p>
             {cloud
@@ -89,16 +93,18 @@ export default function DeviceSettings({ close }: { close: () => void }) {
         </div>
       </div>
       {!cloud ? (
-        <div className="modal-actions">
+        <>
           {!registered && <EnableSync busy={busy} perform={perform} />}
           {!registered && <LocalPasskeySettings busy={busy} />}
-          <Button label="パスキーでログイン" busy={busy} onClick={login} />
-          {registered && <Button label="ログアウト" busy={busy} onClick={signOut} />}
-        </div>
+          <div className={styles.actions}>
+            <Button label="パスキーでログイン" busy={busy} onClick={login} />
+            {registered && <Button label="ログアウト" busy={busy} onClick={signOut} />}
+          </div>
+        </>
       ) : !approved ? (
         <>
           <PendingDeviceApproval />
-          <div className="modal-actions">
+          <div className={styles.actions}>
             <Button label="承認状態を確認" busy={busy} onClick={verifyApproval} />
             <Button label="セッションを終了" busy={busy} onClick={endSession} />
             <Button label="ログアウト" busy={busy} onClick={signOut} />
@@ -107,7 +113,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
       ) : (
         <ApprovedDevices close={close} busy={busy} perform={perform} />
       )}
-      {message && <output className="success">{message}</output>}
+      {message && <output className={styles.success}>{message}</output>}
     </>
   );
 }
@@ -291,11 +297,11 @@ function DeviceRow({
 }) {
   const active = device.status === "approved" || device.status === "pending";
   return (
-    <div className="device-row">
-      <span className="device-icon">
+    <div className={deviceStyles.row} data-testid="device-row">
+      <span className={deviceStyles.icon} aria-hidden="true">
         <Icon name="shield" />
       </span>
-      <div>
+      <div className={deviceStyles.body}>
         <strong>{device.name}</strong>
         <small>
           {device.id === currentDeviceId && "この端末 · "}
@@ -306,7 +312,7 @@ function DeviceRow({
         </small>
       </div>
       {active && (
-        <div className="modal-actions">
+        <div className={styles.actionsCompact}>
           <Button
             label={device.status === "pending" || canApprove ? "承認" : "失効"}
             size="sm"
@@ -345,7 +351,7 @@ function ApprovedDevices({
   } = useApprovedDevicesModel({ close, perform });
   return (
     <>
-      <div className="modal-actions">
+      <div className={styles.actions}>
         <Button
           label="今すぐ同期"
           icon={<Icon name="sync" />}
@@ -362,8 +368,9 @@ function ApprovedDevices({
       <p>
         セッションの終了は端末の承認を保持します。端末を失効すると、再ログイン後に再承認が必要です。
       </p>
-      <h3 className="settings-heading">
-        登録端末 <small>{data.sessionCount}個の有効なセッション</small>
+      <h3 className={styles.sectionHeading}>
+        <span>登録端末</span>
+        <small className={styles.sectionMeta}>{data.sessionCount}個の有効なセッション</small>
       </h3>
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
       {data.devices.some(

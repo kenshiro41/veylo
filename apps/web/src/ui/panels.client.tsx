@@ -16,6 +16,7 @@ import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
+import styles from "@/ui/settings/settings.module.css";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
   panel,
@@ -65,7 +66,7 @@ function DeleteDialog({ close }: { close: () => void }) {
   return (
     <Modal title="このページを削除しますか？" close={close}>
       <p>削除は端末間で同期されます。暗号化された変更履歴は保持されます。</p>
-      <div className="modal-actions">
+      <div className={styles.actions}>
         <Button label="キャンセル" onClick={close} />
         <Button label="削除する" variant="destructive" busy={busy} onClick={handleClick} />
       </div>
@@ -183,9 +184,9 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
   return (
     <Modal title="変更履歴" close={close}>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>
-      <div className="history-list">
+      <div className={styles.historyList} data-testid="history-list">
         {rows.map(({ r, handleClick2 }) => (
-          <div key={r.id}>
+          <div className={styles.historyRow} key={r.id}>
             <div>
               <strong>{r.item.title}</strong>
               <small>{new Date(r.date).toLocaleString("ja-JP")}</small>
@@ -194,7 +195,11 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
           </div>
         ))}
         {status === "loading" && <p>履歴を読み込んでいます…</p>}
-        {status === "error" && <p role="alert">履歴を読み込めませんでした。</p>}
+        {status === "error" && (
+          <p role="alert" className={styles.noticeError}>
+            履歴を読み込めませんでした。
+          </p>
+        )}
         {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
         {hasMore && (
           <div className="modal-actions">
@@ -268,24 +273,28 @@ function ConflictsDialog({ close }: { close: () => void }) {
     <Modal title="編集内容を確認" close={close}>
       <p>複数の端末で同じページが編集されました。残す内容を選択してください。</p>
       {status === "loading" && <p>競合を読み込んでいます…</p>}
-      {status === "error" && <p role="alert">競合を読み込めませんでした。</p>}
+      {status === "error" && (
+        <p role="alert" className={styles.noticeError}>
+          競合を読み込めませんでした。
+        </p>
+      )}
       {status === "ready" && !rows.length && <p>未解決の競合はありません。</p>}
       {rows.map(({ conflict: c, choices }) => (
-        <div className="conflict-card" key={c.id}>
+        <div className={styles.conflictCard} key={c.id}>
           <h3>{c.localItem.title}</h3>
-          <div className="conflict-preview">
-            <div>
+          <div className={styles.conflictPreview}>
+            <div className={styles.conflictPane}>
               <strong>この端末</strong>
               <p>{c.localItem.title}</p>
               <pre>{JSON.stringify(c.localItem.blocks, null, 2).slice(0, 1000)}</pre>
             </div>
-            <div>
+            <div className={styles.conflictPane}>
               <strong>別の端末</strong>
               <p>{c.remoteItem.title}</p>
               <pre>{JSON.stringify(c.remoteItem.blocks, null, 2).slice(0, 1000)}</pre>
             </div>
           </div>
-          <div className="modal-actions">
+          <div className={styles.actions}>
             {choices.map(({ choice, label, select }) => (
               <Button key={choice} label={label} size="sm" onClick={select} />
             ))}
