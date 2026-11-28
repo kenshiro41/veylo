@@ -147,5 +147,8 @@ test("同じブラウザの複数タブから保管庫を上書きしない", as
   await second.close();
   await third.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(third.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await third.reload();
+  await unlockWithRecovery(third, recovery);
+  await expect(third.getByLabel("ページタイトル")).toHaveValue("使い方");
   await third.close();
 });

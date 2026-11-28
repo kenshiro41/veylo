@@ -291,58 +291,60 @@ export class VaultCreation {
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
-    const lockOwner = await this.actions().acquireEditor(epoch);
-    let createdKeys: Unlocked | undefined;
-    let page: PageDocument | undefined;
-    let openedNewId: string | undefined;
-    try {
-      await this.ensureNoExistingVault(epoch);
-      const result = await prepare();
-      createdKeys = result.keys;
-      this.actions().assertNotLocked(epoch);
-      const hadStore = Boolean(this.runtime.store);
-      const store = this.runtime.store ?? (await this.runtime.openStore(result.bundle.id));
-      if (!hadStore) openedNewId = result.bundle.id;
-      this.runtime.crdt = await import("@/application/pages/page-crdt.client");
-      const workspaces = await this.actions().workspaceState(
-        result.bundle,
-        result.keys,
-        await this.actions().cachedWorkspaces(store),
-        { store },
-      );
-      const welcome = createWelcomePage();
-      const crdt = requireValue(this.runtime.crdt);
-      page = crdt.loadPage(welcome, welcome.id);
-      const vault = result.bundle.vaults[0];
-      const encrypted = await encryptPage(
-        requireValue(result.keys.get(vault.id)),
-        { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
-        crdt.snapshotPage(page),
-      );
-      this.actions().assertNotLocked(epoch);
-      await this.persistCreatedVault({
-        store,
-        bundle: result.bundle,
-        encrypted,
-        session: result.session,
-        devicePair: result.devicePair,
-        localPasskey: result.localPasskey,
-        accountLabel: result.accountLabel,
-      });
-      this.actions().assertNotLocked(epoch);
-      return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
-    } catch (error) {
-      createdKeys?.clear();
-      page?.doc.destroy();
-      if (openedNewId) {
-        this.runtime.closeStore();
-        await deleteAccountStore(openedNewId).catch(() => {});
+    return this.actions().runLifecycleTransition(epoch, async () => {
+      const lockOwner = await this.actions().acquireEditor(epoch);
+      let createdKeys: Unlocked | undefined;
+      let page: PageDocument | undefined;
+      let openedNewId: string | undefined;
+      try {
+        await this.ensureNoExistingVault(epoch);
+        const result = await prepare();
+        createdKeys = result.keys;
+        this.actions().assertNotLocked(epoch);
+        const hadStore = Boolean(this.runtime.store);
+        const store = this.runtime.store ?? (await this.runtime.openStore(result.bundle.id));
+        if (!hadStore) openedNewId = result.bundle.id;
+        this.runtime.crdt = await import("@/application/pages/page-crdt.client");
+        const workspaces = await this.actions().workspaceState(
+          result.bundle,
+          result.keys,
+          await this.actions().cachedWorkspaces(store),
+          { store },
+        );
+        const welcome = createWelcomePage();
+        const crdt = requireValue(this.runtime.crdt);
+        page = crdt.loadPage(welcome, welcome.id);
+        const vault = result.bundle.vaults[0];
+        const encrypted = await encryptPage(
+          requireValue(result.keys.get(vault.id)),
+          { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
+          crdt.snapshotPage(page),
+        );
+        this.actions().assertNotLocked(epoch);
+        await this.persistCreatedVault({
+          store,
+          bundle: result.bundle,
+          encrypted,
+          session: result.session,
+          devicePair: result.devicePair,
+          localPasskey: result.localPasskey,
+          accountLabel: result.accountLabel,
+        });
+        this.actions().assertNotLocked(epoch);
+        return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
+      } catch (error) {
+        createdKeys?.clear();
+        page?.doc.destroy();
+        if (openedNewId) {
+          this.runtime.closeStore();
+          await deleteAccountStore(openedNewId).catch(() => {});
+        }
+        if (epoch === this.runtime.lockGeneration && lockOwner) {
+          await this.actions().releaseEditor(lockOwner);
+        }
+        throw error;
       }
-      if (epoch === this.runtime.lockGeneration && lockOwner) {
-        await this.actions().releaseEditor(lockOwner);
-      }
-      throw error;
-    }
+    });
   }
 }
 

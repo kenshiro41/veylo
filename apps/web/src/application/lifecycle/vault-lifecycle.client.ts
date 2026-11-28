@@ -220,10 +220,7 @@ export class VaultLifecycle {
     {
       epoch = this.runtime.lockGeneration,
       approval,
-    }: {
-      epoch?: number;
-      approval?: ApprovalCommit;
-    } = {},
+    }: { epoch?: number; approval?: ApprovalCommit } = {},
   ) {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
@@ -261,24 +258,20 @@ export class VaultLifecycle {
     options: ActivationOptions,
   ) {
     const { epoch, accountEpoch } = options;
-    while (this.runtime.activating?.epoch === epoch) {
-      await this.runtime.activating.done.catch(() => {});
-    }
-    if (epoch !== this.runtime.lockGeneration || accountEpoch !== this.runtime.accountGeneration) {
-      opened.clear();
-      throw new Error("保管庫はロックされています");
-    }
-    if (useVault.getState().phase === "open") {
-      opened.clear();
-      return;
-    }
-    const done = this.performActivation(store, bundle, opened, options);
-    const tracker = { epoch, done };
-    this.runtime.activating = tracker;
     try {
-      await done;
-    } finally {
-      if (this.runtime.activating === tracker) this.runtime.activating = undefined;
+      await this.actions().runLifecycleTransition(epoch, async () => {
+        if (accountEpoch !== this.runtime.accountGeneration) {
+          throw new Error("保管庫はロックされています");
+        }
+        if (useVault.getState().phase === "open") {
+          opened.clear();
+          return;
+        }
+        await this.performActivation(store, bundle, opened, options);
+      });
+    } catch (error) {
+      opened.clear();
+      throw error;
     }
   }
 
@@ -335,13 +328,7 @@ export class VaultLifecycle {
     this.actions().clearPages();
     this.runtime.generation++;
     if (lockOwner) await this.actions().releaseEditor(lockOwner);
-    set({
-      phase: "locked",
-      items: [],
-      selected: null,
-      workspaces: [],
-      workspaceId: null,
-    });
+    set({ phase: "locked", items: [], selected: null, workspaces: [], workspaceId: null });
     throw error;
   }
 
@@ -373,12 +360,13 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
   }
 
-  private async drainPendingWrites() {
+  private async drainAndFinishLock(keepEditor: boolean) {
     while (this.runtime.hasPendingWrites) {
       const pendingWrites = this.runtime.writes;
       await pendingWrites.catch(() => {});
       if (pendingWrites === this.runtime.writes) break;
     }
+    await this.finishLock(keepEditor);
   }
 
   private finishLock(keepEditor: boolean) {
@@ -388,11 +376,12 @@ export class VaultLifecycle {
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
-    const releasePromise = keepEditor
+    const release = keepEditor
       ? (this.actions().retainEditor(this.runtime.lockGeneration), undefined)
       : this.actions().releaseEditor();
+    const locked = Boolean(useVault.getState().bundle || useVault.getState().pendingKeys);
     set({
-      phase: useVault.getState().bundle || useVault.getState().pendingKeys ? "locked" : "setup",
+      phase: locked ? "locked" : "setup",
       items: [],
       selected: null,
       conflicts: 0,
@@ -404,15 +393,27 @@ export class VaultLifecycle {
         : "",
     });
     window.dispatchEvent(new Event("veylo:locked"));
-    return releasePromise;
+    return release;
   }
 
-  lockVault = async (keepEditor = false, broadcast = true) => {
+  private trackLocking(task: Promise<void>) {
+    const prior = this.runtime.locking;
+    const tracked = (prior ? prior.catch(() => {}).then(() => task) : task).finally(() => {
+      if (this.runtime.locking === tracked) this.runtime.locking = undefined;
+    });
+    this.runtime.locking = tracked;
+    return tracked;
+  }
+
+  lockVault = (keepEditor = false, broadcast = true): Promise<void> => {
     this.runtime.lockGeneration++;
     this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush"));
-    if (this.runtime.hasPendingWrites) await this.drainPendingWrites();
-    await this.finishLock(keepEditor);
+    if (!this.runtime.hasPendingWrites && !this.runtime.locking) {
+      const release = this.finishLock(keepEditor);
+      return release ? this.trackLocking(release) : Promise.resolve();
+    }
+    return this.trackLocking(this.drainAndFinishLock(keepEditor));
   };
 }

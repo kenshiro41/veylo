@@ -1,10 +1,13 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { subscribeBrowserLifecycle } from "@/application/lifecycle/browser-lifecycle.client";
 import {
   EDITOR_LOCK_HELD_MESSAGE,
   EditorLockManager,
 } from "@/application/lifecycle/editor-lock.client";
 import { VaultRuntime } from "@/application/vault-state.client";
 import {
+  activeStore,
+  backup,
   closeAccountStore,
   closeLocalAccount,
   generateRecoveryKey,
@@ -12,12 +15,14 @@ import {
   openAccountStore,
   openLocalAccount,
   openVault,
+  restore,
   save,
   updatePage,
   useVault,
 } from "@/application/vault.client";
 import { createItem } from "../../../../../packages/core/src/index";
 import { setupVault } from "../../../../../packages/crypto/src/index";
+import { requireValue } from "../../../../../packages/shared/src/index";
 import { deleteAllAccountStores, registerAccount } from "../../../../../packages/storage/src/index";
 
 function createDeferred() {
@@ -210,27 +215,101 @@ it("supports single-tab lock, close, reopen, concurrent unlock, and recovery aft
   expect(await isEditorLockAvailable()).toBe(false);
 });
 
-it("starts releasing synchronously on pagehide when no writes are pending, while still draining in-flight writes", async () => {
+it("keeps the editor lock held across delayed write draining and prevents a re-unlock or external holder from racing with lock teardown", async () => {
   const recovery = await createOpenedLocalVault();
   const item = createItem();
   await save(item);
 
-  // With no pending writes, lockVault transitions state and begins release synchronously.
-  const syncLockPromise = lockVault(false, false);
-  expect(useVault.getState().phase).toBe("locked");
-  await syncLockPromise;
-  expect(await isEditorLockAvailable()).toBe(true);
+  const store = requireValue(activeStore());
+  const originalSave = store.save.bind(store);
+  const writeGate = createDeferred();
+  const writeStarted = createDeferred();
+  vi.spyOn(store, "save").mockImplementationOnce(async (encrypted) => {
+    writeStarted.resolve();
+    await writeGate.promise;
+    await originalSave(encrypted);
+  });
 
-  // Reopen and verify an in-flight write is still drained before locking completes.
-  await openVault(recovery);
-  const writing = updatePage(item.id, { title: "flushed before lock" });
-  const lockWithWrite = lockVault(false, false);
-  await Promise.all([writing, lockWithWrite]);
-  expect(useVault.getState().phase).toBe("locked");
-  expect(await isEditorLockAvailable()).toBe(true);
+  const writing = updatePage(item.id, { title: "persisted during drain" });
+  await writeStarted.promise;
 
-  await openVault(recovery);
+  // Start locking while the write is blocked, then concurrently attempt to reopen and probe externally.
+  const locking = lockVault(false, false);
+  const reopening = openVault(recovery);
+  await Promise.resolve();
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  writeGate.resolve();
+  await Promise.all([writing, locking, reopening]);
+
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
   expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
-    "flushed before lock",
+    "persisted during drain",
   );
+});
+
+it("serializes overlapping restore and openVault so a failing restore never tears down an open vault or its lock", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  item.title = "backed up page";
+  await save(item);
+  const exported = await backup(recovery);
+  await lockVault();
+
+  // Case 1: openVault succeeds while a failing restore overlaps at the same lock generation.
+  const openFirst = openVault(recovery);
+  const invalidRestore = restore("not valid json", recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await openFirst;
+  expect(await invalidRestore).toBeInstanceOf(Error);
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  // Case 2: restore fails during commit while openVault overlaps; openVault runs cleanly afterwards.
+  await lockVault();
+  const store = requireValue(activeStore());
+  vi.spyOn(store.items, "get").mockRejectedValueOnce(new Error("restore disk failure"));
+
+  const failingRestore = restore(exported, recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  const overlappingOpen = openVault(recovery);
+  expect(await failingRestore).toBeInstanceOf(Error);
+  await overlappingOpen;
+
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+  expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
+});
+
+it("locks and starts releasing veylo-editor synchronously via browser lifecycle pagehide and BFCache pageshow handlers", async () => {
+  const recovery = await createOpenedLocalVault();
+  const addListenerSpy = vi.spyOn(window, "addEventListener");
+  const unsubscribe = subscribeBrowserLifecycle();
+  try {
+    const pagehideListener = addListenerSpy.mock.calls.find(([name]) => name === "pagehide")?.[1];
+    const pageshowListener = addListenerSpy.mock.calls.find(([name]) => name === "pageshow")?.[1];
+    expect(pagehideListener).toBeTypeOf("function");
+    expect(pageshowListener).toBeTypeOf("function");
+    if (typeof pagehideListener !== "function" || typeof pageshowListener !== "function") {
+      throw new Error("Expected pagehide and pageshow listeners");
+    }
+
+    pagehideListener(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(useVault.getState().phase).toBe("locked");
+    await expect.poll(() => isEditorLockAvailable()).toBe(true);
+
+    await openVault(recovery);
+    expect(await isEditorLockAvailable()).toBe(false);
+
+    pageshowListener(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(useVault.getState().phase).toBe("locked");
+    await expect.poll(() => isEditorLockAvailable()).toBe(true);
+  } finally {
+    unsubscribe();
+  }
 });

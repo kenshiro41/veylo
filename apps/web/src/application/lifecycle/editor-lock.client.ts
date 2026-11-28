@@ -118,12 +118,15 @@ export class EditorLockManager {
     const locks = browser.locks;
     if (!locks) return null;
     for (;;) {
+      if (this.runtime.locking) {
+        await this.runtime.locking.catch(() => {});
+        continue;
+      }
       this.assertNotLocked(epoch);
       const current = this.runtime.editorLock;
       if (current.status === "held") {
         if (current.epoch === epoch) return null;
-        await this.release();
-        continue;
+        throw new Error("保管庫はロックされています");
       }
       if (current.status === "releasing") {
         await current.released;
@@ -134,7 +137,7 @@ export class EditorLockManager {
           await current.ready;
           continue;
         }
-        await this.release();
+        await current.released;
         continue;
       }
       const owner = Symbol(EDITOR_LOCK_NAME);

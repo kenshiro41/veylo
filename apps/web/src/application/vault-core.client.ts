@@ -293,6 +293,35 @@ export class VaultCore {
     this.runtime.dirtyPages.clear();
     set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };
+  runLifecycleTransition = async <T>(epoch: number, work: () => Promise<T>): Promise<T> => {
+    for (;;) {
+      if (this.runtime.locking) {
+        await this.runtime.locking.catch(() => {});
+        continue;
+      }
+      if (this.runtime.transition?.epoch === epoch) {
+        await this.runtime.transition.done.catch(() => {});
+        continue;
+      }
+      break;
+    }
+    this.assertNotLocked(epoch);
+    const task = work();
+    const tracker = {
+      epoch,
+      done: (async () => {
+        try {
+          await task;
+        } catch {}
+      })(),
+    };
+    this.runtime.transition = tracker;
+    try {
+      return await task;
+    } finally {
+      if (this.runtime.transition === tracker) this.runtime.transition = undefined;
+    }
+  };
   acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
   retainEditor = (epoch: number) => this.editorLock.retain(epoch);
   releaseEditor = (owner?: symbol) => this.editorLock.release(owner);

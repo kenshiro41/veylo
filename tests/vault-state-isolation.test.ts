@@ -187,6 +187,7 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     watchVault: core.watchVault,
     watchDevices: core.watchDevices,
     clearPages: core.clearPages,
+    runLifecycleTransition: core.runLifecycleTransition,
     acquireEditor: core.acquireEditor,
     retainEditor: core.retainEditor,
     releaseEditor: core.releaseEditor,

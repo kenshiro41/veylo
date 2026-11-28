@@ -187,7 +187,8 @@ export class VaultRuntime {
   syncAgain = false;
   syncDone: Promise<void> | undefined;
   initializing: Promise<void> | undefined;
-  activating?: { epoch: number; done: Promise<void> };
+  locking?: Promise<void>;
+  transition?: { epoch: number; done: Promise<void> };
   retryInitialization = false;
   changingWorkspace = false;
   crdt?: typeof PageCrdt;
