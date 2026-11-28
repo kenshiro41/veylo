@@ -68,8 +68,7 @@ export function withHistoryOrder(revision: LocalRevisionInput): LocalRevision {
   };
 }
 
-function sameHistoryOrder(a: HistoryOrderKey | undefined, b: HistoryOrderKey | undefined): boolean {
-  if (!a || !b) return false;
+function sameHistoryOrder(a: HistoryOrderKey, b: HistoryOrderKey): boolean {
   return (
     a[0] === b[0] &&
     a[1] === b[1] &&
@@ -208,7 +207,7 @@ export async function queryRevisionsPage(
     const last = revisions.at(-1);
     return {
       revisions,
-      nextCursor: hasMore && last ? { key: computeHistoryOrder(last), epoch } : null,
+      nextCursor: hasMore && last ? { key: last.historyOrder, epoch } : null,
       hasMore,
       reset: stale,
     };

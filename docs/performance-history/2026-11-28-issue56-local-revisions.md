@@ -29,7 +29,6 @@ bun --preload ./scripts/bun-compat.ts scripts/performance/local-revisions.ts
 - `firstSaveAfterUpgrade`: v2→v3 移行直後（ローカル履歴あり）の 1 回目の `save()`（ウォームアップ除外なし）。
 - `firstSaveRemoteOnlyAfterUpgrade`: v2→v3 移行直後（リモート確定履歴のみ・`localOrder` なし）の 1 回目の `save()`。
 - `firstSaveAfterRemoteApply`: v3 新規 DB でリモート確定履歴を `apply()` 受領した直後の 1 回目の `save()`。
-- `firstSaveUninitialized`: `items.localOrder` が欠落した例外状態でのフォールバック初回 `save()`。
 - `saveRevision`: 定常 `LocalStore.save()` 20 試行の分位・平均。
 - `localOrderCandidates`: 同一規模 DB で 3 方式をウォームアップ 1 回 ＋ 40 試行。
 

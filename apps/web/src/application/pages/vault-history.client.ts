@@ -40,7 +40,7 @@ export class VaultHistory {
       limit: options.limit ?? DEFAULT_HISTORY_PAGE_SIZE,
       cursor: options.cursor,
     });
-    if (this.runtime.generation !== epoch) this.actions().assertOpenGeneration(epoch);
+    this.actions().assertOpenGeneration(epoch);
     const items = await Promise.all(
       page.revisions.map(async (r) => ({
         id: r.id,

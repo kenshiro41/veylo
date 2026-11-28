@@ -25,7 +25,14 @@ import {
   type RevisionPage,
 } from "./revisions";
 export * from "./accounts";
-export * from "./revisions";
+export {
+  withHistoryOrder,
+  type HistoryCursor,
+  type HistoryOrderKey,
+  type LocalRevision,
+  type LocalRevisionInput,
+  type RevisionPage,
+} from "./revisions";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 
@@ -382,13 +389,7 @@ export async function migrateLegacyStore(): Promise<string | null> {
   } finally {
     legacy.close();
   }
-  const total =
-    snapshot.items.length +
-    snapshot.queue.length +
-    snapshot.conflicts.length +
-    snapshot.revisions.length +
-    snapshot.meta.length +
-    snapshot.attachments.length;
+  const total = Object.values(snapshot).reduce((sum, rows) => sum + rows.length, 0);
   if (total === 0) {
     await Dexie.delete(LEGACY_DB_NAME);
     return null;
