@@ -33,7 +33,10 @@ it("matches titles, tags and literal body text without indexing block metadata",
   for (const query of ["beta", "personal", "link label", "visible sentence", ""])
     expect(matchesPageSearch(item, query)).toBe(true);
   expect(
-    matchesPageSearch({ ...item, blocks: [{ type: "paragraph", content: "type content" }] }, "type content"),
+    matchesPageSearch(
+      { ...item, blocks: [{ type: "paragraph", content: "type content" }] },
+      "type content",
+    ),
   ).toBe(true);
 });
 
