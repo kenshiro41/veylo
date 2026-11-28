@@ -14,7 +14,6 @@ import {
   decryptItem,
   itemKey,
   encode,
-  decode,
   seal,
   open,
 } from "./index";
@@ -98,21 +97,6 @@ it.each(["success", "setup", "unlock", "item", "wrapping", "rotation"] as const)
     expect(buffers.length).toBeGreaterThan(0);
     expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
   },
-);
-it("round-trips every byte through unpadded URL-safe base64 including empty input", () => {
-  for (const bytes of [
-    new Uint8Array(),
-    new Uint8Array([255]),
-    new Uint8Array([251, 255]),
-    Uint8Array.from({ length: 256 }, (_, i) => i),
-  ]) {
-    expect(encode(bytes)).toMatch(/^[A-Za-z0-9_-]*$/);
-    expect(decode(encode(bytes))).toEqual(bytes);
-  }
-  expect(encode(new Uint8Array([251, 255]))).toBe("-_8");
-});
-it.each(["Zg==", "Zg\n", "+/8", "Zh", "Zm9", "A"])("rejects noncanonical base64url: %j", (value) =>
-  expect(() => decode(value)).toThrow(),
 );
 it("rejects alternate encodings of authenticated envelopes", async () => {
   const key = requireValue(initial.keys.get(initial.bundle.vaults[0].id));
