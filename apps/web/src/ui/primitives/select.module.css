@@ -39,6 +39,7 @@
   border-radius: var(--radius-md);
   box-shadow: 0 6px 20px #0002;
   padding: var(--space-1);
+  min-width: min(220px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   max-height: var(--popover-available-height, 50dvh);
   overflow: auto;

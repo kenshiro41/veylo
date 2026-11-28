@@ -22,33 +22,17 @@ export function Button({
   className,
   ...props
 }: ButtonProps) {
-  const common = {
-    ...props,
-    disabled: disabled || busy,
-    "aria-busy": busy || undefined,
-    "data-variant": variant,
-    "data-size": size,
-    "data-full-width": width === "100%" || undefined,
-    className: [styles.button, className].filter(Boolean).join(" "),
-  };
-  if (type === "submit") {
-    return (
-      <button {...common} type="submit">
-        {icon}
-        {label}
-      </button>
-    );
-  }
-  if (type === "reset") {
-    return (
-      <button {...common} type="reset">
-        {icon}
-        {label}
-      </button>
-    );
-  }
   return (
-    <button {...common} type="button">
+    <button
+      {...props}
+      type={type === "submit" ? "submit" : type === "reset" ? "reset" : "button"}
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
+      data-variant={variant}
+      data-size={size}
+      data-full-width={width === "100%" || undefined}
+      className={[styles.button, className].filter(Boolean).join(" ")}
+    >
       {icon}
       {label}
     </button>
