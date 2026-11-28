@@ -17,8 +17,9 @@ import { createItem, pageMetadata, type Item } from "../../packages/core/src/ind
 import {
   encryptItem,
   encryptPageMetadata,
+  generateRecoveryKey,
   newWorkspace,
-  setup,
+  setupVault,
   unlockWorkspaces,
 } from "../../packages/crypto/src/index";
 import {
@@ -208,7 +209,7 @@ function buildActions() {
     initializeVault: lifecycle.initializeVault,
     openLocalAccount: lifecycle.openLocalAccount,
     closeLocalAccount: lifecycle.closeLocalAccount,
-    createVault: lifecycle.createVault,
+    createLocalVault: lifecycle.createLocalVault,
     createSyncedVault: lifecycle.createSyncedVault,
     openVault: lifecycle.openVault,
     openWithAccessKey: lifecycle.openWithAccessKey,
@@ -281,7 +282,9 @@ function buildActions() {
     recoverDevice: devices.recoverDevice,
     registerRecoveryKey: devices.registerRecoveryKey,
     migrateToPasskey: account.migrateToPasskey,
+    migrateLegacyLocalVault: account.migrateLegacyLocalVault,
     addPasskey: account.addPasskey,
+    listLocalPasskeys: account.listLocalPasskeys,
     revokePasskey: account.revokePasskey,
     clearPendingPasskey: account.clearPendingPasskey,
     refreshSession: account.refreshSession,
@@ -292,7 +295,6 @@ function buildActions() {
     handlePendingApprovalOutcome: account.handlePendingApprovalOutcome,
     verifyMaster: account.verifyMaster,
     requireKeyChangeCloud: account.requireKeyChangeCloud,
-    updatePassword: account.updatePassword,
     backup: account.backup,
     restore: account.restore,
     disconnect: account.disconnect,
@@ -380,8 +382,8 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
   await deleteAllAccountStores();
   useVault.setState(useVault.getInitialState(), true);
 
-  const password = "Benchmark master password!";
-  const initial = await setup(password);
+  const initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
   const personalVaultId = requireValue(initial.bundle.vaults[0]).id;
   const shared = await newWorkspace(initial.bundle, initial.keys, "Shared Bench");
   await unlockWorkspaces(initial.keys, initial.bundle, [shared]);
@@ -442,7 +444,7 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
   // 1. unlockFullRefresh
   operations.push(
     await measureOp("unlockFullRefresh", async () => {
-      await actions.openVault(initial.recoveryKey, true);
+      await actions.openVault(initial.recoveryKey);
     }),
   );
 

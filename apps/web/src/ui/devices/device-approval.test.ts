@@ -17,7 +17,12 @@ import DeviceSettings, {
 } from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
-import { generateDeviceKeyPair, generateRecoveryKey, setup, setupSyncedVault } from "@veylo/crypto";
+import {
+  generateDeviceKeyPair,
+  generateRecoveryKey,
+  setupVault,
+  setupSyncedVault,
+} from "@veylo/crypto";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { testSession } from "../../../../../tests/fixtures/session";
 
@@ -76,7 +81,7 @@ function DialogFromLocation() {
 }
 
 it("surfaces existing-account login cleanly at top level on new setup gate", async () => {
-  renderWithQuery(createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true }));
+  renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
   await expect
     .element(page.getByRole("button", { name: "既存アカウントでログイン", exact: true }))
     .toBeVisible();
@@ -399,7 +404,8 @@ it("blocks approval of unkeyed pending devices and omits legacy sync registratio
     .toBeDisabled();
   await expect.element(page.getByRole("button", { name: "拒否", exact: true })).toBeEnabled();
 
-  const local = await setup("my very private master password");
+  const local = await setupVault(generateRecoveryKey());
+  local.vakBytes.fill(0);
   useVault.setState({ phase: "open", bundle: local.bundle, session: null, accountId: undefined });
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
   await expect
@@ -417,7 +423,7 @@ it("keeps pending approval screen without rejection notice on valid manual check
     .mockResolvedValueOnce(Response.json(pending))
     .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
 
-  renderWithQuery(createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true }));
+  renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
   await page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
   await expect.poll(() => fetch.mock.calls.length).toBe(1);
   await expect

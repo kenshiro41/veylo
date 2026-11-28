@@ -137,7 +137,7 @@ it("switches safely across Account A -> rejected Account B -> Account A while pr
   expect(eventsA.at(-1)?.mutationId).toBe(retainedId);
   expect(await currentDb().queue.count()).toBe(0);
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items).toEqual([itemA]);
 });
 

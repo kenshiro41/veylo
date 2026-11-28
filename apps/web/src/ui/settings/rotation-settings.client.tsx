@@ -1,6 +1,12 @@
 import { type ComponentProps, useState } from "react";
 import { type RotationRecipients } from "@/application/devices/device-rotation.client";
-import { rotate, rotationRecipients, switchWorkspace, useVault } from "@/application/vault.client";
+import {
+  isCloudAccount,
+  rotate,
+  rotationRecipients,
+  switchWorkspace,
+  useVault,
+} from "@/application/vault.client";
 import { Button } from "@/ui/button.client";
 import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -101,16 +107,13 @@ function useRotationSettingsModel({
   perform,
 }: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
   const bundle = useVault((state) => state.bundle);
-  const [password, setPassword] = useState("");
+  const cloudAccount = useVault(isCloudAccount);
   const [recoveryKey, setRecoveryKey] = useState("");
   const [confirmation, setConfirmation] = useState<RotationRecipients>();
   const reviewRecipients = () => perform(rotationRecipients, "", setConfirmation);
-  const handleChange5: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setPassword(e.target.value);
   const handleChange6: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setRecoveryKey(e.target.value);
   const clearInputs = () => {
-    setPassword("");
     setRecoveryKey("");
   };
   const rotations = bundle?.vaults
@@ -120,7 +123,7 @@ function useRotationSettingsModel({
       submit: () => {
         setConfirmation(undefined);
         return perform(
-          () => rotate(vault.id, password, recoveryKey, confirmation),
+          () => rotate(vault.id, recoveryKey, confirmation),
           "鍵を更新しました",
           clearInputs,
         );
@@ -128,15 +131,13 @@ function useRotationSettingsModel({
     }));
   return {
     rotations,
-    password,
-    handleChange5: handleChange5,
     recoveryKey,
-    handleChange6: handleChange6,
+    handleChange6,
     bundle,
+    cloudAccount,
     confirmation,
     reviewRecipients,
     perform,
-    setPassword,
     setRecoveryKey,
     busy,
   };
@@ -145,29 +146,16 @@ export function RotationSettings({
   busy,
   perform,
 }: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const {
-    password,
-    handleChange5,
-    recoveryKey,
-    handleChange6,
-    rotations,
-    bundle,
-    confirmation,
-    reviewRecipients,
-  } = useRotationSettingsModel({ busy, perform });
+  const { recoveryKey, handleChange6, rotations, cloudAccount, confirmation, reviewRecipients } =
+    useRotationSettingsModel({ busy, perform });
   return (
     <>
       <h3 className="settings-heading">個人保管庫の鍵をローテーション</h3>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
-      {!bundle?.passkeyAccess && (
-        <Field label="マスターパスワード">
-          <input type="password" value={password} onChange={handleChange5} />
-        </Field>
-      )}
       <Field label="復旧キー">
         <input type="password" value={recoveryKey} onChange={handleChange6} />
       </Field>
-      {bundle?.passkeyAccess && !confirmation && (
+      {cloudAccount && !confirmation && (
         <Button label="配布先を確認" busy={busy} onClick={reviewRecipients} />
       )}
       {confirmation && (
@@ -188,7 +176,7 @@ export function RotationSettings({
           <Button
             key={id}
             label="メモの鍵を更新"
-            disabled={Boolean(bundle?.passkeyAccess && !confirmation)}
+            disabled={cloudAccount && !confirmation}
             busy={busy}
             onClick={submit}
           />

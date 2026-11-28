@@ -38,7 +38,7 @@ test("static CSP authorizes the exact inline scripts, including whitespace and U
   const scriptPolicy = requireValue(headers.split(";").find((part) => part.includes("script-src")));
   expect(scriptPolicy).not.toContain("'unsafe-inline'");
   expect(scriptPolicy).not.toContain("'unsafe-eval'");
-  expect(scriptPolicy).toContain("'wasm-unsafe-eval'");
+  expect(scriptPolicy).not.toContain("'wasm-unsafe-eval'");
   expect(headers).toContain("frame-ancestors 'none'");
   expect(headers).toContain("connect-src 'self' wss://vault.example.org;");
   expect(headers).toContain(

@@ -1,7 +1,23 @@
 import { test, expect, type Page } from "@playwright/test";
-import { api, createVault, human, passkey, register, registerFixtureHooks } from "./veylo.fixture";
+import {
+  api,
+  chooseLocalVault,
+  human,
+  passkey,
+  register,
+  registerFixtureHooks,
+} from "./veylo.fixture";
 
 registerFixtureHooks();
+
+async function createVaultWithoutReset(page: Page) {
+  await chooseLocalVault(page);
+  const recoveryKey = await page.locator(".recovery-key").innerText();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await expect(page.locator(".bn-editor")).toBeVisible();
+  return recoveryKey;
+}
 
 async function getActiveAccountId(page: Page): Promise<string> {
   const id = await page.evaluate(() => {
@@ -52,8 +68,9 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   context,
 }) => {
   // 1. Account A registration & sync with PRF passkey
-  const recA = await createVault(page);
+  await page.goto("/");
   const auth = await passkey(page, true);
+  const recA = await createVaultWithoutReset(page);
   await human(page);
   await register(page, recA);
   const idA = await getActiveAccountId(page);
@@ -70,19 +87,19 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   await clickLogoutFromWorkspace(page);
   expect((await api(page, "/me")).status).toBe(401);
 
-  const [{ credentialId: credIdA }, credA] = await (async () => {
-    const { credentials } = await auth.cdp.send("WebAuthn.getCredentials", {
-      authenticatorId: auth.authenticatorId,
-    });
-    return [credentials[0], credentials[0]];
-  })();
-  await auth.cdp.send("WebAuthn.removeCredential", {
+  const { credentials } = await auth.cdp.send("WebAuthn.getCredentials", {
     authenticatorId: auth.authenticatorId,
-    credentialId: credIdA,
   });
+  const credA = credentials[0];
+  for (const cred of credentials) {
+    await auth.cdp.send("WebAuthn.removeCredential", {
+      authenticatorId: auth.authenticatorId,
+      credentialId: cred.credentialId,
+    });
+  }
 
   // 2. Account B registration & sync in the same browser profile
-  const recB = await createVault(page);
+  const recB = await createVaultWithoutReset(page);
   await human(page);
   await register(page, recB);
   const idB = await getActiveAccountId(page);

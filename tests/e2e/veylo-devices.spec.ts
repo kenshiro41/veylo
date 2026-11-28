@@ -119,7 +119,6 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     unlock(
       v.parse(keyBundleSchema, v.parse(recordSchema, (await api(page, "/keys")).body).bundle),
       recovery,
-      true,
     ),
   ).resolves.toBeInstanceOf(Map);
   await second.close();
@@ -177,7 +176,7 @@ async function publishEncryptedPage(page: Page) {
   const mutation = { id: event.mutationId, baseVersion: event.version - 1, item: event.item };
   const keyResponse = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   const bundle = v.parse(keyBundleSchema, keyResponse.bundle);
-  const keys = await unlock(bundle, recovery, true);
+  const keys = await unlock(bundle, recovery);
   const asset = await encryptAttachment(
     requireValue(keys.get(bundle.vaults[0].id)),
     bundle.vaults[0].id,

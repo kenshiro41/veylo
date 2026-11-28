@@ -130,45 +130,115 @@ export async function addPasskeyWrapWithAccessKey(
   return next;
 }
 
+export { setupSyncedVault as setupVault };
+
+export async function removePasskeyWrap(
+  bundle: KeyBundle,
+  credentialId: string,
+): Promise<KeyBundle> {
+  const access = bundle.passkeyAccess;
+  if (!access) throw new Error("パスキー解除が有効ではありません");
+  if (!access.credentials.some(({ id }) => id === credentialId))
+    throw new Error("指定されたパスキーが見つかりません");
+  const credentials = access.credentials.filter(({ id }) => id !== credentialId);
+  if (credentials.length === 0) throw new Error("最後の有効なパスキーは削除できません");
+  return v.parse(keyBundleSchema, {
+    ...bundle,
+    passkeyAccess: { ...access, credentials },
+  });
+}
+
+async function buildAccessCredentials(params: {
+  bundleId: string;
+  version: number;
+  raw: Uint8Array;
+  existing: NonNullable<KeyBundle["passkeyAccess"]>["credentials"];
+  credential?: PasskeyKey;
+  replaceCredentials?: boolean;
+}) {
+  const base = params.replaceCredentials
+    ? []
+    : params.existing.filter(({ id }) => id !== params.credential?.id);
+  if (!params.credential) return base;
+  return [
+    ...base,
+    {
+      id: params.credential.id,
+      key: await seal(
+        params.credential.key,
+        params.raw,
+        accessAAD(params.bundleId, params.credential.id, params.version),
+      ),
+    },
+  ];
+}
+
+function parseAccessTarget(
+  target?: PasskeyKey | { credential?: PasskeyKey; replaceCredentials?: boolean },
+) {
+  if (!target) return { credential: undefined, replaceCredentials: false };
+  if ("key" in target) return { credential: target, replaceCredentials: false };
+  return {
+    credential: target.credential,
+    replaceCredentials: Boolean(target.replaceCredentials),
+  };
+}
+
+async function buildMigratedPasskeyBundle(params: {
+  bundle: KeyBundle;
+  recovery: CryptoKey;
+  raw: Uint8Array;
+  credential?: PasskeyKey;
+  replaceCredentials: boolean;
+}) {
+  const { bundle, recovery, raw, credential, replaceCredentials } = params;
+  const access = bundle.passkeyAccess;
+  const version = access?.keyVersion ?? 1;
+  const credentials = await buildAccessCredentials({
+    bundleId: bundle.id,
+    version,
+    raw,
+    existing: access?.credentials ?? [],
+    credential,
+    replaceCredentials,
+  });
+  return v.parse(keyBundleSchema, {
+    ...bundle,
+    kdf: null,
+    vaults: access ? bundle.vaults : await rewrapVaults(bundle, recovery, await aes(raw)),
+    passkeyAccess: {
+      v: 1,
+      keyVersion: version,
+      recovery:
+        access?.recovery ?? (await seal(recovery, raw, accessAAD(bundle.id, null, version))),
+      credentials,
+    },
+  });
+}
+
 export async function enableDeviceKeyAccess(
   bundle: KeyBundle,
   recoveryKey: string,
   current: Unlocked,
-  credential?: PasskeyKey,
+  target?: PasskeyKey | { credential?: PasskeyKey; replaceCredentials?: boolean },
 ) {
+  const { credential, replaceCredentials } = parseAccessTarget(target);
   const recovery = await recoveryWrappingKey(recoveryKey);
   const access = bundle.passkeyAccess;
-  const version = access?.keyVersion ?? 1;
   const raw = access
     ? await accessKeyBytes(recovery, access.recovery, {
         bundleId: bundle.id,
         credentialId: null,
-        keyVersion: version,
+        keyVersion: access.keyVersion ?? 1,
       })
     : random();
   try {
-    const credentials = [
-      ...(access?.credentials.filter(({ id }) => id !== credential?.id) ?? []),
-      ...(credential
-        ? [
-            {
-              id: credential.id,
-              key: await seal(credential.key, raw, accessAAD(bundle.id, credential.id, version)),
-            },
-          ]
-        : []),
-    ];
-    const next = v.parse(keyBundleSchema, {
-      ...bundle,
-      kdf: null,
-      vaults: access ? bundle.vaults : await rewrapVaults(bundle, recovery, await aes(raw)),
-      passkeyAccess: {
-        v: 1,
-        keyVersion: version,
-        recovery:
-          access?.recovery ?? (await seal(recovery, raw, accessAAD(bundle.id, null, version))),
-        credentials,
-      },
+    const next = await buildMigratedPasskeyBundle({
+      bundle,
+      recovery,
+      raw,
+      credential,
+      replaceCredentials,
     });
     const candidate = await unlockWithAccessKey(next, raw);
     try {

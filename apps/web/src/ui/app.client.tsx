@@ -5,8 +5,7 @@ import { initPostHogErrorTracking } from "@/application/observability/error-trac
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
-import { Button } from "@/ui/button.client";
-import { Brand, Modal, ErrorNotice } from "@/ui/components.client";
+import { Brand, ErrorNotice } from "@/ui/components.client";
 import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
@@ -91,14 +90,12 @@ function useVaultSubscriptions(
 function VaultScreen({
   dark,
   toggleDark,
-  onCreated,
   panel,
   linkNotice,
   showError,
 }: {
   dark: boolean;
   toggleDark: () => void;
-  onCreated: (key: string) => void;
   panel: (panel: Panel) => void;
   linkNotice?: string;
   showError: boolean;
@@ -115,14 +112,7 @@ function VaultScreen({
       </div>
     );
   if (phase !== "open")
-    return (
-      <Gate
-        onCreated={onCreated}
-        onRestore={handleRestore}
-        linkNotice={linkNotice}
-        showError={showError}
-      />
-    );
+    return <Gate onRestore={handleRestore} linkNotice={linkNotice} showError={showError} />;
   return (
     <>
       <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />
@@ -145,14 +135,12 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
 function deriveOverlayVisibility({
   phase,
   panel,
-  recovery,
   link,
   modalOpen,
   hasPending,
 }: {
   phase: VaultSnapshot["phase"];
   panel: Panel;
-  recovery: string;
   link: AppLink | null;
   modalOpen: boolean;
   hasPending: boolean;
@@ -161,21 +149,18 @@ function deriveOverlayVisibility({
   if (phase !== "open") {
     return {
       currentPanel,
-      showRecovery: false,
       activeLink: null,
       showError: !currentPanel,
       showApprovalBanner: false,
       showApprovalModal: false,
     };
   }
-  const showRecovery = Boolean(recovery);
-  const activeLink = !currentPanel && !showRecovery ? link : null;
+  const activeLink = !currentPanel ? link : null;
   return {
     currentPanel,
-    showRecovery,
     activeLink,
-    showError: !currentPanel && !showRecovery && !activeLink && !modalOpen,
-    showApprovalBanner: hasPending && !modalOpen && !activeLink && !showRecovery,
+    showError: !currentPanel && !activeLink && !modalOpen,
+    showApprovalBanner: hasPending && !modalOpen && !activeLink,
     showApprovalModal: modalOpen,
   };
 }
@@ -184,7 +169,6 @@ function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
-  const [recovery, setRecovery] = useState("");
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
   const notifications = useDeviceNotifications(queryClient);
@@ -193,43 +177,25 @@ function useAppModel(queryClient: QueryClient) {
     queryClient.clear();
     notifications.reset();
     setPanel(null);
-    setRecovery("");
     clear();
   };
   useAppLifecycle(onLocked);
-  const {
-    currentPanel,
-    showRecovery,
-    activeLink,
-    showError,
-    showApprovalBanner,
-    showApprovalModal,
-  } = deriveOverlayVisibility({
-    phase,
-    panel,
-    recovery,
-    link,
-    modalOpen: notifications.modalOpen,
-    hasPending: notifications.pendingDevices.length > 0,
-  });
+  const { currentPanel, activeLink, showError, showApprovalBanner, showApprovalModal } =
+    deriveOverlayVisibility({
+      phase,
+      panel,
+      link,
+      modalOpen: notifications.modalOpen,
+      hasPending: notifications.pendingDevices.length > 0,
+    });
   const linkNotice = link ? linkNotices[link.kind] : undefined;
   const openDevices = () => setPanel("devices");
-  const close = () => setRecovery("");
-  const setUpSync = () => {
-    setRecovery("");
-    openDevices();
-  };
   const close2 = () => setPanel(null);
   return {
     dark,
     toggleDark,
-    setRecovery,
     setPanel,
     phase,
-    showRecovery,
-    closeDialog: close,
-    recovery,
-    setUpSync,
     panel: currentPanel,
     panelKey:
       currentPanel === "restore" || currentPanel === "rotation"
@@ -251,13 +217,8 @@ function AppShell() {
   const {
     dark,
     toggleDark,
-    setRecovery,
     setPanel,
     phase,
-    showRecovery,
-    closeDialog,
-    recovery,
-    setUpSync,
     panel,
     panelKey,
     closeDialog2,
@@ -276,25 +237,11 @@ function AppShell() {
       <VaultScreen
         dark={dark}
         toggleDark={toggleDark}
-        onCreated={setRecovery}
         panel={setPanel}
         linkNotice={linkNotice}
         showError={showError}
       />
       {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-      {showRecovery && (
-        <Modal title="復旧キーを保管してください" close={closeDialog}>
-          <p>
-            マスターパスワードを忘れたときに必要です。このキーを持つ人は保管庫を解除できます。安全な場所に書き留めてください。
-          </p>
-          <code className="recovery-key">{recovery}</code>
-          <p className="muted">この画面を閉じると、復旧キーは再表示できません。</p>
-          <div className="modal-actions">
-            <Button label="安全な場所に保管しました" variant="primary" onClick={closeDialog} />
-            <Button label="保管したので同期を設定" onClick={setUpSync} />
-          </div>
-        </Modal>
-      )}
       {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
       {activeLink && (
         <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />

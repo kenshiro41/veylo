@@ -4,19 +4,20 @@ import { test, expect } from "@playwright/test";
 import { verifyBackup } from "../../packages/crypto/src/index";
 import legacyBackup from "../fixtures/legacy-backup.json";
 import { requireValue } from "../fixtures/required";
-import { registerFixtureHooks, master, createVault } from "./veylo.fixture";
+import { registerFixtureHooks, createVault, passkey, unlockPasskey } from "./veylo.fixture";
+const LEGACY_RECOVERY_KEY = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
 registerFixtureHooks();
-test("旧保管庫はメモだけを表示し、旧暗号文をバックアップに保持する", async ({ page }) => {
+test("旧保管庫はメモだけを表示し、旧暗号文をバックアップに保持してパスキーへ移行できる", async ({
+  page,
+}) => {
   await page.goto("/");
+  await passkey(page, true);
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
   await page
     .getByLabel("バックアップファイル")
     .setInputFiles(fileURLToPath(new URL("../fixtures/legacy-backup.json", import.meta.url)));
-  await page
-    .getByRole("dialog")
-    .getByLabel("マスターパスワード", { exact: true })
-    .fill("legacy test master password");
+  await page.getByRole("dialog").getByLabel("復旧キー", { exact: true }).fill(LEGACY_RECOVERY_KEY);
   await page.getByRole("button", { name: "検証して復元", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("旧メモ");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
@@ -26,13 +27,13 @@ test("旧保管庫はメモだけを表示し、旧暗号文をバックアッ�
   await expect(page.getByLabel("サービス名")).toHaveCount(0);
   await page.getByLabel("ページタイトル").fill("更新した旧メモ");
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByLabel("マスターパスワードで確認").fill("legacy test master password");
+  await page.getByLabel("復旧キーで確認", { exact: true }).fill(LEGACY_RECOVERY_KEY);
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "バックアップを書き出す", exact: true }).click();
   const path = await (await downloading).path();
   const exported = await verifyBackup(
     JSON.parse(await readFile(path, "utf8")),
-    "legacy test master password",
+    LEGACY_RECOVERY_KEY,
   );
   expect(exported.backup.items).toHaveLength(2);
   const retiredVault = requireValue(legacyBackup.bundle.vaults.find((v) => v.kind !== "notes"));
@@ -41,8 +42,14 @@ test("旧保管庫はメモだけを表示し、旧暗号文をバックアッ�
   );
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill("legacy test master password");
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "パスキーへ移行する", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("復旧キー", { exact: true }).fill(LEGACY_RECOVERY_KEY);
+  await page.getByRole("button", { name: "パスキーを設定して開く", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("更新した旧メモ");
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await unlockPasskey(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("更新した旧メモ");
 });
 test("検索ボックスまでのサイドバー上部・タグ・下部操作を固定し、一覧だけをスクロールする", async ({
@@ -110,8 +117,7 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await expect.poll(width).toBeCloseTo(1440 * 0.45, 0);
   const saved = await width();
   await page.reload();
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
   await expect.poll(width).toBeCloseTo(saved, 0);
   await page.setViewportSize({ width: 1024, height: 900 });
   await expect.poll(width).toBeCloseTo(Math.floor(1024 * 0.45), 0);

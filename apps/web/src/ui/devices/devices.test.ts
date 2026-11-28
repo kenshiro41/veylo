@@ -92,7 +92,7 @@ async function openSyncedApprover(approverId: string) {
   await store.meta.put({ key: "userId", value: synced.bundle.id });
   await store.meta.put({ key: "deviceIdentity", value: approverPair });
   await store.meta.put({ key: "keyVersion", value: 1 });
-  await openVault(recovery, true);
+  await openVault(recovery);
   const session = { ...testSession(true), userId: synced.bundle.id, deviceId: approverId };
   flushSync(() => useVault.setState({ session }));
   return session;
@@ -128,7 +128,7 @@ it.each(["gate", "settings"])(
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     renderWithQuery(
       screen === "gate"
-        ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true })
+        ? createElement(Gate, { onRestore: vi.fn(), showError: true })
         : createElement(DeviceSettings, { close: vi.fn() }),
     );
     await page.getByText("リンクを開けない場合", { exact: true }).click();

@@ -54,7 +54,7 @@ it("reads only the active vault on refresh and still rejects unknown-vault items
   await lockVault();
   const byVaultSpy = vi.spyOn(currentDb(), "itemsByVault");
   const fullScanSpy = vi.spyOn(currentDb().items, "toArray");
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
 
   expect(byVaultSpy).toHaveBeenCalledWith(shared.id);
   expect(byVaultSpy).not.toHaveBeenCalledWith(personalId);
@@ -85,7 +85,7 @@ it("reads only the active vault on refresh and still rejects unknown-vault items
   );
   await currentDb().items.put({ id: rogue.id, item: rogueEncrypted, version: 1 });
   await lockVault();
-  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow("不正な保管庫");
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow("不正な保管庫");
 });
 
 it("refreshes only changed IDs on single-page sync without re-decrypting untouched pages or navigation", async () => {
@@ -118,7 +118,7 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
   }
   await currentDb().meta.put({ key: "cursor", value: 39 });
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items).toHaveLength(35);
 
   const byVaultSpy = vi.spyOn(currentDb(), "itemsByVault");
@@ -145,7 +145,10 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
   );
   // Offline search works on non-selected untouched pages without Y.Docs
   const untouched = requireValue(
-    pages.find((entry) => entry.id !== target.id && entry.id !== useVault.getState().selected),
+    pages.find(
+      (entry, index) =>
+        index >= 10 && entry.id !== target.id && entry.id !== useVault.getState().selected,
+    ),
   );
   const untouchedIndex = pages.indexOf(untouched);
   expect(hasPageDocument(untouched.id)).toBe(false);
@@ -176,7 +179,7 @@ it("bounds live Y.Doc instances, pins dirty/selected/conflicted docs, and preser
     pages.push(item);
   }
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
 
   // Only selected page has a live Y.Doc after unlock
   const selectedId = requireValue(useVault.getState().selected);
@@ -241,7 +244,7 @@ it("bounds live Y.Doc instances, pins dirty/selected/conflicted docs, and preser
   await updatePage(editedEvicted.id, { title: "Edited Evicted Page" });
   await lockVault();
   for (const doc of trackedDocs.values()) expect(doc.isDestroyed).toBe(true);
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((entry) => entry.id === editedEvicted.id)?.title).toBe(
     "Edited Evicted Page",
   );

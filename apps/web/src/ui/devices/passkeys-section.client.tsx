@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   addPasskey,
+  listLocalPasskeys,
   migrateToPasskey,
   registerRecoveryKey,
   revokePasskey,
@@ -51,7 +52,13 @@ export function RecoveryConfirmation({
           disabled={busy || disabled}
         />
       </Field>
-      <Button label={label} type="submit" variant="primary" busy={busy} disabled={disabled} />
+      <Button
+        label={label}
+        type="submit"
+        variant="primary"
+        busy={busy}
+        disabled={disabled}
+      />
       {message && <output className="success">{message}</output>}
     </form>
   );
@@ -214,5 +221,114 @@ export function PasskeyMigration() {
       action={migrateToPasskey}
       success="パスキーで解除できます"
     />
+  );
+}
+
+function useLocalPasskeyManager() {
+  const accountId = useVault((state) => state.accountId);
+  const queryClient = useQueryClient();
+  const [name, setName] = useState("");
+  const [recoveryKey, setRecoveryKey] = useState("");
+  const [opened, setOpened] = useState(false);
+  const { busy: actionBusy, message, perform } = useAsyncAction();
+  const listQuery = useQuery({
+    queryKey: queryKeys.localPasskeys(accountId),
+    queryFn: () => listLocalPasskeys(),
+    enabled: opened,
+  });
+  const changeName = (e: ChangeEvent<HTMLInputElement>) => setName(e.target.value);
+  const changeRecoveryKey = (e: ChangeEvent<HTMLInputElement>) => setRecoveryKey(e.target.value);
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    return perform(
+      async () => {
+        await addPasskey(recoveryKey.trim() || undefined, name.trim() || undefined);
+        await queryClient.invalidateQueries({ queryKey: queryKeys.localPasskeys(accountId) });
+      },
+      "予備のパスキーを登録しました",
+      () => {
+        setName("");
+        setRecoveryKey("");
+      },
+    );
+  };
+  const load = () => {
+    if (!opened) {
+      setOpened(true);
+      return;
+    }
+    run(() => listQuery.refetch());
+  };
+  const entries = listQuery.data;
+  const rows = entries?.map((entry) => ({
+    id: entry.id,
+    label: formatPasskeyLabel(entry),
+    revoke: () =>
+      perform(async () => {
+        await revokePasskey(entry.id);
+        await listQuery.refetch();
+      }),
+    disabled: entries.length < 2,
+  }));
+  return {
+    name,
+    recoveryKey,
+    changeName,
+    changeRecoveryKey,
+    submit,
+    rows,
+    load,
+    busy: actionBusy || listQuery.isFetching,
+    message,
+  };
+}
+
+export function LocalPasskeySettings({ busy }: { busy: boolean }) {
+  const model = useLocalPasskeyManager();
+  const isBusy = busy || model.busy;
+  return (
+    <details className="gate-options">
+      <summary>この端末のパスキーを管理</summary>
+      <form onSubmit={model.submit}>
+        <Field label="パスキー名（任意）">
+          <input
+            value={model.name}
+            onChange={model.changeName}
+            placeholder="例: 予備のセキュリティキー"
+            maxLength={100}
+            disabled={isBusy}
+          />
+        </Field>
+        <Field label="復旧キー（パスキー紛失後の再登録時のみ）">
+          <input
+            type="password"
+            autoComplete="off"
+            value={model.recoveryKey}
+            onChange={model.changeRecoveryKey}
+            disabled={isBusy}
+          />
+        </Field>
+        <Button label="予備のパスキーを追加" type="submit" busy={isBusy} />
+        {model.message && <output className="success">{model.message}</output>}
+      </form>
+      {!model.rows ? (
+        <Button label="登録済みパスキーを表示" onClick={model.load} busy={isBusy} />
+      ) : (
+        <ul>
+          {model.rows.map(({ id, label, revoke, disabled }) => (
+            <li key={id} className="device-row">
+              <span>{label}</span>
+              <Button
+                label="パスキーを失効"
+                size="sm"
+                onClick={revoke}
+                busy={isBusy}
+                disabled={disabled}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }

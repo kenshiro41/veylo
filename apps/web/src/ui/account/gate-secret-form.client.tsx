@@ -1,101 +1,72 @@
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
-import { createVault, openVault } from "@/application/vault.client";
+import { migrateLegacyLocalVault, openVault } from "@/application/vault.client";
 import { Button } from "@/ui/button.client";
 import { Field } from "@/ui/components.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 
 const secretLabels = {
-  local: {
-    title: "この端末で使う",
-    field: "マスターパスワード",
-    action: "保管庫をつくる",
-    autoComplete: "new-password",
-  },
-  password: {
-    title: "保管庫を開く",
-    field: "マスターパスワード",
-    action: "保管庫を解除",
-    autoComplete: "current-password",
-  },
   recover: {
     title: "アクセスを回復する",
     field: "復旧キー",
     action: "保管庫を解除",
-    autoComplete: "off",
+  },
+  migrate: {
+    title: "パスキーへ移行する",
+    field: "復旧キー",
+    action: "パスキーを設定して開く",
   },
 };
 
-function useSecretForm(
-  mode: keyof typeof secretLabels,
-  action: ReturnType<typeof useAsyncAction>,
-  onCreated: (key: string) => void,
-) {
-  const creating = mode === "local";
-  const recovering = mode === "recover";
+function useSecretForm(mode: keyof typeof secretLabels, action: ReturnType<typeof useAsyncAction>) {
+  const migrating = mode === "migrate";
   const [secret, setSecret] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [localOnly, setLocalOnly] = useState(false);
+  const [passkeyName, setPasskeyName] = useState("");
   const { busy, perform } = action;
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    return perform(async () => {
-      if (creating) {
-        if (secret !== confirm) throw new Error("パスワードが一致しません");
-        onCreated(await createVault(secret));
-      } else await openVault(secret, recovering, localOnly);
-    });
+    const label = passkeyName.trim() || undefined;
+    return perform(() =>
+      migrating ? migrateLegacyLocalVault(secret, label, label) : openVault(secret),
+    );
   };
   const changeSecret = (event: ChangeEvent<HTMLInputElement>) => setSecret(event.target.value);
-  const changeConfirm = (event: ChangeEvent<HTMLInputElement>) => setConfirm(event.target.value);
-  const changeLocalOnly = (event: ChangeEvent<HTMLInputElement>) =>
-    setLocalOnly(event.target.checked);
+  const changePasskeyName = (event: ChangeEvent<HTMLInputElement>) =>
+    setPasskeyName(event.target.value);
   return {
-    creating,
-    recovering,
+    migrating,
     secret,
-    confirm,
-    localOnly,
+    passkeyName,
     busy,
     submit,
     changeSecret,
-    changeConfirm,
-    changeLocalOnly,
+    changePasskeyName,
   };
 }
+
 export function SecretForm({
   mode,
   action,
-  onCreated,
   keyUpdate,
-  legacyUpdate,
   focusHeading,
 }: {
-  mode: "password" | "local" | "recover";
+  mode: "recover" | "migrate";
   action: ReturnType<typeof useAsyncAction>;
-  onCreated: (key: string) => void;
   keyUpdate: boolean;
-  legacyUpdate: boolean;
   focusHeading: (heading: HTMLHeadingElement | null) => void;
 }) {
   const labels = secretLabels[mode];
-  const {
-    creating,
-    recovering,
-    secret,
-    confirm,
-    localOnly,
-    busy,
-    submit,
-    changeSecret,
-    changeConfirm,
-    changeLocalOnly,
-  } = useSecretForm(mode, action, onCreated);
+  const { migrating, secret, passkeyName, busy, submit, changeSecret, changePasskeyName } =
+    useSecretForm(mode, action);
   return (
     <>
       <h2 ref={focusHeading} tabIndex={-1}>
         {labels.title}
       </h2>
-      {recovering && (
+      {migrating ? (
+        <p>
+          旧形式のローカル保管庫です。復旧キーを確認して、この端末用のパスキーを設定してください。
+        </p>
+      ) : (
         <p>この端末にあるデータを開きます。同期にはパスキーでログインしてください。</p>
       )}
       {keyUpdate && <p className="notice">新しい鍵で解除すると同期を再開できます。</p>}
@@ -104,31 +75,30 @@ export function SecretForm({
           <input
             type="password"
             required
-            autoComplete={labels.autoComplete}
-            minLength={creating ? 12 : undefined}
+            autoComplete="off"
             value={secret}
             onChange={changeSecret}
+            disabled={busy}
           />
         </Field>
-        {creating && (
-          <Field label="マスターパスワード（確認）">
+        {migrating && (
+          <Field label="パスキーの表示名（任意）">
             <input
-              type="password"
-              required
-              autoComplete="new-password"
-              minLength={12}
-              value={confirm}
-              onChange={changeConfirm}
+              value={passkeyName}
+              onChange={changePasskeyName}
+              placeholder="例: 仕事用メモ"
+              maxLength={100}
+              disabled={busy}
             />
           </Field>
         )}
-        {legacyUpdate && (
-          <label className="checkbox">
-            <input type="checkbox" checked={localOnly} onChange={changeLocalOnly} />
-            端末に保存済みの鍵で解除する
-          </label>
-        )}
-        <Button label={labels.action} variant="primary" type="submit" busy={busy} width="100%" />
+        <Button
+          label={labels.action}
+          variant="primary"
+          type="submit"
+          busy={busy}
+          width="100%"
+        />
       </form>
     </>
   );

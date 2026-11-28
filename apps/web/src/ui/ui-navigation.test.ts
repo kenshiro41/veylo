@@ -46,7 +46,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await page.getByRole("button", { name: "ページアイコンを変更", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect.poll(() => useVault.getState().phase).toBe("locked");
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === a.id)).toMatchObject({
     title: "Renamed Alpha",
     tags: ["work", "new"],

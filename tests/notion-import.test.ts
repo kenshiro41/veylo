@@ -7,12 +7,13 @@ const tableSchema = checkedObject({
   }),
 });
 import { Zip, ZipDeflate, zipSync, strToU8 } from "fflate";
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import {
   activeStore,
   closeAccountStore,
-  createVault,
+  createLocalVault,
+  generateRecoveryKey,
   importNotion,
   lockVault,
   openVault,
@@ -20,8 +21,18 @@ import {
   attachmentUrl,
 } from "@/application/vault.client";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { notionZip, png } from "./fixtures/notion-export";
 import { requireValue } from "./fixtures/required";
+const authenticator = new VirtualPasskeyAuthenticator();
+vi.mock("@simplewebauthn/browser", () => ({
+  startRegistration: vi.fn((input: Parameters<typeof authenticator.registerInput>[0]) =>
+    authenticator.registerInput(input),
+  ),
+  startAuthentication: vi.fn((input: Parameters<typeof authenticator.authenticateInput>[0]) =>
+    authenticator.authenticateInput(input),
+  ),
+}));
 const currentDb = () => requireValue(activeStore());
 const file = (bytes: Uint8Array, name = "notion.zip") => new File([new Uint8Array(bytes)], name);
 beforeEach(async () => {
@@ -276,7 +287,8 @@ it("uses filename titles, truncates headings, and resolves safe local and extern
   expect(data.attachments).toHaveLength(2);
 });
 it("stores only encrypted pages and files atomically and can retry after a failed transaction", async () => {
-  await createVault("notion import test master password");
+  const recoveryKey = generateRecoveryKey();
+  await createLocalVault(recoveryKey);
   const before = await currentDb().items.count();
   const beforeQueue = await currentDb().queue.toArray();
   const beforeRevisions = await currentDb().revisions.toArray();
@@ -289,7 +301,7 @@ it("stores only encrypted pages and files atomically and can retry after a faile
   expect(await currentDb().revisions.toArray()).toEqual(beforeRevisions);
   expect(useVault.getState().items).toHaveLength(before);
   await lockVault();
-  await openVault("notion import test master password");
+  await openVault(recoveryKey);
   const data = await prepareNotionImport(file(notionZip()));
   await importNotion(data);
   expect(await currentDb().items.count()).toBe(before + 4);

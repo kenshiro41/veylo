@@ -26,6 +26,27 @@ function usePageTitle(item: DocumentItem | undefined): ComponentProps<"input">["
     if (item) run(() => updatePage(item.id, { title: event.target.value }));
   };
 }
+function usePageDocumentReady(itemId: string | undefined, loading: boolean) {
+  const [tick, setTick] = useState(0);
+  const docReady = Boolean(itemId && tick >= 0 && hasPageDocument(itemId));
+  useEffect(() => {
+    if (!itemId || loading || docReady) return;
+    let active = true;
+    ensurePageDocument(itemId)
+      .then(() => {
+        if (active) setTick((value) => value + 1);
+        return;
+      })
+      .catch((error: unknown) => {
+        if (active) report(error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [itemId, loading, docReady]);
+  return docReady;
+}
+
 export default function Document({
   item,
   missing = false,
@@ -41,23 +62,7 @@ export default function Document({
   const workspaceReadOnly = useVault(isWorkspaceReadOnly);
   const loading = useVault((state) => !!item && state.uncachedPages.has(item.id));
   const readOnly = workspaceReadOnly || loading;
-  const [, setDocTick] = useState(0);
-  const docReady = Boolean(item && hasPageDocument(item.id));
-  useEffect(() => {
-    if (!item || loading || hasPageDocument(item.id)) return;
-    let active = true;
-    ensurePageDocument(item.id)
-      .then(() => {
-        if (active) setDocTick((tick) => tick + 1);
-        return;
-      })
-      .catch((error: unknown) => {
-        if (active) report(error);
-      });
-    return () => {
-      active = false;
-    };
-  }, [item, loading]);
+  const docReady = usePageDocumentReady(item?.id, loading);
   if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
   return (
     <article className="document">

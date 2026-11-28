@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { registerFixtureHooks, master, createVault, passkey, register } from "./veylo.fixture";
+import {
+  registerFixtureHooks,
+  createVault,
+  passkey,
+  register,
+  unlockPasskey,
+} from "./veylo.fixture";
 registerFixtureHooks();
 test("ページURLを履歴に積み、戻る・進む・再読込で本文とロックを維持する", async ({ page }) => {
   await createVault(page);
@@ -32,16 +38,16 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.reload();
   await expect(page).toHaveURL(secondURL);
-  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("saved before browser back")).toHaveCount(0);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("次のページ");
   await expect(page.locator(".bn-editor")).toContainText("saved before browser back");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.goto(firstURL);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("最初のページ");
 });
 test("不正・存在しない・権限のないページURLは別のメモを表示しない", async ({ page }) => {
@@ -55,8 +61,7 @@ test("不正・存在しない・権限のないページURLは別のメモを�
   ]) {
     await page.getByRole("button", { name: "ロック", exact: true }).click();
     await page.goto(path);
-    await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-    await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+    await unlockPasskey(page);
     await expect(
       page.getByRole("heading", { name: "ページを開けません", exact: true }),
     ).toBeVisible();

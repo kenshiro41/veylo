@@ -7,7 +7,6 @@ import {
 } from "@/application/lifecycle/auto-lock.client";
 import {
   useVault,
-  updatePassword,
   backup,
   deleteLocalData,
   estimateLocalBackupSize,
@@ -139,11 +138,8 @@ function useGeneralSettingsModel({
   open: (panel: Panel) => void;
   close: () => void;
 }) {
-  const [password, setPassword] = useState("");
-  const [recoverySelected, setRecovery] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const passkeyVault = useVault((state) => !!state.bundle?.passkeyAccess);
-  const recovery = passkeyVault || recoverySelected;
   const { busy, message, perform } = useAsyncAction();
   const handleClick2 = () => open("import");
   const restoreBackup = () => open("restore");
@@ -153,7 +149,7 @@ function useGeneralSettingsModel({
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return perform(
-      () => backup(password, recovery),
+      () => backup(recoveryKey),
       "暗号化バックアップを保存しました",
       (text) => {
         const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -162,29 +158,22 @@ function useGeneralSettingsModel({
         a.download = `veylo-${new Date().toISOString().slice(0, 10)}.veylo`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setPassword("");
+        setRecoveryKey("");
       },
     );
   };
   const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setPassword(e.target.value);
-  const changeRecovery: NonNullable<ComponentProps<"input">["onChange"]> = (e) => {
-    setRecovery(e.target.checked);
-    setPassword("");
-  };
+    setRecoveryKey(e.target.value);
   return {
-    handleClick2: handleClick2,
-    handleSubmit: handleSubmit,
-    password,
-    recovery,
-    changeRecovery,
-    passkeyVault,
+    handleClick2,
+    handleSubmit,
+    recoveryKey,
     restoreBackup,
     confirmDelete,
     startDelete,
     cancelDelete,
     confirmDeleteLocal,
-    handleChange: handleChange,
+    handleChange,
     busy,
     message,
   };
@@ -193,11 +182,8 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
   const {
     handleClick2,
     handleSubmit,
-    password,
+    recoveryKey,
     handleChange,
-    recovery,
-    changeRecovery,
-    passkeyVault,
     restoreBackup,
     confirmDelete,
     startDelete,
@@ -215,22 +201,16 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
       <Button label="バックアップから復元" onClick={restoreBackup} />
       <BackupSizeEstimate />
       <form onSubmit={handleSubmit}>
-        <Field label={recovery ? "復旧キーで確認" : "マスターパスワードで確認"}>
+        <Field label="復旧キーで確認">
           <input
             type="password"
-            autoComplete={recovery ? "off" : "current-password"}
+            autoComplete="off"
             required
-            value={password}
+            value={recoveryKey}
             onChange={handleChange}
             disabled={busy}
           />
         </Field>
-        {!passkeyVault && (
-          <label className="checkbox">
-            <input type="checkbox" checked={recovery} onChange={changeRecovery} disabled={busy} />
-            復旧キーを使う
-          </label>
-        )}
         <Button
           label="バックアップを書き出す"
           icon={<Icon name="download" />}
@@ -243,7 +223,12 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
         <Button label="この端末のデータを削除" disabled={busy} onClick={startDelete} />
       ) : (
         <div className="modal-actions">
-          <Button label="削除を確定" variant="primary" busy={busy} onClick={confirmDeleteLocal} />
+          <Button
+            label="削除を確定"
+            variant="primary"
+            busy={busy}
+            onClick={confirmDeleteLocal}
+          />
           <Button label="キャンセル" disabled={busy} onClick={cancelDelete} />
         </div>
       )}
@@ -288,7 +273,6 @@ function useSecuritySettingsModel() {
 }
 function SecuritySettings() {
   const { action, autoLockMinutes } = useSecuritySettingsModel();
-  const passkeyVault = useVault((state) => !!state.bundle?.passkeyAccess);
   return (
     <>
       <div className="settings-banner">
@@ -306,88 +290,12 @@ function SecuritySettings() {
           </Field>
         </div>
       </div>
-      {passkeyVault ? (
-        <p>復旧キーと、暗号化バックアップを安全な場所に保管してください。</p>
-      ) : (
-        <PasswordSettings {...action} />
-      )}
+      <p>復旧キーと、暗号化バックアップを安全な場所に保管してください。</p>
       <details className="gate-options">
         <summary>詳細設定</summary>
         <RotationSettings {...action} />
       </details>
       {action.message && <output className="success">{action.message}</output>}
-    </>
-  );
-}
-function usePasswordSettingsModel({
-  busy,
-  perform,
-}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const [password, setPassword] = useState("");
-  const [next, setNext] = useState("");
-  const [recovery, setRecovery] = useState(false);
-  const clearInputs = () => {
-    setPassword("");
-    setNext("");
-  };
-  const handleSubmit2 = (e: SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    return perform(
-      () => updatePassword(password, next, recovery),
-      "パスワードを変更しました",
-      clearInputs,
-    );
-  };
-  const handleChange2: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setPassword(e.target.value);
-  const handleChange3: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setRecovery(e.target.checked);
-  const handleChange4: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setNext(e.target.value);
-  return {
-    handleSubmit2: handleSubmit2,
-    recovery,
-    password,
-    handleChange2: handleChange2,
-    handleChange3: handleChange3,
-    next,
-    handleChange4: handleChange4,
-    busy,
-  };
-}
-function PasswordSettings({
-  busy,
-  perform,
-}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const { handleSubmit2, recovery, password, handleChange2, handleChange3, next, handleChange4 } =
-    usePasswordSettingsModel({ busy, perform });
-  return (
-    <>
-      <h3 className="settings-heading">マスターパスワードの変更</h3>
-      <p>
-        複数の無関係な単語を組み合わせるか、パスワード生成機能を使って設定してください。
-        復旧キーを使って変更することもできます。
-      </p>
-      <form onSubmit={handleSubmit2}>
-        <Field label={recovery ? "復旧キー" : "現在のマスターパスワード"}>
-          <input type="password" required value={password} onChange={handleChange2} />
-        </Field>
-        <label className="checkbox">
-          <input type="checkbox" checked={recovery} onChange={handleChange3} />
-          復旧キーで変更する
-        </label>
-        <Field label="新しいマスターパスワード（12文字以上）">
-          <input
-            type="password"
-            required
-            minLength={12}
-            value={next}
-            onChange={handleChange4}
-            autoComplete="new-password"
-          />
-        </Field>
-        <Button label="パスワードを変更" variant="primary" type="submit" busy={busy} />
-      </form>
     </>
   );
 }

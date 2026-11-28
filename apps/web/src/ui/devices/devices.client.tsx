@@ -22,7 +22,11 @@ import {
   DevicePairing,
   PendingDeviceApproval,
 } from "@/ui/devices/device-approval.client";
-import { PasskeyMigration, PasskeySettings } from "@/ui/devices/passkeys-section.client";
+import {
+  LocalPasskeySettings,
+  PasskeyMigration,
+  PasskeySettings,
+} from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/icon";
 import { queryKeys } from "@/ui/query-client";
@@ -87,6 +91,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
       {!cloud ? (
         <div className="modal-actions">
           {!registered && <EnableSync busy={busy} perform={perform} />}
+          {!registered && <LocalPasskeySettings busy={busy} />}
           <Button label="パスキーでログイン" busy={busy} onClick={login} />
           {registered && <Button label="ログアウト" busy={busy} onClick={signOut} />}
         </div>

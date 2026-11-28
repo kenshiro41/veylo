@@ -1,6 +1,15 @@
-import { type BrowserContext, type TestInfo, type Page, test, expect } from "@playwright/test";
+import {
+  type BrowserContext,
+  type CDPSession,
+  type TestInfo,
+  type Page,
+  test,
+  expect,
+} from "@playwright/test";
 import { humanCookie } from "../fixtures/human";
-export const master = "my very private master password";
+
+const authenticators = new WeakMap<Page, { cdp: CDPSession; authenticatorId: string }>();
+
 const beforeEachFixture1 = async ({ context }: { context: BrowserContext }, info: TestInfo) => {
   // Each scenario represents a different client, so its auth attempts have an independent limit.
   await context.route(`${info.project.use.baseURL}/api/**`, (route) =>
@@ -15,14 +24,22 @@ export async function chooseLocalVault(page: Page) {
 }
 export async function createVault(page: Page) {
   await page.goto("/");
+  await passkey(page, true);
   await chooseLocalVault(page);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByLabel("マスターパスワード（確認）").fill(master);
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
   const recoveryKey = await page.locator(".recovery-key").innerText();
-  await page.getByRole("button", { name: "安全な場所に保管しました" }).click();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await expect(page.locator(".bn-editor")).toBeVisible();
   return recoveryKey;
+}
+export async function unlockPasskey(page: Page) {
+  await page.getByRole("button", { name: /^パスキーで解除/ }).click();
+}
+export async function unlockWithRecovery(page: Page, recoveryKey: string) {
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await page.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
 }
 
 export async function human(page: Page) {
@@ -61,8 +78,19 @@ export async function api(
   );
 }
 export async function passkey(page: Page, hasPrf = false) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
+  const existing = authenticators.get(page);
+  const cdp = existing ? existing.cdp : await page.context().newCDPSession(page);
+  if (existing) {
+    try {
+      await cdp.send("WebAuthn.removeVirtualAuthenticator", {
+        authenticatorId: existing.authenticatorId,
+      });
+    } catch {
+      // Ignore if test removed the authenticator directly.
+    }
+  } else {
+    await cdp.send("WebAuthn.enable");
+  }
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
@@ -74,6 +102,7 @@ export async function passkey(page: Page, hasPrf = false) {
       automaticPresenceSimulation: true,
     },
   });
+  authenticators.set(page, { cdp, authenticatorId });
   return { cdp, authenticatorId };
 }
 
