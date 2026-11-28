@@ -312,3 +312,35 @@ it.each([
     expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });
   },
 );
+
+it.each([false, true])(
+  "replays a challenged registration only within its monotonic wait budget: expired=%s",
+  async (expired) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    const now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now);
+    const wallClock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600000);
+    const unregister = setTurnstileHandler(async () => {
+      wallClock.mockReturnValue(Date.now() - 1200000);
+      clock.mockReturnValue(now + (expired ? 1001 : 500));
+    });
+    try {
+      const pending = request("/auth/register/verify", {}, "POST", { retryDeadline: now + 1000 });
+      if (expired) {
+        await expect(pending).rejects.toThrow("期限");
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else {
+        await expect(pending).resolves.toEqual({ ok: true });
+        expect(fetch).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      unregister();
+    }
+  },
+);

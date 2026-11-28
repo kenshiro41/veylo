@@ -3,7 +3,7 @@ import {
   RegistrationIncompleteError,
   type RegistrationStage,
 } from "@/application/account/passkeys.client";
-import { createLocalVault, createSyncedVault, useVault } from "@/application/vault.client";
+import { createLocalVault, createSyncedVault, errorMessage } from "@/application/vault.client";
 import { InlineTurnstileSlot } from "@/ui/account/turnstile.client";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
@@ -13,15 +13,15 @@ import { api, isTurnstileFailure } from "@veylo/api-client";
 
 export type Setup = { kind: "local" | "sync"; recoveryKey: string };
 type SetupPhase =
-  | { kind: "checking" | "failed" | "preparing" | RegistrationStage }
-  | { kind: "ready"; registrationFailed?: boolean }
+  | { kind: "checking" | "clearance-failed" | "preparing" | RegistrationStage }
+  | { kind: "ready"; message?: string }
   | { kind: "incomplete"; outcome: RegistrationIncompleteError["outcome"] };
 
 function registrationFailure(error: unknown): SetupPhase {
   if (error instanceof RegistrationIncompleteError)
     return { kind: "incomplete", outcome: error.outcome };
-  if (isTurnstileFailure(error)) return { kind: "failed" };
-  return { kind: "ready", registrationFailed: true };
+  if (isTurnstileFailure(error)) return { kind: "clearance-failed" };
+  return { kind: "ready", message: errorMessage(error) };
 }
 
 function useSetupPhase(kind: Setup["kind"]) {
@@ -36,7 +36,7 @@ function useSetupPhase(kind: Setup["kind"]) {
     };
     api.v1.turnstile.status(controller.signal).then(
       () => update({ kind: "ready" }),
-      () => update({ kind: "failed" }),
+      () => update({ kind: "clearance-failed" }),
     );
     return () => controller.abort();
   }, [phase.kind]);
@@ -51,7 +51,8 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
   const changePasskeyLabel = (event: ChangeEvent<HTMLInputElement>) =>
     setPasskeyLabel(event.target.value);
   const retry = () => setPhase({ kind: "checking" });
-  const cancelPreparation = () => registration.current?.abort();
+  const cancelPreparation = () =>
+    registration.current?.abort(new DOMException("登録の準備を中止しました", "AbortError"));
   const finishSetup = () => {
     if (phase.kind !== "ready") return;
     const label = passkeyLabel.trim() || undefined;
@@ -124,7 +125,6 @@ function SetupControls({
   leaveIncomplete: () => void;
 }) {
   const { phase, retry, cancelPreparation, finishSetup } = form;
-  const error = useVault((state) => state.error);
   if (phase.kind === "incomplete")
     return <IncompleteRegistration outcome={phase.outcome} close={leaveIncomplete} />;
   return (
@@ -136,15 +136,13 @@ function SetupControls({
           <Button label="登録準備を中止" onClick={cancelPreparation} />
         </>
       )}
-      {phase.kind === "failed" && (
+      {phase.kind === "clearance-failed" && (
         <>
           <output>安全確認を完了できませんでした。</output>
           <Button label="安全確認を再試行" onClick={retry} disabled={busy} />
         </>
       )}
-      {phase.kind === "ready" && phase.registrationFailed && (
-        <output>{error || "登録を完了できませんでした。もう一度お試しください。"}</output>
-      )}
+      {phase.kind === "ready" && phase.message && <output>{phase.message}</output>}
       <Button
         label="保管したのでパスキーを設定"
         variant="primary"

@@ -1,5 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import { passkey } from "@/application/account/passkey-mock";
+vi.mock("@simplewebauthn/browser", async () => {
+  const mock = await import("@/application/account/passkey-mock");
+  return {
+    startRegistration: mock.passkey.registration,
+    startAuthentication: mock.passkey.authentication,
+  };
+});
 import { mount, registerFixtureHooks } from "@/ui/ui.fixture";
 import { api } from "@veylo/api-client";
 
@@ -223,10 +231,7 @@ it("cancels a queued session lock before any registration options are requested"
       })
       .toBe(true);
     await setupDialog().getByRole("button", { name: "登録準備を中止" }).click();
-    await expect
-      .element(setupDialog().getByRole("button", { name: "安全確認を再試行" }))
-      .toBeEnabled();
-    await expect.element(setupButton()).toBeDisabled();
+    await expect.element(setupButton()).toBeEnabled();
     await expect
       .poll(async () => {
         const { pending } = await navigator.locks.query();
@@ -239,7 +244,7 @@ it("cancels a queued session lock before any registration options are requested"
   }
   await navigator.locks.request("veylo-session", () => {});
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/auth/register/options");
-  await setupDialog().getByRole("button", { name: "安全確認を再試行" }).click();
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/turnstile/status")).toHaveLength(1);
   await expect.element(setupButton()).toBeEnabled();
 });
 
@@ -269,4 +274,37 @@ it("returns to clearance verification when the register options widget fails", a
   expect(fetch.mock.calls.filter(([path]) => path === "/api/auth/register/options")).toHaveLength(
     1,
   );
+});
+
+it("retries a cancelled WebAuthn ceremony using the existing clearance", async () => {
+  const fetch = installServer(true);
+  const normal = fetch.getMockImplementation();
+  const options = {
+    challenge: "challenge",
+    rp: { name: "Veylo" },
+    user: { id: "u", name: "u", displayName: "u" },
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    deviceId: crypto.randomUUID(),
+    expiresInMs: 300000,
+  };
+  fetch.mockImplementation(async (path, init) =>
+    path === "/api/auth/register/options"
+      ? Response.json(options)
+      : (normal?.(path, init) ?? Promise.reject(new Error("unexpected request"))),
+  );
+  const cancelled = new DOMException("User cancelled", "NotAllowedError");
+  passkey.registration.mockReset().mockRejectedValue(cancelled);
+  await chooseSync();
+  await labelField().fill("テストPC");
+  await setupButton().click();
+  await expect
+    .element(setupDialog().getByText("パスキーを選び直して再試行してください", { exact: false }))
+    .toBeVisible();
+  await expect.element(setupButton()).toBeEnabled();
+  await setupButton().click();
+  await expect.poll(() => passkey.registration.mock.calls.length).toBe(2);
+  await expect.element(setupButton()).toBeEnabled();
+  await expect.element(labelField()).toHaveValue("テストPC");
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/turnstile/status")).toHaveLength(1);
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/auth/register/options")).toHaveLength(2);
 });

@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import {
   type Challenge,
   type ChallengeView,
-  TurnstileCoordinator,
   failed,
+  TurnstileCoordinator,
 } from "@/ui/account/turnstile-coordinator.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Modal } from "@/ui/vault-dialog.client";

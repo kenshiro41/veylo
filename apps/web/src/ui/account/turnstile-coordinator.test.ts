@@ -1,8 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import {
-  type ChallengeView,
-  TurnstileCoordinator,
-} from "@/ui/account/turnstile-coordinator.client";
+import { type ChallengeView, TurnstileCoordinator } from "@/ui/account/turnstile-coordinator.client";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -23,29 +20,44 @@ function fixture() {
   return { coordinator, challenge, view: () => view };
 }
 
-it("pauses registration on failure and expires its wait without cancelling unrelated requests", async () => {
-  vi.useFakeTimers();
+it("starts a fresh challenge for a normal caller arriving during a paused registration", async () => {
   const { coordinator, challenge, view } = fixture();
-  const pending = coordinator.wait("sitekey", { retryUntil: Date.now() + 1000 });
-  const rejected = expect(pending).rejects.toThrow("期限");
+  const pending = coordinator.wait("sitekey", { retryDeadline: performance.now() + 300000 });
   challenge().cancel();
   expect(view()?.kind).toBe("retry");
   const other = coordinator.wait("sitekey", {});
-  await vi.advanceTimersByTimeAsync(1000);
-  await rejected;
   challenge().submit("test-token");
-  await expect(other).resolves.toBeUndefined();
+  await expect(Promise.all([pending, other])).resolves.toEqual([undefined, undefined]);
   expect(view()).toBeUndefined();
 });
 
-it("abandoning a paused registration releases its wait and leaves other callers independent", async () => {
+it("lets a normal caller cancel without abandoning the paused registration", async () => {
   const { coordinator, challenge, view } = fixture();
-  const pending = coordinator.wait("sitekey", { retryUntil: Date.now() + 300000 });
+  const pending = coordinator.wait("sitekey", { retryDeadline: performance.now() + 300000 });
   const rejected = expect(pending).rejects.toThrow("中止");
   challenge().cancel();
-  expect(view()?.kind).toBe("retry");
   const other = coordinator.wait("sitekey", {});
+  const otherRejected = expect(other).rejects.toThrow("中止");
+  challenge().cancel();
+  await otherRejected;
+  expect(view()?.kind).toBe("retry");
   coordinator.abandon();
+  await rejected;
+  expect(view()).toBeUndefined();
+});
+
+it("expires the registration by monotonic elapsed time despite wall-clock changes", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  const { coordinator, challenge, view } = fixture();
+  const pending = coordinator.wait("sitekey", { retryDeadline: performance.now() + 1000 });
+  const rejected = expect(pending).rejects.toThrow("期限");
+  challenge().cancel();
+  const other = coordinator.wait("sitekey", {});
+  vi.setSystemTime(Date.now() + 600000);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(view()?.kind).toBe("active");
+  vi.setSystemTime(Date.now() - 1200000);
+  await vi.advanceTimersByTimeAsync(500);
   await rejected;
   challenge().submit("test-token");
   await expect(other).resolves.toBeUndefined();
