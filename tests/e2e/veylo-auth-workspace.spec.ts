@@ -28,7 +28,7 @@ async function createWorkspace(page: Page, name: string) {
   );
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
   expect((await created).status()).toBe(201);
-  await expect(page.locator(".workspace-select button")).toHaveText(name);
+  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(name);
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
 }
 
@@ -153,16 +153,16 @@ test("enforces multi-tab editor lock handoff and preserves sync continuity acros
   await verifyHumanForLocalTest(page);
   await register(page, recovery);
   await page.getByLabel("ページタイトル").fill("Tab1 synced note");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   await verifyMultiTabLockHandoff(page, context, authA);
 
   const { ctxB, pageB, credB } = await createAccountB(browser);
   await rejectAccountBCredentialOnAccountA(page, authA, credB);
   await page.getByLabel("ページタイトル").fill("Account A after B");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
-  await pageB.locator(".sync-button").click();
+  await pageB.locator('[data-testid="sync-status-button"]').click();
   await expect(pageB.getByLabel("ページタイトル")).toHaveValue("Account B private");
   await ctxB.close();
 });
@@ -185,7 +185,7 @@ async function verifyMultiTabLockHandoff(
   await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(tab2.getByLabel("ページタイトル")).toHaveValue("Tab1 synced note");
   await tab2.getByLabel("ページタイトル").fill("Tab2 continuation");
-  await expect(tab2.locator(".sync-button")).toHaveText("同期済み");
+  await expect(tab2.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   await copyPasskey(tab2Auth, authA);
   await tab2.close();
 
@@ -209,7 +209,7 @@ async function createAccountB(browser: Browser) {
   const authB = await passkey(pageB);
   await verifyHumanForLocalTest(pageB);
   await register(pageB, recoveryB);
-  await expect(pageB.locator(".sync-button")).toHaveText("同期済み");
+  await expect(pageB.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   const {
     credentials: [credB],
   } = await authB.cdp.send("WebAuthn.getCredentials", { authenticatorId: authB.authenticatorId });

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
+import styles from "@/ui/error-notice.module.css";
 
 const dismissError = () => useVault.setState({ error: "" });
 
@@ -20,10 +21,15 @@ export function ErrorNotice() {
   return (
     <div>
       {error && (
-        <div ref={notice} popover="manual" role="alert" className="error-toast">
+        <div ref={notice} popover="manual" role="alert" className={styles.toast}>
           <Icon name="shield" />
           <span>{error}</span>
-          <IconButton name="close" label="エラーを閉じる" onClick={dismissError} />
+          <IconButton
+            name="close"
+            label="エラーを閉じる"
+            className={styles.closeButton}
+            onClick={dismissError}
+          />
         </div>
       )}
     </div>

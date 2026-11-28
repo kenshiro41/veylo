@@ -110,11 +110,13 @@ it("keeps the workspace selector subscribed to workspace changes", () => {
       workspaces: [{ id, ownerId: id, metadata: null, name: "Updated workspace" }],
     }),
   );
-  expect(container.querySelector(".workspace-select")?.textContent).toContain("Updated workspace");
+  expect(
+    container.querySelector('button[aria-label^="ワークスペースを切り替え"]')?.textContent,
+  ).toContain("Updated workspace");
 });
 it("avoids repeated drop indicator renders while preserving placement changes", async () => {
   const { durations } = mountWorkspace();
-  const links = container.querySelectorAll<HTMLButtonElement>(".page-link");
+  const links = container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
   const target = links[1];
   const transfer = new DataTransfer();
   flushSync(() =>
@@ -179,7 +181,9 @@ it("keeps body search and sidebar tags reactive after body and tag updates", asy
 });
 it("disables the desktop sync button when offline or unable to retry", () => {
   mountWorkspace();
-  const syncButton = container.querySelector<HTMLButtonElement>(".sync-button");
+  const syncButton = container.querySelector<HTMLButtonElement>(
+    '[data-testid="sync-status-button"]',
+  );
   expect(syncButton).not.toBeNull();
   expect(syncButton?.disabled).toBe(true);
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -195,4 +199,22 @@ it("disables the desktop sync button when offline or unable to retry", () => {
   flushSync(() => window.dispatchEvent(new Event("online")));
   expect(syncButton?.disabled).toBe(false);
   onlineSpy.mockRestore();
+});
+
+it("keeps the conflict button at least 44px tall inside the compact sync popover", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    flushSync(() => useVault.setState({ conflicts: 2 }));
+    await page.getByRole("button", { name: /^同期ステータス/ }).click();
+    const conflictButton = container.querySelector<HTMLButtonElement>(
+      '[role="dialog"][aria-label="同期ステータス"] button',
+    );
+    expect(conflictButton?.textContent).toBe("2件の競合");
+    expect(conflictButton?.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
 });
