@@ -29,9 +29,9 @@ import {
   useVault,
   markPageDirty,
 } from "@/application/vault.client";
+import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { Icon } from "@/ui/icon";
 import { type Item } from "@veylo/core";
-import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import editorStyles from "@/ui/editor/editor.css?url";
 
 function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
