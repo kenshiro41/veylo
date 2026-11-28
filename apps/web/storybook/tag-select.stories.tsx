@@ -1,31 +1,29 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
+import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
+import { mergeTags } from "@/ui/editor/page-tags";
 import { TagSelect } from "@/ui/primitives/select.client";
 
 function useTagSelectExample(args: ComponentProps<typeof TagSelect>) {
-  const [value, setValue] = useState(args.value);
-  const [created, setCreated] = useState<string[]>([]);
-  const options = [...args.options, ...created];
-  const onChange = (next: string[]) => {
-    setValue(next);
-    args.onChange(next);
+  const [, updateArgs] = useArgs<ComponentProps<typeof TagSelect>>();
+  const onChange = (value: string[]) => {
+    updateArgs({ value });
+    args.onChange(value);
   };
   const onCreate = (query: string) => {
-    const tag = query.trim();
-    if (!tag || options.includes(tag)) return;
-    setCreated((previous) => [...previous, tag]);
-    onChange([...value, tag]);
+    const value = mergeTags(args.value, query);
+    const options = Array.from(new Set([...args.options, ...value])).toSorted();
+    updateArgs({ value, options });
     args.onCreate(query);
+    args.onChange(value);
   };
-  return { options, value, onChange, onCreate };
+  return { onChange, onCreate };
 }
 
-function TagSelectExample(args: ComponentProps<typeof TagSelect>) {
-  const { options, value, onChange, onCreate } = useTagSelectExample(args);
-  return (
-    <TagSelect {...args} options={options} value={value} onChange={onChange} onCreate={onCreate} />
-  );
+function Render(args: ComponentProps<typeof TagSelect>) {
+  const { onChange, onCreate } = useTagSelectExample(args);
+  return <TagSelect {...args} onChange={onChange} onCreate={onCreate} />;
 }
 
 const meta = {
@@ -36,16 +34,17 @@ const meta = {
     className: "story-stack",
     label: "タグ",
     searchLabel: "タグを検索",
-    options: ["仕事", "個人", "学習"],
+    placeholder: "検索・新規追加（カンマ区切り可）",
+    options: ["仕事", "個人", "学習"].toSorted(),
     value: ["仕事"],
     onChange: fn(),
     onCreate: fn(),
   },
-  render: (args) => <TagSelectExample key={JSON.stringify(args.value)} {...args} />,
+  render: Render,
   parameters: {
     docs: {
       description: {
-        component: "複数タグの選択と追加。Story の変更はローカル状態にのみ保存する。",
+        component: "複数タグの選択とカンマ区切りの追加。変更は Story の args にのみ保存する。",
       },
     },
   },

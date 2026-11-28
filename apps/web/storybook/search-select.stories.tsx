@@ -1,21 +1,21 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
-import { useState } from "react";
+import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
 import { SearchSelect } from "@/ui/primitives/select.client";
 
 function useSearchSelectExample(args: ComponentProps<typeof SearchSelect>) {
-  const [value, setValue] = useState(args.value);
-  const onChange = (next: string) => {
-    setValue(next);
-    args.onChange(next);
+  const [, updateArgs] = useArgs<ComponentProps<typeof SearchSelect>>();
+  const onChange = (value: string) => {
+    updateArgs({ value });
+    args.onChange(value);
   };
-  return { value, onChange };
+  return onChange;
 }
 
-function SearchSelectExample(args: ComponentProps<typeof SearchSelect>) {
-  const { value, onChange } = useSearchSelectExample(args);
-  return <SearchSelect {...args} value={value} onChange={onChange} />;
+function Render(args: ComponentProps<typeof SearchSelect>) {
+  const onChange = useSearchSelectExample(args);
+  return <SearchSelect {...args} onChange={onChange} />;
 }
 
 const meta = {
@@ -33,7 +33,7 @@ const meta = {
     value: "title",
     onChange: fn(),
   },
-  render: (args) => <SearchSelectExample key={args.value} {...args} />,
+  render: Render,
   parameters: {
     docs: {
       description: {

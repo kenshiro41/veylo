@@ -9,6 +9,7 @@ import {
   updatePage,
   useVault,
 } from "@/application/vault.client";
+import { mergeTags } from "@/ui/editor/page-tags";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { type Panel } from "@/ui/panel";
@@ -173,15 +174,7 @@ function usePageTagsModel(itemId: string) {
   const createTags = (query: string) => {
     run(() =>
       updatePage(itemId, (current) => ({
-        tags: Array.from(
-          new Set([
-            ...current.tags,
-            ...query
-              .split(",")
-              .map((tag) => tag.trim())
-              .filter(Boolean),
-          ]),
-        ),
+        tags: mergeTags(current.tags, query),
       })),
     );
   };
