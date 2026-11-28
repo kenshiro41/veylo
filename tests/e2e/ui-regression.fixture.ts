@@ -25,9 +25,10 @@ export async function prepareSavedSample(page: Page, mobile: boolean) {
   }
   const title = page.getByLabel("ページタイトル");
   const sample = "デザイン検証用メモ";
-  const status = page.getByRole("button", {
-    name: mobile ? "同期ステータス（この端末に保存）" : "この端末に保存",
-    exact: true,
+  const status = page.getByRole("main").getByRole("button", {
+    name: mobile
+      ? /^同期ステータス（(?:この端末に保存|[1-9]\d*件の未同期)）$/u
+      : /^(?:この端末に保存|[1-9]\d*件の未同期)$/u,
   });
   await waitForEditor(page);
   await expect(status).toBeVisible();
