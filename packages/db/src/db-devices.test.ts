@@ -88,9 +88,10 @@ it("stores one revision per mutation, replays it and rejects mutation ID reuse",
   const page = await items.pull(input.bundle.id, 0);
   expect(page.events).toHaveLength(1);
   expect(page.more).toBe(false);
-  expect(await database(d1).select().from(schema.syncEvents)).toEqual([
-    expect.objectContaining({ mutationId: m.id, version: 1, ciphertext: m.item }),
-  ]);
+  const events = await database(d1).select().from(schema.syncEvents);
+  expect(
+    events.map(({ mutationId, version, ciphertext }) => ({ mutationId, version, ciphertext })),
+  ).toEqual([{ mutationId: m.id, version: 1, ciphertext: m.item }]);
 });
 it("preserves remote content on stale CAS and never discloses or overwrites another account's item", async () => {
   const input = await register();

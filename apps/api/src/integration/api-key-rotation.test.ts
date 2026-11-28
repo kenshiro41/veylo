@@ -107,13 +107,11 @@ it("issues single-use registration challenges with secure production cookie attr
     expiresInMs: 299000,
   });
   expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
-  expect(
-    cookies()
-      .split(";")
-      .map((attribute) => attribute.trim()),
-  ).toEqual(
-    expect.arrayContaining(["Max-Age=300", "Path=/", "HttpOnly", "Secure", "SameSite=Strict"]),
-  );
+  const attributes = cookies()
+    .split(";")
+    .map((attribute) => attribute.trim());
+  for (const attribute of ["Max-Age=300", "Path=/", "HttpOnly", "Secure", "SameSite=Strict"])
+    expect(attributes).toContain(attribute);
   expect(accounts.addChallenge).toHaveBeenCalledWith(
     expect.objectContaining({
       purpose: "register",

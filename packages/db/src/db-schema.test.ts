@@ -20,23 +20,24 @@ it("keeps declared columns, indexes and foreign keys consistent with the applied
       .prepare(`PRAGMA foreign_key_list(${config.name})`)
       .all<{ table: string; from: string; to: string }>();
     expect(foreignKeys.results).toHaveLength(config.foreignKeys.length);
+    const references = foreignKeys.results.map((row) => ({
+      from: row.from,
+      to: row.to,
+      table: row.table,
+    }));
     for (const foreignKey of config.foreignKeys) {
       const {
         columns: candidateColumns,
         foreignColumns: candidateForeignColumns,
         foreignTable: candidateForeignTable,
       } = foreignKey.reference();
-      expect(foreignKeys.results).toEqual(
-        expect.arrayContaining(
-          candidateColumns.map((column, i) =>
-            expect.objectContaining({
-              from: snakeCase(column.name),
-              to: snakeCase(candidateForeignColumns[i].name),
-              table: getTableConfig(candidateForeignTable).name,
-            }),
-          ),
-        ),
-      );
+      for (const [i, column] of candidateColumns.entries()) {
+        expect(references).toContainEqual({
+          from: snakeCase(column.name),
+          to: snakeCase(candidateForeignColumns[i].name),
+          table: getTableConfig(candidateForeignTable).name,
+        });
+      }
     }
   }
 });
