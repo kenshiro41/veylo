@@ -1,5 +1,7 @@
 import type { Preview } from "@storybook/react-vite";
+// oxlint-disable-next-line import/no-unassigned-import -- Vite loads the production stylesheet in the preview iframe.
 import "@/styles.css";
+// oxlint-disable-next-line import/no-unassigned-import -- Vite loads the catalog layout stylesheet.
 import "./preview.css";
 
 const preview: Preview = {

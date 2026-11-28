@@ -1,14 +1,20 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
+import { useState } from "react";
 import { fn } from "storybook/test";
 import { SearchSelect } from "@/ui/primitives/select.client";
 
-function SearchSelectExample(args: ComponentProps<typeof SearchSelect>) {
+function useSearchSelectExample(args: ComponentProps<typeof SearchSelect>) {
   const [value, setValue] = useState(args.value);
   const onChange = (next: string) => {
     setValue(next);
     args.onChange(next);
   };
+  return { value, onChange };
+}
+
+function SearchSelectExample(args: ComponentProps<typeof SearchSelect>) {
+  const { value, onChange } = useSearchSelectExample(args);
   return <SearchSelect {...args} value={value} onChange={onChange} />;
 }
 

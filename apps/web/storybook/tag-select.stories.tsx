@@ -3,7 +3,7 @@ import { useState, type ComponentProps } from "react";
 import { fn } from "storybook/test";
 import { TagSelect } from "@/ui/primitives/select.client";
 
-function TagSelectExample(args: ComponentProps<typeof TagSelect>) {
+function useTagSelectExample(args: ComponentProps<typeof TagSelect>) {
   const [value, setValue] = useState(args.value);
   const [created, setCreated] = useState<string[]>([]);
   const options = [...args.options, ...created];
@@ -18,6 +18,11 @@ function TagSelectExample(args: ComponentProps<typeof TagSelect>) {
     onChange([...value, tag]);
     args.onCreate(query);
   };
+  return { options, value, onChange, onCreate };
+}
+
+function TagSelectExample(args: ComponentProps<typeof TagSelect>) {
+  const { options, value, onChange, onCreate } = useTagSelectExample(args);
   return (
     <TagSelect {...args} options={options} value={value} onChange={onChange} onCreate={onCreate} />
   );

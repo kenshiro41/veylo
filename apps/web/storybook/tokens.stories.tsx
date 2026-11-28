@@ -19,19 +19,26 @@ const typography = ["text-xs", "text-sm", "text-base"];
 const spacing = ["space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7"];
 const radii = ["radius-sm", "radius-md", "radius-lg"];
 const varName = (name: string) => `var(--${name})`;
+const colorSamples = colors.map((name) => ({ name, style: { background: varName(name) } }));
+const typographySamples = typography.map((name) => ({ name, style: { fontSize: varName(name) } }));
+const spacingSamples = spacing.map((name) => ({
+  name,
+  style: { width: varName(name), height: "var(--space-5)", background: "var(--accent)" },
+}));
+const radiusSamples = radii.map((name) => ({
+  name,
+  style: { borderRadius: varName(name), background: "var(--wash)" },
+}));
 
 function Colors() {
   return (
     <ul className="token-grid">
-      {colors.map((name) => {
-        const style = { background: varName(name) };
-        return (
-          <li key={name} className="token-card">
-            <span className="token-swatch" style={style} />
-            <code>--{name}</code>
-          </li>
-        );
-      })}
+      {colorSamples.map(({ name, style }) => (
+        <li key={name} className="token-card">
+          <span className="token-swatch" style={style} />
+          <code>--{name}</code>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -39,15 +46,12 @@ function Colors() {
 function Typography() {
   return (
     <ul className="token-grid">
-      {typography.map((name) => {
-        const style = { fontSize: varName(name) };
-        return (
-          <li key={name} className="token-card">
-            <span style={style}>Veylo サンプル Aa</span>
-            <code>--{name}</code>
-          </li>
-        );
-      })}
+      {typographySamples.map(({ name, style }) => (
+        <li key={name} className="token-card">
+          <span style={style}>Veylo サンプル Aa</span>
+          <code>--{name}</code>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -55,19 +59,12 @@ function Typography() {
 function Spacing() {
   return (
     <ul className="token-grid">
-      {spacing.map((name) => {
-        const style = {
-          width: varName(name),
-          height: "var(--space-5)",
-          background: "var(--accent)",
-        };
-        return (
-          <li key={name} className="token-card">
-            <span style={style} />
-            <code>--{name}</code>
-          </li>
-        );
-      })}
+      {spacingSamples.map(({ name, style }) => (
+        <li key={name} className="token-card">
+          <span style={style} />
+          <code>--{name}</code>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -75,15 +72,12 @@ function Spacing() {
 function Radii() {
   return (
     <ul className="token-grid">
-      {radii.map((name) => {
-        const style = { borderRadius: varName(name), background: "var(--wash)" };
-        return (
-          <li key={name} className="token-card">
-            <span className="token-swatch" style={style} />
-            <code>--{name}</code>
-          </li>
-        );
-      })}
+      {radiusSamples.map(({ name, style }) => (
+        <li key={name} className="token-card">
+          <span className="token-swatch" style={style} />
+          <code>--{name}</code>
+        </li>
+      ))}
     </ul>
   );
 }

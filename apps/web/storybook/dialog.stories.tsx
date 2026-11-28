@@ -4,13 +4,18 @@ import { fn } from "storybook/test";
 import { Button } from "@/ui/primitives/button.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 
-function DialogExample(args: ComponentProps<typeof Dialog>) {
+function useDialogExample(onClose: () => void) {
   const [open, setOpen] = useState(false);
   const show = () => setOpen(true);
   const close = () => {
     setOpen(false);
-    args.close();
+    onClose();
   };
+  return { open, show, close };
+}
+
+function DialogExample(args: ComponentProps<typeof Dialog>) {
+  const { open, show, close } = useDialogExample(args.close);
   return (
     <>
       <Button label="確認を開く" onClick={show} />
