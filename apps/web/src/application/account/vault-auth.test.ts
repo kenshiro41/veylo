@@ -39,7 +39,7 @@ registerFixtureHooks();
 const optionDeviceId = crypto.randomUUID();
 const authOpts = () => ({
   challenge: "challenge",
-  expiresAt: Date.now() + 300000,
+  expiresInMs: 300000,
   rp: { name: "Veylo" },
   user: { id: "user", name: "user", displayName: "user" },
   pubKeyCredParams: [{ type: "public-key", alg: -7 }],

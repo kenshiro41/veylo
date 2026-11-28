@@ -50,7 +50,7 @@ const prf = (id = primary, bytes = 32) => ({
 });
 const options = {
   challenge: "challenge",
-  expiresAt: Date.now() + 300000,
+  expiresInMs: 300000,
   rp: { name: "Veylo" },
   user: { id: "user", name: "user", displayName: "user" },
   pubKeyCredParams: [{ type: "public-key", alg: -7 }],
@@ -311,10 +311,42 @@ it("abandoning a rejected registration verification does not restart the ceremon
   try {
     await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
     expect(passkey.registration).toHaveBeenCalledOnce();
-    const attempts = cloud.fetch.mock.calls.filter(([path]) => path === "/api/auth/register/verify");
+    const attempts = cloud.fetch.mock.calls.filter(
+      ([path]) => path === "/api/auth/register/verify",
+    );
     expect(attempts).toHaveLength(1);
     expect(useVault.getState().phase).toBe("setup");
   } finally {
     removeHandler();
   }
 });
+
+it.each([-600000, 600000])(
+  "registers an existing vault regardless of a wall-clock offset: %i",
+  async (offset) => {
+    server(testSession());
+    passkey.authentication.mockResolvedValueOnce(prf());
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + offset);
+    await connect("register", initial.recoveryKey);
+    expect((await currentDb().bundle())?.passkeyAccess?.credentials).toHaveLength(1);
+    expect(passkey.registration).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([-600000, 600000])(
+  "registers a new vault despite wall-clock skew and a clock change during its ceremony: %i",
+  async (offset) => {
+    const recovery = await prepareNewRegistration();
+    server(testSession());
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + offset);
+    const registration = passkey.registration.getMockImplementation();
+    passkey.registration.mockImplementationOnce(() => {
+      clock.mockReturnValue(now - offset);
+      return registration?.() ?? Promise.reject(new Error("registration mock missing"));
+    });
+    await createSyncedVault(recovery);
+    expect(useVault.getState().phase).toBe("open");
+    expect(passkey.registration).toHaveBeenCalledOnce();
+  },
+);

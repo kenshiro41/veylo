@@ -323,7 +323,7 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
       if (path.endsWith("/options")) {
         return Response.json({
           challenge: "cloud-reg",
-          expiresAt: Date.now() + 300000,
+          expiresInMs: 300000,
           rp: { name: "Veylo", id: window.location.hostname },
           user: { id: "dXNlcg", name: "Veylo", displayName: "Veylo" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
@@ -374,7 +374,7 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
     if (path.endsWith("/options")) {
       return Response.json({
         challenge: "cloud-reg-ok",
-        expiresAt: Date.now() + 300000,
+        expiresInMs: 300000,
         rp: { name: "Veylo", id: window.location.hostname },
         user: { id: "dXNlcg", name: "Veylo", displayName: "Veylo" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
