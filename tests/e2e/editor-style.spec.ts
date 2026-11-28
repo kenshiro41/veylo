@@ -178,9 +178,7 @@ test("ツールバーと色メニューに不要なスクロールバーを出�
   }
 });
 
-test("日本語IME入力・リンク編集・チェックリスト・トグル・実ドラッグ並び替え・表/画像リサイズが動作する", async ({
-  page,
-}) => {
+test("日本語IME入力・リンク編集・チェックリスト・トグル操作が動作する", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openSample(page);
 
@@ -221,6 +219,11 @@ test("日本語IME入力・リンク編集・チェックリスト・トグル�
   await expect(page.getByText("詳細の内容", { exact: true })).toBeHidden();
   await toggleButton.click();
   await expect(page.getByText("詳細の内容", { exact: true })).toBeVisible();
+});
+
+test("ポインター操作で画像・表のサイズ変更とブロック並び替えができる", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
 
   const image = page.locator(".bn-editor .bn-visual-media").first();
   await image.scrollIntoViewIfNeeded();
@@ -277,8 +280,15 @@ test("日本語IME入力・リンク編集・チェックリスト・トグル�
       return moved && target ? moved.y < target.y : false;
     })
     .toBe(true);
+});
 
+test("reduced-motion指定時はネストブロックのインデント線transitionを無効化する", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await openSample(page);
+
   const indentTransition = await page
     .locator(".bn-block-group .bn-block-group .bn-block-outer")
     .first()
