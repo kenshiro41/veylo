@@ -1,4 +1,5 @@
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,7 +16,8 @@ import {
 } from "@/application/vault.client";
 import { getRouter } from "@/router";
 import { Route as WorkspaceRoute } from "@/routes/_workspace";
-import App from "@/ui/app.client";
+import { routeTree } from "@/routeTree.gen";
+import App, { RoutedApp } from "@/ui/app.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import Panels from "@/ui/panels.client";
 import type * as QueryClientModule from "@/ui/query-client";
@@ -27,6 +29,7 @@ import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { requestPath } from "../../../../tests/fixtures/http";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../tests/fixtures/session";
+import { FakeSocket } from "../../../../tests/fixtures/socket";
 
 const captured = vi.hoisted(() => ({
   client: undefined as QueryClient | undefined,
@@ -121,6 +124,9 @@ function stubAppFetch() {
 }
 
 it("clears QueryCache and DOM plaintext on lock and open->locked phase transitions", async () => {
+  FakeSocket.instances.length = 0;
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", stubAppFetch());
   const store = await openAccountStore(bundle.id);
   registerAccount(bundle.id, "cloud", true);
@@ -129,8 +135,14 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   const item = { ...createItem(), title: "Confidential UI Title" };
   await save(item);
   useVault.setState({ selected: item.id, session: { ...testSession(), userId: bundle.id } });
-  flushSync(() => root.render(createElement(App)));
+  const history = createMemoryHistory({ initialEntries: ["/"] });
+  const router = createRouter({ routeTree, history });
+  const routerProps = { router, children: createElement(RoutedApp) };
+  flushSync(() => root.render(createElement(RouterContextProvider, routerProps)));
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
+  expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
+  const firstSocket = FakeSocket.instances.at(-1);
+  expect(firstSocket).toBeDefined();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
@@ -141,16 +153,23 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   await expect
     .element(page.getByRole("heading", { name: "パスキーへ移行する", exact: true }))
     .toBeVisible();
+  expect(firstSocket?.readyState).toBe(3);
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
   expect(document.body.textContent).not.toContain("Confidential UI Title");
   expect(document.body.textContent).not.toContain("Secret Device Name");
 
+  const socketsBeforeUnlock = FakeSocket.instances.length;
   await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
   useVault.setState({ session: { ...testSession(), userId: bundle.id } });
+  expect(useVault.getState().selected).toBe(item.id);
+  expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
+  expect(FakeSocket.instances.length).toBeGreaterThan(socketsBeforeUnlock);
+  const reopenedSocket = FakeSocket.instances.at(-1);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
   flushSync(() => useVault.setState({ phase: "locked", items: [], selected: null }));
+  expect(reopenedSocket?.readyState).toBe(3);
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
 });
 

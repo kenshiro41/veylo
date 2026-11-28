@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
+import { subscribeVaultConnection } from "@/application/lifecycle/browser-lifecycle.client";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
   lockVault,
@@ -25,13 +26,7 @@ import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import {
-  FakeSocket,
-  mountScopeWatcher,
-  parseWsFrame,
-  personalWorkspace,
-  statusFrame,
-} from "./fixtures/socket";
+import { FakeSocket, parseWsFrame, personalWorkspace, statusFrame } from "./fixtures/socket";
 import { currentDb, registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
@@ -112,7 +107,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
   await save(item);
   const firstMutationId = (await currentDb().queue.toArray())[0].id;
   useVault.setState({ session: testSession(), selected: item.id });
-  const stop = mountScopeWatcher();
+  const stop = subscribeVaultConnection();
   try {
     await expect.poll(() => useVault.getState().pending).toBe(0);
     expect(events[0].mutationId).toBe(firstMutationId);
@@ -166,7 +161,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
   );
   const latestSocket = stubSelectiveSocket(workspaces, [], { asyncOpen: true });
   useVault.setState({ session: testSession(), workspaceId: w1.id });
-  const stop = mountScopeWatcher();
+  const stop = subscribeVaultConnection();
   try {
     await expect.poll(() => latestSocket().readyState).toBe(1);
     httpPaths.length = 0;
@@ -181,6 +176,30 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
       .sent.slice(sentBefore)
       .filter((frame) => frame.includes('"type":"read"'));
     expect(reads).toEqual([]);
+
+    const beforeApproval = latestSocket();
+    const countBeforeApproval = FakeSocket.instances.length;
+    useVault.setState({
+      approvalRequest: {
+        userId: initial.bundle.id,
+        deviceId: crypto.randomUUID(),
+        fingerprint: "fp-1",
+        nonce: "nonce-1",
+      },
+    });
+    expect(beforeApproval.readyState).toBe(3);
+    useVault.setState({ approvalRequest: undefined });
+    await expect.poll(() => FakeSocket.instances.length).toBeGreaterThan(countBeforeApproval);
+    await expect.poll(() => latestSocket().readyState).toBe(1);
+
+    const beforeLock = latestSocket();
+    const countBeforeLock = FakeSocket.instances.length;
+    await lockVault();
+    expect(beforeLock.readyState).toBe(3);
+    await openVault(initial.recoveryKey);
+    useVault.setState({ session: testSession() });
+    await expect.poll(() => FakeSocket.instances.length).toBeGreaterThan(countBeforeLock);
+    await expect.poll(() => latestSocket().readyState).toBe(1);
   } finally {
     stop();
   }
@@ -231,7 +250,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
     },
   });
   useVault.setState({ session: testSession() });
-  const stop = mountScopeWatcher();
+  const stop = subscribeVaultConnection();
   const sock = getSocket();
   sock.open();
   try {
@@ -388,7 +407,7 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
       }
     },
   );
-  const stop = mountScopeWatcher();
+  const stop = subscribeVaultConnection();
   const sock = requireValue(FakeSocket.instances.at(0));
   sock.open();
   try {
