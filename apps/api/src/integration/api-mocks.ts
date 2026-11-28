@@ -63,7 +63,7 @@ export const { accounts, items, webauthn } = {
   },
 };
 
-mock.module("@veylo/db", () => ({
+await mock.module("@veylo/db", () => ({
   D1AccountRepository: function () {
     return accounts;
   },
@@ -71,4 +71,4 @@ mock.module("@veylo/db", () => ({
     return items;
   },
 }));
-mock.module("@simplewebauthn/server", () => webauthn);
+await mock.module("@simplewebauthn/server", () => webauthn);

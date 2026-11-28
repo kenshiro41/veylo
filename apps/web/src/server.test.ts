@@ -5,8 +5,8 @@ const handlers = {
   api: mock(),
   scheduled: mock(),
 };
-mock.module("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
-mock.module("@veylo/api", () => ({ app: { fetch: handlers.api }, scheduled: handlers.scheduled }));
+await mock.module("@tanstack/react-start/server-entry", () => ({ default: { fetch: handlers.html } }));
+await mock.module("@veylo/api", () => ({ app: { fetch: handlers.api }, scheduled: handlers.scheduled }));
 const { default: server } = await import("@/server");
 beforeEach(() => {
   handlers.html

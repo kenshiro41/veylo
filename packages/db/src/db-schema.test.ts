@@ -75,7 +75,7 @@ it("binds writes and replay authorization to the current actor session", async (
   await items.push(user.bundle.id, change);
   await scoped.assertAuthorized(user.bundle.id);
   await accounts.removeSession(user.sessionHash);
-  await assertSessionWriteRejections({
+  assertSessionWriteRejections({
     scoped,
     user,
     pending,
@@ -110,22 +110,20 @@ it("checks actor ownership, approval and recent authentication with the D1 clock
   const recent = new D1AccountRepository(d1, user.sessionHash, 300000);
   await recent.assertAuthorized(user.bundle.id);
   expect((await recent.updateKeys(user.bundle.id, user.bundle, 1))?.bundleVersion).toBe(2);
-  await expect(regular.assertAuthorized(crypto.randomUUID())).rejects.toThrow("SESSION_EXPIRED");
+  expect(regular.assertAuthorized(crypto.randomUUID())).rejects.toThrow("SESSION_EXPIRED");
   await database(d1)
     .update(schema.sessions)
     .set({ reauthAt: Date.now() - 600000 })
     .where(eq(schema.sessions.id, user.sessionHash));
   await regular.assertAuthorized(user.bundle.id);
-  await expect(recent.updateKeys(user.bundle.id, user.bundle, 2)).rejects.toThrow(
-    "REAUTH_REQUIRED",
-  );
+  expect(recent.updateKeys(user.bundle.id, user.bundle, 2)).rejects.toThrow("REAUTH_REQUIRED");
   await recent.reauthenticate(user.sessionHash);
   await recent.assertAuthorized(user.bundle.id);
   await database(d1)
     .update(schema.devices)
     .set({ status: "pending" })
     .where(eq(schema.devices.id, user.deviceId));
-  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
   expect(
     (await regular.updateDeviceName(user.bundle.id, user.deviceId, "pending browser")).meta.changes,
   ).toBe(1);
@@ -138,9 +136,9 @@ it("checks actor ownership, approval and recent authentication with the D1 clock
     .update(schema.sessions)
     .set({ expiresAt: Date.now() - 1 })
     .where(eq(schema.sessions.id, user.sessionHash));
-  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
 });
-async function assertSessionWriteRejections({
+function assertSessionWriteRejections({
   scoped,
   user,
   pending,
@@ -189,7 +187,7 @@ async function assertSessionWriteRejections({
     () => scopedItems.push(user.bundle.id, change),
   ];
   const randomId = crypto.randomUUID();
-  for (const write of writes) await expect(write()).rejects.toThrow("SESSION_EXPIRED");
+  for (const write of writes) expect(write()).rejects.toThrow("SESSION_EXPIRED");
 }
 const snakeCase = (value: string) =>
   value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);

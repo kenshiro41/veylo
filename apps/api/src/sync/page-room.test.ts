@@ -44,7 +44,7 @@ const roomAccount = mock(async (_session: string) => ({
   bundleVersion: 1,
 }));
 const workspaces = [{ id: legacy.bundle.vaults[0].id, ownerId: userId, metadata: null }];
-mock.module("@veylo/db", () => ({
+await mock.module("@veylo/db", () => ({
   D1AccountRepository: class {
     approvedRoomSession = session;
     roomMutationVault = roomMutationVault;

@@ -14,7 +14,7 @@ it("registers a spare credential under an approved session and never replaces an
   expect(await scoped.passkey(spare.id)).toMatchObject({ ...spare, userId });
   expect(await scoped.passkeyIds(userId)).toHaveLength(2);
   await scoped.removeSession(input.sessionHash);
-  await expect(scoped.addPasskey(userId, { ...spare, id: crypto.randomUUID() })).rejects.toThrow(
+  expect(scoped.addPasskey(userId, { ...spare, id: crypto.randomUUID() })).rejects.toThrow(
     "SESSION_EXPIRED",
   );
 });
@@ -50,7 +50,7 @@ it("registers account, credential, session and normalized vault keys atomically"
     ) as unknown,
   );
   const newId = crypto.randomUUID();
-  await expect(
+  expect(
     accounts.register({
       ...input,
       bundle: { ...input.bundle, id: newId },

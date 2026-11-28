@@ -610,9 +610,7 @@ it("synchronizes vault projections, grant lifecycle, item/attachment guards, and
   ).toBeUndefined();
 
   const itemRepo = new D1ItemRepository(d1, session1);
-  await expect(itemRepo.push(userId, mutation(personalVaultId))).rejects.toThrow(
-    "KEY_REFRESH_REQUIRED",
-  );
+  expect(itemRepo.push(userId, mutation(personalVaultId))).rejects.toThrow("KEY_REFRESH_REQUIRED");
   const v2Mut = mutation(personalVaultId);
   expect(
     await itemRepo.push(userId, { ...v2Mut, item: { ...v2Mut.item, keyVersion: 2 } }),

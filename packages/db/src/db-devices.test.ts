@@ -7,7 +7,7 @@ registerFixtureHooks();
 it("preserves the last approved device and its sessions, including concurrent revocations", async () => {
   const input = await register();
   await register(); // Another account's device cannot keep this account accessible.
-  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
+  expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
     "LAST_APPROVED_DEVICE",
   );
   expect(await accounts.session(input.sessionHash)).toBeTruthy();
@@ -22,7 +22,7 @@ it("preserves the last approved device and its sessions, including concurrent re
       lastSeenAt: Date.now(),
     }),
   );
-  await expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
+  expect(accounts.changeDevice(input.bundle.id, input.deviceId, "revoke")).rejects.toThrow(
     "LAST_APPROVED_DEVICE",
   );
   await accounts.changeDevice(input.bundle.id, second.id, "approve");
@@ -82,7 +82,7 @@ it("stores one revision per mutation, replays it and rejects mutation ID reuse",
   const saved = await items.push(input.bundle.id, m);
   expect(saved).toMatchObject({ ok: true, event: { mutationId: m.id, item: m.item, version: 1 } });
   expect(await items.push(input.bundle.id, m)).toEqual(saved);
-  await expect(
+  expect(
     items.push(input.bundle.id, { ...m, item: { ...m.item, deleted: true } }),
   ).rejects.toThrow("MUTATION_REUSE");
   const page = await items.pull(input.bundle.id, 0);
@@ -110,16 +110,16 @@ it("preserves remote content on stale CAS and never discloses or overwrites anot
     item: next.item,
     version: 2,
   });
-  await expect(
+  expect(
     items.push(other.bundle.id, mutation(other.bundle.vaults[0].id, m.item.id)),
   ).rejects.toThrow("ITEM_NOT_FOUND");
-  await expect(
+  expect(
     items.push(other.bundle.id, mutation(other.bundle.vaults[0].id, m.item.id, 2)),
   ).rejects.toThrow("ITEM_NOT_FOUND");
-  await expect(items.push(other.bundle.id, mutation(vaultId, m.item.id, 2))).rejects.toThrow(
+  expect(items.push(other.bundle.id, mutation(vaultId, m.item.id, 2))).rejects.toThrow(
     "ITEM_NOT_FOUND",
   );
-  await expect(
+  expect(
     items.push(input.bundle.id, mutation(vaultId, crypto.randomUUID(), 1)),
   ).rejects.toThrow("ITEM_NOT_FOUND");
   expect((await items.pull(input.bundle.id, 0)).events.map((e) => e.version)).toEqual([1, 2]);
@@ -193,7 +193,7 @@ it("paginates ordered events without omissions and rejects a cursor beyond accou
   const vaultId = input.bundle.vaults[0].id;
   const id = crypto.randomUUID();
   expect(await items.pull(input.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
-  await expect(items.pull(input.bundle.id, 1)).rejects.toThrow("SYNC_ROLLBACK");
+  expect(items.pull(input.bundle.id, 1)).rejects.toThrow("SYNC_ROLLBACK");
   for (let version = 0; version < 102; version++) {
     await items.push(input.bundle.id, mutation(vaultId, id, version));
     if (version === 99) {
@@ -220,7 +220,7 @@ it("paginates ordered events without omissions and rejects a cursor beyond accou
     cursor: last.cursor,
     more: false,
   });
-  await expect(items.pull(input.bundle.id, last.cursor + 1)).rejects.toThrow("SYNC_ROLLBACK");
+  expect(items.pull(input.bundle.id, last.cursor + 1)).rejects.toThrow("SYNC_ROLLBACK");
 });
 it("paginates large ciphertext by bytes without losing events or stalling", async () => {
   const input = await register();

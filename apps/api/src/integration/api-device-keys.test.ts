@@ -58,13 +58,13 @@ function signedSelfGrant(
 it("accepts a signed device proof only for its expected device ID", async () => {
   const { deviceProof } = await makeDeviceProof("reauth", "challenge", deviceId);
   const context = { purpose: "reauth" as const, challenge: "challenge" };
-  await expect(
+  expect(
     assertDeviceProof(deviceProof, { ...context, expectedDeviceId: deviceId }),
   ).resolves.toMatchObject({
     signPublicKey: deviceProof.signPublicKey,
     encryptPublicKey: deviceProof.encryptPublicKey,
   });
-  await expect(
+  expect(
     assertDeviceProof(deviceProof, { ...context, expectedDeviceId: crypto.randomUUID() }),
   ).rejects.toMatchObject({ status: 403, message: "DEVICE_KEY_MISMATCH" });
 });

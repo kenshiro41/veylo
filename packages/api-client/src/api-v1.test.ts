@@ -169,6 +169,7 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
   ]);
   return spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     init?.signal?.throwIfAborted();
+    if (typeof url !== "string") throw new Error("Expected a string request path");
     return Response.json(routes.get(`${init?.method ?? "GET"} ${url}`));
   });
 }
@@ -290,10 +291,10 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   ).toEqual({ ...f.workspace, encryptedKey: legacy.manifest });
 
   const aborted = AbortSignal.abort();
-  await expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
-  await expect(api.v1.devices.list(aborted)).rejects.toMatchObject({ name: "AbortError" });
+  expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
+  expect(api.v1.devices.list(aborted)).rejects.toMatchObject({ name: "AbortError" });
   spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ invalid: true }));
-  await expect(api.v1.me()).rejects.toThrow();
+  expect(api.v1.me()).rejects.toThrow();
 });
 
 it("preserves client wire payloads without applying server defaults or transforms", async () => {

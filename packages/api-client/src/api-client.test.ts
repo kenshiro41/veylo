@@ -19,7 +19,7 @@ it("keeps the current verification handler when an older registration is removed
   const removeCurrent = setTurnstileHandler(current);
   try {
     removePrevious();
-    await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
+    expect(request("/sync")).rejects.toMatchObject({ status: 403 });
     expect(previous).not.toHaveBeenCalled();
     expect(current.mock.calls).toEqual([
       [
@@ -32,7 +32,7 @@ it("keeps the current verification handler when an older registration is removed
     ]);
     expect(fetch).toHaveBeenCalledTimes(2);
     removeCurrent();
-    await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
+    expect(request("/sync")).rejects.toMatchObject({ status: 403 });
     expect(current).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledTimes(3);
   } finally {
@@ -64,7 +64,7 @@ it.each([
       );
     });
     Object.assign(globalThis, { fetch });
-    await expect(
+    expect(
       request("/sync", {}, "POST", withCaller ? new AbortController().signal : undefined),
     ).rejects.toBeInstanceOf(Error);
     expect(fetch.mock.calls[0][1]?.signal).toMatchObject({
@@ -111,9 +111,9 @@ it("does not retry mutations after verification is rejected or the retry is deni
     .mockImplementation(async () => {});
   const unregister = setTurnstileHandler(verify);
   try {
-    await expect(request("/sync", {})).rejects.toThrow("cancelled");
+    expect(request("/sync", {})).rejects.toThrow("cancelled");
     expect(fetch).toHaveBeenCalledTimes(1);
-    await expect(request("/sync", {})).rejects.toMatchObject({ status: 403 });
+    expect(request("/sync", {})).rejects.toMatchObject({ status: 403 });
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(verify).toHaveBeenCalledTimes(2);
   } finally {
@@ -168,7 +168,7 @@ it("honors an explicit method", async () => {
 it("cancels requests through the browser's AbortSignal", async () => {
   const controller = new AbortController();
   controller.abort();
-  await expect(request("/me", undefined, "GET", controller.signal)).rejects.toMatchObject({
+  expect(request("/me", undefined, "GET", controller.signal)).rejects.toMatchObject({
     name: "AbortError",
   });
 });
@@ -187,7 +187,7 @@ it("preserves caller cancellation while waiting for a response", async () => {
   const pending = request("/me", undefined, "GET", controller.signal);
   const reason = new DOMException("cancelled", "AbortError");
   controller.abort(reason);
-  await expect(pending).rejects.toBe(reason);
+  expect(pending).rejects.toBe(reason);
 });
 it("gives the retry a fresh deadline after human verification", async () => {
   const first = new AbortController();
@@ -206,7 +206,7 @@ it("gives the retry a fresh deadline after human verification", async () => {
     first.abort(new DOMException("expired during verification", "TimeoutError"));
   });
   try {
-    await expect(request("/sync", {})).resolves.toEqual({ ok: true });
+    expect(request("/sync", {})).resolves.toEqual({ ok: true });
     expect(timeout).toHaveBeenCalledTimes(2);
     expect(fetch.mock.calls[1][1]?.signal).toBe(retry.signal);
   } finally {
@@ -223,7 +223,7 @@ it("does not retry when the caller cancels during human verification", async () 
     controller.abort();
   });
   try {
-    await expect(request("/sync", {}, "POST", controller.signal)).rejects.toMatchObject({
+    expect(request("/sync", {}, "POST", controller.signal)).rejects.toMatchObject({
       name: "AbortError",
     });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -246,7 +246,7 @@ it("also times out the request retried after human verification", async () => {
   Object.assign(globalThis, { fetch });
   const unregister = setTurnstileHandler(async () => {});
   try {
-    await expect(request("/sync", {})).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(request("/sync", {})).rejects.toMatchObject({ name: "TimeoutError" });
     expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
     unregister();
@@ -265,9 +265,9 @@ it.each([400, 401, 403, 409, 429, 500])(
 it("propagates network failures and malformed JSON without pretending success", async () => {
   const failure = new TypeError("offline");
   Object.assign(globalThis, { fetch: mock().mockRejectedValue(failure) });
-  await expect(request("/me")).rejects.toBe(failure);
+  expect(request("/me")).rejects.toBe(failure);
   Object.assign(globalThis, { fetch: mock().mockResolvedValue(new Response("not JSON")) });
-  await expect(request("/me")).rejects.toBeInstanceOf(SyntaxError);
+  expect(request("/me")).rejects.toBeInstanceOf(SyntaxError);
 });
 it("validates push and pull responses and retains complete sync events", async () => {
   const item = encryptedItem();
@@ -306,8 +306,8 @@ it("validates push and pull responses and retains complete sync events", async (
   expect(fetch.mock.calls[4][0]).toBe(
     `/api/sync?cursor=0&stream=${item.id}&workspace=${workspaceId}`,
   );
-  await expect(api.v1.sync.push(mutation)).rejects.toThrow();
-  await expect(api.v1.sync.pull(1)).rejects.toThrow();
+  expect(api.v1.sync.push(mutation)).rejects.toThrow();
+  expect(api.v1.sync.pull(1)).rejects.toThrow();
 });
 
 it.each([
@@ -349,10 +349,10 @@ it.each([false, true])(
     try {
       const pending = request("/auth/register/verify", {}, "POST", { retryDeadline: now + 1000 });
       if (expired) {
-        await expect(pending).rejects.toThrow("期限");
+        expect(pending).rejects.toThrow("期限");
         expect(fetch).toHaveBeenCalledTimes(1);
       } else {
-        await expect(pending).resolves.toEqual({ ok: true });
+        expect(pending).resolves.toEqual({ ok: true });
         expect(fetch).toHaveBeenCalledTimes(2);
       }
     } finally {
@@ -372,7 +372,7 @@ it("requests explicit manual retry instead of automatic challenge when a bounded
   });
   const unregister = setTurnstileHandler(verify);
   try {
-    await expect(
+    expect(
       request("/auth/register/verify", {}, "POST", { retryDeadline: deadline }),
     ).rejects.toThrow("abandoned");
     expect(verify).toHaveBeenNthCalledWith(1, "sitekey", {

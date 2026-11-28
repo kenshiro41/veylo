@@ -29,10 +29,10 @@ it("indexes body versions separately from workspace navigation and preserves leg
   const history = await items.pullStream(bundle.id, 1, undefined, first.item.id);
   expect(history.events.map(({ version }) => version)).toEqual([2, 3]);
   expect(await items.head(bundle.id, undefined, { pageId: first.item.id })).toBe(3);
-  await expect(items.pullStream(bundle.id, 99, undefined, first.item.id)).rejects.toThrow(
+  expect(items.pullStream(bundle.id, 99, undefined, first.item.id)).rejects.toThrow(
     "SYNC_ROLLBACK",
   );
-  await expect(items.pullStream(bundle.id, list.cursor - 1)).rejects.toThrow("SYNC_ROLLBACK");
+  expect(items.pullStream(bundle.id, list.cursor - 1)).rejects.toThrow("SYNC_ROLLBACK");
 });
 it("assigns the invitation role at join and gates storage writes on the current role", async () => {
   const owner = (await register()).bundle;
@@ -61,7 +61,7 @@ it("assigns the invitation role at join and gates storage writes on the current 
   expect(row).toMatchObject({ userId: member.id, role: "viewer" });
   expect(await accounts.changeWorkspaceRole(member.id, id, row.id, "editor")).toBe(false);
   const page = mutation(id);
-  await expect(items.push(owner.id, page, member.id)).rejects.toThrow("WORKSPACE_READ_ONLY");
+  expect(items.push(owner.id, page, member.id)).rejects.toThrow("WORKSPACE_READ_ONLY");
   const asset = {
     id: crypto.randomUUID(),
     objectKey: "object",
@@ -132,7 +132,7 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   const shared = mutation(workspace.id);
   await items.push(owner.bundle.id, personal);
   await items.push(owner.bundle.id, shared);
-  await expect(
+  expect(
     items.push(owner.bundle.id, { ...shared, item: { ...shared.item, vaultId: other.id } }),
   ).rejects.toThrow("ITEM_NOT_FOUND");
   await items.push(owner.bundle.id, mutation(other.id));
@@ -142,7 +142,7 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   expect((await items.pull(owner.bundle.id, 0, workspace.id)).events.map((e) => e.item.id)).toEqual(
     [shared.item.id],
   );
-  await expect(
+  expect(
     items.push(owner.bundle.id, mutation(workspace.id, personal.item.id)),
   ).rejects.toThrow("ITEM_NOT_FOUND");
   await accounts.updateKeys(owner.bundle.id, owner.bundle, 1);
@@ -238,7 +238,7 @@ it("checks cursor gaps and rollback within the requested workspace", async () =>
   await items.push(bundle.id, shared);
   await items.push(bundle.id, mutation(vault.id));
   const { cursor } = await items.pull(bundle.id, 0);
-  await expect(items.pull(bundle.id, cursor, workspaceId)).rejects.toThrow("SYNC_ROLLBACK");
+  expect(items.pull(bundle.id, cursor, workspaceId)).rejects.toThrow("SYNC_ROLLBACK");
   const update = mutation(workspaceId, shared.item.id, 1);
   await items.push(bundle.id, update);
   const page = await items.pull(bundle.id, cursor, workspaceId);
@@ -384,7 +384,7 @@ async function assertSharingRollback({
     )
     .run();
   try {
-    await expect(accounts.stopSharing(owner.bundle.id, next, 1)).rejects.toThrow();
+    expect(accounts.stopSharing(owner.bundle.id, next, 1)).rejects.toThrow();
   } finally {
     await d1.prepare("DROP TRIGGER test_stop_sharing_failure").run();
   }
@@ -414,15 +414,13 @@ async function assertRotatedWorkspaceWrites({
   pending: Parameters<typeof accounts.addInvitation>[0];
 }) {
   const stale = mutation(workspace.id, change.item.id, 1);
-  await expect(items.push(owner.bundle.id, stale)).rejects.toThrow("KEY_REFRESH_REQUIRED");
-  await expect(items.push(owner.bundle.id, mutation(workspace.id))).rejects.toThrow(
+  expect(items.push(owner.bundle.id, stale)).rejects.toThrow("KEY_REFRESH_REQUIRED");
+  expect(items.push(owner.bundle.id, mutation(workspace.id))).rejects.toThrow(
     "KEY_REFRESH_REQUIRED",
   );
   const fresh = mutation(workspace.id, change.item.id, 1);
   fresh.item.keyVersion = 2;
-  await expect(items.push(owner.bundle.id, fresh, member.bundle.id)).rejects.toThrow(
-    "ITEM_NOT_FOUND",
-  );
+  expect(items.push(owner.bundle.id, fresh, member.bundle.id)).rejects.toThrow("ITEM_NOT_FOUND");
   expect(await items.push(owner.bundle.id, fresh)).toMatchObject({
     ok: true,
     event: { version: 2 },

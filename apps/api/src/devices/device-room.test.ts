@@ -15,7 +15,7 @@ const hasPendingDevices = mock();
 const deviceById = mock();
 const revokedDeviceIds = mock();
 
-mock.module("@veylo/db", () => ({
+await mock.module("@veylo/db", () => ({
   D1AccountRepository: class {
     deviceRoomSession = deviceRoomSession;
     approvedSessions = approvedSessions;

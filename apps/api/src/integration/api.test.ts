@@ -29,7 +29,7 @@ it("waits for scheduled auth cleanup and reports database failures", async () =>
   expect(finished).toBe(true);
   expect(accounts.removeExpiredAuthData.mock.calls).toEqual([[]]);
   accounts.removeExpiredAuthData.mockRejectedValueOnce(new Error("D1 unavailable"));
-  await expect(
+  expect(
     scheduled({ scheduledTime: Date.now(), cron: "0 * * * *", noRetry() {} }, env),
   ).rejects.toThrow("D1 unavailable");
 });

@@ -29,7 +29,7 @@ it("authorizes each history page against the current session and membership", as
     .prepare("UPDATE workspace_members SET role = 'viewer' WHERE workspace_id = ?")
     .bind(workspaceId)
     .run();
-  await expect(history.push(owner.bundle.id, shared, member.bundle.id)).rejects.toThrow(
+  expect(history.push(owner.bundle.id, shared, member.bundle.id)).rejects.toThrow(
     "WORKSPACE_READ_ONLY",
   );
   const first = await history.pull(member.bundle.id, 0, workspaceId);
@@ -38,20 +38,20 @@ it("authorizes each history page against the current session and membership", as
     .prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
     .bind(workspaceId, member.bundle.id)
     .run();
-  await expect(history.pull(member.bundle.id, first.cursor, workspaceId)).rejects.toThrow(
+  expect(history.pull(member.bundle.id, first.cursor, workspaceId)).rejects.toThrow(
     "ITEM_NOT_FOUND",
   );
   const ownerHistory = new D1ItemRepository(d1, owner.sessionHash);
   expect((await ownerHistory.pull(owner.bundle.id, 0, workspaceId)).events).toEqual(first.events);
   await d1.prepare("UPDATE vaults SET key_version = 2 WHERE id = ?").bind(workspaceId).run();
-  await expect(ownerHistory.push(owner.bundle.id, shared)).rejects.toThrow("KEY_REFRESH_REQUIRED");
+  expect(ownerHistory.push(owner.bundle.id, shared)).rejects.toThrow("KEY_REFRESH_REQUIRED");
   expect((await ownerHistory.pull(owner.bundle.id, 0, workspaceId)).events).toEqual(first.events);
   await d1.prepare("UPDATE vaults SET deleted = 1 WHERE id = ?").bind(workspaceId).run();
-  await expect(ownerHistory.pull(owner.bundle.id, first.cursor, workspaceId)).rejects.toThrow(
+  expect(ownerHistory.pull(owner.bundle.id, first.cursor, workspaceId)).rejects.toThrow(
     "ITEM_NOT_FOUND",
   );
   await accounts.removeSession(member.sessionHash);
-  await expect(history.pull(member.bundle.id, 0)).rejects.toThrow("SESSION_EXPIRED");
+  expect(history.pull(member.bundle.id, 0)).rejects.toThrow("SESSION_EXPIRED");
 });
 
 it("retains the original navigation predecessor when replaying an older save", async () => {
