@@ -177,10 +177,10 @@ it("can revoke a legacy spare and guards credential writes from expired sessions
   expect(await db.session(spareSession)).toBeUndefined();
   expect(await db.session(sessionHash)).toBeDefined();
   await accounts.removeSession(sessionHash);
-  expect(
-    db.addUnlockPasskey(bundle.id, spare, withPasskeys(bundle, spare.id), 2),
-  ).rejects.toThrow("SESSION_EXPIRED");
-  expect(
-    db.revokePasskey(bundle.id, credential.id, { bundle, bundleVersion: 2 }),
-  ).rejects.toThrow("SESSION_EXPIRED");
+  expect(db.addUnlockPasskey(bundle.id, spare, withPasskeys(bundle, spare.id), 2)).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
+  expect(db.revokePasskey(bundle.id, credential.id, { bundle, bundleVersion: 2 })).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
 });

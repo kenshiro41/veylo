@@ -82,9 +82,9 @@ it("stores one revision per mutation, replays it and rejects mutation ID reuse",
   const saved = await items.push(input.bundle.id, m);
   expect(saved).toMatchObject({ ok: true, event: { mutationId: m.id, item: m.item, version: 1 } });
   expect(await items.push(input.bundle.id, m)).toEqual(saved);
-  expect(
-    items.push(input.bundle.id, { ...m, item: { ...m.item, deleted: true } }),
-  ).rejects.toThrow("MUTATION_REUSE");
+  expect(items.push(input.bundle.id, { ...m, item: { ...m.item, deleted: true } })).rejects.toThrow(
+    "MUTATION_REUSE",
+  );
   const page = await items.pull(input.bundle.id, 0);
   expect(page.events).toHaveLength(1);
   expect(page.more).toBe(false);
@@ -119,9 +119,9 @@ it("preserves remote content on stale CAS and never discloses or overwrites anot
   expect(items.push(other.bundle.id, mutation(vaultId, m.item.id, 2))).rejects.toThrow(
     "ITEM_NOT_FOUND",
   );
-  expect(
-    items.push(input.bundle.id, mutation(vaultId, crypto.randomUUID(), 1)),
-  ).rejects.toThrow("ITEM_NOT_FOUND");
+  expect(items.push(input.bundle.id, mutation(vaultId, crypto.randomUUID(), 1))).rejects.toThrow(
+    "ITEM_NOT_FOUND",
+  );
   expect((await items.pull(input.bundle.id, 0)).events.map((e) => e.version)).toEqual([1, 2]);
   expect(await items.pull(other.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
 });

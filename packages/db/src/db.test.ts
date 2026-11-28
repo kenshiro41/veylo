@@ -142,9 +142,9 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   expect((await items.pull(owner.bundle.id, 0, workspace.id)).events.map((e) => e.item.id)).toEqual(
     [shared.item.id],
   );
-  expect(
-    items.push(owner.bundle.id, mutation(workspace.id, personal.item.id)),
-  ).rejects.toThrow("ITEM_NOT_FOUND");
+  expect(items.push(owner.bundle.id, mutation(workspace.id, personal.item.id))).rejects.toThrow(
+    "ITEM_NOT_FOUND",
+  );
   await accounts.updateKeys(owner.bundle.id, owner.bundle, 1);
   expect(await accounts.vault(member.bundle.id, workspace.id)).toMatchObject({ keyVersion: 1 });
   const expiredId = crypto.randomUUID();
