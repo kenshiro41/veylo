@@ -2,7 +2,7 @@ import { shallow } from "@tanstack/react-store";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { useVault } from "@/application/vault-state.client";
 import { useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { createItem } from "@veylo/core";
