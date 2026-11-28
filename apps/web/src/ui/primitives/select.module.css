@@ -1,16 +1,18 @@
 .selectTrigger {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: var(--space-2);
-  min-height: 36px;
-  padding: var(--space-2) var(--space-3);
+  width: 100%;
+  min-height: 32px;
+  padding: 5px var(--space-2);
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-md);
   background: var(--paper);
   color: var(--ink);
   font-size: var(--text-sm);
   line-height: 1.35;
+  text-align: start;
 }
 
 .selectTrigger:hover:not(:disabled) {
@@ -20,14 +22,6 @@
 .selectTrigger:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
-
-.selectTrigger {
-  width: 100%;
-  min-height: 32px;
-  padding: 5px var(--space-2);
-  justify-content: space-between;
-  text-align: start;
 }
 
 .selectText {
@@ -44,9 +38,6 @@
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-md);
   box-shadow: 0 6px 20px #0002;
-}
-
-.popup {
   padding: var(--space-1);
   max-width: calc(100vw - 16px);
   max-height: var(--popover-available-height, 50dvh);

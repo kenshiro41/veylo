@@ -32,15 +32,18 @@
   gap: var(--space-3);
   margin-bottom: var(--space-5);
 }
+
 .dialog h2 {
   font-size: 18px;
   font-weight: 500;
   margin: 0;
 }
+
 .dialog h3 {
   font-size: var(--text-sm);
   font-weight: 500;
 }
+
 .dialog p {
   font-size: var(--text-sm);
   line-height: 1.9;

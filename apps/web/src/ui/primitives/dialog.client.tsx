@@ -3,7 +3,7 @@ import { type ComponentProps, type ReactNode } from "react";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import styles from "@/ui/primitives/dialog.module.css";
 
-function ModalHeading({ children, ...props }: ComponentProps<"h2">) {
+function Heading({ children, ...props }: ComponentProps<"h2">) {
   return <h2 {...props}>{children}</h2>;
 }
 
@@ -26,7 +26,7 @@ export function Dialog({
       className={`modal ${styles.dialog}`}
     >
       <div className={`modal-head ${styles.heading}`}>
-        <DialogHeading render={<ModalHeading />}>{title}</DialogHeading>
+        <DialogHeading render={<Heading />}>{title}</DialogHeading>
         <IconButton name="close" label="閉じる" onClick={close} />
       </div>
       {children}

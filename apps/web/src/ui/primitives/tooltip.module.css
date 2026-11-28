@@ -5,9 +5,6 @@
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-md);
   box-shadow: 0 6px 20px #0002;
-}
-
-.tooltip {
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
   max-width: calc(100vw - 16px);

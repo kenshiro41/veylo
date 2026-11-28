@@ -8,11 +8,13 @@
   flex-shrink: 0;
   color: var(--muted);
 }
+
 .iconButton:hover,
 .iconButton:global(.active) {
   background: var(--wash);
   color: var(--accent);
 }
+
 .iconButton:global(.active) svg {
   fill: var(--wash);
 }
