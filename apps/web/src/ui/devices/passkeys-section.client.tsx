@@ -15,7 +15,7 @@ import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type PasskeySummary } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
-import styles from "@/ui/settings/settings.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 
 function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {
   const [key, setKey] = useState("");

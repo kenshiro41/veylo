@@ -9,7 +9,7 @@ import { Field } from "@/ui/primitives/field.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type WorkspaceMember, type WorkspaceRole, workspaceRoleSchema } from "@veylo/shared";
-import styles from "@/ui/settings/settings.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 
 function useWorkspaceSharingModel({
   workspaceId,

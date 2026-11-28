@@ -7,6 +7,7 @@ import { importNotion, report } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import surface from "@/ui/primitives/surface.module.css";
 import styles from "@/ui/settings/settings.module.css";
 function useNotionImportFormModel({ close }: { close: () => void }) {
   const active = useRef(false);
@@ -81,12 +82,12 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       <Field label="Notionエクスポートファイル">
         <input type="file" accept=".zip,.md,.markdown,.csv" disabled={busy} onChange={selectFile} />
       </Field>
-      <p className={styles.muted}>
+      <p className={surface.muted}>
         合計64MB、各添付5MB、Markdown・CSVは各512KBまで。解析と暗号化は端末内で行います。
       </p>
       {preview && (
         <>
-          <p className={styles.notice}>
+          <p className={surface.notice}>
             {preview.pages.length}ページ・{preview.attachments.length}
             件の添付を追加します。既存のページは変更しません。
           </p>
@@ -97,7 +98,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
             {preview.pages.length > 8 && <li>ほか{preview.pages.length - 8}ページ</li>}
           </ul>
           {preview.warnings.length > 0 && (
-            <details className={styles.disclosure}>
+            <details className={surface.disclosure}>
               <summary>取り込み時の注意（{preview.warnings.length}件）</summary>
               <ul className={styles.importList}>
                 {preview.warnings.map((warning) => (
@@ -109,12 +110,12 @@ export default function NotionImportForm({ close }: { close: () => void }) {
         </>
       )}
       {error && (
-        <p role="alert" className={styles.noticeError}>
+        <p role="alert" className={surface.noticeError}>
           {error}
         </p>
       )}
       {status && <output>{status}</output>}
-      <div className={styles.actions}>
+      <div className={surface.actions}>
         <Button label="キャンセル" disabled={busy} onClick={close} />
         <Button
           label="インポート"

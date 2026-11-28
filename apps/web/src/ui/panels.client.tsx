@@ -16,7 +16,8 @@ import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
-import styles from "@/ui/settings/settings.module.css";
+import panelStyles from "@/ui/panels.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
   panel,
@@ -184,9 +185,9 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
   return (
     <Modal title="変更履歴" close={close}>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>
-      <div className={styles.historyList} data-testid="history-list">
+      <div className={panelStyles.historyList} data-testid="history-list">
         {rows.map(({ r, handleClick2 }) => (
-          <div className={styles.historyRow} key={r.id}>
+          <div className={panelStyles.historyRow} key={r.id}>
             <div>
               <strong>{r.item.title}</strong>
               <small>{new Date(r.date).toLocaleString("ja-JP")}</small>
@@ -280,15 +281,15 @@ function ConflictsDialog({ close }: { close: () => void }) {
       )}
       {status === "ready" && !rows.length && <p>未解決の競合はありません。</p>}
       {rows.map(({ conflict: c, choices }) => (
-        <div className={styles.conflictCard} key={c.id}>
+        <div className={panelStyles.conflictCard} key={c.id}>
           <h3>{c.localItem.title}</h3>
-          <div className={styles.conflictPreview}>
-            <div className={styles.conflictPane}>
+          <div className={panelStyles.conflictPreview}>
+            <div className={panelStyles.conflictPane}>
               <strong>この端末</strong>
               <p>{c.localItem.title}</p>
               <pre>{JSON.stringify(c.localItem.blocks, null, 2).slice(0, 1000)}</pre>
             </div>
-            <div className={styles.conflictPane}>
+            <div className={panelStyles.conflictPane}>
               <strong>別の端末</strong>
               <p>{c.remoteItem.title}</p>
               <pre>{JSON.stringify(c.remoteItem.blocks, null, 2).slice(0, 1000)}</pre>

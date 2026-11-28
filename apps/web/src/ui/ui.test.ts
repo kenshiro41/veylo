@@ -41,9 +41,9 @@ it("creates a local passkey-first vault, retries after cancel, and clears secret
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await expect
-    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
-    .toBeVisible();
+  const lockedHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
+  await expect.element(lockedHeading).toBeVisible();
+  await expect.element(lockedHeading).toHaveFocus();
   expect(document.body.textContent).not.toContain(key);
   expect(document.querySelector(".bn-editor")).toBeNull();
 });
@@ -184,4 +184,6 @@ it("avoids unintended initial focus on Gate while preserving keyboard Tab focus 
   const choiceHeading = page.getByRole("heading", { name: "どこで使いますか？", exact: true });
   await expect.element(choiceHeading).toBeVisible();
   await expect.element(choiceHeading).toHaveFocus();
+  await page.getByRole("button", { name: "戻る", exact: true }).click();
+  await expect.element(startHeading).toHaveFocus();
 });

@@ -33,7 +33,7 @@ import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
-import styles from "@/ui/settings/settings.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 
 export {
   DeviceApprovalBanner,

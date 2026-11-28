@@ -109,7 +109,7 @@ function useGateSetupModel(perform: ReturnType<typeof useAsyncAction>["perform"]
   };
 }
 
-function useGateModel() {
+function useGateModel(focusInitialHeading: boolean) {
   const step = useVault<GateStep>(gateStep);
   const hasBundle = useVault((state) => !!(state.pendingKeys || state.bundle));
   const hasLocalVault = useVault((state) => state.hasLocalVault);
@@ -121,14 +121,16 @@ function useGateModel() {
   const keyUpdate = useVault((state) => !!state.pendingKeys && !!state.bundle);
   const online = useSyncExternalStore(subscribeConnection, isOnline);
   const [view, setView] = useState<"main" | "choose" | "recover">("main");
-  const [initialStep] = useState(step);
-  const [navigated, setNavigated] = useState(false);
+  const viewKey = view === "main" ? step : view;
+  const [lastViewKey, setLastViewKey] = useState(viewKey);
+  const [focusOnMount, setFocusOnMount] = useState(focusInitialHeading);
+  if (viewKey !== lastViewKey) {
+    setLastViewKey(viewKey);
+    setFocusOnMount(true);
+  }
   const action = useAsyncAction();
   const setup = useGateSetupModel(action.perform);
-  const navigate = (next: "main" | "choose" | "recover") => {
-    setNavigated(true);
-    setView(next);
-  };
+  const navigate = (next: "main" | "choose" | "recover") => setView(next);
   const back = () => navigate("main");
   const signIn = () => action.perform(() => connect("login"));
   const unlockPasskey = () => action.perform(unlockWithPasskey);
@@ -139,7 +141,6 @@ function useGateModel() {
   const switchAccount = () => action.perform(closeLocalAccount, "", back);
   const openLocal = () => action.perform(() => openLocalAccount(), "", back);
   const confirmApproval = () => action.perform(checkApproval);
-  const focusOnMount = navigated || step !== initialStep;
   return {
     step,
     hasBundle,
@@ -206,12 +207,14 @@ export default function Gate({
   onRestore,
   linkNotice,
   showError,
+  focusInitialHeading = false,
 }: {
   onRestore: () => void;
   linkNotice?: string;
   showError: boolean;
+  focusInitialHeading?: boolean;
 }) {
-  const model = useGateModel();
+  const model = useGateModel(focusInitialHeading);
   const approvalNotice = useVault((state) => state.approvalNotice);
   const {
     step,

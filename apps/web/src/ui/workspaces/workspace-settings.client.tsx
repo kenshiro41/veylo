@@ -13,7 +13,7 @@ import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import { type Workspace } from "@veylo/shared";
-import styles from "@/ui/settings/settings.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
     useShallow((candidateState) => ({

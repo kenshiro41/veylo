@@ -2,7 +2,6 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Brand } from "@/ui/brand.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
-import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import styles from "@/ui/account/gate.module.css";
 
 export function GateHeader() {
@@ -16,7 +15,7 @@ export function GateHeader() {
 export function GateFooter() {
   return (
     <footer className={styles.footer}>
-      <IconTooltip name="shield" label="エンドツーエンド暗号化" />
+      <Icon name="shield" size={16} />
       <span>エンドツーエンド暗号化</span>
     </footer>
   );

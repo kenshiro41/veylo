@@ -75,10 +75,12 @@ function useVaultSubscriptions(
   queryClient: QueryClient,
   setPanel: Dispatch<SetStateAction<Panel>>,
   resetNotifications: () => void,
+  onLeaveOpen: () => void,
 ) {
   useEffect(
     () =>
       useVault.subscribe((state, previous) => {
+        if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
         if (shouldResetPanel(state, previous))
           setPanel((current) => resetPanelOnChange(current, state, previous));
         if (shouldClearQueryCache(previous, state)) {
@@ -87,7 +89,7 @@ function useVaultSubscriptions(
         } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
           queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
       }),
-    [queryClient, setPanel, resetNotifications],
+    [queryClient, setPanel, resetNotifications, onLeaveOpen],
   );
 }
 function VaultScreen({
@@ -96,12 +98,14 @@ function VaultScreen({
   panel,
   linkNotice,
   showError,
+  focusGateHeading,
 }: {
   dark: boolean;
   toggleDark: () => void;
   panel: (panel: Panel) => void;
   linkNotice?: string;
   showError: boolean;
+  focusGateHeading: boolean;
 }) {
   const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
@@ -115,7 +119,14 @@ function VaultScreen({
       </div>
     );
   if (phase !== "open")
-    return <Gate onRestore={handleRestore} linkNotice={linkNotice} showError={showError} />;
+    return (
+      <Gate
+        onRestore={handleRestore}
+        linkNotice={linkNotice}
+        showError={showError}
+        focusInitialHeading={focusGateHeading}
+      />
+    );
   return (
     <>
       <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />
@@ -172,10 +183,12 @@ function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
+  const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
   const notifications = useDeviceNotifications(queryClient);
-  useVaultSubscriptions(queryClient, setPanel, notifications.reset);
+  const markLeaveOpen = () => setFocusGateHeading(true);
+  useVaultSubscriptions(queryClient, setPanel, notifications.reset, markLeaveOpen);
   const onLocked = () => {
     queryClient.clear();
     notifications.reset();
@@ -209,6 +222,7 @@ function useAppModel(queryClient: QueryClient) {
     activeLink,
     dismissLink: dismiss,
     showError,
+    focusGateHeading,
     openDevices,
     notifications,
     showApprovalBanner,
@@ -229,6 +243,7 @@ function AppShell() {
     activeLink,
     dismissLink,
     showError,
+    focusGateHeading,
     openDevices,
     notifications,
     showApprovalBanner,
@@ -243,6 +258,7 @@ function AppShell() {
         panel={setPanel}
         linkNotice={linkNotice}
         showError={showError}
+        focusGateHeading={focusGateHeading}
       />
       {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
       {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}

@@ -10,7 +10,8 @@ import {
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
-import styles from "@/ui/settings/settings.module.css";
+import deviceStyles from "@/ui/devices/devices.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 
 function usePendingDeviceApproval() {
   const session = useVault((state) => state.session);
@@ -111,7 +112,7 @@ function PendingDeviceRecovery() {
             disabled={busy}
           />
         </Field>
-        <label className={styles.checkbox}>
+        <label className={deviceStyles.checkbox}>
           <input
             type="checkbox"
             checked={revokeOthers}

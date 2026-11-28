@@ -13,6 +13,7 @@ import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { formatVerificationCode } from "@veylo/shared";
+import surface from "@/ui/primitives/surface.module.css";
 import styles from "@/ui/settings/settings.module.css";
 
 function useRevocationRotation() {
@@ -47,8 +48,8 @@ export function RevocationRotationNotice({ onReview }: { onReview: () => void })
   const { needsPersonalRotation, workspaces } = useRevocationRotation();
   if (!needsPersonalRotation && !workspaces.length) return null;
   return (
-    <div className={styles.banner}>
-      <div className={styles.bannerBody}>
+    <div className={surface.banner}>
+      <div className={surface.bannerBody}>
         <h3>{needsPersonalRotation ? "端末を失効しました" : "個人保管庫の鍵を更新しました"}</h3>
         <p>
           {needsPersonalRotation
@@ -82,7 +83,7 @@ export function RevocationRotationPanel({
         <RotationSettings {...action} />
       ) : (
         <>
-          <h3 className={`${styles.sectionHeading} ${styles.sectionHeadingFirst}`}>
+          <h3 className={`${surface.sectionHeading} ${surface.sectionHeadingFirst}`}>
             所有するワークスペースの鍵を更新
           </h3>
           {rows.length ? (
@@ -91,7 +92,7 @@ export function RevocationRotationPanel({
                 ワークスペースを選び、「全員への共有を停止して鍵を更新」を実行してください。
                 メンバーと未使用の招待は失効します。必要なメンバーは新しいリンクで再招待してください。
               </p>
-              <div className={styles.actions}>
+              <div className={surface.actions}>
                 {rows.map(({ id, name, select }) => (
                   <Button key={id} label={name} disabled={action.busy} onClick={select} />
                 ))}
@@ -154,7 +155,7 @@ export function RotationSettings({
     useRotationSettingsModel({ busy, perform });
   return (
     <>
-      <h3 className={`${styles.sectionHeading} ${styles.sectionHeadingFirst}`}>
+      <h3 className={`${surface.sectionHeading} ${surface.sectionHeadingFirst}`}>
         個人保管庫の鍵をローテーション
       </h3>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
@@ -177,7 +178,7 @@ export function RotationSettings({
           </ul>
         </>
       )}
-      <div className={styles.actions}>
+      <div className={surface.actions}>
         {rotations?.map(({ id, submit }) => (
           <Button
             key={id}
