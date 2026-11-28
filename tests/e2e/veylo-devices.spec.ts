@@ -14,11 +14,13 @@ import {
 import { requireValue } from "../fixtures/required";
 import {
   api,
+  apiHeaders,
   approveDeviceFromLink,
   confirmDeviceApproval,
   copyDeviceApprovalLink,
   createVault,
   human,
+  newClientContext,
   openDeviceApprovalLink,
   passkey,
   register,
@@ -84,7 +86,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await newPage.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect(newPage.getByText("2個の有効なセッション", { exact: true })).toBeVisible();
   await newPage.getByRole("button", { name: "閉じる", exact: true }).click();
-  const anonymous = await browser.newContext();
+  const anonymous = await newClientContext(browser);
   const anon = await anonymous.newPage();
   await anon.goto("/");
   expect(await api(anon, "/keys")).toMatchObject({
@@ -96,11 +98,11 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     body: { error: "TURNSTILE_REQUIRED" },
   });
   const csrf = await page.request.post("/api/logout", {
-    headers: {
+    headers: apiHeaders({
       Origin: "https://evil.example",
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
-    },
+    }),
     data: {},
   });
   expect(csrf.status()).toBe(403);
@@ -218,7 +220,7 @@ async function approveSecondDevice(
   auth: { cdp: CDPSession; authenticatorId: string },
   page: Page,
 ) {
-  const second = await browser.newContext();
+  const second = await newClientContext(browser);
   const newPage = await second.newPage();
   await newPage.goto("/");
   await human(newPage);

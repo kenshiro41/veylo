@@ -15,6 +15,7 @@ import {
   copyDeviceApprovalLink,
   createVault,
   human,
+  newClientContext,
   passkey,
   registerFixtureHooks,
 } from "./veylo.fixture";
@@ -273,7 +274,7 @@ test("choosing a different account's passkey keeps this browser's approval", asy
   page,
   browser,
 }) => {
-  const other = await browser.newContext();
+  const other = await newClientContext(browser);
   const otherPage = await other.newPage();
   await otherPage.goto("/");
   await human(otherPage);
@@ -424,7 +425,7 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   const { credentials } = await firstAuth.cdp.send("WebAuthn.getCredentials", {
     authenticatorId: firstAuth.authenticatorId,
   });
-  const second = await browser.newContext();
+  const second = await newClientContext(browser);
   const secondPage = await second.newPage();
   await secondPage.goto("/");
   await human(secondPage);

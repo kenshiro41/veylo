@@ -7,6 +7,7 @@ import {
   chooseLocalVault,
   api,
   human,
+  newClientContext,
   passkey,
   register,
   unlockPasskey,
@@ -106,7 +107,7 @@ test("メモ専用保管庫の暗号化バックアップと復元", async ({ pa
   const download = await downloading;
   const path = await download.path();
   expect(path).toBeTruthy();
-  const clean = await browser.newContext();
+  const clean = await newClientContext(browser);
   const restored = await clean.newPage();
   await restored.goto("/");
   await restored.getByText("別の方法を使用", { exact: true }).click();

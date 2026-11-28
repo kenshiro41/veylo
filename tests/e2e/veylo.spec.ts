@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import {
   registerFixtureHooks,
+  apiHeaders,
   createVault,
   passkey,
   register,
@@ -121,7 +122,7 @@ test("Turnstileは未認証の認証・匿名APIを保護しつつ、有効な�
   for (const path of ["/auth/login/options", "/auth/register/verify", "/sync"]) {
     const response = await page.request.post(`/api${path}`, {
       data: {},
-      headers: { Origin: new URL("/", baseURL).origin, "X-Veylo-Request": "1" },
+      headers: apiHeaders({ Origin: new URL("/", baseURL).origin, "X-Veylo-Request": "1" }),
     });
     expect(response.status()).toBe(403);
     expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
@@ -132,11 +133,11 @@ test("Turnstileは未認証の認証・匿名APIを保護しつつ、有効な�
   const human = (await context.cookies()).find((cookie) => cookie.name === "veylo_human");
   expect(human).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
   await context.clearCookies({ name: "veylo_human" });
-  expect((await page.request.get("/api/me")).status()).toBe(200);
-  expect((await page.request.get("/api/keys")).status()).toBe(200);
+  expect((await page.request.get("/api/me", { headers: apiHeaders() })).status()).toBe(200);
+  expect((await page.request.get("/api/keys", { headers: apiHeaders() })).status()).toBe(200);
   const loginBlocked = await page.request.post("/api/auth/login/options", {
     data: {},
-    headers: { Origin: new URL("/", baseURL).origin, "X-Veylo-Request": "1" },
+    headers: apiHeaders({ Origin: new URL("/", baseURL).origin, "X-Veylo-Request": "1" }),
   });
   expect(loginBlocked.status()).toBe(403);
   expect(await loginBlocked.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
