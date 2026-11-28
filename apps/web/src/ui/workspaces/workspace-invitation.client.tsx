@@ -1,7 +1,7 @@
 import { joinWorkspace, useVault } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Modal } from "@/ui/vault-dialog.client";
 
 function useInvitationConfirmation(invitation: string, close: () => void) {
   const connected = useVault((state) => state.session?.approved);

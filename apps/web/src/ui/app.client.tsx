@@ -5,25 +5,27 @@ import { initPostHogErrorTracking } from "@/application/observability/error-trac
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
-import { Brand, ErrorNotice } from "@/ui/components.client";
+import { Brand } from "@/ui/brand.client";
 import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
 } from "@/ui/devices/devices.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
+import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle, useTheme } from "@/ui/hooks/use-app-lifecycle";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
-import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
+import { Icon } from "@/ui/primitives/icon";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
 import loadingStyles from "@/ui/loading.module.css";
+import iconStyles from "@/ui/primitives/icon-button.module.css";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
@@ -124,7 +126,7 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
   return (
     <button
       type="button"
-      className="gate-theme icon-button"
+      className={`gate-theme icon-button ${iconStyles.iconButton}`}
       aria-label="テーマ切り替え"
       onClick={toggleDark}
     >

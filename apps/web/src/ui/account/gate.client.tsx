@@ -15,11 +15,13 @@ import {
 } from "@/application/vault.client";
 import { SecretForm } from "@/ui/account/gate-secret-form.client";
 import { GateOptions, GateStory } from "@/ui/account/gate-views.client";
-import { Button } from "@/ui/button.client";
-import { ErrorNotice, Field, Modal } from "@/ui/components.client";
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
+import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { Icon } from "@/ui/icon";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Icon } from "@/ui/primitives/icon";
+import { Modal } from "@/ui/vault-dialog.client";
 
 type GateStep = "approval" | "new" | "passkey" | "migrate" | "pending-logout";
 function pendingBundle(state: ReturnType<typeof useVault.getState>) {

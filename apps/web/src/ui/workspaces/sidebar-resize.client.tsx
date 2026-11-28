@@ -1,6 +1,6 @@
 import { Separator } from "@ariakit/react";
 import { type ComponentProps, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import styles from "@/ui/sidebar-resize.module.css";
+import styles from "@/ui/workspaces/sidebar-resize.module.css";
 
 const storageKey = "veylo-sidebar-width";
 const minimum = 200;

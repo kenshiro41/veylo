@@ -7,13 +7,15 @@ import {
   lockVault,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
-import { Brand, IconButton, SecurityIcon } from "@/ui/components.client";
+import { Brand } from "@/ui/brand.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
-import { Icon } from "@/ui/icon";
 import { PageTree } from "@/ui/pages/page-tree.client";
 import { type Panel } from "@/ui/panel";
-import { SearchSelect } from "@/ui/select.client";
+import { IconButton } from "@/ui/primitives/icon-button.client";
+import { Icon } from "@/ui/primitives/icon";
+import { SearchSelect } from "@/ui/primitives/select.client";
+import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { type Item } from "@veylo/core";
 import { version as appVersion } from "../../../../../package.json";
 
@@ -137,7 +139,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
           {favorites ? (
             <span>お気に入り</span>
           ) : (
-            <SecurityIcon
+            <IconTooltip
               name="lock"
               label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
             />

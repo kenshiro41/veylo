@@ -103,24 +103,6 @@ textarea::placeholder {
   color: var(--muted);
   display: block;
 }
-.icon-button {
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  flex-shrink: 0;
-  color: var(--muted);
-}
-.icon-button:hover,
-.icon-button.active {
-  background: var(--wash);
-  color: var(--accent);
-}
-.icon-button.active svg {
-  fill: var(--wash);
-}
 .text-button {
   color: var(--accent);
   font-size: var(--text-sm);
@@ -132,40 +114,6 @@ textarea::placeholder {
 }
 .muted {
   color: var(--muted);
-}
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-bottom: var(--space-5);
-  color: var(--ink);
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.field input,
-.field select,
-.field textarea {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: var(--space-3);
-  min-height: 44px;
-  font-size: var(--text-base);
-  color: var(--ink);
-  width: 100%;
-  font-weight: 400;
-}
-.field textarea {
-  resize: vertical;
-  line-height: 1.8;
-}
-.field > span {
-  font-size: var(--text-sm);
-}
-.field input:focus,
-.field select:focus,
-.field textarea:focus {
-  border-color: var(--accent);
 }
 .form-hint {
   display: flex;
@@ -931,28 +879,6 @@ textarea::placeholder {
   color: var(--muted);
   margin: 0 0 10px;
 }
-.modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-.modal h2 {
-  font-size: 18px;
-  font-weight: 500;
-  margin: 0;
-}
-.modal h3 {
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.modal p {
-  font-size: var(--text-sm);
-  line-height: 1.9;
-  color: var(--muted);
-  margin: 0 0 var(--space-4);
-}
 .modal-actions {
   display: flex;
   align-items: center;
@@ -1384,7 +1310,6 @@ textarea::placeholder {
   }
 }
 @media (pointer: coarse) {
-  .icon-button,
   .sidebar-section-title .icon-button,
   .document-topline .icon-button {
     width: 44px;

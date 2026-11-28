@@ -14,18 +14,19 @@ import {
   retryLocalSaves,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
-import { SecurityIcon } from "@/ui/components.client";
 import Document from "@/ui/editor/document.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
-import { Icon } from "@/ui/icon";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type Panel } from "@/ui/panel";
+import { Icon } from "@/ui/primitives/icon";
+import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
 import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
-import styles from "@/ui/primitives.module.css";
+import iconStyles from "@/ui/primitives/icon-button.module.css";
+import styles from "@/ui/workspaces/sync-status.module.css";
 
 type WorkspaceProps = {
   dark: boolean;
@@ -84,7 +85,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
     <button
       ref={menuButton}
       type="button"
-      className="icon-button"
+      className={`icon-button ${iconStyles.iconButton}`}
       aria-label="メニュー"
       aria-controls="workspace-sidebar"
       aria-expanded={menuOpen}
@@ -101,7 +102,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
             <button
               ref={closeButton}
               type="button"
-              className="icon-button"
+              className={`icon-button ${iconStyles.iconButton}`}
               aria-label="メニューを閉じる"
               onClick={closeMenu}
             >
@@ -159,7 +160,7 @@ function WorkspaceDocument({
       <header className="topbar">
         <div className="breadcrumbs">
           {menuTrigger}
-          <SecurityIcon
+          <IconTooltip
             name="lock"
             label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
           />
@@ -249,7 +250,7 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
     return (
       <PopoverProvider placement="bottom-end">
         <PopoverDisclosure
-          className="icon-button sync-status-trigger"
+          className={`icon-button sync-status-trigger ${iconStyles.iconButton}`}
           aria-label={`同期ステータス（${status.label}）`}
         >
           <Icon name={status.conflicts ? "alert" : status.icon} />

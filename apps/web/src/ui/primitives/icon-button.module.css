@@ -1,0 +1,25 @@
+.iconButton {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.iconButton:hover,
+.iconButton:global(.active) {
+  background: var(--wash);
+  color: var(--accent);
+}
+.iconButton:global(.active) svg {
+  fill: var(--wash);
+}
+
+@media (pointer: coarse) {
+  .iconButton {
+    width: 44px;
+    height: 44px;
+  }
+}

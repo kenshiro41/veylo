@@ -1,8 +1,8 @@
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { migrateLegacyLocalVault, openVault } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Field } from "@/ui/components.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 
 const secretLabels = {
   recover: {

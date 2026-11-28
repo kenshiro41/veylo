@@ -1,5 +1,5 @@
 import { type ComponentProps, type ReactNode } from "react";
-import styles from "@/ui/primitives.module.css";
+import styles from "@/ui/primitives/button.module.css";
 
 type ButtonProps = Omit<ComponentProps<"button">, "children"> & {
   label: string;

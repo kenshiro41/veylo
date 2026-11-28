@@ -9,13 +9,13 @@ import {
   updatePage,
   useVault,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { IconButton } from "@/ui/components.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
-import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
-import { SearchSelect, TagSelect } from "@/ui/select.client";
+import { Button } from "@/ui/primitives/button.client";
+import { IconButton } from "@/ui/primitives/icon-button.client";
+import { Icon } from "@/ui/primitives/icon";
+import { SearchSelect, TagSelect } from "@/ui/primitives/select.client";
 import { orderedPages, type Item } from "@veylo/core";
 const Editor = lazy(() => import("@/ui/editor/editor.client"));
 const emptyTags: string[] = [];

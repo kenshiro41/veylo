@@ -15,8 +15,6 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Field } from "@/ui/components.client";
 import {
   DeviceApprovalConfirmation,
   DevicePairing,
@@ -28,7 +26,9 @@ import {
   PasskeySettings,
 } from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { Icon } from "@/ui/icon";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Icon } from "@/ui/primitives/icon";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";

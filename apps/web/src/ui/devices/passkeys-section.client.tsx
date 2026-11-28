@@ -8,9 +8,9 @@ import {
   revokePasskey,
   useVault,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Field } from "@/ui/components.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type PasskeySummary } from "@veylo/shared";

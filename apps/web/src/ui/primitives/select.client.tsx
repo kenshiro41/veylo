@@ -8,8 +8,8 @@ import {
   useComboboxStore,
 } from "@ariakit/react";
 import { type ComponentProps, useId, useState } from "react";
-import { Icon } from "@/ui/icon";
-import styles from "@/ui/primitives.module.css";
+import { Icon } from "@/ui/primitives/icon";
+import styles from "@/ui/primitives/select.module.css";
 
 type Option = { value: string; label: string };
 type SearchProps = {

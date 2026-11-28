@@ -9,13 +9,13 @@ import {
   resolve,
   report,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";
+import { Button } from "@/ui/primitives/button.client";
 import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
+import { Modal } from "@/ui/vault-dialog.client";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
   panel,

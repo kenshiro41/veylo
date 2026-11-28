@@ -8,9 +8,9 @@ import {
   renameWorkspace,
   joinWorkspace,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Field } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import { type Workspace } from "@veylo/shared";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {

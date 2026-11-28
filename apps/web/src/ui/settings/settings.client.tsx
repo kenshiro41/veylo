@@ -12,14 +12,15 @@ import {
   estimateLocalBackupSize,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Modal, Field } from "@/ui/components.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
-import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Icon } from "@/ui/primitives/icon";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
+import { Modal } from "@/ui/vault-dialog.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { version as appVersion } from "../../../../../package.json";
 const settingsSections = [

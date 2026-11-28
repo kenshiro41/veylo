@@ -1,0 +1,16 @@
+.popup {
+  z-index: var(--layer-popover);
+  color: var(--ink);
+  background: var(--paper);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 20px #0002;
+}
+
+.popup {
+  padding: var(--space-1);
+  max-width: calc(100vw - 16px);
+  max-height: var(--popover-available-height, 50dvh);
+  overflow: auto;
+  font-size: var(--text-sm);
+}

@@ -7,8 +7,8 @@ import { useVault } from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
-import { SearchSelect } from "@/ui/select.client";
-import type * as Selectors from "@/ui/select.client";
+import { SearchSelect } from "@/ui/primitives/select.client";
+import type * as Selectors from "@/ui/primitives/select.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
 const counters = vi.hoisted(() => ({
@@ -16,7 +16,7 @@ const counters = vi.hoisted(() => ({
   pageTree: 0,
   sidebar: 0,
 }));
-vi.mock("@/ui/select.client", async (importOriginal) => {
+vi.mock("@/ui/primitives/select.client", async (importOriginal) => {
   const original = await importOriginal<typeof Selectors>();
   return {
     ...original,

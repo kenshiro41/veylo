@@ -29,7 +29,7 @@ import {
   markPageDirty,
 } from "@/application/vault.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
-import { Icon } from "@/ui/icon";
+import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
 import editorStyles from "@/ui/editor/editor.css?url";
 

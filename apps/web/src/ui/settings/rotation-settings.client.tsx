@@ -7,10 +7,11 @@ import {
   switchWorkspace,
   useVault,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Modal } from "@/ui/vault-dialog.client";
 import { formatVerificationCode } from "@veylo/shared";
 
 function useRevocationRotation() {

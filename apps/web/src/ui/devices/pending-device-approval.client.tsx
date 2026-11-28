@@ -7,9 +7,9 @@ import {
   renewDeviceApproval,
   useVault,
 } from "@/application/vault.client";
-import { Button } from "@/ui/button.client";
-import { Field } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 
 function usePendingDeviceApproval() {
   const session = useVault((state) => state.session);
