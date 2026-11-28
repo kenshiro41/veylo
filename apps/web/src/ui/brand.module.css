@@ -9,22 +9,12 @@
   color: var(--ink);
 }
 
-.compact {
-  font-size: 1.125rem;
-  gap: var(--space-2);
-}
-
 .mark {
   width: 28px;
   height: 28px;
   display: block;
   flex-shrink: 0;
   border-radius: var(--radius-sm);
-}
-
-.compact .mark {
-  width: 24px;
-  height: 24px;
 }
 
 .dot {
