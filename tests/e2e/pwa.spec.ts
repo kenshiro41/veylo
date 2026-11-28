@@ -339,38 +339,31 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
     ).toBeVisible();
     await page.evaluate(async (evictedCache) => {
       const registration = await navigator.serviceWorker.ready;
-      const waitActivated = async (worker: ServiceWorker | null) => {
-        if (!worker) return;
-        if (worker.state === "activated") return;
-        if (worker.state === "redundant")
-          throw new Error("Updated service worker became redundant during activation");
-        await new Promise<void>((resolveActivated, rejectActivated) => {
-          const onStateChange = () => {
-            if (worker.state === "activated") {
-              worker.removeEventListener("statechange", onStateChange);
-              resolveActivated();
-            } else if (worker.state === "redundant") {
-              worker.removeEventListener("statechange", onStateChange);
-              rejectActivated(
-                new Error("Updated service worker became redundant during activation"),
-              );
-            }
-          };
-          worker.addEventListener("statechange", onStateChange);
-          onStateChange();
-        });
-      };
-      await waitActivated(registration.installing ?? registration.waiting ?? registration.active);
-      if (registration.waiting) throw new Error("Updated service worker is still waiting");
-      if (!navigator.serviceWorker.controller) {
-        await new Promise<void>((resolveController) => {
-          navigator.serviceWorker.addEventListener("controllerchange", () => resolveController(), {
-            once: true,
-          });
-        });
-      }
-      if (navigator.serviceWorker.controller?.state !== "activated")
-        throw new Error("Controller service worker is not activated");
+      const worker = registration.installing ?? registration.waiting ?? registration.active;
+      if (!worker) throw new Error("Expected an updated service worker");
+      await new Promise<void>((resolveActivated, rejectActivated) => {
+        const onChange = () => {
+          if (worker.state === "redundant") {
+            cleanup();
+            rejectActivated(new Error("Updated service worker became redundant during activation"));
+          } else if (
+            worker.state === "activated" &&
+            navigator.serviceWorker.controller === worker
+          ) {
+            cleanup();
+            resolveActivated();
+          }
+        };
+        const cleanup = () => {
+          worker.removeEventListener("statechange", onChange);
+          navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+        };
+        worker.addEventListener("statechange", onChange);
+        navigator.serviceWorker.addEventListener("controllerchange", onChange);
+        onChange();
+      });
+      if (registration.active !== worker || registration.waiting)
+        throw new Error("Updated service worker is not the active generation");
       const names = await caches.keys();
       if (names.includes(evictedCache))
         throw new Error(`Expected old cache ${evictedCache} to be deleted after activation`);
