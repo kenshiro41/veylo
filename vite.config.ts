@@ -61,18 +61,6 @@ export default defineConfig({
     },
     projects: [
       {
-        test: {
-          name: "logic",
-          environment: "node",
-          testTimeout: 30000,
-          include: [
-            "packages/{auth,core,shared}/src/**/*.test.ts",
-            "apps/api/src/devices/device-name.test.ts",
-            "scripts/css-modules.test.ts",
-          ],
-        },
-      },
-      {
         resolve: { alias: { "@": webAlias } },
         test: {
           name: "node",

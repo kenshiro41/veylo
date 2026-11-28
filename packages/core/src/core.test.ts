@@ -1,5 +1,5 @@
+import { expect, it } from "bun:test";
 import * as v from "valibot";
-import { expect, it } from "vitest";
 import type { Item } from "./index";
 import {
   assertParent,
