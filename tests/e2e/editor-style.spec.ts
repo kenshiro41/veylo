@@ -71,7 +71,7 @@ test.describe("スマートフォンのブロック追加", () => {
     await expect(input).toHaveAttribute("accept", "image/*");
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      panel.locator(".editor-attachment-picker").tap(),
+      panel.getByText("画像をアップロード", { exact: true }).tap(),
     ]);
     await chooser.setFiles({
       name: "toolbar.png",
@@ -90,7 +90,7 @@ test.describe("スマートフォンのブロック追加", () => {
     await toolbar.getByRole("button", { name: "画像を置換", exact: true }).tap();
     const replacement = page.locator(".bn-ak-panel-popover .bn-panel");
     await expect(replacement).toHaveCSS("background-color", editorBackground);
-    await expect(replacement.locator(".editor-attachment-picker")).toBeVisible();
+    await expect(replacement.getByText("画像をアップロード", { exact: true })).toBeVisible();
   });
 });
 
@@ -176,4 +176,122 @@ test("ツールバーと色メニューに不要なスクロールバーを出�
     expect(surface.background).not.toBe(surface.color);
     await page.keyboard.press("Escape");
   }
+});
+
+test("日本語IME入力・リンク編集・チェックリスト・トグル操作が動作する", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
+
+  await page.locator(".bn-trailing-block").click();
+  await expect(page.getByLabel("ページ本文")).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", {
+    text: "にほんご",
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  await cdp.send("Input.insertText", { text: "日本語入力テスト" });
+  const imeLine = page.getByText("日本語入力テスト", { exact: true });
+  await expect(imeLine).toBeVisible();
+
+  await imeLine.click({ clickCount: 3 });
+  await page.getByRole("button", { name: "リンク", exact: true }).click();
+  const popover = page.locator(".bn-form-popover");
+  await expect(popover).toBeVisible();
+  const urlInput = popover.getByPlaceholder("URLを編集");
+  await urlInput.fill("https://example.org/veylo");
+  await urlInput.press("Enter");
+  await expect(page.getByRole("link", { name: "日本語入力テスト", exact: true })).toHaveAttribute(
+    "href",
+    "https://example.org/veylo",
+  );
+
+  const todo = page.getByRole("checkbox", { name: "完了のタスク", exact: true });
+  await todo.click();
+  await expect(todo).not.toBeChecked();
+  await todo.click();
+  await expect(todo).toBeChecked();
+
+  const toggleButton = page.locator(".bn-toggle-button").first();
+  await toggleButton.click();
+  await expect(page.getByText("詳細の内容", { exact: true })).toBeHidden();
+  await toggleButton.click();
+  await expect(page.getByText("詳細の内容", { exact: true })).toBeVisible();
+});
+
+test("ポインター操作で画像・表のサイズ変更とブロック並び替えができる", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
+
+  const image = page.locator(".bn-editor .bn-visual-media").first();
+  await image.scrollIntoViewIfNeeded();
+  const beforeImage = await image.boundingBox();
+  if (!beforeImage) throw new Error("Missing image bounds");
+  await image.hover();
+  const resizeHandle = page.locator(".bn-editor .bn-resize-handle").last();
+  await expect(resizeHandle).toBeVisible();
+  const handleBox = await resizeHandle.boundingBox();
+  if (!handleBox) throw new Error("Missing resize handle bounds");
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x - 150, handleBox.y + handleBox.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await image.boundingBox())?.width ?? Number.POSITIVE_INFINITY)
+    .toBeLessThan(beforeImage.width - 50);
+
+  const firstHeader = page.locator(".bn-editor table th").first();
+  await firstHeader.scrollIntoViewIfNeeded();
+  const beforeCell = await firstHeader.boundingBox();
+  if (!beforeCell) throw new Error("Missing table header bounds");
+  await page.mouse.move(beforeCell.x + beforeCell.width - 1, beforeCell.y + beforeCell.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    beforeCell.x + beforeCell.width + 80,
+    beforeCell.y + beforeCell.height / 2,
+    { steps: 8 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await firstHeader.boundingBox())?.width ?? 0)
+    .toBeGreaterThan(beforeCell.width + 40);
+
+  const targetBlock = page.getByText("完了のタスク", { exact: true });
+  const quote = page.getByText("引用文の読みやすさを確認します。", { exact: true });
+  await targetBlock.scrollIntoViewIfNeeded();
+  await expect(targetBlock).toBeInViewport();
+  await expect(quote).toBeInViewport();
+  const quoteBox = await quote.boundingBox();
+  if (!quoteBox) throw new Error("Missing quote bounds");
+  await page.mouse.move(quoteBox.x + 40, quoteBox.y + quoteBox.height / 2);
+  const dragHandle = page.locator('.bn-side-menu [draggable="true"]');
+  await expect(dragHandle).toBeVisible();
+  const dragBox = await dragHandle.boundingBox();
+  if (!dragBox) throw new Error("Missing drag handle bounds");
+  // Move horizontally along the same block row so hover stays on quote before dragging.
+  await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
+  await dragHandle.dragTo(targetBlock, { targetPosition: { x: 40, y: 2 }, steps: 10 });
+  await expect
+    .poll(async () => {
+      const moved = await quote.boundingBox();
+      const target = await targetBlock.boundingBox();
+      return moved && target ? moved.y < target.y : false;
+    })
+    .toBe(true);
+});
+
+test("reduced-motion指定時はネストブロックのインデント線transitionを無効化する", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openSample(page);
+
+  const indentTransition = await page
+    .locator(".bn-block-group .bn-block-group .bn-block-outer")
+    .first()
+    .evaluate((el) => getComputedStyle(el, "::before").transitionProperty);
+  expect(indentTransition).toBe("none");
 });
