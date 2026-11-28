@@ -127,6 +127,35 @@ export async function loginWithPasskey(options?: {
   }
 }
 
+export class RegistrationIncompleteError extends Error {
+  constructor() {
+    super("パスキーの作成後に登録が完了しませんでした。既存の登録状態を確認してください");
+  }
+}
+
+type PreparedRegistration = Parameters<typeof api.v1.auth.register.verify>[0];
+
+async function verifyRegistration(
+  body: PreparedRegistration,
+  signal?: AbortSignal,
+  retryUntil?: number,
+) {
+  try {
+    return await api.v1.auth.register.verify(body, { signal, retryUntil });
+  } catch (error) {
+    if (!signal || signal.aborted) throw error;
+    // A lost response is not evidence that the server transaction failed.
+    const session = await api.v1.me(signal).catch(() => null);
+    if (
+      session?.userId === body.bundle.id &&
+      session.deviceId === body.deviceProof.deviceId &&
+      session.approved
+    )
+      return session;
+    throw error;
+  }
+}
+
 export async function registerPasskey(
   bundle: KeyBundle | undefined,
   prepare: (
@@ -138,27 +167,41 @@ export async function registerPasskey(
     deviceGrant: DeviceKeyGrant;
   }>,
   passkeyName?: string,
-  store?: LocalStore,
+  options?: { store?: LocalStore; signal?: AbortSignal },
 ) {
   if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
-  const options = await api.v1.auth.register.options({ bundleId: bundle.id });
+  const { store, signal } = options ?? {};
+  const registrationOptions = await api.v1.auth.register.options({ bundleId: bundle.id }, signal);
+  // The server's challenge cookie is valid for five minutes. The server remains authoritative.
+  const retryUntil = signal ? Date.now() + 300000 : undefined;
+  signal?.throwIfAborted();
   const response = await startRegistration({
-    optionsJSON: { ...options, extensions: { prf: {} } },
+    optionsJSON: { ...registrationOptions, extensions: { prf: {} } },
   });
-  const pair = await prepareDeviceIdentity(store, options.deviceId);
-  const credential = await optionalRegistrationPrf(response, options.rp.id);
-  const prepared = await prepare(credential, pair);
-  const deviceProof = await buildDeviceProof(pair, "register", options.challenge);
-  const session = await api.v1.auth.register.verify({
-    response: serverResponse(response),
-    bundle: prepared.bundle,
-    deviceProof,
-    recoveryPublicKey: prepared.recoveryPublicKey,
-    ...(passkeyName ? { passkeyName } : {}),
-    deviceGrant: prepared.deviceGrant,
-  });
-  if (store) await commitDeviceIdentity(store, pair);
-  return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
+  try {
+    signal?.throwIfAborted();
+    const pair = await prepareDeviceIdentity(store, registrationOptions.deviceId);
+    const credential = await optionalRegistrationPrf(response, registrationOptions.rp.id);
+    const prepared = await prepare(credential, pair);
+    const deviceProof = await buildDeviceProof(pair, "register", registrationOptions.challenge);
+    const session = await verifyRegistration(
+      {
+        response: serverResponse(response),
+        bundle: prepared.bundle,
+        deviceProof,
+        recoveryPublicKey: prepared.recoveryPublicKey,
+        ...(passkeyName ? { passkeyName } : {}),
+        deviceGrant: prepared.deviceGrant,
+      },
+      signal,
+      retryUntil,
+    );
+    if (store) await commitDeviceIdentity(store, pair);
+    return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
+  } catch (error) {
+    if (signal) throw new RegistrationIncompleteError();
+    throw error;
+  }
 }
 
 async function optionalRegistrationPrf(

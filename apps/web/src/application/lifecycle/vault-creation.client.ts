@@ -4,7 +4,11 @@ import {
   saveAccountLabel,
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
-import { registerPasskey, withSessionChange } from "@/application/account/passkeys.client";
+import {
+  RegistrationIncompleteError,
+  registerPasskey,
+  withSessionChange,
+} from "@/application/account/passkeys.client";
 import {
   commitDeviceIdentity,
   createSelfDeviceGrant,
@@ -52,11 +56,27 @@ export class VaultCreation {
     this.runtime.lockChannel?.postMessage("session");
   };
 
-  createSyncedVault = async (recoveryKey: string, passkeyName?: string, accountLabel?: string) => {
+  createSyncedVault = async (
+    recoveryKey: string,
+    passkeyName?: string,
+    accountLabel?: string,
+    signal?: AbortSignal,
+  ) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
-    await withSessionChange(() =>
-      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName, accountLabel)),
-    );
+    let registered = false;
+    try {
+      await withSessionChange(() =>
+        this.createInitialVault(async () => {
+          signal?.throwIfAborted();
+          const result = await this.registerNewVault(recoveryKey, passkeyName, accountLabel, signal);
+          registered = true;
+          return result;
+        }),
+      );
+    } catch (error) {
+      if (registered && signal) throw new RegistrationIncompleteError();
+      throw error;
+    }
     this.runtime.lockChannel?.postMessage("session");
     this.actions().syncInBackground();
   };
@@ -95,7 +115,12 @@ export class VaultCreation {
     }
   }
 
-  private async registerNewVault(recoveryKey: string, passkeyName?: string, accountLabel?: string) {
+  private async registerNewVault(
+    recoveryKey: string,
+    passkeyName?: string,
+    accountLabel?: string,
+    signal?: AbortSignal,
+  ) {
     const initial = await setupVault(recoveryKey);
     try {
       const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
@@ -125,9 +150,10 @@ export class VaultCreation {
           };
         },
         passkeyName,
+        { signal },
       );
       if (session.userId !== initial.bundle.id || !session.approved)
-        throw new Error("登録したアカウントを確認できませんでした");
+        throw new RegistrationIncompleteError();
       const localPasskey = prfState.enabled
         ? extractLocalPasskeyRecord(registration, passkeyName)
         : undefined;

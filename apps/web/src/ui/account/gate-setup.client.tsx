@@ -1,6 +1,7 @@
-import { type ChangeEvent, useEffect, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { RegistrationIncompleteError } from "@/application/account/passkeys.client";
 import { createLocalVault, createSyncedVault } from "@/application/vault.client";
-import { InlineTurnstileSlot, isTurnstileFailure } from "@/ui/account/turnstile.client";
+import { InlineTurnstileSlot } from "@/ui/account/turnstile.client";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
@@ -29,34 +30,40 @@ function useSetupClearance(kind: Setup["kind"]) {
     setStatus("checking");
     setAttempt((current) => current + 1);
   };
-  const invalidate = () => setStatus("failed");
-  return { status, retry, invalidate };
+  return { status, retry };
 }
 
 function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, close: () => void) {
   const [passkeyLabel, setPasskeyLabel] = useState("");
   const clearance = useSetupClearance(setup.kind);
+  const [incomplete, setIncomplete] = useState(false);
+  const registration = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => registration.current?.abort(), []);
   const changePasskeyLabel = (event: ChangeEvent<HTMLInputElement>) =>
     setPasskeyLabel(event.target.value);
   const finishSetup = () => {
-    if (clearance.status !== "ready") return;
+    if (clearance.status !== "ready" || incomplete) return;
     const label = passkeyLabel.trim() || undefined;
     return action.perform(
       async () => {
         if (setup.kind === "local")
           return createLocalVault(setup.recoveryKey, { passkeyName: label, accountLabel: label });
+        const controller = new AbortController();
+        registration.current = controller;
         try {
-          await createSyncedVault(setup.recoveryKey, label, label);
+          await createSyncedVault(setup.recoveryKey, label, label, controller.signal);
         } catch (error) {
-          if (isTurnstileFailure(error)) clearance.invalidate();
+          if (error instanceof RegistrationIncompleteError) setIncomplete(true);
           throw error;
+        } finally {
+          registration.current = undefined;
         }
       },
       "",
       close,
     );
   };
-  return { clearance, passkeyLabel, changePasskeyLabel, finishSetup };
+  return { clearance, passkeyLabel, changePasskeyLabel, finishSetup, incomplete };
 }
 
 export function GateSetupDialog({
@@ -68,7 +75,7 @@ export function GateSetupDialog({
   action: ReturnType<typeof useAsyncAction>;
   close: () => void;
 }) {
-  const { clearance, passkeyLabel, changePasskeyLabel, finishSetup } = useSetupForm(
+  const { clearance, passkeyLabel, changePasskeyLabel, finishSetup, incomplete } = useSetupForm(
     setup,
     action,
     close,
@@ -94,11 +101,17 @@ export function GateSetupDialog({
           <Button label="安全確認を再試行" onClick={clearance.retry} disabled={action.busy} />
         </>
       )}
+      {incomplete && (
+        <p role="status">
+          パスキーの登録状態を確認するため、画面を閉じて既存アカウントでログインしてください。
+          登録されていないことを確認できた場合は、認証器に残ったパスキーを削除してから新規登録してください。
+        </p>
+      )}
       <Button
         label="保管したのでパスキーを設定"
         variant="primary"
         busy={action.busy}
-        disabled={clearance.status !== "ready"}
+        disabled={clearance.status !== "ready" || incomplete}
         onClick={finishSetup}
       />
     </Modal>

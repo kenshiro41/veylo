@@ -2,7 +2,14 @@ import { createContext, type ReactNode, useContext, useEffect, useRef, useState 
 import { createPortal } from "react-dom";
 import { Button } from "@/ui/primitives/button.client";
 import { Modal } from "@/ui/vault-dialog.client";
-import { ApiError, api, setTurnstileHandler } from "@veylo/api-client";
+import { api, setTurnstileHandler } from "@veylo/api-client";
+import {
+  type Challenge,
+  type ChallengeView,
+  TurnstileCoordinator,
+  cancelled,
+  failed,
+} from "@/ui/account/turnstile-coordinator.client";
 
 interface Turnstile {
   render(
@@ -27,28 +34,6 @@ declare global {
   }
 }
 
-class TurnstileError extends Error {}
-
-export function isTurnstileFailure(error: unknown) {
-  return (
-    error instanceof TurnstileError ||
-    (error instanceof ApiError &&
-      error.status === 403 &&
-      typeof error.data === "object" &&
-      error.data !== null &&
-      "error" in error.data &&
-      error.data.error === "TURNSTILE_REQUIRED")
-  );
-}
-
-type Challenge = {
-  sitekey: string;
-  signal: AbortSignal;
-  resolve: () => void;
-  reject: (error: Error) => void;
-};
-const cancelled = () => new TurnstileError("安全確認を中止しました");
-const failed = () => new TurnstileError("安全確認に失敗しました。もう一度お試しください");
 let loading: Promise<void> | undefined;
 
 function loadTurnstile() {
@@ -95,39 +80,16 @@ function loadScript() {
 }
 
 function useTurnstileChallenge() {
-  const [challenge, setChallenge] = useState<Challenge>();
-  const pending = useRef<Promise<void> | undefined>(undefined);
-  const active = useRef<Challenge | undefined>(undefined);
+  const [view, setView] = useState<ChallengeView>();
+  const [coordinator] = useState(() => new TurnstileCoordinator(setView));
   useEffect(() => {
-    const unregister = setTurnstileHandler((sitekey) => {
-      if (pending.current) return pending.current;
-      const controller = new AbortController();
-      pending.current = new Promise<void>((resolve, reject) => {
-        const settle = (error?: Error) => {
-          if (controller.signal.aborted) return;
-          active.current = undefined;
-          pending.current = undefined;
-          controller.abort();
-          setChallenge(undefined);
-          if (error) reject(error);
-          else resolve();
-        };
-        active.current = {
-          sitekey,
-          signal: controller.signal,
-          resolve: () => settle(),
-          reject: settle,
-        };
-        setChallenge(active.current);
-      });
-      return pending.current;
-    });
+    const unregister = setTurnstileHandler(coordinator.wait);
     return () => {
       unregister();
-      active.current?.reject(cancelled());
+      coordinator.dispose();
     };
-  }, []);
-  return { challenge, active };
+  }, [coordinator]);
+  return { view, retry: coordinator.retry };
 }
 
 const InlineTargetContext = createContext<((element: HTMLDivElement | null) => void) | null>(null);
@@ -138,35 +100,42 @@ export function InlineTurnstileSlot() {
   return <div ref={attach} />;
 }
 
-function useInlineTarget(active: ReturnType<typeof useTurnstileChallenge>["active"]) {
-  const [target, setTarget] = useState<HTMLDivElement | null>(null);
-  const current = useRef<HTMLDivElement | null>(null);
-  const [attach] = useState(() => (element: HTMLDivElement | null) => {
-    if (!element && current.current) active.current?.reject(cancelled());
-    current.current = element;
-    setTarget(element);
-  });
-  return { target, attach };
-}
-
 export default function TurnstileChallenge({ children }: { children?: ReactNode }) {
-  const { challenge, active } = useTurnstileChallenge();
-  const { target, attach } = useInlineTarget(active);
+  const { view, retry } = useTurnstileChallenge();
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return (
-    <InlineTargetContext.Provider value={attach}>
-      {challenge && <ChallengePresentation challenge={challenge} target={target} />}
+    <InlineTargetContext.Provider value={setTarget}>
+      {view && <ChallengePresentation view={view} target={target} retry={retry} />}
       {children}
     </InlineTargetContext.Provider>
   );
 }
 
 function ChallengePresentation({
-  challenge,
+  view,
   target,
+  retry,
 }: {
-  challenge: Challenge;
+  view: ChallengeView;
   target: HTMLDivElement | null;
+  retry: () => void;
 }) {
+  if (view.kind === "retry") {
+    const content = (
+      <>
+        <p role="status">{view.message}</p>
+        <Button label="安全確認を再試行" onClick={retry} />
+      </>
+    );
+    return target ? (
+      createPortal(content, target)
+    ) : (
+      <Modal title="安全確認" close={retry} dismissible={false}>
+        {content}
+      </Modal>
+    );
+  }
+  const { challenge } = view;
   const close = () => challenge.reject(cancelled());
   if (target)
     return createPortal(
@@ -237,7 +206,13 @@ function useTurnstileWidgetModel(challenge: Challenge, compact: boolean) {
   return { container };
 }
 
-function TurnstileWidget({ challenge, compact = false }: { challenge: Challenge; compact?: boolean }) {
+function TurnstileWidget({
+  challenge,
+  compact = false,
+}: {
+  challenge: Challenge;
+  compact?: boolean;
+}) {
   const { container } = useTurnstileWidgetModel(challenge, compact);
   return <div ref={container} aria-label="Cloudflare Turnstile" />;
 }

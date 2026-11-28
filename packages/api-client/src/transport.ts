@@ -1,5 +1,8 @@
-let turnstileHandler: ((sitekey: string) => Promise<void>) | undefined;
-export function setTurnstileHandler(handler: (sitekey: string) => Promise<void>) {
+export type TurnstileWait = { signal?: AbortSignal; retryUntil?: number };
+type TurnstileHandler = (sitekey: string, wait: TurnstileWait) => Promise<void>;
+
+let turnstileHandler: TurnstileHandler | undefined;
+export function setTurnstileHandler(handler: TurnstileHandler) {
   turnstileHandler = handler;
   return () => {
     if (turnstileHandler === handler) turnstileHandler = undefined;
@@ -38,8 +41,10 @@ export async function request(
   path: string,
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
-  signal?: AbortSignal,
+  options?: AbortSignal | TurnstileWait,
 ): Promise<unknown> {
+  const wait = options instanceof AbortSignal ? { signal: options } : (options ?? {});
+  const { signal } = wait;
   const init: RequestInit = {
     method,
     credentials: "same-origin",
@@ -58,16 +63,17 @@ export async function request(
     return { response, data };
   };
   let { response, data } = await send();
-  if (
+  while (
     path !== "/turnstile/verify" &&
     response.status === 403 &&
     turnstileChallenge(data) &&
     turnstileHandler
   ) {
     signal?.throwIfAborted();
-    await turnstileHandler(data.sitekey);
+    await turnstileHandler(data.sitekey, wait);
     signal?.throwIfAborted();
     ({ response, data } = await send());
+    if (wait.retryUntil === undefined) break;
   }
   if (!response.ok) throw new ApiError(response.status, data);
   return data;

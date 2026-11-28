@@ -324,7 +324,7 @@ export class VaultAccountAuth {
         }
       },
       passkeyName,
-      existingStore,
+      { store: existingStore },
     );
     this.runtime.sealedVak = nextSealedVak;
     const localRecord = prfState.enabled
