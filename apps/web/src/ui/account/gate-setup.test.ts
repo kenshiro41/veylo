@@ -42,7 +42,7 @@ function installServer(initialClearance = false, verification?: Promise<void>) {
       cleared = true;
       return Response.json({ ok: true });
     }
-    if (path === "/api/turnstile/status" || path === "/api/logout")
+    if (path === "/api/turnstile/status")
       return cleared ? Response.json({ ok: true }) : challengeResponse();
     return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
   });
@@ -138,19 +138,27 @@ it("does not require clearance to prepare a local vault", async () => {
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/turnstile/"))).toHaveLength(0);
 });
 
-it("closing setup cancels its own status wait without cancelling another protected request", async () => {
-  installWidget();
-  const fetch = installServer();
+it("closing setup preserves verification already in flight for another status caller", async () => {
+  const instances = installWidget();
+  const verification = Promise.withResolvers<void>();
+  const fetch = installServer(false, verification.promise);
   await chooseSync();
-  await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
-  const other = api.v1.logout();
-  await expect.poll(() => fetch.mock.calls.some(([path]) => path === "/api/logout")).toBe(true);
-  await setupDialog().getByRole("button", { name: "閉じる", exact: true }).click();
+  const dialog = setupDialog();
+  await expect.element(dialog.getByRole("button", { name: "確認を完了" })).toBeVisible();
+  const other = api.v1.turnstile.status();
+  await expect
+    .poll(() => fetch.mock.calls.filter(([path]) => path === "/api/turnstile/status").length)
+    .toBe(2);
+  await dialog.getByRole("button", { name: "確認を完了" }).click();
+  await expect.element(dialog.getByText("安全確認を検証中…")).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "安全確認", exact: true });
-  await expect.element(modal.getByRole("button", { name: "確認を完了" })).toBeVisible();
-  await modal.getByRole("button", { name: "確認を完了" }).click();
+  await expect.element(modal.getByText("安全確認を検証中…")).toBeVisible();
+  expect(instances).toHaveLength(1);
+  verification.resolve();
   await expect(other).resolves.toBeUndefined();
   await expect.element(modal).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/turnstile/verify")).toHaveLength(1);
 });
 
 it("does not reopen a challenge for a status response received after closing setup", async () => {
@@ -193,5 +201,43 @@ it("cancels an in-flight widget verification when the last setup waiter closes",
   await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
   await expect.element(setupButton()).toBeDisabled();
   await setupDialog().getByRole("button", { name: "確認を完了" }).click();
+  await expect.element(setupButton()).toBeEnabled();
+});
+
+it("cancels a queued session lock before any registration options are requested", async () => {
+  const fetch = installServer(true);
+  const held = Promise.withResolvers<void>();
+  const acquired = Promise.withResolvers<void>();
+  const lock = navigator.locks.request("veylo-session", async () => {
+    acquired.resolve();
+    await held.promise;
+  });
+  await acquired.promise;
+  try {
+    await chooseSync();
+    await setupButton().click();
+    await expect
+      .poll(async () =>
+        (await navigator.locks.query()).pending?.some((entry) => entry.name === "veylo-session"),
+      )
+      .toBe(true);
+    await setupDialog().getByRole("button", { name: "登録準備を中止" }).click();
+    await expect
+      .element(setupDialog().getByRole("button", { name: "安全確認を再試行" }))
+      .toBeEnabled();
+    await expect.element(setupButton()).toBeDisabled();
+    await expect
+      .poll(async () =>
+        (await navigator.locks.query()).pending?.filter((entry) => entry.name === "veylo-session")
+          .length,
+      )
+      .toBe(0);
+  } finally {
+    held.resolve();
+    await lock;
+  }
+  await navigator.locks.request("veylo-session", () => {});
+  expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/auth/register/options");
+  await setupDialog().getByRole("button", { name: "安全確認を再試行" }).click();
   await expect.element(setupButton()).toBeEnabled();
 });

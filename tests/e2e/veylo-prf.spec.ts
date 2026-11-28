@@ -93,7 +93,7 @@ for (const phase of ["options", "verify"] as const) {
       const request = route.request();
       const headers = { ...request.headers(), "cf-connecting-ip": `test-${info.testId}` };
       if (!denied) firstBody = request.postData();
-      else expect(request.postData() === firstBody).toBe(true);
+      else if (phase === "verify") expect(request.postData() === firstBody).toBe(true);
       const response = await route.fetch({ headers });
       if (response.status() === 403) {
         denied++;
@@ -117,7 +117,18 @@ for (const phase of ["options", "verify"] as const) {
     await expect(confirm).toBeVisible();
     await expect(submit).toBeDisabled();
     await expect(page.getByRole("dialog")).toHaveCount(1);
-    if (phase === "verify") {
+    if (phase === "options") {
+      await dialog.getByRole("button", { name: "安全確認を中止", exact: true }).click();
+      await expect(dialog.getByRole("button", { name: "安全確認を再試行" })).toBeEnabled();
+      await expect(submit).toBeDisabled();
+      await expect(label).toHaveValue("テストPC");
+      const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+      expect(credentials).toHaveLength(0);
+      await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
+      await confirm.click();
+      await expect(submit).toBeEnabled();
+      await submit.click();
+    } else {
       for (const failure of [
         "安全確認を中止",
         "安全確認を失敗（テスト）",
@@ -132,8 +143,8 @@ for (const phase of ["options", "verify"] as const) {
         await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
         await expect(confirm).toBeVisible();
       }
+      await confirm.click();
     }
-    await confirm.click();
     await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
     expect(denied).toBe(1);
     expect(committed).toBe(1);

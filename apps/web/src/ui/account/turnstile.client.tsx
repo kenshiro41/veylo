@@ -105,7 +105,9 @@ export default function TurnstileChallenge({ children }: { children?: ReactNode 
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return (
     <InlineTargetContext.Provider value={setTarget}>
-      {view && <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />}
+      {view && (
+        <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />
+      )}
       {children}
     </InlineTargetContext.Provider>
   );
@@ -164,11 +166,14 @@ function useTurnstileWidgetModel(challenge: Challenge, compact: boolean) {
     let widget: string | undefined;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, challenge.signal]);
+    let submitted = false;
     const fail = () => {
-      if (!signal.aborted) challenge.reject(failed());
+      if (!signal.aborted && !submitted) challenge.reject(failed());
     };
     const verify = (token: string) => {
-      if (!signal.aborted) challenge.submit(token);
+      if (signal.aborted || submitted) return;
+      submitted = true;
+      challenge.submit(token);
     };
     const render = () => {
       if (signal.aborted || !container.current) return;

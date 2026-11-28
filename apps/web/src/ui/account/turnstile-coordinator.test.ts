@@ -5,9 +5,13 @@ import {
   cancelled,
 } from "@/ui/account/turnstile-coordinator.client";
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 function fixture() {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
   let view: ChallengeView | undefined;
   const coordinator = new TurnstileCoordinator((next) => {
     view = next;
@@ -29,7 +33,7 @@ it("pauses registration on failure and expires its wait without cancelling unrel
   const other = coordinator.wait("sitekey", {});
   await vi.advanceTimersByTimeAsync(1000);
   await rejected;
-  challenge().resolve();
+  challenge().submit("test-token");
   await expect(other).resolves.toBeUndefined();
   expect(view()).toBeUndefined();
 });
@@ -43,7 +47,7 @@ it("abandoning a paused registration releases its wait and leaves other callers 
   const other = coordinator.wait("sitekey", {});
   coordinator.abandon();
   await rejected;
-  challenge().resolve();
+  challenge().submit("test-token");
   await expect(other).resolves.toBeUndefined();
   expect(view()).toBeUndefined();
 });

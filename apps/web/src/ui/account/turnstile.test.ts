@@ -43,7 +43,7 @@ it("shares one verification between concurrent cloud requests and removes the wi
       : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
   });
   vi.stubGlobal("fetch", fetch);
-  const pending = Promise.all([api.v1.turnstile.status(), api.v1.logout()]);
+  const pending = Promise.all([api.v1.turnstile.status(), api.v1.turnstile.status()]);
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   expect(callbacks).toMatchObject({ sitekey: "sitekey", action: "api", language: "ja" });
   callbacks.callback("token");
@@ -56,7 +56,7 @@ it("allows cancelling the verification without retrying the protected request", 
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
   );
   vi.stubGlobal("fetch", fetch);
-  const rejected = expect(api.v1.logout()).rejects.toThrow("中止");
+  const rejected = expect(api.v1.turnstile.status()).rejects.toThrow("中止");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await rejected;
@@ -70,7 +70,7 @@ it("rejects a widget initialization failure without running the protected operat
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
   );
   vi.stubGlobal("fetch", fetch);
-  await expect(api.v1.logout()).rejects.toThrow("安全確認に失敗");
+  await expect(api.v1.turnstile.status()).rejects.toThrow("安全確認に失敗");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("rejects widget errors and unsuccessful server validation", async () => {
@@ -112,10 +112,10 @@ it("fails immediately without hanging when the Turnstile script loads without wi
     }
     return origAppend(node);
   });
-  await expect(api.v1.logout()).rejects.toThrow("安全確認に失敗");
+  await expect(api.v1.turnstile.status()).rejects.toThrow("安全確認に失敗");
   expect(attempts).toBe(1);
   expect(document.head.querySelector('script[src*="turnstile"]')).toBeNull();
-  const second = expect(api.v1.logout()).rejects.toThrow("中止");
+  const second = expect(api.v1.turnstile.status()).rejects.toThrow("中止");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   expect(attempts).toBe(2);
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
