@@ -8,6 +8,7 @@ AI コーディングエージェントおよび開発者向けの作業規約�
 - 設計判断と実装規約は [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) に従う。
 - Lint・型検査・整形などの自動検証可能な規約は、各設定ファイル（`.oxlintrc.json`、`tsconfig.json`、`vite.config.ts`）を正本とする。
 - UI デザインでは不要なセカンダリラベルや説明文を避け、レイアウトと構造で意味を伝える。
+- UI 変更前に既存の共通 UI・Story を確認し、共通 UI の契約や状態を変更する場合は対応する Story と関連テストを更新する。[デザインシステム](docs/DESIGN_SYSTEM.md) に従う。
 
 ## 探索と参照
 

@@ -13,8 +13,17 @@
       "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
     },
     "apps/web": {
-      "entry": ["src/router.tsx", "src/server.ts"],
-      "project": ["src/**/*.{ts,tsx}", "*.ts"]
+      "entry": [
+        "src/router.tsx",
+        "src/server.ts",
+        "storybook/main.ts",
+        "storybook/preview.tsx",
+        "storybook/vite.config.ts",
+        "storybook/playwright.config.ts",
+        "storybook/*.stories.tsx",
+        "storybook/*.spec.ts"
+      ],
+      "project": ["src/**/*.{ts,tsx}", "*.ts", "storybook/*.{ts,tsx}"]
     },
     "packages/*": {
       "includeEntryExports": true,
