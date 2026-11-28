@@ -21,10 +21,7 @@ const beforeEachFixture2 = async () => {
   await deleteAllAccountStores();
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);
-  useVault.setState(
-    { ...useVault.getInitialState(), accountId: initial.bundle.id, hasLocalVault: true },
-    true,
-  );
+  useVault.reset({ accountId: initial.bundle.id, hasLocalVault: true });
   await store.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(initial.recoveryKey);
   passkey.registration
@@ -39,7 +36,7 @@ const afterEachFixture3 = async () => {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.unstubAllGlobals();
 };
 export function registerFixtureHooks() {

@@ -77,20 +77,21 @@ function useVaultSubscriptions(
   resetNotifications: () => void,
   onLeaveOpen: () => void,
 ) {
-  useEffect(
-    () =>
-      useVault.subscribe((state, previous) => {
-        if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
-        if (shouldResetPanel(state, previous))
-          setPanel((current) => resetPanelOnChange(current, state, previous));
-        if (shouldClearQueryCache(previous, state)) {
-          queryClient.clear();
-          resetNotifications();
-        } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
-          queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
-      }),
-    [queryClient, setPanel, resetNotifications, onLeaveOpen],
-  );
+  useEffect(() => {
+    let last = useVault.getState();
+    return useVault.subscribe((state) => {
+      const previous = last;
+      last = state;
+      if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
+      if (shouldResetPanel(state, previous))
+        setPanel((current) => resetPanelOnChange(current, state, previous));
+      if (shouldClearQueryCache(previous, state)) {
+        queryClient.clear();
+        resetNotifications();
+      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+        queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
+    });
+  }, [queryClient, setPanel, resetNotifications, onLeaveOpen]);
 }
 function VaultScreen({
   dark,
@@ -251,31 +252,34 @@ function AppShell() {
   } = useAppModel(queryClient);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
-      <TurnstileChallenge />
-      <VaultScreen
-        dark={dark}
-        toggleDark={toggleDark}
-        panel={setPanel}
-        linkNotice={linkNotice}
-        showError={showError}
-        focusGateHeading={focusGateHeading}
-      />
-      {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-      {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
-      {activeLink && <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />}
-      {showApprovalBanner && (
-        <DeviceApprovalBanner
-          pendingDevices={notifications.pendingDevices}
-          onReview={notifications.openModal}
+      <TurnstileChallenge>
+        <VaultScreen
+          dark={dark}
+          toggleDark={toggleDark}
+          panel={setPanel}
+          linkNotice={linkNotice}
+          showError={showError}
+          focusGateHeading={focusGateHeading}
         />
-      )}
-      {showApprovalModal && (
-        <PendingApprovalModal
-          pendingDevices={notifications.pendingDevices}
-          isLoading={notifications.isLoading}
-          close={notifications.closeModal}
-        />
-      )}
+        {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
+        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
+        {activeLink && (
+          <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
+        )}
+        {showApprovalBanner && (
+          <DeviceApprovalBanner
+            pendingDevices={notifications.pendingDevices}
+            onReview={notifications.openModal}
+          />
+        )}
+        {showApprovalModal && (
+          <PendingApprovalModal
+            pendingDevices={notifications.pendingDevices}
+            isLoading={notifications.isLoading}
+            close={notifications.closeModal}
+          />
+        )}
+      </TurnstileChallenge>
     </div>
   );
 }

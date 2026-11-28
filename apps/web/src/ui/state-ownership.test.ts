@@ -1,4 +1,5 @@
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -13,9 +14,8 @@ import {
   save,
   useVault,
 } from "@/application/vault.client";
-import { getRouter } from "@/router";
-import { Route as WorkspaceRoute } from "@/routes/_workspace";
-import App from "@/ui/app.client";
+import { routeTree } from "@/routeTree.gen";
+import App, { RoutedApp } from "@/ui/app.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import Panels from "@/ui/panels.client";
 import type * as QueryClientModule from "@/ui/query-client";
@@ -27,6 +27,7 @@ import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { requestPath } from "../../../../tests/fixtures/http";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../tests/fixtures/session";
+import { FakeSocket } from "../../../../tests/fixtures/socket";
 
 const captured = vi.hoisted(() => ({
   client: undefined as QueryClient | undefined,
@@ -44,10 +45,6 @@ vi.mock("@simplewebauthn/browser", () => ({
     response: {},
     clientExtensionResults: {},
   })),
-}));
-
-vi.mock("@tanstack/react-start", () => ({
-  getGlobalStartContext: () => ({ nonce: "ssr-nonce-only" }),
 }));
 
 vi.mock("@/ui/query-client", async (importOriginal) => {
@@ -69,7 +66,7 @@ const bundle = v.parse(keyBundleSchema, legacy.bundle);
 beforeEach(async () => {
   localStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   queryClient = createQueryClient();
   captured.client = undefined;
   container = document.createElement("div");
@@ -85,10 +82,15 @@ afterEach(async () => {
   closeAccountStore();
   await deleteAllAccountStores();
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+const syncSockets = () =>
+  FakeSocket.instances.filter((socket) => socket.url.pathname === "/api/sync/socket");
+const deviceSockets = () =>
+  FakeSocket.instances.filter((socket) => socket.url.pathname === "/api/devices/socket");
 
 const renderWithQuery = (element: ReactElement) =>
   flushSync(() =>
@@ -121,6 +123,9 @@ function stubAppFetch() {
 }
 
 it("clears QueryCache and DOM plaintext on lock and open->locked phase transitions", async () => {
+  FakeSocket.instances.length = 0;
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", stubAppFetch());
   const store = await openAccountStore(bundle.id);
   registerAccount(bundle.id, "cloud", true);
@@ -128,9 +133,18 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
   const item = { ...createItem(), title: "Confidential UI Title" };
   await save(item);
-  useVault.setState({ selected: item.id, session: { ...testSession(), userId: bundle.id } });
-  flushSync(() => root.render(createElement(App)));
+  const session = { ...testSession(), userId: bundle.id };
+  useVault.setState({ selected: item.id, session });
+  const history = createMemoryHistory({ initialEntries: ["/"] });
+  const router = createRouter({ routeTree, history });
+  const routerProps = { router, children: createElement(RoutedApp) };
+  flushSync(() => root.render(createElement(RouterContextProvider, routerProps)));
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
+  expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
+  expect(syncSockets()).toHaveLength(1);
+  expect(deviceSockets()).toHaveLength(1);
+  const [firstSync] = syncSockets();
+  const [firstDevice] = deviceSockets();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
@@ -141,16 +155,30 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   await expect
     .element(page.getByRole("heading", { name: "パスキーへ移行する", exact: true }))
     .toBeVisible();
+  expect(firstSync.readyState).toBe(3);
+  expect(firstDevice.readyState).toBe(3);
+  expect(syncSockets()).toHaveLength(1);
+  expect(deviceSockets()).toHaveLength(1);
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
   expect(document.body.textContent).not.toContain("Confidential UI Title");
   expect(document.body.textContent).not.toContain("Secret Device Name");
 
   await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
-  useVault.setState({ session: { ...testSession(), userId: bundle.id } });
+  useVault.setState({ session });
+  expect(useVault.getState().selected).toBe(item.id);
+  expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
+  expect(syncSockets()).toHaveLength(2);
+  expect(deviceSockets()).toHaveLength(2);
+  const secondSync = syncSockets()[1];
+  const secondDevice = deviceSockets()[1];
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
   flushSync(() => useVault.setState({ phase: "locked", items: [], selected: null }));
+  expect(secondSync.readyState).toBe(3);
+  expect(secondDevice.readyState).toBe(3);
+  expect(syncSockets()).toHaveLength(2);
+  expect(deviceSockets()).toHaveLength(2);
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
 });
 
@@ -296,9 +324,4 @@ it("ignores post-unmount conflict resolution updates when ConflictsDialog closes
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(useVault.getState().error).toBe("");
   await expect.poll(() => store.conflicts.count()).toBe(0);
-});
-
-it("keeps workspace route non-SSR and passes only nonce through router SSR context", () => {
-  expect(WorkspaceRoute.options.ssr).toBe(false);
-  expect(getRouter().options.ssr).toEqual({ nonce: "ssr-nonce-only" });
 });

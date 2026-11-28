@@ -60,8 +60,12 @@ export function subscribeBrowserLifecycle() {
   const activity = () => {
     if (!expired()) resetIdleDeadline();
   };
-  const unsubscribe = useVault.subscribe((state, previous) => {
-    if (state.phase === "open" && previous.phase !== "open") resetIdleDeadline();
+  let wasOpen = useVault.getState().phase === "open";
+  const unsubscribe = useVault.subscribe((state) => {
+    const isOpen = state.phase === "open";
+    if (isOpen && !wasOpen) resetIdleDeadline();
+    else if (!isOpen && wasOpen) clearTimeout(idleTimer);
+    wasOpen = isOpen;
   });
   const unsubscribeAutoLock = subscribeAutoLockMinutes(() => {
     if (!expired()) scheduleIdle();
@@ -122,9 +126,12 @@ const scope = (state: ReturnType<typeof useVault.getState>) =>
     ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
     : null;
 export function subscribeVaultConnection() {
+  let activeScope = scope(useVault.getState());
   let close = watchVault();
-  const unsubscribe = useVault.subscribe((state, previous) => {
-    if (scope(state) === scope(previous)) return;
+  const unsubscribe = useVault.subscribe((state) => {
+    const nextScope = scope(state);
+    if (nextScope === activeScope) return;
+    activeScope = nextScope;
     close?.();
     close = watchVault();
   });

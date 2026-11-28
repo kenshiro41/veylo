@@ -11,7 +11,7 @@
     "@veylo/crypto": "workspace:*",
     "@veylo/db": "workspace:*",
     "@veylo/shared": "workspace:*",
-    "hono": "4.13.18",
+    "hono": "4.13.19",
     "valibot": "1.5.0"
   }
 }

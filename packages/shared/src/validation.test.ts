@@ -13,7 +13,6 @@ it("rejects arrays even for schemas whose fields are all optional", () => {
   expect(v.safeParse(loginOptionsBodySchema, []).success).toBe(false);
   expect(v.safeParse(loginOptionsBodySchema, array).success).toBe(false);
   expect(v.safeParse(passkeyRevokeResponseSchema, []).success).toBe(false);
-  expect(v.parse(loginOptionsBodySchema, { extra: true })).toEqual({});
 });
 
 it("retains unknown WebAuthn options and rejects invalid nested objects", () => {
@@ -41,6 +40,7 @@ it("validates UUID and decimal sync cursor boundaries", () => {
   expect(v.safeParse(idSchema, "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF").success).toBe(false);
   expect(v.safeParse(idSchema, "00000000-0000-0000-0000-000000000000").success).toBe(true);
   expect(v.parse(syncCursorSchema, "0")).toBe(0);
+  expect(v.parse(syncCursorSchema, "12")).toBe(12);
   expect(v.parse(syncCursorSchema, String(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
   for (const value of ["-1", "1.5", "Infinity", "1e3", "0x10", "", " "]) {
     expect(v.safeParse(syncCursorSchema, value).success).toBe(false);

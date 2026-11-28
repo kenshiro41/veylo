@@ -336,8 +336,8 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 50,
     file: "packages/api-client/src/transport.ts",
-    legacyFrom: "if (!response.ok)",
-    match: { mutator: "ConditionalExpression", original: "!response.ok", replacement: "false" },
+    legacyFrom: "if (!result.response.ok)",
+    match: { mutator: "ConditionalExpression", original: "!result.response.ok", replacement: "false" },
   },
   {
     id: 51,

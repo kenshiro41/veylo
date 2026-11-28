@@ -44,7 +44,8 @@
   font-weight: 500;
 }
 
-:where(.dialog p) {
+:where(.dialog p, .dialog output) {
+  display: block;
   font-size: var(--text-sm);
   line-height: 1.9;
   color: var(--muted);

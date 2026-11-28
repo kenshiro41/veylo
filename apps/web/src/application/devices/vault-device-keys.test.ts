@@ -97,6 +97,7 @@ const nativeFetch = globalThis.fetch.bind(globalThis);
 
 const regOptions = (deviceId: string) => ({
   challenge: "ch-1",
+  expiresInMs: 300000,
   rp: { name: "Veylo" },
   user: { id: "u", name: "u", displayName: "u" },
   pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],
@@ -107,8 +108,7 @@ async function resetToSetup() {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({
-    ...useVault.getInitialState(),
+  useVault.reset({
     phase: "setup",
     bundle: undefined,
     accountId: undefined,

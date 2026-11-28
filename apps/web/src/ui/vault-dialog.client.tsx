@@ -6,13 +6,15 @@ export function Modal({
   title,
   children,
   close,
+  dismissible = true,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
+  dismissible?: boolean;
 }) {
   return (
-    <Dialog title={title} close={close}>
+    <Dialog title={title} close={close} dismissible={dismissible}>
       {children}
       <ErrorNotice />
     </Dialog>

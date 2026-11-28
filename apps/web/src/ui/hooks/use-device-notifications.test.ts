@@ -60,7 +60,7 @@ afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
   queryClient.clear();
-  Vault.useVault.setState(Vault.useVault.getInitialState(), true);
+  Vault.useVault.reset();
   vi.unstubAllGlobals();
 });
 

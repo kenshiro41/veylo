@@ -156,7 +156,7 @@ it.each(["meta", "items", "queue", "revisions"] as const)(
     const store = await openAccountStore(targetId);
     const randomUuid = crypto.randomUUID.bind(crypto);
     const uuidSpy = vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => targetId);
-    useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+    useVault.reset({ phase: "setup" });
     const phases: string[] = [];
     const unsubscribe = useVault.subscribe((state) => phases.push(state.phase));
     store[table].hook("creating", fail);
