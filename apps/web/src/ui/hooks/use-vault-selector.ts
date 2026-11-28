@@ -1,5 +1,4 @@
-import { type VaultState } from "@/application/vault-state.client";
-import { useVault } from "@/application/vault.client";
+import { type VaultState, useVault } from "@/application/vault-state.client";
 import { type Item } from "@veylo/core";
 
 export function sortedTags(items: Item[]): string[] {
