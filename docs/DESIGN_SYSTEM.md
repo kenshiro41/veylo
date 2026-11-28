@@ -8,6 +8,24 @@
 
 ボタンはネイティブ HTML、ダイアログ・検索付き選択・ツールチップ・ポップオーバーは Ariakit を利用する。タグの追加・検索は日本語表示を維持する。単純な操作にはネイティブ HTML を優先し、画面固有のスタイルは後続の画面刷新で整理する。
 
+## コンポーネントカタログ
+
+```sh
+bun run storybook
+bun run build:storybook
+bun run test:storybook
+```
+
+Storybook は `http://127.0.0.1:6006` で起動し、静的出力は `apps/web/storybook/dist` に置く。アプリの Vite / Worker / PWA 設定と配信ディレクトリは独立させる。Story は `apps/web/storybook/*.stories.tsx` に CSF で追加し、既存の共通 UI を直接参照する。テーマは実アプリの `.app` / `.app.dark` と共通 CSS を利用する。
+
+トークン値の正本は tokens.css、Props と実行可能な使用例は Story の Autodocs、使用方針は本書を正本とする。共通 UI 変更時は適用可能なバリアント・状態を Story に反映する。ライト / ダーク、PC / モバイルの viewport を切り替え、hover、Tab / Shift+Tab、Enter、Escape、フォーカス表示を確認する。操作ボタンには意味のあるラベル、アイコンボタンには accessible name、入力エラーには説明との関連付けを用いる。
+
+単一選択は SearchSelect、タグの複数選択・追加は TagSelect、入力ラベルは Field、確認を伴うモーダルは Dialog、補足説明には IconTooltip を利用する。ネイティブ input を Field に組み合わせる。独立した共通 Menu は存在する場合にカタログへ追加する。
+
+Story のデータは架空の値とローカル状態に限定する。認証・ストレージ・同期・ネットワークへの接続は行わない。Autodocs と a11y パネルは単体の確認、Storybook 用 Playwright はカタログの実際の描画・テーマ・操作・axe の検証を担当する。アプリの状態遷移や統合操作は既存 Browser Mode / E2E を正本とし、同じケースを Story に網羅的に複製しない。PR 標準 CI は現状のままとし、カタログ変更時に上記コマンドと関連テスト・本番ビルドを個別に実行する。
+
+本番への混入確認では、Storybook のビルド前後の通常の本番ビルドで `apps/web/dist/client` の JS / CSS と PWA 資産を比較し、Storybook の静的成果物やランタイムが含まれないことを確認する。
+
 ## CSS Modules
 
 共通 UI は `apps/web/src/ui/primitives/` に置き、コンポーネントと対応する `*.module.css` を同じディレクトリに配置する。機能固有の実装・スタイルはその機能のディレクトリに置く。import したクラス名を JSX に指定する。グローバル CSS はリセット、トークン、外部ライブラリが所有する DOM に必要なスタイルに限定する。既存画面のグローバルクラスは後続 Issue で段階的に移行する。テストは生成クラス名ではなく role、accessible name、必要な場合は test ID を使用する。
