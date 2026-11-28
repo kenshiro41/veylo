@@ -76,7 +76,6 @@
         "oxc-transform-react": "0.156.0",
         "storybook": "10.6.8",
         "vite": "catalog:",
-        "vitest": "catalog:",
       },
     },
     "packages/api-client": {
@@ -111,10 +110,6 @@
         "@veylo/shared": "workspace:*",
         "drizzle-orm": "0.45.4",
         "valibot": "1.5.0",
-      },
-      "devDependencies": {
-        "vite": "catalog:",
-        "vitest": "catalog:",
       },
     },
     "packages/shared": {

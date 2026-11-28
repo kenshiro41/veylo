@@ -76,7 +76,7 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 
 ### 基準比較結果（`f0ea97e0b06136b880820e3112d061c6b9c0d58e` 対比）
 
-同一環境（Bun 1.4.5、Chromium、通常本番ビルド、Service Worker 無効化、`1280px`・`390px` 共通の取得資産集合）で計測した結果:
+同一環境（Bun 1.4.5、Chromium、通常本番ビルド、Service Worker 無効化、`1280px`・`390px` 共通の取得資産集合）で計測した結果。基準コミットはマスターパスワードによる保管庫作成、現行実装は Passkey による保管庫作成のため、`editorJourney` の差分には認証フロー変更の影響も含まれる。
 
 | 区分                           | 種別 |  基準 raw |       最適化後 raw | 基準 gzip |      最適化後 gzip | 基準 Brotli |    最適化後 Brotli |
 | ------------------------------ | ---- | --------: | -----------------: | --------: | -----------------: | ----------: | -----------------: |
@@ -88,3 +88,24 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 | 編集画面まで (`editorJourney`) | CSS  |   407,718 |    66,365 (-83.7%) |    65,474 |    13,191 (-79.9%) |      53,335 |    11,710 (-78.0%) |
 | 追加取得 (`additional`)        | JS   | 2,772,964 |   989,669 (-64.3%) | 1,192,482 |   304,081 (-74.5%) |   1,048,939 |   254,199 (-75.8%) |
 | 追加取得 (`additional`)        | CSS  |    72,417 |    36,656 (-49.4%) |    12,415 |     6,603 (-46.8%) |      10,772 |     5,818 (-46.0%) |
+
+### 段階別ロード・遅延読込の実測（SW 無効、`1280px`）
+
+既存ローカル保管庫のロック画面から順に解除・ルート遷移・エディター初回表示・絵文字ピッカー操作・Notion インポート起動を行った際の段階別追加取得（`tests/e2e/design-baseline.spec.ts`）:
+
+| 段階                                                 | 取得ファイル                                                                                                                                                                                                                 |        JS raw / gzip / Brotli | CSS raw / gzip / Brotli |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------: | ----------------------: |
+| ロック画面初期表示 (`lockedGate`)                    | `_workspace-ZQRe0RqP.js`, `app.client-BmxdEYNJ.js`, `index-Cqt3kFmm.js`, `rolldown-runtime-XKyaHtl9.js`, `src-B3aXWgtz.js`, `vault.client-09YgU-cv.js`, `_workspace-hESx1Mhy.css`, `app-BAz1hF53.css`, `styles-DpqXrsfn.css` | 1,090,927 / 343,134 / 287,189 |  29,709 / 6,588 / 5,892 |
+| 解除・ルート遷移・エディター初回表示 (`editorDelta`) | `editor.client--ZB5691S.js`, `page-crdt.client-pyNSgYlG.js`, `src-DksfoQmN-BKQG0RQu.js`, `editor-BKnLn-IF.css`                                                                                                               |   989,669 / 304,081 / 254,199 |  36,656 / 6,603 / 5,818 |
+| 絵文字ピッカー起動 (`emojiDelta`)                    | `emoji-data-JyZ7vmRY.js`, `ja-CsxD3kEL-CvaZrDnL.js`（他 24 ロケールは未読込）                                                                                                                                                |     143,722 / 49,042 / 40,949 |               0 / 0 / 0 |
+| Notion インポート起動 (`notionDelta`)                | `notion-import.client-C4WkP_at.js`                                                                                                                                                                                           |        12,669 / 5,583 / 4,843 |               0 / 0 / 0 |
+
+### 通常 PWA（SW 有効時）の初回導入・更新 precache
+
+`apps/web/pwa.ts` はオフライン動作要件を満たすため、Service Worker `install` 時に `dist/client` の全 JS/CSS と静的シェル（`/`, `/icon.svg`, `/manifest.webmanifest`）を `veylo-shell-<version>` キャッシュへ precache する。したがって、絵文字ロケールや Notion インポートが利用時のみネットワーク取得となるのは SW 無効時の通常ロードに限られる。
+
+- **初回導入・更新 precache 合計（42 ファイル）**: raw `5,336,418` / gzip `1,712,060` / Brotli `1,467,126`
+  - JS（35 ファイル）: raw `5,266,792` / gzip `1,697,363` / Brotli `1,454,186`
+  - CSS（4 ファイル）: raw `66,365` / gzip `13,191` / Brotli `11,710`
+  - HTML・静的シェル（3 ファイル）: raw `3,261` / gzip `1,506` / Brotli `1,230`
+- 更新時は `sw.js` のキャッシュ名変更により新キャッシュを構築し、`activate` 時に旧 `veylo-shell-*` キャッシュを削除して新 CSS を適用する（`tests/e2e/pwa.spec.ts` で既存プロファイル更新・旧キャッシュ削除・オフライン解除を検証済み）。
