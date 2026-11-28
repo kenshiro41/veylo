@@ -59,6 +59,8 @@ export interface RevisionScaleReport {
   loadMoreHistory: HistoryOperationMetrics | null;
   upgradeV2ToV3: SingleOperationMetrics;
   firstSaveAfterUpgrade: SingleOperationMetrics;
+  firstSaveRemoteOnlyAfterUpgrade: SingleOperationMetrics;
+  firstSaveAfterRemoteApply: SingleOperationMetrics;
   firstSaveUninitialized: SingleOperationMetrics;
   saveRevision: SaveMetrics;
   localOrderCandidates: LocalOrderCandidateMetrics[];
@@ -509,6 +511,84 @@ async function runLocalRevisionsBench(
     await upgradedStore.delete();
   }
 
+  // A2. Measure v2 -> v3 upgrade + first save for remote-only history (no localOrder in revisions)
+  const remoteOnlyRows = rawRows.map(({ localOrder: _omitted, baseVersion: _b, ...rest }, idx) => ({
+    ...rest,
+    version: idx + 1,
+  }));
+  const remoteV2Name = `perf-veylo-revisions-v2-remote-${revisions}-${crypto.randomUUID()}`;
+  await seedV2Database(
+    remoteV2Name,
+    baseItem.id,
+    remoteOnlyRows[remoteOnlyRows.length - 1].item,
+    revisions,
+    remoteOnlyRows,
+  );
+  const remoteUpgraded = new LocalStore(remoteV2Name);
+  let firstSaveRemoteOnlyAfterUpgrade: SingleOperationMetrics;
+  try {
+    await remoteUpgraded.open();
+    const firstRemoteEdit = await encryptItem(key, vault.id, 1, baseItem.id, {
+      ...basePayload,
+      title: "First Save After Remote-Only Upgrade",
+    });
+    probe.start();
+    const tr0 = performance.now();
+    await remoteUpgraded.save(firstRemoteEdit);
+    const trMs = performance.now() - tr0;
+    const trCounts = probe.stop();
+    const trHeap = await measureHeap();
+    firstSaveRemoteOnlyAfterUpgrade = {
+      operation: "firstSaveRemoteOnlyAfterUpgrade",
+      ms: Number(trMs.toFixed(2)),
+      idbTransactions: trCounts.idbTransactions,
+      idbRequests: trCounts.idbRequests,
+      idbReadRows: Object.values(trCounts.idbRowsByStore).reduce((a, b) => a + b, 0),
+      jsHeapUsedBytes: trHeap,
+    };
+  } finally {
+    await remoteUpgraded.delete();
+  }
+
+  // A3. Measure fresh v3 remote apply followed by first local save
+  const freshRemoteName = `perf-veylo-revisions-v3-remote-${revisions}-${crypto.randomUUID()}`;
+  const freshRemoteStore = new LocalStore(freshRemoteName);
+  await freshRemoteStore.open();
+  let firstSaveAfterRemoteApply: SingleOperationMetrics;
+  try {
+    const remoteIndexed = remoteOnlyRows.slice(0, -1).map(withHistoryOrder);
+    for (let offset = 0; offset < remoteIndexed.length; offset += 2000) {
+      await freshRemoteStore.revisions.bulkPut(remoteIndexed.slice(offset, offset + 2000));
+    }
+    const lastRemote = remoteOnlyRows[remoteOnlyRows.length - 1].item;
+    await freshRemoteStore.apply({
+      item: lastRemote,
+      mutationId: lastRemote.revisionId,
+      version: revisions,
+      cursor: revisions,
+    });
+    const firstEditAfterApply = await encryptItem(key, vault.id, 1, baseItem.id, {
+      ...basePayload,
+      title: "First Save After Remote Apply",
+    });
+    probe.start();
+    const ta0 = performance.now();
+    await freshRemoteStore.save(firstEditAfterApply);
+    const taMs = performance.now() - ta0;
+    const taCounts = probe.stop();
+    const taHeap = await measureHeap();
+    firstSaveAfterRemoteApply = {
+      operation: "firstSaveAfterRemoteApply",
+      ms: Number(taMs.toFixed(2)),
+      idbTransactions: taCounts.idbTransactions,
+      idbRequests: taCounts.idbRequests,
+      idbReadRows: Object.values(taCounts.idbRowsByStore).reduce((a, b) => a + b, 0),
+      jsHeapUsedBytes: taHeap,
+    };
+  } finally {
+    await freshRemoteStore.delete();
+  }
+
   // B. Measure history paging, uninitialized fallback save, and steady-state saves on v3 DB
   const dbName = `perf-veylo-revisions-${revisions}-${crypto.randomUUID()}`;
   const store = new LocalStore(dbName);
@@ -647,6 +727,8 @@ async function runLocalRevisionsBench(
       loadMoreHistory,
       upgradeV2ToV3,
       firstSaveAfterUpgrade,
+      firstSaveRemoteOnlyAfterUpgrade,
+      firstSaveAfterRemoteApply,
       firstSaveUninitialized,
       saveRevision,
       localOrderCandidates,

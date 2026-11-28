@@ -160,7 +160,7 @@ it("accepts exact repeated events and ignores stale events", async () => {
   await db.apply(syncEvent(item, 3));
   await db.apply(syncEvent(item, 3));
   await db.apply(syncEvent({ ...item, revisionId: crypto.randomUUID() }, 2));
-  expect(await db.items.get(item.id)).toEqual({ id: item.id, item, version: 3 });
+  expect(await db.items.get(item.id)).toEqual({ id: item.id, item, version: 3, localOrder: 0 });
   expect(await db.revisions.count()).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
 });
@@ -253,7 +253,12 @@ it("applies remote updates while retaining pending changes for other pages", asy
   await db.queue.bulkAdd(pending);
   const next = { ...item, revisionId: crypto.randomUUID() };
   await db.apply(syncEvent(next, 2));
-  expect(await db.items.get(item.id)).toEqual({ id: item.id, item: next, version: 2 });
+  expect(await db.items.get(item.id)).toEqual({
+    id: item.id,
+    item: next,
+    version: 2,
+    localOrder: 0,
+  });
   expect(await db.conflicts.count()).toBe(0);
   expect(await db.queue.toArray()).toEqual(expect.arrayContaining(pending) as unknown);
   expect(await db.queue.count()).toBe(pending.length);
@@ -379,14 +384,14 @@ it("upgrades v1 IndexedDB stores to v2 vault indexes and executes vault-scoped q
   try {
     await upgraded.open();
     expect(await upgraded.itemsByVault(vaultA)).toEqual([
-      { id: itemA.id, item: itemA, version: 1 },
+      { id: itemA.id, item: itemA, version: 1, localOrder: 0 },
     ]);
     expect(await upgraded.itemsByVault(vaultB)).toEqual([
-      { id: itemB.id, item: itemB, version: 2 },
+      { id: itemB.id, item: itemB, version: 2, localOrder: 0 },
     ]);
     expect(await upgraded.itemsByIds([])).toEqual([]);
     expect(await upgraded.itemsByIds([itemB.id])).toEqual([
-      { id: itemB.id, item: itemB, version: 2 },
+      { id: itemB.id, item: itemB, version: 2, localOrder: 0 },
     ]);
     expect(new Set(await upgraded.itemVaultIds())).toEqual(new Set([vaultA, vaultB]));
     expect(await upgraded.queueByVault(vaultA)).toEqual([
@@ -608,4 +613,85 @@ it("paginates revisions stably across concurrent saves, rejects foreign cursors,
   const afterApply = { ...base, revisionId: crypto.randomUUID(), updatedAt: 100 };
   await db.save(afterApply);
   expect((await db.revisions.get(afterApply.revisionId))?.localOrder).toBe(7);
+});
+
+it("initializes localOrder to 0 for remote-only v2 pages on v3 upgrade and on fresh v3 apply without scanning revisions on first save", async () => {
+  // Case 1: v2 DB containing only confirmed remote revisions (no localOrder anywhere).
+  const name = `storage-v2-remote-only-${crypto.randomUUID()}`;
+  const itemId = crypto.randomUUID();
+  const vaultId = crypto.randomUUID();
+  const v1 = encryptedItem({ id: itemId, vaultId, updatedAt: 100 });
+  const v2 = encryptedItem({ id: itemId, vaultId, updatedAt: 200 });
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open(name, 20);
+    req.addEventListener(
+      "upgradeneeded",
+      () => {
+        const rawDb = req.result;
+        rawDb
+          .createObjectStore("items", { keyPath: "id" })
+          .createIndex("item.vaultId", "item.vaultId");
+        const queueStore = rawDb.createObjectStore("queue", { keyPath: "id" });
+        queueStore.createIndex("item.id", "item.id");
+        queueStore.createIndex("item.vaultId", "item.vaultId");
+        rawDb
+          .createObjectStore("conflicts", { keyPath: "id" })
+          .createIndex("local.vaultId", "local.vaultId");
+        rawDb.createObjectStore("revisions", { keyPath: "id" }).createIndex("itemId", "itemId");
+        rawDb.createObjectStore("meta", { keyPath: "key" });
+        rawDb
+          .createObjectStore("attachments", { keyPath: "id" })
+          .createIndex("uploaded", "uploaded");
+      },
+      { once: true },
+    );
+    req.addEventListener("error", () => reject(req.error ?? new Error("open failed")), {
+      once: true,
+    });
+    req.addEventListener(
+      "success",
+      () => {
+        const rawDb = req.result;
+        const tx = rawDb.transaction(["items", "revisions"], "readwrite");
+        tx.objectStore("items").put({ id: itemId, item: v2, version: 2 });
+        tx.objectStore("revisions").put({ id: v1.revisionId, itemId, item: v1, version: 1 });
+        tx.objectStore("revisions").put({ id: v2.revisionId, itemId, item: v2, version: 2 });
+        tx.addEventListener(
+          "complete",
+          () => {
+            rawDb.close();
+            resolve();
+          },
+          { once: true },
+        );
+        tx.addEventListener("abort", () => reject(tx.error ?? new Error("seed failed")), {
+          once: true,
+        });
+      },
+      { once: true },
+    );
+  });
+
+  const upgraded = new LocalStore(name);
+  try {
+    await upgraded.open();
+    expect((await upgraded.items.get(itemId))?.localOrder).toBe(0);
+    const localAfterUpgrade = encryptedItem({ id: itemId, vaultId, updatedAt: 50 });
+    await upgraded.save(localAfterUpgrade);
+    expect((await upgraded.items.get(itemId))?.localOrder).toBe(1);
+    expect((await upgraded.revisions.get(localAfterUpgrade.revisionId))?.localOrder).toBe(1);
+  } finally {
+    await upgraded.delete();
+  }
+
+  // Case 2: Fresh v3 store receiving remote-only events via apply() initializes localOrder=0.
+  const remote1 = encryptedItem();
+  const remote2 = { ...remote1, revisionId: crypto.randomUUID(), updatedAt: remote1.updatedAt + 1 };
+  await db.apply(syncEvent(remote1, 1));
+  await db.apply(syncEvent(remote2, 2));
+  expect((await db.items.get(remote1.id))?.localOrder).toBe(0);
+  const firstLocal = { ...remote1, revisionId: crypto.randomUUID(), updatedAt: 10 };
+  await db.save(firstLocal);
+  expect((await db.items.get(remote1.id))?.localOrder).toBe(1);
+  expect((await db.revisions.get(firstLocal.revisionId))?.localOrder).toBe(1);
 });

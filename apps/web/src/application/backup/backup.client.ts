@@ -219,7 +219,7 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
       await restoreWorkspaces(db, data.workspaces);
       for (const item of data.items)
         if (!(await db.items.get(item.id))) {
-          await db.items.put({ id: item.id, item, version: 0 });
+          await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
           if (isBackupPage(data, item.vaultId))
             await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
           await db.revisions.put(withHistoryOrder({ id: item.revisionId, itemId: item.id, item }));

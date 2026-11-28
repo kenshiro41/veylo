@@ -84,6 +84,12 @@ function assertRevisionVersion(known: number | undefined, incoming: number) {
 function latestVersion(...records: ({ version: number } | undefined)[]) {
   return Math.max(...records.map((record) => record?.version ?? 0));
 }
+function nextAppliedLocalOrder(
+  current: LocalItem | undefined,
+  known: LocalRevision | undefined,
+): number {
+  return current?.localOrder ?? known?.localOrder ?? 0;
+}
 function superseded(event: SyncEvent, stored: LocalItem | undefined, pending: boolean) {
   if (!stored || event.version > stored.version) return false;
   if (
@@ -265,7 +271,7 @@ export class LocalStore extends Dexie {
             id: event.item.id,
             item: event.item,
             version: event.version,
-            ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
+            localOrder: nextAppliedLocalOrder(current, known),
           });
         }
         await writeConfirmedRevisionRecord(

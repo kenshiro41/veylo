@@ -159,15 +159,13 @@ export async function upgradeRevisionsToV3(tx: Transaction): Promise<void> {
         maxLocalOrders.set(revision.itemId, revision.localOrder ?? 0);
       }
     });
-  if (maxLocalOrders.size === 0) return;
+  // Initialize localOrder on every existing item (including remote-only pages without localOrder in revisions).
   await tx
     .table<{ id: string; localOrder?: number }, string>("items")
     .toCollection()
     .modify((row) => {
-      const maxOrder = maxLocalOrders.get(row.id);
-      if (maxOrder !== undefined && (row.localOrder ?? 0) < maxOrder) {
-        row.localOrder = maxOrder;
-      }
+      const maxOrder = maxLocalOrders.get(row.id) ?? 0;
+      row.localOrder = Math.max(row.localOrder ?? 0, maxOrder);
     });
 }
 
