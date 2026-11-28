@@ -82,7 +82,7 @@ it("still locks and clears decrypted state after a local write failure", async (
   }
   await expect(lockVault()).resolves.toBeUndefined();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   await save(createItem());
   expect(await currentDb().items.count()).toBe(1);
 });
@@ -143,7 +143,7 @@ it("retries failed local edits while offline without requiring another edit", as
   await retryLocalSaves();
   expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items[0].title).toBe("retry this title");
 });
 it("waits for writes appended while a lock is already waiting for storage", async () => {
@@ -184,7 +184,7 @@ it("waits for writes appended while a lock is already waiting for storage", asyn
     releaseSecond();
     await Promise.all([first, second, locking]);
   }
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items[0].title).toBe("edit while locking");
 });
 it("rejects invalid page structure before persisting or changing UI state", async () => {
@@ -203,7 +203,7 @@ it("reparents children before tombstoning their parent and keeps both revisions 
   expect(useVault.getState().items).toEqual([{ ...child, parentId: null }]);
   expect(useVault.getState().selected).toBe(child.id);
   expect((await currentDb().items.get(parent.id))?.item.deleted).toBe(true);
-  expect((await history(parent.id)).map((row) => row.item)).toEqual([parent, parent]);
+  expect((await history(parent.id)).items.map((row) => row.item)).toEqual([parent, parent]);
   await remove({ ...child, parentId: null });
   expect(useVault.getState().selected).toBeNull();
 });
@@ -250,7 +250,7 @@ it("presents a deterministic editable tree after concurrent moves create a CRDT 
   expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
   await updatePage(b.id, { title: "still editable" });
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === a.id)?.parentId).toBeNull();
   expect(useVault.getState().items.find((item) => item.id === b.id)?.title).toBe("still editable");
 });
@@ -260,13 +260,18 @@ it("keeps history newest first and returns no revisions for an unknown page", as
   await save(item);
   vi.spyOn(Date, "now").mockReturnValue(200);
   await save({ ...item, title: "new title" });
-  const entries = await history(item.id);
+  const { items: entries } = await history(item.id);
   expect(entries.map((entry) => [entry.date, entry.item.title])).toEqual([
     [200, "new title"],
     [100, item.title],
   ]);
   expect(new Set(entries.map((entry) => entry.id)).size).toBe(2);
-  expect(await history(crypto.randomUUID())).toEqual([]);
+  expect(await history(crypto.randomUUID())).toEqual({
+    items: [],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
 });
 it.each([100, 200])(
   "keeps offline history in save order when the clock changes to %s",
@@ -279,10 +284,10 @@ it.each([100, 200])(
     await lockVault();
     currentDb().close();
     await currentDb().open();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     clock.mockReturnValue(50);
     await save({ ...item, title: "third save" });
-    expect((await history(item.id)).map((entry) => [entry.date, entry.item.title])).toEqual([
+    expect((await history(item.id)).items.map((entry) => [entry.date, entry.item.title])).toEqual([
       [50, "third save"],
       [time, "second save"],
       [200, item.title],
@@ -299,7 +304,7 @@ it("orders remote history by acknowledged version despite a backwards clock", as
   clock.mockReturnValue(100);
   const second = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "remote edit" });
   await currentDb().apply(syncEvent(second, 8));
-  expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+  expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
     "remote edit",
     item.title,
   ]);

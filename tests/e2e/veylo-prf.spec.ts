@@ -13,7 +13,6 @@ import {
   confirmDeviceApproval,
   copyDeviceApprovalLink,
   createVault,
-  master,
   human,
   passkey,
   registerFixtureHooks,
@@ -28,7 +27,7 @@ async function settings(page: Page) {
 async function syncedSetup(page: Page) {
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
-  const recovery = await page.locator(".recovery-key").innerText();
+  const recovery = await page.getByTestId("recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   return recovery;
 }
@@ -44,7 +43,7 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   const response = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(response.bundle.kdf).toBeNull();
   expect(response.bundle.passkeyAccess?.credentials).toHaveLength(1);
-  expect(await unlock(response.bundle, recovery, true)).toBeInstanceOf(Map);
+  expect(await unlock(response.bundle, recovery)).toBeInstanceOf(Map);
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   let assertions = 0;
@@ -81,7 +80,9 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.context().setOffline(true);
-  await expect(page.getByRole("button", { name: "パスキーで解除", exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "パスキーで解除（オフライン）", exact: true }),
+  ).toBeEnabled();
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "アクセスを回復する" }).click();
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
@@ -116,7 +117,7 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
   await passkey(page, true);
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   const originalSession = v.parse(sessionSchema, (await api(page, "/me")).body);
   expect(originalSession.approved).toBe(true);
 
@@ -247,12 +248,24 @@ test("enabling sync migrates local password vaults to VAK and refuses password d
   expect(migrated.bundle.kdf).toBeNull();
   expect(migrated.bundle.passkeyAccess?.credentials).toHaveLength(1);
   expect(migrated.bundle.vaults[0].recovery).toEqual(legacyBundle.vaults[0].recovery);
-  expect(migrated.bundle.vaults[0].master).not.toEqual(legacyBundle.vaults[0].master);
-  await expect(unlock(migrated.bundle, master)).rejects.toThrow("パスキー");
+  expect(migrated.bundle.passkeyAccess?.credentials).not.toEqual(
+    legacyBundle.passkeyAccess?.credentials,
+  );
+  await expect(unlock(migrated.bundle, "A".repeat(43))).rejects.toThrow();
   expect(
     (
       await api(page, "/keys", {
-        bundle: legacyBundle,
+        bundle: {
+          ...legacyBundle,
+          kdf: {
+            name: "argon2id",
+            salt: "AAAAAAAAAAAAAAAAAAAAAA",
+            memory: 65536,
+            iterations: 3,
+            parallelism: 1,
+          },
+          passkeyAccess: undefined,
+        },
         baseVersion: migrated.version,
       })
     ).status,

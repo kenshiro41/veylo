@@ -30,7 +30,7 @@ async function createSyncedAccount(page: Page, hasPrf = true) {
   const auth = await passkey(page, hasPrf);
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
-  const recovery = await page.locator(".recovery-key").innerText();
+  const recovery = await page.getByTestId("recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   return { auth, recovery };
@@ -98,7 +98,7 @@ async function ensurePasskeyListVisible(page: Page) {
 async function rejectPendingDevice(page: Page, deviceId: string) {
   await openDeviceSettings(page);
   await page
-    .locator(".device-row")
+    .getByTestId("device-row")
     .filter({ hasText: deviceId.slice(0, 8) })
     .getByRole("button", { name: "拒否", exact: true })
     .click();
@@ -155,7 +155,7 @@ test("synced passkey multi-device login, rejection, mutual approval, per-device 
 }) => {
   const { auth: initialAuth } = await createSyncedAccount(page, true);
   await page.getByLabel("ページタイトル").fill("既存暗号化メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   const rejected = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(rejected.auth, initialAuth);
@@ -193,7 +193,7 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
 }) => {
   const { auth: initialAuth, recovery } = await createSyncedAccount(page, true);
   await page.getByLabel("ページタイトル").fill("全端末喪失テストメモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   const auth1 = await addLocalPasskey(page, initialAuth, "予備キー", false);
 
   await openDeviceSettings(page);
@@ -232,7 +232,9 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await device2.page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await device2.page.getByLabel("新しいワークスペース名").fill("チーム共有");
   await device2.page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
-  await expect(device2.page.locator(".workspace-select button")).toHaveText("チーム共有");
+  await expect(device2.page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "チーム共有",
+  );
   await device2.page.getByRole("button", { name: "招待リンクを発行", exact: true }).click();
   const inviteUrl = await device2.page
     .getByRole("textbox", { name: "招待リンク", exact: true })
@@ -268,7 +270,9 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await userB.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   expect(loginRequests).toEqual([]);
   await userB.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
-  await expect(userB.locator(".workspace-select button")).toHaveText("チーム共有");
+  await expect(userB.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "チーム共有",
+  );
   await userBCtx.close();
   await device2.ctx.close();
 });
@@ -279,7 +283,7 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
 }) => {
   const { auth: initialAuth } = await createSyncedAccount(page, true);
   await page.getByLabel("ページタイトル").fill("鍵共有負例テスト");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
@@ -356,7 +360,8 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
 });
 
 async function syncAndUnlockWithPasskey(page: Page, expectedTitle: string) {
-  if (await page.locator(".sync-button").isVisible()) await page.locator(".sync-button").click();
+  if (await page.locator('[data-testid="sync-status-button"]').isVisible())
+    await page.locator('[data-testid="sync-status-button"]').click();
   await expect(page.getByRole("button", { name: "パスキーで解除", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue(expectedTitle);
@@ -396,7 +401,7 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
 }) => {
   const { auth: initialAuth, recovery } = await createSyncedAccount(page, true);
   await page.getByLabel("ページタイトル").fill("ローテーション前メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
@@ -413,7 +418,7 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
     initialAuth,
   );
   await syncAndUnlockWithPasskey(page, "ローテーション前メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   await addNativePrfPasskey(page, initialAuth, "端末1 PRFキー");
 
   // Device 1 rotates keys (dropping Device 2's PRF key from passkeyAccess.credentials).
@@ -426,7 +431,7 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   await expect(page.getByRole("listitem").filter({ hasText: device2.code })).toBeVisible();
   await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   const keysAfter = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(keysAfter.bundle.vaults[0]?.keyVersion).toBe(2);
@@ -434,14 +439,14 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   expect(keysAfter.bundle.passkeyAccess?.credentials).toHaveLength(1);
 
   await page.getByLabel("ページタイトル").fill("ローテーション後メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   // Device 2 syncs -> locks due to new bundle -> unlocks with its dropped PRF passkey via DeviceKeyGrant fallback.
   await syncAndUnlockWithPasskey(device2.page, "ローテーション後メモ");
 
   await device2.page.locator(".bn-editor").click();
   await device2.page.keyboard.type("Device2 post-rotation sync");
-  await expect(device2.page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(device2.page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   await expect(page.locator(".bn-editor")).toContainText("Device2 post-rotation sync");
 
   await device2.ctx.close();
@@ -453,7 +458,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
 }) => {
   const { auth: initialAuth } = await createSyncedAccount(page, true);
   await page.getByLabel("ページタイトル").fill("WS承認通知メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   // Open two pending devices concurrently
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
@@ -539,7 +544,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   const syncedKeys = page.waitForResponse(
     (response) => response.url().endsWith("/api/keys") && response.request().method() === "GET",
   );
-  await page.locator(".sync-button").click();
+  await page.locator('[data-testid="sync-status-button"]').click();
   expect((await syncedKeys).ok()).toBe(true);
   const renewedConfirmation = await approveDeviceFromLink(page, renewedLink);
   await copyCredentials(initialAuth, device4.auth);
@@ -564,7 +569,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   await page.getByLabel("ページタイトル").fill("端末失効ロックテスト");
   await page.locator(".bn-editor").click();
   await page.keyboard.type("秘密の本文");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   // Approve Device 2 and Device 3
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
@@ -592,7 +597,9 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await page.getByLabel("新しいワークスペース名").fill("鍵を更新するチーム");
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
-  await expect(page.locator(".workspace-select button")).toHaveText("鍵を更新するチーム");
+  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "鍵を更新するチーム",
+  );
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await page.getByRole("option", { name: "マイワークスペース", exact: true }).click();
@@ -600,7 +607,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   // Revoke Device 2 from Device 1 -> Device 2 locks immediately and sibling tab clears its session
   await openDeviceSettings(page);
   await page
-    .locator(".device-row")
+    .getByTestId("device-row")
     .filter({ hasText: device2.deviceId.slice(0, 8) })
     .getByRole("button", { name: "失効", exact: true })
     .click();
@@ -620,7 +627,9 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
 
   await page.getByRole("button", { name: "鍵の更新を確認" }).click();
   await rotation.getByRole("button", { name: "鍵を更新するチーム", exact: true }).click();
-  await expect(page.locator(".workspace-select button")).toHaveText("鍵を更新するチーム");
+  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "鍵を更新するチーム",
+  );
   await page.getByRole("button", { name: "全員への共有を停止して鍵を更新" }).click();
   await expect(page.getByText("共有を停止して鍵を更新しました", { exact: true })).toBeVisible();
   const shared = v.parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body);
@@ -657,7 +666,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   // Self-device revocation on Device 1 immediately locks Device 1 and clears plaintext UI
   await openDeviceSettings(page);
   await page
-    .locator(".device-row")
+    .getByTestId("device-row")
     .filter({ hasText: "この端末 ·" })
     .getByRole("button", { name: "失効", exact: true })
     .click();
@@ -677,7 +686,7 @@ test("recovers cleanly from pending manual check, transient /api/me 503 after ap
 }) => {
   const { auth: initialAuth, recovery } = await createSyncedAccount(page, true);
   await page.getByLabel("ページタイトル").fill("WS復旧収束テスト");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   // 1. Valid pending manual check must not display rejected/invalid notice
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
@@ -828,7 +837,7 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
   await device3Page.getByLabel("ページタイトル").fill("復旧後更新メモ");
-  await expect(device3Page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(device3Page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 }
 
 test("full total-device-loss 2FA recovery, negative checks, interrupted grant re-issuance, and non-revoking recovery", async ({
@@ -839,7 +848,7 @@ test("full total-device-loss 2FA recovery, negative checks, interrupted grant re
   await page.getByLabel("ページタイトル").fill("全端末喪失E2Eメモ");
   await page.locator(".bn-editor").click();
   await page.keyboard.type("復旧で復号される本文");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   // Create an unrelated account to obtain a valid-format wrong 43-char recovery key
   const otherCtx = await browser.newContext();

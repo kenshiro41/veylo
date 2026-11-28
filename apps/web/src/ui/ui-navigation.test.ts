@@ -38,7 +38,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await page.getByRole("button", { name: "解除", exact: true }).click();
   await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
   await page.getByLabelText("ページタイトル").fill("Renamed Alpha");
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("button", { name: /^タグ / }).click();
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("work, , new");
   await page.getByRole("option", { name: "「work, , new」を追加", exact: true }).click();
   await page.getByLabelText("ページタイトル").click();
@@ -46,7 +46,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await page.getByRole("button", { name: "ページアイコンを変更", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect.poll(() => useVault.getState().phase).toBe("locked");
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === a.id)).toMatchObject({
     title: "Renamed Alpha",
     tags: ["work", "new"],

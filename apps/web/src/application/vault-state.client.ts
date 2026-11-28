@@ -54,9 +54,11 @@ export interface VaultState {
   syncStatus: string;
   session: Session | null;
   accountId?: string;
+  accountKind?: "cloud" | "local";
   hasLocalVault: boolean;
   pendingLogout: boolean;
   deviceFingerprint?: string;
+  deviceRevoked?: boolean;
   approvalNotice?: string;
   approvalRequest?: ApprovalRequest;
   revocationRotation?: { userId: string; deviceId: string; notesKeyVersion?: number };
@@ -65,93 +67,88 @@ export interface VaultState {
   workspaceId: string | null;
 }
 
-type StatePatch<T> = Partial<T> | ((state: T) => Partial<T>);
-type StateReplace<T> = T | ((state: T) => T);
+type VaultStatePatch = Partial<VaultState> | ((state: VaultState) => Partial<VaultState>);
+type VaultListener = (state: VaultState, previous: VaultState) => void;
 
-export interface StateStore<T extends object> {
-  (): T;
-  <TSelected>(
-    selector: (state: T) => TSelected,
-    options?: UseSelectorOptions<TSelected>,
-  ): TSelected;
-  getState: () => T;
-  getInitialState: () => T;
-  setState: {
-    (partial: StatePatch<T>, replace?: false): void;
-    (nextState: StateReplace<T>, replace: true): void;
+function initialVaultState(): VaultState {
+  return {
+    phase: "loading",
+    items: [],
+    uncachedPages: new Set(),
+    selected: null,
+    pending: 0,
+    unsaved: 0,
+    saveFailed: false,
+    conflicts: 0,
+    syncStatus: "この端末に保存",
+    session: null,
+    hasLocalVault: false,
+    pendingLogout: false,
+    error: "",
+    workspaces: [],
+    workspaceId: null,
   };
-  subscribe: (listener: (state: T, previous: T) => void) => () => void;
 }
 
-export function createStateStore<T extends object>(createInitialState: () => T): StateStore<T> {
-  const store = new Store(createInitialState());
+const vaultStore = new Store<VaultState>(initialVaultState());
+const listeners = new Set<VaultListener>();
+const pendingTransitions: Array<[state: VaultState, previous: VaultState]> = [];
+let notifying = false;
 
-  function useStateStore(): T;
-  function useStateStore<TSelected>(
-    selector: (state: T) => TSelected,
-    options?: UseSelectorOptions<TSelected>,
-  ): TSelected;
-  function useStateStore<TSelected = T>(
-    selector?: (state: T) => TSelected,
-    options?: UseSelectorOptions<TSelected>,
-  ) {
-    return useSelector(store, selector, options);
+/**
+ * Applies a new VaultState snapshot to TanStack Store and synchronously delivers
+ * every (state, previous) transition in strict FIFO causal order, including
+ * re-entrant updates triggered inside a subscriber.
+ */
+function notifyListeners(state: VaultState, previous: VaultState): void {
+  for (const listener of Array.from(listeners)) {
+    if (listeners.has(listener)) listener(state, previous);
   }
+}
 
-  function setState(partial: StatePatch<T>, replace?: false): void;
-  function setState(nextState: StateReplace<T>, replace: true): void;
-  function setState(
-    ...args: [partial: StatePatch<T>, replace?: false] | [nextState: StateReplace<T>, replace: true]
-  ): void {
-    store.setState((previous) => {
-      if (args[1] === true) {
-        const nextState = args[0];
-        return typeof nextState === "function" ? nextState(previous) : nextState;
-      }
-      const partial = args[0];
-      const patch = typeof partial === "function" ? partial(previous) : partial;
-      if (Object.is(patch, previous)) return previous;
-      return { ...previous, ...patch };
-    });
+function commitVaultState(next: VaultState): void {
+  const previous = vaultStore.state;
+  if (Object.is(next, previous)) return;
+  vaultStore.setState(() => next);
+  pendingTransitions.push([next, previous]);
+  if (notifying) return;
+  notifying = true;
+  try {
+    while (pendingTransitions.length > 0) {
+      const transition = pendingTransitions.shift();
+      if (transition) notifyListeners(transition[0], transition[1]);
+    }
+  } finally {
+    pendingTransitions.length = 0;
+    notifying = false;
   }
+}
 
-  const subscribe = (listener: (state: T, previous: T) => void) => {
-    let previous = store.state;
-    const subscription = store.subscribe((next) => {
-      const prev = previous;
-      previous = next;
-      listener(next, prev);
-    });
+function useVaultState<TSelected>(
+  selector: (state: VaultState) => TSelected,
+  options?: UseSelectorOptions<TSelected>,
+): TSelected {
+  return useSelector(vaultStore, selector, options);
+}
+
+export const useVault = Object.assign(useVaultState, {
+  getState: (): VaultState => vaultStore.state,
+  setState: (partial: VaultStatePatch): void => {
+    const previous = vaultStore.state;
+    const patch = typeof partial === "function" ? partial(previous) : partial;
+    if (Object.is(patch, previous)) return;
+    commitVaultState({ ...previous, ...patch });
+  },
+  reset: (overrides?: Partial<VaultState>): void => {
+    commitVaultState(overrides ? { ...initialVaultState(), ...overrides } : initialVaultState());
+  },
+  subscribe: (listener: VaultListener): (() => void) => {
+    listeners.add(listener);
     return () => {
-      subscription.unsubscribe();
+      listeners.delete(listener);
     };
-  };
-
-  return Object.assign(useStateStore, {
-    getState: () => store.state,
-    getInitialState: createInitialState,
-    setState,
-    subscribe,
-  });
-}
-
-export const useVault = createStateStore<VaultState>(() => ({
-  phase: "loading",
-  items: [],
-  uncachedPages: new Set(),
-  selected: null,
-  pending: 0,
-  unsaved: 0,
-  saveFailed: false,
-  conflicts: 0,
-  syncStatus: "この端末に保存",
-  session: null,
-  hasLocalVault: false,
-  pendingLogout: false,
-  error: "",
-  workspaces: [],
-  workspaceId: null,
-}));
+  },
+});
 
 export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "workspaces">) {
   return state.workspaces.some(
@@ -160,12 +157,12 @@ export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "wor
 }
 
 export function isCloudAccount(
-  state: Pick<VaultState, "session" | "accountId" | "bundle" | "pendingKeys">,
+  state: Pick<VaultState, "session" | "accountId" | "accountKind" | "bundle" | "pendingKeys">,
 ) {
-  if (state.session || state.bundle?.passkeyAccess || state.pendingKeys?.bundle.passkeyAccess)
-    return true;
+  if (state.session || state.pendingKeys || state.accountKind === "cloud") return true;
+  if (state.accountKind === "local") return false;
   if (!state.accountId) return false;
-  if (!state.bundle && !state.pendingKeys) return true;
+  if (!state.bundle) return true;
   return readAccountRegistry().accounts.some(
     (entry) => entry.id === state.accountId && entry.kind === "cloud",
   );
@@ -221,6 +218,7 @@ export class VaultRuntime {
   dirtyPages = new Map<string, number>();
   editSequence = 0;
   releaseEditorLock: (() => void) | undefined;
+  editorLockReleased?: Promise<void>;
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");

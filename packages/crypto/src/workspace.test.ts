@@ -1,7 +1,8 @@
 import { beforeAll, expect, it, vi } from "vite-plus/test";
 import { requireValue } from "../../../tests/fixtures/required";
 import {
-  setup,
+  generateRecoveryKey,
+  setupVault,
   unlock,
   newWorkspace,
   unlockWorkspaces,
@@ -15,16 +16,16 @@ import {
   decryptItem,
   itemKey,
   encode,
-  rotateVault,
+  rotateVaultWithNewAccessKey,
   rotateWorkspace,
   encryptAttachment,
   decryptAttachment,
 } from "./index";
-let owner: Awaited<ReturnType<typeof setup>>;
-let member: Awaited<ReturnType<typeof setup>>;
+let owner: Awaited<ReturnType<typeof setupVault>>;
+let member: Awaited<ReturnType<typeof setupVault>>;
 beforeAll(async () => {
-  owner = await setup("owner workspace master password");
-  member = await setup("member workspace master password");
+  owner = await setupVault(generateRecoveryKey());
+  member = await setupVault(generateRecoveryKey());
 });
 it("rotates a shared key while retaining history and distributing all generations only on reinvitation", async () => {
   const original = await newWorkspace(owner.bundle, owner.keys, "Shared history");
@@ -180,13 +181,13 @@ it("authenticates legacy personal names with retained keys and still rejects tam
       "Personal name",
     ),
   };
-  const rotated = await rotateVault(
+  const { bundle: rotated, vakBytes } = await rotateVaultWithNewAccessKey(
     owner.bundle,
     vault.id,
-    "owner workspace master password",
     owner.recoveryKey,
   );
-  const keys = await unlock(rotated, owner.recoveryKey, true);
+  vakBytes.fill(0);
+  const keys = await unlock(rotated, owner.recoveryKey);
   const current = requireValue(keys.get(vault.id));
   const previous = [requireValue(keys.get(`${vault.id}:1`))];
   await expect(decryptWorkspaceName(current, personal)).rejects.toThrow();
@@ -239,13 +240,13 @@ it("shares only the invited workspace key and binds its ciphertext to the recipi
   await expect(
     openWorkspaceInvitation(encrypted, workspace.id, id, encode(new Uint8Array(32))),
   ).rejects.toThrow();
-  const rotated = await rotateVault(
+  const { bundle: rotated, vakBytes } = await rotateVaultWithNewAccessKey(
     owner.bundle,
     owner.bundle.vaults[0].id,
-    "owner workspace master password",
     owner.recoveryKey,
   );
-  const reopened = await unlock(rotated, owner.recoveryKey, true);
+  vakBytes.fill(0);
+  const reopened = await unlock(rotated, owner.recoveryKey);
   await unlockWorkspaces(reopened, rotated, [workspace]);
   expect(await decryptItem(itemKey(reopened, item), item)).toEqual({ title: "shared text" });
 });

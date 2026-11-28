@@ -22,14 +22,14 @@ type Registration = Awaited<ReturnType<typeof startRegistration>>;
 export type PasskeyKey = { id: string; key: CryptoKey };
 export const missingPRF =
   "このパスキーでは解除用の応答を取得できません。別のパスキーか復旧キーを使ってください";
-const prf = { eval: { first: new TextEncoder().encode("veylo:vault-unlock:1") } };
+export const prf = { eval: { first: new TextEncoder().encode("veylo:vault-unlock:1") } };
 
 function serverResponse(credential: Assertion | Registration): PasskeyResponse {
   const { id, rawId, type, response } = credential;
   return { id, rawId, type, response, clientExtensionResults: {} };
 }
 
-async function readPasskeyKey(assertion: Assertion): Promise<PasskeyKey | undefined> {
+export async function readPasskeyKey(assertion: Assertion): Promise<PasskeyKey | undefined> {
   const result = assertion.clientExtensionResults.prf?.results?.first;
   if (!(result instanceof ArrayBuffer)) return;
   const bytes = new Uint8Array(result);
@@ -158,7 +158,7 @@ export async function registerPasskey(
     deviceGrant: prepared.deviceGrant,
   });
   if (store) await commitDeviceIdentity(store, pair);
-  return { session, bundle: prepared.bundle, devicePair: pair };
+  return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
 }
 
 async function optionalRegistrationPrf(
@@ -211,7 +211,7 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
 export async function registerSpare(options?: {
   passkeyName?: string;
   prepareUnlock?: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>;
-}): Promise<KeyVersion | void> {
+}): Promise<(KeyVersion & { registration: Registration }) | void> {
   const regOptions = await api.v1.auth.passkeys.options();
   const response = await startRegistration({
     optionsJSON: { ...regOptions, extensions: { prf: {} } },
@@ -220,11 +220,12 @@ export async function registerSpare(options?: {
     const prfKey = await optionalRegistrationPrf(response, regOptions.rp.id);
     if (prfKey) {
       const prepared = await options.prepareUnlock(prfKey);
-      return api.v1.auth.passkeys.verifyUnlock({
+      const version = await api.v1.auth.passkeys.verifyUnlock({
         response: serverResponse(response),
         ...prepared,
         ...(options.passkeyName ? { passkeyName: options.passkeyName } : {}),
       });
+      return { ...version, registration: response };
     }
   }
   await api.v1.auth.passkeys.verify(

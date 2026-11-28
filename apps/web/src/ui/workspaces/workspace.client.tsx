@@ -1,7 +1,4 @@
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { Popover } from "@astryxdesign/core/Popover";
-import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
-import { pixel } from "@astryxdesign/core/Resizable/utils";
+import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ariakit/react";
 import { shallow } from "@tanstack/react-store";
 import {
   type CSSProperties,
@@ -17,15 +14,20 @@ import {
   retryLocalSaves,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
-import { SecurityIcon } from "@/ui/components.client";
 import Document from "@/ui/editor/document.client";
 import { run } from "@/ui/hooks/use-async-action";
+import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
-import { Icon } from "@/ui/icon";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type Panel } from "@/ui/panel";
+import { Icon } from "@/ui/primitives/icon";
+import { IconButton } from "@/ui/primitives/icon-button.client";
+import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
+import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
+import syncPopupStyles from "@/ui/workspaces/sync-status.module.css";
+import styles from "@/ui/workspaces/workspace.module.css";
 
 type WorkspaceProps = {
   dark: boolean;
@@ -59,12 +61,7 @@ function useSidebarMenu() {
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   const menu = useSidebarMenu();
-  const sidebar = useResizable({
-    defaultSize: 272,
-    minSize: 200,
-    maxSize: percent(45, { min: pixel(200) }),
-    autoSaveId: "veylo-sidebar",
-  });
+  const sidebar = useSidebarWidth();
   const choose = (item: Item) => {
     window.dispatchEvent(new Event("veylo:flush"));
     useVault.setState({ selected: item.id });
@@ -77,7 +74,7 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   const followLink = usePageLinks(choose);
   const reviewRotation = () => panel("rotation");
   const style: CSSProperties & { "--sidebar-width": string } = {
-    "--sidebar-width": `${sidebar.size}px`,
+    "--sidebar-width": `${sidebar.width}px`,
   };
   return { sidebar, menu, choose, openPanel, followLink, reviewRotation, style };
 }
@@ -86,53 +83,44 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
     useWorkspaceLayout(panel);
   const { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu } = menu;
   const menuTrigger = compact && (
-    <button
+    <IconButton
       ref={menuButton}
-      type="button"
-      className="icon-button"
-      aria-label="メニュー"
+      name="menu"
+      label="メニュー"
       aria-controls="workspace-sidebar"
       aria-expanded={menuOpen}
       onClick={openMenu}
-    >
-      <Icon name="menu" />
-    </button>
+    />
   );
   return (
-    <div className="workspace" style={style}>
-      <aside id="workspace-sidebar" className={`sidebar ${menuOpen ? "shown" : ""}`}>
+    <div className={styles.workspace} data-testid="workspace" style={style}>
+      <aside
+        id="workspace-sidebar"
+        data-testid="sidebar"
+        className={`${styles.sidebar} ${menuOpen ? styles.sidebarShown : ""}`}
+      >
         <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
           {menuOpen ? (
-            <button
+            <IconButton
               ref={closeButton}
-              type="button"
-              className="icon-button"
-              aria-label="メニューを閉じる"
+              name="close"
+              label="メニューを閉じる"
               onClick={closeMenu}
-            >
-              <Icon name="close" />
-            </button>
+            />
           ) : null}
         </Sidebar>
       </aside>
-      <ResizeHandle
-        position="overlay"
-        pillPlacement="end"
-        resizable={sidebar}
-        className="sidebar-resize"
-        label="サイドバーの幅を変更"
-        isAlwaysVisible={false}
-      />
+      {!compact && <SidebarResize {...sidebar} />}
       {menuOpen && (
         <button
           type="button"
-          className="sidebar-backdrop"
+          className={styles.sidebarBackdrop}
           aria-hidden="true"
           tabIndex={-1}
           onClick={closeMenu}
         />
       )}
-      <main className="main" inert={menuOpen} onClickCapture={followLink}>
+      <main className={styles.main} inert={menuOpen} onClickCapture={followLink}>
         <WorkspaceDocument
           compact={compact}
           menuTrigger={menuTrigger}
@@ -168,15 +156,17 @@ function WorkspaceDocument({
   );
   return (
     <>
-      <header className="topbar">
-        <div className="breadcrumbs">
+      <header className={styles.topbar} data-testid="topbar">
+        <div className={styles.breadcrumbs} data-testid="breadcrumbs">
           {menuTrigger}
-          <SecurityIcon
+          <IconTooltip
             name="lock"
             label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
           />
-          <Icon name="chevron" size={13} />
-          <span className="breadcrumb-current">{selected?.title || "ワークスペース"}</span>
+          <span className={styles.breadcrumbSeparator} aria-hidden="true">
+            <Icon name="chevron" size={13} />
+          </span>
+          <span className={styles.breadcrumbCurrent}>{selected?.title || "ワークスペース"}</span>
         </div>
         <SyncStatus panel={panel} compact={compact} />
       </header>
@@ -254,42 +244,54 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
 function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact: boolean }) {
   const status = useSyncStatusModel(panel);
   const conflicts = status.conflicts > 0 && (
-    <button type="button" className="conflict-chip" onClick={status.openConflicts}>
+    <button type="button" className={styles.conflictChip} onClick={status.openConflicts}>
       {status.conflicts}件の競合
     </button>
   );
   if (compact)
     return (
-      <Popover
-        label="同期ステータス"
-        closeButtonLabel="同期ステータスを閉じる"
-        alignment="end"
-        content={
-          <div className="sync-status-details">
+      <PopoverProvider placement="bottom-end">
+        <PopoverDisclosure
+          render={
+            <IconButton
+              name={status.conflicts ? "alert" : status.icon}
+              label={`同期ステータス（${status.label}）`}
+              className={styles.syncStatusTrigger}
+            />
+          }
+        />
+        <Popover
+          aria-label="同期ステータス"
+          portal={false}
+          fixed
+          gutter={4}
+          className={syncPopupStyles.popup}
+        >
+          <div className={styles.syncStatusDetails}>
             <output>{status.label}</output>
             {conflicts}
             {status.canRetry && (
-              <button type="button" className="text-button" onClick={status.syncOrRetry}>
+              <button
+                type="button"
+                className={styles.syncStatusAction}
+                onClick={status.syncOrRetry}
+              >
                 {status.unsaved ? "保存を再試行" : "今すぐ同期"}
               </button>
             )}
+            <PopoverDismiss className={styles.syncStatusAction} aria-label="同期ステータスを閉じる">
+              閉じる
+            </PopoverDismiss>
           </div>
-        }
-      >
-        <button
-          type="button"
-          className="icon-button sync-status-trigger"
-          aria-label={`同期ステータス（${status.label}）`}
-        >
-          <Icon name={status.conflicts ? "alert" : status.icon} />
-        </button>
-      </Popover>
+        </Popover>
+      </PopoverProvider>
     );
   return (
-    <div className="desktop-sync-status">
+    <div className={styles.desktopSyncStatus}>
       <button
         type="button"
-        className="sync-button"
+        className={styles.syncButton}
+        data-testid="sync-status-button"
         disabled={!status.canRetry}
         onClick={status.syncOrRetry}
       >

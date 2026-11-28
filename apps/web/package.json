@@ -2,14 +2,17 @@
   "name": "@veylo/web",
   "private": true,
   "type": "module",
+  "scripts": {
+    "storybook": "storybook dev --config-dir storybook --host 127.0.0.1 --port 6006 --no-open",
+    "build:storybook": "storybook build --config-dir storybook --output-dir storybook/dist",
+    "test:storybook": "playwright test --config storybook/playwright.config.ts"
+  },
   "dependencies": {
-    "@astryxdesign/core": "0.7.16",
-    "@astryxdesign/theme-neutral": "0.7.16",
+    "@ariakit/react": "0.4.43",
     "@blocknote/ariakit": "0.57.0",
     "@blocknote/core": "0.57.0",
     "@blocknote/react": "0.57.0",
     "@simplewebauthn/browser": "14.0.0",
-    "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-query": "5.107.1",
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-start": "1.169.5",
@@ -31,8 +34,12 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.69.1",
+    "@storybook/addon-a11y": "10.6.8",
+    "@storybook/addon-docs": "10.6.8",
+    "@storybook/react-vite": "10.6.8",
     "@vitejs/plugin-react": "6.3.0",
     "oxc-transform-react": "0.156.0",
+    "storybook": "10.6.8",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

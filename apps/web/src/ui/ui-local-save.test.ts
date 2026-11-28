@@ -54,7 +54,7 @@ it("shows a local write failure and retries it from the save status button", asy
   await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
   await expect.poll(() => useVault.getState().unsaved).toBe(0);
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === a.id)?.title).toBe("Retry title");
 });
 it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot", async () => {
@@ -71,7 +71,7 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
   await retry.click();
   await expect.poll(() => useVault.getState().unsaved).toBe(0);
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(
     JSON.stringify(useVault.getState().items.find((item) => item.id === a.id)?.blocks),
   ).toContain("body awaiting local storage");
@@ -85,7 +85,7 @@ it("keeps the unsaved-change warning when a failed editor is unmounted by lockin
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
+    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
     .toBeVisible();
   await expect
     .element(page.getByRole("alert").filter({ hasText: "保存できていない変更" }))
@@ -124,7 +124,7 @@ it("searches parent pages, cancels unmatched input and persists selection and re
   await userEvent.keyboard("{ArrowDown}{Enter}");
   await expect.element(parent).toHaveTextContent("Alpha");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
   await page
     .getByRole("navigation", { name: "ページ一覧" })
@@ -134,7 +134,7 @@ it("searches parent pages, cancels unmatched input and persists selection and re
   await search.fill("なし");
   await page.getByRole("option", { name: "親ページなし", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBeNull();
 });
 it("releases an attachment URL that finishes loading after its editor is closed", async () => {

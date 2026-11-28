@@ -8,25 +8,22 @@ import {
   openVault,
   useVault,
 } from "@/application/vault.client";
-import { setup } from "@veylo/crypto";
+import { generateRecoveryKey, setupVault } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
-export const password = "authentication test master password";
-export let initial: Awaited<ReturnType<typeof setup>>;
+export let initial: Awaited<ReturnType<typeof setupVault>>;
 export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
-  initial = await setup(password);
+  initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
 };
 const beforeEachFixture2 = async () => {
   await deleteAllAccountStores();
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);
-  useVault.setState(
-    { ...useVault.getInitialState(), accountId: initial.bundle.id, hasLocalVault: true },
-    true,
-  );
+  useVault.reset({ accountId: initial.bundle.id, hasLocalVault: true });
   await store.meta.put({ key: "bundle", value: initial.bundle });
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   passkey.registration
     .mockReset()
     .mockResolvedValue({ id: "registration-response", clientExtensionResults: {} });
@@ -39,7 +36,7 @@ const afterEachFixture3 = async () => {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.unstubAllGlobals();
 };
 export function registerFixtureHooks() {

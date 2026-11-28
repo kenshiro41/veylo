@@ -1,5 +1,3 @@
-import { Selector } from "@astryxdesign/core/Selector";
-import type * as Selectors from "@astryxdesign/core/Selector";
 import { type ComponentProps, createElement, Profiler } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
@@ -9,6 +7,8 @@ import { useVault } from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
+import { SearchSelect } from "@/ui/primitives/select.client";
+import type * as Selectors from "@/ui/primitives/select.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
 const counters = vi.hoisted(() => ({
@@ -16,12 +16,12 @@ const counters = vi.hoisted(() => ({
   pageTree: 0,
   sidebar: 0,
 }));
-vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
+vi.mock("@/ui/primitives/select.client", async (importOriginal) => {
   const original = await importOriginal<typeof Selectors>();
   return {
     ...original,
-    Selector: vi.fn((props: ComponentProps<typeof original.Selector>) =>
-      createElement(original.Selector, props),
+    SearchSelect: vi.fn((props: ComponentProps<typeof original.SearchSelect>) =>
+      createElement(original.SearchSelect, props),
     ),
   };
 });
@@ -56,7 +56,7 @@ vi.mock("@/ui/pages/sidebar.client", async (importOriginal) => {
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -64,7 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.clearAllMocks();
 });
 function mountWorkspace() {
@@ -86,7 +86,7 @@ function mountWorkspace() {
     ),
   );
   for (const item of items.slice(1, 4)) flushSync(() => useVault.setState({ selected: item.id }));
-  vi.mocked(Selector).mockClear();
+  vi.mocked(SearchSelect).mockClear();
   counters.document = 0;
   counters.pageTree = 0;
   counters.sidebar = 0;
@@ -96,7 +96,7 @@ function mountWorkspace() {
 it("updates page selection without rendering the workspace selector again", () => {
   const { items } = mountWorkspace();
   for (const item of items.slice(10, 20)) flushSync(() => useVault.setState({ selected: item.id }));
-  const selectorRenders = vi.mocked(Selector).mock.calls.length;
+  const selectorRenders = vi.mocked(SearchSelect).mock.calls.length;
   expect(container.querySelector("article")?.textContent).toBe("Page 19");
   expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("Page 19");
   expect(selectorRenders).toBe(0);
@@ -110,11 +110,13 @@ it("keeps the workspace selector subscribed to workspace changes", () => {
       workspaces: [{ id, ownerId: id, metadata: null, name: "Updated workspace" }],
     }),
   );
-  expect(container.querySelector(".workspace-select")?.textContent).toContain("Updated workspace");
+  expect(
+    container.querySelector('button[aria-label^="ワークスペースを切り替え"]')?.textContent,
+  ).toContain("Updated workspace");
 });
 it("avoids repeated drop indicator renders while preserving placement changes", async () => {
   const { durations } = mountWorkspace();
-  const links = container.querySelectorAll<HTMLButtonElement>(".page-link");
+  const links = container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
   const target = links[1];
   const transfer = new DataTransfer();
   flushSync(() =>
@@ -152,7 +154,7 @@ it("avoids re-rendering workspace selector, sidebar, page tree, and document on 
     );
     flushSync(() => useVault.setState({ items: updated }));
   }
-  expect(vi.mocked(Selector).mock.calls.length).toBe(0);
+  expect(vi.mocked(SearchSelect).mock.calls.length).toBe(0);
   expect(counters.sidebar).toBe(0);
   expect(counters.pageTree).toBe(0);
   expect(counters.document).toBe(0);
@@ -179,7 +181,9 @@ it("keeps body search and sidebar tags reactive after body and tag updates", asy
 });
 it("disables the desktop sync button when offline or unable to retry", () => {
   mountWorkspace();
-  const syncButton = container.querySelector<HTMLButtonElement>(".sync-button");
+  const syncButton = container.querySelector<HTMLButtonElement>(
+    '[data-testid="sync-status-button"]',
+  );
   expect(syncButton).not.toBeNull();
   expect(syncButton?.disabled).toBe(true);
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -195,4 +199,22 @@ it("disables the desktop sync button when offline or unable to retry", () => {
   flushSync(() => window.dispatchEvent(new Event("online")));
   expect(syncButton?.disabled).toBe(false);
   onlineSpy.mockRestore();
+});
+
+it("keeps the conflict button at least 44px tall inside the compact sync popover", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    flushSync(() => useVault.setState({ conflicts: 2 }));
+    await page.getByRole("button", { name: /^同期ステータス/ }).click();
+    const conflictButton = container.querySelector<HTMLButtonElement>(
+      '[role="dialog"][aria-label="同期ステータス"] button',
+    );
+    expect(conflictButton?.textContent).toBe("2件の競合");
+    expect(conflictButton?.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
 });

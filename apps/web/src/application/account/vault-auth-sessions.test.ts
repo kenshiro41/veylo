@@ -510,7 +510,7 @@ it("recovers from transient /api/me 503 after WS approval, handles APPROVED clos
     await vi.waitFor(() => {
       expect(useVault.getState().session?.approved).toBe(true);
       expect(useVault.getState().approvalNotice).toBe(
-        "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。",
+        "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
       );
     });
     // Flush microtasks so checkApprovalStatus().finally() clears runtime.approvalCheck
@@ -532,7 +532,7 @@ it("recovers from transient /api/me 503 after WS approval, handles APPROVED clos
     await expect(checkApproval()).resolves.toBe(true);
     expect(meCalls).toBe(1);
     expect(useVault.getState().approvalNotice).toBe(
-      "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。",
+      "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
     );
     stop2?.();
     stop2 = undefined;

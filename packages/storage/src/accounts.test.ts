@@ -206,6 +206,7 @@ it("is idempotent on crash recovery and refuses to overwrite conflicting target 
       id: crypto.randomUUID(),
       item: encryptedItem(),
       version: 1,
+      localOrder: 0,
     });
   } finally {
     conflictingTarget.close();

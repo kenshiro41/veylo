@@ -144,6 +144,12 @@
   },
   "overrides": [
     {
+      "files": ["apps/web/storybook/preview.tsx"],
+      "rules": {
+        "import/no-unassigned-import": "off"
+      }
+    },
+    {
       "files": ["**/*.test.*", "**/*.spec.*", "**/tests/**"],
       "rules": {
         "max-lines": "off",
@@ -289,6 +295,12 @@
       "excludeFiles": ["apps/web/src/routes/**"],
       "rules": {
         "unicorn/filename-case": "error"
+      }
+    },
+    {
+      "files": ["packages/storage/src/revisions.ts"],
+      "rules": {
+        "unicorn/no-array-reverse": "off"
       }
     }
   ]

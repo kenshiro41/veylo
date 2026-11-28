@@ -6,7 +6,8 @@ import {
   closeAccountStore,
   conflicts,
   switchWorkspace,
-  createVault,
+  createLocalVault,
+  generateRecoveryKey,
   history,
   lockVault,
   openVault,
@@ -21,22 +22,60 @@ import {
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace } from "../packages/crypto/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
+const authenticator = new VirtualPasskeyAuthenticator();
+vi.mock("@simplewebauthn/browser", () => ({
+  startRegistration: vi.fn((input: Parameters<typeof authenticator.registerInput>[0]) =>
+    authenticator.registerInput(input),
+  ),
+  startAuthentication: vi.fn((input: Parameters<typeof authenticator.authenticateInput>[0]) =>
+    authenticator.authenticateInput(input),
+  ),
+}));
 registerFixtureHooks();
+async function resetToFreshSetup() {
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+}
+
+async function prepareInterruptTarget(
+  operation: "unlock" | "restore" | "create" | "rotate",
+  item: ReturnType<typeof createItem>,
+) {
+  let recovery = initial.recoveryKey;
+  if (operation === "rotate") {
+    await resetToFreshSetup();
+    recovery = generateRecoveryKey();
+    await createLocalVault(recovery);
+  }
+  await save(item);
+  if (operation === "create") {
+    await resetToFreshSetup();
+    return () => createLocalVault(generateRecoveryKey());
+  }
+  if (operation === "restore") {
+    const text = await backup(recovery);
+    await lockVault();
+    return () => restore(text, recovery);
+  }
+  if (operation === "unlock") {
+    await lockVault();
+    return () => openVault(recovery);
+  }
+  const vaultId = requireValue((await currentDb().bundle())?.vaults[0]).id;
+  return () => rotate(vaultId, recovery);
+}
+
 it.each(["unlock", "restore", "create", "rotate"] as const)(
   "does not reopen when locking interrupts %s",
   async (operation) => {
     const item = createItem();
-    await save(item);
-    const text = operation === "restore" ? await backup(password) : "";
-    if (operation !== "rotate") await lockVault();
-    if (operation === "create") {
-      closeAccountStore();
-      await deleteAllAccountStores();
-      useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
-    }
+    const start = await prepareInterruptTarget(operation, item);
     let release!: () => void;
     const candidateBlocked = new Promise<void>((candidateResolve) => {
       release = candidateResolve;
@@ -49,14 +88,7 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
         await candidateBlocked;
         return key;
       });
-    const pending =
-      operation === "unlock"
-        ? openVault(initial.recoveryKey, true)
-        : operation === "restore"
-          ? restore(text, initial.recoveryKey, true)
-          : operation === "create"
-            ? createVault(password)
-            : rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+    const pending = start();
     const outcome = pending.then(
       () => {
         return;
@@ -81,9 +113,9 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
     await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
       expect(lock).not.toBeNull();
     });
-    if (operation !== "create") {
-      await openVault(initial.recoveryKey, true);
-      expect(useVault.getState().items).toEqual([item]);
+    if (operation === "unlock" || operation === "restore") {
+      await openVault(initial.recoveryKey);
+      expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
     }
   },
 );
@@ -129,8 +161,8 @@ it.each(["history", "conflicts"] as const)(
       decrypting.mockRestore();
     }
     expect(await result).toBeInstanceOf(Error);
-    await openVault(initial.recoveryKey, true);
-    expect((await history(item.id))[0].item).toEqual(item);
+    await openVault(initial.recoveryKey);
+    expect((await history(item.id)).items[0].item).toEqual(item);
   },
 );
 it("keeps a new unlock open when an interrupted unlock finishes later", async () => {
@@ -148,7 +180,7 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
       return rows;
     }),
   );
-  const result = openVault(initial.recoveryKey, true).then(
+  const result = openVault(initial.recoveryKey).then(
     () => {
       return;
     },
@@ -157,7 +189,7 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   try {
     await expect.poll(() => reading.mock.calls.length).toBe(1);
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
   } finally {
     release();
     await result;
@@ -165,7 +197,7 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   }
   expect(await result).toBeInstanceOf(Error);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
-  expect((await history(item.id))[0].item).toEqual(item);
+  expect((await history(item.id)).items[0].item).toEqual(item);
 });
 it("revokes decrypted attachment URLs when locking", async () => {
   const item = createItem();
@@ -175,7 +207,7 @@ it("revokes decrypted attachment URLs when locking", async () => {
   await lockVault();
   await expect(fetch(url)).rejects.toBeInstanceOf(TypeError);
   await expect(attachmentUrl(attachment)).rejects.toThrow();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   const reopened = await attachmentUrl(attachment);
   expect(await (await fetch(reopened)).text()).toBe("private bytes");
 });
@@ -189,7 +221,7 @@ it("locks other tabs without rebroadcasting their lock notifications", async () 
     await expect.poll(() => useVault.getState().phase).toBe("locked");
     await new Promise((candidateResolve4) => setTimeout(candidateResolve4, 0));
     expect(message).not.toHaveBeenCalled();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     await lockVault();
     await expect.poll(() => message.mock.calls.length).toBe(1);
     expect(message.mock.calls[0][0].data).toBe("lock");
@@ -205,7 +237,7 @@ it("combines rapid partial edits and editor flushes without reverting other fiel
   const body = updatePage(item.id, { blocks: [{ type: "paragraph", content: "Latest body" }] });
   await Promise.all([title, favorite, body]);
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items[0]).toMatchObject({
     title: "Latest title",
     favorite: true,
@@ -250,8 +282,8 @@ it("does not retain shared keys when locking during a background key import", as
   }
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
   await expect(history(item.id)).rejects.toThrow("鍵の更新");
-  await openVault(initial.recoveryKey, true);
-  expect((await history(item.id))[0].item).toEqual(item);
+  await openVault(initial.recoveryKey);
+  expect((await history(item.id)).items[0].item).toEqual(item);
 });
 it("joins overlapping syncs and waits for changes requested during the first pass", async () => {
   let release!: () => void;

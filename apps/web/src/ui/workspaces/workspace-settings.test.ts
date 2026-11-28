@@ -33,21 +33,17 @@ beforeEach(async () => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  useVault.setState(
-    {
-      ...useVault.getInitialState(),
-      bundle,
-      workspaceId,
-      session: { ...testSession(), userId: bundle.id },
-    },
-    true,
-  );
+  useVault.reset({
+    bundle,
+    workspaceId,
+    session: { ...testSession(), userId: bundle.id },
+  });
 });
 afterEach(async () => {
   flushSync(() => root.unmount());
   queryClient.clear();
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await deleteAllAccountStores();
   vi.unstubAllGlobals();
 });

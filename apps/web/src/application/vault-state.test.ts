@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { createStateStore, useVault } from "@/application/vault-state.client";
+import { useVault } from "@/application/vault-state.client";
 import { useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { createItem } from "@veylo/core";
 
@@ -11,7 +11,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -20,53 +20,45 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
 });
 
-it("merges partial updates, supports functional updaters, replaces state, and skips identity no-ops", () => {
-  const store = createStateStore<{ count: number; label: string; note?: string }>(() => ({
-    count: 0,
-    label: "initial",
-    note: "optional",
-  }));
+it("merges partial updates, supports functional updaters, resets optional fields, and skips identity no-ops", () => {
   const listener = vi.fn();
-  const unsubscribe = store.subscribe(listener);
+  const unsubscribe = useVault.subscribe(listener);
 
-  store.setState({ count: 1 });
-  expect(store.getState()).toEqual({ count: 1, label: "initial", note: "optional" });
+  useVault.setState({ pending: 1, approvalNotice: "approved" });
+  expect(useVault.getState()).toMatchObject({ pending: 1, approvalNotice: "approved" });
 
-  store.setState((prev) => ({ count: prev.count + 2 }));
-  expect(store.getState()).toEqual({ count: 3, label: "initial", note: "optional" });
+  useVault.setState((prev) => ({ pending: prev.pending + 2 }));
+  expect(useVault.getState().pending).toBe(3);
 
-  store.setState((prev) => prev);
+  useVault.setState((prev) => prev);
   expect(listener).toHaveBeenCalledTimes(2);
 
-  store.setState({ count: 0, label: "replaced" }, true);
-  expect(store.getState()).toEqual({ count: 0, label: "replaced" });
-  expect("note" in store.getState()).toBe(false);
+  useVault.reset({ phase: "setup" });
+  expect(useVault.getState()).toMatchObject({ phase: "setup", pending: 0 });
+  expect("approvalNotice" in useVault.getState()).toBe(false);
 
   unsubscribe();
-  store.setState({ count: 99 });
+  useVault.setState({ pending: 99 });
   expect(listener).toHaveBeenCalledTimes(3);
 });
 
-it("delivers (state, previous) transitions in order and stops after unsubscribe", () => {
-  const store = createStateStore(() => ({ step: 0, mirrored: 0 }));
+it("delivers (state, previous) transitions in strict causal order including re-entrant setState", () => {
   const transitionsA: Array<[number, number]> = [];
   const transitionsB: Array<[number, number]> = [];
 
-  const unsubA = store.subscribe((state, previous) => {
-    transitionsA.push([previous.step, state.step]);
+  const unsubA = useVault.subscribe((state, previous) => {
+    transitionsA.push([previous.pending, state.pending]);
+    if (state.pending === 1) useVault.setState({ pending: 2 });
   });
-  const unsubB = store.subscribe((state, previous) => {
-    transitionsB.push([previous.step, state.step]);
+  const unsubB = useVault.subscribe((state, previous) => {
+    transitionsB.push([previous.pending, state.pending]);
   });
 
-  store.setState({ step: 1 });
-  store.setState({ step: 2, mirrored: 2 });
-  unsubA();
-  store.setState({ step: 3 });
-
+  useVault.setState({ pending: 1 });
+  expect(useVault.getState().pending).toBe(2);
   expect(transitionsA).toEqual([
     [0, 1],
     [1, 2],
@@ -74,38 +66,17 @@ it("delivers (state, previous) transitions in order and stops after unsubscribe"
   expect(transitionsB).toEqual([
     [0, 1],
     [1, 2],
-    [2, 3],
   ]);
-  expect(store.getState()).toEqual({ step: 3, mirrored: 2 });
 
-  unsubB();
-});
-
-it("handles re-entrant setState inside subscribe without infinite loops or stale state", () => {
-  const store = createStateStore(() => ({ step: 0, mirrored: 0 }));
-  const transitionsA: Array<[number, number]> = [];
-  const transitionsB: Array<[number, number]> = [];
-
-  const unsubA = store.subscribe((state, previous) => {
-    transitionsA.push([previous.step, state.step]);
-    if (state.step === 1) store.setState({ step: 2, mirrored: 2 });
-  });
-  const unsubB = store.subscribe((state, previous) => {
-    transitionsB.push([previous.mirrored, state.mirrored]);
-  });
-
-  store.setState({ step: 1 });
-  expect(store.getState()).toEqual({ step: 2, mirrored: 2 });
-  expect(transitionsA).toEqual([[0, 1]]);
-  expect(transitionsB).toEqual([[0, 2]]);
-
-  store.setState({ step: 3, mirrored: 3 });
+  useVault.setState({ pending: 3 });
   expect(transitionsA).toEqual([
     [0, 1],
-    [1, 3],
+    [1, 2],
+    [2, 3],
   ]);
   expect(transitionsB).toEqual([
-    [0, 2],
+    [0, 1],
+    [1, 2],
     [2, 3],
   ]);
 
@@ -113,12 +84,42 @@ it("handles re-entrant setState inside subscribe without infinite loops or stale
   unsubB();
 });
 
-it("returns a fresh uncachedPages Set from getInitialState so resets stay isolated", () => {
-  const first = useVault.getInitialState();
-  const second = useVault.getInitialState();
-  expect(first.uncachedPages).not.toBe(second.uncachedPages);
-  first.uncachedPages.add("page-1");
-  expect(second.uncachedPages.size).toBe(0);
+it("honors unsubscription during notification and recovers cleanly if a listener throws", () => {
+  const seenB: number[] = [];
+  let unsubB: (() => void) | undefined;
+  const unsubA = useVault.subscribe((state) => {
+    if (state.pending === 1) unsubB?.();
+  });
+  unsubB = useVault.subscribe((state) => {
+    seenB.push(state.pending);
+  });
+
+  useVault.setState({ pending: 1 });
+  expect(seenB).toEqual([]);
+  unsubA();
+
+  const unsubThrowing = useVault.subscribe(() => {
+    throw new Error("listener boom");
+  });
+  expect(() => useVault.setState({ pending: 2 })).toThrow("listener boom");
+  unsubThrowing();
+
+  const afterThrow: number[] = [];
+  const unsubAfter = useVault.subscribe((state) => afterThrow.push(state.pending));
+  useVault.setState({ pending: 3 });
+  expect(afterThrow).toEqual([3]);
+  unsubAfter();
+});
+
+it("isolates uncachedPages Set instances across reset calls", () => {
+  useVault.reset();
+  const firstSet = useVault.getState().uncachedPages;
+  firstSet.add("page-1");
+
+  useVault.reset();
+  const secondSet = useVault.getState().uncachedPages;
+  expect(secondSet).not.toBe(firstSet);
+  expect(secondSet.size).toBe(0);
 });
 
 it("preserves selector granularity with shallow comparison and custom equality in React", () => {

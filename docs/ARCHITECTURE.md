@@ -13,7 +13,7 @@ Veylo のシステム境界、モジュール責務、永続化設計、同期�
 flowchart LR
   UI[React 19 / Astryx / BlockNote] --> APP[Application: vault.client]
   APP --> CORE[Domain: Item / 階層ルール]
-  APP --> CRYPTO[Argon2id / Web Crypto]
+  APP --> CRYPTO[Web Crypto / VAK / Passkey PRF]
   APP --> LOCAL[Dexie: 暗号文 / outbox / 履歴]
   APP --> SYNC[同期制御]
   SYNC --> HTTP[API client / Valibot]
@@ -41,7 +41,7 @@ flowchart LR
 - **Shared (`packages/shared`)**: バージョン付き転送形式と Valibot スキーマ検証を提供します。
 - **Web / API バンドル境界**:
   - TanStack Start がルーティング、HTML シェル、静的アセット、Worker のサーバーエントリを所有します。`/api/*` は Hono へ委譲し、認証や同期エンドポイントを Server Functions へ重複実装しません。
-  - 保管庫ルートは `ssr: false`、画面は `ClientOnly` と lazy import を使用します。復号済み Item・VMK・KEK・マスターパスワードを loader / Server Function / router context に含めません（サーバーへ渡す router context は CSP nonce のみ）。
+  - 保管庫ルートは `ssr: false`、画面は `ClientOnly` と lazy import を使用します。復号済み Item・VAK・VMK・復旧キー・生 PRF 出力を loader / Server Function / router context に含めません（サーバーへ渡す router context は CSP nonce のみ）。
   - `apps/api` は独立した Hono アプリとして開発し、公開時は Web と同一 Worker へバンドルします。別オリジンや別 Worker への転送を追加せず、同一オリジン Cookie・Origin 検証・D1 トランザクションを利用します。
 
 ### 主要モジュールの責務
@@ -92,7 +92,7 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 | `attachments`      | 暗号化ファイルとアップロード状態                                                    |
 | `meta`             | ラップ済み鍵束、資格情報別ラップ、鍵束バージョンと候補、カーソル、接続アカウント ID |
 
-- タイトル・本文・タグ・親子関係・マスターパスワード・ファイル名を平文で永続化しません。復号後の一覧と検索はメモリ上のみです。
+- タイトル・本文・タグ・親子関係・復旧キー・生 PRF 出力・ファイル名を平文で永続化しません。復号後の一覧と検索はメモリ上のみです。
 - 書き込みは直列化し、IndexedDB トランザクションで `items`・`queue`・`revisions` を原子的に更新します。通信に失敗しても outbox は削除しません。
 - 本文の 450ms 自動保存待ちを含む未保存ページは同期用 outbox と区別して表示します。各編集に連番を付与し、古い書き込みの完了で新しい未保存編集を消しません。保存失敗時は表示から再試行でき、保存前の画面離脱時はブラウザへ警告を要求します。ロック時は待機中に追加された書き込みまで待ちますが、保存失敗時も鍵と平文を破棄し、未保存内容を破棄した旨の警告を残します（保存前のブラウザクラッシュや OS 強制終了からの復元は保証しません）。
 
@@ -187,7 +187,7 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 ## 性能と運用上の前提
 
 - エディタの解除後遅延ロード、450ms の入力集約、暗号文の未送信集約、100 件の差分ページングで不要な処理を抑えます。検索インデックスは平文で永続化しません。
-- Argon2id は 64 MiB を使用するため、低メモリ端末では解除動作を実機確認してください。画像は各 5 MB 以内、アイテム暗号文は約 1 MB 以内（D1 制限への余裕）とします。
+- 画像は各 5 MB 以内、アイテム暗号文は約 1 MB 以内（D1 制限への余裕）とします。
 - ローカルのタイトル検索・outbox 抽出は小規模な個人用保管庫を想定しています。CRDT 履歴は暗号化スナップショットに含まれるため、長期編集でページ上限に近づく場合はページを分割してください。検索ワーカー・分散キュー・全文検索サーバーは導入していません。
 
 ## メモ専用化と旧データ互換

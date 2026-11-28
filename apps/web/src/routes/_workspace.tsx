@@ -6,7 +6,9 @@ export const Route = createFileRoute("/_workspace")({ ssr: false, component: Wor
 function WorkspaceRoute() {
   return (
     <ClientOnly fallback={<div className={loadingStyles.loading}>Veylo を準備しています…</div>}>
-      <Suspense fallback={<div className={loadingStyles.loading}>ワークスペースを開いています…</div>}>
+      <Suspense
+        fallback={<div className={loadingStyles.loading}>ワークスペースを開いています…</div>}
+      >
         <App />
       </Suspense>
     </ClientOnly>

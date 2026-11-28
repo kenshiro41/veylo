@@ -1,5 +1,9 @@
 import * as v from "valibot";
 import {
+  extractLocalPasskeyRecord,
+  saveLocalPasskeys,
+} from "@/application/account/local-passkeys.client";
+import {
   assertPasskey,
   loginWithPasskey,
   registerPasskey,
@@ -9,6 +13,10 @@ import {
 import { APPROVAL_CONFIRMATION_REQUIRED } from "@/application/account/vault-account-approval.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
+import {
+  unlockLocalPasskeyVault,
+  unlockOfflineSyncedVault,
+} from "@/application/account/vault-local-passkey-auth.client";
 import {
   maybeUploadSelfGrant,
   unwrapWithPrfOrGrant,
@@ -26,7 +34,7 @@ import { isDeviceRevokedError, isReauthRequiredError } from "@/application/vault
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import { type DeviceKeyPair, enableDeviceKeyAccess } from "@veylo/crypto";
-import { type KeyBundle, type KeyResponse, type Session, idSchema } from "@veylo/shared";
+import { type KeyBundle, type LocalPasskeyRecord, type Session, idSchema } from "@veylo/shared";
 import {
   type LocalStore,
   readAccountRegistry,
@@ -109,9 +117,29 @@ export class VaultAccountAuth {
   unlockWithPasskey = async () => {
     await this.runtime.initializing;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
-    if (!navigator.onLine) throw new Error("パスキーで解除するにはインターネット接続が必要です");
-    if (await this.resumePendingUnlock()) return;
+    const store = this.runtime.requireStore();
     const epoch = this.runtime.lockGeneration;
+    const isCloud =
+      (await this.related().keys.isRegisteredVault(store)) || Boolean(useVault.getState().session);
+    if (!isCloud) {
+      await withSessionChange(() =>
+        unlockLocalPasskeyVault({ runtime: this.runtime, store, epoch, actions: this.actions() }),
+      );
+      return;
+    }
+    if (!navigator.onLine) {
+      await withSessionChange(() =>
+        unlockOfflineSyncedVault({
+          runtime: this.runtime,
+          store,
+          epoch,
+          actions: this.actions(),
+          loadPending: this.related().keys.pendingKeys,
+        }),
+      );
+      return;
+    }
+    if (await this.resumePendingUnlock()) return;
     try {
       await withSessionChange(() => this.unlockApprovedSession(epoch));
     } catch (error) {
@@ -142,6 +170,7 @@ export class VaultAccountAuth {
       bundle: storedBundle,
       pendingKeys: storedPendingKeys,
       accountId: session.userId,
+      accountKind: "cloud",
       pendingLogout: false,
       hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
       phase: storedBundle || storedPendingKeys ? "locked" : "setup",
@@ -154,13 +183,24 @@ export class VaultAccountAuth {
     key?: PasskeyKey;
     bundle?: KeyBundle;
     devicePair: DeviceKeyPair;
+    localRecord?: LocalPasskeyRecord;
     mode: "register" | "login";
     epoch: number;
     existingStore: LocalStore | null;
     priorIdentity?: DeviceKeyPair;
   }) {
-    const { store, session, key, bundle, devicePair, mode, epoch, existingStore, priorIdentity } =
-      params;
+    const {
+      store,
+      session,
+      key,
+      bundle,
+      devicePair,
+      localRecord,
+      mode,
+      epoch,
+      existingStore,
+      priorIdentity,
+    } = params;
     await commitDeviceIdentity(store, devicePair);
     registerAccount(session.userId, "cloud", true);
     setPendingLogout(null);
@@ -168,7 +208,10 @@ export class VaultAccountAuth {
     if (!existingStore) await this.syncBoundAccountState(store, session);
     if (bundle?.passkeyAccess) {
       await this.related().keys.saveKeyBundle(store, bundle, { version: 1 });
-      set({ bundle });
+      if (mode === "register") {
+        await saveLocalPasskeys(store, localRecord ? [localRecord] : []);
+      }
+      set({ bundle, accountKind: "cloud" });
     }
     const approvalRequest =
       mode === "login"
@@ -189,7 +232,7 @@ export class VaultAccountAuth {
   ) {
     this.related().session.clearPendingPasskey();
     const existingStore = this.runtime.store;
-    const { session, key, bundle, devicePair } = await this.authenticateVault({
+    const { session, key, bundle, devicePair, localRecord } = await this.authenticateVault({
       mode,
       recoveryKey,
       passkeyName,
@@ -211,6 +254,7 @@ export class VaultAccountAuth {
       key,
       bundle,
       devicePair,
+      localRecord,
       mode,
       epoch,
       existingStore,
@@ -243,6 +287,7 @@ export class VaultAccountAuth {
     key?: PasskeyKey;
     bundle?: KeyBundle;
     devicePair: DeviceKeyPair;
+    localRecord?: LocalPasskeyRecord;
   }> {
     const { mode, recoveryKey, passkeyName, epoch, existingStore } = params;
     if (mode === "login") return this.loginCloudPasskey(existingStore);
@@ -250,14 +295,19 @@ export class VaultAccountAuth {
     if (!existingStore || !local) throw new Error("先にこの端末で保管庫を作成してください");
     if (!recoveryKey) throw new Error("同期を設定するには復旧キーを入力してください");
     let nextSealedVak: SealedVak | undefined;
+    const prfState = { enabled: false };
     const res = await registerPasskey(
       local,
       async (credential, devicePair) => {
+        prfState.enabled = Boolean(credential);
         const {
           bundle: next,
           vakBytes,
           recoveryPublicKey,
-        } = await enableDeviceKeyAccess(local, recoveryKey, this.runtime.keys, credential);
+        } = await enableDeviceKeyAccess(local, recoveryKey, this.runtime.keys, {
+          credential,
+          replaceCredentials: true,
+        });
         try {
           this.actions().assertNotLocked(epoch);
           const accessKeyVersion = next.passkeyAccess?.keyVersion ?? 1;
@@ -277,10 +327,14 @@ export class VaultAccountAuth {
       existingStore,
     );
     this.runtime.sealedVak = nextSealedVak;
+    const localRecord = prfState.enabled
+      ? extractLocalPasskeyRecord(res.registration, passkeyName)
+      : undefined;
     return {
       session: res.session,
       bundle: res.bundle,
       devicePair: res.devicePair,
+      localRecord,
     };
   }
 
@@ -344,30 +398,13 @@ export class VaultAccountAuth {
     state: ReturnType<typeof useVault.getState>,
     proof: VaultRuntime["pendingPasskey"],
   ) {
-    if (state.phase !== "locked" || !state.session?.approved || !proof) return;
-    if (!currentPasskeyAccess(state.bundle, state.pendingKeys)) return;
-    return this.matchAutoOpenTarget(
-      proof,
-      state.session,
-      state.pendingKeys?.bundle ?? state.bundle,
-    );
-  }
-
-  private matchAutoOpenTarget(
-    proof: NonNullable<VaultRuntime["pendingPasskey"]>,
-    session: Session,
-    target: KeyBundle | undefined,
-  ) {
-    if (
-      !target ||
-      proof.session.deviceId !== session.deviceId ||
-      proof.session.userId !== session.userId
-    )
+    if (state.phase !== "locked" || !proof) return;
+    const session = state.session;
+    if (!session || !session.approved) return;
+    const target = state.pendingKeys ? state.pendingKeys.bundle : state.bundle;
+    if (!target || !target.passkeyAccess) return;
+    if (proof.session.deviceId !== session.deviceId || proof.session.userId !== session.userId)
       return;
     return { proof, session, target };
   }
-}
-
-function currentPasskeyAccess(bundle: KeyBundle | undefined, pending: KeyResponse | undefined) {
-  return (pending?.bundle ?? bundle)?.passkeyAccess;
 }

@@ -69,7 +69,7 @@ const bundle = v.parse(keyBundleSchema, legacy.bundle);
 beforeEach(async () => {
   localStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   queryClient = createQueryClient();
   captured.client = undefined;
   container = document.createElement("div");
@@ -85,7 +85,7 @@ afterEach(async () => {
   closeAccountStore();
   await deleteAllAccountStores();
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -125,7 +125,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   const store = await openAccountStore(bundle.id);
   registerAccount(bundle.id, "cloud", true);
   await store.meta.put({ key: "bundle", value: bundle });
-  await openVault("legacy test master password");
+  await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
   const item = { ...createItem(), title: "Confidential UI Title" };
   await save(item);
   useVault.setState({ selected: item.id, session: { ...testSession(), userId: bundle.id } });
@@ -139,13 +139,13 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
+    .element(page.getByRole("heading", { name: "パスキーへ移行する", exact: true }))
     .toBeVisible();
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
   expect(document.body.textContent).not.toContain("Confidential UI Title");
   expect(document.body.textContent).not.toContain("Secret Device Name");
 
-  await openVault("legacy test master password");
+  await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
   useVault.setState({ session: { ...testSession(), userId: bundle.id } });
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
@@ -276,7 +276,7 @@ it("ignores post-unmount conflict resolution updates when ConflictsDialog closes
   const store = await openAccountStore(bundle.id);
   registerAccount(bundle.id, "local", true);
   await store.meta.put({ key: "bundle", value: bundle });
-  await openVault("legacy test master password");
+  await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
   await save(item);
   const stored = (await store.items.get(item.id))?.item;
   if (!stored) throw new Error("Missing item");

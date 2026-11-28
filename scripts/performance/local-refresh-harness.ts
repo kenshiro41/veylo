@@ -1,24 +1,15 @@
 import * as Y from "../../apps/web/node_modules/yjs";
-import { VaultAccount } from "@/application/account/vault-account.client";
-import { VaultAttachments } from "@/application/attachments/vault-attachments.client";
-import { VaultDevices } from "@/application/devices/vault-devices.client";
-import { VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
 import { loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
-import { VaultHistory } from "@/application/pages/vault-history.client";
-import { VaultPages } from "@/application/pages/vault-pages.client";
-import { VaultReading } from "@/application/pages/vault-reading.client";
-import { VaultSync } from "@/application/sync/vault-sync.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
-import { VaultCore } from "@/application/vault-core.client";
-import { VaultRuntime, useVault } from "@/application/vault-state.client";
-import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
+import { useVault } from "@/application/vault-state.client";
+import { buildActions } from "./vault-actions-helper";
 import { createItem, pageMetadata, type Item } from "../../packages/core/src/index";
 import {
   encryptItem,
   encryptPageMetadata,
+  generateRecoveryKey,
   newWorkspace,
-  setup,
+  setupVault,
   unlockWorkspaces,
 } from "../../packages/crypto/src/index";
 import {
@@ -188,158 +179,6 @@ function createProbe() {
   };
 }
 
-function buildActions() {
-  const runtime = new VaultRuntime();
-  let actions!: VaultActions;
-  const getActions = () => actions;
-  const lifecycle = new VaultLifecycle(runtime, getActions);
-  const workspaces = new VaultWorkspaces(runtime, getActions);
-  const reading = new VaultReading(runtime, getActions);
-  const pages = new VaultPages(runtime, getActions);
-  const sync = new VaultSync(runtime, getActions);
-  const account = new VaultAccount(runtime, getActions);
-  const devices = new VaultDevices(runtime, getActions);
-  const history = new VaultHistory(runtime, getActions);
-  const attachments = new VaultAttachments(runtime, getActions);
-  const core = new VaultCore(runtime, getActions);
-  actions = {
-    initialize: lifecycle.initialize,
-    isOfflineOrUnauthenticated: lifecycle.isOfflineOrUnauthenticated,
-    initializeVault: lifecycle.initializeVault,
-    openLocalAccount: lifecycle.openLocalAccount,
-    closeLocalAccount: lifecycle.closeLocalAccount,
-    createVault: lifecycle.createVault,
-    createSyncedVault: lifecycle.createSyncedVault,
-    openVault: lifecycle.openVault,
-    openWithAccessKey: lifecycle.openWithAccessKey,
-    lockVault: lifecycle.lockVault,
-    rotate: lifecycle.rotate,
-    cachedWorkspaces: workspaces.cachedWorkspaces,
-    fetchWorkspaces: workspaces.fetchWorkspaces,
-    loadWorkspaces: workspaces.loadWorkspaces,
-    workspaceState: workspaces.workspaceState,
-    updateWorkspaces: workspaces.updateWorkspaces,
-    switchWorkspace: workspaces.switchWorkspace,
-    requireWorkspaceCloud: workspaces.requireWorkspaceCloud,
-    createWorkspace: workspaces.createWorkspace,
-    renameWorkspace: workspaces.renameWorkspace,
-    inviteToWorkspace: workspaces.inviteToWorkspace,
-    stopSharing: workspaces.stopSharing,
-    joinWorkspace: workspaces.joinWorkspace,
-    incomingCandidate: reading.incomingCandidate,
-    assertPageIdentity: reading.assertPageIdentity,
-    validateCandidatePage: reading.validateCandidatePage,
-    validateIncomingItem: reading.validateIncomingItem,
-    assertKnownVaultId: reading.assertKnownVaultId,
-    assertKnownVault: reading.assertKnownVault,
-    refreshPage: reading.refreshPage,
-    evictIdlePageDocuments: reading.evictIdlePageDocuments,
-    ensurePageDocument: reading.ensurePageDocument,
-    recordLocalSave: reading.recordLocalSave,
-    recordLoadedVault: reading.recordLoadedVault,
-    recordImportedPages: reading.recordImportedPages,
-    cacheVerifiedNavigation: reading.cacheVerifiedNavigation,
-    refresh: reading.refresh,
-    save: pages.save,
-    updatePage: pages.updatePage,
-    retryLocalSaves: pages.retryLocalSaves,
-    add: pages.add,
-    movePage: pages.movePage,
-    importNotion: pages.importNotion,
-    remove: pages.remove,
-    mergeConflictPage: sync.mergeConflictPage,
-    mergeConflict: sync.mergeConflict,
-    mergeConflicts: sync.mergeConflicts,
-    reportSyncFailure: sync.reportSyncFailure,
-    syncInBackground: sync.syncInBackground,
-    syncNow: sync.syncNow,
-    syncHint: sync.syncHint,
-    syncStatus: sync.syncStatus,
-    syncSelection: sync.syncSelection,
-    syncUpdate: sync.syncUpdate,
-    hydratePages: sync.hydratePages,
-    syncForBackup: sync.syncForBackup,
-    hasPendingSync: sync.hasPendingSync,
-    resetSyncQueue: sync.resetSyncQueue,
-    pollSync: sync.pollSync,
-    resumeSync: sync.resumeSync,
-    shouldSyncAgain: sync.shouldSyncAgain,
-    syncIteration: sync.syncIteration,
-    upgradeQueuedItems: sync.upgradeQueuedItems,
-    uploadPendingAttachment: sync.uploadPendingAttachment,
-    syncVault: sync.syncVault,
-    runSync: sync.runSync,
-    connect: account.connect,
-    unlockWithPasskey: account.unlockWithPasskey,
-    approveDevice: devices.approveDevice,
-    confirmDeviceApproval: account.confirmDeviceApproval,
-    renewDeviceApproval: account.renewDeviceApproval,
-    devicePairingCode: devices.devicePairingCode,
-    pinPeerDevice: devices.pinPeerDevice,
-    rejectDevice: devices.rejectDevice,
-    revokeDevice: devices.revokeDevice,
-    recoverDevice: devices.recoverDevice,
-    registerRecoveryKey: devices.registerRecoveryKey,
-    migrateToPasskey: account.migrateToPasskey,
-    addPasskey: account.addPasskey,
-    revokePasskey: account.revokePasskey,
-    clearPendingPasskey: account.clearPendingPasskey,
-    refreshSession: account.refreshSession,
-    saveKeyBundle: account.saveKeyBundle,
-    pendingKeys: account.pendingKeys,
-    connectKeys: account.connectKeys,
-    checkApproval: account.checkApproval,
-    handlePendingApprovalOutcome: account.handlePendingApprovalOutcome,
-    verifyMaster: account.verifyMaster,
-    requireKeyChangeCloud: account.requireKeyChangeCloud,
-    updatePassword: account.updatePassword,
-    backup: account.backup,
-    restore: account.restore,
-    disconnect: account.disconnect,
-    logout: account.logout,
-    handleRemoteLogoutStart: account.handleRemoteLogoutStart,
-    handleRemoteLogout: account.handleRemoteLogout,
-    deleteLocalData: account.deleteLocalData,
-    handleRemoteDeleteLocal: account.handleRemoteDeleteLocal,
-    lockRevokedDevice: account.lockRevokedDevice,
-    clearCloudSession: account.clearCloudSession,
-    history: history.history,
-    conflicts: history.conflicts,
-    encryptConflictChoice: history.encryptConflictChoice,
-    commitConflict: history.commitConflict,
-    resolveStoredConflict: history.resolveStoredConflict,
-    resolve: history.resolve,
-    uploadAttachment: attachments.uploadAttachment,
-    attachmentMimeType: attachments.attachmentMimeType,
-    attachmentUrl: attachments.attachmentUrl,
-    loadAttachment: attachments.loadAttachment,
-    quarantinedAttachments: attachments.quarantinedAttachments,
-    recoverQuarantinedAttachment: attachments.recoverQuarantinedAttachment,
-    discardQuarantinedAttachment: attachments.discardQuarantinedAttachment,
-    assertNotLocked: core.assertNotLocked,
-    isOpenGeneration: core.isOpenGeneration,
-    assertOpenGeneration: core.assertOpenGeneration,
-    markPageDirty: core.markPageDirty,
-    savedPage: core.savedPage,
-    failedSave: core.failedSave,
-    assertSaved: core.assertSaved,
-    hasPageDocument: core.hasPageDocument,
-    pageDocument: core.pageDocument,
-    watchVault: core.watchVault,
-    watchDevices: core.watchDevices,
-    clearPages: core.clearPages,
-    acquireEditor: core.acquireEditor,
-    releaseEditor: core.releaseEditor,
-    personalVault: core.personalVault,
-    notesVault: core.notesVault,
-    pendingCount: core.pendingCount,
-    conflictCount: core.conflictCount,
-    report: core.report,
-    errorMessage: core.errorMessage,
-  };
-  return { runtime, actions };
-}
-
 async function heapBytes() {
   window.gc?.();
   if (window.__veyloHeapBytes) return window.__veyloHeapBytes();
@@ -354,7 +193,7 @@ async function seedVaultPages(
   prefix: string,
 ) {
   const baseBlocks = [{ type: "paragraph", content: `${prefix} body content for search` }];
-  const items: { id: string; item: EncryptedItem; version: number }[] = [];
+  const items: { id: string; item: EncryptedItem; version: number; localOrder: number }[] = [];
   const plain: Item[] = [];
   for (let i = 0; i < count; i++) {
     const item: Item = {
@@ -367,7 +206,7 @@ async function seedVaultPages(
     const payload = snapshotPage(doc);
     doc.doc.destroy();
     const encrypted = await encryptItem(key, vaultId, 1, item.id, payload);
-    items.push({ id: item.id, item: encrypted, version: 1 });
+    items.push({ id: item.id, item: encrypted, version: 1, localOrder: 0 });
     plain.push(item);
   }
   return { items, plain };
@@ -378,10 +217,10 @@ const probe = createProbe();
 window.runLocalRefreshBench = async (personalPages: number, sharedPages: number) => {
   localStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
 
-  const password = "Benchmark master password!";
-  const initial = await setup(password);
+  const initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
   const personalVaultId = requireValue(initial.bundle.vaults[0]).id;
   const shared = await newWorkspace(initial.bundle, initial.keys, "Shared Bench");
   await unlockWorkspaces(initial.keys, initial.bundle, [shared]);
@@ -442,7 +281,7 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
   // 1. unlockFullRefresh
   operations.push(
     await measureOp("unlockFullRefresh", async () => {
-      await actions.openVault(initial.recoveryKey, true);
+      await actions.openVault(initial.recoveryKey);
     }),
   );
 
