@@ -1,3 +1,5 @@
+export class TurnstileWaitError extends Error {}
+
 export type TurnstileWait = { signal?: AbortSignal; retryUntil?: number };
 type TurnstileHandler = (sitekey: string, wait: TurnstileWait) => Promise<void>;
 
@@ -70,7 +72,8 @@ export async function request(
     turnstileHandler
   ) {
     signal?.throwIfAborted();
-    if (wait.retryUntil !== undefined && wait.retryUntil <= Date.now()) break;
+    if (wait.retryUntil !== undefined && wait.retryUntil <= Date.now())
+      throw new TurnstileWaitError("登録の安全確認期限が切れました");
     await turnstileHandler(data.sitekey, wait);
     signal?.throwIfAborted();
     ({ response, data } = await send());

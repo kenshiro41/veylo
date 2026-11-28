@@ -49,9 +49,16 @@ import type {
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
-import { ApiError, get, request, setTurnstileHandler, type TurnstileWait } from "./transport";
+import {
+  ApiError,
+  get,
+  request,
+  setTurnstileHandler,
+  type TurnstileWait,
+  TurnstileWaitError,
+} from "./transport";
 
-export { ApiError, setTurnstileHandler, type TurnstileWait };
+export { ApiError, setTurnstileHandler, type TurnstileWait, TurnstileWaitError };
 
 export const api = {
   v1: {

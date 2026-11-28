@@ -105,7 +105,9 @@ export default function TurnstileChallenge({ children }: { children?: ReactNode 
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return (
     <InlineTargetContext.Provider value={setTarget}>
-      {view && <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />}
+      {view && (
+        <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />
+      )}
       {children}
     </InlineTargetContext.Provider>
   );

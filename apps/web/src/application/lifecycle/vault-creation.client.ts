@@ -127,6 +127,7 @@ export class VaultCreation {
     signal?: AbortSignal,
   ) {
     const initial = await setupVault(recoveryKey);
+    let registered = false;
     try {
       const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
       const prfState = { enabled: false };
@@ -157,8 +158,9 @@ export class VaultCreation {
         passkeyName,
         { signal },
       );
+      registered = true;
       if (session.userId !== initial.bundle.id || !session.approved)
-        throw new RegistrationIncompleteError();
+        throw new Error("登録したアカウントを確認できませんでした");
       const localPasskey = prfState.enabled
         ? extractLocalPasskeyRecord(registration, passkeyName)
         : undefined;
@@ -174,6 +176,7 @@ export class VaultCreation {
       };
     } catch (error) {
       initial.keys.clear();
+      if (registered && signal) throw new RegistrationIncompleteError();
       throw error;
     } finally {
       initial.vakBytes.fill(0);

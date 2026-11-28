@@ -35,9 +35,10 @@ function challengeResponse() {
 
 function installServer(initialClearance = false, verification?: Promise<void>) {
   let cleared = initialClearance;
-  const fetch = vi.fn(async (path: string) => {
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/turnstile/verify") {
       if (verification) await verification;
+      init?.signal?.throwIfAborted();
       cleared = true;
       return Response.json({ ok: true });
     }
@@ -173,4 +174,24 @@ it("does not reopen a challenge for a status response received after closing set
   await expect
     .element(page.getByRole("dialog", { name: "安全確認", exact: true }))
     .not.toBeInTheDocument();
+});
+
+it("cancels an in-flight widget verification when the last setup waiter closes", async () => {
+  installWidget();
+  const verification = Promise.withResolvers<void>();
+  const fetch = installServer(false, verification.promise);
+  await chooseSync();
+  await setupDialog().getByRole("button", { name: "確認を完了" }).click();
+  await expect
+    .poll(() => fetch.mock.calls.some(([path]) => path === "/api/turnstile/verify"))
+    .toBe(true);
+  const request = fetch.mock.calls.find(([path]) => path === "/api/turnstile/verify");
+  await setupDialog().getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect.poll(() => request?.[1]?.signal?.aborted).toBe(true);
+  verification.resolve();
+  await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+  await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
+  await expect.element(setupButton()).toBeDisabled();
+  await setupDialog().getByRole("button", { name: "確認を完了" }).click();
+  await expect.element(setupButton()).toBeEnabled();
 });

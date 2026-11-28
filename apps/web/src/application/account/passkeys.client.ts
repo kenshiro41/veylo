@@ -6,7 +6,7 @@ import {
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import { ApiError, api } from "@veylo/api-client";
+import { ApiError, api, TurnstileWaitError } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
@@ -128,12 +128,23 @@ export async function loginWithPasskey(options?: {
 }
 
 export class RegistrationIncompleteError extends Error {
-  constructor() {
-    super("パスキーの作成後に登録が完了しませんでした。既存の登録状態を確認してください");
+  constructor(public outcome: "unregistered" | "unknown" = "unknown") {
+    super(
+      outcome === "unregistered"
+        ? "パスキーはサーバーに登録されませんでした"
+        : "パスキーの登録結果を確認できませんでした",
+    );
   }
 }
 
 type PreparedRegistration = Parameters<typeof api.v1.auth.register.verify>[0];
+
+function registrationRejected(error: unknown) {
+  if (error instanceof TurnstileWaitError) return true;
+  if (!(error instanceof ApiError) || !error.data || typeof error.data !== "object") return false;
+  const code = "error" in error.data ? error.data.error : undefined;
+  return error.status === 400 && (code === "CHALLENGE_MISSING" || code === "CHALLENGE_EXPIRED");
+}
 
 async function verifyRegistration(
   body: PreparedRegistration,
@@ -143,7 +154,9 @@ async function verifyRegistration(
   try {
     return await api.v1.auth.register.verify(body, { signal, retryUntil });
   } catch (error) {
-    if (!signal || signal.aborted) throw error;
+    if (!signal) throw error;
+    if (registrationRejected(error)) throw new RegistrationIncompleteError("unregistered");
+    if (signal.aborted) throw error;
     // A lost response is not evidence that the server transaction failed.
     const session = await api.v1.me(signal).catch(() => null);
     if (
@@ -178,12 +191,15 @@ export async function registerPasskey(
   const response = await startRegistration({
     optionsJSON: { ...registrationOptions, extensions: { prf: {} } },
   });
+  let submitted = false;
   try {
     signal?.throwIfAborted();
     const pair = await prepareDeviceIdentity(store, registrationOptions.deviceId);
     const credential = await optionalRegistrationPrf(response, registrationOptions.rp.id);
     const prepared = await prepare(credential, pair);
     const deviceProof = await buildDeviceProof(pair, "register", registrationOptions.challenge);
+    signal?.throwIfAborted();
+    submitted = true;
     const session = await verifyRegistration(
       {
         response: serverResponse(response),
@@ -199,7 +215,8 @@ export async function registerPasskey(
     if (store) await commitDeviceIdentity(store, pair);
     return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
   } catch (error) {
-    if (signal) throw new RegistrationIncompleteError();
+    if (signal && !(error instanceof RegistrationIncompleteError))
+      throw new RegistrationIncompleteError(submitted ? "unknown" : "unregistered");
     throw error;
   }
 }

@@ -1,9 +1,7 @@
-import { type TurnstileWait } from "@veylo/api-client";
+import { type TurnstileWait, TurnstileWaitError } from "@veylo/api-client";
 
-export class TurnstileError extends Error {}
-
-export const cancelled = () => new TurnstileError("安全確認を中止しました");
-export const failed = () => new TurnstileError("安全確認に失敗しました。もう一度お試しください");
+export const cancelled = () => new TurnstileWaitError("安全確認を中止しました");
+export const failed = () => new TurnstileWaitError("安全確認に失敗しました。もう一度お試しください");
 
 export type Challenge = {
   sitekey: string;
@@ -31,10 +29,10 @@ export class TurnstileCoordinator {
   wait = (sitekey: string, { signal, retryUntil }: TurnstileWait) => {
     if (signal?.aborted) return Promise.reject(cancelled());
     if (retryUntil !== undefined && retryUntil <= Date.now())
-      return Promise.reject(new TurnstileError("登録の安全確認期限が切れました"));
+      return Promise.reject(new TurnstileWaitError("登録の安全確認期限が切れました"));
     const result = Promise.withResolvers<void>();
     const abort = () => this.leave(waiter, cancelled());
-    const expire = () => this.leave(waiter, new TurnstileError("登録の安全確認期限が切れました"));
+    const expire = () => this.leave(waiter, new TurnstileWaitError("登録の安全確認期限が切れました"));
     const timeout =
       retryUntil === undefined ? undefined : setTimeout(expire, retryUntil - Date.now());
     const waiter: Waiter = {

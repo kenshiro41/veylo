@@ -36,7 +36,7 @@ function useSetupClearance(kind: Setup["kind"]) {
 function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, close: () => void) {
   const [passkeyLabel, setPasskeyLabel] = useState("");
   const clearance = useSetupClearance(setup.kind);
-  const [incomplete, setIncomplete] = useState(false);
+  const [incomplete, setIncomplete] = useState<RegistrationIncompleteError["outcome"]>();
   const registration = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => registration.current?.abort(), []);
   const changePasskeyLabel = (event: ChangeEvent<HTMLInputElement>) =>
@@ -53,7 +53,7 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
         try {
           await createSyncedVault(setup.recoveryKey, label, label, controller.signal);
         } catch (error) {
-          if (error instanceof RegistrationIncompleteError) setIncomplete(true);
+          if (error instanceof RegistrationIncompleteError) setIncomplete(error.outcome);
           throw error;
         } finally {
           registration.current = undefined;
@@ -70,10 +70,12 @@ export function GateSetupDialog({
   setup,
   action,
   close,
+  leaveIncomplete,
 }: {
   setup: Setup;
   action: ReturnType<typeof useAsyncAction>;
   close: () => void;
+  leaveIncomplete: () => void;
 }) {
   const { clearance, passkeyLabel, changePasskeyLabel, finishSetup, incomplete } = useSetupForm(
     setup,
@@ -81,7 +83,11 @@ export function GateSetupDialog({
     close,
   );
   return (
-    <Modal title="復旧キーを保管してください" close={close} dismissible={!action.busy}>
+    <Modal
+      title="復旧キーを保管してください"
+      close={close}
+      dismissible={!action.busy && !incomplete}
+    >
       <p>パスキーを失ったときに、保存済みのデータを開くために使います。</p>
       <code className="recovery-key">{setup.recoveryKey}</code>
       <Field label="パスキーの表示名（任意）">
@@ -101,19 +107,36 @@ export function GateSetupDialog({
           <Button label="安全確認を再試行" onClick={clearance.retry} disabled={action.busy} />
         </>
       )}
-      {incomplete && (
-        <p role="status">
-          パスキーの登録状態を確認するため、画面を閉じて既存アカウントでログインしてください。
-          登録されていないことを確認できた場合は、認証器に残ったパスキーを削除してから新規登録してください。
-        </p>
+      {incomplete ? (
+        <IncompleteRegistration outcome={incomplete} close={leaveIncomplete} />
+      ) : (
+        <Button
+          label="保管したのでパスキーを設定"
+          variant="primary"
+          busy={action.busy}
+          disabled={clearance.status !== "ready"}
+          onClick={finishSetup}
+        />
       )}
-      <Button
-        label="保管したのでパスキーを設定"
-        variant="primary"
-        busy={action.busy}
-        disabled={clearance.status !== "ready" || incomplete}
-        onClick={finishSetup}
-      />
     </Modal>
+  );
+}
+
+function IncompleteRegistration({
+  outcome,
+  close,
+}: {
+  outcome: RegistrationIncompleteError["outcome"];
+  close: () => void;
+}) {
+  return (
+    <>
+      <p role="status">
+        {outcome === "unregistered"
+          ? "今回作成したパスキーはサーバーに登録されていません。認証器に残っている場合は削除してから新規登録してください。"
+          : "登録が完了している可能性があります。パスキーを削除せず、既存アカウントでログインして確認してください。復旧キーは保管してください。"}
+      </p>
+      <Button label="登録画面を閉じる" onClick={close} />
+    </>
   );
 }

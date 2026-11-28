@@ -82,6 +82,10 @@ function useGateModel() {
   const action = useAsyncAction();
   const setup = useGateSetupModel();
   const back = () => setView("main");
+  const leaveIncomplete = () => {
+    setup.closeSetup();
+    back();
+  };
   const signIn = () => action.perform(() => connect("login"));
   const unlockPasskey = () => action.perform(unlockWithPasskey);
   const choose = () => setView("choose");
@@ -102,6 +106,7 @@ function useGateModel() {
     online,
     view,
     ...setup,
+    leaveIncomplete,
     action,
     back,
     signIn,
@@ -163,7 +168,7 @@ export default function Gate({
 }) {
   const model = useGateModel();
   const approvalNotice = useVault((state) => state.approvalNotice);
-  const { step, view, setup, action, closeSetup } = model;
+  const { step, view, setup, action, closeSetup, leaveIncomplete } = model;
   const optionProps = step === "pending-logout" ? null : gateOptionProps(model, onRestore);
   return (
     <div className="gate">
@@ -176,7 +181,14 @@ export default function Gate({
           {optionProps && <GateOptions {...optionProps} />}
         </div>
       </section>
-      {setup && <GateSetupDialog setup={setup} action={action} close={closeSetup} />}
+      {setup && (
+        <GateSetupDialog
+          setup={setup}
+          action={action}
+          close={closeSetup}
+          leaveIncomplete={leaveIncomplete}
+        />
+      )}
       {showError && !setup && <ErrorNotice />}
     </div>
   );
