@@ -28,6 +28,13 @@ import { type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
 import { type LocalStore, migrateLegacyStore, readAccountRegistry } from "@veylo/storage";
 
 const set = useVault.setState;
+type ActivationOptions = {
+  pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
+  epoch: number;
+  accountEpoch: number;
+  sealedVak?: SealedVak;
+  approval?: ApprovalCommit;
+};
 
 export class VaultLifecycle {
   createLocalVault: VaultCreation["createLocalVault"];
@@ -251,22 +258,39 @@ export class VaultLifecycle {
     store: LocalStore,
     bundle: KeyBundle,
     opened: Unlocked,
-    {
-      pending,
-      epoch,
-      accountEpoch,
-      sealedVak,
-      approval,
-    }: {
-      pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
-      epoch: number;
-      accountEpoch: number;
-      sealedVak?: SealedVak;
-      approval?: ApprovalCommit;
-    },
+    options: ActivationOptions,
   ) {
+    const { epoch, accountEpoch } = options;
+    while (this.runtime.activating?.epoch === epoch) {
+      await this.runtime.activating.done.catch(() => {});
+    }
+    if (epoch !== this.runtime.lockGeneration || accountEpoch !== this.runtime.accountGeneration) {
+      opened.clear();
+      throw new Error("保管庫はロックされています");
+    }
+    if (useVault.getState().phase === "open") {
+      opened.clear();
+      return;
+    }
+    const done = this.performActivation(store, bundle, opened, options);
+    const tracker = { epoch, done };
+    this.runtime.activating = tracker;
     try {
-      await this.actions().acquireEditor(epoch);
+      await done;
+    } finally {
+      if (this.runtime.activating === tracker) this.runtime.activating = undefined;
+    }
+  }
+
+  private async performActivation(
+    store: LocalStore,
+    bundle: KeyBundle,
+    opened: Unlocked,
+    { pending, epoch, accountEpoch, sealedVak, approval }: ActivationOptions,
+  ) {
+    let lockOwner: symbol | null = null;
+    try {
+      lockOwner = await this.actions().acquireEditor(epoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       if (pending) {
         await verifyLocalKeys(store, bundle, opened, await this.actions().cachedWorkspaces());
@@ -296,17 +320,21 @@ export class VaultLifecycle {
       await this.openLocalPages(store, epoch, accountEpoch);
     } catch (e) {
       opened.clear();
-      this.handleActivationFailure(epoch, e);
+      await this.handleActivationFailure(epoch, e, lockOwner);
     }
   }
 
-  private handleActivationFailure(epoch: number, error: unknown): never {
+  private async handleActivationFailure(
+    epoch: number,
+    error: unknown,
+    lockOwner: symbol | null,
+  ): Promise<never> {
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    this.actions().releaseEditor();
+    if (lockOwner) await this.actions().releaseEditor(lockOwner);
     set({
       phase: "locked",
       items: [],
@@ -345,23 +373,24 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
   }
 
-  lockVault = async (keepEditor = false, broadcast = true) => {
-    this.runtime.lockGeneration++;
-    this.actions().clearPendingPasskey();
-    if (broadcast) this.runtime.lockChannel?.postMessage("lock");
-    window.dispatchEvent(new Event("veylo:flush"));
-    let pendingWrites: Promise<void>;
-    do {
-      pendingWrites = this.runtime.writes;
+  private async drainPendingWrites() {
+    while (this.runtime.hasPendingWrites) {
+      const pendingWrites = this.runtime.writes;
       await pendingWrites.catch(() => {});
-    } while (pendingWrites !== this.runtime.writes);
+      if (pendingWrites === this.runtime.writes) break;
+    }
+  }
+
+  private finishLock(keepEditor: boolean) {
     const unsaved = this.runtime.dirtyPages.size;
     this.runtime.generation++;
     this.actions().resetSyncQueue();
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
-    if (!keepEditor) this.actions().releaseEditor();
+    const releasePromise = keepEditor
+      ? (this.actions().retainEditor(this.runtime.lockGeneration), undefined)
+      : this.actions().releaseEditor();
     set({
       phase: useVault.getState().bundle || useVault.getState().pendingKeys ? "locked" : "setup",
       items: [],
@@ -375,5 +404,15 @@ export class VaultLifecycle {
         : "",
     });
     window.dispatchEvent(new Event("veylo:locked"));
+    return releasePromise;
+  }
+
+  lockVault = async (keepEditor = false, broadcast = true) => {
+    this.runtime.lockGeneration++;
+    this.actions().clearPendingPasskey();
+    if (broadcast) this.runtime.lockChannel?.postMessage("lock");
+    window.dispatchEvent(new Event("veylo:flush"));
+    if (this.runtime.hasPendingWrites) await this.drainPendingWrites();
+    await this.finishLock(keepEditor);
   };
 }

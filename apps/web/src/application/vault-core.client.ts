@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
+import { EditorLockManager } from "@/application/lifecycle/editor-lock.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -92,10 +93,13 @@ const validationMessages = new Set([
   "名前は100文字以内にしてください",
 ]);
 export class VaultCore {
+  private editorLock: EditorLockManager;
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
-  ) {}
+  ) {
+    this.editorLock = new EditorLockManager(runtime, this.assertNotLocked);
+  }
   assertNotLocked = (epoch: number) => {
     if (epoch !== this.runtime.lockGeneration) throw new Error("保管庫はロックされています");
   };
@@ -289,47 +293,9 @@ export class VaultCore {
     this.runtime.dirtyPages.clear();
     set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };
-  acquireEditor = async (epoch = this.runtime.lockGeneration) => {
-    this.assertNotLocked(epoch);
-    const browser: Partial<Pick<Navigator, "locks">> = navigator;
-    const locks = browser.locks;
-    if (this.runtime.releaseEditorLock || !locks) return;
-    if (this.runtime.editorLockReleased) {
-      await this.runtime.editorLockReleased;
-      this.assertNotLocked(epoch);
-    }
-    await new Promise<void>((candidateResolve, candidateReject) => {
-      let settled!: Promise<void>;
-      settled = locks
-        .request("veylo-editor", { ifAvailable: true }, async (lock) => {
-          if (epoch !== this.runtime.lockGeneration) {
-            candidateReject(new Error("保管庫はロックされています"));
-            return;
-          }
-          if (!lock) {
-            candidateReject(
-              new Error("別のタブで保管庫が開いています。先にそのタブをロックしてください"),
-            );
-            return;
-          }
-          await new Promise<void>((release) => {
-            this.runtime.releaseEditorLock = release;
-            candidateResolve();
-          });
-        })
-        .catch(candidateReject)
-        .finally(() => {
-          if (this.runtime.editorLockReleased === settled) {
-            this.runtime.editorLockReleased = undefined;
-          }
-        });
-      this.runtime.editorLockReleased = settled;
-    });
-  };
-  releaseEditor = () => {
-    this.runtime.releaseEditorLock?.();
-    this.runtime.releaseEditorLock = undefined;
-  };
+  acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
+  retainEditor = (epoch: number) => this.editorLock.retain(epoch);
+  releaseEditor = (owner?: symbol) => this.editorLock.release(owner);
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {
     const state = useVault.getState();

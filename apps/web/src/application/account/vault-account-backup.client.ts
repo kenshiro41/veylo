@@ -55,7 +55,7 @@ export class VaultAccountBackup {
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    this.actions().releaseEditor();
+    await this.actions().releaseEditor();
     const bundle = !openedNew && existingStore ? await existingStore.bundle() : undefined;
     set({
       bundle,

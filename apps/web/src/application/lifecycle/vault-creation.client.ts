@@ -291,7 +291,7 @@ export class VaultCreation {
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
-    await this.actions().acquireEditor(epoch);
+    const lockOwner = await this.actions().acquireEditor(epoch);
     let createdKeys: Unlocked | undefined;
     let page: PageDocument | undefined;
     let openedNewId: string | undefined;
@@ -338,7 +338,9 @@ export class VaultCreation {
         this.runtime.closeStore();
         await deleteAccountStore(openedNewId).catch(() => {});
       }
-      if (epoch === this.runtime.lockGeneration) this.actions().releaseEditor();
+      if (epoch === this.runtime.lockGeneration && lockOwner) {
+        await this.actions().releaseEditor(lockOwner);
+      }
       throw error;
     }
   }

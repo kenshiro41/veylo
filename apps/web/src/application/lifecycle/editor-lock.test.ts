@@ -1,0 +1,236 @@
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import {
+  EDITOR_LOCK_HELD_MESSAGE,
+  EditorLockManager,
+} from "@/application/lifecycle/editor-lock.client";
+import { VaultRuntime } from "@/application/vault-state.client";
+import {
+  closeAccountStore,
+  closeLocalAccount,
+  generateRecoveryKey,
+  lockVault,
+  openAccountStore,
+  openLocalAccount,
+  openVault,
+  save,
+  updatePage,
+  useVault,
+} from "@/application/vault.client";
+import { createItem } from "../../../../../packages/core/src/index";
+import { setupVault } from "../../../../../packages/crypto/src/index";
+import { deleteAllAccountStores, registerAccount } from "../../../../../packages/storage/src/index";
+
+function createDeferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function holdExternalEditorLock() {
+  const acquired = createDeferred();
+  const release = createDeferred();
+  const done = navigator.locks.request("veylo-editor", async () => {
+    acquired.resolve();
+    await release.promise;
+  });
+  return { acquired: acquired.promise, release: release.resolve, done };
+}
+
+async function isEditorLockAvailable() {
+  let available = false;
+  await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+    available = Boolean(lock);
+  });
+  return available;
+}
+
+async function createOpenedLocalVault() {
+  const created = await setupVault(generateRecoveryKey());
+  created.vakBytes.fill(0);
+  const store = await openAccountStore(created.bundle.id);
+  registerAccount(created.bundle.id, "local", true);
+  useVault.reset({
+    phase: "setup",
+    accountId: created.bundle.id,
+    hasLocalVault: true,
+  });
+  await store.meta.put({ key: "bundle", value: created.bundle });
+  await openVault(created.recoveryKey);
+  return created.recoveryKey;
+}
+
+afterEach(async () => {
+  await lockVault(false, false);
+  closeAccountStore();
+  await deleteAllAccountStores();
+  localStorage.clear();
+  useVault.reset();
+  vi.restoreAllMocks();
+});
+
+it("coalesces concurrent acquisitions in the same runtime without self-conflict", async () => {
+  const runtime = new VaultRuntime();
+  const manager = new EditorLockManager(runtime, (epoch) => {
+    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
+  });
+
+  const [first, second] = await Promise.all([manager.acquire(0), manager.acquire(0)]);
+  expect(typeof first).toBe("symbol");
+  expect(second).toBeNull();
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  await manager.release(Symbol("other-owner"));
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  await manager.release(first ?? undefined);
+  expect(await isEditorLockAvailable()).toBe(true);
+});
+
+it("serializes concurrent acquisitions while a previous lock is releasing", async () => {
+  const runtime = new VaultRuntime();
+  const manager = new EditorLockManager(runtime, (epoch) => {
+    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
+  });
+
+  const initialOwner = await manager.acquire(0);
+  expect(initialOwner).not.toBeNull();
+
+  const releasing = manager.release();
+  const [first, second] = await Promise.all([manager.acquire(0), manager.acquire(0)]);
+  await releasing;
+
+  expect(typeof first === "symbol" || typeof second === "symbol").toBe(true);
+  expect(first === null || second === null).toBe(true);
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  await manager.release();
+  expect(await isEditorLockAvailable()).toBe(true);
+});
+
+it("waits briefly for a releasing external holder and acquires once released", async () => {
+  const runtime = new VaultRuntime();
+  const manager = new EditorLockManager(runtime, (epoch) => {
+    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
+  });
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+
+  const acquiring = manager.acquire(0);
+  setTimeout(() => external.release(), 40);
+
+  const owner = await acquiring;
+  await external.done;
+  expect(typeof owner).toBe("symbol");
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  await manager.release();
+  expect(await isEditorLockAvailable()).toBe(true);
+});
+
+it("protects an active external holder, reports honest guidance, and succeeds on retry after release", async () => {
+  const runtime = new VaultRuntime();
+  const manager = new EditorLockManager(runtime, (epoch) => {
+    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
+  });
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+
+  try {
+    await expect(manager.acquire(0)).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(await isEditorLockAvailable()).toBe(false);
+  } finally {
+    external.release();
+    await external.done;
+  }
+
+  const owner = await manager.acquire(0);
+  expect(typeof owner).toBe("symbol");
+  await manager.release();
+  expect(await isEditorLockAvailable()).toBe(true);
+});
+
+it("aborts an in-flight lock wait immediately when released or locked", async () => {
+  const runtime = new VaultRuntime();
+  const manager = new EditorLockManager(runtime, (epoch) => {
+    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
+  });
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+
+  try {
+    const acquiring = manager.acquire(0);
+    await expect.poll(() => runtime.editorLock.status).toBe("acquiring");
+    runtime.lockGeneration++;
+    await manager.release();
+    await expect(acquiring).rejects.toThrow("保管庫はロックされています");
+  } finally {
+    external.release();
+    await external.done;
+  }
+
+  expect(await isEditorLockAvailable()).toBe(true);
+});
+
+it("supports single-tab lock, close, reopen, concurrent unlock, and recovery after external lock release", async () => {
+  const recovery = await createOpenedLocalVault();
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  await closeLocalAccount();
+  expect(useVault.getState().phase).toBe("setup");
+  expect(await isEditorLockAvailable()).toBe(true);
+
+  await openLocalAccount();
+  expect(useVault.getState().phase).toBe("locked");
+
+  await Promise.all([openVault(recovery), openVault(recovery)]);
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  await lockVault();
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+  try {
+    await expect(openVault(recovery)).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(useVault.getState().phase).toBe("locked");
+  } finally {
+    external.release();
+    await external.done;
+  }
+
+  await openVault(recovery);
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+});
+
+it("starts releasing synchronously on pagehide when no writes are pending, while still draining in-flight writes", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  await save(item);
+
+  // With no pending writes, lockVault transitions state and begins release synchronously.
+  const syncLockPromise = lockVault(false, false);
+  expect(useVault.getState().phase).toBe("locked");
+  await syncLockPromise;
+  expect(await isEditorLockAvailable()).toBe(true);
+
+  // Reopen and verify an in-flight write is still drained before locking completes.
+  await openVault(recovery);
+  const writing = updatePage(item.id, { title: "flushed before lock" });
+  const lockWithWrite = lockVault(false, false);
+  await Promise.all([writing, lockWithWrite]);
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
+
+  await openVault(recovery);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "flushed before lock",
+  );
+});

@@ -153,6 +153,7 @@ export function buildActions() {
     watchDevices: core.watchDevices,
     clearPages: core.clearPages,
     acquireEditor: core.acquireEditor,
+    retainEditor: core.retainEditor,
     releaseEditor: core.releaseEditor,
     personalVault: core.personalVault,
     notesVault: core.notesVault,

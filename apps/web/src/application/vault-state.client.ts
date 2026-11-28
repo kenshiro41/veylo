@@ -18,6 +18,28 @@ import { type LocalStore, createAccountStore, readAccountRegistry } from "@veylo
 
 export type ApprovalCheckOutcome = "confirmed" | "pending" | "expired" | "stale";
 
+export type EditorLockState =
+  | { status: "idle" }
+  | {
+      status: "acquiring";
+      epoch: number;
+      owner: symbol;
+      abort: AbortController;
+      ready: Promise<void>;
+      released: Promise<void>;
+    }
+  | {
+      status: "held";
+      epoch: number;
+      owner: symbol;
+      release: () => void;
+      released: Promise<void>;
+    }
+  | {
+      status: "releasing";
+      released: Promise<void>;
+    };
+
 export interface SealedVak {
   key: CryptoKey;
   envelope: Envelope;
@@ -160,10 +182,12 @@ export class VaultRuntime {
     typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel("veylo-vault")
       : undefined;
-  writes = Promise.resolve();
+  private writeChain = Promise.resolve();
+  private writesSettled = true;
   syncAgain = false;
   syncDone: Promise<void> | undefined;
   initializing: Promise<void> | undefined;
+  activating?: { epoch: number; done: Promise<void> };
   retryInitialization = false;
   changingWorkspace = false;
   crdt?: typeof PageCrdt;
@@ -184,8 +208,25 @@ export class VaultRuntime {
   selfRevokedPending = false;
   dirtyPages = new Map<string, number>();
   editSequence = 0;
-  releaseEditorLock: (() => void) | undefined;
-  editorLockReleased?: Promise<void>;
+  editorLock: EditorLockState = { status: "idle" };
+
+  get writes(): Promise<void> {
+    return this.writeChain;
+  }
+
+  set writes(next: Promise<void>) {
+    this.writeChain = next;
+    this.writesSettled = false;
+    next
+      .finally(() => {
+        if (this.writeChain === next) this.writesSettled = true;
+      })
+      .catch(() => {});
+  }
+
+  get hasPendingWrites(): boolean {
+    return !this.writesSettled;
+  }
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");
