@@ -26,7 +26,7 @@ import {
 import { createItem, orderedPages } from "../packages/core/src/index";
 import { encryptItem, unlock } from "../packages/crypto/src/index";
 import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
-import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { deleteAllAccountStores, withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
@@ -51,11 +51,13 @@ it.each(["coalesced", "in-flight", "legacy in-flight"])(
     await save(item);
     if (mode === "legacy in-flight") {
       const encrypted = requireValue(await currentDb().items.get(item.id)).item;
-      await currentDb().revisions.put({
-        id: encrypted.revisionId,
-        itemId: item.id,
-        item: encrypted,
-      });
+      await currentDb().revisions.put(
+        withHistoryOrder({
+          id: encrypted.revisionId,
+          itemId: item.id,
+          item: encrypted,
+        }),
+      );
     }
     const edit = async () => {
       clock.mockReturnValue(200);
@@ -80,18 +82,18 @@ it.each(["coalesced", "in-flight", "legacy in-flight"])(
     };
     const expected = ["third save", "second save", item.title];
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual(expected);
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
     expect(await currentDb().queue.count()).toBe(0);
     clock.mockReturnValue(50);
     await save({ ...item, title: "fourth save" });
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
       "fourth save",
       ...expected,
     ]);
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).map((entry) => entry.item.title)).toEqual([
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
       "fourth save",
       ...expected,
     ]);
@@ -132,7 +134,7 @@ it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking
     item.id,
     { ...item, id: crypto.randomUUID() },
   );
-  await currentDb().items.put({ id: item.id, item: encrypted, version: 0 });
+  await currentDb().items.put({ id: item.id, item: encrypted, version: 0, localOrder: 0 });
   await lockVault();
   await expect(openVault(initial.recoveryKey)).rejects.toThrow(
     kind === "unknown-vault" ? "不正な保管庫" : "識別情報",

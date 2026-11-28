@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   useVault,
   isWorkspaceReadOnly,
@@ -80,44 +80,105 @@ function PageHistory({ close }: { close: () => void }) {
   const { selected } = usePageHistoryModel({ close });
   return <HistoryDialog key={selected} itemId={selected} close={close} />;
 }
+type HistoryPageResult = Awaited<ReturnType<typeof history>>;
 type HistoryState =
   | { status: "loading" }
-  | { status: "ready"; revisions: Awaited<ReturnType<typeof history>> }
+  | {
+      status: "ready";
+      revisions: HistoryPageResult["items"];
+      nextCursor: HistoryPageResult["nextCursor"];
+      hasMore: boolean;
+      loadingMore: boolean;
+    }
   | { status: "error" };
+function readyHistoryState(
+  page: HistoryPageResult,
+  previous: HistoryPageResult["items"] = [],
+): HistoryState {
+  return {
+    status: "ready",
+    revisions: [...previous, ...page.items],
+    nextCursor: page.nextCursor,
+    hasMore: page.hasMore,
+    loadingMore: false,
+  };
+}
 function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close: () => void }) {
   const { perform } = useAsyncAction();
+  const requestSeqRef = useRef(0);
   const [state, setState] = useState<HistoryState>(() =>
-    itemId ? { status: "loading" } : { status: "ready", revisions: [] },
+    itemId
+      ? { status: "loading" }
+      : readyHistoryState({ items: [], nextCursor: null, hasMore: false, reset: false }),
   );
   useEffect(() => {
+    const seq = ++requestSeqRef.current;
     if (!itemId) return;
-    let active = true;
     history(itemId)
-      .then((rows) => {
-        if (active) setState({ status: "ready", revisions: rows });
+      .then((page) => {
+        if (requestSeqRef.current === seq) setState(readyHistoryState(page));
         return;
       })
       .catch((error) => {
-        if (active) {
-          setState({ status: "error" });
-          report(error);
-        }
+        if (requestSeqRef.current !== seq) return;
+        setState({ status: "error" });
+        report(error);
       });
     return () => {
-      active = false;
+      requestSeqRef.current += 1;
     };
   }, [itemId]);
+  const loadMore = () => {
+    if (
+      !itemId ||
+      state.status !== "ready" ||
+      !state.hasMore ||
+      !state.nextCursor ||
+      state.loadingMore
+    )
+      return;
+    const cursor = state.nextCursor;
+    const seq = ++requestSeqRef.current;
+    setState((current) =>
+      current.status === "ready" ? { ...current, loadingMore: true } : current,
+    );
+    history(itemId, { cursor })
+      .then((page) => {
+        if (requestSeqRef.current === seq)
+          setState((current) =>
+            current.status === "ready"
+              ? readyHistoryState(page, page.reset ? [] : current.revisions)
+              : current,
+          );
+        return;
+      })
+      .catch((error) => {
+        if (requestSeqRef.current !== seq) return;
+        setState((current) =>
+          current.status === "ready" ? { ...current, loadingMore: false } : current,
+        );
+        report(error);
+      });
+  };
   const rows =
     state.status === "ready"
-      ? state.revisions.map((r) => {
-          const handleClick2 = () => perform(() => save(r.item), "", close);
-          return { r, handleClick2 };
-        })
+      ? state.revisions.map((r) => ({
+          r,
+          handleClick2: () => perform(() => save(r.item), "", close),
+        }))
       : [];
-  return { close, status: state.status, perform, rows };
+  return {
+    close,
+    status: state.status,
+    perform,
+    rows,
+    hasMore: state.status === "ready" && state.hasMore,
+    loadingMore: state.status === "ready" && state.loadingMore,
+    loadMore,
+  };
 }
 function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => void }) {
-  const { status, rows } = useHistoryDialogModel({ itemId, close });
+  const { status, rows, hasMore, loadingMore, loadMore } = useHistoryDialogModel({ itemId, close });
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <Modal title="変更履歴" close={close}>
@@ -135,6 +196,11 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
         {status === "loading" && <p>履歴を読み込んでいます…</p>}
         {status === "error" && <p role="alert">履歴を読み込めませんでした。</p>}
         {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
+        {hasMore && (
+          <div className="modal-actions">
+            <Button label="さらに読み込む" size="sm" busy={loadingMore} onClick={loadMore} />
+          </div>
+        )}
       </div>
     </Modal>
   );
