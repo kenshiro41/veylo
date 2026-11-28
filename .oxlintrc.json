@@ -110,6 +110,7 @@
     "typescript/no-non-null-assertion": "error",
     "typescript/consistent-return": "off",
     "typescript/no-unnecessary-condition": "error",
+    "typescript/no-deprecated": "error",
     "typescript/switch-exhaustiveness-check": "error",
     "unicorn/no-useless-undefined": "error",
     "import/no-cycle": "error",

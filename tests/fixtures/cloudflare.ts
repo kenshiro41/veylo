@@ -3,13 +3,14 @@ import { type Env } from "../../apps/api/src/index";
 export function unavailable(): never {
   throw new Error("Unexpected fixture operation");
 }
-export const unusedDatabase: D1Database = {
+const unusedDatabaseMethods = {
   prepare: unavailable,
   batch: unavailable,
   exec: unavailable,
   withSession: unavailable,
   dump: unavailable,
 };
+export const unusedDatabase: D1Database = unusedDatabaseMethods;
 export function workerEnv(overrides: Partial<Env> = {}): Env {
   return {
     DB: unusedDatabase,
