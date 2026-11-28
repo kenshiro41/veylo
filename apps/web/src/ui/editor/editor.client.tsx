@@ -32,6 +32,7 @@ import {
 import { Icon } from "@/ui/icon";
 import { type Item } from "@veylo/core";
 import editorStyles from "@/ui/editor/editor.css?url";
+import { observeChecklistNames } from "@/ui/editor/checklist-accessibility.client";
 
 function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
@@ -59,6 +60,19 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
     }),
     [page.doc],
   );
+  useEffect(() => {
+    let disconnect: (() => void) | undefined;
+    const observe = () => {
+      disconnect?.();
+      if (editor.domElement) disconnect = observeChecklistNames(editor.domElement);
+    };
+    observe();
+    const unsubscribe = editor.onMount(observe);
+    return () => {
+      unsubscribe();
+      disconnect?.();
+    };
+  }, [editor]);
   useEffect(
     () => () => {
       resources.generation++;

@@ -19,17 +19,20 @@ export function IconButton({
   label,
   onClick,
   active = false,
+  initialFocus = false,
 }: {
   name: string;
   label: string;
   onClick: () => void;
   active?: boolean;
+  initialFocus?: boolean;
 }) {
   return (
     <button
       type="button"
       className={`icon-button ${active ? "active" : ""}`}
       aria-label={label}
+      data-autofocus={initialFocus || undefined}
       title={label}
       onClick={onClick}
     >
@@ -88,7 +91,7 @@ export function Modal({
     >
       <div className="modal-head">
         <h2>{title}</h2>
-        <IconButton name="close" label="閉じる" onClick={close} />
+        <IconButton name="close" label="閉じる" onClick={close} initialFocus />
       </div>
       {children}
       <ErrorNotice />
