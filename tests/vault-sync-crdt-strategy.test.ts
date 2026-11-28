@@ -225,10 +225,13 @@ it("auto-merges 409 conflicts between two devices regardless of updatedAt order"
   });
   const remoteItem = await encryptItem(key, vault.id, 1, item.id, snapshotPage(remotePage));
   remotePage.doc.destroy();
-  await new Promise((r) => setTimeout(r, 5));
-
   const events = [syncEvent(remoteItem, 1, 1)];
-  await save({ ...item, favorite: true });
+  const now = vi.spyOn(Date, "now").mockReturnValue(remoteItem.updatedAt + 1);
+  try {
+    await save({ ...item, favorite: true });
+  } finally {
+    now.mockRestore();
+  }
   const localRow = requireValue(await currentDb().items.get(item.id));
   expect(localRow.item.updatedAt).toBeGreaterThan(remoteItem.updatedAt);
 

@@ -46,6 +46,7 @@ export function store() {
 }
 const afterEachFixture1 = async () => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   for (const db of stores.splice(0)) await db.delete();
 };
 export function registerFixtureHooks() {

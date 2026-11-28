@@ -1,11 +1,12 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, expect, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   activeStore,
   closeAccountStore,
+  initialize,
   lockVault,
   openAccountStore,
   openVault,
@@ -48,16 +49,22 @@ const beforeEachFixture2 = async () => {
   root = createRoot(container);
 };
 const afterEachFixture3 = async () => {
-  flushSync(() => root.unmount());
-  await lockVault();
-  closeAccountStore();
-  await deleteAllAccountStores();
-  container.remove();
-  viewport.remove();
-  stylesheet.remove();
-  useVault.reset();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  try {
+    flushSync(() => root.unmount());
+    await lockVault();
+  } finally {
+    closeAccountStore();
+    try {
+      await deleteAllAccountStores();
+    } finally {
+      container.remove();
+      viewport.remove();
+      stylesheet.remove();
+      useVault.reset();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  }
 };
 export const mount = () => flushSync(() => root.render(createElement(App)));
 export async function workspace() {
@@ -81,20 +88,17 @@ export async function workspace() {
   };
   await save(a);
   await save(b);
-  await lockVault();
+  useVault.setState({ selected: a.id });
   mount();
-  await expect
-    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
-    .toBeVisible();
-  await page.getByText("別の方法を使用", { exact: true }).click();
-  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
-  await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await initialize();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Alpha");
   return { a, b };
 }
-export function registerFixtureHooks() {
-  beforeAll(beforeAllFixture1);
+export function registerFixtureHooks(options: { seedVault: boolean } = { seedVault: true }) {
+  if (options.seedVault) {
+    beforeAll(beforeAllFixture1);
+    afterAll(() => initial.keys.clear());
+  }
   beforeEach(beforeEachFixture2);
   afterEach(afterEachFixture3);
 }
