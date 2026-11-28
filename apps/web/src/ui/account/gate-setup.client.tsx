@@ -83,7 +83,11 @@ export function GateSetupDialog({
     close,
   );
   return (
-    <Modal title="復旧キーを保管してください" close={close} dismissible={!action.busy && !incomplete}>
+    <Modal
+      title="復旧キーを保管してください"
+      close={close}
+      dismissible={!action.busy && !incomplete}
+    >
       <p>パスキーを失ったときに、保存済みのデータを開くために使います。</p>
       <code className="recovery-key">{setup.recoveryKey}</code>
       <Field label="パスキーの表示名（任意）">

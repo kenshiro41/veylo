@@ -1,8 +1,5 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "@/ui/primitives/button.client";
-import { Modal } from "@/ui/vault-dialog.client";
-import { api, setTurnstileHandler } from "@veylo/api-client";
 import {
   type Challenge,
   type ChallengeView,
@@ -10,6 +7,9 @@ import {
   cancelled,
   failed,
 } from "@/ui/account/turnstile-coordinator.client";
+import { Button } from "@/ui/primitives/button.client";
+import { Modal } from "@/ui/vault-dialog.client";
+import { api, setTurnstileHandler } from "@veylo/api-client";
 
 interface Turnstile {
   render(

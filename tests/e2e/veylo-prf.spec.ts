@@ -79,10 +79,14 @@ for (const phase of ["options", "verify"] as const) {
     let committed = 0;
     let firstBody: string | null = null;
     const previousPath = phase === "verify" ? "auth/register/options" : "turnstile/status";
+    let clearanceExpired = false;
     await page.route(`**/api/${previousPath}`, async (route) => {
       const headers = { ...route.request().headers(), "cf-connecting-ip": `test-${info.testId}` };
       const response = await route.fetch({ headers });
-      if (response.ok()) await page.context().clearCookies({ name: "veylo_human" });
+      if (response.ok() && !clearanceExpired) {
+        clearanceExpired = true;
+        await page.context().clearCookies({ name: "veylo_human" });
+      }
       await route.fulfill({ response });
     });
     await page.route(`**/api/auth/register/${phase}`, async (route) => {
