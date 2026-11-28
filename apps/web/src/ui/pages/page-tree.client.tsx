@@ -5,6 +5,8 @@ import { run } from "@/ui/hooks/use-async-action";
 import { sameTreeItems, useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { Icon } from "@/ui/primitives/icon";
 import { orderedPages, type Item } from "@veylo/core";
+import styles from "@/ui/pages/page-tree.module.css";
+
 type Drop = { id: string; placement: "before" | "after" };
 type PageTreeProps = {
   readOnly?: boolean;
@@ -150,13 +152,14 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
 export function PageTree(props: PageTreeProps) {
   const { rows, drag, navigate, move, toggle } = usePageTree(props);
   return (
-    <nav className="page-tree" aria-label="ページ一覧">
+    <nav className={styles.tree} aria-label="ページ一覧">
       {rows.map(({ item, style, title, expanded, hasChildren, current, dragging, placement }) => {
         return (
-          <div className="page-tree-entry" key={item.id} style={style}>
+          <div className={styles.entry} key={item.id} style={style}>
             <button
               type="button"
-              className={`page-link ${current ? "selected" : ""}`}
+              className={`${styles.link} ${current ? styles.linkSelected : ""}`}
+              data-testid="page-link"
               aria-current={current ? "page" : undefined}
               value={item.id}
               draggable={!props.readOnly}
@@ -171,15 +174,21 @@ export function PageTree(props: PageTreeProps) {
               onKeyDown={props.readOnly ? undefined : move}
               onClick={navigate}
             >
-              <span className="page-icon">{item.icon}</span>
-              <span>{title}</span>
-              {item.favorite && <Icon name="star" size={12} />}
+              <span className={styles.icon}>{item.icon}</span>
+              <span className={styles.title} data-testid="page-link-title">
+                {title}
+              </span>
+              {item.favorite && (
+                <span className={styles.favoriteIcon} aria-hidden="true">
+                  <Icon name="star" size={12} />
+                </span>
+              )}
             </button>
             {hasChildren && (
               <button
                 type="button"
                 value={item.id}
-                className={`page-toggle ${expanded ? "expanded" : ""}`}
+                className={`${styles.toggle} ${expanded ? styles.toggleExpanded : ""}`}
                 aria-label={`${title}の子ページを${expanded ? "折りたたむ" : "展開"}`}
                 aria-expanded={expanded}
                 onClick={toggle}
@@ -191,7 +200,7 @@ export function PageTree(props: PageTreeProps) {
         );
       })}
       {!rows.length && (
-        <p className="sidebar-empty">
+        <p className={styles.empty}>
           {props.query ? "見つかりませんでした" : "まだページがありません"}
         </p>
       )}

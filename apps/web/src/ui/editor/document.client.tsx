@@ -18,6 +18,8 @@ import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { SearchSelect, TagSelect } from "@/ui/primitives/select.client";
 import { orderedPages, type Item } from "@veylo/core";
+import styles from "@/ui/editor/document.module.css";
+
 const Editor = lazy(() => import("@/ui/editor/editor.client"));
 const emptyTags: string[] = [];
 export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
@@ -66,11 +68,14 @@ export default function Document({
   const docReady = usePageDocumentReady(item?.id, loading);
   if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
   return (
-    <article className="document">
-      <DocumentActions item={item} panel={panel} readOnly={readOnly} />
-      <PageIcon item={item} readOnly={readOnly} />
+    <article className={styles.document} data-testid="document">
+      <div className={styles.headerRow}>
+        <PageIcon item={item} readOnly={readOnly} />
+        <DocumentActions item={item} panel={panel} readOnly={readOnly} />
+      </div>
       <input
-        className="page-title"
+        className={styles.title}
+        data-editor-title=""
         aria-label="ページタイトル"
         value={item.title}
         maxLength={300}
@@ -79,20 +84,20 @@ export default function Document({
         readOnly={readOnly}
       />
       <PageProperties item={item} readOnly={readOnly} />
-      <div className="document-rule" />
+      <hr className={styles.rule} data-testid="document-rule" />
       {loading ? (
-        <p className="muted">ページ本文の同期を待っています…</p>
+        <p className={styles.statusText}>ページ本文の同期を待っています…</p>
       ) : !docReady ? (
-        <p className="muted">エディタを開いています…</p>
+        <p className={styles.statusText}>エディタを開いています…</p>
       ) : (
-        <Suspense fallback={<p className="muted">エディタを開いています…</p>}>
+        <Suspense fallback={<p className={styles.statusText}>エディタを開いています…</p>}>
           <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
         </Suspense>
       )}
-      <div className="document-footer">
+      <div className={styles.footer} data-testid="document-footer">
         <Icon name="lock" size={12} />
         <span>{readOnly ? "閲覧のみ" : "変更は暗号化して自動保存されます"}</span>
-        {!readOnly && <span className="footer-shortcut">/ でブロックを追加</span>}
+        {!readOnly && <span className={styles.footerShortcut}>/ でブロックを追加</span>}
       </div>
     </article>
   );
@@ -121,19 +126,25 @@ function DocumentActions({
 }) {
   const { favorite, history, remove } = useDocumentActionsModel({ item, panel });
   return (
-    <div className="document-topline">
-      <div>
-        {!readOnly && (
-          <IconButton
-            name="star"
-            label="お気に入りに切り替え"
-            active={item.favorite}
-            onClick={favorite}
-          />
-        )}
-        <IconButton name="history" label="変更履歴" onClick={history} />
-        {!readOnly && <IconButton name="trash" label="削除" onClick={remove} />}
-      </div>
+    <div className={styles.actions}>
+      {!readOnly && (
+        <IconButton
+          name="star"
+          label="お気に入りに切り替え"
+          active={item.favorite}
+          className={styles.actionButton}
+          onClick={favorite}
+        />
+      )}
+      <IconButton
+        name="history"
+        label="変更履歴"
+        className={styles.actionButton}
+        onClick={history}
+      />
+      {!readOnly && (
+        <IconButton name="trash" label="削除" className={styles.actionButton} onClick={remove} />
+      )}
     </div>
   );
 }
@@ -151,16 +162,15 @@ function usePageIconModel({ item }: { item: DocumentItem }) {
 function PageIcon({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
   const { changeIcon } = usePageIconModel({ item });
   return (
-    <div className="document-icon">
-      <button
-        type="button"
-        aria-label="ページアイコンを変更"
-        onClick={changeIcon}
-        disabled={readOnly}
-      >
-        {item.icon}
-      </button>
-    </div>
+    <button
+      type="button"
+      className={styles.iconButton}
+      aria-label="ページアイコンを変更"
+      onClick={changeIcon}
+      disabled={readOnly}
+    >
+      {item.icon}
+    </button>
   );
 }
 function usePageTagsModel(itemId: string) {
@@ -183,12 +193,14 @@ function usePageTagsModel(itemId: string) {
 function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
   const { tags, selectedTags, changeTags, createTags } = usePageTagsModel(itemId);
   return (
-    <div className="property-row">
-      <span className="property-label">＃ タグ</span>
+    <div className={styles.propertyRow} data-testid="property-row">
+      <span className={styles.propertyLabel} data-testid="property-label">
+        # タグ
+      </span>
       <TagSelect
         key={itemId}
         label="タグ"
-        className="tags-select"
+        className={styles.tagsSelect}
         options={tags}
         value={selectedTags}
         disabled={readOnly}
@@ -246,15 +258,15 @@ function PageParent({
 }) {
   const { parents, changeParent } = usePageParentModel(itemId);
   return (
-    <div className="property-row">
-      <span className="property-label">
+    <div className={styles.propertyRow} data-testid="property-row">
+      <span className={styles.propertyLabel} data-testid="property-label">
         <Icon name="note" size={13} />
         親ページ
       </span>
       <SearchSelect
         key={itemId}
         label="親ページ"
-        className="parent-select"
+        className={styles.parentSelect}
         options={parents}
         value={parentId ?? ""}
         disabled={readOnly}
@@ -266,7 +278,7 @@ function PageParent({
 }
 function PageProperties({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
   return (
-    <div className="document-properties">
+    <div className={styles.properties}>
       <PageTags itemId={item.id} readOnly={readOnly} />
       <PageParent itemId={item.id} parentId={item.parentId} readOnly={readOnly} />
     </div>
@@ -274,8 +286,10 @@ function PageProperties({ item, readOnly }: { item: DocumentItem; readOnly: bool
 }
 function EmptyDocument({ missing, readOnly }: { missing: boolean; readOnly: boolean }) {
   return (
-    <div className="empty-state">
-      <span>✳</span>
+    <div className={styles.emptyState}>
+      <div className={styles.emptyIcon} aria-hidden="true">
+        <Icon name="note" size={20} />
+      </div>
       <h1>{missing ? "ページを開けません" : "ページがありません"}</h1>
       <p>
         {missing

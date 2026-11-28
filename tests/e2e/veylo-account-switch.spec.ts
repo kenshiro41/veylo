@@ -76,7 +76,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   const idA = await getActiveAccountId(page);
 
   await page.getByLabel("ページタイトル").fill("アカウントAの秘密メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   // Preserve an offline edit & revision history on A right before logout
   await context.setOffline(true);
@@ -106,7 +106,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   expect(idB).not.toBe(idA);
 
   await page.getByLabel("ページタイトル").fill("アカウントBの極秘ノート");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "アカウントA",
   );
@@ -136,7 +136,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   await human(page);
   await page.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("アカウントAのオフライン編集");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "アカウントB",
   );
