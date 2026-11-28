@@ -33,11 +33,7 @@ function useSetupClearance(kind: Setup["kind"]) {
   return { status, retry, invalidate };
 }
 
-function useSetupForm(
-  setup: Setup,
-  action: ReturnType<typeof useAsyncAction>,
-  close: () => void,
-) {
+function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, close: () => void) {
   const [passkeyLabel, setPasskeyLabel] = useState("");
   const clearance = useSetupClearance(setup.kind);
   const changePasskeyLabel = (event: ChangeEvent<HTMLInputElement>) =>

@@ -1,0 +1,111 @@
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { mount, registerFixtureHooks } from "@/ui/ui.fixture";
+
+registerFixtureHooks();
+
+type WidgetOptions = Parameters<NonNullable<Window["turnstile"]>["render"]>[1];
+
+function installWidget() {
+  const instances: WidgetOptions[] = [];
+  const render = (container: HTMLElement, options: WidgetOptions) => {
+    instances.push(options);
+    for (const [label, callback] of [
+      ["確認を完了", () => options.callback("test-token")],
+      ["確認に失敗", options["error-callback"]],
+      ["確認が期限切れ", options["expired-callback"]],
+      ["確認がタイムアウト", options["timeout-callback"]],
+    ] as const) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", callback);
+      container.appendChild(button);
+    }
+    return String(instances.length);
+  };
+  vi.stubGlobal("turnstile", { render, remove: vi.fn() });
+  return instances;
+}
+
+function challengeResponse() {
+  return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+}
+
+function installServer(initialClearance = false) {
+  let cleared = initialClearance;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/turnstile/verify") {
+      cleared = true;
+      return Response.json({ ok: true });
+    }
+    if (path === "/api/turnstile/status")
+      return cleared ? Response.json({ ok: true }) : challengeResponse();
+    return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+const setupButton = () => page.getByRole("button", { name: "保管したのでパスキーを設定" });
+const setupDialog = () => page.getByRole("dialog", { name: "復旧キーを保管してください" });
+const labelField = () => page.getByLabelText("パスキーの表示名（任意）");
+
+async function chooseSync() {
+  mount();
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+}
+
+it("requires server clearance in the recovery dialog and keeps the setup input during retries", async () => {
+  installWidget();
+  installServer();
+  await chooseSync();
+  const dialog = setupDialog();
+  await labelField().fill("テストPC");
+  const key = document.querySelector(".recovery-key")?.textContent;
+  await expect.element(dialog.getByRole("button", { name: "確認を完了" })).toBeVisible();
+  await expect.element(setupButton()).toBeDisabled();
+  await expect.element(page.getByRole("dialog", { name: "安全確認", exact: true })).not.toBeInTheDocument();
+
+  for (const failure of ["確認に失敗", "確認が期限切れ", "確認がタイムアウト", "安全確認を中止"]) {
+    await dialog.getByRole("button", { name: failure, exact: true }).click();
+    await expect.element(setupButton()).toBeDisabled();
+    await expect.element(labelField()).toHaveValue("テストPC");
+    expect(document.querySelector(".recovery-key")?.textContent).toBe(key);
+    await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
+  }
+  await dialog.getByRole("button", { name: "確認を完了" }).click();
+  await expect.element(setupButton()).toBeEnabled();
+  await expect.element(dialog.getByRole("button", { name: "確認を完了" })).not.toBeInTheDocument();
+});
+
+it("does not show a widget when the server already recognizes clearance", async () => {
+  installWidget();
+  installServer(true);
+  await chooseSync();
+  await expect.element(setupButton()).toBeEnabled();
+  await expect
+    .element(setupDialog().getByRole("button", { name: "確認を完了" }))
+    .not.toBeInTheDocument();
+});
+
+it("discards a closed setup and ignores callbacks from its obsolete widget", async () => {
+  const instances = installWidget();
+  const fetch = installServer();
+  await chooseSync();
+  await labelField().fill("旧端末");
+  await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
+  const oldKey = document.querySelector(".recovery-key")?.textContent;
+  await setupDialog().getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect.element(setupDialog()).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+  await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
+  instances[0].callback("obsolete-token");
+  await expect.element(setupButton()).toBeDisabled();
+  await expect.element(labelField()).toHaveValue("");
+  expect(document.querySelector(".recovery-key")?.textContent).not.toBe(oldKey);
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/turnstile/verify")).toHaveLength(0);
+  await setupDialog().getByRole("button", { name: "確認を完了" }).click();
+  await expect.element(setupButton()).toBeEnabled();
+});

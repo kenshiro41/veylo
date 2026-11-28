@@ -54,7 +54,14 @@ let loading: Promise<void> | undefined;
 function loadTurnstile() {
   if (window.turnstile) return Promise.resolve();
   if (loading) return loading;
-  loading = new Promise<void>((resolve, reject) => {
+  loading = loadScript().finally(() => {
+    loading = undefined;
+  });
+  return loading;
+}
+
+function loadScript() {
+  return new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
@@ -63,7 +70,6 @@ function loadTurnstile() {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
-      loading = undefined;
       if (error) {
         script.remove();
         reject(error);
@@ -80,9 +86,12 @@ function loadTurnstile() {
       () => complete(new Error("Turnstile script failed")),
       { once: true },
     );
-    document.head.appendChild(script);
+    try {
+      document.head.appendChild(script);
+    } catch {
+      complete(new Error("Turnstile script failed"));
+    }
   });
-  return loading;
 }
 
 function useTurnstileChallenge() {
@@ -188,9 +197,12 @@ function useTurnstileWidgetModel(challenge: Challenge, compact: boolean) {
     const verify = (token: string) => {
       if (signal.aborted || verifying) return;
       verifying = true;
-      api.v1.turnstile.verify({ token }, signal).then(() => {
-        if (!signal.aborted) challenge.resolve();
-      }, fail);
+      api.v1.turnstile.verify({ token }, signal).then(
+        () => {
+          if (!signal.aborted) challenge.resolve();
+        },
+        fail,
+      );
     };
     const render = () => {
       if (signal.aborted || !container.current) return;

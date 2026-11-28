@@ -163,13 +163,7 @@ export default function Gate({
 }) {
   const model = useGateModel();
   const approvalNotice = useVault((state) => state.approvalNotice);
-  const {
-    step,
-    view,
-    setup,
-    action,
-    closeSetup,
-  } = model;
+  const { step, view, setup, action, closeSetup } = model;
   const optionProps = step === "pending-logout" ? null : gateOptionProps(model, onRestore);
   return (
     <div className="gate">

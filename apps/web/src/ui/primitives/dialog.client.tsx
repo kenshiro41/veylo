@@ -37,7 +37,10 @@ export function Dialog({
       <FocusTrapRegion enabled>
         <div className={`modal-head ${styles.heading}`}>
           <DialogHeading render={<Heading />}>{title}</DialogHeading>
-          <DialogDismiss disabled={!dismissible} render={<IconButton name="close" label="閉じる" />} />
+          <DialogDismiss
+            disabled={!dismissible}
+            render={<IconButton name="close" label="閉じる" />}
+          />
         </div>
         {children}
       </FocusTrapRegion>
