@@ -70,7 +70,9 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({ page }) => {
+test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({
+  page,
+}, info) => {
   await createVault(page);
   const trigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
   await trigger.focus();
@@ -82,17 +84,52 @@ test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元�
   const general = dialog.getByRole("tab", { name: "データとバックアップ", exact: true });
   const importButton = dialog.getByRole("button", { name: "Notionからインポート", exact: true });
   const restore = dialog.getByRole("button", { name: "バックアップから復元", exact: true });
+  const recovery = dialog.getByLabel("復旧キーで確認", { exact: true });
+  const backup = dialog.getByRole("button", { name: "バックアップを書き出す", exact: true });
+  const tabOrder = [close, general, importButton, restore, recovery, backup, last];
+  const focused = page.locator(":focus");
+  const inside = dialog.or(dialog.locator(":focus")).and(focused);
+  const initial = dialog
+    .or(dialog.getByRole("heading", { name: "設定とセキュリティ", exact: true }))
+    .or(close)
+    .or(general)
+    .or(importButton)
+    .or(restore)
+    .or(recovery)
+    .or(backup);
+  try {
+    await expect(initial.and(focused)).toHaveCount(1);
+  } finally {
+    await info.attach("initial-dialog-focus", {
+      body: await page.evaluate(() => {
+        const element = document.activeElement;
+        return JSON.stringify({
+          tag: element?.tagName,
+          role: element?.getAttribute("role"),
+          label: element?.getAttribute("aria-label"),
+          id: element?.id,
+        });
+      }),
+      contentType: "application/json",
+    });
+  }
+
+  for (let step = 0; step < tabOrder.length; step++) {
+    if (await close.and(focused).count()) break;
+    await page.keyboard.press("Tab");
+    await expect(inside).toHaveCount(1);
+  }
   await expect(close).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(last).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
+  for (const target of tabOrder.slice(1)) {
+    await page.keyboard.press("Tab");
+    await expect(target).toBeFocused();
+  }
   await page.keyboard.press("Tab");
-  await expect(general).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(importButton).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(restore).toBeFocused();
+  await expect(close).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
