@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
@@ -67,23 +67,55 @@ export interface VaultState {
   workspaceId: string | null;
 }
 
-export const useVault = create<VaultState>(() => ({
-  phase: "loading",
-  items: [],
-  uncachedPages: new Set(),
-  selected: null,
-  pending: 0,
-  unsaved: 0,
-  saveFailed: false,
-  conflicts: 0,
-  syncStatus: "この端末に保存",
-  session: null,
-  hasLocalVault: false,
-  pendingLogout: false,
-  error: "",
-  workspaces: [],
-  workspaceId: null,
-}));
+type VaultStatePatch = Partial<VaultState> | ((state: VaultState) => Partial<VaultState>);
+
+function initialVaultState(): VaultState {
+  return {
+    phase: "loading",
+    items: [],
+    uncachedPages: new Set(),
+    selected: null,
+    pending: 0,
+    unsaved: 0,
+    saveFailed: false,
+    conflicts: 0,
+    syncStatus: "この端末に保存",
+    session: null,
+    hasLocalVault: false,
+    pendingLogout: false,
+    error: "",
+    workspaces: [],
+    workspaceId: null,
+  };
+}
+
+const vaultStore = new Store<VaultState>(initialVaultState());
+
+function useVaultState<TSelected>(
+  selector: (state: VaultState) => TSelected,
+  options?: UseSelectorOptions<TSelected>,
+): TSelected {
+  return useSelector(vaultStore, selector, options);
+}
+
+export const useVault = Object.assign(useVaultState, {
+  getState: (): VaultState => vaultStore.state,
+  setState: (partial: VaultStatePatch): void => {
+    vaultStore.setState((previous) => {
+      const patch = typeof partial === "function" ? partial(previous) : partial;
+      return Object.is(patch, previous) ? previous : { ...previous, ...patch };
+    });
+  },
+  reset: (overrides?: Partial<VaultState>): void => {
+    vaultStore.setState(() =>
+      overrides ? { ...initialVaultState(), ...overrides } : initialVaultState(),
+    );
+  },
+  subscribe: (listener: (state: VaultState) => void): (() => void) => {
+    const { unsubscribe } = vaultStore.subscribe(listener);
+    return unsubscribe;
+  },
+});
 
 export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "workspaces">) {
   return state.workspaces.some(

@@ -42,7 +42,7 @@ afterEach(async () => {
   if (useVault.getState().phase === "open") await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
 });
 it("restores page hierarchy, headings, lists, code, tables, attachments and page links", async () => {
   const data = await prepareNotionImport(file(notionZip()));

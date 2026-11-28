@@ -135,7 +135,7 @@ it("keeps local-only rotation changes available offline", async () => {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   const auth = new VirtualPasskeyAuthenticator();
   passkey.registration.mockImplementation(auth.registerInput);
   passkey.authentication.mockImplementation(auth.authenticateInput);

@@ -1,5 +1,5 @@
+import { shallow } from "@tanstack/react-store";
 import { type ComponentProps, type ReactNode, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import {
   useVault,
   add,
@@ -188,7 +188,7 @@ function useTagSelection(tag: string, setTag: (tag: string) => void) {
   return select;
 }
 function SidebarTags({ tag, setTag }: { tag: string; setTag: (tag: string) => void }) {
-  const tags = useVault(useShallow((state) => sortedTags(state.items)));
+  const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
   const select = useTagSelection(tag, setTag);
   if (!tags.length) return null;
   return (
@@ -238,10 +238,11 @@ function WorkspacePicker({
   children: ReactNode;
 }) {
   const state = useVault(
-    useShallow((candidateState) => ({
+    (candidateState) => ({
       workspaces: candidateState.workspaces,
       workspaceId: candidateState.workspaceId,
-    })),
+    }),
+    { compare: shallow },
   );
   const currentWorkspace = state.workspaces.find((w) => w.id === state.workspaceId);
   return (

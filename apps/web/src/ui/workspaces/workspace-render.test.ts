@@ -56,7 +56,7 @@ vi.mock("@/ui/pages/sidebar.client", async (importOriginal) => {
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -64,7 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.clearAllMocks();
 });
 function mountWorkspace() {

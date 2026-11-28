@@ -108,8 +108,7 @@ async function resetToSetup() {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({
-    ...useVault.getInitialState(),
+  useVault.reset({
     phase: "setup",
     bundle: undefined,
     accountId: undefined,

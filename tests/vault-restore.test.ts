@@ -56,7 +56,7 @@ it("restores missing pages and attachments into an empty store and queues them f
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  useVault.reset({ phase: "setup" });
   await restore(text, initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 1 });
   expect(await currentDb().bundle()).toEqual(initial.bundle);
@@ -204,7 +204,7 @@ it("opens renamed personal workspaces after rotating their vault key", async () 
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  useVault.reset({ phase: "setup" });
   const rec = generateRecoveryKey();
   await createLocalVault(rec);
   const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
@@ -346,7 +346,7 @@ it("rotates keys and reencrypts current items and tombstones while retaining old
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  useVault.reset({ phase: "setup" });
   const rec = generateRecoveryKey();
   await createLocalVault(rec);
   const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
@@ -375,7 +375,7 @@ it("locks and clears content when rotation fails", async () => {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  useVault.reset({ phase: "setup" });
   const rec = generateRecoveryKey();
   await createLocalVault(rec);
   const beforeBundle = requireValue(await currentDb().bundle());

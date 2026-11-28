@@ -1,5 +1,5 @@
+import { shallow } from "@tanstack/react-store";
 import { type ComponentProps, lazy, Suspense, useEffect, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import {
   add,
   ensurePageDocument,
@@ -174,9 +174,10 @@ function PageIcon({ item, readOnly }: { item: DocumentItem; readOnly: boolean })
   );
 }
 function usePageTagsModel(itemId: string) {
-  const tags = useVault(useShallow((state) => sortedTags(state.items)));
+  const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
   const selectedTags = useVault(
-    useShallow((state) => state.items.find((entry) => entry.id === itemId)?.tags ?? emptyTags),
+    (state) => state.items.find((entry) => entry.id === itemId)?.tags ?? emptyTags,
+    { compare: shallow },
   );
   const changeTags = (values: string[]) => {
     run(() => updatePage(itemId, { tags: values }));

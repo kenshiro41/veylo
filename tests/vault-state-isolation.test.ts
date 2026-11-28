@@ -217,7 +217,7 @@ function buildIsolatedActions() {
   return { runtime, actions, workspaces, cleanup };
 }
 
-it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext on lock", async () => {
+it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plaintext on lock", async () => {
   await lockVault();
   const recovery = initial.recoveryKey;
   const synced = await setupSyncedVault(recovery);

@@ -77,20 +77,21 @@ function useVaultSubscriptions(
   resetNotifications: () => void,
   onLeaveOpen: () => void,
 ) {
-  useEffect(
-    () =>
-      useVault.subscribe((state, previous) => {
-        if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
-        if (shouldResetPanel(state, previous))
-          setPanel((current) => resetPanelOnChange(current, state, previous));
-        if (shouldClearQueryCache(previous, state)) {
-          queryClient.clear();
-          resetNotifications();
-        } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
-          queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
-      }),
-    [queryClient, setPanel, resetNotifications, onLeaveOpen],
-  );
+  useEffect(() => {
+    let last = useVault.getState();
+    return useVault.subscribe((state) => {
+      const previous = last;
+      last = state;
+      if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
+      if (shouldResetPanel(state, previous))
+        setPanel((current) => resetPanelOnChange(current, state, previous));
+      if (shouldClearQueryCache(previous, state)) {
+        queryClient.clear();
+        resetNotifications();
+      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+        queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
+    });
+  }, [queryClient, setPanel, resetNotifications, onLeaveOpen]);
 }
 function VaultScreen({
   dark,

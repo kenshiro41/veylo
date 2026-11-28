@@ -44,7 +44,7 @@ const fetch = vi.fn<typeof globalThis.fetch>();
 
 beforeEach(async () => {
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   queryClient = createQueryClient();
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
@@ -58,7 +58,7 @@ afterEach(async () => {
   queryClient.clear();
   container.remove();
   closeAccountStore();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await deleteAllAccountStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

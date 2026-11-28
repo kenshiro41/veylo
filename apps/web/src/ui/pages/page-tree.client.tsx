@@ -83,19 +83,20 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const drag = usePageDrag(pageById);
   const filtering = Boolean(query || tag || favorites);
   const search = query.toLowerCase();
-  useEffect(
-    () =>
-      useVault.subscribe((state, previous) => {
-        if (state.selected === previous.selected || !state.selected) return;
-        const items = new Map(state.items.map((page) => [page.id, page]));
-        const reveal = ancestors(items.get(state.selected), items);
-        setCollapsed((current) => {
-          const next = new Set([...current].filter((id) => !reveal.has(id)));
-          return current.size === next.size ? current : next;
-        });
-      }),
-    [],
-  );
+  useEffect(() => {
+    let lastSelected = useVault.getState().selected;
+    return useVault.subscribe((state) => {
+      if (state.selected === lastSelected) return;
+      lastSelected = state.selected;
+      if (!state.selected) return;
+      const items = new Map(state.items.map((page) => [page.id, page]));
+      const reveal = ancestors(items.get(state.selected), items);
+      setCollapsed((current) => {
+        const next = new Set([...current].filter((id) => !reveal.has(id)));
+        return current.size === next.size ? current : next;
+      });
+    });
+  }, []);
   const navigate: ButtonEvents["onClick"] = (event) => {
     const item = pageById.get(event.currentTarget.value);
     if (item) choose(item);
