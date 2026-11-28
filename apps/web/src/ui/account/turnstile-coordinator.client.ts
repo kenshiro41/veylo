@@ -1,8 +1,7 @@
-import { type TurnstileWait, TurnstileWaitError } from "@veylo/api-client";
+import { api, type TurnstileWait, TurnstileWaitError } from "@veylo/api-client";
 
 export const cancelled = () => new TurnstileWaitError("安全確認を中止しました");
-export const failed = () =>
-  new TurnstileWaitError("安全確認に失敗しました。もう一度お試しください");
+export const failed = () => new TurnstileWaitError("安全確認に失敗しました。もう一度お試しください");
 const expired = () => new TurnstileWaitError("登録の安全確認期限が切れました");
 
 export type Challenge = {
@@ -10,10 +9,11 @@ export type Challenge = {
   signal: AbortSignal;
   resolve: () => void;
   reject: (error: Error) => void;
+  submit: (token: string) => void;
 };
 
 export type ChallengeView =
-  | { kind: "active"; challenge: Challenge }
+  | { kind: "active" | "verifying"; challenge: Challenge }
   | { kind: "retry"; message: string };
 
 type Waiter = {
@@ -71,15 +71,23 @@ export class TurnstileCoordinator {
       if (!this.waiters.size) this.clear();
       else if (error) this.publish({ kind: "retry", message: error.message });
     };
-    this.publish({
-      kind: "active",
-      challenge: {
-        sitekey: this.sitekey,
-        signal: controller.signal,
-        resolve: () => finish(),
-        reject: finish,
+    let verifying = false;
+    const challenge: Challenge = {
+      sitekey: this.sitekey,
+      signal: controller.signal,
+      resolve: () => finish(),
+      reject: finish,
+      submit: (token) => {
+        if (controller.signal.aborted || verifying) return;
+        verifying = true;
+        this.publish({ kind: "verifying", challenge });
+        api.v1.turnstile.verify({ token }, controller.signal).then(
+          () => finish(),
+          () => finish(failed()),
+        );
       },
-    });
+    };
+    this.publish({ kind: "active", challenge });
   };
 
   abandon = () => {

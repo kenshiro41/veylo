@@ -1,5 +1,8 @@
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
-import { RegistrationIncompleteError } from "@/application/account/passkeys.client";
+import {
+  RegistrationIncompleteError,
+  type RegistrationStage,
+} from "@/application/account/passkeys.client";
 import { createLocalVault, createSyncedVault } from "@/application/vault.client";
 import { InlineTurnstileSlot } from "@/ui/account/turnstile.client";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -9,40 +12,40 @@ import { Modal } from "@/ui/vault-dialog.client";
 import { api } from "@veylo/api-client";
 
 export type Setup = { kind: "local" | "sync"; recoveryKey: string };
-type Clearance = "checking" | "ready" | "failed";
+type SetupPhase =
+  | { kind: "checking" | "ready" | "failed" | "preparing" | RegistrationStage }
+  | { kind: "incomplete"; outcome: RegistrationIncompleteError["outcome"] };
 
-function useSetupClearance(kind: Setup["kind"]) {
-  const [status, setStatus] = useState<Clearance>(kind === "sync" ? "checking" : "ready");
-  const [attempt, setAttempt] = useState(0);
+function useSetupPhase(kind: Setup["kind"]) {
+  const [phase, setPhase] = useState<SetupPhase>({
+    kind: kind === "sync" ? "checking" : "ready",
+  });
   useEffect(() => {
-    if (kind !== "sync") return;
+    if (phase.kind !== "checking") return;
     const controller = new AbortController();
-    const update = (next: Clearance) => {
-      if (!controller.signal.aborted) setStatus(next);
+    const update = (next: SetupPhase) => {
+      if (!controller.signal.aborted) setPhase(next);
     };
     api.v1.turnstile.status(controller.signal).then(
-      () => update("ready"),
-      () => update("failed"),
+      () => update({ kind: "ready" }),
+      () => update({ kind: "failed" }),
     );
     return () => controller.abort();
-  }, [kind, attempt]);
-  const retry = () => {
-    setStatus("checking");
-    setAttempt((current) => current + 1);
-  };
-  return { status, retry };
+  }, [phase.kind]);
+  return { phase, setPhase };
 }
 
 function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, close: () => void) {
   const [passkeyLabel, setPasskeyLabel] = useState("");
-  const clearance = useSetupClearance(setup.kind);
-  const [incomplete, setIncomplete] = useState<RegistrationIncompleteError["outcome"]>();
+  const { phase, setPhase } = useSetupPhase(setup.kind);
   const registration = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => registration.current?.abort(), []);
   const changePasskeyLabel = (event: ChangeEvent<HTMLInputElement>) =>
     setPasskeyLabel(event.target.value);
+  const retry = () => setPhase({ kind: "checking" });
+  const cancelPreparation = () => registration.current?.abort();
   const finishSetup = () => {
-    if (clearance.status !== "ready" || incomplete) return;
+    if (phase.kind !== "ready") return;
     const label = passkeyLabel.trim() || undefined;
     return action.perform(
       async () => {
@@ -50,10 +53,16 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
           return createLocalVault(setup.recoveryKey, { passkeyName: label, accountLabel: label });
         const controller = new AbortController();
         registration.current = controller;
+        setPhase({ kind: "preparing" });
         try {
-          await createSyncedVault(setup.recoveryKey, label, label, controller.signal);
+          await createSyncedVault(setup.recoveryKey, label, label, {
+            signal: controller.signal,
+            onStage: (kind) => setPhase({ kind }),
+          });
         } catch (error) {
-          if (error instanceof RegistrationIncompleteError) setIncomplete(error.outcome);
+          if (error instanceof RegistrationIncompleteError)
+            setPhase({ kind: "incomplete", outcome: error.outcome });
+          else setPhase({ kind: "failed" });
           throw error;
         } finally {
           registration.current = undefined;
@@ -63,7 +72,7 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
       close,
     );
   };
-  return { clearance, passkeyLabel, changePasskeyLabel, finishSetup, incomplete };
+  return { phase, retry, cancelPreparation, passkeyLabel, changePasskeyLabel, finishSetup };
 }
 
 export function GateSetupDialog({
@@ -77,17 +86,11 @@ export function GateSetupDialog({
   close: () => void;
   leaveIncomplete: () => void;
 }) {
-  const { clearance, passkeyLabel, changePasskeyLabel, finishSetup, incomplete } = useSetupForm(
-    setup,
-    action,
-    close,
-  );
+  const form = useSetupForm(setup, action, close);
+  const { phase, passkeyLabel, changePasskeyLabel } = form;
+  const dismissible = !action.busy && phase.kind !== "incomplete";
   return (
-    <Modal
-      title="復旧キーを保管してください"
-      close={close}
-      dismissible={!action.busy && !incomplete}
-    >
+    <Modal title="復旧キーを保管してください" close={close} dismissible={dismissible}>
       <p>パスキーを失ったときに、保存済みのデータを開くために使います。</p>
       <code className="recovery-key">{setup.recoveryKey}</code>
       <Field label="パスキーの表示名（任意）">
@@ -100,27 +103,57 @@ export function GateSetupDialog({
         />
       </Field>
       {setup.kind === "sync" && <InlineTurnstileSlot />}
-      {clearance.status === "checking" && <p role="status">安全確認中…</p>}
-      {clearance.status === "failed" && (
-        <>
-          <p role="status">安全確認を完了できませんでした。</p>
-          <Button label="安全確認を再試行" onClick={clearance.retry} disabled={action.busy} />
-        </>
-      )}
-      {incomplete ? (
-        <IncompleteRegistration outcome={incomplete} close={leaveIncomplete} />
-      ) : (
-        <Button
-          label="保管したのでパスキーを設定"
-          variant="primary"
-          busy={action.busy}
-          disabled={clearance.status !== "ready"}
-          onClick={finishSetup}
-        />
-      )}
+      <SetupControls form={form} busy={action.busy} leaveIncomplete={leaveIncomplete} />
     </Modal>
   );
 }
+
+function SetupControls({
+  form,
+  busy,
+  leaveIncomplete,
+}: {
+  form: ReturnType<typeof useSetupForm>;
+  busy: boolean;
+  leaveIncomplete: () => void;
+}) {
+  const { phase, retry, cancelPreparation, finishSetup } = form;
+  if (phase.kind === "incomplete")
+    return <IncompleteRegistration outcome={phase.outcome} close={leaveIncomplete} />;
+  return (
+    <>
+      {phase.kind === "checking" && <p role="status">安全確認中…</p>}
+      {phase.kind === "preparing" && (
+        <>
+          <p role="status">登録の準備中…</p>
+          <Button label="登録準備を中止" onClick={cancelPreparation} />
+        </>
+      )}
+      {phase.kind === "failed" && (
+        <>
+          <p role="status">登録の準備または安全確認を完了できませんでした。</p>
+          <Button label="安全確認を再試行" onClick={retry} disabled={busy} />
+        </>
+      )}
+      <Button
+        label="保管したのでパスキーを設定"
+        variant="primary"
+        busy={busy}
+        disabled={phase.kind !== "ready"}
+        onClick={finishSetup}
+      />
+    </>
+  );
+}
+
+const outcomeMessages: Record<RegistrationIncompleteError["outcome"], string> = {
+  unregistered:
+    "今回作成したパスキーはサーバーに登録されていません。認証器に残っている場合は削除してから新規登録してください。",
+  unknown:
+    "登録が完了している可能性があります。パスキーを削除せず、既存アカウントでログインして確認してください。復旧キーは保管してください。",
+  registered:
+    "アカウントは登録済みですが、この端末の設定を完了できませんでした。パスキーを削除せず、既存アカウントでログインしてください。",
+};
 
 function IncompleteRegistration({
   outcome,
@@ -131,11 +164,7 @@ function IncompleteRegistration({
 }) {
   return (
     <>
-      <p role="status">
-        {outcome === "unregistered"
-          ? "今回作成したパスキーはサーバーに登録されていません。認証器に残っている場合は削除してから新規登録してください。"
-          : "登録が完了している可能性があります。パスキーを削除せず、既存アカウントでログインして確認してください。復旧キーは保管してください。"}
-      </p>
+      <p role="status">{outcomeMessages[outcome]}</p>
       <Button label="登録画面を閉じる" onClick={close} />
     </>
   );

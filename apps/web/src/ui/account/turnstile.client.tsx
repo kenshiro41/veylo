@@ -9,7 +9,7 @@ import {
 } from "@/ui/account/turnstile-coordinator.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Modal } from "@/ui/vault-dialog.client";
-import { api, setTurnstileHandler } from "@veylo/api-client";
+import { setTurnstileHandler } from "@veylo/api-client";
 
 interface Turnstile {
   render(
@@ -105,9 +105,7 @@ export default function TurnstileChallenge({ children }: { children?: ReactNode 
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return (
     <InlineTargetContext.Provider value={setTarget}>
-      {view && (
-        <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />
-      )}
+      {view && <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />}
       {children}
     </InlineTargetContext.Provider>
   );
@@ -141,18 +139,21 @@ function ChallengePresentation({
   }
   const { challenge } = view;
   const close = () => challenge.reject(cancelled());
-  if (target)
-    return createPortal(
-      <>
-        <TurnstileWidget challenge={challenge} compact />
-        <Button label="安全確認を中止" onClick={close} />
-      </>,
-      target,
-    );
+  const content = (
+    <>
+      {view.kind === "verifying" ? (
+        <p role="status">安全確認を検証中…</p>
+      ) : (
+        <TurnstileWidget challenge={challenge} compact={Boolean(target)} />
+      )}
+      <Button label="安全確認を中止" onClick={close} />
+    </>
+  );
+  if (target) return createPortal(content, target);
   return (
     <Modal title="安全確認" close={close}>
       <p>クラウドへの接続を続けるため、安全確認を完了してください。</p>
-      <TurnstileWidget challenge={challenge} />
+      {content}
     </Modal>
   );
 }
@@ -166,16 +167,8 @@ function useTurnstileWidgetModel(challenge: Challenge, compact: boolean) {
     const fail = () => {
       if (!signal.aborted) challenge.reject(failed());
     };
-    let verifying = false;
     const verify = (token: string) => {
-      if (signal.aborted || verifying) return;
-      verifying = true;
-      api.v1.turnstile.verify({ token }, signal).then(
-        () => {
-          if (!signal.aborted) challenge.resolve();
-        },
-        fail,
-      );
+      if (!signal.aborted) challenge.submit(token);
     };
     const render = () => {
       if (signal.aborted || !container.current) return;
@@ -210,13 +203,7 @@ function useTurnstileWidgetModel(challenge: Challenge, compact: boolean) {
   return { container };
 }
 
-function TurnstileWidget({
-  challenge,
-  compact = false,
-}: {
-  challenge: Challenge;
-  compact?: boolean;
-}) {
+function TurnstileWidget({ challenge, compact }: { challenge: Challenge; compact: boolean }) {
   const { container } = useTurnstileWidgetModel(challenge, compact);
   return <div ref={container} aria-label="Cloudflare Turnstile" />;
 }

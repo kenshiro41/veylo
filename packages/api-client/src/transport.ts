@@ -88,6 +88,7 @@ export async function request(
     signal?.throwIfAborted();
     assertWaitDeadline(wait);
     await turnstileHandler(sitekey, wait);
+    assertWaitDeadline(wait);
     result = await send(path, init, signal);
     if (wait.retryUntil === undefined) break;
   }
