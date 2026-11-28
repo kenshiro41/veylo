@@ -156,23 +156,6 @@ export function nextAppliedLocalOrder(
   return current?.localOrder ?? known?.localOrder ?? 0;
 }
 
-export function normalizeLegacyItemLocalOrders<T extends { id: string; localOrder?: number }>(
-  items: readonly T[],
-  revisions: readonly Pick<LocalRevision, "itemId" | "localOrder">[],
-): (T & { localOrder: number })[] {
-  const maxLocalOrders = new Map<string, number>();
-  for (const revision of revisions) {
-    const current = maxLocalOrders.get(revision.itemId) ?? 0;
-    if ((revision.localOrder ?? 0) > current) {
-      maxLocalOrders.set(revision.itemId, revision.localOrder ?? 0);
-    }
-  }
-  return items.map((row) => ({
-    ...row,
-    localOrder: Math.max(row.localOrder ?? 0, maxLocalOrders.get(row.id) ?? 0),
-  }));
-}
-
 export async function upgradeRevisionsToV3(tx: Transaction): Promise<void> {
   const maxLocalOrders = new Map<string, number>();
   await tx

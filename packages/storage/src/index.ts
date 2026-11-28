@@ -16,7 +16,6 @@ import {
   acknowledgeRevisionRecords,
   confirmRevisionRecord,
   nextAppliedLocalOrder,
-  normalizeLegacyItemLocalOrders,
   queryRevisionsPage,
   upgradeRevisionsToV3,
   withHistoryOrder,
@@ -363,12 +362,10 @@ async function copyLegacySnapshot(
       target.attachments,
     ],
     async () => {
-      await target.items.bulkPut(
-        normalizeLegacyItemLocalOrders(snapshot.items, snapshot.revisions),
-      );
+      await target.items.bulkPut(snapshot.items);
       await target.queue.bulkPut(snapshot.queue);
       await target.conflicts.bulkPut(snapshot.conflicts);
-      await target.revisions.bulkPut(snapshot.revisions.map(withHistoryOrder));
+      await target.revisions.bulkPut(snapshot.revisions);
       await target.meta.bulkPut(snapshot.meta);
       await target.attachments.bulkPut(snapshot.attachments);
       await target.meta.put({ key: "migratedFromLegacy", value: true });
