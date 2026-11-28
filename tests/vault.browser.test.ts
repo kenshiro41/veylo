@@ -78,7 +78,7 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await restore(text, initial.recoveryKey);
   await switchWorkspace(shared.id);
   expect(useVault.getState().items).toEqual([page]);
@@ -308,7 +308,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   const memberStore = await openAccountStore(member.bundle.id);
   registerAccount(member.bundle.id, "local", true);
   await memberStore.meta.put({ key: "bundle", value: member.bundle });
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await openVault(member.recoveryKey);
   useVault.setState({ session: testSession() });
   await joinWorkspace(code);

@@ -54,9 +54,18 @@ it("projects independently encrypted navigation and preserves the legacy wire sh
     },
   });
 });
-it.each([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-00000000000g"])(
+it.each([
+  { value: null },
+  { value: undefined },
+  { value: "" },
+  { value: "abc" },
+  { value: 0 },
+  { value: [] },
+  { value: {} },
+  { value: "00000000-0000-0000-0000-00000000000g" },
+])(
   "rejects invalid UUID %j",
-  (value) => expect(v.safeParse(idSchema, value).success).toBe(false),
+  ({ value }) => expect(v.safeParse(idSchema, value).success).toBe(false),
 );
 it("accepts an authentic legacy bundle and supplies missing key history", () => {
   expect(v.parse(keyBundleSchema, legacy.bundle)).toEqual<typeof legacy.bundle>(legacy.bundle);

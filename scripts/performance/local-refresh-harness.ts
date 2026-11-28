@@ -217,7 +217,7 @@ const probe = createProbe();
 window.runLocalRefreshBench = async (personalPages: number, sharedPages: number) => {
   localStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
 
   const initial = await setupVault(generateRecoveryKey());
   initial.vakBytes.fill(0);

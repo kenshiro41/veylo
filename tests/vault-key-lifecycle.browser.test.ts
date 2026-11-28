@@ -40,7 +40,7 @@ async function resetToFreshSetup() {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  useVault.reset({ phase: "setup" });
 }
 
 async function prepareInterruptTarget(

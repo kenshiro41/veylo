@@ -70,7 +70,7 @@ beforeEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   authenticator = new VirtualPasskeyAuthenticator();
   passkey.registration.mockReset().mockImplementation(authenticator.registerInput);
   passkey.authentication.mockReset().mockImplementation(authenticator.authenticateInput);
@@ -87,7 +87,7 @@ afterEach(async () => {
     await deleteAllAccountStores();
     localStorage.clear();
     sessionStorage.clear();
-    useVault.setState(useVault.getInitialState(), true);
+    useVault.reset();
   }
 });
 
@@ -130,7 +130,7 @@ it("creates, saves, restarts, and re-unlocks a local Passkey-first vault with ze
 
   await lockVault();
   closeAccountStore();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
 
   await initialize();
   expect(fetchSpy).not.toHaveBeenCalled();
@@ -273,7 +273,7 @@ it("migrates legacy KDF local stores & legacy backups once, supports retry after
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await restore(JSON.stringify(legacyBackup), LEGACY_RECOVERY_KEY);
   expect(useVault.getState().phase).toBe("open");
   expect(useVault.getState().items.some((entry) => entry.title === "旧メモ")).toBe(true);

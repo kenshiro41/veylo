@@ -41,7 +41,7 @@
   - 初回画面からのスコープなしログイン時は WebAuthn 応答の `userHandle` を復号して対応アカウントの既存端末鍵ペア（`DeviceKeyPair`）を照合・再利用し、承認済み端末状態・信頼ピン・ローカル outbox・同期カーソルを維持したまま複数アカウント間を往復ログインできます。
 - **Session (`sessions`)**: `userId`・`deviceId`・`credentialId` に束縛された 7 日間のセッション（SHA-256 ハッシュのみ DB 保存、再認証タイムスタンプ `reauthAt` は 5 分間有効）。リロード時は `/api/me` で既存セッションを復元し、ロック済み保管庫の解除（`/api/auth/reauth/*`）と新規ログイン（`/api/auth/login/*`）を分離します。
 - **ログアウト・セッション終了・データ削除の境界**:
-  - **ログアウト（`logout()`）**: 未保存編集を確定・永続化してから（保存失敗時は中止）、同期・WebSocket・購読・タイマーを停止し、サーバーセッション終了とメモリ上の鍵・平文・`Y.Doc`・Zustand / QueryCache 破棄、対象アカウント DB クローズを実行し、`activeAccountId` を解除して初回画面へ戻ります（暗号化済みキャッシュ・outbox・添付・履歴・カーソル・端末承認・ピンは当該アカウントの `veylo-account-<accountId>` 内に保持）。オフラインや通信失敗でサーバーセッション終了を確定できない場合は `pendingLogoutAccountId` を記録してフェイルクローズ（`"pending-logout"` 画面）とし、オンライン復帰後にログアウト完了するまで旧セッションの無言復元や別アカウントへの切替を禁止します。
+  - **ログアウト（`logout()`）**: 未保存編集を確定・永続化してから（保存失敗時は中止）、同期・WebSocket・購読・タイマーを停止し、サーバーセッション終了とメモリ上の鍵・平文・`Y.Doc`・TanStack Store / QueryCache 破棄、対象アカウント DB クローズを実行し、`activeAccountId` を解除して初回画面へ戻ります（暗号化済みキャッシュ・outbox・添付・履歴・カーソル・端末承認・ピンは当該アカウントの `veylo-account-<accountId>` 内に保持）。オフラインや通信失敗でサーバーセッション終了を確定できない場合は `pendingLogoutAccountId` を記録してフェイルクローズ（`"pending-logout"` 画面）とし、オンライン復帰後にログアウト完了するまで旧セッションの無言復元や別アカウントへの切替を禁止します。
   - **セッションを終了（`disconnect()`）**: ローカルファースト編集を継続するため、開いた保管庫を維持したままクラウドセッションのみを終了します。
   - **この端末のデータを削除（`deleteLocalData()`）**: サーバーログアウト完了後に当該アカウントの `veylo-account-<accountId>` 自体を削除します。
 - **Turnstile（Bot 対策）**: 未認証の登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト（`/api/me` を除く）、および `/api/turnstile/status` に 1 時間有効な署名付き HttpOnly Cookie（`veylo_human`）を要求します。検証済みの有効セッションを持つ通常 API・同期・再認証・WebSocket 接続では Turnstile を再要求せず、セッション検証・端末承認・直近 5 分再認証・CSRF 検証・Rate Limiter で防御します。

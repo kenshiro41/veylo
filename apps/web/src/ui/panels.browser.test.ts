@@ -17,14 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/application/vault.client", async () => {
-  const { create } = await import("zustand");
+  const { useVault: vault } = await import("@/application/vault-state.client");
   return {
-    useVault: create(() => ({
-      items: [],
-      selected: null as string | null,
-      workspaceId: null,
-      workspaces: [],
-    })),
+    useVault: vault,
     isWorkspaceReadOnly: () => false,
     history: mocks.history,
     conflicts: mocks.conflicts,
@@ -39,7 +34,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
-  useVault.setState({ items: [], selected: null, workspaceId: null, workspaces: [] });
+  useVault.reset();
   mocks.history.mockReset();
   mocks.conflicts.mockReset();
   mocks.resolve.mockReset();

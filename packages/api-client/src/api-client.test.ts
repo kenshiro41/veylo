@@ -138,9 +138,9 @@ it("performs an uncached GET with same-origin credentials and no JSON body", asy
     ],
   ]);
 });
-it.each([null, {}, [], "", false, 0])(
+it.each([{ body: null }, { body: {} }, { body: [] }, { body: "" }, { body: false }, { body: 0 }])(
   "serializes %j as a POST body with CSRF headers",
-  async (body) => {
+  async ({ body }) => {
     const fetch = mock().mockResolvedValue(Response.json({ ok: true }));
     Object.assign(globalThis, { fetch });
     expect(await request("/test", body)).toEqual({ ok: true });

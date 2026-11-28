@@ -34,7 +34,7 @@ const beforeEachFixture2 = async () => {
   document.head.append(stylesheet);
   localStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(Response.json({ error: "AUTH_REQUIRED" }, { status: 401 })),
@@ -55,7 +55,7 @@ const afterEachFixture3 = async () => {
   container.remove();
   viewport.remove();
   stylesheet.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 };

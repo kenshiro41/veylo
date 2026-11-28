@@ -7,6 +7,8 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import { isRecord, idSchema } from "@veylo/shared";
 const set = useVault.setState;
+const validSelectedId = (selected: string | null) =>
+  selected && v.safeParse(idSchema, selected).success ? selected : null;
 export const DEVICE_REVOKED_NOTICE =
   "この端末は失効されたため保管庫をロックしました。同期するにはパスキーでログインして再承認してください。";
 export function isDeviceRevokedError(error: unknown) {
@@ -168,19 +170,17 @@ export class VaultCore {
     return connection;
   }
   private watchSelection(connection: VaultSocket, vaultId: string) {
-    return useVault.subscribe((next, previous) => {
-      const currentSelected =
-        next.selected && v.safeParse(idSchema, next.selected).success ? next.selected : null;
-      const prevSelected =
-        previous.selected && v.safeParse(idSchema, previous.selected).success
-          ? previous.selected
-          : null;
+    let syncedSelection = validSelectedId(useVault.getState().selected);
+    return useVault.subscribe((next) => {
+      const currentSelected = validSelectedId(next.selected);
       if (
         next.workspaceId === vaultId &&
-        currentSelected !== prevSelected &&
+        currentSelected !== syncedSelection &&
         this.runtime.socket === connection
-      )
+      ) {
+        syncedSelection = currentSelected;
         this.actions().syncSelection();
+      }
     });
   }
   watchVault = () => {
