@@ -45,15 +45,12 @@
   color: var(--faint);
 }
 
-.importRoot p,
-.importRoot li,
-.importRoot summary {
+:where(.importRoot p, .importRoot li, .importRoot summary) {
   font-size: var(--text-sm);
   line-height: 1.7;
 }
 
-.importRoot ol,
-.importRoot ul {
+:where(.importRoot ol, .importRoot ul) {
   padding-left: var(--space-5);
 }
 
