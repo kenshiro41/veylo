@@ -30,6 +30,7 @@ import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
 import { Modal } from "@/ui/vault-dialog.client";
 import styles from "@/ui/account/gate.module.css";
+import surface from "@/ui/primitives/surface.module.css";
 
 type GateStep = "approval" | "new" | "passkey" | "migrate" | "pending-logout";
 function pendingBundle(state: ReturnType<typeof useVault.getState>) {
@@ -233,8 +234,8 @@ export default function Gate({
       <main className={styles.panel}>
         <GateHeader />
         <section className={styles.card} aria-label="保管庫へのアクセス">
-          {approvalNotice && <p className={styles.notice}>{approvalNotice}</p>}
-          {linkNotice && <p className={styles.notice}>{linkNotice}</p>}
+          {approvalNotice && <p className={surface.notice}>{approvalNotice}</p>}
+          {linkNotice && <p className={surface.notice}>{linkNotice}</p>}
           <GateContent key={viewKey} model={model} />
           {optionProps && <GateOptions {...optionProps} />}
         </section>
@@ -305,7 +306,7 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
     return (
       <>
         <GateHeading focusOnMount={focusOnMount}>ログアウトを完了してください</GateHeading>
-        <p className={styles.notice}>
+        <p className={surface.notice}>
           サーバーセッションの終了がまだ完了していません。オンラインに戻ってからログアウトを再試行してください。
         </p>
         <Button
@@ -384,7 +385,7 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
   return (
     <>
       <GateHeading focusOnMount={focusOnMount}>{heading}</GateHeading>
-      {keyUpdate && <p className={styles.notice}>新しい鍵で解除すると同期を再開できます。</p>}
+      {keyUpdate && <p className={surface.notice}>新しい鍵で解除すると同期を再開できます。</p>}
       <Button
         label={label}
         variant="primary"
@@ -396,7 +397,7 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
       />
       {signedIn && <DevicePairing />}
       {!localOnly && !online && (
-        <p className={styles.notice}>
+        <p className={surface.notice}>
           {canOffline
             ? "オフラインです。パスキーで保存済みの保管庫を開けます（オンライン復帰後に同期）。"
             : "オフラインです。保存済みの保管庫は復旧キーで開けます。"}
