@@ -13,7 +13,7 @@ const renderAccessibleChecklist: typeof renderChecklist = function (block, edito
 
   // ProseMirror fills and updates contentDOM after render, including remote edits.
   const updateLabel = () => {
-    if (content.textContent?.trim()) {
+    if (content.textContent.trim()) {
       if (!checkbox.hasAttribute("aria-labelledby")) {
         checkbox.setAttribute("aria-labelledby", content.id);
       }
