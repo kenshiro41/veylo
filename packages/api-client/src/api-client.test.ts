@@ -344,3 +344,21 @@ it.each([false, true])(
     }
   },
 );
+
+it("does not loop automatically when a challenged registration replay is still denied", async () => {
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const verify = vi.fn(async () => {});
+  const unregister = setTurnstileHandler(verify);
+  try {
+    await expect(
+      request("/auth/register/verify", {}, "POST", { retryDeadline: performance.now() + 60_000 }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    unregister();
+  }
+});

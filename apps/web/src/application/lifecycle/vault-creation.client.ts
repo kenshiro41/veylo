@@ -64,7 +64,7 @@ export class VaultCreation {
     control?: RegistrationControl,
   ) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
-    let registered = false;
+    const progress = { registered: false };
     try {
       await withSessionChange(
         () =>
@@ -76,13 +76,13 @@ export class VaultCreation {
               accountLabel,
               control,
             );
-            registered = true;
+            progress.registered = true;
             return result;
           }),
         control?.signal,
       );
     } catch (error) {
-      if (registered) throw new RegistrationIncompleteError("registered");
+      if (progress.registered) throw new RegistrationIncompleteError("registered");
       throw error;
     }
     this.runtime.lockChannel?.postMessage("session");

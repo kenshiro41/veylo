@@ -65,11 +65,9 @@ function loadScript() {
       () => complete(window.turnstile ? undefined : new Error("Turnstile unavailable")),
       { once: true },
     );
-    script.addEventListener(
-      "error",
-      () => complete(new Error("Turnstile script failed")),
-      { once: true },
-    );
+    script.addEventListener("error", () => complete(new Error("Turnstile script failed")), {
+      once: true,
+    });
     try {
       document.head.appendChild(script);
     } catch {
@@ -82,7 +80,7 @@ function useTurnstileChallenge() {
   const [view, setView] = useState<ChallengeView>();
   const [coordinator] = useState(() => new TurnstileCoordinator(setView));
   useEffect(() => {
-    const unregister = setTurnstileHandler(coordinator.wait);
+    const unregister = setTurnstileHandler(coordinator.wait, { manualRetry: true });
     return () => {
       unregister();
       coordinator.dispose();

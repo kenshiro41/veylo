@@ -55,16 +55,20 @@ import {
   isTurnstileFailure,
   request,
   setTurnstileHandler,
+  turnstileChallengeSitekey,
   type TurnstileWait,
   TurnstileWaitError,
+  waitForTurnstileRetry,
 } from "./transport";
 
 export {
   ApiError,
   isTurnstileFailure,
   setTurnstileHandler,
+  turnstileChallengeSitekey,
   type TurnstileWait,
   TurnstileWaitError,
+  waitForTurnstileRetry,
 };
 
 export const api = {

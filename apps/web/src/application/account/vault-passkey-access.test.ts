@@ -24,6 +24,10 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
+import {
+  type ChallengeView,
+  TurnstileCoordinator,
+} from "@/ui/account/turnstile-coordinator.client";
 import { setTurnstileHandler, TurnstileWaitError } from "@veylo/api-client";
 import { derivePasskeyKey, enableDeviceKeyAccess, generateRecoveryKey } from "@veylo/crypto";
 import {
@@ -349,3 +353,87 @@ it.each([-600000, 600000])(
     expect(passkey.registration).toHaveBeenCalledOnce();
   },
 );
+
+function createCoordinatorFixture() {
+  let current: ChallengeView | undefined;
+  const coordinator = new TurnstileCoordinator((next) => {
+    current = next;
+  });
+  const activeChallenge = () => {
+    if (current?.kind !== "active") throw new Error("expected active challenge");
+    return current.challenge;
+  };
+  return { coordinator, view: () => current, activeChallenge };
+}
+
+it("pauses for manual retry without looping when clearance is not preserved after Turnstile verify", async () => {
+  const recovery = await prepareNewRegistration();
+  const cloud = server(testSession());
+  const normal = cloud.fetch.getMockImplementation();
+  let verifyAttempts = 0;
+  let clearancePreserved = false;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/turnstile/verify") return Response.json({ ok: true });
+    if (path === "/api/auth/register/verify") {
+      verifyAttempts++;
+      if (!clearancePreserved)
+        return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+    }
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
+  const { coordinator, view, activeChallenge } = createCoordinatorFixture();
+  const removeHandler = setTurnstileHandler(coordinator.wait, { manualRetry: true });
+  try {
+    const pending = createSyncedVault(recovery);
+    await vi.waitFor(() => expect(view()?.kind).toBe("active"));
+    activeChallenge().submit("token-1");
+    await vi.waitFor(() => expect(view()?.kind).toBe("retry"));
+    expect(verifyAttempts).toBe(2);
+    expect(passkey.registration).toHaveBeenCalledOnce();
+    clearancePreserved = true;
+    coordinator.retry();
+    await vi.waitFor(() => expect(view()?.kind).toBe("active"));
+    activeChallenge().submit("token-2");
+    await pending;
+    expect(verifyAttempts).toBe(3);
+    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(useVault.getState().phase).toBe("open");
+  } finally {
+    coordinator.dispose();
+    removeHandler();
+  }
+});
+
+it("allows abandoning a paused registration after clearance is not preserved", async () => {
+  const recovery = await prepareNewRegistration();
+  const cloud = server(testSession());
+  const normal = cloud.fetch.getMockImplementation();
+  let verifyAttempts = 0;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/turnstile/verify") return Response.json({ ok: true });
+    if (path === "/api/auth/register/verify") {
+      verifyAttempts++;
+      return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+    }
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
+  const { coordinator, view, activeChallenge } = createCoordinatorFixture();
+  const removeHandler = setTurnstileHandler(coordinator.wait, { manualRetry: true });
+  try {
+    const pending = expect(createSyncedVault(recovery)).rejects.toMatchObject({
+      outcome: "unregistered",
+    });
+    await vi.waitFor(() => expect(view()?.kind).toBe("active"));
+    activeChallenge().submit("token-1");
+    await vi.waitFor(() => expect(view()?.kind).toBe("retry"));
+    expect(verifyAttempts).toBe(2);
+    coordinator.abandon();
+    await pending;
+    expect(verifyAttempts).toBe(2);
+    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(useVault.getState().phase).toBe("setup");
+  } finally {
+    coordinator.dispose();
+    removeHandler();
+  }
+});

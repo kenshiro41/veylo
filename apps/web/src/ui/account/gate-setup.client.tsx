@@ -10,6 +10,7 @@ import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { api, isTurnstileFailure } from "@veylo/api-client";
+import styles from "@/ui/account/gate.module.css";
 
 export type Setup = { kind: "local" | "sync"; recoveryKey: string };
 type SetupPhase =
@@ -56,10 +57,15 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
   const finishSetup = () => {
     if (phase.kind !== "ready") return;
     const label = passkeyLabel.trim() || undefined;
+    if (setup.kind === "local") {
+      return action.perform(
+        () => createLocalVault(setup.recoveryKey, { passkeyName: label, accountLabel: label }),
+        "",
+        close,
+      );
+    }
     return action.perform(
       async () => {
-        if (setup.kind === "local")
-          return createLocalVault(setup.recoveryKey, { passkeyName: label, accountLabel: label });
         const controller = new AbortController();
         registration.current = controller;
         setPhase({ kind: "preparing" });
@@ -68,15 +74,13 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
             signal: controller.signal,
             onStage: (kind) => setPhase({ kind }),
           });
-        } catch (error) {
-          setPhase(registrationFailure(error));
-          throw error;
         } finally {
           registration.current = undefined;
         }
       },
       "",
       close,
+      (error) => setPhase(registrationFailure(error)),
     );
   };
   return { phase, retry, cancelPreparation, passkeyLabel, changePasskeyLabel, finishSetup };
@@ -99,7 +103,9 @@ export function GateSetupDialog({
   return (
     <Modal title="復旧キーを保管してください" close={close} dismissible={dismissible}>
       <p>パスキーを失ったときに、保存済みのデータを開くために使います。</p>
-      <code className="recovery-key">{setup.recoveryKey}</code>
+      <code className={styles.recoveryKey} data-testid="recovery-key">
+        {setup.recoveryKey}
+      </code>
       <Field label="パスキーの表示名（任意）">
         <input
           value={passkeyLabel}

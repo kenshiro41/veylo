@@ -108,7 +108,7 @@ for (const phase of ["options", "verify"] as const) {
     const confirm = dialog.getByRole("button", { name: "安全確認を完了（テスト）" });
     await expect(confirm).toBeVisible();
     await expect(submit).toBeDisabled();
-    const key = await dialog.locator(".recovery-key").innerText();
+    const key = await dialog.getByTestId("recovery-key").innerText();
     const label = dialog.getByLabel("パスキーの表示名（任意）");
     await label.fill("テストPC");
     await confirm.click();
@@ -137,7 +137,7 @@ for (const phase of ["options", "verify"] as const) {
         await dialog.getByRole("button", { name: failure, exact: true }).click();
         await expect(submit).toBeDisabled();
         await expect(label).toHaveValue("テストPC");
-        expect((await dialog.locator(".recovery-key").innerText()) === key).toBe(true);
+        expect((await dialog.getByTestId("recovery-key").innerText()) === key).toBe(true);
         const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
         expect(credentials).toHaveLength(1);
         await dialog.getByRole("button", { name: "安全確認を再試行" }).click();

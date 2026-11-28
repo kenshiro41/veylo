@@ -28,7 +28,7 @@ export class TurnstileCoordinator {
 
   constructor(private publish: (view?: ChallengeView) => void) {}
 
-  wait = (sitekey: string, { signal, retryDeadline }: TurnstileWait) => {
+  wait = (sitekey: string, { signal, retryDeadline, retryMessage }: TurnstileWait) => {
     if (signal?.aborted) return Promise.reject(cancelled());
     if (retryDeadline !== undefined && retryDeadline <= performance.now())
       return Promise.reject(expired());
@@ -52,7 +52,10 @@ export class TurnstileCoordinator {
     if (!this.waiters.size) this.sitekey = sitekey;
     this.waiters.add(waiter);
     signal?.addEventListener("abort", abort, { once: true });
-    if (!this.controller) this.retry();
+    if (!this.controller) {
+      if (retryMessage) this.publish({ kind: "retry", message: retryMessage });
+      else this.retry();
+    }
     return result.promise;
   };
 

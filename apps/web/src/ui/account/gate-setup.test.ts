@@ -74,7 +74,7 @@ it("requires server clearance in the recovery dialog and keeps the setup input d
   await chooseSync();
   const dialog = setupDialog();
   await labelField().fill("テストPC");
-  const key = document.querySelector(".recovery-key")?.textContent;
+  const key = document.querySelector('[data-testid="recovery-key"]')?.textContent;
   await expect.element(dialog.getByRole("button", { name: "確認を完了" })).toBeVisible();
   await expect.element(setupButton()).toBeDisabled();
   await expect
@@ -85,7 +85,7 @@ it("requires server clearance in the recovery dialog and keeps the setup input d
     await dialog.getByRole("button", { name: failure, exact: true }).click();
     await expect.element(setupButton()).toBeDisabled();
     await expect.element(labelField()).toHaveValue("テストPC");
-    expect(document.querySelector(".recovery-key")?.textContent).toBe(key);
+    expect(document.querySelector('[data-testid="recovery-key"]')?.textContent).toBe(key);
     await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
   }
   await dialog.getByRole("button", { name: "確認を完了" }).click();
@@ -109,7 +109,7 @@ it("discards a closed setup and ignores callbacks from its obsolete widget", asy
   await chooseSync();
   await labelField().fill("旧端末");
   await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
-  const oldKey = document.querySelector(".recovery-key")?.textContent;
+  const oldKey = document.querySelector('[data-testid="recovery-key"]')?.textContent;
   await setupDialog().getByRole("button", { name: "閉じる", exact: true }).click();
   await expect.element(setupDialog()).not.toBeInTheDocument();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
@@ -117,7 +117,7 @@ it("discards a closed setup and ignores callbacks from its obsolete widget", asy
   instances[0].callback("obsolete-token");
   await expect.element(setupButton()).toBeDisabled();
   await expect.element(labelField()).toHaveValue("");
-  expect(document.querySelector(".recovery-key")?.textContent).not.toBe(oldKey);
+  expect(document.querySelector('[data-testid="recovery-key"]')?.textContent).not.toBe(oldKey);
   expect(fetch.mock.calls.filter(([path]) => path === "/api/turnstile/verify")).toHaveLength(0);
   await setupDialog().getByRole("button", { name: "確認を完了" }).click();
   await expect.element(setupButton()).toBeEnabled();
@@ -214,6 +214,8 @@ it("cancels an in-flight widget verification when the last setup waiter closes",
 
 it("cancels a queued session lock before any registration options are requested", async () => {
   const fetch = installServer(true);
+  await chooseSync();
+  await expect.element(setupButton()).toBeEnabled();
   const held = Promise.withResolvers<void>();
   const acquired = Promise.withResolvers<void>();
   const lock = navigator.locks.request("veylo-session", async () => {
@@ -222,7 +224,6 @@ it("cancels a queued session lock before any registration options are requested"
   });
   await acquired.promise;
   try {
-    await chooseSync();
     await setupButton().click();
     await expect
       .poll(async () => {
@@ -232,6 +233,8 @@ it("cancels a queued session lock before any registration options are requested"
       .toBe(true);
     await setupDialog().getByRole("button", { name: "登録準備を中止" }).click();
     await expect.element(setupButton()).toBeEnabled();
+    await expect.element(setupDialog().getByText("登録の準備を中止しました")).toBeVisible();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     await expect
       .poll(async () => {
         const { pending } = await navigator.locks.query();
@@ -292,18 +295,33 @@ it("retries a cancelled WebAuthn ceremony using the existing clearance", async (
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
   const cancelled = new DOMException("User cancelled", "NotAllowedError");
-  passkey.registration.mockReset().mockRejectedValue(cancelled);
+  const pendingRetry = Promise.withResolvers<never>();
+  passkey.registration
+    .mockReset()
+    .mockRejectedValueOnce(cancelled)
+    .mockImplementationOnce(() => pendingRetry.promise);
   await chooseSync();
   await labelField().fill("テストPC");
   await setupButton().click();
   await expect
     .element(setupDialog().getByText("パスキーを選び直して再試行してください", { exact: false }))
     .toBeVisible();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   await expect.element(setupButton()).toBeEnabled();
   await setupButton().click();
   await expect.poll(() => passkey.registration.mock.calls.length).toBe(2);
+  await expect
+    .element(setupDialog().getByText("パスキーを選び直して再試行してください", { exact: false }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  pendingRetry.reject(cancelled);
+  await expect
+    .element(setupDialog().getByText("パスキーを選び直して再試行してください", { exact: false }))
+    .toBeVisible();
   await expect.element(setupButton()).toBeEnabled();
   await expect.element(labelField()).toHaveValue("テストPC");
   expect(fetch.mock.calls.filter(([path]) => path === "/api/turnstile/status")).toHaveLength(1);
-  expect(fetch.mock.calls.filter(([path]) => path === "/api/auth/register/options")).toHaveLength(2);
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/auth/register/options")).toHaveLength(
+    2,
+  );
 });

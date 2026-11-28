@@ -66,3 +66,27 @@ it("expires the registration by monotonic elapsed time despite wall-clock change
   await expect(other).resolves.toBeUndefined();
   expect(view()).toBeUndefined();
 });
+
+it("pauses without starting a widget when retryMessage is supplied, then allows retry or abandon", async () => {
+  const { coordinator, challenge, view } = fixture();
+  const pending = coordinator.wait("sitekey", {
+    retryDeadline: performance.now() + 300000,
+    retryMessage: "安全確認の結果を保持できませんでした",
+  });
+  expect(view()).toEqual({ kind: "retry", message: "安全確認の結果を保持できませんでした" });
+  coordinator.retry();
+  expect(view()?.kind).toBe("active");
+  challenge().submit("test-token");
+  await expect(pending).resolves.toBeUndefined();
+  expect(view()).toBeUndefined();
+
+  const second = coordinator.wait("sitekey", {
+    retryDeadline: performance.now() + 300000,
+    retryMessage: "安全確認の結果を保持できませんでした",
+  });
+  const rejected = expect(second).rejects.toThrow("中止");
+  expect(view()?.kind).toBe("retry");
+  coordinator.abandon();
+  await rejected;
+  expect(view()).toBeUndefined();
+});
