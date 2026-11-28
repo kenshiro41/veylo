@@ -139,7 +139,7 @@ export class VaultHistory {
           id,
           item: conflict.remote,
           version: conflict.version,
-          ...(row.localOrder !== undefined ? { localOrder: row.localOrder } : {}),
+          localOrder: row.localOrder,
         });
         await store.confirmRevision(conflict.remote, conflict.version);
         if (encrypted) await store.save(encrypted);

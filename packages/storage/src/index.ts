@@ -15,8 +15,9 @@ import { resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
   confirmRevisionRecord,
+  nextAppliedLocalOrder,
+  normalizeLegacyItemLocalOrders,
   queryRevisionsPage,
-  resolveNextLocalOrder,
   upgradeRevisionsToV3,
   withHistoryOrder,
   writeConfirmedRevisionRecord,
@@ -66,7 +67,7 @@ export interface LocalItem {
   id: string;
   item: EncryptedItem;
   version: number;
-  localOrder?: number;
+  localOrder: number;
 }
 export interface Conflict {
   id: string;
@@ -84,13 +85,11 @@ function assertRevisionVersion(known: number | undefined, incoming: number) {
 function latestVersion(...records: ({ version: number } | undefined)[]) {
   return Math.max(...records.map((record) => record?.version ?? 0));
 }
-function nextAppliedLocalOrder(
-  current: LocalItem | undefined,
-  known: LocalRevision | undefined,
-): number {
-  return current?.localOrder ?? known?.localOrder ?? 0;
-}
-function superseded(event: SyncEvent, stored: LocalItem | undefined, pending: boolean) {
+function superseded(
+  event: SyncEvent,
+  stored: Pick<LocalItem, "id" | "item" | "version"> | undefined,
+  pending: boolean,
+) {
   if (!stored || event.version > stored.version) return false;
   if (
     event.version === stored.version &&
@@ -182,7 +181,7 @@ export class LocalStore extends Dexie {
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
-      const localOrder = await resolveNextLocalOrder(this.revisions, item.id, previous?.localOrder);
+      const localOrder = (previous?.localOrder ?? 0) + 1;
       await this.revisions.put(
         withHistoryOrder({
           id: item.revisionId,
@@ -364,7 +363,9 @@ async function copyLegacySnapshot(
       target.attachments,
     ],
     async () => {
-      await target.items.bulkPut(snapshot.items);
+      await target.items.bulkPut(
+        normalizeLegacyItemLocalOrders(snapshot.items, snapshot.revisions),
+      );
       await target.queue.bulkPut(snapshot.queue);
       await target.conflicts.bulkPut(snapshot.conflicts);
       await target.revisions.bulkPut(snapshot.revisions.map(withHistoryOrder));

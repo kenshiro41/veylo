@@ -61,7 +61,6 @@ export interface RevisionScaleReport {
   firstSaveAfterUpgrade: SingleOperationMetrics;
   firstSaveRemoteOnlyAfterUpgrade: SingleOperationMetrics;
   firstSaveAfterRemoteApply: SingleOperationMetrics;
-  firstSaveUninitialized: SingleOperationMetrics;
   saveRevision: SaveMetrics;
   localOrderCandidates: LocalOrderCandidateMetrics[];
 }
@@ -598,11 +597,11 @@ async function runLocalRevisionsBench(
     for (let offset = 0; offset < indexedRows.length; offset += 2000) {
       await store.revisions.bulkPut(indexedRows.slice(offset, offset + 2000));
     }
-    // Intentionally omit localOrder on items to measure the uninitialized fallback first save.
     await store.items.put({
       id: baseItem.id,
       item: latestRow.item,
       version: confirmedCount,
+      localOrder: revisions,
     });
 
     const runtime = new VaultRuntime();
@@ -663,26 +662,6 @@ async function runLocalRevisionsBench(
       };
     }
 
-    // 3. Uninitialized fallback save (when items.localOrder is absent)
-    const fallbackEncrypted = await encryptItem(key, vault.id, 1, baseItem.id, {
-      ...basePayload,
-      title: "Uninitialized First Save",
-    });
-    probe.start();
-    const tFallback0 = performance.now();
-    await store.save(fallbackEncrypted);
-    const fallbackMs = performance.now() - tFallback0;
-    const fallbackCounts = probe.stop();
-    const fallbackHeap = await measureHeap();
-    const firstSaveUninitialized: SingleOperationMetrics = {
-      operation: "firstSaveUninitialized",
-      ms: Number(fallbackMs.toFixed(2)),
-      idbTransactions: fallbackCounts.idbTransactions,
-      idbRequests: fallbackCounts.idbRequests,
-      idbReadRows: Object.values(fallbackCounts.idbRowsByStore).reduce((a, b) => a + b, 0),
-      jsHeapUsedBytes: fallbackHeap,
-    };
-
     // 4. Steady-state LocalStore.save() (20 samples after counter is initialized)
     const saveSamples = 20;
     const saveTimes: number[] = [];
@@ -729,7 +708,6 @@ async function runLocalRevisionsBench(
       firstSaveAfterUpgrade,
       firstSaveRemoteOnlyAfterUpgrade,
       firstSaveAfterRemoteApply,
-      firstSaveUninitialized,
       saveRevision,
       localOrderCandidates,
     };

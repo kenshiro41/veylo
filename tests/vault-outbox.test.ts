@@ -134,7 +134,7 @@ it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking
     item.id,
     { ...item, id: crypto.randomUUID() },
   );
-  await currentDb().items.put({ id: item.id, item: encrypted, version: 0 });
+  await currentDb().items.put({ id: item.id, item: encrypted, version: 0, localOrder: 0 });
   await lockVault();
   await expect(openVault(initial.recoveryKey)).rejects.toThrow(
     kind === "unknown-vault" ? "不正な保管庫" : "識別情報",

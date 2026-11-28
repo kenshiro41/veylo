@@ -230,6 +230,7 @@ it("migrates legacy KDF local stores & legacy backups once, supports retry after
       id: item.id,
       item: v.parse(encryptedItemSchema, item),
       version: 1,
+      localOrder: 0,
     });
   }
   await initialize();

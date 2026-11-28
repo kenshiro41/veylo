@@ -16,7 +16,7 @@
    - `HistoryDialog` に「さらに読み込む」ボタンを追加し、`requestSeqRef` によるリクエスト世代管理で StrictMode 再実行・ページ切替・アンマウント時の古い応答を破棄。`reset: true` 応答時は最新先頭ページへ置き換えて未表示履歴の欠落・重複を防止。
 3. **`localOrder` 原子的採番と所有契約（`packages/storage/src/index.ts`, `packages/storage/src/revisions.ts`）**
    - `count()`・`[itemId, localOrder]` 末尾キー取得（`latestKey`）・`LocalItem.localOrder` カウンター（`itemCounter`）を実測比較し、`LocalStore.save()` が既に実行している `items.get` / `items.put` に統合できる `LocalItem.localOrder` を採用。
-   - **所有契約**: v2→v3 `.upgrade()`（`upgradeRevisionsToV3`）でリモート専用確定履歴のみのページを含む全既存 `items` に `max(localOrder) ?? 0` を初期化し、`LocalStore.apply()`・バックアップ復元・Notion インポートの新規作成でも `localOrder: 0`（または既存最大値）を付与。これにより、未初期化フォールバック走査は例外的な復旧経路のみに限定される。
+   - **所有契約**: v3 スキーマでは `LocalItem.localOrder` と `LocalRevision.historyOrder` を必須フィールドとし、v2→v3 `.upgrade()`（`upgradeRevisionsToV3`）・レガシー DB 移行（`copyLegacySnapshot`）・`LocalStore.apply()`・バックアップ復元・Notion インポートを含む全書き込み経路で初期化を保証する。これにより、`save()` 内の全件走査フォールバックを廃止し、常に `(previous?.localOrder ?? 0) + 1` の O(1) で採番する（なお、下の `firstSaveUninitialized` 行は必須化・フォールバック廃止前の参考計測値）。
 
 ## 計測条件・再現コマンド
 

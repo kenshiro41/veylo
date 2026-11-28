@@ -83,7 +83,7 @@ it("reads only the active vault on refresh and still rejects unknown-vault items
     rogue.id,
     rogue,
   );
-  await currentDb().items.put({ id: rogue.id, item: rogueEncrypted, version: 1 });
+  await currentDb().items.put({ id: rogue.id, item: rogueEncrypted, version: 1, localOrder: 0 });
   await lockVault();
   await expect(openVault(initial.recoveryKey)).rejects.toThrow("不正な保管庫");
 });
@@ -124,7 +124,7 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
   const byVaultSpy = vi.spyOn(currentDb(), "itemsByVault");
   const byIdsSpy = vi.spyOn(currentDb(), "itemsByIds");
   const decryptSpy = vi.spyOn(crypto.subtle, "decrypt");
-  const target = pages[5];
+  const target = requireValue(pages.find((entry) => entry.id !== useVault.getState().selected));
   const updatedTarget: Item = { ...target, title: "Updated Page 5" };
   const remoteEncrypted = await encryptItem(key, personalId, 1, target.id, updatedTarget);
   const remoteEvent: SyncEvent = syncEvent(remoteEncrypted, 2, 40);

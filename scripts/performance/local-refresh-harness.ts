@@ -356,7 +356,7 @@ async function seedVaultPages(
   prefix: string,
 ) {
   const baseBlocks = [{ type: "paragraph", content: `${prefix} body content for search` }];
-  const items: { id: string; item: EncryptedItem; version: number }[] = [];
+  const items: { id: string; item: EncryptedItem; version: number; localOrder: number }[] = [];
   const plain: Item[] = [];
   for (let i = 0; i < count; i++) {
     const item: Item = {
@@ -369,7 +369,7 @@ async function seedVaultPages(
     const payload = snapshotPage(doc);
     doc.doc.destroy();
     const encrypted = await encryptItem(key, vaultId, 1, item.id, payload);
-    items.push({ id: item.id, item: encrypted, version: 1 });
+    items.push({ id: item.id, item: encrypted, version: 1, localOrder: 0 });
     plain.push(item);
   }
   return { items, plain };

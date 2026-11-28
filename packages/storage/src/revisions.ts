@@ -22,8 +22,10 @@ export interface LocalRevision {
   version?: number;
   baseVersion?: number;
   localOrder?: number;
-  historyOrder?: HistoryOrderKey;
+  historyOrder: HistoryOrderKey;
 }
+
+export type LocalRevisionInput = Omit<LocalRevision, "historyOrder">;
 
 export interface RevisionPage {
   revisions: LocalRevision[];
@@ -59,7 +61,7 @@ export function computeHistoryOrder(
   ];
 }
 
-export function withHistoryOrder(revision: Omit<LocalRevision, "historyOrder">): LocalRevision {
+export function withHistoryOrder(revision: LocalRevisionInput): LocalRevision {
   return {
     ...revision,
     historyOrder: computeHistoryOrder(revision),
@@ -147,10 +149,34 @@ export async function acknowledgeRevisionRecords(
   await bumpHistoryEpochInMeta(metaTable, itemId);
 }
 
+export function nextAppliedLocalOrder(
+  current: { localOrder: number } | undefined,
+  known: Pick<LocalRevision, "localOrder"> | undefined,
+): number {
+  return current?.localOrder ?? known?.localOrder ?? 0;
+}
+
+export function normalizeLegacyItemLocalOrders<T extends { id: string; localOrder?: number }>(
+  items: readonly T[],
+  revisions: readonly Pick<LocalRevision, "itemId" | "localOrder">[],
+): (T & { localOrder: number })[] {
+  const maxLocalOrders = new Map<string, number>();
+  for (const revision of revisions) {
+    const current = maxLocalOrders.get(revision.itemId) ?? 0;
+    if ((revision.localOrder ?? 0) > current) {
+      maxLocalOrders.set(revision.itemId, revision.localOrder ?? 0);
+    }
+  }
+  return items.map((row) => ({
+    ...row,
+    localOrder: Math.max(row.localOrder ?? 0, maxLocalOrders.get(row.id) ?? 0),
+  }));
+}
+
 export async function upgradeRevisionsToV3(tx: Transaction): Promise<void> {
   const maxLocalOrders = new Map<string, number>();
   await tx
-    .table<LocalRevision, string>("revisions")
+    .table<LocalRevisionInput & { historyOrder?: HistoryOrderKey }, string>("revisions")
     .toCollection()
     .modify((revision) => {
       revision.historyOrder = computeHistoryOrder(revision);
@@ -204,20 +230,4 @@ export async function queryRevisionsPage(
       reset: stale,
     };
   });
-}
-
-export async function resolveNextLocalOrder(
-  revisionsTable: EntityTable<LocalRevision, "id">,
-  itemId: string,
-  knownLocalOrder: number | undefined,
-): Promise<number> {
-  if (knownLocalOrder !== undefined) return knownLocalOrder + 1;
-  let maxOrder = 0;
-  await revisionsTable
-    .where("itemId")
-    .equals(itemId)
-    .each((revision) => {
-      if ((revision.localOrder ?? 0) > maxOrder) maxOrder = revision.localOrder ?? 0;
-    });
-  return maxOrder + 1;
 }

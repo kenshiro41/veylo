@@ -56,7 +56,7 @@ export class VaultSyncConflicts {
           id: rowId,
           item: conflict.remote,
           version: conflict.version,
-          ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
+          localOrder: current?.localOrder ?? 0,
         });
         await store.confirmRevision(conflict.remote, conflict.version);
         await store.save(encrypted);
