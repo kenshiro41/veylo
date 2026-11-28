@@ -35,30 +35,31 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         "font-family",
         await editor.evaluate((element) => getComputedStyle(element).fontFamily),
       );
-      if (width <= 600) await expect(page.locator(".document")).toHaveCSS("padding-inline", "12px");
+      if (width <= 600)
+        await expect(page.locator('[data-testid="document"]')).toHaveCSS("padding-inline", "12px");
       for (const selector of [
         "html",
-        ".workspace",
-        ".main",
-        ".topbar",
-        ".document",
-        ".property-row",
+        '[data-testid="workspace"]',
+        "main",
+        '[data-testid="topbar"]',
+        '[data-testid="document"]',
+        '[data-testid="property-row"]',
       ]) {
         for (const element of await page.locator(selector).all()) await expectContentFits(element);
       }
       await expect(editor).toHaveCSS("font-size", "16px");
-      for (const label of await page.locator(".property-label").all())
+      for (const label of await page.locator('[data-testid="property-label"]').all())
         await expect(label).toHaveCSS("font-size", "14px");
       if (width <= 960) {
-        await expect(page.locator(".sidebar")).toBeHidden();
+        await expect(page.locator('[data-testid="sidebar"]')).toBeHidden();
         await page.getByRole("button", { name: "メニュー", exact: true }).click();
       }
-      await expect(page.locator(".sidebar")).toBeVisible();
+      await expect(page.locator('[data-testid="sidebar"]')).toBeVisible();
       await checkSettingsInShortViewport(page, width);
       if (width <= 960) await page.getByRole("button", { name: "メニュー", exact: true }).click();
       await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
       await expect(page.locator(".app")).toHaveClass(/dark/);
-      await expectContentFits(page.locator(".main"));
+      await expectContentFits(page.locator("main"));
       if (width <= 960) {
         // The drawer remains usable even when fixed sections cannot fit vertically.
         await page.getByRole("button", { name: "ロック", exact: true }).click();
@@ -66,11 +67,15 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
           page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
         ).toBeVisible();
       } else {
-        const headerY = requireValue(await page.locator(".topbar").boundingBox()).y;
-        await page.locator(".document-footer").scrollIntoViewIfNeeded();
+        const headerY = requireValue(await page.locator('[data-testid="topbar"]').boundingBox()).y;
+        await page.locator('[data-testid="document-footer"]').scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
-        expect(requireValue(await page.locator(".topbar").boundingBox()).y).toBeCloseTo(headerY, 0);
-        expect(requireValue(await page.locator(".sidebar").boundingBox()).y).toBeCloseTo(0, 0);
+        expect(
+          requireValue(await page.locator('[data-testid="topbar"]').boundingBox()).y,
+        ).toBeCloseTo(headerY, 0);
+        expect(
+          requireValue(await page.locator('[data-testid="sidebar"]').boundingBox()).y,
+        ).toBeCloseTo(0, 0);
       }
     });
   });
@@ -81,7 +86,7 @@ test.describe("スマートフォンのヘッダー", () => {
 
   test("同期ラベルをタップで開き、メニューをキーボードで閉じられる", async ({ page, context }) => {
     await createVault(page);
-    const topbar = page.locator(".topbar");
+    const topbar = page.locator('[data-testid="topbar"]');
     const sync = topbar.getByRole("button", { name: /^同期ステータス/ });
     const menu = topbar.getByRole("button", { name: "メニュー", exact: true });
     const syncBounds = requireValue(await sync.boundingBox());
@@ -98,13 +103,13 @@ test.describe("スマートフォンのヘッダー", () => {
     await expect(status).toBeHidden();
     await menu.press("Enter");
     await expect(page.getByRole("button", { name: "メニューを閉じる" })).toBeFocused();
-    await expect(page.locator(".main")).toHaveAttribute("inert", "");
+    await expect(page.locator("main")).toHaveAttribute("inert", "");
     await page.keyboard.press("Escape");
     await expect(menu).toBeFocused();
     await expect(menu).toHaveAttribute("aria-expanded", "false");
-    const sidebar = page.locator(".sidebar");
+    const sidebar = page.locator('[data-testid="sidebar"]');
     await expect(sidebar).toBeHidden();
-    await expect(page.locator(".main")).not.toHaveAttribute("inert", "");
+    await expect(page.locator("main")).not.toHaveAttribute("inert", "");
     await menu.tap();
     await expect(sidebar).toBeVisible();
     await page.getByRole("button", { name: "メニューを閉じる", exact: true }).tap();
@@ -149,7 +154,7 @@ for (const hasTouch of [false, true]) {
         query: "マイ",
         hasTouch,
       });
-      await expect(page.locator(".sidebar-search")).not.toContainText("⌕");
+      await expect(page.locator('[data-testid="sidebar-search"]')).not.toContainText("⌕");
     });
 
     test("長い日本語の親ページ名を省略せず区別して選択できる", async ({ page }) => {
@@ -225,7 +230,7 @@ async function checkDropdownSize(
 }
 
 async function checkSettingsInShortViewport(page: Page, width: number) {
-  await expectContentFits(page.locator(".sidebar"));
+  await expectContentFits(page.locator('[data-testid="sidebar"]'));
   const settingsTrigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
   await settingsTrigger.click();
   const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });

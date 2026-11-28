@@ -7,7 +7,6 @@ import {
   lockVault,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
-import { Brand } from "@/ui/brand.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
 import { PageTree } from "@/ui/pages/page-tree.client";
@@ -18,6 +17,7 @@ import { SearchSelect } from "@/ui/primitives/select.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { type Item } from "@veylo/core";
 import { version as appVersion } from "../../../../../package.json";
+import styles from "@/ui/pages/sidebar.module.css";
 
 const lock = () => run(lockVault);
 const createPage = () => run(() => add());
@@ -37,31 +37,31 @@ function useSidebarModel({
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState(false);
   const [tag, setTag] = useState("");
-  const handleClick = () => panel("workspaces");
-  const handleChange2: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+  const openWorkspaces = () => panel("workspaces");
+  const updateQuery: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setQuery(e.target.value);
-  const handleClick2 = () => {
+  const showAllPages = () => {
     setFavorites(false);
     setTag("");
     setQuery("");
   };
-  const handleClick3 = () => setFavorites(!favorites);
-  const handleClick4 = () => panel("import");
-  const handleClick7 = () => panel("settings");
+  const toggleFavorites = () => setFavorites(!favorites);
+  const openImport = () => panel("import");
+  const openSettings = () => panel("settings");
   return {
     shared,
     readOnly,
-    handleClick,
+    openWorkspaces,
     query,
-    handleChange2,
+    updateQuery,
     favorites,
-    handleClick2,
-    handleClick3,
-    handleClick4,
+    showAllPages,
+    toggleFavorites,
+    openImport,
     tag,
     choose,
     setTag,
-    handleClick7,
+    openSettings,
   };
 }
 type SidebarProps = {
@@ -73,7 +73,7 @@ type SidebarProps = {
 };
 function PageCount() {
   const count = useVault((state) => state.items.length);
-  return <small>{count}</small>;
+  return <small className={styles.count}>{count}</small>;
 }
 function SidebarNav({
   favorites,
@@ -85,24 +85,24 @@ function SidebarNav({
   toggleFavorites: () => void;
 }) {
   return (
-    <nav className="vault-nav" aria-label="保管庫">
+    <nav className={styles.nav} aria-label="保管庫">
       <button
         type="button"
-        className={!favorites ? "selected" : ""}
+        className={`${styles.navButton} ${!favorites ? styles.navButtonSelected : ""}`}
         aria-pressed={!favorites}
         onClick={showAll}
       >
-        <Icon name="note" />
+        <Icon name="note" size={15} />
         <span>すべてのメモ</span>
         <PageCount />
       </button>
       <button
         type="button"
-        className={favorites ? "selected" : ""}
+        className={`${styles.navButton} ${favorites ? styles.navButtonSelected : ""}`}
         aria-pressed={favorites}
         onClick={toggleFavorites}
       >
-        <Icon name="star" />
+        <Icon name="star" size={15} />
         <span>お気に入り</span>
       </button>
     </nav>
@@ -112,30 +112,29 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
   const {
     readOnly,
     shared,
-    handleClick,
+    openWorkspaces,
     query,
-    handleChange2,
+    updateQuery,
     favorites,
-    handleClick2,
-    handleClick3,
-    handleClick4,
+    showAllPages,
+    toggleFavorites,
+    openImport,
     tag,
     setTag,
-    handleClick7,
+    openSettings,
   } = useSidebarModel({ choose, panel });
   return (
     <>
-      <SidebarHeader
-        shared={shared}
-        handleClick={handleClick}
-        query={query}
-        handleChange2={handleChange2}
-      >
+      <SidebarHeader openWorkspaces={openWorkspaces} query={query} updateQuery={updateQuery}>
         {children}
       </SidebarHeader>
-      <div className="sidebar-scroll">
-        <SidebarNav favorites={favorites} showAll={handleClick2} toggleFavorites={handleClick3} />
-        <div className="sidebar-section-title">
+      <div className={styles.scroll} data-testid="sidebar-scroll">
+        <SidebarNav
+          favorites={favorites}
+          showAll={showAllPages}
+          toggleFavorites={toggleFavorites}
+        />
+        <div className={styles.sectionHeader} data-testid="sidebar-section-title">
           {favorites ? (
             <span>お気に入り</span>
           ) : (
@@ -145,8 +144,8 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
             />
           )}
           {!readOnly && (
-            <div className="sidebar-section-actions">
-              <IconButton name="download" label="Notionからインポート" onClick={handleClick4} />
+            <div className={styles.sectionActions}>
+              <IconButton name="download" label="Notionからインポート" onClick={openImport} />
               <IconButton name="plus" label="ページを追加" onClick={createPage} />
             </div>
           )}
@@ -159,14 +158,14 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
           readOnly={readOnly}
         />
         {!readOnly && (
-          <button type="button" className="new-page" onClick={createPage}>
-            <Icon name="plus" size={16} />
+          <button type="button" className={styles.newPage} onClick={createPage}>
+            <Icon name="plus" size={15} />
             新しいページ
           </button>
         )}
       </div>
       <SidebarTags tag={tag} setTag={setTag} />
-      <SidebarFooter openSettings={handleClick7} dark={dark} toggleDark={toggleDark} />
+      <SidebarFooter openSettings={openSettings} dark={dark} toggleDark={toggleDark} />
     </>
   );
 }
@@ -184,25 +183,25 @@ function SidebarTags({ tag, setTag }: { tag: string; setTag: (tag: string) => vo
   if (!tags.length) return null;
   return (
     <>
-      <div className="sidebar-section-title">
+      <div className={styles.tagsHeader}>
         <span>タグ</span>
         {tag && (
-          <button type="button" className="text-button" onClick={select}>
+          <button type="button" className={styles.clearTagButton} onClick={select}>
             解除
           </button>
         )}
       </div>
-      <div className="sidebar-tags">
+      <div className={styles.tags} data-testid="sidebar-tags">
         {tags.map((value) => (
           <button
             type="button"
             key={value}
             value={value}
-            className={tag === value ? "selected" : ""}
+            className={`${styles.tagButton} ${tag === value ? styles.tagButtonSelected : ""}`}
             aria-pressed={tag === value}
             onClick={select}
           >
-            <span>#</span>
+            <span className={styles.tagHash}>#</span>
             {value}
           </button>
         ))}
@@ -215,13 +214,19 @@ function CloudStatus() {
   const label =
     approved === undefined ? "この端末に保存" : approved ? "クラウド接続中" : "端末の承認待ち";
   return (
-    <span>
-      <i />
+    <span className={styles.cloudStatus}>
+      <span className={styles.statusDot} aria-hidden="true" />
       {label}
     </span>
   );
 }
-function WorkspacePicker({ handleClick }: { handleClick: () => void }) {
+function WorkspacePicker({
+  openWorkspaces,
+  children,
+}: {
+  openWorkspaces: () => void;
+  children: ReactNode;
+}) {
   const state = useVault(
     useShallow((candidateState) => ({
       workspaces: candidateState.workspaces,
@@ -230,47 +235,43 @@ function WorkspacePicker({ handleClick }: { handleClick: () => void }) {
   );
   const currentWorkspace = state.workspaces.find((w) => w.id === state.workspaceId);
   return (
-    <div className="profile">
-      <span className="avatar">{currentWorkspace?.name.slice(0, 1)}</span>
+    <div className={styles.workspaceBar}>
+      <span className={styles.workspaceMark} aria-hidden="true">
+        {currentWorkspace?.name.slice(0, 1)}
+      </span>
       <SearchSelect
         label="ワークスペースを切り替え"
-        className="workspace-select"
-
+        className={styles.workspaceSelect}
         options={state.workspaces.map((w) => ({ value: w.id, label: w.name }))}
         value={state.workspaceId ?? ""}
         searchLabel="ワークスペースを検索"
         onChange={changeWorkspace}
       />
-      <IconButton name="settings" label="ワークスペースの設定" onClick={handleClick} />
+      <IconButton name="settings" label="ワークスペースの設定" onClick={openWorkspaces} />
+      {children}
     </div>
   );
 }
 function SidebarHeader({
-  shared,
-  handleClick,
+  openWorkspaces,
   query,
-  handleChange2,
+  updateQuery,
   children,
 }: {
-  shared: boolean;
-  handleClick: () => void;
+  openWorkspaces: () => void;
   query: string;
-  handleChange2: NonNullable<ComponentProps<"input">["onChange"]>;
+  updateQuery: NonNullable<ComponentProps<"input">["onChange"]>;
   children: ReactNode;
 }) {
   return (
-    <div className="sidebar-header">
-      <div className="sidebar-brand">
-        <Brand />
-        {children ?? <span className="personal-label">{shared ? "SHARED" : "PERSONAL"}</span>}
-      </div>
-      <WorkspacePicker handleClick={handleClick} />
-      <label className="sidebar-search">
-        <Icon name="search" size={17} />
+    <div className={styles.header} data-testid="sidebar-header">
+      <WorkspacePicker openWorkspaces={openWorkspaces}>{children}</WorkspacePicker>
+      <label className={styles.search} data-testid="sidebar-search">
+        <Icon name="search" size={15} />
         <input
           aria-label="ページを検索"
           value={query}
-          onChange={handleChange2}
+          onChange={updateQuery}
           placeholder="検索する…"
         />
       </label>
@@ -287,21 +288,21 @@ function SidebarFooter({
   toggleDark: () => void;
 }) {
   return (
-    <div className="sidebar-bottom">
-      <button type="button" className="sidebar-footer-action" onClick={openSettings}>
-        <Icon name="settings" />
+    <div className={styles.bottom} data-testid="sidebar-bottom">
+      <button type="button" className={styles.footerAction} onClick={openSettings}>
+        <Icon name="settings" size={15} />
         設定とセキュリティ
       </button>
-      <div className="sidebar-footer-actions">
-        <button type="button" className="sidebar-footer-action" onClick={lock}>
-          <Icon name="lock" />
+      <div className={styles.footerActions}>
+        <button type="button" className={styles.footerAction} onClick={lock}>
+          <Icon name="lock" size={15} />
           ロック
         </button>
         <IconButton name={dark ? "sun" : "moon"} label="テーマ切り替え" onClick={toggleDark} />
       </div>
-      <div className="sidebar-foot">
+      <div className={styles.foot}>
         <CloudStatus />
-        <small>Veylo {appVersion}</small>
+        <small className={styles.version}>Veylo {appVersion}</small>
       </div>
     </div>
   );

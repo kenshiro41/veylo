@@ -26,7 +26,8 @@ import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client
 import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
 import iconStyles from "@/ui/primitives/icon-button.module.css";
-import styles from "@/ui/workspaces/sync-status.module.css";
+import syncPopupStyles from "@/ui/workspaces/sync-status.module.css";
+import styles from "@/ui/workspaces/workspace.module.css";
 
 type WorkspaceProps = {
   dark: boolean;
@@ -95,8 +96,12 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
     </button>
   );
   return (
-    <div className="workspace" style={style}>
-      <aside id="workspace-sidebar" className={`sidebar ${menuOpen ? "shown" : ""}`}>
+    <div className={styles.workspace} data-testid="workspace" style={style}>
+      <aside
+        id="workspace-sidebar"
+        data-testid="sidebar"
+        className={`${styles.sidebar} ${menuOpen ? styles.sidebarShown : ""}`}
+      >
         <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
           {menuOpen ? (
             <button
@@ -115,13 +120,13 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
       {menuOpen && (
         <button
           type="button"
-          className="sidebar-backdrop"
+          className={styles.sidebarBackdrop}
           aria-hidden="true"
           tabIndex={-1}
           onClick={closeMenu}
         />
       )}
-      <main className="main" inert={menuOpen} onClickCapture={followLink}>
+      <main className={styles.main} inert={menuOpen} onClickCapture={followLink}>
         <WorkspaceDocument
           compact={compact}
           menuTrigger={menuTrigger}
@@ -157,15 +162,17 @@ function WorkspaceDocument({
   );
   return (
     <>
-      <header className="topbar">
-        <div className="breadcrumbs">
+      <header className={styles.topbar} data-testid="topbar">
+        <div className={styles.breadcrumbs} data-testid="breadcrumbs">
           {menuTrigger}
           <IconTooltip
             name="lock"
             label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
           />
-          <Icon name="chevron" size={13} />
-          <span className="breadcrumb-current">{selected?.title || "ワークスペース"}</span>
+          <span className={styles.breadcrumbSeparator} aria-hidden="true">
+            <Icon name="chevron" size={13} />
+          </span>
+          <span className={styles.breadcrumbCurrent}>{selected?.title || "ワークスペース"}</span>
         </div>
         <SyncStatus panel={panel} compact={compact} />
       </header>
@@ -242,7 +249,7 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
 function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact: boolean }) {
   const status = useSyncStatusModel(panel);
   const conflicts = status.conflicts > 0 && (
-    <button type="button" className="conflict-chip" onClick={status.openConflicts}>
+    <button type="button" className={styles.conflictChip} onClick={status.openConflicts}>
       {status.conflicts}件の競合
     </button>
   );
@@ -250,7 +257,7 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
     return (
       <PopoverProvider placement="bottom-end">
         <PopoverDisclosure
-          className={`icon-button sync-status-trigger ${iconStyles.iconButton}`}
+          className={`icon-button ${styles.syncStatusTrigger} ${iconStyles.iconButton}`}
           aria-label={`同期ステータス（${status.label}）`}
         >
           <Icon name={status.conflicts ? "alert" : status.icon} />
@@ -260,17 +267,21 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
           portal={false}
           fixed
           gutter={4}
-          className={styles.popup}
+          className={syncPopupStyles.popup}
         >
-          <div className="sync-status-details">
+          <div className={styles.syncStatusDetails}>
             <output>{status.label}</output>
             {conflicts}
             {status.canRetry && (
-              <button type="button" className="text-button" onClick={status.syncOrRetry}>
+              <button
+                type="button"
+                className={styles.syncStatusAction}
+                onClick={status.syncOrRetry}
+              >
                 {status.unsaved ? "保存を再試行" : "今すぐ同期"}
               </button>
             )}
-            <PopoverDismiss className="text-button" aria-label="同期ステータスを閉じる">
+            <PopoverDismiss className={styles.syncStatusAction} aria-label="同期ステータスを閉じる">
               閉じる
             </PopoverDismiss>
           </div>
@@ -278,10 +289,11 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
       </PopoverProvider>
     );
   return (
-    <div className="desktop-sync-status">
+    <div className={styles.desktopSyncStatus}>
       <button
         type="button"
-        className="sync-button"
+        className={styles.syncButton}
+        data-testid="sync-status-button"
         disabled={!status.canRetry}
         onClick={status.syncOrRetry}
       >

@@ -58,31 +58,35 @@ test("検索ボックスまでのサイドバー上部・タグ・下部操作�
   await page.setViewportSize({ width: 1440, height: 1200 });
   await createVault(page);
   const initialHeight = await page
-    .locator(".page-tree")
+    .locator('nav[aria-label="ページ一覧"]')
     .evaluate((element) => element.clientHeight);
   await page.setViewportSize({ width: 1440, height: 1500 });
   const expandedHeight = await page
-    .locator(".page-tree")
+    .locator('nav[aria-label="ページ一覧"]')
     .evaluate((element) => element.clientHeight);
   expect(expandedHeight).toBeGreaterThanOrEqual(initialHeight + 290);
   for (const height of [720, 900]) {
     await page.setViewportSize({ width: 1440, height });
-    const sidebar = await page.locator(".sidebar").evaluate((element) => ({
+    const sidebar = await page.locator('[data-testid="sidebar"]').evaluate((element) => ({
       height: element.clientHeight,
       scrollHeight: element.scrollHeight,
     }));
     expect(sidebar.scrollHeight).toBe(sidebar.height);
     if (height === 900)
       expect(
-        await page.locator(".page-tree").evaluate((element) => element.clientHeight),
+        await page
+          .locator('nav[aria-label="ページ一覧"]')
+          .evaluate((element) => element.clientHeight),
       ).toBeGreaterThanOrEqual(300);
   }
   await page.setViewportSize({ width: 1440, height: 1200 });
-  await page.addStyleTag({ content: ".sidebar-scroll::-webkit-scrollbar{width:16px}" });
+  await page.addStyleTag({
+    content: '[data-testid="sidebar-scroll"]::-webkit-scrollbar{width:16px}',
+  });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1200 : 844 });
     if (width === 390) await page.getByRole("button", { name: "メニュー", exact: true }).click();
-    const bounds = await page.evaluate(measureSidebar, ".sidebar-scroll");
+    const bounds = await page.evaluate(measureSidebar, '[data-testid="sidebar-scroll"]');
     expect(bounds.scrollOffsets).toEqual([0, 0]);
     expect(bounds.before.overflow).toBe(false);
     expect(bounds.after.overflow).toBe(true);
@@ -100,7 +104,7 @@ test("サイドバーの幅をドラッグ・キーで変更し、再読み込�
   await page.setViewportSize({ width: 1440, height: 900 });
   await createVault(page);
   const handle = page.getByRole("separator", { name: "サイドバーの幅を変更" });
-  const sidebar = page.locator(".sidebar");
+  const sidebar = page.locator('[data-testid="sidebar"]');
   const width = () => sidebar.evaluate((element) => element.getBoundingClientRect().width);
   const before = requireValue(await sidebar.boundingBox());
   const rect = requireValue(await handle.boundingBox());
@@ -151,18 +155,21 @@ function measureSidebar(selector: string) {
     return element;
   };
   const fixedBounds = () =>
-    [".sidebar-header", ".sidebar-search", ".sidebar-tags", ".sidebar-bottom"].map(
-      (candidateSelector) => {
-        const rect = findElement(candidateSelector).getBoundingClientRect();
-        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-      },
-    );
+    [
+      '[data-testid="sidebar-header"]',
+      '[data-testid="sidebar-search"]',
+      '[data-testid="sidebar-tags"]',
+      '[data-testid="sidebar-bottom"]',
+    ].map((candidateSelector) => {
+      const rect = findElement(candidateSelector).getBoundingClientRect();
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    });
 
   const container = findElement();
-  const sidebar = findElement(".sidebar");
+  const sidebar = findElement('[data-testid="sidebar"]');
   const sidebarEdge =
     sidebar.getBoundingClientRect().right - parseFloat(getComputedStyle(sidebar).borderRightWidth);
-  const scrollOffsets = [container, findElement(".sidebar-tags")].map(
+  const scrollOffsets = [container, findElement('[data-testid="sidebar-tags"]')].map(
     (element) => sidebarEdge - element.getBoundingClientRect().right,
   );
   const child = container.firstElementChild;
@@ -186,7 +193,7 @@ function measureSidebar(selector: string) {
   const initialY = child.getBoundingClientRect().y;
   const filler = document.createElement("div");
   filler.style.cssText = "height:3000px;flex-shrink:0";
-  findElement(".sidebar-scroll .page-tree").appendChild(filler);
+  findElement('[data-testid="sidebar-scroll"] nav[aria-label="ページ一覧"]').appendChild(filler);
   const after = measure();
   container.scrollTop = 200;
   const scrolledY = child.getBoundingClientRect().y;

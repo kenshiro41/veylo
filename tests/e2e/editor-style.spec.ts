@@ -109,7 +109,7 @@ test.describe("スマートフォンのキーボード表示", () => {
     await page.setViewportSize({ width: 320, height: 420 });
     const toolbar = page.locator(".bn-mobile-formatting-toolbar");
     await expect(toolbar).toBeInViewport();
-    await expect(page.locator(".topbar")).toHaveCSS("position", "static");
+    await expect(page.locator('[data-testid="topbar"]')).toHaveCSS("position", "static");
     await expect.poll(() => activeLineIsAboveToolbar(last)).toBe(true);
     await page.keyboard.press("Enter");
     await page.keyboard.insertText("続けて編集");

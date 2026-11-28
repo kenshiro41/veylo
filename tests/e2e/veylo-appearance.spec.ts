@@ -14,8 +14,8 @@ for (const touch of [false, true]) {
       await createVault(page);
       await expect(page.locator(".document-meta")).toHaveCount(0);
       for (const [region, label] of [
-        [".breadcrumbs", "プライベート"],
-        ...(!touch ? ([[".sidebar-section-title", "プライベート"]] as const) : []),
+        ['[data-testid="breadcrumbs"]', "プライベート"],
+        ...(!touch ? ([['[data-testid="sidebar-section-title"]', "プライベート"]] as const) : []),
       ] as const) {
         const icon = page.locator(region).getByRole("button", { name: label, exact: true });
         const tooltip = page.getByRole("tooltip", { name: label, exact: true });
@@ -26,7 +26,7 @@ for (const touch of [false, true]) {
         else await icon.hover();
         await expect(tooltip).toHaveText(label);
         await expect(tooltip).toBeVisible();
-        if (touch) await page.locator(".document-rule").tap();
+        if (touch) await page.locator('[data-testid="document-rule"]').tap();
         else await page.mouse.move(0, 0);
         await expect(tooltip).toBeHidden();
         if (!touch) {
