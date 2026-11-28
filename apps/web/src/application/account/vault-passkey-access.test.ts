@@ -340,10 +340,9 @@ it.each([-600000, 600000])(
     server(testSession());
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + offset);
-    const registration = passkey.registration.getMockImplementation();
-    passkey.registration.mockImplementationOnce(() => {
+    passkey.registration.mockImplementationOnce(async () => {
       clock.mockReturnValue(now - offset);
-      return registration?.() ?? Promise.reject(new Error("registration mock missing"));
+      return { id: primary, clientExtensionResults: {} };
     });
     await createSyncedVault(recovery);
     expect(useVault.getState().phase).toBe("open");

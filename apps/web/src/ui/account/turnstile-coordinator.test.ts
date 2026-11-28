@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { type ChallengeView, TurnstileCoordinator } from "@/ui/account/turnstile-coordinator.client";
+import {
+  type ChallengeView,
+  TurnstileCoordinator,
+} from "@/ui/account/turnstile-coordinator.client";
 
 afterEach(() => {
   vi.useRealTimers();

@@ -59,7 +59,13 @@ import {
   TurnstileWaitError,
 } from "./transport";
 
-export { ApiError, isTurnstileFailure, setTurnstileHandler, type TurnstileWait, TurnstileWaitError };
+export {
+  ApiError,
+  isTurnstileFailure,
+  setTurnstileHandler,
+  type TurnstileWait,
+  TurnstileWaitError,
+};
 
 export const api = {
   v1: {

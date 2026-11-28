@@ -287,11 +287,10 @@ it("retries a cancelled WebAuthn ceremony using the existing clearance", async (
     deviceId: crypto.randomUUID(),
     expiresInMs: 300000,
   };
-  fetch.mockImplementation(async (path, init) =>
-    path === "/api/auth/register/options"
-      ? Response.json(options)
-      : (normal?.(path, init) ?? Promise.reject(new Error("unexpected request"))),
-  );
+  fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/auth/register/options") return Response.json(options);
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
   const cancelled = new DOMException("User cancelled", "NotAllowedError");
   passkey.registration.mockReset().mockRejectedValue(cancelled);
   await chooseSync();

@@ -30,12 +30,15 @@ export class TurnstileCoordinator {
 
   wait = (sitekey: string, { signal, retryDeadline }: TurnstileWait) => {
     if (signal?.aborted) return Promise.reject(cancelled());
-    if (retryDeadline !== undefined && retryDeadline <= performance.now()) return Promise.reject(expired());
+    if (retryDeadline !== undefined && retryDeadline <= performance.now())
+      return Promise.reject(expired());
     const result = Promise.withResolvers<void>();
     const abort = () => this.leave(waiter, cancelled());
     const expire = () => this.leave(waiter, expired());
     const timeout =
-      retryDeadline === undefined ? undefined : setTimeout(expire, retryDeadline - performance.now());
+      retryDeadline === undefined
+        ? undefined
+        : setTimeout(expire, retryDeadline - performance.now());
     const waiter: Waiter = {
       retry: retryDeadline !== undefined,
       settle: (error) => {
@@ -90,18 +93,12 @@ export class TurnstileCoordinator {
     for (const waiter of this.waiters) {
       if (waiter.retry) waiter.settle(cancelled());
     }
-    this.reconcile();
+    if (!this.waiters.size) this.clear();
   };
 
   private leave(waiter: Waiter, error: Error) {
     waiter.settle(error);
-    this.reconcile();
-  }
-
-  private reconcile() {
     if (!this.waiters.size) this.clear();
-    else if (!this.controller && !Array.from(this.waiters).some((waiter) => waiter.retry))
-      this.retry();
   }
 
   dispose = () => {

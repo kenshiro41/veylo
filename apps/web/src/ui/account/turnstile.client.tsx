@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import {
   type Challenge,
   type ChallengeView,
-  failed,
   TurnstileCoordinator,
+  failed,
 } from "@/ui/account/turnstile-coordinator.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Modal } from "@/ui/vault-dialog.client";
@@ -125,36 +125,28 @@ function ChallengePresentation({
   retry: () => void;
   abandon: () => void;
 }) {
-  if (view.kind === "retry") {
-    const content = (
+  const close = view.kind === "retry" ? abandon : view.challenge.cancel;
+  const content =
+    view.kind === "retry" ? (
       <>
         <output>{view.message}</output>
         <Button label="安全確認を再試行" onClick={retry} />
         <Button label="登録を中止" onClick={abandon} />
       </>
+    ) : (
+      <>
+        {view.kind === "verifying" ? (
+          <output>安全確認を検証中…</output>
+        ) : (
+          <TurnstileWidget challenge={view.challenge} compact={Boolean(target)} />
+        )}
+        <Button label="安全確認を中止" onClick={close} />
+      </>
     );
-    if (target) return createPortal(content, target);
-    return (
-      <Modal title="安全確認" close={abandon}>
-        {content}
-      </Modal>
-    );
-  }
-  const { challenge } = view;
-  const content = (
-    <>
-      {view.kind === "verifying" ? (
-        <output>安全確認を検証中…</output>
-      ) : (
-        <TurnstileWidget challenge={challenge} compact={Boolean(target)} />
-      )}
-      <Button label="安全確認を中止" onClick={challenge.cancel} />
-    </>
-  );
   if (target) return createPortal(content, target);
   return (
-    <Modal title="安全確認" close={challenge.cancel}>
-      <p>クラウドへの接続を続けるため、安全確認を完了してください。</p>
+    <Modal title="安全確認" close={close}>
+      {view.kind !== "retry" && <p>クラウドへの接続を続けるため、安全確認を完了してください。</p>}
       {content}
     </Modal>
   );
