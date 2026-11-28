@@ -39,27 +39,36 @@ async function stubTurnstileWidget(page: Page) {
     (route) =>
       route.fulfill({
         contentType: "application/javascript",
-        body: `window.turnstile = {
-        render(container, options) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = "安全確認を完了（テスト）";
-          button.onclick = () => options.callback("test-token");
-          container.append(button);
-          const fail = document.createElement("button");
-          fail.type = "button";
-          fail.textContent = "安全確認を失敗（テスト）";
-          fail.onclick = () => options["error-callback"]();
-          container.append(fail);
-          const expire = document.createElement("button");
-          expire.type = "button";
-          expire.textContent = "安全確認を期限切れ（テスト）";
-          expire.onclick = () => options["expired-callback"]();
-          container.append(expire);
-          return "test-widget";
-        },
-        remove() {}
-      };`,
+        body: `window.turnstile = (() => {
+        let nextId = 0;
+        const widgets = new Map();
+        return {
+          render(container, options) {
+            const id = "test-widget-" + (++nextId);
+            const wrapper = document.createElement("div");
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "安全確認を完了（テスト）";
+            button.onclick = () => options.callback("test-token");
+            const fail = document.createElement("button");
+            fail.type = "button";
+            fail.textContent = "安全確認を失敗（テスト）";
+            fail.onclick = () => options["error-callback"]();
+            const expire = document.createElement("button");
+            expire.type = "button";
+            expire.textContent = "安全確認を期限切れ（テスト）";
+            expire.onclick = () => options["expired-callback"]();
+            wrapper.append(button, fail, expire);
+            container.append(wrapper);
+            widgets.set(id, wrapper);
+            return id;
+          },
+          remove(id) {
+            widgets.get(id)?.remove();
+            widgets.delete(id);
+          },
+        };
+      })();`,
       }),
   );
   await page.route("**/api/turnstile/verify", async (route) => {

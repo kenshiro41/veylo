@@ -49,12 +49,12 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   await page.getByRole("button", { name: /^親ページ / }).click();
   await page.getByPlaceholder("親ページを検索", { exact: true }).fill("プロジェクト");
   await page.getByRole("option", { name: "秘密のプロジェクト", exact: true }).click();
-  await page.getByLabel("ページを検索").fill("子ページ");
+  await page.getByLabel("ページを検索", { exact: true }).fill("子ページ");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).toContainText("子ページ");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "秘密のプロジェクト",
   );
-  await page.getByLabel("ページを検索").fill("");
+  await page.getByLabel("ページを検索", { exact: true }).fill("");
   await page.getByRole("button", { name: "変更履歴", exact: true }).click();
   await expect(page.getByTestId("history-list")).toContainText("子ページ");
   const persisted = await page.evaluate(
