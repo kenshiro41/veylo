@@ -59,7 +59,7 @@ it("prevents an incomplete backup while an accessible page has only its navigati
   });
   const backup = () => writeBackup(db, initial.bundle, initial.keys, async () => fail());
   await expect(backup()).rejects.toThrow("ページ本文を同期してから");
-  await db.items.put({ id: item.id, item, version: 1 });
+  await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
   const verified = await readBackup(await backup(), initial.recoveryKey);
   expect(verified.backup.items).toEqual([item]);
 });
@@ -67,7 +67,7 @@ it("authenticates backup content and adds only missing records on repeated resto
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
   await restoreMissing(db, verified.backup);
   const current = { ...data.items[0], revisionId: crypto.randomUUID() };
-  await db.items.put({ id: current.id, item: current, version: 5 });
+  await db.items.put({ id: current.id, item: current, version: 5, localOrder: 0 });
   await restoreMissing(db, verified.backup);
   expect((await db.items.get(current.id))?.item).toEqual(current);
   expect(await db.items.count()).toBe(1);
@@ -86,7 +86,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
     blocks: [{ type: "paragraph", content: `#file=${linked.id}` }],
   };
   const item = await encryptItem(key, cached.vaultId, 1, page.id, page);
-  await db.items.put({ id: item.id, item, version: 1 });
+  await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
   await db.attachments.put({ id: cached.id, asset: cached, uploaded: 1 });
   const estimate = await estimateBackupSize(db);
   expect(estimate).toBe(item.content.data.length + cached.content.data.length);
@@ -247,8 +247,8 @@ it("rejects pages referencing the same attachment across different vaults", asyn
   const itemA = await encryptItem(key, vault.id, 1, pageA.id, pageA);
   const itemB = await encryptItem(key, otherId, 1, pageB.id, pageB);
   await db.items.bulkPut([
-    { id: itemA.id, item: itemA, version: 1 },
-    { id: itemB.id, item: itemB, version: 1 },
+    { id: itemA.id, item: itemA, version: 1, localOrder: 0 },
+    { id: itemB.id, item: itemB, version: 1, localOrder: 0 },
   ]);
   const keys = new Map(initial.keys);
   keys.set(otherId, key);

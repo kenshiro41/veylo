@@ -334,7 +334,7 @@ it("isolates Account A and B storage while preserving device, pins, outbox, atta
   });
   const reopenedItemA = useVault.getState().items.find((entry) => entry.id === itemA.id);
   expect(reopenedItemA?.title).toBe("Account A Offline Draft");
-  expect((await history(itemA.id)).length).toBeGreaterThanOrEqual(2);
+  expect((await history(itemA.id)).items.length).toBeGreaterThanOrEqual(2);
   expect((await loadDeviceTrust(reopenedStoreA, accountA.id)).pins).toEqual([devicePin(peerPairA)]);
   expect(await reopenedStoreA.attachments.count()).toBe(1);
   // Outbox preserved & flushed during connect("login") -> syncInBackground, using incremental cursor (no cursor=0 full pull)!

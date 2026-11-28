@@ -361,7 +361,7 @@ it("rotates keys and reencrypts current items and tombstones while retaining old
   expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
   expect((await currentDb().items.get(deleted.id))?.item.keyVersion).toBe(2);
   expect((await currentDb().items.get(deleted.id))?.item.deleted).toBe(true);
-  expect(await history(item.id)).toHaveLength(2);
+  expect((await history(item.id)).items).toHaveLength(2);
   const reopened = await unlock(requireValue(await currentDb().bundle()), rec);
   for (const row of await currentDb().items.toArray()) {
     if (row.id !== item.id && row.id !== deleted.id) continue;

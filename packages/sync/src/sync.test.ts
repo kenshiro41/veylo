@@ -39,7 +39,12 @@ it("never rebases pending edits or trusted heads from unauthenticated events and
   const validate = async (item: EncryptedItem) =>
     item.revisionId === bad.revisionId ? ("unauthenticated" as const) : true;
   await synchronize(db, transport, undefined, validate);
-  expect(await db.items.get(good.id)).toEqual({ id: good.id, item: local, version: 1 });
+  expect(await db.items.get(good.id)).toEqual({
+    id: good.id,
+    item: local,
+    version: 1,
+    localOrder: 1,
+  });
   expect(await db.queue.toArray()).toEqual(queued);
   expect((await db.meta.get(`sync-head:${vaultId}`))?.value).toBe(1);
   expect((await db.meta.get("cursor"))?.value).toBe(2);

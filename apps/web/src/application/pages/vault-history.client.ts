@@ -3,36 +3,59 @@ import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, assertWorkspaceWritable } from "@/application/vault-state.client";
-import { itemSchema } from "@veylo/core";
+import { itemSchema, type Item } from "@veylo/core";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { type LocalStore, type LocalItem, type Conflict } from "@veylo/storage";
+import { type LocalStore, type LocalItem, type Conflict, type HistoryCursor } from "@veylo/storage";
+
+export const DEFAULT_HISTORY_PAGE_SIZE = 30;
+
+export interface HistoryEntry {
+  id: string;
+  date: number;
+  item: Item;
+}
+
+export interface HistoryPage {
+  items: HistoryEntry[];
+  nextCursor: HistoryCursor | null;
+  hasMore: boolean;
+  reset: boolean;
+}
+
+export interface HistoryOptions {
+  limit?: number;
+  cursor?: HistoryCursor;
+}
+
 export class VaultHistory {
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
-  history = async (itemId: string) => {
+  history = async (itemId: string, options: HistoryOptions = {}): Promise<HistoryPage> => {
     const store = this.runtime.requireStore();
     const epoch = this.runtime.generation;
-    const rows = await store.revisions.where("itemId").equals(itemId).toArray();
-    const result = await Promise.all(
-      rows // Legacy rows without ordering metadata retain their timestamp fallback.
-        .toSorted(
-          (a, b) =>
-            (b.version ?? b.baseVersion ?? 0) - (a.version ?? a.baseVersion ?? 0) ||
-            Number(a.version !== undefined) - Number(b.version !== undefined) ||
-            (b.localOrder ?? 0) - (a.localOrder ?? 0) ||
-            b.item.updatedAt - a.item.updatedAt,
-        )
-        .map(async (r) => ({
-          id: r.id,
-          date: r.item.updatedAt,
-          item: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, r.item), r.item)),
-        })),
+    const page = await store.revisionsPage(itemId, {
+      limit: options.limit ?? DEFAULT_HISTORY_PAGE_SIZE,
+      cursor: options.cursor,
+    });
+    // Short-circuit only on mid-flight lock/unlock; post-lock calls keep the existing itemKey() error contract.
+    if (this.runtime.generation !== epoch) this.actions().assertOpenGeneration(epoch);
+    const items = await Promise.all(
+      page.revisions.map(async (r) => ({
+        id: r.id,
+        date: r.item.updatedAt,
+        item: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, r.item), r.item)),
+      })),
     );
     this.actions().assertOpenGeneration(epoch);
-    return result;
+    return {
+      items,
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+      reset: page.reset,
+    };
   };
   conflicts = async () => {
     const store = this.runtime.requireStore();
@@ -102,7 +125,7 @@ export class VaultHistory {
     const id = conflict.id; // Authenticate and encrypt both choices before atomically replacing the outbox.
     await store.transaction(
       "rw",
-      [store.items, store.queue, store.conflicts, store.revisions],
+      [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
         const current = await store.conflicts.get(id);
         if (
@@ -113,13 +136,13 @@ export class VaultHistory {
         )
           throw new Error("競合が更新されました。内容を確認して再試行してください");
         await store.queue.where("item.id").equals(id).delete();
-        await store.items.put({ id, item: conflict.remote, version: conflict.version });
-        await store.revisions.put({
-          id: conflict.remote.revisionId,
-          itemId: id,
+        await store.items.put({
+          id,
           item: conflict.remote,
           version: conflict.version,
+          localOrder: row.localOrder,
         });
+        await store.confirmRevision(conflict.remote, conflict.version);
         if (encrypted) await store.save(encrypted);
         await store.conflicts.delete(id);
       },

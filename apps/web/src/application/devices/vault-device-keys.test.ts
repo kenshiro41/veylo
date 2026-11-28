@@ -982,7 +982,12 @@ async function createOfflineDevice2Snapshot(params: {
     await v2Store.meta.put({ key: "deviceIdentity", value: pair2 });
     await saveDevicePin(v2Store, v1Bundle.id, devicePin(pair1));
     await currentDb().meta.put({ key: "workspaces", value: workspaces });
-    await currentDb().items.put({ id: pageA.id, item: encryptedOffline, version: baseRow.version });
+    await currentDb().items.put({
+      id: pageA.id,
+      item: encryptedOffline,
+      version: baseRow.version,
+      localOrder: baseRow.localOrder,
+    });
     await currentDb().queue.put({
       id: encryptedOffline.revisionId,
       baseVersion: baseRow.version,
@@ -1173,7 +1178,7 @@ it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and open
   expect(
     requireValue(useVault.getState().workspaces.find((w) => w.id === personalVaultId)).name,
   ).toBe("Personal Renamed");
-  expect((await history(pageA.id)).length).toBeGreaterThanOrEqual(2);
+  expect((await history(pageA.id)).items.length).toBeGreaterThanOrEqual(2);
   await verifyBackup(JSON.parse(await backup(recovery)), recovery);
 
   await syncStrandedAttachmentFromWorkspace(state, recovery, sharedWsId, personalVaultId);

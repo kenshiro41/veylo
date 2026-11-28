@@ -83,7 +83,7 @@ it("reads only the active vault on refresh and still rejects unknown-vault items
     rogue.id,
     rogue,
   );
-  await currentDb().items.put({ id: rogue.id, item: rogueEncrypted, version: 1 });
+  await currentDb().items.put({ id: rogue.id, item: rogueEncrypted, version: 1, localOrder: 0 });
   await lockVault();
   await expect(openVault(initial.recoveryKey)).rejects.toThrow("不正な保管庫");
 });
@@ -124,7 +124,7 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
   const byVaultSpy = vi.spyOn(currentDb(), "itemsByVault");
   const byIdsSpy = vi.spyOn(currentDb(), "itemsByIds");
   const decryptSpy = vi.spyOn(crypto.subtle, "decrypt");
-  const target = pages[5];
+  const target = requireValue(pages.find((entry) => entry.id !== useVault.getState().selected));
   const updatedTarget: Item = { ...target, title: "Updated Page 5" };
   const remoteEncrypted = await encryptItem(key, personalId, 1, target.id, updatedTarget);
   const remoteEvent: SyncEvent = syncEvent(remoteEncrypted, 2, 40);
@@ -159,6 +159,13 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
       .map((entry) => entry.id),
   ).toEqual([untouched.id]);
 });
+
+function movePositionForReorder(
+  movingId: string,
+  orderedPages: readonly Item[],
+): "before" | "after" {
+  return movingId === orderedPages.at(-1)?.id ? "before" : "after";
+}
 
 it("bounds live Y.Doc instances, pins dirty/selected/conflicted docs, and preserves CRDT base on reopen", async () => {
   const personalId = requireValue(useVault.getState().workspaceId);
@@ -225,17 +232,19 @@ it("bounds live Y.Doc instances, pins dirty/selected/conflicted docs, and preser
   expect(trackedDocs.get(lastOpened.id)?.isDestroyed).toBe(false);
   expect(trackedDocs.get(selectedId)?.isDestroyed).toBe(true);
 
-  // Re-opening & moving an evicted page (selectedId) preserves its CRDT base and merges with remote
-  const oldBase = v.parse(
-    v.object({ crdt: v.object({ base: v.string() }) }),
+  // Re-opening & moving an evicted page (selectedId) changes order, preserves CRDT base, and queues an update
+  const oldDecrypted = v.parse(
+    v.object({ crdt: v.object({ base: v.string() }), order: v.number() }),
     await decryptItem(key, requireValue(await currentDb().items.get(selectedId)).item),
-  ).crdt.base;
-  await movePage(selectedId, lastOpened.id, "after");
+  );
+  const movePosition = movePositionForReorder(selectedId, pages);
+  await movePage(selectedId, lastOpened.id, movePosition);
   const movedDecrypted = v.parse(
     v.object({ crdt: v.object({ base: v.string() }), order: v.number() }),
     await decryptItem(key, requireValue(await currentDb().items.get(selectedId)).item),
   );
-  expect(movedDecrypted.crdt.base).toBe(oldBase);
+  expect(movedDecrypted.order).not.toBe(oldDecrypted.order);
+  expect(movedDecrypted.crdt.base).toBe(oldDecrypted.crdt.base);
   expect(await currentDb().queue.where("item.id").equals(selectedId).count()).toBe(1);
 
   // Editing an evicted page preserves offline durability across lock/unlock

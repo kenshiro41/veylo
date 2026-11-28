@@ -13,7 +13,12 @@ import {
   workspaceSchema,
   navigationEventSchema,
 } from "@veylo/shared";
-import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
+import {
+  type LocalStore,
+  type LocalItem,
+  QUARANTINED_ATTACHMENT_PREFIX,
+  withHistoryOrder,
+} from "@veylo/storage";
 
 export const BACKUP_LIMIT_MIB = 64;
 
@@ -214,10 +219,10 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
       await restoreWorkspaces(db, data.workspaces);
       for (const item of data.items)
         if (!(await db.items.get(item.id))) {
-          await db.items.put({ id: item.id, item, version: 0 });
+          await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
           if (isBackupPage(data, item.vaultId))
             await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
-          await db.revisions.put({ id: item.revisionId, itemId: item.id, item });
+          await db.revisions.put(withHistoryOrder({ id: item.revisionId, itemId: item.id, item }));
         }
       for (const asset of data.attachments)
         if (!(await db.attachments.get(asset.id))) {
