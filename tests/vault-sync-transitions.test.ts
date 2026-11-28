@@ -31,6 +31,9 @@ import { currentDb, registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
 
+const syncSockets = () =>
+  FakeSocket.instances.filter((socket) => socket.url.pathname === "/api/sync/socket");
+
 function stubSelectiveSocket(
   workspaces: Workspace[],
   events: SyncEvent[],
@@ -160,7 +163,8 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     }),
   );
   const latestSocket = stubSelectiveSocket(workspaces, [], { asyncOpen: true });
-  useVault.setState({ session: testSession(), workspaceId: w1.id });
+  const session = testSession();
+  useVault.setState({ session, workspaceId: w1.id });
   const stop = subscribeVaultConnection();
   try {
     await expect.poll(() => latestSocket().readyState).toBe(1);
@@ -177,8 +181,8 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
       .filter((frame) => frame.includes('"type":"read"'));
     expect(reads).toEqual([]);
 
-    const beforeApproval = latestSocket();
-    const countBeforeApproval = FakeSocket.instances.length;
+    const beforeApproval = requireValue(syncSockets().at(-1));
+    const countBeforeApproval = syncSockets().length;
     useVault.setState({
       approvalRequest: {
         userId: initial.bundle.id,
@@ -188,18 +192,20 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
       },
     });
     expect(beforeApproval.readyState).toBe(3);
+    expect(syncSockets()).toHaveLength(countBeforeApproval);
     useVault.setState({ approvalRequest: undefined });
-    await expect.poll(() => FakeSocket.instances.length).toBeGreaterThan(countBeforeApproval);
-    await expect.poll(() => latestSocket().readyState).toBe(1);
+    await expect.poll(() => syncSockets().length).toBe(countBeforeApproval + 1);
+    await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
 
-    const beforeLock = latestSocket();
-    const countBeforeLock = FakeSocket.instances.length;
+    const beforeLock = requireValue(syncSockets().at(-1));
+    const countBeforeLock = syncSockets().length;
     await lockVault();
     expect(beforeLock.readyState).toBe(3);
+    expect(syncSockets()).toHaveLength(countBeforeLock);
     await openVault(initial.recoveryKey);
-    useVault.setState({ session: testSession() });
-    await expect.poll(() => FakeSocket.instances.length).toBeGreaterThan(countBeforeLock);
-    await expect.poll(() => latestSocket().readyState).toBe(1);
+    useVault.setState({ session });
+    await expect.poll(() => syncSockets().length).toBe(countBeforeLock + 1);
+    await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
   } finally {
     stop();
   }

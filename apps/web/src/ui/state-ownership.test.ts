@@ -93,6 +93,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+const syncSockets = () =>
+  FakeSocket.instances.filter((socket) => socket.url.pathname === "/api/sync/socket");
+const deviceSockets = () =>
+  FakeSocket.instances.filter((socket) => socket.url.pathname === "/api/devices/socket");
+
 const renderWithQuery = (element: ReactElement) =>
   flushSync(() =>
     root.render(createElement(QueryClientProvider, { client: queryClient }, element)),
@@ -134,15 +139,18 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
   const item = { ...createItem(), title: "Confidential UI Title" };
   await save(item);
-  useVault.setState({ selected: item.id, session: { ...testSession(), userId: bundle.id } });
+  const session = { ...testSession(), userId: bundle.id };
+  useVault.setState({ selected: item.id, session });
   const history = createMemoryHistory({ initialEntries: ["/"] });
   const router = createRouter({ routeTree, history });
   const routerProps = { router, children: createElement(RoutedApp) };
   flushSync(() => root.render(createElement(RouterContextProvider, routerProps)));
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
   expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
-  const firstSocket = FakeSocket.instances.at(-1);
-  expect(firstSocket).toBeDefined();
+  expect(syncSockets()).toHaveLength(1);
+  expect(deviceSockets()).toHaveLength(1);
+  const [firstSync] = syncSockets();
+  const [firstDevice] = deviceSockets();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
@@ -153,23 +161,30 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   await expect
     .element(page.getByRole("heading", { name: "パスキーへ移行する", exact: true }))
     .toBeVisible();
-  expect(firstSocket?.readyState).toBe(3);
+  expect(firstSync.readyState).toBe(3);
+  expect(firstDevice.readyState).toBe(3);
+  expect(syncSockets()).toHaveLength(1);
+  expect(deviceSockets()).toHaveLength(1);
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
   expect(document.body.textContent).not.toContain("Confidential UI Title");
   expect(document.body.textContent).not.toContain("Secret Device Name");
 
-  const socketsBeforeUnlock = FakeSocket.instances.length;
   await openVault("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc");
-  useVault.setState({ session: { ...testSession(), userId: bundle.id } });
+  useVault.setState({ session });
   expect(useVault.getState().selected).toBe(item.id);
   expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
-  expect(FakeSocket.instances.length).toBeGreaterThan(socketsBeforeUnlock);
-  const reopenedSocket = FakeSocket.instances.at(-1);
+  expect(syncSockets()).toHaveLength(2);
+  expect(deviceSockets()).toHaveLength(2);
+  const secondSync = syncSockets()[1];
+  const secondDevice = deviceSockets()[1];
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
   flushSync(() => useVault.setState({ phase: "locked", items: [], selected: null }));
-  expect(reopenedSocket?.readyState).toBe(3);
+  expect(secondSync.readyState).toBe(3);
+  expect(secondDevice.readyState).toBe(3);
+  expect(syncSockets()).toHaveLength(2);
+  expect(deviceSockets()).toHaveLength(2);
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
 });
 
