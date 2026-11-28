@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import * as v from "valibot";
 import { unlock } from "../../packages/crypto/src/index";
 import {
+  accountPasskeysSchema,
   keyBundleSchema,
   keyResponseSchema,
   recordSchema,
@@ -33,10 +34,12 @@ async function syncedSetup(page: Page) {
 }
 
 async function stubTurnstileWidget(page: Page) {
-  await page.route("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit", (route) =>
-    route.fulfill({
-      contentType: "application/javascript",
-      body: `window.turnstile = {
+  await page.route(
+    "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+    (route) =>
+      route.fulfill({
+        contentType: "application/javascript",
+        body: `window.turnstile = {
         render(container, options) {
           const button = document.createElement("button");
           button.type = "button";
@@ -57,7 +60,7 @@ async function stubTurnstileWidget(page: Page) {
         },
         remove() {}
       };`,
-    }),
+      }),
   );
   await page.route("**/api/turnstile/verify", async (route) => {
     await human(page);
@@ -75,30 +78,23 @@ for (const phase of ["options", "verify"] as const) {
     let denied = 0;
     let committed = 0;
     let firstBody: string | null = null;
+    const previousPath = phase === "verify" ? "auth/register/options" : "turnstile/status";
+    await page.route(`**/api/${previousPath}`, async (route) => {
+      const headers = { ...route.request().headers(), "cf-connecting-ip": `test-${info.testId}` };
+      const response = await route.fetch({ headers });
+      if (response.ok()) await page.context().clearCookies({ name: "veylo_human" });
+      await route.fulfill({ response });
+    });
     await page.route(`**/api/auth/register/${phase}`, async (route) => {
       const request = route.request();
-      const headers = await request.allHeaders();
-      headers["cf-connecting-ip"] = `test-${info.testId}`;
-      if (!denied) {
-        headers.cookie = (headers.cookie ?? "")
-          .split(";")
-          .filter((cookie) => !cookie.trim().startsWith("veylo_human="))
-          .join(";");
-        firstBody = request.postData();
-      } else expect(request.postData() === firstBody).toBe(true);
+      const headers = { ...request.headers(), "cf-connecting-ip": `test-${info.testId}` };
+      if (!denied) firstBody = request.postData();
+      else expect(request.postData() === firstBody).toBe(true);
       const response = await route.fetch({ headers });
       if (response.status() === 403) {
         denied++;
         expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
-        await page.context().clearCookies({ name: "veylo_human" });
-        await route.fulfill({
-          status: response.status(),
-          headers: response.headers(),
-          body: await response.body(),
-        });
-        return;
-      }
-      if (response.ok()) committed++;
+      } else if (response.ok()) committed++;
       await route.fulfill({ response });
     });
     await page.getByRole("button", { name: "新しく始める", exact: true }).click();
@@ -127,7 +123,7 @@ for (const phase of ["options", "verify"] as const) {
         await expect(submit).toBeDisabled();
         await expect(label).toHaveValue("テストPC");
         expect((await dialog.locator(".recovery-key").innerText()) === key).toBe(true);
-        const credentials = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
+        const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
         expect(credentials).toHaveLength(1);
         await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
         await expect(confirm).toBeVisible();
@@ -137,12 +133,13 @@ for (const phase of ["options", "verify"] as const) {
     await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
     expect(denied).toBe(1);
     expect(committed).toBe(1);
-    const credentials = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
+    const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
     expect(credentials).toHaveLength(1);
     const session = v.parse(sessionSchema, (await api(page, "/me")).body);
     const bundle = v.parse(keyResponseSchema, (await api(page, "/keys")).body).bundle;
     expect(session.userId).toBe(bundle.id);
-    expect((await api(page, "/auth/passkeys")).status).toBe(200);
+    const passkeys = v.parse(accountPasskeysSchema, (await api(page, "/auth/passkeys")).body);
+    expect(passkeys).toHaveLength(1);
   });
 }
 

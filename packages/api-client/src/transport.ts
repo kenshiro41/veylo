@@ -43,7 +43,7 @@ export async function request(
   method = body === undefined ? "GET" : "POST",
   options?: AbortSignal | TurnstileWait,
 ): Promise<unknown> {
-  const wait = options instanceof AbortSignal ? { signal: options } : (options ?? {});
+  const wait: TurnstileWait = options instanceof AbortSignal ? { signal: options } : (options ?? {});
   const { signal } = wait;
   const init: RequestInit = {
     method,

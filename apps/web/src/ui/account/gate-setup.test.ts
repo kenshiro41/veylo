@@ -143,9 +143,7 @@ it("closing setup cancels its own status wait without cancelling another protect
   await chooseSync();
   await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
   const other = api.v1.logout();
-  await expect
-    .poll(() => fetch.mock.calls.some(([path]) => path === "/api/logout"))
-    .toBe(true);
+  await expect.poll(() => fetch.mock.calls.some(([path]) => path === "/api/logout")).toBe(true);
   await setupDialog().getByRole("button", { name: "閉じる", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "安全確認", exact: true });
   await expect.element(modal.getByRole("button", { name: "確認を完了" })).toBeVisible();

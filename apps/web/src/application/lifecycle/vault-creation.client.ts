@@ -68,7 +68,12 @@ export class VaultCreation {
       await withSessionChange(() =>
         this.createInitialVault(async () => {
           signal?.throwIfAborted();
-          const result = await this.registerNewVault(recoveryKey, passkeyName, accountLabel, signal);
+          const result = await this.registerNewVault(
+            recoveryKey,
+            passkeyName,
+            accountLabel,
+            signal,
+          );
           registered = true;
           return result;
         }),

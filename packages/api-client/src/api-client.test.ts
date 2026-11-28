@@ -79,7 +79,7 @@ it("waits for human verification and retries only the rejected request once", as
   const unregister = setTurnstileHandler(verify);
   try {
     expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });
-    expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey");
+    expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey", {});
     expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
   } finally {
     unregister();
