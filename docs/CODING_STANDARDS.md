@@ -111,7 +111,7 @@ if (epoch !== generation) throw new Error("保管庫はロックされていま�
 ## 品質コマンドと設定
 
 - 設定の正本は次のファイルとし、設定値をドキュメントへ転記しない。
-  - Lint ルール・閾値・例外: `.oxlintrc.json`（`scripts/run.ts` が明示的に選択）
+  - Lint ルール・閾値・例外: `.oxlintrc.json`
   - TypeScript 型検査設定: 各 `tsconfig.json`
   - 整形設定: ルート `vite.config.ts` の `fmt`
 - Lint 例外は必要なルールと対象ファイルに限定して `overrides` で管理する。インラインの Lint 抑制コメントは禁止する。既存の品質基準を満たすための実装改善を優先する。
