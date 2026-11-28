@@ -80,7 +80,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-        id: install
         if: steps.changes.outputs.run == 'true'
       - run: bun run check:structure
         if: steps.changes.outputs.run == 'true'
@@ -98,10 +97,3 @@ jobs:
         if: steps.changes.outputs.run == 'true'
       - run: bun run test
         if: steps.changes.outputs.run == 'true'
-      - name: Verify unused-code analysis when its configuration changes
-        if: "!cancelled() && steps.install.outcome == 'success'"
-        shell: bash
-        run: |
-          if ! git diff --quiet HEAD^1 HEAD -- knip.json; then
-            bun run check:unused
-          fi

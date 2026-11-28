@@ -9,7 +9,6 @@ import { HTTPException } from "hono/http-exception";
 import { REAUTH_LIFETIME } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
 import { requireValue } from "@veylo/shared";
-export declare const Request: typeof WorkerRequest;
 export interface Env {
   DB: D1Database;
   FILES: {

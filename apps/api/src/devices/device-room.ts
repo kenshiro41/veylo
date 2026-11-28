@@ -1,7 +1,6 @@
 import {
   type Request as WorkerRequest,
   type Response as WorkerResponse,
-  type WebSocket,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
 import * as v from "valibot";
@@ -396,4 +395,3 @@ export async function notifyDeviceRoom(
   return false;
 }
 
-export type { WebSocket };

@@ -13,7 +13,7 @@ import {
   checkedVariant,
   stringRecordSchema,
 } from "./validation";
-export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+export { credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = checkedObject({
   algorithm: v.literal("argon2id"),
@@ -207,7 +207,6 @@ export const workspaceInvitationPreviewSchema = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   encryptedKey: envelopeSchema,
 });
-export type WorkspaceInvitationPreview = v.InferOutput<typeof workspaceInvitationPreviewSchema>;
 export const syncStatusSchema = checkedObject({
   type: v.literal("status"),
   selective: v.optional(v.boolean()),
@@ -230,6 +229,7 @@ const savedSchema = checkedObject({
   version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   previous: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
+export type Saved = v.InferOutput<typeof savedSchema>;
 export const pageSocketMessageSchema = checkedVariant("type", [
   syncStatusSchema.pipe[1],
   savedSchema.pipe[1],
@@ -365,19 +365,16 @@ export const loginOptionsResponseSchema = checkedLooseObject({
   newDevice: v.optional(v.boolean()),
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSchema>;
 export const registerOptionsResponseSchema = checkedLooseObject({
   ...registrationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
   expiresInMs: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
-export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
 export const reauthOptionsResponseSchema = checkedLooseObject({
   ...authenticationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type ReauthOptionsResponse = v.InferOutput<typeof reauthOptionsResponseSchema>;
 export const sessionListSchema = v.array(v.unknown());
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");

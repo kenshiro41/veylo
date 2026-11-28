@@ -10,7 +10,6 @@ import { type LocalPasskeyRecord, accountLabelSchema, localPasskeySchema } from 
 import { type LocalStore } from "@veylo/storage";
 
 export {
-  derToP1363,
   extractLocalPasskeyRecord,
   verifyLocalAssertionResponse,
   verifyLocalRegistrationResponse,

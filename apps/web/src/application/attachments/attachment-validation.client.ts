@@ -20,7 +20,7 @@ export function isQuarantinableAttachmentFailure(
   return kind === "unauthenticated" || kind === "foreign-vault" || kind === "corrupt";
 }
 
-export function hasAttachmentKey(
+function hasAttachmentKey(
   keys: Unlocked,
   asset: Pick<Attachment, "vaultId" | "keyVersion">,
 ) {
