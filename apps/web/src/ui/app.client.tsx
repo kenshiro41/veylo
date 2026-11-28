@@ -1,5 +1,3 @@
-import { Theme } from "@astryxdesign/core/theme";
-import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { type AppLink } from "@/application/app-link.client";
@@ -7,25 +5,27 @@ import { initPostHogErrorTracking } from "@/application/observability/error-trac
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
-import { Brand, ErrorNotice } from "@/ui/components.client";
+import { Brand } from "@/ui/brand.client";
 import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
 } from "@/ui/devices/devices.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
+import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle, useTheme } from "@/ui/hooks/use-app-lifecycle";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
-import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
+import { Icon } from "@/ui/primitives/icon";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
 import loadingStyles from "@/ui/loading.module.css";
+import iconStyles from "@/ui/primitives/icon-button.module.css";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
@@ -126,7 +126,7 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
   return (
     <button
       type="button"
-      className="gate-theme icon-button"
+      className={`gate-theme icon-button ${iconStyles.iconButton}`}
       aria-label="テーマ切り替え"
       onClick={toggleDark}
     >
@@ -234,36 +234,32 @@ function AppShell() {
     showApprovalModal,
   } = useAppModel(queryClient);
   return (
-    <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
-      <div className={`app ${dark ? "dark" : ""}`}>
-        <TurnstileChallenge />
-        <VaultScreen
-          dark={dark}
-          toggleDark={toggleDark}
-          panel={setPanel}
-          linkNotice={linkNotice}
-          showError={showError}
+    <div className={`app ${dark ? "dark" : ""}`}>
+      <TurnstileChallenge />
+      <VaultScreen
+        dark={dark}
+        toggleDark={toggleDark}
+        panel={setPanel}
+        linkNotice={linkNotice}
+        showError={showError}
+      />
+      {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
+      {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
+      {activeLink && <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />}
+      {showApprovalBanner && (
+        <DeviceApprovalBanner
+          pendingDevices={notifications.pendingDevices}
+          onReview={notifications.openModal}
         />
-        {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
-        {activeLink && (
-          <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
-        )}
-        {showApprovalBanner && (
-          <DeviceApprovalBanner
-            pendingDevices={notifications.pendingDevices}
-            onReview={notifications.openModal}
-          />
-        )}
-        {showApprovalModal && (
-          <PendingApprovalModal
-            pendingDevices={notifications.pendingDevices}
-            isLoading={notifications.isLoading}
-            close={notifications.closeModal}
-          />
-        )}
-      </div>
-    </Theme>
+      )}
+      {showApprovalModal && (
+        <PendingApprovalModal
+          pendingDevices={notifications.pendingDevices}
+          isLoading={notifications.isLoading}
+          close={notifications.closeModal}
+        />
+      )}
+    </div>
   );
 }
 export default function App() {

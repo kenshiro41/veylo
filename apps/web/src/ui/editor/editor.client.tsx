@@ -1,4 +1,3 @@
-import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { components } from "@blocknote/ariakit";
 import { createExtension } from "@blocknote/core";
 import { SuggestionMenu } from "@blocknote/core/extensions";
@@ -30,7 +29,8 @@ import {
   markPageDirty,
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
-import { Icon } from "@/ui/icon";
+import { useMediaQuery } from "@/ui/hooks/use-media-query";
+import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
 import editorStyles from "@/ui/editor/editor.css?url";
 

@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type ComponentProps, useState } from "react";
 import { type RotationRecipients } from "@/application/devices/device-rotation.client";
 import {
@@ -8,9 +7,11 @@ import {
   switchWorkspace,
   useVault,
 } from "@/application/vault.client";
-import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Modal } from "@/ui/vault-dialog.client";
 import { formatVerificationCode } from "@veylo/shared";
 
 function useRevocationRotation() {
@@ -89,7 +90,7 @@ export function RevocationRotationPanel({
               </p>
               <div className="modal-actions">
                 {rows.map(({ id, name, select }) => (
-                  <Button key={id} label={name} isDisabled={action.busy} onClick={select} />
+                  <Button key={id} label={name} disabled={action.busy} onClick={select} />
                 ))}
               </div>
             </>
@@ -156,7 +157,7 @@ export function RotationSettings({
         <input type="password" value={recoveryKey} onChange={handleChange6} />
       </Field>
       {cloudAccount && !confirmation && (
-        <Button label="配布先を確認" isLoading={busy} onClick={reviewRecipients} />
+        <Button label="配布先を確認" busy={busy} onClick={reviewRecipients} />
       )}
       {confirmation && (
         <>
@@ -176,8 +177,8 @@ export function RotationSettings({
           <Button
             key={id}
             label="メモの鍵を更新"
-            isDisabled={cloudAccount && !confirmation}
-            isLoading={busy}
+            disabled={cloudAccount && !confirmation}
+            busy={busy}
             onClick={submit}
           />
         ))}

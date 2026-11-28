@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
@@ -16,7 +15,6 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
-import { Field } from "@/ui/components.client";
 import {
   DeviceApprovalConfirmation,
   DevicePairing,
@@ -28,7 +26,9 @@ import {
   PasskeySettings,
 } from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { Icon } from "@/ui/icon";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Icon } from "@/ui/primitives/icon";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";
@@ -92,16 +92,16 @@ export default function DeviceSettings({ close }: { close: () => void }) {
         <div className="modal-actions">
           {!registered && <EnableSync busy={busy} perform={perform} />}
           {!registered && <LocalPasskeySettings busy={busy} />}
-          <Button label="パスキーでログイン" isLoading={busy} onClick={login} />
-          {registered && <Button label="ログアウト" isLoading={busy} onClick={signOut} />}
+          <Button label="パスキーでログイン" busy={busy} onClick={login} />
+          {registered && <Button label="ログアウト" busy={busy} onClick={signOut} />}
         </div>
       ) : !approved ? (
         <>
           <PendingDeviceApproval />
           <div className="modal-actions">
-            <Button label="承認状態を確認" isLoading={busy} onClick={verifyApproval} />
-            <Button label="セッションを終了" isLoading={busy} onClick={endSession} />
-            <Button label="ログアウト" isLoading={busy} onClick={signOut} />
+            <Button label="承認状態を確認" busy={busy} onClick={verifyApproval} />
+            <Button label="セッションを終了" busy={busy} onClick={endSession} />
+            <Button label="ログアウト" busy={busy} onClick={signOut} />
           </div>
         </>
       ) : (
@@ -144,7 +144,7 @@ function EnableSync({
           disabled={busy}
         />
       </Field>
-      <Button label="パスキーを設定して同期" type="submit" variant="primary" isLoading={busy} />
+      <Button label="パスキーを設定して同期" type="submit" variant="primary" busy={busy} />
     </form>
   );
 }
@@ -310,7 +310,7 @@ function DeviceRow({
           <Button
             label={device.status === "pending" || canApprove ? "承認" : "失効"}
             size="sm"
-            isDisabled={device.status === "pending" && !canApprove}
+            disabled={device.status === "pending" && !canApprove}
             onClick={changeStatus}
           />
           {device.status === "pending" && <Button label="拒否" size="sm" onClick={rejectPending} />}
@@ -349,12 +349,12 @@ function ApprovedDevices({
         <Button
           label="今すぐ同期"
           icon={<Icon name="sync" />}
-          isDisabled={!readyToSync}
+          disabled={!readyToSync}
           onClick={sync}
         />
         <Button label="セッションを終了" onClick={endSession} />
-        <Button label="すべてのセッションを終了" isLoading={busy} onClick={revokeAllSessions} />
-        <Button label="ログアウト" isLoading={busy} onClick={signOut} />
+        <Button label="すべてのセッションを終了" busy={busy} onClick={revokeAllSessions} />
+        <Button label="ログアウト" busy={busy} onClick={signOut} />
       </div>
       <DevicePairing />
       <PasskeyMigration />

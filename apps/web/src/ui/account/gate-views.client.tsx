@@ -1,5 +1,6 @@
-import { Brand, SecurityIcon } from "@/ui/components.client";
-import { Icon } from "@/ui/icon";
+import { Brand } from "@/ui/brand.client";
+import { Icon } from "@/ui/primitives/icon";
+import { IconTooltip } from "@/ui/primitives/tooltip.client";
 
 export function GateStory() {
   return (
@@ -24,7 +25,7 @@ export function GateStory() {
           </div>
         </div>
         <div className="gate-promises">
-          <SecurityIcon name="shield" label="エンドツーエンド暗号化" />
+          <IconTooltip name="shield" label="エンドツーエンド暗号化" />
         </div>
       </div>
     </section>

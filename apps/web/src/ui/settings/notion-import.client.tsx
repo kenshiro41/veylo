@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 import {
   prepareNotionImport,
@@ -6,6 +5,8 @@ import {
 } from "@/application/notion-import/notion-import.client";
 import { importNotion, report } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 function useNotionImportFormModel({ close }: { close: () => void }) {
   const active = useRef(false);
   useEffect(() => {
@@ -76,10 +77,9 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       <p>
         ページ・階層・内部リンク・添付を取り込みます。CSVは通常の表になります。Notionのビュー・数式・リレーションなどは再現しません。
       </p>
-      <label className="field">
-        <span>Notionエクスポートファイル</span>
+      <Field label="Notionエクスポートファイル">
         <input type="file" accept=".zip,.md,.markdown,.csv" disabled={busy} onChange={selectFile} />
-      </label>
+      </Field>
       <p className="muted">
         合計64MB、各添付5MB、Markdown・CSVは各512KBまで。解析と暗号化は端末内で行います。
       </p>
@@ -114,12 +114,12 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       )}
       {status && <output>{status}</output>}
       <div className="modal-actions">
-        <Button label="キャンセル" isDisabled={busy} onClick={close} />
+        <Button label="キャンセル" disabled={busy} onClick={close} />
         <Button
           label="インポート"
           variant="primary"
-          isDisabled={!preview || busy}
-          isLoading={busy}
+          disabled={!preview || busy}
+          busy={busy}
           onClick={confirmImport}
         />
       </div>

@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import {
@@ -9,8 +8,9 @@ import {
   revokePasskey,
   useVault,
 } from "@/application/vault.client";
-import { Field } from "@/ui/components.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type PasskeySummary } from "@veylo/shared";
@@ -52,13 +52,7 @@ export function RecoveryConfirmation({
           disabled={busy || disabled}
         />
       </Field>
-      <Button
-        label={label}
-        type="submit"
-        variant="primary"
-        isLoading={busy}
-        isDisabled={disabled}
-      />
+      <Button label={label} type="submit" variant="primary" busy={busy} disabled={disabled} />
       {message && <output className="success">{message}</output>}
     </form>
   );
@@ -109,7 +103,7 @@ function useRegisteredPasskeys() {
 
 function RegisteredPasskeys() {
   const { rows, busy, load } = useRegisteredPasskeys();
-  if (!rows) return <Button label="パスキーの一覧を表示" onClick={load} isLoading={busy} />;
+  if (!rows) return <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />;
   return (
     <ul>
       {rows.map(({ id, label, revoke, disabled }) => (
@@ -119,8 +113,8 @@ function RegisteredPasskeys() {
             label="パスキーを失効"
             size="sm"
             onClick={revoke}
-            isLoading={busy}
-            isDisabled={disabled}
+            busy={busy}
+            disabled={disabled}
           />
         </li>
       ))}
@@ -164,7 +158,7 @@ function SparePasskeyForm({ disabled }: { disabled: boolean }) {
           disabled={busy || disabled}
         />
       </Field>
-      <Button label="予備のパスキーを登録" type="submit" isLoading={busy} isDisabled={disabled} />
+      <Button label="予備のパスキーを登録" type="submit" busy={busy} disabled={disabled} />
       {message && <output className="success">{message}</output>}
     </form>
   );
@@ -205,7 +199,7 @@ export function PasskeySettings({
           </details>
         </>
       ) : (
-        <Button label="予備のパスキーを登録" isLoading={busy} onClick={registerSpare} />
+        <Button label="予備のパスキーを登録" busy={busy} onClick={registerSpare} />
       )}
       <RegisteredPasskeys />
     </details>
@@ -308,11 +302,11 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
             disabled={isBusy}
           />
         </Field>
-        <Button label="予備のパスキーを追加" type="submit" isLoading={isBusy} />
+        <Button label="予備のパスキーを追加" type="submit" busy={isBusy} />
         {model.message && <output className="success">{model.message}</output>}
       </form>
       {!model.rows ? (
-        <Button label="登録済みパスキーを表示" onClick={model.load} isLoading={isBusy} />
+        <Button label="登録済みパスキーを表示" onClick={model.load} busy={isBusy} />
       ) : (
         <ul>
           {model.rows.map(({ id, label, revoke, disabled }) => (
@@ -322,8 +316,8 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
                 label="パスキーを失効"
                 size="sm"
                 onClick={revoke}
-                isLoading={isBusy}
-                isDisabled={disabled}
+                busy={isBusy}
+                disabled={disabled}
               />
             </li>
           ))}

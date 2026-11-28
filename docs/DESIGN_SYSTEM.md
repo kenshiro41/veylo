@@ -2,11 +2,15 @@
 
 ## トークン
 
-`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディターの独立したテーマ境界も維持する。Astryx 向けの `--color-*` は `.app` と `.veylo-editor` に限定し、ルートには共通トークンだけを定義する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。
+`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディターの独立したテーマ境界も維持する。共通UIとエディターは同じトークンを参照する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。
+
+## 共通 UI
+
+ボタンはネイティブ HTML、ダイアログ・検索付き選択・ツールチップ・ポップオーバーは Ariakit を利用する。タグの追加・検索は日本語表示を維持する。単純な操作にはネイティブ HTML を優先し、画面固有のスタイルは後続の画面刷新で整理する。
 
 ## CSS Modules
 
-新規コンポーネントのスタイルは同じ責務の `*.module.css` に置き、import したクラス名を JSX に指定する。グローバル CSS はリセット、トークン、外部ライブラリが所有する DOM に必要なスタイルに限定する。既存画面のグローバルクラスは後続 Issue で段階的に移行する。テストは生成クラス名ではなく role、accessible name、必要な場合は test ID を使用する。
+共通 UI は `apps/web/src/ui/primitives/` に置き、コンポーネントと対応する `*.module.css` を同じディレクトリに配置する。機能固有の実装・スタイルはその機能のディレクトリに置く。import したクラス名を JSX に指定する。グローバル CSS はリセット、トークン、外部ライブラリが所有する DOM に必要なスタイルに限定する。既存画面のグローバルクラスは後続 Issue で段階的に移行する。テストは生成クラス名ではなく role、accessible name、必要な場合は test ID を使用する。
 
 開発用クラス名にはファイル名とローカル名を含め、本番用は識別子の先頭を固定して短いハッシュを用いる。CSS Modules は PostCSS 変換を使用し、本番 CSS 圧縮には Lightning CSS を使用する。外部 DOM のセレクタ、レスポンシブ、フォーカス表示、タッチ領域、reduced motion は移行時に維持する。
 

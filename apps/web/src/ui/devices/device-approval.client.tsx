@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
@@ -11,10 +10,12 @@ import {
   rejectDevice,
   useVault,
 } from "@/application/vault.client";
-import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { Icon } from "@/ui/icon";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Icon } from "@/ui/primitives/icon";
 import { queryKeys } from "@/ui/query-client";
+import { Modal } from "@/ui/vault-dialog.client";
 import { type Device } from "@veylo/shared";
 
 export { PendingDeviceApproval } from "@/ui/devices/pending-device-approval.client";
@@ -33,7 +34,7 @@ export function DeviceApprovalConfirmation({ confirmation }: { confirmation: str
       <Field label="承認確認情報">
         <textarea readOnly rows={4} value={confirmation} />
       </Field>
-      <Button label="承認確認情報をコピー" onClick={copy} isLoading={busy} />
+      <Button label="承認確認情報をコピー" onClick={copy} busy={busy} />
       {message && <output className="success">{message}</output>}
     </>
   );
@@ -119,10 +120,10 @@ function ApproveTarget({
           label="この端末を承認"
           type="submit"
           variant="primary"
-          isLoading={busy}
-          isDisabled={!keysEnrolled || !input.trim()}
+          busy={busy}
+          disabled={!keysEnrolled || !input.trim()}
         />
-        {target.status === "pending" && <Button label="拒否" isLoading={busy} onClick={reject} />}
+        {target.status === "pending" && <Button label="拒否" busy={busy} onClick={reject} />}
       </div>
     </form>
   );
@@ -208,7 +209,7 @@ export function DevicePairing() {
     <details className="gate-options">
       <summary>別の端末と公開鍵を照合する</summary>
       <p>同じアカウントの端末を手元に用意し、両方の端末で相手の照合情報を入力してください。</p>
-      <Button label="この端末の照合情報を表示" onClick={show} isLoading={busy} />
+      <Button label="この端末の照合情報を表示" onClick={show} busy={busy} />
       {own && (
         <>
           <Field label="この端末の照合情報">
@@ -221,7 +222,7 @@ export function DevicePairing() {
         <Field label="相手の端末の照合情報">
           <textarea required rows={4} maxLength={600} value={peer} onChange={changePeer} />
         </Field>
-        <Button label="相手の端末を照合" type="submit" isLoading={busy} />
+        <Button label="相手の端末を照合" type="submit" busy={busy} />
       </form>
       {message && <output className="success">{message}</output>}
     </details>

@@ -9,7 +9,7 @@
   --bn-colors-hovered-background: var(--hover);
   --bn-colors-hovered-text: var(--ink);
   --bn-colors-selected-background: var(--accent);
-  --bn-colors-selected-text: var(--color-on-accent);
+  --bn-colors-selected-text: var(--on-accent);
   --bn-colors-border: var(--line);
   --bn-colors-side-menu: var(--muted);
   --bn-font-family:
@@ -164,7 +164,7 @@
   box-sizing: border-box;
   width: 5px;
   height: 9px;
-  border: solid var(--color-on-accent);
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   transform: translateY(-1px) rotate(45deg);
 }
@@ -362,7 +362,7 @@
   padding-inline: var(--space-3);
   border-radius: 7px;
   background: var(--accent);
-  color: var(--color-on-accent);
+  color: var(--on-accent);
   font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;

@@ -1,0 +1,34 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.field input,
+.field select,
+.field textarea {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: var(--space-3);
+  min-height: 44px;
+  font-size: var(--text-base);
+  color: var(--ink);
+  width: 100%;
+  font-weight: 400;
+}
+.field textarea {
+  resize: vertical;
+  line-height: 1.8;
+}
+.field > span {
+  font-size: var(--text-sm);
+}
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: var(--accent);
+}

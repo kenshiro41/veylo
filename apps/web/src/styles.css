@@ -1,6 +1,3 @@
-@import "@astryxdesign/core/reset.css";
-@import "@astryxdesign/core/astryx.css";
-@import "@astryxdesign/theme-neutral/theme.css";
 @import "./tokens.css";
 
 :root {
@@ -14,7 +11,9 @@
   color: var(--ink);
   background: var(--canvas);
 }
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 body {
@@ -30,8 +29,12 @@ textarea {
   button {
     background: none;
     border: 0;
+    padding: 0;
     color: inherit;
     cursor: pointer;
+  }
+  svg {
+    display: block;
   }
 }
 button,
@@ -64,16 +67,7 @@ input::placeholder,
 textarea::placeholder {
   color: var(--faint);
 }
-:is(.astryx-selector-search, .astryx-multi-selector-search) input:focus-visible {
-  outline: none;
-}
-.astryx-selector-option-row,
-.astryx-multi-selector-option,
-:is(.astryx-selector-search, .astryx-multi-selector-search) > div {
-  min-height: var(--selector-row-height);
-}
 .app {
-  --selector-row-height: 36px;
   --page-gutter: clamp(2rem, 4vw, 4rem);
   min-height: 100dvh;
   background: var(--paper);
@@ -109,24 +103,6 @@ textarea::placeholder {
   color: var(--muted);
   display: block;
 }
-.icon-button {
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  flex-shrink: 0;
-  color: var(--muted);
-}
-.icon-button:hover,
-.icon-button.active {
-  background: var(--wash);
-  color: var(--accent);
-}
-.icon-button.active svg {
-  fill: var(--wash);
-}
 .text-button {
   color: var(--accent);
   font-size: var(--text-sm);
@@ -138,40 +114,6 @@ textarea::placeholder {
 }
 .muted {
   color: var(--muted);
-}
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-bottom: var(--space-5);
-  color: var(--ink);
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.field input,
-.field select,
-.field textarea {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: var(--space-3);
-  min-height: 44px;
-  font-size: var(--text-base);
-  color: var(--ink);
-  width: 100%;
-  font-weight: 400;
-}
-.field textarea {
-  resize: vertical;
-  line-height: 1.8;
-}
-.field > span {
-  font-size: var(--text-sm);
-}
-.field input:focus,
-.field select:focus,
-.field textarea:focus {
-  border-color: var(--accent);
 }
 .form-hint {
   display: flex;
@@ -438,20 +380,11 @@ textarea::placeholder {
 .sidebar-scroll > * {
   flex-shrink: 0;
 }
-.sidebar-resize {
-  --resize-handle-hit-area: 10px;
-  position: fixed;
-  inset-inline: var(--sidebar-width) auto;
-}
-.sidebar-resize:hover,
-.sidebar-resize:focus-visible {
-  background: var(--line);
-}
 .sidebar-brand {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 6px 18px;
+  padding: 0 6px 14px;
 }
 .sidebar-brand .brand {
   font-size: 29px;
@@ -946,56 +879,6 @@ textarea::placeholder {
   color: var(--muted);
   margin: 0 0 10px;
 }
-.modal {
-  background: var(--paper) !important;
-  color: var(--ink) !important;
-  border: 1px solid var(--line) !important;
-  border-radius: 14px !important;
-  padding: 0 !important;
-  max-height: calc(100dvh - 32px);
-  overflow: hidden;
-  font-family: inherit;
-  font-size: var(--text-base);
-  line-height: 1.65;
-  box-shadow: 0 20px 80px #0002;
-}
-.modal::backdrop {
-  background: #0f172a50;
-  backdrop-filter: blur(3px);
-}
-/* Dialog の内側でスクロールし、内容が flex で縮んだり切れたりするのを防ぐ。 */
-.modal > div:first-child {
-  display: block;
-  min-width: 0;
-  max-height: inherit;
-  padding: clamp(20px, 3vw, 32px);
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-.modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-.modal h2 {
-  font-size: 18px;
-  font-weight: 500;
-  margin: 0;
-}
-.modal h3 {
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.modal p {
-  font-size: var(--text-sm);
-  line-height: 1.9;
-  color: var(--muted);
-  margin: 0 0 var(--space-4);
-}
 .modal-actions {
   display: flex;
   align-items: center;
@@ -1288,8 +1171,7 @@ textarea::placeholder {
   .workspace {
     display: block;
   }
-  .sidebar,
-  .sidebar-resize {
+  .sidebar {
     display: none;
   }
   .sidebar.shown {
@@ -1428,21 +1310,6 @@ textarea::placeholder {
   }
 }
 @media (pointer: coarse) {
-  .app {
-    --selector-row-height: 44px;
-  }
-  .app .astryx-button,
-  .app .astryx-selector,
-  .app .astryx-multi-selector {
-    min-height: 44px;
-  }
-  :is(.astryx-selector-search, .astryx-multi-selector-search) > div {
-    padding-block: 0;
-  }
-  :is(.astryx-selector-search, .astryx-multi-selector-search) input {
-    align-self: stretch;
-  }
-  .icon-button,
   .sidebar-section-title .icon-button,
   .document-topline .icon-button {
     width: 44px;
