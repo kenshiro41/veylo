@@ -1,3 +1,4 @@
+import { Separator } from "@ariakit/react";
 import { type ComponentProps, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import styles from "@/ui/sidebar-resize.module.css";
 
@@ -43,14 +44,14 @@ function useResizeEvents({ width, setWidth, setPreviewWidth }: ResizeProps) {
     setWidth(next);
     localStorage.setItem(storageKey, String(next));
   };
-  const onPointerDown: ComponentProps<"div">["onPointerDown"] = (event) => {
+  const onPointerDown: ComponentProps<"hr">["onPointerDown"] = (event) => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { start: event.clientX, width, current: width };
     event.preventDefault();
     event.currentTarget.focus();
   };
-  const onPointerMove: ComponentProps<"div">["onPointerMove"] = (event) => {
+  const onPointerMove: ComponentProps<"hr">["onPointerMove"] = (event) => {
     if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const next = clamp(drag.current.width + event.clientX - drag.current.start);
     drag.current.current = next;
@@ -67,7 +68,7 @@ function useResizeEvents({ width, setWidth, setPreviewWidth }: ResizeProps) {
     drag.current = null;
     setPreviewWidth(null);
   };
-  const onKeyDown: ComponentProps<"div">["onKeyDown"] = (event) => {
+  const onKeyDown: ComponentProps<"hr">["onKeyDown"] = (event) => {
     const widths: Partial<Record<string, number>> = {
       ArrowLeft: width - 16,
       ArrowRight: width + 16,
@@ -86,11 +87,10 @@ function useResizeEvents({ width, setWidth, setPreviewWidth }: ResizeProps) {
 export function SidebarResize(props: ResizeProps) {
   const events = useResizeEvents(props);
   return (
-    <div
+    <Separator
       {...events}
       className={styles.handle}
-      role="separator"
-      aria-orientation="vertical"
+      orientation="vertical"
       aria-controls="workspace-sidebar"
       aria-label="サイドバーの幅を変更"
       aria-valuemin={minimum}

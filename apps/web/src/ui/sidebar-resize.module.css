@@ -4,6 +4,9 @@
   inset-inline-start: var(--sidebar-width);
   transform: translateX(-50%);
   width: 10px;
+  height: auto;
+  margin: 0;
+  border: 0;
   z-index: var(--layer-sidebar);
   cursor: col-resize;
   touch-action: none;

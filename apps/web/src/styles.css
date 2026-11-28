@@ -29,8 +29,12 @@ textarea {
   button {
     background: none;
     border: 0;
+    padding: 0;
     color: inherit;
     cursor: pointer;
+  }
+  svg {
+    display: block;
   }
 }
 button,
@@ -432,7 +436,7 @@ textarea::placeholder {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 6px 18px;
+  padding: 0 6px 14px;
 }
 .sidebar-brand .brand {
   font-size: 29px;

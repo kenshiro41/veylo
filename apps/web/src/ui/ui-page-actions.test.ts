@@ -109,7 +109,7 @@ it("exposes selected and cleared tags in the trigger accessible description", as
   await trigger.click();
   await page.getByRole("option", { name: "タグB", exact: true }).click();
   await userEvent.keyboard("{Escape}");
-  await expect.element(trigger).toHaveAccessibleDescription("タグA、タグB");
+  await expect.element(trigger).toHaveAccessibleDescription("タグA, タグB");
   await trigger.click();
   await first.click();
   await userEvent.keyboard("{Escape}");

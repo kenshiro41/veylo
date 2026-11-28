@@ -25,7 +25,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       expect(
         requireValue(await page.getByLabel("パスキーの表示名（任意）").boundingBox()).height,
       ).toBeGreaterThanOrEqual(44);
-      await expectContentFits(page.locator(".modal > div:first-child"));
+      await expectContentFits(page.locator(".modal"));
       await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
       const editor = page.locator(".bn-editor");
       await expect(editor).toBeVisible();
@@ -130,10 +130,25 @@ for (const hasTouch of [false, true]) {
     });
     test("検索欄と選択肢の寸法が入力前後で揃う", async ({ page }) => {
       await createVault(page);
-      await checkDropdownSize(page, "タグ", "検索・新規追加（カンマ区切り可）", "はじめに");
-      await checkDropdownSize(page, /^親ページ /, "親ページを検索", "なし");
+      await checkDropdownSize(page, {
+        trigger: "タグ",
+        placeholder: "検索・新規追加（カンマ区切り可）",
+        query: "はじめに",
+        hasTouch,
+      });
+      await checkDropdownSize(page, {
+        trigger: /^親ページ /,
+        placeholder: "親ページを検索",
+        query: "なし",
+        hasTouch,
+      });
       if (hasTouch) await page.getByRole("button", { name: "メニュー", exact: true }).click();
-      await checkDropdownSize(page, /^ワークスペースを切り替え/, "ワークスペースを検索", "マイ");
+      await checkDropdownSize(page, {
+        trigger: /^ワークスペースを切り替え/,
+        placeholder: "ワークスペースを検索",
+        query: "マイ",
+        hasTouch,
+      });
       await expect(page.locator(".sidebar-search")).not.toContainText("⌕");
     });
   });
@@ -141,35 +156,44 @@ for (const hasTouch of [false, true]) {
 
 async function checkDropdownSize(
   page: Page,
-  trigger: string | RegExp,
-  placeholder: string,
-  query: string,
+  {
+    trigger,
+    placeholder,
+    query,
+    hasTouch,
+  }: { trigger: string | RegExp; placeholder: string; query: string; hasTouch: boolean },
 ) {
-  await page.getByRole("button", { name: trigger, exact: true }).press("Enter");
+  const triggerButton = page.getByRole("button", { name: trigger, exact: true });
+  await triggerButton.press("Enter");
   const input = page.getByPlaceholder(placeholder, { exact: true });
-  const searchRow = input.locator("..");
   const option = page.getByRole("option").first();
-  await expect(searchRow).not.toHaveCSS("box-shadow", "none");
+  await expect(input).toBeFocused();
+  await expect(input).not.toHaveCSS("outline-style", "none");
   for (const text of ["", query]) {
     await input.fill(text);
     await expect(input).toHaveCSS(
       "font-size",
       await option.evaluate((el) => getComputedStyle(el).fontSize),
     );
-    await expect(input).toHaveCSS("outline-style", "none");
-    const searchBounds = requireValue(await searchRow.boundingBox());
+    const searchBounds = requireValue(await input.boundingBox());
     const optionBounds = requireValue(await option.boundingBox());
     expect(searchBounds.x).toBeCloseTo(optionBounds.x, 0);
     expect(searchBounds.width).toBeCloseTo(optionBounds.width, 0);
     expect(searchBounds.height).toBeCloseTo(optionBounds.height, 0);
+    if (hasTouch) {
+      expect(searchBounds.height).toBeGreaterThanOrEqual(44);
+      expect(optionBounds.height).toBeGreaterThanOrEqual(44);
+    }
   }
   await input.press("Escape");
   await expect(input).toBeHidden();
+  await expect(triggerButton).toBeFocused();
 }
 
 async function checkSettingsInShortViewport(page: Page, width: number) {
   await expectContentFits(page.locator(".sidebar"));
-  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  const settingsTrigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+  await settingsTrigger.click();
   const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
   for (const section of [
     "データとバックアップ",
@@ -178,15 +202,14 @@ async function checkSettingsInShortViewport(page: Page, width: number) {
     "アカウントと端末",
   ]) {
     await dialog.getByRole("tab", { name: section, exact: true }).click();
-    await expectContentFits(dialog.locator(":scope > div:first-child"));
+    await expectContentFits(dialog);
   }
   await dialog.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await dialog.getByText("詳細設定", { exact: true }).click();
   await page.setViewportSize({ width, height: 420 });
-  const scroll = dialog.locator(":scope > div:first-child");
-  await expectContentFits(scroll);
-  await expect(dialog).toHaveCSS("overflow-y", "hidden");
-  await expect(scroll).toHaveCSS("scrollbar-gutter", "stable");
+  await expectContentFits(dialog);
+  await expect(dialog).toHaveCSS("overflow-y", "auto");
+  await expect(dialog).toHaveCSS("scrollbar-gutter", "stable");
   await expect
     .poll(async () => {
       const bounds = requireValue(await dialog.boundingBox());
@@ -199,6 +222,8 @@ async function checkSettingsInShortViewport(page: Page, width: number) {
     })
     .toBe(true);
   await dialog.getByLabel("復旧キー", { exact: true }).fill("入力できる");
-  expect(await scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect(await dialog.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  if (width > 960) await expect(settingsTrigger).toBeFocused();
 }

@@ -1,9 +1,15 @@
-const dismissError = () => useVault.setState({ error: "" });
 import { Dialog, DialogHeading, Tooltip, TooltipAnchor, useTooltipStore } from "@ariakit/react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useRef } from "react";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/icon";
 import styles from "@/ui/primitives.module.css";
+
+const dismissError = () => useVault.setState({ error: "" });
+
+function ModalHeading({ children, ...props }: ComponentProps<"h2">) {
+  return <h2 {...props}>{children}</h2>;
+}
+
 export function Brand() {
   return (
     <div className="brand">
@@ -47,15 +53,14 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 export function SecurityIcon({ name, label }: { name: string; label: string }) {
   const tooltip = useTooltipStore();
-  const showTooltip = () => tooltip.show();
   return (
     <>
       <TooltipAnchor
         store={tooltip}
-        render={<button type="button" />}
+        render={<button type="button" aria-label={label} />}
         className="icon-button"
         aria-label={label}
-        onClick={showTooltip}
+        onClick={tooltip.show}
       >
         <Icon name={name} size={16} />
       </TooltipAnchor>
@@ -84,7 +89,7 @@ export function Modal({
       className={`modal ${styles.dialog}`}
     >
       <div className="modal-head">
-        <DialogHeading render={<h2 />}>{title}</DialogHeading>
+        <DialogHeading render={<ModalHeading />}>{title}</DialogHeading>
         <IconButton name="close" label="閉じる" onClick={close} />
       </div>
       {children}
@@ -104,11 +109,15 @@ function useErrorNoticeModel() {
 }
 export function ErrorNotice() {
   const { error, notice } = useErrorNoticeModel();
-  return error ? (
-    <div ref={notice} popover="manual" role="alert" className="error-toast">
-      <Icon name="shield" />
-      <span>{error}</span>
-      <IconButton name="close" label="エラーを閉じる" onClick={dismissError} />
+  return (
+    <div>
+      {error && (
+        <div ref={notice} popover="manual" role="alert" className="error-toast">
+          <Icon name="shield" />
+          <span>{error}</span>
+          <IconButton name="close" label="エラーを閉じる" onClick={dismissError} />
+        </div>
+      )}
     </div>
-  ) : null;
+  );
 }
