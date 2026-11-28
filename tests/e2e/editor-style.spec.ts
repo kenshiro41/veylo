@@ -255,32 +255,33 @@ test("日本語IME入力・リンク編集・チェックリスト・トグル�
     .poll(async () => (await firstHeader.boundingBox())?.width ?? 0)
     .toBeGreaterThan(beforeCell.width + 40);
 
-  const heading = page.getByRole("heading", { name: "大きな見出し", exact: true });
+  const targetBlock = page.getByText("完了のタスク", { exact: true });
   const quote = page.getByText("引用文の読みやすさを確認します。", { exact: true });
-  await heading.scrollIntoViewIfNeeded();
-  await quote.hover({ position: { x: 40, y: 10 } });
+  await targetBlock.scrollIntoViewIfNeeded();
+  await expect(targetBlock).toBeInViewport();
+  await expect(quote).toBeInViewport();
+  const quoteBox = await quote.boundingBox();
+  if (!quoteBox) throw new Error("Missing quote bounds");
+  await page.mouse.move(quoteBox.x + 40, quoteBox.y + quoteBox.height / 2);
   const dragHandle = page.locator('.bn-side-menu [draggable="true"]');
   await expect(dragHandle).toBeVisible();
-  const targetBox = await heading.boundingBox();
-  if (!targetBox) throw new Error("Missing drop target bounds");
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-  await dragHandle.dispatchEvent("dragstart", { dataTransfer });
-  await heading.dispatchEvent("dragover", {
-    dataTransfer,
-    clientX: targetBox.x + 20,
-    clientY: targetBox.y + 4,
-  });
-  await heading.dispatchEvent("drop", {
-    dataTransfer,
-    clientX: targetBox.x + 20,
-    clientY: targetBox.y + 4,
-  });
-  await dragHandle.dispatchEvent("dragend", { dataTransfer });
+  const dragBox = await dragHandle.boundingBox();
+  if (!dragBox) throw new Error("Missing drag handle bounds");
+  // Move horizontally along the same block row so hover stays on quote before dragging.
+  await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
+  await dragHandle.dragTo(targetBlock, { targetPosition: { x: 40, y: 2 }, steps: 10 });
   await expect
     .poll(async () => {
       const moved = await quote.boundingBox();
-      const target = await heading.boundingBox();
+      const target = await targetBlock.boundingBox();
       return moved && target ? moved.y < target.y : false;
     })
     .toBe(true);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const indentTransition = await page
+    .locator(".bn-block-group .bn-block-group .bn-block-outer")
+    .first()
+    .evaluate((el) => getComputedStyle(el, "::before").transitionProperty);
+  expect(indentTransition).toBe("none");
 });

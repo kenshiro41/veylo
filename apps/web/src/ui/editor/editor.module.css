@@ -1712,7 +1712,13 @@
   .root :global(.bn-block-outer),
   .root :global(.bn-block-content),
   .root :global(.bn-block-content::before),
-  .root :global(.bn-block-group .bn-block-group .bn-block-outer::before),
+  .root
+    :global(
+      .bn-block-group
+        .bn-block:not(:has(.bn-toggle-wrapper))
+        .bn-block-group
+        .bn-block-outer:not([data-prev-depth-changed])::before
+    ),
   .root :global(.prosemirror-dropcursor-block),
   .root :global(.prosemirror-dropcursor-vertical),
   .root :global(.bn-editor.bn-loading > .bn-block-group),
