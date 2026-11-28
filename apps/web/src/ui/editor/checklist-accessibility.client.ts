@@ -1,39 +1,26 @@
-const checklist = '[data-content-type="checkListItem"]';
+import { BlockNoteSchema, defaultBlockSpecs } from "@blocknote/core";
+import { requireValue } from "@veylo/shared";
 
-function nameCheckbox(block: Element) {
-  const checkbox = block.querySelector<HTMLInputElement>('input[type="checkbox"]');
-  if (!checkbox) return;
-  const name = block.querySelector(".bn-inline-content")?.textContent?.trim();
-  const label = name || "空のチェック項目";
-  if (checkbox.getAttribute("aria-label") !== label) {
-    checkbox.setAttribute("aria-label", label);
-  }
-}
+const checklist = defaultBlockSpecs.checkListItem;
+const renderChecklist = requireValue(checklist.implementation.render);
 
-function collectChecklists(node: Node, blocks: Set<Element>) {
-  const element = node instanceof Element ? node : node.parentElement;
-  const parent = element?.closest(checklist);
-  if (parent) blocks.add(parent);
-  if (node instanceof Element) {
-    for (const block of node.querySelectorAll(checklist)) blocks.add(block);
-  }
-}
-
-export function observeChecklistNames(root: HTMLElement) {
-  for (const block of root.querySelectorAll(checklist)) nameCheckbox(block);
-  // Keep presentation-only names in sync without modifying the BlockNote document.
-  const observer = new MutationObserver((records) => {
-    const blocks = new Set<Element>();
-    for (const record of records) {
-      const element = record.target instanceof Element ? record.target : record.target.parentElement;
-      const block = element?.closest(checklist);
-      if (block) blocks.add(block);
-      for (const node of record.addedNodes) collectChecklists(node, blocks);
-    }
-    for (const block of blocks) {
-      if (root.contains(block)) nameCheckbox(block);
-    }
-  });
-  observer.observe(root, { subtree: true, childList: true, characterData: true });
-  return () => observer.disconnect();
-}
+export const editorSchema = BlockNoteSchema.create({
+  blockSpecs: {
+    ...defaultBlockSpecs,
+    checkListItem: {
+      ...checklist,
+      implementation: {
+        ...checklist.implementation,
+        render(block, editor) {
+          const view = renderChecklist.call(this, block, editor);
+          const checkbox = requireValue(view.dom.querySelector('input[type="checkbox"]'));
+          const content = requireValue(view.contentDOM);
+          content.id = `checklist-${crypto.randomUUID()}`;
+          checkbox.setAttribute("aria-labelledby", content.id);
+          checkbox.setAttribute("aria-label", "空のチェック項目");
+          return view;
+        },
+      },
+    },
+  },
+});

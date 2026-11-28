@@ -22,6 +22,12 @@ export async function chooseLocalVault(page: Page) {
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
 }
+export async function waitForEditor(page: Page) {
+  const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+  await expect(editor).toBeVisible();
+  return editor;
+}
+
 export async function createVault(page: Page) {
   await page.goto("/");
   return createVaultOnPage(page);
@@ -33,7 +39,7 @@ export async function createVaultOnPage(page: Page) {
   const recoveryKey = await page.locator(".recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  await expect(page.locator(".bn-editor")).toBeVisible();
+  await waitForEditor(page);
   return recoveryKey;
 }
 export async function unlockPasskey(page: Page) {

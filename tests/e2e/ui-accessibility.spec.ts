@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { type Page, type TestInfo, expect, test } from "@playwright/test";
-import { openSettings, waitForEditor } from "./ui-regression.fixture";
+import { openSettings } from "./ui-regression.fixture";
 import { createVault, createVaultOnPage, unlockWithRecovery } from "./veylo.fixture";
 
 async function checkAccessibility(
@@ -52,7 +52,6 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
-      await waitForEditor(page);
       await checkAccessibility(page, info, "editor", colorScheme);
       const dialog = await openSettings(page);
       await checkAccessibility(page, info, "settings", colorScheme);
