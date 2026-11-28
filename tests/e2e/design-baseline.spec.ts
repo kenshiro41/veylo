@@ -1,29 +1,8 @@
-import { expect, type Page, type Request, type TestInfo, test } from "@playwright/test";
+import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { trackAssets, waitForSettledAssets } from "./design-assets.fixture";
 import { createVault } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
-
-function trackAssets(page: Page, baseURL: string | undefined) {
-  if (!baseURL) throw new Error("A production preview baseURL is required");
-  const origin = new URL(baseURL).origin;
-  const pending = new Set<Request>();
-  const loaded = new Set<string>();
-  const failures: string[] = [];
-  page.on("request", (request) => {
-    const url = new URL(request.url());
-    if (url.origin === origin && /\.(js|css)$/u.test(url.pathname)) pending.add(request);
-  });
-  page.on("response", (response) => {
-    if (pending.has(response.request()) && response.status() >= 400) failures.push(response.url());
-  });
-  page.on("requestfinished", (request) => {
-    if (pending.delete(request)) loaded.add(new URL(request.url()).pathname);
-  });
-  page.on("requestfailed", (request) => {
-    if (pending.delete(request)) failures.push(request.url());
-  });
-  return { pending, loaded, failures };
-}
 
 async function captureAssets(
   page: Page,
@@ -31,20 +10,7 @@ async function captureAssets(
   info: TestInfo,
   stage: "initial" | "editor",
 ) {
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].every(
-          (link) => link.sheet !== null,
-        ),
-      ),
-    )
-    .toBe(true);
-  await expect.poll(() => tracker.pending.size).toBe(0);
-  expect(tracker.failures).toEqual([]);
-  const assets = [...tracker.loaded].toSorted();
-  expect(assets.some((asset) => asset.endsWith(".js"))).toBe(true);
-  expect(assets.some((asset) => asset.endsWith(".css"))).toBe(true);
+  const assets = await waitForSettledAssets(page, tracker);
   const viewport = page.viewportSize();
   if (!viewport) throw new Error("A fixed viewport is required");
   await info.attach("loaded-assets", {

@@ -62,7 +62,11 @@ it("excludes self and descendant pages from the parent page selector options", a
   await save(grandchild);
   await save(sibling);
   useVault.setState({ selected: a.id });
-  await page.getByRole("button", { name: /^親ページ / }).click();
+  const trigger = page.getByRole("button", { name: /^親ページ / });
+  const search = page.getByRole("combobox", { name: "親ページを検索" });
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
+  await trigger.click();
+  await expect.element(search).toBeVisible();
   await expect
     .element(page.getByRole("option", { name: "親ページなし", exact: true }))
     .toBeVisible();
@@ -76,6 +80,11 @@ it("excludes self and descendant pages from the parent page selector options", a
   await expect
     .element(page.getByRole("option", { name: "Gamma", exact: true }))
     .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
+  await trigger.click();
+  await expect.element(page.getByRole("option", { name: "Delta", exact: true })).toBeVisible();
 });
 
 it("restores focus to the history trigger after dismissing the dialog with Escape", async () => {
@@ -90,10 +99,16 @@ it("restores focus to the history trigger after dismissing the dialog with Escap
 it("focuses tag search on opening and restores focus after Escape", async () => {
   await workspace();
   const trigger = page.getByRole("button", { name: /^タグ / });
+  const search = page.getByRole("combobox", { name: "タグを検索" });
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
   await trigger.click();
-  await expect.element(page.getByRole("combobox", { name: "タグを検索" })).toHaveFocus();
+  await expect.element(search).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
+  await expect.element(search).not.toBeInTheDocument();
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
 });
 it("exposes selected and cleared tags in the trigger accessible name", async () => {
   const { a, b } = await workspace();

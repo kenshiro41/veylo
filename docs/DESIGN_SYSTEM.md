@@ -41,7 +41,7 @@ Issue #91 の変更前のコミットと変更後を、それぞれ同じ Bun・
 - 独立した再ビルド、SSR とクライアントのクラス対応、異なるモジュール間の衝突を検査する。
 - 架空データでライト・ダークおよびモバイル・デスクトップのスクリーンショットを比較する。
 
-現行の基準コミットは `f0ea97e0b06136b880820e3112d061c6b9c0d58e`。基準側には `scripts/measure-web-assets.ts` と `tests/e2e/design-baseline.spec.ts` のみをコピーし、各コミット自身の `createVault` fixture を利用する。保管庫の作成方式が変更されているため、現行の認証 fixture を過去の実装に持ち込まない。
+現行の基準コミットは `f0ea97e0b06136b880820e3112d061c6b9c0d58e`。基準側には `scripts/measure-web-assets.ts`、`tests/e2e/design-assets.fixture.ts`、`tests/e2e/design-baseline.spec.ts` のみをコピーし、各コミット自身の `createVault` fixture を利用する。保管庫の作成方式が変更されているため、現行の認証 fixture を過去の実装に持ち込まない。
 
 ```sh
 bun run format
@@ -76,29 +76,29 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 
 ### 基準比較結果（`f0ea97e0b06136b880820e3112d061c6b9c0d58e` 対比）
 
-同一環境（Bun 1.4.5、Chromium、通常本番ビルド、Service Worker 無効化、`1280px`・`390px` 共通の取得資産集合）で計測した結果。基準コミットはマスターパスワードによる保管庫作成、現行実装は Passkey による保管庫作成のため、`editorJourney` の差分には認証フロー変更の影響も含まれる。
+同一環境（Bun 1.4.5、Chromium、通常本番ビルド、Service Worker 無効化、`1280px`・`390px` 共通の取得資産集合、最新 `main` `7b85c99` 統合後）で計測した結果。基準コミットはマスターパスワードによる保管庫作成、現行実装は Passkey による保管庫作成のため、`editorJourney` の差分には認証フロー変更の影響も含まれる。
 
 | 区分                           | 種別 |  基準 raw |       最適化後 raw | 基準 gzip |      最適化後 gzip | 基準 Brotli |    最適化後 Brotli |
 | ------------------------------ | ---- | --------: | -----------------: | --------: | -----------------: | ----------: | -----------------: |
-| `dist/client` 全体             | JS   | 7,600,202 | 5,269,265 (-30.7%) | 2,766,956 | 1,698,560 (-38.6%) |   2,396,617 | 1,455,267 (-39.3%) |
-| `dist/client` 全体             | CSS  |   407,718 |    66,365 (-83.7%) |    65,474 |    13,191 (-79.9%) |      53,335 |    11,710 (-78.0%) |
-| 初期ロード (`initial`)         | JS   | 1,546,125 | 1,090,927 (-29.4%) |   491,317 |   343,134 (-30.2%) |     405,476 |   287,189 (-29.2%) |
-| 初期ロード (`initial`)         | CSS  |   335,301 |    29,709 (-91.1%) |    53,059 |     6,588 (-87.6%) |      42,563 |     5,892 (-86.2%) |
-| 編集画面まで (`editorJourney`) | JS   | 4,319,089 | 2,080,596 (-51.8%) | 1,683,799 |   647,215 (-61.6%) |   1,454,415 |   541,388 (-62.8%) |
-| 編集画面まで (`editorJourney`) | CSS  |   407,718 |    66,365 (-83.7%) |    65,474 |    13,191 (-79.9%) |      53,335 |    11,710 (-78.0%) |
-| 追加取得 (`additional`)        | JS   | 2,772,964 |   989,669 (-64.3%) | 1,192,482 |   304,081 (-74.5%) |   1,048,939 |   254,199 (-75.8%) |
+| `dist/client` 全体             | JS   | 7,600,202 | 5,280,150 (-30.5%) | 2,766,956 | 1,702,318 (-38.5%) |   2,396,617 | 1,458,063 (-39.2%) |
+| `dist/client` 全体             | CSS  |   407,718 |    66,395 (-83.7%) |    65,474 |    13,199 (-79.8%) |      53,335 |    11,713 (-78.0%) |
+| 初期ロード (`initial`)         | JS   | 1,546,125 | 1,102,164 (-28.7%) |   491,317 |   346,629 (-29.4%) |     405,476 |   289,822 (-28.5%) |
+| 初期ロード (`initial`)         | CSS  |   335,301 |    29,739 (-91.1%) |    53,059 |     6,596 (-87.6%) |      42,563 |     5,895 (-86.1%) |
+| 編集画面まで (`editorJourney`) | JS   | 4,319,089 | 2,091,482 (-51.6%) | 1,683,799 |   650,981 (-61.3%) |   1,454,415 |   544,158 (-62.6%) |
+| 編集画面まで (`editorJourney`) | CSS  |   407,718 |    66,395 (-83.7%) |    65,474 |    13,199 (-79.8%) |      53,335 |    11,713 (-78.0%) |
+| 追加取得 (`additional`)        | JS   | 2,772,964 |   989,318 (-64.3%) | 1,192,482 |   304,352 (-74.5%) |   1,048,939 |   254,336 (-75.8%) |
 | 追加取得 (`additional`)        | CSS  |    72,417 |    36,656 (-49.4%) |    12,415 |     6,603 (-46.8%) |      10,772 |     5,818 (-46.0%) |
 
 ### 段階別ロード・遅延読込の実測（SW 無効、`1280px`）
 
-既存ローカル保管庫のロック画面から順に解除・ルート遷移・エディター初回表示・絵文字ピッカー操作・Notion インポート起動を行った際の段階別追加取得（現行版専用 `tests/e2e/design-staged-assets.spec.ts`；基準比較の共通 spec `tests/e2e/design-baseline.spec.ts` とは分離）:
+既存ローカル保管庫のロック画面から順に解除・ルート遷移・エディター初回表示・絵文字ピッカー操作・Notion インポート起動を行った際の段階別追加取得（現行版専用 `tests/e2e/design-staged-assets.spec.ts`；基準比較の共通 spec `tests/e2e/design-baseline.spec.ts` とは分離し、`tests/e2e/design-assets.fixture.ts` を共有）:
 
 | 段階                                                 | 取得ファイル                                                                                                                                                                                                                 |        JS raw / gzip / Brotli | CSS raw / gzip / Brotli |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------: | ----------------------: |
-| ロック画面初期表示 (`lockedGate`)                    | `_workspace-ZQRe0RqP.js`, `app.client-BmxdEYNJ.js`, `index-Cqt3kFmm.js`, `rolldown-runtime-XKyaHtl9.js`, `src-B3aXWgtz.js`, `vault.client-09YgU-cv.js`, `_workspace-hESx1Mhy.css`, `app-BAz1hF53.css`, `styles-DpqXrsfn.css` | 1,090,927 / 343,134 / 287,189 |  29,709 / 6,588 / 5,892 |
-| 解除・ルート遷移・エディター初回表示 (`editorDelta`) | `editor.client--ZB5691S.js`, `page-crdt.client-pyNSgYlG.js`, `src-DksfoQmN-BKQG0RQu.js`, `editor-BKnLn-IF.css`                                                                                                               |   989,669 / 304,081 / 254,199 |  36,656 / 6,603 / 5,818 |
-| 絵文字ピッカー起動 (`emojiDelta`)                    | `emoji-data-JyZ7vmRY.js`, `ja-CsxD3kEL-CvaZrDnL.js`（他 24 ロケールは未読込）                                                                                                                                                |     143,722 / 49,042 / 40,949 |               0 / 0 / 0 |
-| Notion インポート起動 (`notionDelta`)                | `notion-import.client-C4WkP_at.js`                                                                                                                                                                                           |        12,669 / 5,583 / 4,843 |               0 / 0 / 0 |
+| ロック画面初期表示 (`lockedGate`)                    | `_workspace-E_IvgeUp.js`, `app.client-BsUR_wsG.js`, `index-BZbpsDxt.js`, `rolldown-runtime-XKyaHtl9.js`, `src-reG95dd0.js`, `vault.client-B6BZjLAK.js`, `_workspace-hESx1Mhy.css`, `app-Dae8sggX.css`, `styles-DpqXrsfn.css` | 1,102,164 / 346,629 / 289,822 |  29,739 / 6,596 / 5,895 |
+| 解除・ルート遷移・エディター初回表示 (`editorDelta`) | `editor.client-C4T91GRH.js`, `page-crdt.client-DOu5pwYQ.js`, `src-DksfoQmN-CdGpMpPm.js`, `editor-BKnLn-IF.css`                                                                                                               |   989,318 / 304,352 / 254,336 |  36,656 / 6,603 / 5,818 |
+| 絵文字ピッカー起動 (`emojiDelta`)                    | `emoji-data-rXFEq9Zd.js`, `ja-CsxD3kEL-CvaZrDnL.js`（他 24 ロケールは未読込）                                                                                                                                                |     143,722 / 49,042 / 41,003 |               0 / 0 / 0 |
+| Notion インポート起動 (`notionDelta`)                | `notion-import.client-BzRQwYMN.js`                                                                                                                                                                                           |        12,668 / 5,576 / 4,824 |               0 / 0 / 0 |
 
 ### 通常 PWA（SW 有効時）の precache 対象資産総量とキャッシュ更新
 
@@ -106,8 +106,8 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 
 以下は precache 対象資産の総量（ファイル群の合計サイズ）であり、実 HTTP 転送量とは区別する（更新時は変更のない immutable `/assets/*` で HTTP キャッシュが再利用され得る）。
 
-- **precache 対象資産総量（42 ファイル）**: raw `5,336,418` / gzip `1,712,060` / Brotli `1,467,126`
-  - JS（35 ファイル）: raw `5,266,792` / gzip `1,697,363` / Brotli `1,454,186`
-  - CSS（4 ファイル）: raw `66,365` / gzip `13,191` / Brotli `11,710`
-  - HTML・静的シェル（3 ファイル）: raw `3,261` / gzip `1,506` / Brotli `1,230`
+- **precache 対象資産総量（42 ファイル）**: raw `5,347,333` / gzip `1,715,826` / Brotli `1,469,930`
+  - JS（35 ファイル）: raw `5,277,677` / gzip `1,701,122` / Brotli `1,456,991`
+  - CSS（4 ファイル）: raw `66,395` / gzip `13,199` / Brotli `11,713`
+  - HTML・静的シェル（3 ファイル）: raw `3,261` / gzip `1,505` / Brotli `1,226`
 - `tests/e2e/pwa.spec.ts` では合成世代（CSS ファイル名・マーカーを変更し `renderServiceWorker` で生成）を用いて SW 更新・controller 切替・旧 `veylo-shell-*` キャッシュ削除・新 CSS 適用・オフライン解除の回帰を検証する。実リリース成果物間の互換更新確認はベースブランチと対象コミットの各本番ビルドを用いて別途検証する。
