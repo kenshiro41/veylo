@@ -217,9 +217,10 @@ it("cancels a queued session lock before any registration options are requested"
     await chooseSync();
     await setupButton().click();
     await expect
-      .poll(async () =>
-        (await navigator.locks.query()).pending?.some((entry) => entry.name === "veylo-session"),
-      )
+      .poll(async () => {
+        const { pending } = await navigator.locks.query();
+        return pending?.some((entry) => entry.name === "veylo-session");
+      })
       .toBe(true);
     await setupDialog().getByRole("button", { name: "登録準備を中止" }).click();
     await expect
@@ -227,10 +228,10 @@ it("cancels a queued session lock before any registration options are requested"
       .toBeEnabled();
     await expect.element(setupButton()).toBeDisabled();
     await expect
-      .poll(async () =>
-        (await navigator.locks.query()).pending?.filter((entry) => entry.name === "veylo-session")
-          .length,
-      )
+      .poll(async () => {
+        const { pending } = await navigator.locks.query();
+        return pending?.filter((entry) => entry.name === "veylo-session").length;
+      })
       .toBe(0);
   } finally {
     held.resolve();
@@ -240,4 +241,32 @@ it("cancels a queued session lock before any registration options are requested"
   expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/auth/register/options");
   await setupDialog().getByRole("button", { name: "安全確認を再試行" }).click();
   await expect.element(setupButton()).toBeEnabled();
+});
+
+it("returns to clearance verification when the register options widget fails", async () => {
+  installWidget();
+  const fetch = installServer(true);
+  const normal = fetch.getMockImplementation();
+  let expired = false;
+  fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/auth/register/options") {
+      expired = true;
+      return challengeResponse();
+    }
+    if (path === "/api/turnstile/status" && expired) return challengeResponse();
+    if (path === "/api/turnstile/verify") expired = false;
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
+  await chooseSync();
+  await expect.element(setupButton()).toBeEnabled();
+  await setupButton().click();
+  await setupDialog().getByRole("button", { name: "確認に失敗", exact: true }).click();
+  await expect.element(setupButton()).toBeDisabled();
+  await setupDialog().getByRole("button", { name: "安全確認を再試行" }).click();
+  await expect.element(setupButton()).toBeDisabled();
+  await setupDialog().getByRole("button", { name: "確認を完了" }).click();
+  await expect.element(setupButton()).toBeEnabled();
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/auth/register/options")).toHaveLength(
+    1,
+  );
 });

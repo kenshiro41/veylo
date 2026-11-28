@@ -104,11 +104,12 @@ export function InlineTurnstileSlot() {
 export default function TurnstileChallenge({ children }: { children?: ReactNode }) {
   const { view, retry, abandon } = useTurnstileChallenge();
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const presentation = view && (
+    <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />
+  );
   return (
     <InlineTargetContext.Provider value={setTarget}>
-      {view && (
-        <ChallengePresentation view={view} target={target} retry={retry} abandon={abandon} />
-      )}
+      {presentation}
       {children}
     </InlineTargetContext.Provider>
   );

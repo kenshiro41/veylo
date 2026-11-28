@@ -24,6 +24,7 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
+import { setTurnstileHandler, TurnstileWaitError } from "@veylo/api-client";
 import { derivePasskeyKey, enableDeviceKeyAccess, generateRecoveryKey } from "@veylo/crypto";
 import {
   type KeyBundle,
@@ -293,4 +294,27 @@ it("distinguishes a confirmed server registration from a failed local persistenc
   const bundle = v.parse(keyBundleSchema, jsonBody(verify?.[1]).bundle);
   const session = await cloud.fetch("/api/me");
   expect(await session.json()).toMatchObject({ userId: bundle.id, approved: true });
+});
+
+it("abandoning a rejected registration verification does not restart the ceremony", async () => {
+  const recovery = await prepareNewRegistration();
+  const cloud = server(testSession());
+  const normal = cloud.fetch.getMockImplementation();
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/auth/register/verify")
+      return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
+  const removeHandler = setTurnstileHandler(async () => {
+    throw new TurnstileWaitError("安全確認を中止しました");
+  });
+  try {
+    await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
+    expect(passkey.registration).toHaveBeenCalledOnce();
+    const attempts = cloud.fetch.mock.calls.filter(([path]) => path === "/api/auth/register/verify");
+    expect(attempts).toHaveLength(1);
+    expect(useVault.getState().phase).toBe("setup");
+  } finally {
+    removeHandler();
+  }
 });

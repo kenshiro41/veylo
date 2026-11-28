@@ -11,7 +11,8 @@ afterEach(() => {
 });
 
 function fixture() {
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
+  const fetch = vi.fn(async () => Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
   let view: ChallengeView | undefined;
   const coordinator = new TurnstileCoordinator((next) => {
     view = next;
