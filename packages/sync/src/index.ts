@@ -8,7 +8,7 @@ import {
   conflictSchema,
   encryptedItemSchema,
 } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { computeHistoryOrder, type LocalStore } from "@veylo/storage";
 type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push">;
 // Validation may inspect the current snapshot of this item before it is replaced.
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
@@ -38,13 +38,23 @@ async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
       .equals(queued.item.id)
       .filter((mutation) => event.version > mutation.baseVersion)
       .modify({ baseVersion: event.version });
-    const localOrder = (await db.revisions.get(event.item.revisionId))?.localOrder ?? 0; // Saves made during the push follow its version; legacy rows predate localOrder.
+    const acknowledged = await db.revisions.get(event.item.revisionId);
+    const localOrder = acknowledged?.localOrder ?? 0; // Saves made during the push follow its version; legacy rows predate localOrder.
     await db.revisions
       .where("itemId")
       .equals(event.item.id)
       .filter((r) => r.version === undefined && (r.localOrder ?? 0) > localOrder)
-      .modify({ baseVersion: event.version });
-    await db.revisions.update(event.item.revisionId, { version: event.version });
+      .modify((r) => {
+        r.baseVersion = event.version;
+        r.historyOrder = computeHistoryOrder(r);
+      });
+    if (acknowledged) {
+      await db.revisions.update(event.item.revisionId, {
+        version: event.version,
+        historyOrder: computeHistoryOrder({ ...acknowledged, version: event.version }),
+      });
+    }
+    await db.bumpHistoryEpoch(event.item.id);
     await db.meta.delete(`quarantine:${event.item.vaultId}:${event.item.id}`);
   });
 }

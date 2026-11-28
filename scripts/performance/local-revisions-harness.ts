@@ -3,9 +3,13 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultRuntime, useVault } from "@/application/vault-state.client";
 import { createItem } from "../../packages/core/src/index";
-import { encryptItem, setup } from "../../packages/crypto/src/index";
+import {
+  encryptItem,
+  generateRecoveryKey,
+  setupSyncedVault,
+} from "../../packages/crypto/src/index";
 import { requireValue, type EncryptedItem } from "../../packages/shared/src/index";
-import { LocalStore } from "../../packages/storage/src/index";
+import { LocalStore, withHistoryOrder } from "../../packages/storage/src/index";
 
 export interface HistoryOperationMetrics {
   operation: string;
@@ -16,6 +20,15 @@ export interface HistoryOperationMetrics {
   idbReadRows: number;
   idbRowsByStore: Record<string, number>;
   decryptCalls: number;
+  jsHeapUsedBytes: number | null;
+}
+
+export interface SingleOperationMetrics {
+  operation: string;
+  ms: number;
+  idbTransactions: number;
+  idbRequests: number;
+  idbReadRows: number;
   jsHeapUsedBytes: number | null;
 }
 
@@ -44,6 +57,9 @@ export interface RevisionScaleReport {
   pageSize: number;
   initialHistory: HistoryOperationMetrics;
   loadMoreHistory: HistoryOperationMetrics | null;
+  upgradeV2ToV3: SingleOperationMetrics;
+  firstSaveAfterUpgrade: SingleOperationMetrics;
+  firstSaveUninitialized: SingleOperationMetrics;
   saveRevision: SaveMetrics;
   localOrderCandidates: LocalOrderCandidateMetrics[];
 }
@@ -231,6 +247,71 @@ function idbReq<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+async function seedV2Database(
+  dbName: string,
+  itemId: string,
+  latestItem: EncryptedItem,
+  confirmedCount: number,
+  rows: {
+    id: string;
+    itemId: string;
+    item: EncryptedItem;
+    version?: number;
+    baseVersion?: number;
+    localOrder?: number;
+  }[],
+) {
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open(dbName, 20);
+    req.addEventListener(
+      "upgradeneeded",
+      () => {
+        const rawDb = req.result;
+        rawDb
+          .createObjectStore("items", { keyPath: "id" })
+          .createIndex("item.vaultId", "item.vaultId");
+        const queueStore = rawDb.createObjectStore("queue", { keyPath: "id" });
+        queueStore.createIndex("item.id", "item.id");
+        queueStore.createIndex("item.vaultId", "item.vaultId");
+        rawDb
+          .createObjectStore("conflicts", { keyPath: "id" })
+          .createIndex("local.vaultId", "local.vaultId");
+        rawDb.createObjectStore("revisions", { keyPath: "id" }).createIndex("itemId", "itemId");
+        rawDb.createObjectStore("meta", { keyPath: "key" });
+        rawDb
+          .createObjectStore("attachments", { keyPath: "id" })
+          .createIndex("uploaded", "uploaded");
+      },
+      { once: true },
+    );
+    req.addEventListener("error", () => reject(req.error ?? new Error("v2 open failed")), {
+      once: true,
+    });
+    req.addEventListener(
+      "success",
+      () => {
+        const rawDb = req.result;
+        const tx = rawDb.transaction(["items", "revisions"], "readwrite");
+        tx.objectStore("items").put({ id: itemId, item: latestItem, version: confirmedCount });
+        const revStore = tx.objectStore("revisions");
+        for (const row of rows) revStore.put(row);
+        tx.addEventListener(
+          "complete",
+          () => {
+            rawDb.close();
+            resolve();
+          },
+          { once: true },
+        );
+        tx.addEventListener("abort", () => reject(tx.error ?? new Error("v2 seed failed")), {
+          once: true,
+        });
+      },
+      { once: true },
+    );
+  });
+}
+
 async function benchmarkLocalOrderCandidates(
   revisions: number,
 ): Promise<LocalOrderCandidateMetrics[]> {
@@ -324,71 +405,120 @@ async function runLocalRevisionsBench(
   revisions: number,
   pageSize: number,
 ): Promise<RevisionScaleReport> {
+  const initial = await setupSyncedVault(generateRecoveryKey());
+  const vault = initial.bundle.vaults[0];
+  const keys = initial.keys;
+  const key = requireValue(keys.get(vault.id));
+
+  const baseItem = createItem();
+  const basePayload = {
+    ...baseItem,
+    title: "Benchmark Page",
+    blocks: [
+      {
+        id: crypto.randomUUID(),
+        type: "paragraph",
+        content: [{ type: "text", text: "x".repeat(512), styles: {} }],
+      },
+    ],
+  };
+
+  const confirmedCount = Math.max(0, revisions - 5);
+  const rawRows: {
+    id: string;
+    itemId: string;
+    item: EncryptedItem;
+    version?: number;
+    baseVersion?: number;
+    localOrder?: number;
+  }[] = [];
+  const baseTime = 1_700_000_000_000;
+  const origNow = Date.now;
+  try {
+    for (let i = 1; i <= revisions; i++) {
+      Date.now = () => baseTime + i * 1000;
+      const encrypted = await encryptItem(key, vault.id, 1, baseItem.id, {
+        ...basePayload,
+        title: `Benchmark Page v${i}`,
+      });
+      if (i <= confirmedCount) {
+        rawRows.push({
+          id: encrypted.revisionId,
+          itemId: baseItem.id,
+          item: encrypted,
+          version: i,
+          localOrder: i,
+        });
+      } else {
+        rawRows.push({
+          id: encrypted.revisionId,
+          itemId: baseItem.id,
+          item: encrypted,
+          baseVersion: confirmedCount,
+          localOrder: i,
+        });
+      }
+    }
+  } finally {
+    Date.now = origNow;
+  }
+  const latestRow = rawRows[rawRows.length - 1];
+
+  // A. Measure v2 -> v3 upgrade + immediate first save after upgrade
+  const upgradeDbName = `perf-veylo-revisions-v2-${revisions}-${crypto.randomUUID()}`;
+  await seedV2Database(upgradeDbName, baseItem.id, latestRow.item, confirmedCount, rawRows);
+  const upgradedStore = new LocalStore(upgradeDbName);
+  let upgradeV2ToV3: SingleOperationMetrics;
+  let firstSaveAfterUpgrade: SingleOperationMetrics;
+  try {
+    await measureHeap();
+    probe.start();
+    const tu0 = performance.now();
+    await upgradedStore.open();
+    const upgradeMs = performance.now() - tu0;
+    const upgradeCounts = probe.stop();
+    const upgradeHeap = await measureHeap();
+    upgradeV2ToV3 = {
+      operation: "upgradeV2ToV3",
+      ms: Number(upgradeMs.toFixed(2)),
+      idbTransactions: upgradeCounts.idbTransactions,
+      idbRequests: upgradeCounts.idbRequests,
+      idbReadRows: Object.values(upgradeCounts.idbRowsByStore).reduce((a, b) => a + b, 0),
+      jsHeapUsedBytes: upgradeHeap,
+    };
+
+    const firstEncrypted = await encryptItem(key, vault.id, 1, baseItem.id, {
+      ...basePayload,
+      title: "First Save After Upgrade",
+    });
+    probe.start();
+    const tf0 = performance.now();
+    await upgradedStore.save(firstEncrypted);
+    const firstMs = performance.now() - tf0;
+    const firstCounts = probe.stop();
+    const firstHeap = await measureHeap();
+    firstSaveAfterUpgrade = {
+      operation: "firstSaveAfterUpgrade",
+      ms: Number(firstMs.toFixed(2)),
+      idbTransactions: firstCounts.idbTransactions,
+      idbRequests: firstCounts.idbRequests,
+      idbReadRows: Object.values(firstCounts.idbRowsByStore).reduce((a, b) => a + b, 0),
+      jsHeapUsedBytes: firstHeap,
+    };
+  } finally {
+    await upgradedStore.delete();
+  }
+
+  // B. Measure history paging, uninitialized fallback save, and steady-state saves on v3 DB
   const dbName = `perf-veylo-revisions-${revisions}-${crypto.randomUUID()}`;
   const store = new LocalStore(dbName);
   await store.open();
   try {
-    const initial = await setup("bench-password-1234");
-    const vault = initial.bundle.vaults[0];
-    const keys = initial.keys;
-    const key = requireValue(keys.get(vault.id));
-
-    const baseItem = createItem();
-    const basePayload = {
-      ...baseItem,
-      title: "Benchmark Page",
-      blocks: [
-        {
-          id: crypto.randomUUID(),
-          type: "paragraph",
-          content: [{ type: "text", text: "x".repeat(512), styles: {} }],
-        },
-      ],
-    };
-    const confirmedCount = Math.max(0, revisions - 5);
-    const rows: {
-      id: string;
-      itemId: string;
-      item: EncryptedItem;
-      version?: number;
-      baseVersion?: number;
-      localOrder?: number;
-    }[] = [];
-    const baseTime = 1_700_000_000_000;
-    const origNow = Date.now;
-    try {
-      for (let i = 1; i <= revisions; i++) {
-        Date.now = () => baseTime + i * 1000;
-        const encrypted = await encryptItem(key, vault.id, 1, baseItem.id, {
-          ...basePayload,
-          title: `Benchmark Page v${i}`,
-        });
-        if (i <= confirmedCount) {
-          rows.push({
-            id: encrypted.revisionId,
-            itemId: baseItem.id,
-            item: encrypted,
-            version: i,
-            localOrder: i,
-          });
-        } else {
-          rows.push({
-            id: encrypted.revisionId,
-            itemId: baseItem.id,
-            item: encrypted,
-            baseVersion: confirmedCount,
-            localOrder: i,
-          });
-        }
-      }
-    } finally {
-      Date.now = origNow;
+    const indexedRows = rawRows.map(withHistoryOrder);
+    for (let offset = 0; offset < indexedRows.length; offset += 2000) {
+      await store.revisions.bulkPut(indexedRows.slice(offset, offset + 2000));
     }
-    // Seed in chunks to avoid giant single transaction stalls.
-    for (let offset = 0; offset < rows.length; offset += 2000) {
-      await store.revisions.bulkPut(rows.slice(offset, offset + 2000));
-    }
-    const latestRow = rows[rows.length - 1];
+    // Intentionally omit localOrder on items to measure the uninitialized fallback first save.
     await store.items.put({
       id: baseItem.id,
       item: latestRow.item,
@@ -411,34 +541,15 @@ async function runLocalRevisionsBench(
     await measureHeap();
     probe.start();
     const t0 = performance.now();
-    const firstResult: unknown = await (
-      historyActions.history as (
-        itemId: string,
-        options?: { limit?: number; cursor?: unknown },
-      ) => Promise<unknown>
-    )(baseItem.id, { limit: pageSize });
+    const firstResult = await historyActions.history(baseItem.id, { limit: pageSize });
     const initialMs = performance.now() - t0;
     const initialCounts = probe.stop();
     const initialHeap = await measureHeap();
 
-    const isPaged =
-      typeof firstResult === "object" &&
-      firstResult !== null &&
-      "items" in firstResult &&
-      Array.isArray((firstResult as { items: unknown }).items);
-
-    const firstItems = isPaged
-      ? (firstResult as { items: unknown[] }).items
-      : (firstResult as unknown[]);
-    const nextCursor =
-      isPaged && "nextCursor" in firstResult
-        ? (firstResult as { nextCursor?: unknown }).nextCursor ?? null
-        : null;
-
     const initialHistory: HistoryOperationMetrics = {
       operation: "initialHistory",
       ms: Number(initialMs.toFixed(2)),
-      returnedCount: firstItems.length,
+      returnedCount: firstResult.items.length,
       idbTransactions: initialCounts.idbTransactions,
       idbRequests: initialCounts.idbRequests,
       idbReadRows: Object.values(initialCounts.idbRowsByStore).reduce((a, b) => a + b, 0),
@@ -447,17 +558,15 @@ async function runLocalRevisionsBench(
       jsHeapUsedBytes: initialHeap,
     };
 
-    // 2. Load more history (if paged)
+    // 2. Load more history
     let loadMoreHistory: HistoryOperationMetrics | null = null;
-    if (isPaged && nextCursor) {
+    if (firstResult.nextCursor) {
       probe.start();
       const t1 = performance.now();
-      const secondResult = (await (
-        historyActions.history as (
-          itemId: string,
-          options?: { limit?: number; cursor?: unknown },
-        ) => Promise<{ items: unknown[] }>
-      )(baseItem.id, { limit: pageSize, cursor: nextCursor })) as { items: unknown[] };
+      const secondResult = await historyActions.history(baseItem.id, {
+        limit: pageSize,
+        cursor: firstResult.nextCursor,
+      });
       const moreMs = performance.now() - t1;
       const moreCounts = probe.stop();
       const moreHeap = await measureHeap();
@@ -474,28 +583,46 @@ async function runLocalRevisionsBench(
       };
     }
 
-    // 3. LocalStore.save() at scale (20 samples after 1 warm-up)
+    // 3. Uninitialized fallback save (when items.localOrder is absent)
+    const fallbackEncrypted = await encryptItem(key, vault.id, 1, baseItem.id, {
+      ...basePayload,
+      title: "Uninitialized First Save",
+    });
+    probe.start();
+    const tFallback0 = performance.now();
+    await store.save(fallbackEncrypted);
+    const fallbackMs = performance.now() - tFallback0;
+    const fallbackCounts = probe.stop();
+    const fallbackHeap = await measureHeap();
+    const firstSaveUninitialized: SingleOperationMetrics = {
+      operation: "firstSaveUninitialized",
+      ms: Number(fallbackMs.toFixed(2)),
+      idbTransactions: fallbackCounts.idbTransactions,
+      idbRequests: fallbackCounts.idbRequests,
+      idbReadRows: Object.values(fallbackCounts.idbRowsByStore).reduce((a, b) => a + b, 0),
+      jsHeapUsedBytes: fallbackHeap,
+    };
+
+    // 4. Steady-state LocalStore.save() (20 samples after counter is initialized)
     const saveSamples = 20;
     const saveTimes: number[] = [];
     let totalSaveTx = 0;
     let totalSaveReq = 0;
     let totalSaveReadRows = 0;
-    for (let i = 0; i < saveSamples + 1; i++) {
+    for (let i = 0; i < saveSamples; i++) {
       const nextEncrypted = await encryptItem(key, vault.id, 1, baseItem.id, {
         ...basePayload,
         title: `Benchmark Save ${i}`,
       });
-      if (i > 0) probe.start();
+      probe.start();
       const ts = performance.now();
       await store.save(nextEncrypted);
       const elapsed = performance.now() - ts;
-      if (i > 0) {
-        const c = probe.stop();
-        saveTimes.push(elapsed);
-        totalSaveTx += c.idbTransactions;
-        totalSaveReq += c.idbRequests;
-        totalSaveReadRows += Object.values(c.idbRowsByStore).reduce((a, b) => a + b, 0);
-      }
+      const c = probe.stop();
+      saveTimes.push(elapsed);
+      totalSaveTx += c.idbTransactions;
+      totalSaveReq += c.idbRequests;
+      totalSaveReadRows += Object.values(c.idbRowsByStore).reduce((a, b) => a + b, 0);
     }
     saveTimes.sort((a, b) => a - b);
     const saveHeap = await measureHeap();
@@ -510,7 +637,7 @@ async function runLocalRevisionsBench(
       jsHeapUsedBytes: saveHeap,
     };
 
-    // 4. Direct comparison of localOrder allocation strategies
+    // 5. Direct comparison of localOrder allocation strategies
     const localOrderCandidates = await benchmarkLocalOrderCandidates(revisions);
 
     return {
@@ -518,6 +645,9 @@ async function runLocalRevisionsBench(
       pageSize,
       initialHistory,
       loadMoreHistory,
+      upgradeV2ToV3,
+      firstSaveAfterUpgrade,
+      firstSaveUninitialized,
       saveRevision,
       localOrderCandidates,
     };

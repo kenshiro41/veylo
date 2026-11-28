@@ -13,11 +13,12 @@ import {
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
 import { resolveLegacyAccount } from "./legacy";
 import {
-  computeHistoryOrder,
-  computeUpdatedHistoryOrder,
+  bumpHistoryEpochInMeta,
   queryRevisionsPage,
   resolveNextLocalOrder,
-  type HistoryOrderKey,
+  upgradeRevisionsToV3,
+  withHistoryOrder,
+  type HistoryCursor,
   type LocalRevision,
   type RevisionPage,
 } from "./revisions";
@@ -128,20 +129,7 @@ export class LocalStore extends Dexie {
         meta: "key",
         attachments: "id, uploaded",
       })
-      .upgrade(async (tx) => {
-        await tx
-          .table<LocalRevision, string>("revisions")
-          .toCollection()
-          .modify((revision) => {
-            revision.historyOrder = computeHistoryOrder(revision);
-          });
-      });
-    this.revisions.hook("creating", (_primKey, obj) => {
-      obj.historyOrder = computeHistoryOrder(obj);
-    });
-    this.revisions.hook("updating", (modifications, _primKey, obj) => ({
-      historyOrder: computeUpdatedHistoryOrder(obj, modifications),
-    }));
+      .upgrade(upgradeRevisionsToV3);
   }
   itemsByVault(vaultId: string): Promise<LocalItem[]> {
     return this.items.where("item.vaultId").equals(vaultId).toArray();
@@ -169,21 +157,30 @@ export class LocalStore extends Dexie {
   }
   revisionsPage(
     itemId: string,
-    options: { limit?: number; cursor?: HistoryOrderKey } = {},
+    options: { limit?: number; cursor?: HistoryCursor } = {},
   ): Promise<RevisionPage> {
-    return queryRevisionsPage(this.revisions, itemId, options);
+    return queryRevisionsPage(
+      { db: this, revisions: this.revisions, meta: this.meta },
+      itemId,
+      options,
+    );
+  }
+  bumpHistoryEpoch(itemId: string): Promise<number> {
+    return bumpHistoryEpochInMeta(this.meta, itemId);
   }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
       const localOrder = await resolveNextLocalOrder(this.revisions, item.id, previous?.localOrder);
-      await this.revisions.put({
-        id: item.revisionId,
-        itemId: item.id,
-        item,
-        baseVersion: previous?.version ?? 0,
-        localOrder,
-      });
+      await this.revisions.put(
+        withHistoryOrder({
+          id: item.revisionId,
+          itemId: item.id,
+          item,
+          baseVersion: previous?.version ?? 0,
+          localOrder,
+        }),
+      );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
       await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
@@ -266,13 +263,16 @@ export class LocalStore extends Dexie {
             ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
           });
         }
-        await this.revisions.put({
-          ...known,
-          id: event.item.revisionId,
-          itemId: event.item.id,
-          item: event.item,
-          version: event.version,
-        });
+        await this.revisions.put(
+          withHistoryOrder({
+            ...known,
+            id: event.item.revisionId,
+            itemId: event.item.id,
+            item: event.item,
+            version: event.version,
+          }),
+        );
+        if (known) await this.bumpHistoryEpoch(event.item.id);
         await this.meta.delete(quarantineKey);
       },
     );
@@ -360,7 +360,7 @@ async function copyLegacySnapshot(
       await target.items.bulkPut(snapshot.items);
       await target.queue.bulkPut(snapshot.queue);
       await target.conflicts.bulkPut(snapshot.conflicts);
-      await target.revisions.bulkPut(snapshot.revisions);
+      await target.revisions.bulkPut(snapshot.revisions.map(withHistoryOrder));
       await target.meta.bulkPut(snapshot.meta);
       await target.attachments.bulkPut(snapshot.attachments);
       await target.meta.put({ key: "migratedFromLegacy", value: true });

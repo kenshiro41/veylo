@@ -109,7 +109,7 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
   const [state, setState] = useState<HistoryState>(() =>
     itemId
       ? { status: "loading" }
-      : readyHistoryState({ items: [], nextCursor: null, hasMore: false }),
+      : readyHistoryState({ items: [], nextCursor: null, hasMore: false, reset: false }),
   );
   useEffect(() => {
     activeRef.current = true;
@@ -145,7 +145,9 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
       .then((page) => {
         if (activeRef.current)
           setState((current) =>
-            current.status === "ready" ? readyHistoryState(page, current.revisions) : current,
+            current.status === "ready"
+              ? readyHistoryState(page, page.reset ? [] : current.revisions)
+              : current,
           );
         return;
       })

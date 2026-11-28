@@ -26,7 +26,7 @@ import {
 import { createItem, orderedPages } from "../packages/core/src/index";
 import { encryptItem, unlock } from "../packages/crypto/src/index";
 import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
-import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { deleteAllAccountStores, withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
@@ -51,11 +51,13 @@ it.each(["coalesced", "in-flight", "legacy in-flight"])(
     await save(item);
     if (mode === "legacy in-flight") {
       const encrypted = requireValue(await currentDb().items.get(item.id)).item;
-      await currentDb().revisions.put({
-        id: encrypted.revisionId,
-        itemId: item.id,
-        item: encrypted,
-      });
+      await currentDb().revisions.put(
+        withHistoryOrder({
+          id: encrypted.revisionId,
+          itemId: item.id,
+          item: encrypted,
+        }),
+      );
     }
     const edit = async () => {
       clock.mockReturnValue(200);

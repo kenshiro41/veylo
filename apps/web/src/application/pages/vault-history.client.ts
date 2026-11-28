@@ -10,7 +10,8 @@ import {
   type LocalStore,
   type LocalItem,
   type Conflict,
-  type HistoryOrderKey,
+  type HistoryCursor,
+  withHistoryOrder,
 } from "@veylo/storage";
 
 export const DEFAULT_HISTORY_PAGE_SIZE = 30;
@@ -23,13 +24,14 @@ export interface HistoryEntry {
 
 export interface HistoryPage {
   items: HistoryEntry[];
-  nextCursor: HistoryOrderKey | null;
+  nextCursor: HistoryCursor | null;
   hasMore: boolean;
+  reset: boolean;
 }
 
 export interface HistoryOptions {
   limit?: number;
-  cursor?: HistoryOrderKey;
+  cursor?: HistoryCursor;
 }
 
 export class VaultHistory {
@@ -57,6 +59,7 @@ export class VaultHistory {
       items,
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
+      reset: page.reset,
     };
   };
   conflicts = async () => {
@@ -144,12 +147,14 @@ export class VaultHistory {
           version: conflict.version,
           ...(row.localOrder !== undefined ? { localOrder: row.localOrder } : {}),
         });
-        await store.revisions.put({
-          id: conflict.remote.revisionId,
-          itemId: id,
-          item: conflict.remote,
-          version: conflict.version,
-        });
+        await store.revisions.put(
+          withHistoryOrder({
+            id: conflict.remote.revisionId,
+            itemId: id,
+            item: conflict.remote,
+            version: conflict.version,
+          }),
+        );
         if (encrypted) await store.save(encrypted);
         await store.conflicts.delete(id);
       },

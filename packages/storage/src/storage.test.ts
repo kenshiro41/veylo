@@ -408,7 +408,24 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
   const itemId = crypto.randomUUID();
   const vaultId = crypto.randomUUID();
   const legacyOlder = encryptedItem({ id: itemId, vaultId, updatedAt: 100 });
-  const legacyNewer = encryptedItem({ id: itemId, vaultId, updatedAt: 300 });
+  const legacySameA = encryptedItem({
+    id: itemId,
+    vaultId,
+    updatedAt: 300,
+    revisionId: "00000000-0000-4000-8000-000000000001",
+  });
+  const legacySameB = encryptedItem({
+    id: itemId,
+    vaultId,
+    updatedAt: 300,
+    revisionId: "00000000-0000-4000-8000-000000000002",
+  });
+  const legacySameC = encryptedItem({
+    id: itemId,
+    vaultId,
+    updatedAt: 300,
+    revisionId: "00000000-0000-4000-8000-000000000003",
+  });
   const confirmedV1 = encryptedItem({ id: itemId, vaultId, updatedAt: 500 });
   const confirmedV2 = encryptedItem({ id: itemId, vaultId, updatedAt: 200 });
   const draftV2First = encryptedItem({ id: itemId, vaultId, updatedAt: 400 });
@@ -447,7 +464,9 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
         const tx = rawDb.transaction(["items", "revisions"], "readwrite");
         tx.objectStore("items").put({ id: itemId, item: draftV2Second, version: 2 });
         tx.objectStore("revisions").put({ id: legacyOlder.revisionId, itemId, item: legacyOlder });
-        tx.objectStore("revisions").put({ id: legacyNewer.revisionId, itemId, item: legacyNewer });
+        tx.objectStore("revisions").put({ id: legacySameA.revisionId, itemId, item: legacySameA });
+        tx.objectStore("revisions").put({ id: legacySameB.revisionId, itemId, item: legacySameB });
+        tx.objectStore("revisions").put({ id: legacySameC.revisionId, itemId, item: legacySameC });
         tx.objectStore("revisions").put({
           id: confirmedV1.revisionId,
           itemId,
@@ -510,17 +529,31 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
       confirmedV2.revisionId,
       confirmedV1.revisionId,
     ]);
+    // Same-millisecond legacy rows split across page 3 and page 4 deterministically by id descending.
     const third = await upgraded.revisionsPage(itemId, {
       limit: 2,
       cursor: second.nextCursor ?? undefined,
     });
-    expect(third.hasMore).toBe(false);
-    expect(third.nextCursor).toBeNull();
+    expect(third.hasMore).toBe(true);
+    expect(third.reset).toBe(false);
     expect(third.revisions.map((r) => r.id)).toEqual([
-      legacyNewer.revisionId,
+      legacySameC.revisionId,
+      legacySameB.revisionId,
+    ]);
+    const fourth = await upgraded.revisionsPage(itemId, {
+      limit: 2,
+      cursor: third.nextCursor ?? undefined,
+    });
+    expect(fourth.hasMore).toBe(false);
+    expect(fourth.nextCursor).toBeNull();
+    expect(fourth.reset).toBe(false);
+    expect(fourth.revisions.map((r) => r.id)).toEqual([
+      legacySameA.revisionId,
       legacyOlder.revisionId,
     ]);
 
+    // v2->v3 upgrade pre-initializes items.localOrder so the first save needs no full scan.
+    expect((await upgraded.items.get(itemId))?.localOrder).toBe(4);
     const nextSave = encryptedItem({ id: itemId, vaultId, updatedAt: 10 });
     await upgraded.save(nextSave);
     expect((await upgraded.revisions.get(nextSave.revisionId))?.localOrder).toBe(5);

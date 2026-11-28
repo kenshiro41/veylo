@@ -2,20 +2,21 @@
 
 - 関連 Issue: [#56 [P3][Perf] ローカル編集履歴の全件復号と保存時の履歴件数取得を最適化する](https://github.com/kenshiro41/veylo/issues/56)
 - 実行日: 2026-11-28
-- 基準コミット（Before 計測）: `fea3c7b68024ac5f23c31da075cf1a73325257c1`（After 計測は同コミット上に Issue #56 変更を適用したローカル作業ツリーで実施）
+- 基準コミット（Before 計測）: `fea3c7b68024ac5f23c31da075cf1a73325257c1`（After 計測は最新 `origin/main` `cfca079` 統合後のローカル作業ツリーで実施）
 - 実行環境: Linux x64 / Bun `1.4.5` / Chromium `159.0.8154.6`（ブラウザ IndexedDB・WebCrypto 実測。Cloudflare 本番エッジ・リモート D1/R2 通信は本検証の対象外・未計測）
 
 ## 対応内容
 
-1. **Dexie v3 履歴順序索引とカーソルページング（`packages/storage/src/index.ts`）**
-   - `revisions` に複合順序キー `historyOrder: [itemId, version ?? baseVersion ?? 0, version === undefined ? 1 : 0, localOrder ?? 0, item.updatedAt, id]` の索引を追加（v2 からの `.upgrade()` 移行および `creating` / `updating` フックで全書き込み経路の一貫性を維持）。
-   - `LocalStore.revisionsPage(itemId, { limit, cursor })` を追加し、現行の並び順契約（確定版・ローカル未確定版・旧形式タイムスタンプフォールバック）を保ったまま `limit + 1` 行のみを降順取得。
+1. **Dexie v3 履歴順序索引と世代付きカーソルページング（`packages/storage/src/index.ts`, `packages/storage/src/revisions.ts`, `packages/sync/src/index.ts`）**
+   - `revisions` に複合順序キー `historyOrder: [itemId, version ?? baseVersion ?? 0, version === undefined ? 1 : 0, localOrder ?? 0, item.updatedAt, id]` の索引を追加。Dexie フックによる `put()` 前の余計な `get()` を避けるため、`withHistoryOrder()` と v2→v3 `.upgrade()` で明示的に維持。
+   - `LocalStore.revisionsPage(itemId, { limit, cursor })` は `[revisions, meta]` の単一 `"r"` トランザクション内でページングし、`HistoryCursor = { key, epoch }` により ACK / 既存版 `version` 更新時の順序変動（`bumpHistoryEpoch`）を検知して先頭から一貫リセット（`reset: true`）する契約を追加。
+   - **タイブレーク契約の設計判断**: `version ?? baseVersion`・未確定フラグ・`localOrder`・`updatedAt` がすべて一致する旧形式行は、単一降順 IDB カーソルの一貫性と単純さのため `id` 降順で決定的に並べる（旧実装は非ユニーク索引の主キー昇順＋安定ソートで `id` 昇順）。
 2. **必要時復号と履歴ダイアログのページング（`apps/web/src/application/pages/vault-history.client.ts`, `apps/web/src/ui/panels.client.tsx`）**
-   - `VaultHistory.history(itemId, { limit, cursor })` をページング応答 `{ items, nextCursor, hasMore }` へ変更し、既定 `30` 件単位でのみ復号。IDB 読取後・復号後の双方でロック世代を検証し、ロック中の非同期結果を破棄。
-   - `HistoryDialog` に「さらに読み込む」ボタンを追加し、追加取得中もアンマウント・ページ切替時に結果を破棄。
+   - `VaultHistory.history(itemId, { limit, cursor })` をページング応答 `{ items, nextCursor, hasMore, reset }`（既定 `30` 件）へ変更し、未表示ページの復号を回避。IDB 読取後・復号後の双方でロック世代を確認してロック中の非同期結果を破棄。
+   - `HistoryDialog` に「さらに読み込む」ボタンを追加し、`reset: true` 応答時は最新先頭ページへ置き換えて未表示履歴の欠落・重複を防止。
 3. **`localOrder` 原子的採番の比較と採用（`packages/storage/src/index.ts`）**
    - `count()`・`[itemId, localOrder]` 末尾キー取得（`latestKey`）・`LocalItem.localOrder` カウンター（`itemCounter`）を実測比較。
-   - `LocalStore.save()` が既に同一トランザクション内で `items.get(item.id)` / `items.put(...)` を実行しているため、追加索引も追加クエリも不要な `LocalItem.localOrder` カウンターを採用（未初期化行のみ既存 `revisions` 最大値 + 1 へフォールバック）。`apply()` および競合解決でも `localOrder` を引き継ぎ単調性を維持。
+   - `LocalStore.save()` が既に同一トランザクション内で実行している `items.get(item.id)` / `items.put(...)` に統合できる `LocalItem.localOrder` を採用。さらに v2→v3 `.upgrade()` の `revisions` 走査中に `items.localOrder` を事前初期化することで、既存利用者の移行直後初回保存でも全件走査を回避。
 
 ## 計測条件・再現コマンド
 
@@ -24,43 +25,50 @@ bun --preload ./scripts/bun-compat.ts scripts/performance/local-revisions.ts
 ```
 
 - 合成データ: 単一ページに対して `1,000` 版および `10,000` 版（確定版 `N - 5` 件 ＋ ローカル未確定版 `5` 件、各版 512 文字本文を AES-GCM 正規暗号化）。ページサイズ `30`。
-- `saveRevision`: 既存 `1,000` / `10,000` 版の状態で `LocalStore.save()` をウォームアップ 1 回 ＋ 20 回連続実行。
-- `localOrderCandidates`: 同一規模 DB で 3 方式をウォームアップ 1 回 ＋ 40 回実行。
+- `upgradeV2ToV3`: v2 スキーマ DB（`historyOrder`・`items.localOrder` 未設定）を v3 `LocalStore` で初回オープンする一回限りの移行負荷。
+- `firstSaveAfterUpgrade`: v2→v3 移行直後の 1 回目の `save()`（ウォームアップ除外なし）。
+- `firstSaveUninitialized`: `items.localOrder` が未設定のまま保存された場合のフォールバック初回 `save()`（ウォームアップ除外なし）。
+- `saveRevision`: カウンター初期化後の定常 `LocalStore.save()` 20 試行の分位・平均。
+- `localOrderCandidates`: 同一規模 DB で 3 方式をウォームアップ 1 回 ＋ 40 試行。
 - スコープ外・未計測: 履歴の削除・保持期限変更（Issue #56 で明示的にスコープ外）、リモート Cloudflare 環境計測。
 
 ## 実測結果（Before / After 比較）
 
 ### 1,000 版
 
-| 操作 / 指標                                   |          Before (`fea3c7b`) |           After (Issue #56) |                             変化 |
-| --------------------------------------------- | --------------------------: | --------------------------: | -------------------------------: |
-| `initialHistory` 経過時間                     |                  `297.3 ms` |                   `15.1 ms` |               `-94.9%`（約 20x） |
-| `initialHistory` 返却件数 / IDB 読取行        |           `1,000` / `1,000` |                 `30` / `31` |                      `-96.9%` 行 |
-| `initialHistory` decrypt 回数                 |                     `2,000` |                        `60` |                         `-97.0%` |
-| `initialHistory` JS Heap                      | `12.46 MB` (`12,461,668 B`) | `11.51 MB` (`11,511,772 B`) |                          `-7.6%` |
-| `loadMoreHistory` 経過時間 / 読取行 / decrypt |             N/A（全件一括） |     `11.8 ms` / `31` / `60` |                      O(pageSize) |
-| `loadMoreHistory` JS Heap                     |                         N/A | `11.58 MB` (`11,583,456 B`) |                      O(pageSize) |
-| `saveRevision` p50 / p95 / avg                |   `1.7` / `2.5` / `1.86 ms` |   `2.1` / `2.6` / `2.12 ms` | フック存在確認 `get` 分 +0.26 ms |
-| `saveRevision` IDB Tx / Req / ReadRows        |             `1` / `6` / `1` |             `1` / `6` / `1` |                         変わらず |
+| 操作 / 指標                                        |          Before (`fea3c7b`) |                   After (Issue #56) | 変化 / 評価                           |
+| -------------------------------------------------- | --------------------------: | ----------------------------------: | ------------------------------------- |
+| `initialHistory` 経過時間                          |                  `297.3 ms` |                           `17.0 ms` | `-94.3%`（約 17x 高速化）             |
+| `initialHistory` 返却件数 / IDB 読取行             |           `1,000` / `1,000` |                         `30` / `31` | `-96.9%` 行（epoch 参照含め Req 2）   |
+| `initialHistory` decrypt 回数                      |                     `2,000` |                                `60` | `-97.0%`                              |
+| `initialHistory` JS Heap                           | `12.46 MB` (`12,461,668 B`) |           `3.44 MB` (`3,436,712 B`) | 改善（v3 + 30 件復号）                |
+| `loadMoreHistory` 経過時間 / 読取行 / decrypt      |             N/A（全件一括） |              `9.8 ms` / `31` / `60` | O(pageSize)                           |
+| `saveRevision` p50 / p95 / avg                     |   `1.7` / `2.5` / `1.86 ms` |           `1.8` / `2.6` / `1.91 ms` | ほぼ同等（`+0.05 ms` avg、Req `6→5`） |
+| `saveRevision` IDB Tx / Req / ReadRows             |             `1` / `6` / `1` |                     `1` / `5` / `1` | `count()` 除去で Req `-1`             |
+| `upgradeV2ToV3`（一回限り）                        |                         N/A | `168.2 ms` / `1,001` 行 / `3.08 MB` | 初回起動移行コスト                    |
+| `firstSaveAfterUpgrade`（移行直後初回）            |                         N/A |         `5.0 ms` / Req `4` / `1` 行 | 事前初期化により全件走査なし          |
+| `firstSaveUninitialized`（未初期化フォールバック） |                         N/A |    `53.3 ms` / Req `5` / `1,001` 行 | 1 回のみ走査、以後は定常 O(1)         |
 
 ### 10,000 版
 
-| 操作 / 指標                                   |          Before (`fea3c7b`) |           After (Issue #56) |                        変化 |
-| --------------------------------------------- | --------------------------: | --------------------------: | --------------------------: |
-| `initialHistory` 経過時間                     |                `3,560.6 ms` |                   `11.6 ms` |         `-99.7%`（約 307x） |
-| `initialHistory` 返却件数 / IDB 読取行        |         `10,000` / `10,000` |                 `30` / `31` |                `-99.69%` 行 |
-| `initialHistory` decrypt 回数                 |                    `20,000` |                        `60` |                   `-99.70%` |
-| `initialHistory` JS Heap                      | `28.55 MB` (`28,545,468 B`) | `18.55 MB` (`18,548,840 B`) |                    `-35.0%` |
-| `loadMoreHistory` 経過時間 / 読取行 / decrypt |             N/A（全件一括） |     `13.2 ms` / `31` / `60` |                 O(pageSize) |
-| `loadMoreHistory` JS Heap                     |                         N/A | `18.59 MB` (`18,585,028 B`) |                 O(pageSize) |
-| `saveRevision` p50 / p95 / avg                |  `5.1` / `10.8` / `6.09 ms` |   `2.2` / `4.3` / `2.56 ms` | `-56.9%` p50 / `-60.2%` p95 |
-| `saveRevision` IDB Tx / Req / ReadRows        |             `1` / `6` / `1` |             `1` / `6` / `1` |  `count()` 除去で O(N)→O(1) |
+| 操作 / 指標                                        |          Before (`fea3c7b`) |                      After (Issue #56) | 変化 / 評価                                |
+| -------------------------------------------------- | --------------------------: | -------------------------------------: | ------------------------------------------ |
+| `initialHistory` 経過時間                          |                `3,560.6 ms` |                              `13.4 ms` | `-99.6%`（約 266x 高速化）                 |
+| `initialHistory` 返却件数 / IDB 読取行             |         `10,000` / `10,000` |                            `30` / `31` | `-99.69%` 行（epoch 参照含め Req 2）       |
+| `initialHistory` decrypt 回数                      |                    `20,000` |                                   `60` | `-99.70%`                                  |
+| `initialHistory` JS Heap                           | `28.55 MB` (`28,545,468 B`) |            `10.70 MB` (`10,697,072 B`) | 大幅削減（10,000 件全復号を解消）          |
+| `loadMoreHistory` 経過時間 / 読取行 / decrypt      |             N/A（全件一括） |                `15.5 ms` / `31` / `60` | O(pageSize)                                |
+| `saveRevision` p50 / p95 / avg                     |  `5.1` / `10.8` / `6.09 ms` |              `1.7` / `3.3` / `1.98 ms` | `-66.7%` p50 / `-69.4%` p95 / `-67.5%` avg |
+| `saveRevision` IDB Tx / Req / ReadRows             |             `1` / `6` / `1` |                        `1` / `5` / `1` | `count()` 除去で O(N)→O(1)・Req `-1`       |
+| `upgradeV2ToV3`（一回限り）                        |                         N/A | `1,567.7 ms` / `10,001` 行 / `9.38 MB` | 初回起動移行コスト                         |
+| `firstSaveAfterUpgrade`（移行直後初回）            |                         N/A |            `3.4 ms` / Req `4` / `1` 行 | 事前初期化により全件走査なし               |
+| `firstSaveUninitialized`（未初期化フォールバック） |                         N/A |     `461.8 ms` / Req `5` / `10,001` 行 | 1 回のみ走査、以後は定常 O(1)              |
 
 ### `localOrder` 採番候補の単体比較（40 試行）
 
 |   履歴数 | `count` (p50 / p95 / avg) | `latestKey` (p50 / p95 / avg) | `itemCounter` (p50 / p95 / avg) |
 | -------: | ------------------------: | ----------------------------: | ------------------------------: |
-|  `1,000` |     `0.1 / 0.2 / 0.12 ms` |         `0.1 / 0.2 / 0.15 ms` |           `0.1 / 0.2 / 0.11 ms` |
-| `10,000` |     `0.4 / 0.6 / 0.46 ms` |         `0.2 / 0.3 / 0.23 ms` |           `0.2 / 0.3 / 0.19 ms` |
+|  `1,000` |     `0.1 / 0.2 / 0.14 ms` |         `0.2 / 0.3 / 0.19 ms` |           `0.1 / 0.2 / 0.13 ms` |
+| `10,000` |     `0.3 / 0.4 / 0.34 ms` |         `0.1 / 0.2 / 0.13 ms` |           `0.1 / 0.2 / 0.11 ms` |
 
-- `itemCounter` は `save()` が既に実行する `items.get(item.id)` を再利用するため、`revisions` への追加索引や `count()` 走査なしで 10,000 版時の保存時間を約 57〜60% 短縮できたため採用。
+- `itemCounter`（`LocalItem.localOrder`）は `save()` が既に実行する `items.get(item.id)` を再利用するため、IDB リクエストを `6 → 5` へ削減しつつ 10,000 版時の定常保存時間を約 67〜69% 短縮できたため採用。1,000 版でも `historyOrder` 索引維持を含め Before と同等（avg `+0.05 ms`）であり、移行直後初回保存も `upgrade()` での事前初期化により 1 行読取（`3.4–5.0 ms`）に抑制した。

@@ -3,6 +3,7 @@ import { history, lockVault, openVault, resolve, save } from "@/application/vaul
 import { createItem } from "../packages/core/src/index";
 import { encryptItem } from "../packages/crypto/src/index";
 import { type Mutation, type SyncEvent } from "../packages/shared/src/index";
+import { withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { requireValue } from "./fixtures/required";
@@ -22,8 +23,8 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
   clock.mockReturnValue(250);
   const legacyNew = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "legacy-2" });
   await currentDb().revisions.bulkPut([
-    { id: legacyOld.revisionId, itemId: item.id, item: legacyOld },
-    { id: legacyNew.revisionId, itemId: item.id, item: legacyNew },
+    withHistoryOrder({ id: legacyOld.revisionId, itemId: item.id, item: legacyOld }),
+    withHistoryOrder({ id: legacyNew.revisionId, itemId: item.id, item: legacyNew }),
   ]);
 
   // Confirmed remote revisions v1..v3 (with backwards timestamps).
@@ -46,6 +47,7 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
   try {
     const page1 = await history(item.id, { limit: 3 });
     expect(page1.hasMore).toBe(true);
+    expect(page1.reset).toBe(false);
     expect(page1.nextCursor).not.toBeNull();
     expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-3", "draft-2", "draft-1"]);
     // Each revision decrypts wrappedKey + content = 2 calls => 3 revisions = 6 calls.
@@ -54,6 +56,7 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
     decryptSpy.mockClear();
     const page2 = await history(item.id, { limit: 3, cursor: page1.nextCursor ?? undefined });
     expect(page2.hasMore).toBe(true);
+    expect(page2.reset).toBe(false);
     expect(page2.items.map((entry) => entry.item.title)).toEqual([
       "confirmed-v3",
       "confirmed-v2",
@@ -64,6 +67,7 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
     decryptSpy.mockClear();
     const page3 = await history(item.id, { limit: 3, cursor: page2.nextCursor ?? undefined });
     expect(page3.hasMore).toBe(false);
+    expect(page3.reset).toBe(false);
     expect(page3.nextCursor).toBeNull();
     expect(page3.items.map((entry) => entry.item.title)).toEqual(["legacy-2", "legacy-1"]);
     expect(decryptSpy).toHaveBeenCalledTimes(4);
@@ -93,7 +97,7 @@ it("maintains paged history order across offline edits, restart, ACK with in-fli
   await lockVault();
   currentDb().close();
   await currentDb().open();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
 
   clock.mockReturnValue(100);
   await save({ ...item, title: "offline-3" });
@@ -148,6 +152,74 @@ it("maintains paged history order across offline edits, restart, ACK with in-fli
   ]);
 });
 
+it("detects stale cursor and resets pagination without losing revisions when an ACK reorders history mid-paging", async () => {
+  const item = createItem();
+  await save({ ...item, title: "rev-A" });
+
+  let pushStarted!: () => void;
+  const started = new Promise<void>((resolveStarted) => {
+    pushStarted = resolveStarted;
+  });
+  let releaseAck!: () => void;
+  const ackGate = new Promise<void>((resolveGate) => {
+    releaseAck = resolveGate;
+  });
+
+  const events: SyncEvent[] = [];
+  const transport = {
+    async push(mutation: Mutation) {
+      pushStarted();
+      await ackGate;
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+      events.push(event);
+      return event;
+    },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
+  };
+
+  // Hold push of rev-A in flight while saving rev-B and rev-C.
+  const syncing = synchronize(currentDb(), transport);
+  await started;
+  await save({ ...item, title: "rev-B" });
+  await save({ ...item, title: "rev-C" });
+
+  // Read page 1 (limit=1) before ACK completes -> gets rev-C with epoch 0 cursor.
+  const page1 = await history(item.id, { limit: 1 });
+  expect(page1.reset).toBe(false);
+  expect(page1.hasMore).toBe(true);
+  expect(page1.items.map((entry) => entry.item.title)).toEqual(["rev-C"]);
+  const staleCursor = requireValue(page1.nextCursor);
+
+  // Release ACK for rev-A (version=1), rebasing rev-B and rev-C to baseVersion=1.
+  releaseAck();
+  await syncing;
+
+  // Requesting the next page with the stale cursor resets to page 1 under the new epoch.
+  const afterAck1 = await history(item.id, { limit: 1, cursor: staleCursor });
+  expect(afterAck1.reset).toBe(true);
+  expect(afterAck1.hasMore).toBe(true);
+  expect(afterAck1.items.map((entry) => entry.item.title)).toEqual(["rev-C"]);
+
+  const afterAck2 = await history(item.id, {
+    limit: 1,
+    cursor: requireValue(afterAck1.nextCursor),
+  });
+  expect(afterAck2.reset).toBe(false);
+  expect(afterAck2.hasMore).toBe(true);
+  expect(afterAck2.items.map((entry) => entry.item.title)).toEqual(["rev-B"]);
+
+  const afterAck3 = await history(item.id, {
+    limit: 1,
+    cursor: requireValue(afterAck2.nextCursor),
+  });
+  expect(afterAck3.reset).toBe(false);
+  expect(afterAck3.hasMore).toBe(false);
+  expect(afterAck3.items.map((entry) => entry.item.title)).toEqual(["rev-A"]);
+});
+
 it("discards in-flight paginated history results when locked during IDB read or decryption", async () => {
   const item = createItem();
   for (let i = 1; i <= 4; i++) {
@@ -185,7 +257,7 @@ it("discards in-flight paginated history results when locked during IDB read or 
   decryptSpy.mockRestore();
 
   // Case 2: Locked mid-decryption of page 2.
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   let releaseDecrypt!: () => void;
   const decryptGate = new Promise<void>((resolveGate) => {
     releaseDecrypt = resolveGate;
