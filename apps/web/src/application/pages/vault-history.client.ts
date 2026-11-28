@@ -40,7 +40,8 @@ export class VaultHistory {
       limit: options.limit ?? DEFAULT_HISTORY_PAGE_SIZE,
       cursor: options.cursor,
     });
-    this.actions().assertOpenGeneration(epoch);
+    // Short-circuit only on mid-flight lock/unlock; post-lock calls keep the existing itemKey() error contract.
+    if (this.runtime.generation !== epoch) this.actions().assertOpenGeneration(epoch);
     const items = await Promise.all(
       page.revisions.map(async (r) => ({
         id: r.id,
