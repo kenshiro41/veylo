@@ -62,7 +62,9 @@ it("accepts an authentic legacy bundle and supplies missing key history", () => 
   expect(v.parse(keyBundleSchema, legacy.bundle)).toEqual<typeof legacy.bundle>(legacy.bundle);
   const { previous: _previous, ...vault } = legacy.bundle.vaults[0];
   expect(v.parse(vaultKeySchema, vault).previous).toEqual([]);
-  expect(v.parse(kdfSchema, legacy.bundle.kdf)).toEqual<typeof legacy.bundle.kdf>(legacy.bundle.kdf);
+  expect(v.parse(kdfSchema, legacy.bundle.kdf)).toEqual<typeof legacy.bundle.kdf>(
+    legacy.bundle.kdf,
+  );
 });
 it("requires a coherent passkey bundle and protects its recovery wrap", () => {
   const key = { v: 1, iv: "A".repeat(16), data: "A".repeat(64) };
