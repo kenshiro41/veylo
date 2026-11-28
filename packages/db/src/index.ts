@@ -315,4 +315,4 @@ export class D1ItemRepository implements ItemRepository {
     return historyResult(rows, cursor, filter);
   }
 }
-export { schema, eq, and, sql };
+export { schema, eq };

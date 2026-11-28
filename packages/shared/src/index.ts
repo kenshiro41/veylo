@@ -230,7 +230,6 @@ const savedSchema = checkedObject({
   version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   previous: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
-export type Saved = v.InferOutput<typeof savedSchema>;
 export const pageSocketMessageSchema = checkedVariant("type", [
   syncStatusSchema.pipe[1],
   savedSchema.pipe[1],
@@ -268,7 +267,6 @@ export const pullSchema = checkedObject({
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
   more: v.boolean(),
 });
-export type PullPage = v.InferOutput<typeof pullSchema>;
 export type StreamUpdate = Extract<
   v.InferOutput<typeof pageSocketMessageSchema>,
   { type: "update" }

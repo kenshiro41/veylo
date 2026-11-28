@@ -40,9 +40,7 @@ export interface Env {
   AUTH_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 export type Session = NonNullable<Awaited<ReturnType<D1AccountRepository["session"]>>>["session"];
-type SessionDevice = NonNullable<
-  Awaited<ReturnType<D1AccountRepository["session"]>>
->["device"];
+type SessionDevice = NonNullable<Awaited<ReturnType<D1AccountRepository["session"]>>>["device"];
 export type AppEnv = {
   Bindings: Env;
   Variables: {

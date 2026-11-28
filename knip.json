@@ -27,10 +27,12 @@
       "ignoreDependencies": ["undici"]
     },
     "apps/web": {
+      "storybook": {
+        "config": ["storybook/main.ts"]
+      },
       "entry": [
         "src/router.tsx",
         "src/server.ts",
-        "storybook/main.ts",
         "storybook/preview.tsx",
         "storybook/vite.config.ts",
         "storybook/playwright.config.ts",
