@@ -88,13 +88,15 @@ export async function bumpHistoryEpochInMeta(
   return next;
 }
 
-export async function confirmRevisionRecord(
-  revisionsTable: EntityTable<LocalRevision, "id">,
-  metaTable: EntityTable<{ key: string; value: unknown }, "key">,
+export async function writeConfirmedRevisionRecord(
+  tables: {
+    revisions: EntityTable<LocalRevision, "id">;
+    meta: EntityTable<{ key: string; value: unknown }, "key">;
+  },
+  known: LocalRevision | undefined,
   item: EncryptedItem,
   version: number,
 ): Promise<void> {
-  const known = await revisionsTable.get(item.revisionId);
   const next = withHistoryOrder({
     ...known,
     id: item.revisionId,
@@ -102,10 +104,22 @@ export async function confirmRevisionRecord(
     item,
     version,
   });
-  await revisionsTable.put(next);
+  await tables.revisions.put(next);
   if (known && !sameHistoryOrder(known.historyOrder, next.historyOrder)) {
-    await bumpHistoryEpochInMeta(metaTable, item.id);
+    await bumpHistoryEpochInMeta(tables.meta, item.id);
   }
+}
+
+export async function confirmRevisionRecord(
+  tables: {
+    revisions: EntityTable<LocalRevision, "id">;
+    meta: EntityTable<{ key: string; value: unknown }, "key">;
+  },
+  item: EncryptedItem,
+  version: number,
+): Promise<void> {
+  const known = await tables.revisions.get(item.revisionId);
+  await writeConfirmedRevisionRecord(tables, known, item, version);
 }
 
 export async function acknowledgeRevisionRecords(

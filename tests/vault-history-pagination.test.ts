@@ -1,13 +1,24 @@
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
-import { history, lockVault, openVault, resolve, save } from "@/application/vault.client";
+import {
+  history,
+  lockVault,
+  openVault,
+  resolve,
+  save,
+  syncNow,
+  useVault,
+} from "@/application/vault.client";
 import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { encryptItem } from "../packages/crypto/src/index";
-import { type Mutation, type SyncEvent } from "../packages/shared/src/index";
+import { mutationSchema, type Mutation, type SyncEvent } from "../packages/shared/src/index";
 import { withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
-import { syncEvent } from "./fixtures/encrypted";
+import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
@@ -327,53 +338,67 @@ it("resets stale history cursor and preserves localOrder/baseVersion when manual
   expect(after2.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
 });
 
-it("resets stale history cursor and preserves localOrder/baseVersion when automatic conflict merge confirms an existing draft", async () => {
+it("resets stale history cursor and preserves localOrder/baseVersion when production automatic conflict merge confirms an existing draft", async () => {
   const item = createItem();
   await save({ ...item, title: "draft-A" });
   const revA = requireValue(await currentDb().items.get(item.id)).item;
   await save({ ...item, title: "draft-B" });
 
-  const transport = {
-    async push() {
-      throw new ApiError(409, { item: revA, version: 1 });
-    },
-  };
-  await synchronize(currentDb(), transport);
-
+  // Read page 1 before automatic merge -> gets draft-B with epoch 0 cursor.
   const page1 = await history(item.id, { limit: 1 });
+  expect(page1.reset).toBe(false);
+  expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
   const staleCursor = requireValue(page1.nextCursor);
 
-  // Simulate automatic mergeConflict commit path (confirmRevision + save merged revision in one tx).
-  const store = currentDb();
-  const conflict = requireValue(await store.conflicts.get(item.id));
-  const vault = initial.bundle.vaults[0];
-  const key = requireValue(initial.keys.get(vault.id));
-  const merged = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "merged-AB" });
-  await store.transaction(
-    "rw",
-    [store.items, store.queue, store.conflicts, store.revisions, store.meta],
-    async () => {
-      const current = await store.items.get(item.id);
-      await store.items.put({
-        id: item.id,
-        item: conflict.remote,
-        version: conflict.version,
-        ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
-      });
-      await store.confirmRevision(conflict.remote, conflict.version);
-      await store.save(merged);
-      await store.conflicts.delete(item.id);
-    },
+  // Trigger real production syncNow() -> 409 with remote = existing draft-A (v1) -> mergeConflict -> saveMergedConflict.
+  // Fail the retry push (baseVersion=1) with 503 so acknowledge() never runs and epoch bump comes strictly from saveMergedConflict.
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  useVault.setState({ session: testSession() });
+  let pushCalls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/sync") {
+        pushCalls++;
+        const mutation = v.parse(mutationSchema, jsonBody(init));
+        if (mutation.baseVersion === 0) {
+          return Response.json({ item: revA, version: 1 }, { status: 409 });
+        }
+        return Response.json({ error: "temporary" }, { status: 503 });
+      }
+      return syncPullResponse(path, []);
+    }),
   );
+  try {
+    await expect(syncNow()).rejects.toThrow();
+  } finally {
+    onlineSpy.mockRestore();
+  }
 
-  expect(await store.revisions.get(revA.revisionId)).toMatchObject({
+  expect(pushCalls).toBe(2);
+  expect(await currentDb().conflicts.count()).toBe(0);
+  expect(await currentDb().revisions.get(revA.revisionId)).toMatchObject({
     version: 1,
     baseVersion: 0,
     localOrder: 1,
   });
 
-  const resetPage = await history(item.id, { limit: 2, cursor: staleCursor });
-  expect(resetPage.reset).toBe(true);
-  expect(resetPage.items.map((entry) => entry.id)).toEqual([merged.revisionId, revA.revisionId]);
-  expect(resetPage.hasMore).toBe(true);
+  // Walk all pages starting from the stale cursor: page 1 resets and every revision is reachable without loss.
+  const reset1 = await history(item.id, { limit: 1, cursor: staleCursor });
+  expect(reset1.reset).toBe(true);
+  expect(reset1.hasMore).toBe(true);
+  expect(reset1.items[0].item.title).toBe("draft-B");
+
+  const reset2 = await history(item.id, { limit: 1, cursor: requireValue(reset1.nextCursor) });
+  expect(reset2.reset).toBe(false);
+  expect(reset2.hasMore).toBe(true);
+  expect(reset2.items[0].id).toBe(revA.revisionId);
+  expect(reset2.items[0].item.title).toBe("draft-A");
+
+  const reset3 = await history(item.id, { limit: 1, cursor: requireValue(reset2.nextCursor) });
+  expect(reset3.reset).toBe(false);
+  expect(reset3.hasMore).toBe(false);
+  expect(reset3.items[0].item.title).toBe("draft-B");
 });

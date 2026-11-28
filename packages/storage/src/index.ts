@@ -19,6 +19,7 @@ import {
   resolveNextLocalOrder,
   upgradeRevisionsToV3,
   withHistoryOrder,
+  writeConfirmedRevisionRecord,
   type HistoryCursor,
   type LocalRevision,
   type RevisionPage,
@@ -167,7 +168,7 @@ export class LocalStore extends Dexie {
     );
   }
   confirmRevision(item: EncryptedItem, version: number): Promise<void> {
-    return confirmRevisionRecord(this.revisions, this.meta, item, version);
+    return confirmRevisionRecord({ revisions: this.revisions, meta: this.meta }, item, version);
   }
   acknowledgeRevision(itemId: string, revisionId: string, version: number): Promise<void> {
     return acknowledgeRevisionRecords(this.revisions, this.meta, { itemId, revisionId, version });
@@ -246,6 +247,7 @@ export class LocalStore extends Dexie {
         const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
         const applicable = await this.shouldApply(event, current);
         if (!applicable) return;
+        const { known } = applicable;
         const pending = await this.queue
           .where("item.id")
           .equals(event.item.id)
@@ -266,7 +268,12 @@ export class LocalStore extends Dexie {
             ...(current?.localOrder !== undefined ? { localOrder: current.localOrder } : {}),
           });
         }
-        await this.confirmRevision(event.item, event.version);
+        await writeConfirmedRevisionRecord(
+          { revisions: this.revisions, meta: this.meta },
+          known,
+          event.item,
+          event.version,
+        );
         await this.meta.delete(quarantineKey);
       },
     );
