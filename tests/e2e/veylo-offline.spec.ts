@@ -27,7 +27,7 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await expect(page.locator(".bn-editor")).toBeVisible();
   await page.getByLabel("ページタイトル").fill("秘密のプロジェクト");
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("button", { name: /^タグ / }).click();
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("仕事, 個人");
   await page.getByRole("option", { name: "「仕事, 個人」を追加", exact: true }).click();
   await page.getByLabel("ページタイトル").click();

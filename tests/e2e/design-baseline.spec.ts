@@ -1,5 +1,6 @@
 import { expect, type Page, type Request, test } from "@playwright/test";
-import { chooseLocalVault, passkey } from "./veylo.fixture";
+import { prepareSavedSample } from "./ui-regression.fixture";
+import { createVaultOnPage } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
 
@@ -44,13 +45,6 @@ async function loadedAssets(page: Page, tracker: ReturnType<typeof trackAssets>)
   );
 }
 
-async function createBaselineVault(page: Page) {
-  await passkey(page, true);
-  await chooseLocalVault(page);
-  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
-  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-}
-
 async function toggleTheme(page: Page, dark: boolean) {
   await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-mode", dark ? "dark" : "light");
@@ -81,8 +75,8 @@ for (const viewport of [
         contentType: "image/png",
       });
       await toggleTheme(page, false);
-      await createBaselineVault(page);
-      await page.getByLabel("ページタイトル").fill("デザイン検証用メモ");
+      await createVaultOnPage(page);
+      await prepareSavedSample(page, viewport.width <= 960);
       await expect(page.locator(".bn-editor")).toBeVisible();
       await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
       const editor = await loadedAssets(page, tracker);

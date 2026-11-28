@@ -1,0 +1,135 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { type Page, type TestInfo, expect, test } from "@playwright/test";
+import { openSettings } from "./ui-regression.fixture";
+import { createVault, createVaultOnPage, unlockWithRecovery } from "./veylo.fixture";
+
+async function checkAccessibility(
+  page: Page,
+  info: TestInfo,
+  screen: string,
+  theme: "light" | "dark",
+) {
+  await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
+  const result = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  await info.attach(screen, {
+    body: JSON.stringify({ violations: result.violations, incomplete: result.incomplete }, null, 2),
+    contentType: "application/json",
+  });
+  expect(result.violations, screen).toEqual([]);
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`アクセシビリティ ${colorScheme}`, () => {
+    test.use({ colorScheme, reducedMotion: "reduce" });
+
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript((theme) => localStorage.setItem("veylo-theme", theme), colorScheme);
+    });
+
+    test("初期画面・入力エラーを検査する", async ({ page }, info) => {
+      await page.goto("/");
+      await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
+      await checkAccessibility(page, info, "gate", colorScheme);
+      const recoveryKey = await createVaultOnPage(page);
+      await page.getByRole("button", { name: "ロック", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+      ).toBeVisible();
+      await unlockWithRecovery(page, "invalid-recovery-key");
+      const alert = page.getByRole("alert");
+      await expect(alert).toBeVisible();
+      await expect(alert).not.toBeEmpty();
+      await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
+      await checkAccessibility(page, info, "validation-error", colorScheme);
+      await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+      await expect(alert).toHaveCount(0);
+      await page.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
+      await page.getByRole("button", { name: "保管庫を解除", exact: true }).press("Enter");
+      await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+    });
+
+    test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
+      await createVault(page);
+      await checkAccessibility(page, info, "editor", colorScheme);
+      const dialog = await openSettings(page);
+      await checkAccessibility(page, info, "settings", colorScheme);
+      await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await context.setOffline(true);
+      try {
+        const status = page.getByRole("button", { name: "オフライン", exact: true });
+        await expect(status).toBeVisible();
+        await checkAccessibility(page, info, "offline", colorScheme);
+      } finally {
+        await context.setOffline(false);
+      }
+    });
+  });
+}
+
+test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元の操作に戻る", async ({
+  page,
+}, info) => {
+  await createVault(page);
+  const trigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "設定とセキュリティ" });
+  await expect(dialog).toBeVisible();
+  const close = dialog.getByRole("button", { name: "閉じる", exact: true });
+  const last = dialog.getByRole("button", { name: "この端末のデータを削除", exact: true });
+  const general = dialog.getByRole("tab", { name: "データとバックアップ", exact: true });
+  const importButton = dialog.getByRole("button", { name: "Notionからインポート", exact: true });
+  const restore = dialog.getByRole("button", { name: "バックアップから復元", exact: true });
+  const recovery = dialog.getByLabel("復旧キーで確認", { exact: true });
+  const backup = dialog.getByRole("button", { name: "バックアップを書き出す", exact: true });
+  const tabOrder = [close, general, importButton, restore, recovery, backup, last];
+  const focused = page.locator(":focus");
+  const inside = dialog.or(dialog.locator(":focus")).and(focused);
+  const initial = dialog
+    .or(dialog.getByRole("heading", { name: "設定とセキュリティ", exact: true }))
+    .or(close)
+    .or(general)
+    .or(importButton)
+    .or(restore)
+    .or(recovery)
+    .or(backup);
+  try {
+    await expect(initial.and(focused)).toHaveCount(1);
+  } finally {
+    await info.attach("initial-dialog-focus", {
+      body: await page.evaluate(() => {
+        const element = document.activeElement;
+        return JSON.stringify({
+          tag: element?.tagName,
+          role: element?.getAttribute("role"),
+          label: element?.getAttribute("aria-label"),
+          id: element?.id,
+        });
+      }),
+      contentType: "application/json",
+    });
+  }
+
+  for (let step = 0; step < tabOrder.length; step++) {
+    if (await close.and(focused).count()) break;
+    await page.keyboard.press("Tab");
+    await expect(inside).toHaveCount(1);
+  }
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  for (const target of tabOrder.slice(1)) {
+    await page.keyboard.press("Tab");
+    await expect(target).toBeFocused();
+  }
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

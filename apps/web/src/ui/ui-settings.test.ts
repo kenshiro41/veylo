@@ -108,7 +108,7 @@ it("isolates rotation and backup secret inputs and discards secrets when leaving
 });
 it("searches page tags, selects multiple existing tags and saves additions and removals", async () => {
   const { a, b } = await workspace();
-  const tags = page.getByRole("button", { name: "タグ", exact: true });
+  const tags = page.getByRole("button", { name: /^タグ / });
   const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
   await tags.click();
   await expect.element(page.getByRole("option", { name: "work", exact: true })).toBeVisible();
@@ -175,7 +175,7 @@ it.each([
     const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
     await save({ ...a, tags });
     const revisions = await currentDb().revisions.count();
-    await page.getByRole("button", { name: "タグ", exact: true }).click();
+    await page.getByRole("button", { name: /^タグ / }).click();
     await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
     await page
       .getByRole("option", {

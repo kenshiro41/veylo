@@ -35,7 +35,11 @@ function matches(label: string, query: string) {
   return label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 }
 
-function SelectTrigger({ role: _role, ...props }: ComponentProps<"button">) {
+function SelectTrigger({
+  role: _role,
+  "aria-autocomplete": _autocomplete,
+  ...props
+}: ComponentProps<"button">) {
   return <button {...props} type="button" />;
 }
 
@@ -109,18 +113,19 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
 export function TagSelect(props: TagProps) {
   const { combobox, query, visible, create, handleCreate } = useTagSelectModel(props);
   const valueId = useId();
+  const selectedText = props.value.join(", ") || "未選択（選択・追加）";
   return (
     <ComboboxProvider store={combobox}>
       <div className={props.className}>
         <ComboboxSelect
           render={<SelectTrigger />}
           className={styles.selectTrigger}
-          aria-label={props.label}
+          aria-label={`${props.label} ${selectedText}`}
           aria-describedby={valueId}
           disabled={props.disabled}
         >
           <span id={valueId} className={styles.selectText}>
-            {props.value.join(", ") || "未選択（選択・追加）"}
+            {selectedText}
           </span>
           <Icon name="chevron" size={13} />
         </ComboboxSelect>

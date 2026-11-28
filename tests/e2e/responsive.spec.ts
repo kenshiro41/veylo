@@ -131,7 +131,7 @@ for (const hasTouch of [false, true]) {
     test("検索欄と選択肢の寸法が入力前後で揃う", async ({ page }) => {
       await createVault(page);
       await checkDropdownSize(page, {
-        trigger: "タグ",
+        trigger: /^タグ /,
         placeholder: "検索・新規追加（カンマ区切り可）",
         query: "はじめに",
         hasTouch,

@@ -8,14 +8,14 @@ it("accepts a corrected 40-character tag at the 20-tag limit and persists it", a
   const tags = Array.from({ length: 19 }, (_, i) => `タグ${i}`);
   await save({ ...a, tags });
   const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("button", { name: /^タグ / }).click();
   await search.fill("あ".repeat(41));
   await page.getByRole("option", { name: `「${"あ".repeat(41)}」を追加`, exact: true }).click();
   await expect
     .element(page.getByRole("alert").filter({ hasText: "タグ名は40文字以内で入力してください。" }))
     .toHaveTextContent("タグ名は40文字以内で入力してください。");
   await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("button", { name: /^タグ / }).click();
   const name = "あ".repeat(40);
   await search.fill(`${name}, タグ0`);
   await page.getByRole("option", { name: `「${name}, タグ0」を追加`, exact: true }).click();
@@ -89,7 +89,7 @@ it("restores focus to the history trigger after dismissing the dialog with Escap
 });
 it("focuses tag search on opening and restores focus after Escape", async () => {
   await workspace();
-  const trigger = page.getByRole("button", { name: "タグ", exact: true });
+  const trigger = page.getByRole("button", { name: /^タグ / });
   await trigger.click();
   await expect.element(page.getByRole("combobox", { name: "タグを検索" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
@@ -99,7 +99,7 @@ it("exposes selected and cleared tags in the trigger accessible description", as
   const { a, b } = await workspace();
   await save({ ...a, tags: [] });
   await save({ ...b, tags: ["タグA", "タグB"] });
-  const trigger = page.getByRole("button", { name: "タグ", exact: true });
+  const trigger = page.getByRole("button", { name: /^タグ / });
   await expect.element(trigger).toHaveAccessibleDescription("未選択（選択・追加）");
   await trigger.click();
   const first = page.getByRole("option", { name: "タグA", exact: true });

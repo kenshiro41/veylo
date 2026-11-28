@@ -28,6 +28,7 @@ import {
   useVault,
   markPageDirty,
 } from "@/application/vault.client";
+import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
@@ -43,6 +44,7 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
         fragment: page.doc.getXmlFragment("body"),
         user: { name: "この端末", color: "#2563eb" },
       },
+      schema: editorSchema,
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
       extensions: [keepColorsOnEnter],
