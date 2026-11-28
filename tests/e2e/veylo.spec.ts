@@ -42,6 +42,8 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
   await expect(editor.getByRole("checkbox", { name: "temporary task", exact: true })).toBeVisible();
   await page.keyboard.press("Home");
   await page.keyboard.press("Shift+End");
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("temporary task");
+  await expect(page.locator(".bn-formatting-toolbar")).toBeVisible();
   await page.keyboard.press("Backspace");
   await expect(empty).toBeVisible();
   await page.keyboard.press("Enter");
