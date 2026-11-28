@@ -26,7 +26,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-function createPreviousBuildFixture(currentClientDir: string) {
+function createSyntheticPreviousGeneration(currentClientDir: string) {
   const previousDir = mkdtempSync(join(tmpdir(), "veylo-pwa-prev-"));
   cpSync(currentClientDir, previousDir, { recursive: true });
   const indexPath = join(previousDir, "index.html");
@@ -243,13 +243,13 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await context.setOffline(false);
 });
 
-test("PWA updates an existing profile from an older build, evicts old caches, applies new CSS, and unlocks offline", async ({
+test("PWA cache generation update evicts old synthetic cache, switches controller, applies new CSS, and unlocks offline", async ({
   browser,
 }) => {
   test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
   const currentClientDir = resolvePath("apps/web/dist/client");
   const { previousDir, currentStylesPath, legacyStylesPath } =
-    createPreviousBuildFixture(currentClientDir);
+    createSyntheticPreviousGeneration(currentClientDir);
   const server = await startSwitchableStaticServer(previousDir);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -293,13 +293,41 @@ test("PWA updates an existing profile from an older build, evicts old caches, ap
     await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.getRegistration();
       if (!registration) throw new Error("Expected an active service worker registration");
+      const updateFound = new Promise<ServiceWorker>((resolveFound, rejectFound) => {
+        if (registration.installing) {
+          resolveFound(registration.installing);
+          return;
+        }
+        if (registration.waiting) {
+          resolveFound(registration.waiting);
+          return;
+        }
+        registration.addEventListener(
+          "updatefound",
+          () => {
+            if (registration.installing) resolveFound(registration.installing);
+            else rejectFound(new Error("updatefound fired without an installing worker"));
+          },
+          { once: true },
+        );
+      });
       await registration.update();
-      const pending = registration.installing ?? registration.waiting;
-      if (pending && pending.state !== "installed") {
-        await new Promise<void>((resolveInstall) => {
-          pending.addEventListener("statechange", () => {
-            if (pending.state === "installed" || pending.state === "activated") resolveInstall();
-          });
+      const nextWorker = await updateFound;
+      if (nextWorker.state === "redundant")
+        throw new Error("Updated service worker became redundant during install");
+      if (nextWorker.state !== "installed" && nextWorker.state !== "activated") {
+        await new Promise<void>((resolveInstalled, rejectInstalled) => {
+          const onStateChange = () => {
+            if (nextWorker.state === "installed" || nextWorker.state === "activated") {
+              nextWorker.removeEventListener("statechange", onStateChange);
+              resolveInstalled();
+            } else if (nextWorker.state === "redundant") {
+              nextWorker.removeEventListener("statechange", onStateChange);
+              rejectInstalled(new Error("Updated service worker became redundant before install"));
+            }
+          };
+          nextWorker.addEventListener("statechange", onStateChange);
+          onStateChange();
         });
       }
     });
@@ -309,7 +337,44 @@ test("PWA updates an existing profile from an older build, evicts old caches, ap
     await expect(
       page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
     ).toBeVisible();
-    await expect.poll(async () => page.evaluate(() => caches.keys())).not.toContain(oldCacheName);
+    await page.evaluate(async (evictedCache) => {
+      const registration = await navigator.serviceWorker.ready;
+      const waitActivated = async (worker: ServiceWorker | null) => {
+        if (!worker) return;
+        if (worker.state === "activated") return;
+        if (worker.state === "redundant")
+          throw new Error("Updated service worker became redundant during activation");
+        await new Promise<void>((resolveActivated, rejectActivated) => {
+          const onStateChange = () => {
+            if (worker.state === "activated") {
+              worker.removeEventListener("statechange", onStateChange);
+              resolveActivated();
+            } else if (worker.state === "redundant") {
+              worker.removeEventListener("statechange", onStateChange);
+              rejectActivated(
+                new Error("Updated service worker became redundant during activation"),
+              );
+            }
+          };
+          worker.addEventListener("statechange", onStateChange);
+          onStateChange();
+        });
+      };
+      await waitActivated(registration.installing ?? registration.waiting ?? registration.active);
+      if (registration.waiting) throw new Error("Updated service worker is still waiting");
+      if (!navigator.serviceWorker.controller) {
+        await new Promise<void>((resolveController) => {
+          navigator.serviceWorker.addEventListener("controllerchange", () => resolveController(), {
+            once: true,
+          });
+        });
+      }
+      if (navigator.serviceWorker.controller?.state !== "activated")
+        throw new Error("Controller service worker is not activated");
+      const names = await caches.keys();
+      if (names.includes(evictedCache))
+        throw new Error(`Expected old cache ${evictedCache} to be deleted after activation`);
+    }, oldCacheName);
 
     const newCaches = await page.evaluate(() => caches.keys());
     expect(newCaches).toHaveLength(1);

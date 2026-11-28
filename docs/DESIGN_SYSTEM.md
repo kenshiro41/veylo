@@ -91,7 +91,7 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 
 ### 段階別ロード・遅延読込の実測（SW 無効、`1280px`）
 
-既存ローカル保管庫のロック画面から順に解除・ルート遷移・エディター初回表示・絵文字ピッカー操作・Notion インポート起動を行った際の段階別追加取得（`tests/e2e/design-baseline.spec.ts`）:
+既存ローカル保管庫のロック画面から順に解除・ルート遷移・エディター初回表示・絵文字ピッカー操作・Notion インポート起動を行った際の段階別追加取得（現行版専用 `tests/e2e/design-staged-assets.spec.ts`；基準比較の共通 spec `tests/e2e/design-baseline.spec.ts` とは分離）:
 
 | 段階                                                 | 取得ファイル                                                                                                                                                                                                                 |        JS raw / gzip / Brotli | CSS raw / gzip / Brotli |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------: | ----------------------: |
@@ -100,12 +100,14 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 | 絵文字ピッカー起動 (`emojiDelta`)                    | `emoji-data-JyZ7vmRY.js`, `ja-CsxD3kEL-CvaZrDnL.js`（他 24 ロケールは未読込）                                                                                                                                                |     143,722 / 49,042 / 40,949 |               0 / 0 / 0 |
 | Notion インポート起動 (`notionDelta`)                | `notion-import.client-C4WkP_at.js`                                                                                                                                                                                           |        12,669 / 5,583 / 4,843 |               0 / 0 / 0 |
 
-### 通常 PWA（SW 有効時）の初回導入・更新 precache
+### 通常 PWA（SW 有効時）の precache 対象資産総量とキャッシュ更新
 
 `apps/web/pwa.ts` はオフライン動作要件を満たすため、Service Worker `install` 時に `dist/client` の全 JS/CSS と静的シェル（`/`, `/icon.svg`, `/manifest.webmanifest`）を `veylo-shell-<version>` キャッシュへ precache する。したがって、絵文字ロケールや Notion インポートが利用時のみネットワーク取得となるのは SW 無効時の通常ロードに限られる。
 
-- **初回導入・更新 precache 合計（42 ファイル）**: raw `5,336,418` / gzip `1,712,060` / Brotli `1,467,126`
+以下は precache 対象資産の総量（ファイル群の合計サイズ）であり、実 HTTP 転送量とは区別する（更新時は変更のない immutable `/assets/*` で HTTP キャッシュが再利用され得る）。
+
+- **precache 対象資産総量（42 ファイル）**: raw `5,336,418` / gzip `1,712,060` / Brotli `1,467,126`
   - JS（35 ファイル）: raw `5,266,792` / gzip `1,697,363` / Brotli `1,454,186`
   - CSS（4 ファイル）: raw `66,365` / gzip `13,191` / Brotli `11,710`
   - HTML・静的シェル（3 ファイル）: raw `3,261` / gzip `1,506` / Brotli `1,230`
-- 更新時は `sw.js` のキャッシュ名変更により新キャッシュを構築し、`activate` 時に旧 `veylo-shell-*` キャッシュを削除して新 CSS を適用する（`tests/e2e/pwa.spec.ts` で既存プロファイル更新・旧キャッシュ削除・オフライン解除を検証済み）。
+- `tests/e2e/pwa.spec.ts` では合成世代（CSS ファイル名・マーカーを変更し `renderServiceWorker` で生成）を用いて SW 更新・controller 切替・旧 `veylo-shell-*` キャッシュ削除・新 CSS 適用・オフライン解除の回帰を検証する。実リリース成果物間の互換更新確認はベースブランチと対象コミットの各本番ビルドを用いて別途検証する。
