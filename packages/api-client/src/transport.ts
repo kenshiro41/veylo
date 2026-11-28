@@ -1,5 +1,21 @@
-let turnstileHandler: ((sitekey: string) => Promise<void>) | undefined;
-export function setTurnstileHandler(handler: (sitekey: string) => Promise<void>) {
+export class TurnstileWaitError extends Error {}
+
+export type TurnstileWait =
+  | { kind: "challenge"; signal?: AbortSignal }
+  | {
+      kind: "bounded";
+      signal?: AbortSignal;
+      /** Deadline in the current realm's monotonic performance.now() time base. */
+      deadline: number;
+      /** Wait for explicit user confirmation before starting a new challenge. */
+      manualRetry: boolean;
+    };
+
+export type RequestOptions = AbortSignal | { signal?: AbortSignal; retryDeadline?: number };
+type TurnstileHandler = (sitekey: string, wait: TurnstileWait) => Promise<void>;
+
+let turnstileHandler: TurnstileHandler | undefined;
+export function setTurnstileHandler(handler: TurnstileHandler) {
   turnstileHandler = handler;
   return () => {
     if (turnstileHandler === handler) turnstileHandler = undefined;
@@ -25,6 +41,13 @@ function turnstileChallenge(
     typeof data.sitekey === "string"
   );
 }
+export function isTurnstileFailure(error: unknown) {
+  return (
+    error instanceof TurnstileWaitError ||
+    (error instanceof ApiError && error.status === 403 && turnstileChallenge(error.data))
+  );
+}
+
 async function parseResponseBody(response: Response): Promise<unknown> {
   const text = await response.text();
   try {
@@ -34,13 +57,8 @@ async function parseResponseBody(response: Response): Promise<unknown> {
     return null;
   }
 }
-export async function request(
-  path: string,
-  body?: unknown,
-  method = body === undefined ? "GET" : "POST",
-  signal?: AbortSignal,
-): Promise<unknown> {
-  const init: RequestInit = {
+function requestInit(body: unknown, method: string): RequestInit {
+  return {
     method,
     credentials: "same-origin",
     headers:
@@ -48,23 +66,68 @@ export async function request(
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   };
-  const send = async () => {
-    const timeout = AbortSignal.timeout(30_000);
-    const response = await fetch(`/api${path}`, {
-      ...init,
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    const data = await parseResponseBody(response);
-    return { response, data };
-  };
-  let { response, data } = await send();
-  if (response.status === 403 && turnstileChallenge(data) && turnstileHandler) {
-    await turnstileHandler(data.sitekey);
+}
+
+async function send(path: string, init: RequestInit, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(30_000);
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const data = await parseResponseBody(response);
+  return { response, data };
+}
+
+function requiredSitekey(path: string, { response, data }: Awaited<ReturnType<typeof send>>) {
+  if (path !== "/turnstile/verify" && response.status === 403 && turnstileChallenge(data))
+    return data.sitekey;
+}
+
+function assertWaitDeadline(wait: TurnstileWait) {
+  if (wait.kind === "bounded" && wait.deadline <= performance.now())
+    throw new TurnstileWaitError("登録の安全確認期限が切れました");
+}
+
+function turnstileWait(
+  signal: AbortSignal | undefined,
+  retryDeadline: number | undefined,
+  replayed: boolean,
+): TurnstileWait {
+  if (retryDeadline === undefined) return { kind: "challenge", signal };
+  return { kind: "bounded", signal, deadline: retryDeadline, manualRetry: replayed };
+}
+
+function normalizeOptions(options?: RequestOptions) {
+  return options instanceof AbortSignal ? { signal: options, retryDeadline: undefined } : options;
+}
+
+export async function request(
+  path: string,
+  body?: unknown,
+  method = body === undefined ? "GET" : "POST",
+  options?: RequestOptions,
+): Promise<unknown> {
+  const { signal, retryDeadline } = normalizeOptions(options) ?? {};
+  const init = requestInit(body, method);
+  let result = await send(path, init, signal);
+  let sitekey = requiredSitekey(path, result);
+  let replayed = false;
+  while (sitekey !== undefined) {
+    const handler = turnstileHandler;
+    if (!handler) break;
+    const wait = turnstileWait(signal, retryDeadline, replayed);
     signal?.throwIfAborted();
-    ({ response, data } = await send());
+    assertWaitDeadline(wait);
+    await handler(sitekey, wait);
+    assertWaitDeadline(wait);
+    result = await send(path, init, signal);
+    if (retryDeadline === undefined) break;
+    replayed = true;
+    sitekey = requiredSitekey(path, result);
   }
-  if (!response.ok) throw new ApiError(response.status, data);
-  return data;
+  if (!result.response.ok) throw new ApiError(result.response.status, result.data);
+  return result.data;
 }
 export function get(path: string, signal?: AbortSignal): Promise<unknown> {
   return request(path, undefined, "GET", signal);

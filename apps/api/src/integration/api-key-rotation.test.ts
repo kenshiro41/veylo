@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
@@ -107,8 +108,16 @@ it("issues single-use registration challenges with secure production cookie attr
   env.RP_ID = "vault.example.org";
   accounts.account.mockImplementationOnce(async () => {});
   webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "challenge-value" });
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  accounts.addChallenge.mockImplementationOnce(async () => {
+    clock.mockReturnValue(now + 1000);
+  });
   const response = await call("/auth/register/options", { bundleId: userId });
   expect(response.status).toBe(200);
+  expect(v.parse(v.object({ expiresInMs: v.number() }), await response.json())).toEqual({
+    expiresInMs: 299000,
+  });
   expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
   expect(
     cookies()
@@ -129,6 +138,7 @@ it("issues single-use registration challenges with secure production cookie attr
       userId,
       sessionId: null,
       challenge: "challenge-value",
+      expiresAt: now + 300000,
     }) as unknown,
   );
   expect(webauthn.generateRegistrationOptions).toHaveBeenCalledWith(

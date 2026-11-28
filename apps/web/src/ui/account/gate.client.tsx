@@ -1,8 +1,6 @@
-import { type ChangeEvent, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   useVault,
-  createLocalVault,
-  createSyncedVault,
   generateRecoveryKey,
   connect,
   unlockWithPasskey,
@@ -14,6 +12,7 @@ import {
   closeLocalAccount,
 } from "@/application/vault.client";
 import { SecretForm } from "@/ui/account/gate-secret-form.client";
+import { GateSetupDialog, type Setup } from "@/ui/account/gate-setup.client";
 import {
   GateChoice,
   GateFooter,
@@ -26,9 +25,7 @@ import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approv
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
-import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
-import { Modal } from "@/ui/vault-dialog.client";
 import styles from "@/ui/account/gate.module.css";
 import surface from "@/ui/primitives/surface.module.css";
 
@@ -71,43 +68,16 @@ function subscribeConnection(update: () => void) {
 }
 const isOnline = () => navigator.onLine;
 
-function useGateSetupModel(perform: ReturnType<typeof useAsyncAction>["perform"]) {
-  const [setupKind, setSetupKind] = useState<"local" | "sync" | null>(null);
-  const [newRecoveryKey, setNewRecoveryKey] = useState("");
-  const [passkeyLabel, setPasskeyLabel] = useState("");
-  const startSetup = (kind: "local" | "sync") => {
-    setSetupKind(kind);
-    setNewRecoveryKey(generateRecoveryKey());
+function useGateSetupModel() {
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const openSetup = (kind: Setup["kind"]) => {
+    useVault.setState({ error: "" });
+    setSetup({ kind, recoveryKey: generateRecoveryKey() });
   };
-  const chooseLocal = () => startSetup("local");
-  const chooseSync = () => startSetup("sync");
-  const changePasskeyLabel = (event: ChangeEvent<HTMLInputElement>) =>
-    setPasskeyLabel(event.target.value);
-  const closeSetup = () => {
-    setNewRecoveryKey("");
-    setSetupKind(null);
-    setPasskeyLabel("");
-  };
-  const finishSetup = () => {
-    const label = passkeyLabel.trim() || undefined;
-    return perform(
-      () =>
-        setupKind === "local"
-          ? createLocalVault(newRecoveryKey, { passkeyName: label, accountLabel: label })
-          : createSyncedVault(newRecoveryKey, label, label),
-      "",
-      closeSetup,
-    );
-  };
-  return {
-    newRecoveryKey,
-    passkeyLabel,
-    changePasskeyLabel,
-    chooseLocal,
-    chooseSync,
-    closeSetup,
-    finishSetup,
-  };
+  const chooseLocal = () => openSetup("local");
+  const chooseSync = () => openSetup("sync");
+  const closeSetup = () => setSetup(null);
+  return { setup, chooseLocal, chooseSync, closeSetup };
 }
 
 function useGateModel(focusInitialHeading: boolean) {
@@ -130,9 +100,13 @@ function useGateModel(focusInitialHeading: boolean) {
     setFocusOnMount(true);
   }
   const action = useAsyncAction();
-  const setup = useGateSetupModel(action.perform);
+  const setup = useGateSetupModel();
   const navigate = (next: "main" | "choose" | "recover") => setView(next);
   const back = () => navigate("main");
+  const leaveIncomplete = () => {
+    setup.closeSetup();
+    back();
+  };
   const signIn = () => action.perform(() => connect("login"));
   const unlockPasskey = () => action.perform(unlockWithPasskey);
   const choose = () => navigate("choose");
@@ -154,6 +128,7 @@ function useGateModel(focusInitialHeading: boolean) {
     view,
     focusOnMount,
     ...setup,
+    leaveIncomplete,
     action,
     back,
     signIn,
@@ -217,16 +192,7 @@ export default function Gate({
 }) {
   const model = useGateModel(focusInitialHeading);
   const approvalNotice = useVault((state) => state.approvalNotice);
-  const {
-    step,
-    view,
-    newRecoveryKey,
-    passkeyLabel,
-    changePasskeyLabel,
-    action,
-    closeSetup,
-    finishSetup,
-  } = model;
+  const { step, view, setup, action, closeSetup, leaveIncomplete } = model;
   const viewKey = view === "main" ? step : view;
   const optionProps = step === "pending-logout" ? null : gateOptionProps(model, onRestore);
   return (
@@ -241,30 +207,15 @@ export default function Gate({
         </section>
         <GateFooter />
       </main>
-      {newRecoveryKey && (
-        <Modal title="復旧キーを保管してください" close={closeSetup}>
-          <p>パスキーを失ったときに、保存済みのデータを開くために使います。</p>
-          <code className={styles.recoveryKey} data-testid="recovery-key">
-            {newRecoveryKey}
-          </code>
-          <Field label="パスキーの表示名（任意）">
-            <input
-              value={passkeyLabel}
-              onChange={changePasskeyLabel}
-              placeholder="例: 仕事用メモ / 自宅PC"
-              maxLength={100}
-              disabled={action.busy}
-            />
-          </Field>
-          <Button
-            label="保管したのでパスキーを設定"
-            variant="primary"
-            busy={action.busy}
-            onClick={finishSetup}
-          />
-        </Modal>
+      {setup && (
+        <GateSetupDialog
+          setup={setup}
+          action={action}
+          close={closeSetup}
+          leaveIncomplete={leaveIncomplete}
+        />
       )}
-      {showError && !newRecoveryKey && <ErrorNotice />}
+      {showError && !setup && <ErrorNotice />}
     </div>
   );
 }

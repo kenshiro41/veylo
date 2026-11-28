@@ -4,7 +4,12 @@ import {
   saveAccountLabel,
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
-import { registerPasskey, withSessionChange } from "@/application/account/passkeys.client";
+import {
+  type RegistrationControl,
+  RegistrationIncompleteError,
+  registerPasskey,
+  withSessionChange,
+} from "@/application/account/passkeys.client";
 import {
   commitDeviceIdentity,
   createSelfDeviceGrant,
@@ -52,11 +57,34 @@ export class VaultCreation {
     this.runtime.lockChannel?.postMessage("session");
   };
 
-  createSyncedVault = async (recoveryKey: string, passkeyName?: string, accountLabel?: string) => {
+  createSyncedVault = async (
+    recoveryKey: string,
+    passkeyName?: string,
+    accountLabel?: string,
+    control?: RegistrationControl,
+  ) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
-    await withSessionChange(() =>
-      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName, accountLabel)),
-    );
+    const progress = { registered: false };
+    try {
+      await withSessionChange(
+        () =>
+          this.createInitialVault(async () => {
+            control?.signal?.throwIfAborted();
+            const result = await this.registerNewVault(
+              recoveryKey,
+              passkeyName,
+              accountLabel,
+              control,
+            );
+            progress.registered = true;
+            return result;
+          }),
+        control?.signal,
+      );
+    } catch (error) {
+      if (progress.registered) throw new RegistrationIncompleteError("registered");
+      throw error;
+    }
     this.runtime.lockChannel?.postMessage("session");
     this.actions().syncInBackground();
   };
@@ -95,8 +123,14 @@ export class VaultCreation {
     }
   }
 
-  private async registerNewVault(recoveryKey: string, passkeyName?: string, accountLabel?: string) {
+  private async registerNewVault(
+    recoveryKey: string,
+    passkeyName?: string,
+    accountLabel?: string,
+    control?: RegistrationControl,
+  ) {
     const initial = await setupVault(recoveryKey);
+    let registered = false;
     try {
       const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
       const prfState = { enabled: false };
@@ -125,7 +159,9 @@ export class VaultCreation {
           };
         },
         passkeyName,
+        { kind: "new-vault", ...control },
       );
+      registered = true;
       if (session.userId !== initial.bundle.id || !session.approved)
         throw new Error("登録したアカウントを確認できませんでした");
       const localPasskey = prfState.enabled
@@ -143,6 +179,7 @@ export class VaultCreation {
       };
     } catch (error) {
       initial.keys.clear();
+      if (registered) throw new RegistrationIncompleteError("registered");
       throw error;
     } finally {
       initial.vakBytes.fill(0);

@@ -371,6 +371,7 @@ export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSche
 export const registerOptionsResponseSchema = checkedLooseObject({
   ...registrationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
+  expiresInMs: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
 export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
 export const reauthOptionsResponseSchema = checkedLooseObject({
