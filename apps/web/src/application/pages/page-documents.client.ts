@@ -83,7 +83,12 @@ export async function resolveVisibleRow(
     .sortBy("version");
   const confirmed = revisions.at(-1);
   if (confirmed?.version !== undefined)
-    return { id: row.id, item: confirmed.item, version: confirmed.version };
+    return {
+      id: row.id,
+      item: confirmed.item,
+      version: confirmed.version,
+      localOrder: row.localOrder,
+    };
 }
 
 export function sameItemShape(previous: Item | undefined, next: Item | undefined) {

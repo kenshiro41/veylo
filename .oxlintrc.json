@@ -296,6 +296,12 @@
       "rules": {
         "unicorn/filename-case": "error"
       }
+    },
+    {
+      "files": ["packages/storage/src/revisions.ts"],
+      "rules": {
+        "unicorn/no-array-reverse": "off"
+      }
     }
   ]
 }
