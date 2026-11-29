@@ -85,6 +85,30 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(menu).toBeFocused();
     });
 
+    test("設定ダイアログを開いたまま画面幅を変更しても現在の操作へ復帰する", async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await createVault(page);
+      const menu = page.getByRole("button", { name: "メニュー", exact: true });
+      const settingsTrigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+      const settings = await openSettings(page);
+      await page.setViewportSize({ width: 961, height: 844 });
+      await expect(settings).toBeVisible();
+      await checkAccessibility(page, info, "resized-desktop-settings", colorScheme);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(settingsTrigger).toBeFocused();
+      await settingsTrigger.press("Enter");
+      await expect(settings).toBeVisible();
+      await page.setViewportSize({ width: 960, height: 844 });
+      await expect(settings).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+    });
+
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await checkAccessibility(page, info, "editor", colorScheme);
