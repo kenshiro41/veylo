@@ -1,12 +1,11 @@
-import { ClientOnly, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { Brand } from "@/ui/brand.client";
 import styles from "@/ui/not-found.module.css";
 import buttonStyles from "@/ui/primitives/button.module.css";
 
-function NotFoundContent({ dark = false }: { dark?: boolean }) {
+export function NotFoundPage() {
   return (
-    <main className={`${dark ? "app dark" : "app"} ${styles.page}`}>
+    <main className={styles.page}>
       <div className={styles.content}>
         <Brand />
         <p className={styles.code}>404</p>
@@ -19,18 +18,5 @@ function NotFoundContent({ dark = false }: { dark?: boolean }) {
         </Link>
       </div>
     </main>
-  );
-}
-
-function ThemedNotFound() {
-  const [dark] = useState(() => localStorage.getItem("veylo-theme") === "dark");
-  return <NotFoundContent dark={dark} />;
-}
-
-export function NotFoundPage() {
-  return (
-    <ClientOnly fallback={<NotFoundContent />}>
-      <ThemedNotFound />
-    </ClientOnly>
   );
 }
