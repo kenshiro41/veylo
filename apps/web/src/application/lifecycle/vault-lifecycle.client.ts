@@ -359,11 +359,6 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
   }
 
-  private async drainAndFinishLock(keepEditor: boolean) {
-    await this.runtime.drainStorageWork();
-    await this.finishLock(keepEditor);
-  }
-
   private finishLock(keepEditor: boolean) {
     const unsaved = this.runtime.dirtyPages.size;
     this.runtime.generation++;
@@ -391,24 +386,11 @@ export class VaultLifecycle {
     return release;
   }
 
-  private trackLocking(task: Promise<void>) {
-    const prior = this.runtime.locking;
-    const tracked = (prior ? prior.catch(() => {}).then(() => task) : task).finally(() => {
-      if (this.runtime.locking === tracked) this.runtime.locking = undefined;
-    });
-    this.runtime.locking = tracked;
-    return tracked;
-  }
-
   lockVault = (keepEditor = false, broadcast = true): Promise<void> => {
     this.runtime.lockGeneration++;
     this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush"));
-    if (!this.runtime.hasPendingWrites && !this.runtime.locking) {
-      const release = this.finishLock(keepEditor);
-      return release ? this.trackLocking(release) : Promise.resolve();
-    }
-    return this.trackLocking(this.drainAndFinishLock(keepEditor));
+    return this.actions().runTeardown(() => this.finishLock(keepEditor));
   };
 }

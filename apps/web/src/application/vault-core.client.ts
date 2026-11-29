@@ -322,6 +322,27 @@ export class VaultCore {
       if (this.runtime.transition === tracker) this.runtime.transition = undefined;
     }
   };
+  runTeardown = (work: () => Promise<void> | void): Promise<void> => {
+    const prior = this.runtime.locking;
+    if (!prior && !this.runtime.hasPendingWrites) {
+      const result = work();
+      if (!result) return Promise.resolve();
+      const tracked = result.finally(() => {
+        if (this.runtime.locking === tracked) this.runtime.locking = undefined;
+      });
+      this.runtime.locking = tracked;
+      return tracked;
+    }
+    const execute = async () => {
+      if (this.runtime.hasPendingWrites) await this.runtime.drainStorageWork();
+      await work();
+    };
+    const tracked = (prior ? prior.catch(() => {}).then(execute) : execute()).finally(() => {
+      if (this.runtime.locking === tracked) this.runtime.locking = undefined;
+    });
+    this.runtime.locking = tracked;
+    return tracked;
+  };
   acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
   holdsEditorLock = (owner: symbol | null) => this.editorLock.holdsOwner(owner);
   retainEditor = (epoch: number) => this.editorLock.retain(epoch);

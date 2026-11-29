@@ -217,13 +217,17 @@ export class VaultRotation {
     await this.runtime.writes;
     this.actions().assertSaved();
     this.assertSameScope(epoch, accountEpoch);
+    const hadHeldLock = this.runtime.editorLock.status === "held";
     epoch++;
     await this.lockVault(true);
     await this.actions().runLifecycleTransition(epoch, async () => {
       this.assertSameScope(epoch, accountEpoch);
-      set({ phase: "loading" });
+      let lockOwner: symbol | null = null;
       let opened: Unlocked | undefined;
       try {
+        lockOwner = await this.actions().acquireEditor(epoch);
+        this.assertSameScope(epoch, accountEpoch);
+        set({ phase: "loading" });
         const res = await this.executeRotationStep({
           store,
           bundle,
@@ -260,7 +264,7 @@ export class VaultRotation {
         await this.actions().syncNow();
         this.assertSameScope(epoch, accountEpoch);
       } catch (error) {
-        await this.clearFailedRotation(epoch, opened, error);
+        await this.clearFailedRotation(epoch, opened, error, hadHeldLock || Boolean(lockOwner));
         set({
           bundle:
             accountEpoch === this.runtime.accountGeneration ? await store.bundle() : undefined,
@@ -275,13 +279,18 @@ export class VaultRotation {
     });
   };
 
-  private async clearFailedRotation(epoch: number, opened: Unlocked | undefined, error: unknown) {
+  private async clearFailedRotation(
+    epoch: number,
+    opened: Unlocked | undefined,
+    error: unknown,
+    ownsLock: boolean,
+  ) {
     opened?.clear();
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    await this.actions().releaseEditor();
+    if (ownsLock) await this.actions().releaseEditor();
   }
 }

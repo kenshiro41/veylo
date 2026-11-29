@@ -68,7 +68,6 @@ export class VaultAccountLogout {
   }
 
   private clearSocketsAndKeys() {
-    this.runtime.lockGeneration++;
     this.runtime.generation++;
     this.runtime.sessionGeneration++;
     this.clearPendingPasskey();
@@ -89,53 +88,48 @@ export class VaultAccountLogout {
     this.actions().clearPages();
   }
 
-  private trackTeardown(task: Promise<void>) {
-    const prior = this.runtime.locking;
-    const tracked = (prior ? prior.catch(() => {}).then(() => task) : task).finally(() => {
-      if (this.runtime.locking === tracked) this.runtime.locking = undefined;
+  private setLockedState(pendingLogout: boolean) {
+    const state = useVault.getState();
+    set({
+      phase: state.bundle || state.pendingKeys ? "locked" : "setup",
+      session: null,
+      items: [],
+      uncachedPages: new Set(),
+      selected: null,
+      conflicts: 0,
+      workspaces: [],
+      workspaceId: null,
+      approvalRequest: undefined,
+      approvalNotice: undefined,
+      revocationRotation: undefined,
+      syncStatus: "この端末に保存",
+      pendingLogout,
+      error: "",
     });
-    this.runtime.locking = tracked;
-    return tracked;
+    window.dispatchEvent(new Event("veylo:locked"));
   }
 
-  private cancelDrainAndRelease(afterDrain?: () => void) {
+  private teardown(keepEditor: boolean, applyState: () => void) {
     this.runtime.lockGeneration++;
+    const epoch = this.runtime.lockGeneration;
     if (useVault.getState().phase === "open") window.dispatchEvent(new Event("veylo:flush"));
-    return this.trackTeardown(
-      (async () => {
-        if (this.runtime.hasPendingWrites) await this.runtime.drainStorageWork();
-        this.clearSocketsAndKeys();
-        afterDrain?.();
-        await this.actions().releaseEditor();
-      })(),
-    );
+    return this.actions().runTeardown(() => {
+      this.clearSocketsAndKeys();
+      applyState();
+      if (keepEditor) {
+        this.actions().retainEditor(epoch);
+        return;
+      }
+      return this.actions().releaseEditor();
+    });
   }
 
   private teardownToLocked(pendingLogout: boolean) {
-    return this.cancelDrainAndRelease(() => {
-      const state = useVault.getState();
-      set({
-        phase: state.bundle || state.pendingKeys ? "locked" : "setup",
-        session: null,
-        items: [],
-        uncachedPages: new Set(),
-        selected: null,
-        conflicts: 0,
-        workspaces: [],
-        workspaceId: null,
-        approvalRequest: undefined,
-        approvalNotice: undefined,
-        revocationRotation: undefined,
-        syncStatus: "この端末に保存",
-        pendingLogout,
-        error: "",
-      });
-      window.dispatchEvent(new Event("veylo:locked"));
-    });
+    return this.teardown(false, () => this.setLockedState(pendingLogout));
   }
 
   private teardownToSetup() {
-    return this.cancelDrainAndRelease(() => {
+    return this.teardown(false, () => {
       this.runtime.closeStore();
       set(emptyVaultState(hasLocalOnlyAccount()));
       window.dispatchEvent(new Event("veylo:locked"));
@@ -248,22 +242,39 @@ export class VaultAccountLogout {
     await this.runtime.initializing;
     await withSessionChange(async () => {
       const { accountId, needsServerLogout } = this.resolveLogoutTarget();
-      await this.cancelDrainAndRelease();
-      await this.runtime.syncDone?.catch(() => {});
-      const serverPending = await this.attemptBestEffortServerLogout(needsServerLogout);
-      if (accountId) {
-        this.runtime.lockChannel?.postMessage({ type: "delete-local", accountId });
-        this.runtime.closeStore();
-        await deleteAccountStore(accountId);
-        removeAccountRecord(accountId);
-        setPendingLogout(serverPending ? accountId : null);
-      } else {
-        this.runtime.closeStore();
-        if (!serverPending) setPendingLogout(null);
+      const heldBefore = this.runtime.editorLock.status === "held";
+      const targetEpoch = this.runtime.lockGeneration;
+      let acquiredOwner: symbol | null = null;
+      if (!heldBefore) {
+        acquiredOwner = await this.actions().acquireEditor(targetEpoch);
       }
-      set(emptyVaultState(hasLocalOnlyAccount()));
-      if (serverPending) set({ pendingLogout: true });
-      window.dispatchEvent(new Event("veylo:locked"));
+      try {
+        await this.teardown(true, () => this.setLockedState(false));
+        const epoch = this.runtime.lockGeneration;
+        await this.actions().runLifecycleTransition(epoch, async () => {
+          const extraOwner = await this.actions().acquireEditor(epoch);
+          if (extraOwner) acquiredOwner = extraOwner;
+          await this.runtime.trackStorageWork(async () => {
+            await this.runtime.syncDone?.catch(() => {});
+            const serverPending = await this.attemptBestEffortServerLogout(needsServerLogout);
+            if (accountId) {
+              this.runtime.lockChannel?.postMessage({ type: "delete-local", accountId });
+              this.runtime.closeStore();
+              await deleteAccountStore(accountId);
+              removeAccountRecord(accountId);
+              setPendingLogout(serverPending ? accountId : null);
+            } else {
+              this.runtime.closeStore();
+              if (!serverPending) setPendingLogout(null);
+            }
+            set(emptyVaultState(hasLocalOnlyAccount()));
+            if (serverPending) set({ pendingLogout: true });
+            window.dispatchEvent(new Event("veylo:locked"));
+          });
+        });
+      } finally {
+        await this.actions().releaseEditor(heldBefore ? undefined : (acquiredOwner ?? undefined));
+      }
     });
   };
 

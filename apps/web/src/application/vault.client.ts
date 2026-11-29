@@ -157,6 +157,7 @@ const actions: VaultActions = {
   watchDevices: coreActions.watchDevices,
   clearPages: coreActions.clearPages,
   runLifecycleTransition: coreActions.runLifecycleTransition,
+  runTeardown: coreActions.runTeardown,
   acquireEditor: coreActions.acquireEditor,
   holdsEditorLock: coreActions.holdsEditorLock,
   retainEditor: coreActions.retainEditor,

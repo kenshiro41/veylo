@@ -633,3 +633,110 @@ it("keeps veylo-editor held during pending saveKeyBundle commit when lockVault i
   expect(useVault.getState().phase).toBe("locked");
   expect(await isEditorLockAvailable()).toBe(true);
 });
+
+it("rejects deleteLocalData when an external holder owns veylo-editor and keeps DB, outbox, and registry intact", async () => {
+  const recovery = await createOpenedLocalVault();
+  const accountId = requireValue(useVault.getState().accountId);
+  const item = createItem();
+  item.title = "must survive rejected delete";
+  await save(item);
+  const queueCount = await requireValue(activeStore()).queue.count();
+  await lockVault();
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+  try {
+    await expect(deleteLocalData()).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(await accountStoreExists(accountId)).toBe(true);
+    expect(readAccountRegistry().accounts.some((entry) => entry.id === accountId)).toBe(true);
+    expect(await isEditorLockAvailable()).toBe(false);
+  } finally {
+    external.release();
+    await external.done;
+  }
+
+  expect(await requireValue(activeStore()).queue.count()).toBe(queueCount);
+  await openVault(recovery);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "must survive rejected delete",
+  );
+});
+
+it("holds veylo-editor and transitions out of open across the entire deleteLocalData DB deletion window", async () => {
+  const recovery = await createOpenedLocalVault();
+  const accountId = requireValue(useVault.getState().accountId);
+  const item = createItem();
+  await save(item);
+
+  // Intercept indexedDB.deleteDatabase to pause right during DB deletion.
+  const deleteStarted = createDeferred();
+  const deleteGate = createDeferred();
+  const originalDeleteDb = indexedDB.deleteDatabase.bind(indexedDB);
+  vi.spyOn(indexedDB, "deleteDatabase").mockImplementationOnce((name) => {
+    deleteStarted.resolve();
+    const request = originalDeleteDb(name);
+    const originalAdd = request.addEventListener.bind(request);
+    let heldSuccess: EventListenerOrEventListenerObject | null = null;
+    Object.defineProperty(request, "onsuccess", {
+      configurable: true,
+      set(handler: ((this: IDBOpenDBRequest, ev: Event) => unknown) | null) {
+        if (!handler) return;
+        heldSuccess = handler;
+        deleteGate.promise
+          .then(() => {
+            if (typeof heldSuccess === "function") heldSuccess.call(request, new Event("success"));
+            return true;
+          })
+          .catch(() => {});
+      },
+      get() {
+        return heldSuccess;
+      },
+    });
+    originalAdd("error", () => {});
+    return request;
+  });
+
+  const deleting = deleteLocalData();
+  await deleteStarted.promise;
+
+  // During DB deletion: phase must not be open and veylo-editor must stay held against external contexts.
+  expect(useVault.getState().phase).not.toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  deleteGate.resolve();
+  await deleting;
+
+  expect(useVault.getState().phase).toBe("setup");
+  expect(await isEditorLockAvailable()).toBe(true);
+  expect(await accountStoreExists(accountId)).toBe(false);
+  expect(readAccountRegistry().accounts.some((entry) => entry.id === accountId)).toBe(false);
+  expect(recovery).toBeTruthy();
+});
+
+it("rejects rotate when an external holder owns veylo-editor and leaves stored bundle and items unchanged", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  item.title = "untouched by rejected rotate";
+  await save(item);
+  const store = requireValue(activeStore());
+  const bundleBefore = JSON.stringify(await store.bundle());
+  const vaultId = requireValue(useVault.getState().bundle).vaults[0].id;
+  await lockVault();
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+  try {
+    await expect(rotate(vaultId, generateRecoveryKey())).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(JSON.stringify(await store.bundle())).toBe(bundleBefore);
+    expect(await isEditorLockAvailable()).toBe(false);
+  } finally {
+    external.release();
+    await external.done;
+  }
+
+  await openVault(recovery);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "untouched by rejected rotate",
+  );
+});
