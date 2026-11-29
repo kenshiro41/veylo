@@ -115,9 +115,8 @@ it("retains the device connection without a screen and replays pending status on
   mount();
   expect(sockets).toHaveLength(connections);
   expect(socket.close).not.toHaveBeenCalled();
-  await expect
-    .poll(() => queryClient.getQueryState(queryKeys.devices(session.userId, session.deviceId))?.status)
-    .toBe("success");
+  const queryKey = queryKeys.devices(session.userId, session.deviceId);
+  await expect.poll(() => queryClient.getQueryState(queryKey)?.status).toBe("success");
   flushSync(() => Vault.useVault.setState({ phase: "locked" }));
   expect(socket.close).toHaveBeenCalledOnce();
 });
