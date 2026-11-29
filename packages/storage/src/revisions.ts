@@ -1,7 +1,7 @@
 import { Dexie, type EntityTable, type Transaction } from "dexie";
 import { type EncryptedItem } from "@veylo/shared";
 
-export type HistoryOrderKey = [
+type HistoryOrderKey = [
   itemId: string,
   version: number,
   pending: 0 | 1,
@@ -25,7 +25,7 @@ export interface LocalRevision {
   historyOrder: HistoryOrderKey;
 }
 
-export type LocalRevisionInput = Omit<LocalRevision, "historyOrder">;
+type LocalRevisionInput = Omit<LocalRevision, "historyOrder">;
 
 export interface RevisionPage {
   revisions: LocalRevision[];
@@ -34,7 +34,7 @@ export interface RevisionPage {
   reset: boolean;
 }
 
-export function historyEpochKey(itemId: string): string {
+function historyEpochKey(itemId: string): string {
   return `history-epoch:${itemId}`;
 }
 
@@ -45,7 +45,7 @@ export function historyEpochKey(itemId: string): string {
  * are all equal (e.g. legacy rows saved in the same millisecond), ordering breaks ties by `id`
  * descending so pagination stays strictly deterministic within a single descending IDB cursor.
  */
-export function computeHistoryOrder(
+function computeHistoryOrder(
   revision: Pick<
     LocalRevision,
     "id" | "itemId" | "item" | "version" | "baseVersion" | "localOrder"
@@ -79,7 +79,7 @@ function sameHistoryOrder(a: HistoryOrderKey, b: HistoryOrderKey): boolean {
   );
 }
 
-export async function bumpHistoryEpochInMeta(
+async function bumpHistoryEpochInMeta(
   metaTable: EntityTable<{ key: string; value: unknown }, "key">,
   itemId: string,
 ): Promise<number> {

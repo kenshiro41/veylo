@@ -1,4 +1,4 @@
-import * as Y from "../../apps/web/node_modules/yjs";
+import * as Y from "yjs";
 import { loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { useVault } from "@/application/vault-state.client";

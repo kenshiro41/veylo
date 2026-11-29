@@ -76,12 +76,10 @@ export const deviceTrustSchema = checkedObject({
 export const recoveryPublicKeySchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
 export const deviceStatusSchema = v.picklist(["pending", "approved", "revoked", "rejected"]);
-export type DeviceStatus = v.InferOutput<typeof deviceStatusSchema>;
 
 export const passkeyDeviceTypeSchema = v.nullable(v.picklist(["singleDevice", "multiDevice"]));
-export type PasskeyDeviceType = v.InferOutput<typeof passkeyDeviceTypeSchema>;
 
-export const deviceProofPurposeSchema = v.picklist([
+const deviceProofPurposeSchema = v.picklist([
   "register",
   "login",
   "reauth",
@@ -127,19 +125,16 @@ export const deviceChallengeSchema = checkedObject({
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type DeviceChallenge = v.InferOutput<typeof deviceChallengeSchema>;
 
 export const passkeyRevokeResponseSchema = checkedObject({
   ok: v.optional(v.literal(true)),
   sessionEnded: v.optional(v.boolean()),
 });
-export type PasskeyRevokeResponse = v.InferOutput<typeof passkeyRevokeResponseSchema>;
 
 export const deviceRecoverResponseSchema = checkedObject({
   approved: v.literal(true),
   revokedOtherDevices: v.boolean(),
 });
-export type DeviceRecoverResponse = v.InferOutput<typeof deviceRecoverResponseSchema>;
 
 export const deviceSocketMessageSchema = checkedVariant("type", [
   v.object({
