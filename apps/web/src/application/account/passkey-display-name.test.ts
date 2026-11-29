@@ -31,6 +31,7 @@ import {
   type KeyBundle,
   type Session,
   idSchema,
+  isRecord,
   keyBundleSchema,
 } from "@veylo/shared";
 import { jsonBody } from "../../../../../tests/fixtures/http";
@@ -88,6 +89,7 @@ function mockDisplayNameServer(initialSession: Session) {
   const displayNameUpdates: { expectedUserId: string; encryptedDisplayName: Envelope }[] = [];
   let onDisplayNameRequest: (() => Promise<void> | void) | undefined;
   let onSpareOptionsRequest: (() => Promise<void> | void) | undefined;
+  let onMeRequest: (() => Promise<Session | undefined> | Session | undefined) | undefined;
   const baseOptions = {
     challenge: "challenge",
     rp: { name: "Veylo", id: "veylo.example" },
@@ -182,7 +184,13 @@ function mockDisplayNameServer(initialSession: Session) {
         return Response.json({ ok: true });
       },
     ],
-    ["/api/me", () => Response.json(state)],
+    [
+      "/api/me",
+      async () => {
+        const override = await onMeRequest?.();
+        return Response.json(override ?? state);
+      },
+    ],
     ["/api/workspaces", () => Response.json([])],
     ["/api/keys", () => Response.json({ bundle, version })],
     [
@@ -237,7 +245,11 @@ function mockDisplayNameServer(initialSession: Session) {
     setOnSpareOptionsRequest: (hook?: () => Promise<void> | void) => {
       onSpareOptionsRequest = hook;
     },
+    setOnMeRequest: (hook?: () => Promise<Session | undefined> | Session | undefined) => {
+      onMeRequest = hook;
+    },
     getBundle: () => bundle,
+    getSession: () => state,
   };
 }
 
@@ -657,4 +669,118 @@ it("survives IDB cache failure after server-confirmed cloud registration", async
   expect(await regStore.meta.get("encryptedDisplayName")).toBeUndefined();
   expect(useVault.getState().accountDisplayName).toBe("登録時IDB失敗");
   failPut.restore();
+});
+
+it("does not roll back newer display name state, IDB cache, or Signal when delayed post-spare GET resolves later", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const signalMock = vi.fn().mockResolvedValue(undefined);
+  installSignalMock(signalMock);
+  const server = mockDisplayNameServer(testSession(true));
+  passkey.registration
+    .mockResolvedValueOnce(prf("cred-race-primary"))
+    .mockResolvedValueOnce(prf("cred-race-spare"));
+  passkey.authentication
+    .mockResolvedValueOnce(prf("cred-race-primary"))
+    .mockResolvedValueOnce(prf("cred-race-spare"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, undefined, "初期A");
+  const bundle = server.getBundle();
+  if (!bundle) throw new Error("bundle missing");
+  const unlockedKeys = await unlock(bundle, recovery);
+  const staleBEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "古いB");
+
+  const delayedMeStarted = Promise.withResolvers<void>();
+  const delayedMeRelease = Promise.withResolvers<Session | undefined>();
+  let meCalls = 0;
+  server.setOnMeRequest(() => {
+    meCalls += 1;
+    // Call 1 is resolveDisplayNameForSparePasskey before /options; Call 2 is post-spare reconcile.
+    if (meCalls === 2) {
+      delayedMeStarted.resolve();
+      return delayedMeRelease.promise;
+    }
+    return undefined;
+  });
+
+  passkey.registration.mockReset();
+  passkey.registration.mockImplementationOnce(async () => {
+    server.setServerEncryptedDisplayName(staleBEnvelope);
+    return prf("cred-race-spare");
+  });
+
+  await addPasskey(undefined, "Spare Delayed Reconcile");
+  await delayedMeStarted.promise;
+
+  // Snapshot the stale B session before the user renames to C.
+  const staleBSession: Session = { ...server.getSession(), encryptedDisplayName: staleBEnvelope };
+
+  // While post-spare GET for B is still in flight, rename to C on this device.
+  expect(await updateAccountDisplayName("新しいC")).toBe("updated");
+  const latestCEnvelope = server.displayNameUpdates.at(-1)?.encryptedDisplayName;
+  expect(latestCEnvelope).toBeDefined();
+
+  // Now release the delayed stale GET returning B and flush microtasks.
+  delayedMeRelease.resolve(staleBSession);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const store = await openAccountStore(bundle.id);
+  expect(useVault.getState().accountDisplayName).toBe("新しいC");
+  expect(useVault.getState().session?.encryptedDisplayName).toEqual(latestCEnvelope);
+  expect((await store.meta.get("encryptedDisplayName"))?.value).toEqual(latestCEnvelope);
+  expect(signalMock).toHaveBeenCalledTimes(1);
+  expect(signalMock).toHaveBeenLastCalledWith({
+    rpId: "veylo.example",
+    userId: encode(new TextEncoder().encode(bundle.id)),
+    name: "新しいC",
+    displayName: "新しいC",
+  });
+});
+
+it("opens a newly created synced vault cleanly when encryptedDisplayName IDB cache write fails", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  mockDisplayNameServer(testSession(true));
+  passkey.registration.mockResolvedValueOnce(prf("cred-create-idb-fail"));
+
+  const idbPutDescriptor = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "put");
+  const originalIdbPut: unknown = idbPutDescriptor?.value;
+  if (typeof originalIdbPut !== "function") throw new Error("IDBObjectStore.prototype.put missing");
+  let rejectedWrites = 0;
+  const idbSpy = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    if (isRecord(value) && value.key === "encryptedDisplayName") {
+      rejectedWrites += 1;
+      throw new DOMException("IDB quota exceeded", "QuotaExceededError");
+    }
+    const req: unknown = Reflect.apply(
+      originalIdbPut,
+      this,
+      key === undefined ? [value] : [value, key],
+    );
+    const isKeyRequest = (val: unknown): val is IDBRequest<IDBValidKey> =>
+      val instanceof IDBRequest;
+    if (!isKeyRequest(req)) throw new Error("unexpected IDBRequest");
+    return req;
+  });
+  closeAccountStore();
+
+  try {
+    const recovery = generateRecoveryKey();
+    await createSyncedVault(recovery, undefined, "新規作成IDB失敗");
+    const accountId = useVault.getState().bundle?.id ?? "";
+    expect(rejectedWrites).toBe(1);
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().accountDisplayName).toBe("新規作成IDB失敗");
+
+    const createdStore = await openAccountStore(accountId);
+    expect((await createdStore.meta.get("bundle"))?.value).toBeDefined();
+    expect((await createdStore.meta.get("userId"))?.value).toBe(accountId);
+    expect(await createdStore.meta.get("encryptedDisplayName")).toBeUndefined();
+  } finally {
+    idbSpy.mockRestore();
+  }
 });

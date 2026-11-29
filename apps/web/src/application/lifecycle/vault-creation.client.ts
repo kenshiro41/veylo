@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { persistRegisteredDisplayName } from "@/application/account/account-display-name.client";
 import {
   extractLocalPasskeyRecord,
   registerLocalPasskey,
@@ -224,18 +225,8 @@ export class VaultCreation {
     devicePair?: DeviceKeyPair;
     localPasskey?: LocalPasskeyRecord;
     accountLabel?: string;
-    encryptedDisplayName?: Envelope;
   }) {
-    const {
-      store,
-      bundle,
-      encrypted,
-      session,
-      devicePair,
-      localPasskey,
-      accountLabel,
-      encryptedDisplayName,
-    } = params;
+    const { store, bundle, encrypted, session, devicePair, localPasskey, accountLabel } = params;
     if (devicePair) await commitDeviceIdentity(store, devicePair);
     await store.transaction(
       "rw",
@@ -249,9 +240,6 @@ export class VaultCreation {
         if (session) {
           await store.meta.put({ key: "userId", value: session.userId });
           await store.meta.put({ key: "keyVersion", value: 1 });
-          if (encryptedDisplayName) {
-            await store.meta.put({ key: "encryptedDisplayName", value: encryptedDisplayName });
-          }
         }
         await store.save(encrypted);
       },
@@ -359,9 +347,12 @@ export class VaultCreation {
         devicePair: result.devicePair,
         localPasskey: result.localPasskey,
         accountLabel: result.accountLabel,
-        encryptedDisplayName: result.encryptedDisplayName,
       });
       this.actions().assertNotLocked(epoch);
+      if (result.session && result.encryptedDisplayName) {
+        await persistRegisteredDisplayName(store, result.encryptedDisplayName);
+        this.actions().assertNotLocked(epoch);
+      }
       return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
     } catch (error) {
       createdKeys?.clear();
