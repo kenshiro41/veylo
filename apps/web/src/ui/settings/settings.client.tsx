@@ -16,7 +16,7 @@ import {
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
-import { type Panel } from "@/ui/panel";
+import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -56,17 +56,19 @@ export default function SettingsPanel({
   initialSection,
   close,
   open,
+  finalFocus,
 }: {
   initialSection: string;
   close: () => void;
   open: (panel: Panel) => void;
+  finalFocus?: PanelFocus;
 }) {
   const { tabs, selectedId, openDevices, reviewRotation } = useSettingsPanelModel(
     initialSection,
     open,
   );
   return (
-    <Modal title="設定とセキュリティ" close={close}>
+    <Modal title="設定とセキュリティ" close={close} finalFocus={finalFocus}>
       <TabProvider store={tabs}>
         <TabList className={styles.tabs} aria-label="設定セクション">
           {settingsSections.map(([id, label]) => (
