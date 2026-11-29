@@ -179,26 +179,50 @@ it("keeps body search and sidebar tags reactive after body and tag updates", asy
   await expect.element(page.getByRole("button", { name: /Page 0/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Page 1/ })).not.toBeInTheDocument();
 });
-it("disables the desktop sync button when offline or unable to retry", () => {
+it("keeps sync details accessible while only allowing available actions", async () => {
   mountWorkspace();
-  const syncButton = container.querySelector<HTMLButtonElement>(
-    '[data-testid="sync-status-button"]',
-  );
-  expect(syncButton).not.toBeNull();
-  expect(syncButton?.disabled).toBe(true);
+  const trigger = page.getByTestId("sync-status-button");
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "同期ステータス" });
+  const action = dialog.getByRole("button", { name: "今すぐ同期" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(action).not.toBeInTheDocument();
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  flushSync(() => {
-    useVault.setState({
-      session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
-      unsaved: 0,
+  try {
+    flushSync(() => {
+      useVault.setState({
+        session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+        unsaved: 0,
+      });
+      window.dispatchEvent(new Event("offline"));
     });
-    window.dispatchEvent(new Event("offline"));
-  });
-  expect(syncButton?.disabled).toBe(true);
-  onlineSpy.mockReturnValue(true);
-  flushSync(() => window.dispatchEvent(new Event("online")));
-  expect(syncButton?.disabled).toBe(false);
-  onlineSpy.mockRestore();
+    await expect.element(dialog.getByText("オフライン", { exact: true })).toBeVisible();
+    await expect.element(action).not.toBeInTheDocument();
+    onlineSpy.mockReturnValue(true);
+    flushSync(() => window.dispatchEvent(new Event("online")));
+    await expect.element(action).toBeEnabled();
+  } finally {
+    onlineSpy.mockRestore();
+  }
+});
+
+it("animates active synchronization and replaces it with an icon-only completion status", async () => {
+  mountWorkspace();
+  const trigger = page.getByTestId("sync-status-button");
+  flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+  const syncing = trigger.element();
+  expect(syncing.textContent).toBe("");
+  expect(syncing.getAttribute("title")).toBe("同期しています…");
+  expect(syncing.getAttribute("data-spinning")).toBe("true");
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "同期ステータス" });
+  await expect.element(dialog.getByText("同期しています…", { exact: true })).toBeVisible();
+  flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+  expect(trigger.element().textContent).toBe("");
+  expect(trigger.element().getAttribute("title")).toBe("同期済み");
+  expect(trigger.element().getAttribute("data-sync-icon")).toBe("check");
+  expect(trigger.element().getAttribute("data-spinning")).toBe("false");
+  await expect.element(dialog.getByText("同期済み", { exact: true })).toBeVisible();
 });
 
 it("keeps the conflict button at least 44px tall inside the compact sync popover", async () => {

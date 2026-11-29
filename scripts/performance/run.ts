@@ -230,7 +230,13 @@ async function loadAndEdit(
   results.push(initialSync);
   await fixture.insert(100, "delta");
   const delta = await measure("deltaSync100", [page], () =>
-    afterPull(page, pulledCursors, () => page.getByTestId("sync-status-button").click()),
+    afterPull(page, pulledCursors, async () => {
+      await page.getByTestId("sync-status-button").click();
+      await page
+        .getByRole("dialog", { name: "同期ステータス" })
+        .getByRole("button", { name: "今すぐ同期", exact: true })
+        .click();
+    }),
   );
   assertPulled("deltaSync100", pulledCursors.size, 100);
   results.push(delta);
@@ -337,7 +343,7 @@ async function realtime(
       await measure("offlineRecovery", [page], async () => {
         await page.context().setOffline(true);
         await edit(page, "offline memo");
-        await expect(page.getByTestId("sync-status-button")).toHaveText("オフライン");
+        await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("オフライン");
         await afterSave(page, fixture, () => page.context().setOffline(false));
         await expect(page.locator(".bn-editor")).toContainText("offline memo");
       }),

@@ -11,6 +11,7 @@ import {
   passkey,
   register,
   unlockPasskey,
+  runSyncStatusAction,
 } from "./veylo.fixture";
 registerFixtureHooks();
 test("メモ編集・階層・検索・暗号化保存・オフライン解除・履歴", async ({ page, context }) => {
@@ -128,8 +129,8 @@ test("同期有効化後はオフラインでもPRFパスキーで保管庫を�
   await passkey(page, true);
   await register(page, recovery);
   await page.getByLabel("ページタイトル").fill("Offline Synced Passkey Note");
-  await page.locator('[data-testid="sync-status-button"]').click();
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await runSyncStatusAction(page);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await context.setOffline(true);
   await expect(
@@ -146,8 +147,8 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   await passkey(page);
   await register(page, recovery);
   await page.getByLabel("ページタイトル").fill("再ログイン後も残るメモ");
-  await page.locator('[data-testid="sync-status-button"]').click();
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await runSyncStatusAction(page);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   const devices = v.parse(v.array(deviceSchema), (await api(page, "/devices")).body);
   expect(await api(page, `/devices/${devices[0].id}/revoke`, {})).toEqual({
     status: 409,
@@ -158,7 +159,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
     await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   }; // End the server session while the open app still believes it is connected.
   expect((await api(page, "/logout", {})).status).toBe(200);
-  await page.locator('[data-testid="sync-status-button"]').click();
+  await runSyncStatusAction(page);
   await expect(page.getByRole("alert")).toContainText("パスキーでログイン");
   await settings();
   for (let attempt = 0; attempt < 2; attempt++) {

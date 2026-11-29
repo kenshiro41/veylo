@@ -25,6 +25,7 @@ import {
   passkey,
   register,
   registerFixtureHooks,
+  runSyncStatusAction,
 } from "./veylo.fixture";
 registerFixtureHooks();
 async function copyPasskey(
@@ -147,7 +148,7 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
   armed = true;
   await page.getByLabel("ページタイトル").fill("Saved after reconnect");
   await expect.poll(() => dropped).toBeDefined();
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   const next = v.parse(pullSchema, (await api(page, `/sync?cursor=${previous}`)).body);
   expect(next.events.map((event) => event.mutationId)).toEqual([dropped]);
   expect(await page.getByLabel("ページタイトル").inputValue()).toBe("Saved after reconnect");
@@ -162,11 +163,8 @@ async function publishEncryptedPage(page: Page) {
     (await api(page, "/auth/register/verify", verification.request().postDataJSON())).status,
   ).toBe(400);
   await page.getByLabel("ページタイトル").fill("Cross-device secret");
-  await page
-    .getByRole("button", { name: /未同期|同期済み|同期を再試行/ })
-    .first()
-    .click();
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await runSyncStatusAction(page);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await expect
     .poll(
       async () => v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events.at(-1)?.item,
@@ -308,8 +306,8 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
   await page.locator(".bn-block-content").filter({ hasText: "shared paragraph:" }).click();
   await page.keyboard.press("End");
   await page.keyboard.type(" first live contribution");
-  await page.locator('[data-testid="sync-status-button"]').click();
-  await expect(page.locator('[data-testid="sync-status-button"]')).toContainText("同期済み");
+  await runSyncStatusAction(page);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await second.setOffline(false);
   for (const device of [page, newPage]) {
     await expect(device.locator(".bn-editor")).toContainText("second offline contribution");
@@ -335,7 +333,7 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
     )
     .toBe(true);
   for (const device of [page, newPage])
-    await expect(device.locator('[data-testid="sync-status-button"]')).toContainText("同期済み");
+    await expect(device.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   const converged = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor; // Wait past the save debounce to detect remote updates being sent back as local edits.
   await page.waitForTimeout(1200);
   expect(v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor).toBe(converged);
@@ -351,9 +349,9 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
       targetPosition: { x: 60, y: 25 },
     });
   await expect(secondTitles).toHaveText(beforeMove.toReversed());
-  await newPage.locator('[data-testid="sync-status-button"]').click();
-  await expect(newPage.locator('[data-testid="sync-status-button"]')).toContainText("同期済み");
-  await page.locator('[data-testid="sync-status-button"]').click();
+  await runSyncStatusAction(newPage);
+  await expect(newPage.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
+  await runSyncStatusAction(page);
   await expect(page.locator('[data-testid="page-link-title"]')).toHaveText(beforeMove.toReversed());
 }
 async function editsOnDifferentPages(first: Page, second: Page) {

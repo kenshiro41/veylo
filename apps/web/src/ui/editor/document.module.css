@@ -1,7 +1,10 @@
 .document {
   width: min(100%, 760px);
   margin-inline: auto;
-  padding: var(--space-6) var(--page-gutter) var(--space-7);
+  padding: var(--space-6) var(--page-gutter) 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
 }
 
 .headerRow {
@@ -115,14 +118,8 @@
   gap: 6px;
   border-top: var(--border-width) solid var(--line);
   flex-wrap: wrap;
-  padding-top: var(--space-3);
-  margin-top: var(--space-7);
+  padding-block: var(--space-3);
   color: var(--faint);
-  font-size: var(--text-xs);
-}
-
-.footerShortcut {
-  margin-left: auto;
   font-size: var(--text-xs);
 }
 
@@ -183,11 +180,6 @@
 
   .tagsSelect,
   .parentSelect {
-    width: 100%;
-  }
-
-  .footerShortcut {
-    margin-left: 0;
     width: 100%;
   }
 
