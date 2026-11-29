@@ -202,6 +202,7 @@ function syncIndicator(
       ? { label: "この端末への保存に失敗", icon: "alert" }
       : { label: "この端末に保存しています…", icon: "sync" };
   if (!online) return { label: "オフライン", icon: "alert" };
+  if (syncStatus === "同期しています…") return { label: syncStatus, icon: "sync" };
   if (pending) return { label: `${pending}件の未同期`, icon: "sync" };
   const icon = syncIcons[syncStatus] ?? "alert";
   return { label: syncStatus, icon };
@@ -210,7 +211,6 @@ function syncIndicator(
 const syncIcons: Record<string, string> = {
   同期済み: "check",
   この端末に保存: "note",
-  "同期しています…": "sync",
 };
 
 function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
@@ -233,7 +233,7 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
   const syncOrRetry = () => run(state.unsaved ? retryLocalSaves : syncNow);
   const openConflicts = () => panel("conflicts");
   const indicator = syncIndicator(state, online);
-  const syncing = online && state.syncStatus === "同期しています…";
+  const syncing = indicator.label === "同期しています…";
   return {
     ...indicator,
     syncing,

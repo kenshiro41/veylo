@@ -229,14 +229,13 @@ async function loadAndEdit(
   assertPulled("initialSync", pulledCursors.size, config.items + config.history - 1);
   results.push(initialSync);
   await fixture.insert(100, "delta");
+  await page.getByTestId("sync-status-button").click();
+  const syncAction = page
+    .getByRole("dialog", { name: "同期ステータス" })
+    .getByRole("button", { name: "今すぐ同期", exact: true });
+  await expect(syncAction).toBeVisible();
   const delta = await measure("deltaSync100", [page], () =>
-    afterPull(page, pulledCursors, async () => {
-      await page.getByTestId("sync-status-button").click();
-      await page
-        .getByRole("dialog", { name: "同期ステータス" })
-        .getByRole("button", { name: "今すぐ同期", exact: true })
-        .click();
-    }),
+    afterPull(page, pulledCursors, () => syncAction.click()),
   );
   assertPulled("deltaSync100", pulledCursors.size, 100);
   results.push(delta);

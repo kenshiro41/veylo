@@ -85,7 +85,9 @@ for (const width of [390, 1440]) {
   test.describe(`エディタの縦幅 ${width}px`, () => {
     test.use({ viewport: { width, height: 844 }, isMobile: width <= 600, hasTouch: width <= 600 });
 
-    test("空の本文は残りの画面を埋め、長い本文はページ全体でスクロールする", async ({ page }) => {
+    test("空の本文は残りの画面を埋め、長い本文はページ全体でスクロールする", async ({
+      page,
+    }) => {
       await createVault(page);
       if (width <= 600) await page.getByRole("button", { name: "メニュー", exact: true }).click();
       await page.getByRole("button", { name: "ページを追加", exact: true }).click();
@@ -94,7 +96,9 @@ for (const width of [390, 1440]) {
       await expect(page.getByLabel("ページタイトル")).toHaveValue("無題のページ");
       const editor = page.locator(".bn-editor");
       await expect(editor).toBeVisible();
-      await expect(page.getByText("変更は暗号化して自動保存されます", { exact: true })).toHaveCount(0);
+      await expect(
+        page.getByText("変更は暗号化して自動保存されます", { exact: true }),
+      ).toHaveCount(0);
       await expect(page.getByText("/ でブロックを追加", { exact: true })).toHaveCount(0);
       await expect
         .poll(() =>
@@ -114,7 +118,9 @@ for (const width of [390, 1440]) {
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
       expect(await editor.evaluate((element) => element.scrollTop)).toBe(0);
-      expect(await editor.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+      expect(
+        await editor.evaluate((element) => element.scrollHeight - element.clientHeight),
+      ).toBeLessThanOrEqual(1);
     });
   });
 }
