@@ -91,34 +91,39 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
   );
   return (
     <div className={styles.workspace} data-testid="workspace" style={style}>
-      <Dialog
-        store={store}
-        render={<aside />}
-        role={compact ? "dialog" : "complementary"}
-        aria-label="サイドバー"
-        data-testid="sidebar"
-        className={styles.sidebar}
-        modal={compact}
-        portal={false}
-        alwaysVisible={!compact}
-        unmountOnHide={false}
-        focusable={compact}
-        autoFocusOnShow={compact}
-        autoFocusOnHide={compact}
-        initialFocus={closeButton}
-        backdrop={compact && <div className={styles.sidebarBackdrop} />}
+      <aside
+        className={styles.sidebarShell}
+        role={compact ? "presentation" : undefined}
+        aria-label={compact ? undefined : "サイドバー"}
       >
-        <FocusTrapRegion enabled={menuOpen} className={styles.sidebarContent}>
-          <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
-            {compact && (
-              <DialogDismiss
-                ref={closeButton}
-                render={<IconButton name="close" label="メニューを閉じる" />}
-              />
-            )}
-          </Sidebar>
-        </FocusTrapRegion>
-      </Dialog>
+        <Dialog
+          store={store}
+          role={compact ? "dialog" : "presentation"}
+          aria-label={compact ? "サイドバー" : undefined}
+          data-testid="sidebar"
+          className={styles.sidebar}
+          modal={compact}
+          portal={false}
+          alwaysVisible={!compact}
+          unmountOnHide={false}
+          focusable={compact}
+          autoFocusOnShow={compact}
+          autoFocusOnHide={compact}
+          initialFocus={closeButton}
+          backdrop={compact && <div className={styles.sidebarBackdrop} />}
+        >
+          <FocusTrapRegion enabled={menuOpen} className={styles.sidebarContent}>
+            <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
+              {compact && (
+                <DialogDismiss
+                  ref={closeButton}
+                  render={<IconButton name="close" label="メニューを閉じる" />}
+                />
+              )}
+            </Sidebar>
+          </FocusTrapRegion>
+        </Dialog>
+      </aside>
       {!compact && <SidebarResize {...sidebar} />}
       <main className={styles.main} onClickCapture={followLink}>
         <WorkspaceDocument
