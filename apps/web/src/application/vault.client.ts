@@ -117,6 +117,7 @@ const actions: VaultActions = {
   saveKeyBundle: accountActions.saveKeyBundle,
   pendingKeys: accountActions.pendingKeys,
   connectKeys: accountActions.connectKeys,
+  handleRemoteKeysUpdated: accountActions.handleRemoteKeysUpdated,
   checkApproval: accountActions.checkApproval,
   handlePendingApprovalOutcome: accountActions.handlePendingApprovalOutcome,
   verifyMaster: accountActions.verifyMaster,
@@ -262,6 +263,7 @@ function handleLockChannelEvent(data: unknown) {
     "logout-start": () => actions.handleRemoteLogoutStart(accountId),
     logout: () => actions.handleRemoteLogout(accountId),
     "delete-local": () => actions.handleRemoteDeleteLocal(accountId),
+    "keys-updated": () => actions.handleRemoteKeysUpdated(accountId),
   };
   if (typeof payload.type === "string") {
     accountHandlers[payload.type]?.().catch(actions.report);

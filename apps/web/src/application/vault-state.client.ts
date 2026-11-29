@@ -40,6 +40,21 @@ export type EditorLockState =
       released: Promise<void>;
     };
 
+export type LifecycleTransitionTarget =
+  | { kind: "unlock"; bundle: KeyBundle; pendingVersion?: number }
+  | { kind: "restore" }
+  | { kind: "rotate"; baseBundle: KeyBundle }
+  | { kind: "reconcile" }
+  | { kind: "create" }
+  | { kind: "delete" };
+
+export interface LifecycleTransition {
+  epoch: number;
+  target: LifecycleTransitionTarget;
+  done: Promise<void>;
+  abort: AbortController;
+}
+
 export interface SealedVak {
   key: CryptoKey;
   envelope: Envelope;
@@ -190,7 +205,7 @@ export class VaultRuntime {
   syncDone: Promise<void> | undefined;
   initializing: Promise<void> | undefined;
   locking?: Promise<void>;
-  transition?: { epoch: number; done: Promise<void>; abort: AbortController };
+  transition?: LifecycleTransition;
   retryInitialization = false;
   changingWorkspace = false;
   crdt?: typeof PageCrdt;

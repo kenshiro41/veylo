@@ -113,6 +113,7 @@ export function buildActions() {
     saveKeyBundle: account.saveKeyBundle,
     pendingKeys: account.pendingKeys,
     connectKeys: account.connectKeys,
+    handleRemoteKeysUpdated: account.handleRemoteKeysUpdated,
     checkApproval: account.checkApproval,
     handlePendingApprovalOutcome: account.handlePendingApprovalOutcome,
     verifyMaster: account.verifyMaster,

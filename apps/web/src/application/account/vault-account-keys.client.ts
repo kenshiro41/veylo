@@ -1,4 +1,9 @@
-import * as v from "valibot";
+import {
+  assertKeyCommitAllowed,
+  mergeRemoteKeys,
+  parsePendingKeys,
+  reconcilePublishedKeyState,
+} from "@/application/account/key-state.client";
 import {
   extractLocalPasskeyRecord,
   loadLocalPasskeys,
@@ -9,11 +14,6 @@ import {
   registerSpare,
   withSessionChange,
 } from "@/application/account/passkeys.client";
-import {
-  assertKeyCommitAllowed,
-  mergeRemoteKeyResponse,
-  publishRemoteKeyMerge,
-} from "@/application/account/remote-key-merge.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   addLocalPasskeyEntry,
@@ -45,7 +45,6 @@ import {
   type DeviceKeyGrant,
   type KeyBundle,
   type KeyResponse,
-  keyResponseSchema,
   preservesRecoveryKeys,
   requireValue,
 } from "@veylo/shared";
@@ -59,6 +58,12 @@ export class VaultAccountKeys {
     private actions: () => VaultActions,
     private related: () => { session: VaultAccountSession },
   ) {}
+
+  private broadcastKeysUpdated(accountId: string | undefined) {
+    if (accountId) {
+      this.runtime.lockChannel?.postMessage({ type: "keys-updated", accountId });
+    }
+  }
 
   private async publishMigratedPasskeyBundle(params: {
     store: LocalStore;
@@ -238,7 +243,7 @@ export class VaultAccountKeys {
     withSessionChange(async () => {
       const store = this.runtime.requireStore();
       if (!(await this.isRegisteredVault(store)) && !useVault.getState().session) {
-        await revokeLocalPasskeyEntry(store, id);
+        await revokeLocalPasskeyEntry(this.runtime, store, id);
         return;
       }
       await assertPasskey(false, store);
@@ -270,6 +275,7 @@ export class VaultAccountKeys {
     } = {},
   ) => {
     const { version, verified, approval, expectedBundle } = options;
+    const accountEpoch = this.runtime.accountGeneration;
     await this.runtime.trackStorageWork(async () => {
       await store.transaction("rw", store.meta, async () => {
         const currentBundle = await store.bundle();
@@ -288,8 +294,10 @@ export class VaultAccountKeys {
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
         await store.meta.delete("pendingKeys");
       });
-      set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
+      if (accountEpoch === this.runtime.accountGeneration)
+        set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
     });
+    this.broadcastKeysUpdated(store.accountId);
   };
 
   private async assertApprovalSession(store: LocalStore, request: ApprovalRequest) {
@@ -327,9 +335,7 @@ export class VaultAccountKeys {
   }
 
   pendingKeys = async (store = this.runtime.store) =>
-    store
-      ? v.parse(v.optional(keyResponseSchema), (await store.meta.get("pendingKeys"))?.value)
-      : undefined;
+    store ? parsePendingKeys((await store.meta.get("pendingKeys"))?.value) : undefined;
 
   connectKeys = async (prefetched?: KeyResponse) => {
     const store = this.runtime.store;
@@ -339,27 +345,34 @@ export class VaultAccountKeys {
     const remote = prefetched ?? (await api.v1.keys.get());
     if (useVault.getState().session !== session || accountEpoch !== this.runtime.accountGeneration)
       return;
-    const merged = await store.transaction("rw", store.meta, () =>
-      mergeRemoteKeyResponse({
-        store,
-        session,
-        remote,
-        pendingKeys: this.pendingKeys,
-        validateRemoteBundle: (target, bundle, version, local) =>
-          this.validateRemoteBundle(target, bundle, version, local),
-        assertRecoveryPaths,
-      }),
+    const merged = await this.runtime.trackStorageWork(() =>
+      store.transaction("rw", store.meta, () =>
+        mergeRemoteKeys({
+          store,
+          session,
+          remote,
+          validateRemoteBundle: (target, bundle, version, local) =>
+            this.validateRemoteBundle(target, bundle, version, local),
+          assertRecoveryPaths,
+        }),
+      ),
     );
     if (accountEpoch !== this.runtime.accountGeneration) return;
-    await publishRemoteKeyMerge({
-      merged,
-      session,
-      invalidateActive: !prefetched,
-      isSameAccount: () => accountEpoch === this.runtime.accountGeneration,
-      hasActiveTransition: () => Boolean(this.runtime.transition),
-      lockVault: () => this.actions().lockVault(),
+    if (merged.changed) this.broadcastKeysUpdated(store.accountId);
+    await reconcilePublishedKeyState({
+      runtime: this.runtime,
+      lockVault: () => this.actions().lockVault(false, false),
     });
   };
+
+  handleRemoteKeysUpdated = async (accountId?: string) => {
+    await reconcilePublishedKeyState({
+      runtime: this.runtime,
+      lockVault: () => this.actions().lockVault(false, false),
+      expectedAccountId: accountId,
+    });
+  };
+
   verifyMaster = async (recoveryKey: string) => {
     const b = useVault.getState().bundle;
     if (!b) throw new Error("保管庫がありません");

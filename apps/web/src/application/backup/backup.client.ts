@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { assertNoUnappliedKeyState } from "@/application/account/remote-key-merge.client";
+import { assertNoUnappliedKeyState } from "@/application/account/key-state.client";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,

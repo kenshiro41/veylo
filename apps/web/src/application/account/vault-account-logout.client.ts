@@ -265,18 +265,22 @@ export class VaultAccountLogout {
       const alreadyHeld = this.runtime.editorLock.status === "held";
       if (alreadyHeld) await this.teardown(true, () => this.setLockedState(false));
       const epoch = this.runtime.lockGeneration;
-      await this.actions().runLifecycleTransition(epoch, async ({ advanceEpoch }) => {
-        await this.actions().acquireEditor(epoch);
-        try {
-          if (!alreadyHeld) {
-            await this.teardown(true, () => this.setLockedState(false));
-            advanceEpoch(this.runtime.lockGeneration);
+      await this.actions().runLifecycleTransition(
+        epoch,
+        { kind: "delete" },
+        async ({ advanceEpoch }) => {
+          const lockLease = await this.actions().acquireEditor(epoch);
+          try {
+            if (!alreadyHeld) {
+              await this.teardown(true, () => this.setLockedState(false));
+              advanceEpoch(this.runtime.lockGeneration);
+            }
+            await this.executeDeleteLocalData(accountId, needsServerLogout);
+          } finally {
+            await this.actions().releaseEditor(lockLease?.owner);
           }
-          await this.executeDeleteLocalData(accountId, needsServerLogout);
-        } finally {
-          await this.actions().releaseEditor();
-        }
-      });
+        },
+      );
     });
   };
 

@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
 import { ApiError, api } from "@veylo/api-client";
 import { type KeyResponse } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -80,8 +81,8 @@ export async function reconcilePendingRotation(
   const remote = await fenceRemoteKeys(pending.baseVersion, assertSameScope, signal);
   try {
     await connectKeys(remote);
-  } catch {
-    throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  } catch (error) {
+    throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE, { cause: error });
   }
   assertSameScope();
   if (await readPendingRotation(store)) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
@@ -93,25 +94,26 @@ export async function reconcilePendingRotationUnderLock(
   actions: {
     runLifecycleTransition: (
       epoch: number,
+      target: { kind: "reconcile" },
       work: (context: { signal: AbortSignal }) => Promise<void>,
     ) => Promise<void>;
-    acquireEditor: (epoch: number) => Promise<symbol | null>;
+    acquireEditor: (epoch: number) => Promise<EditorLockLease | null>;
     releaseEditor: (owner?: symbol) => Promise<void>;
     connectKeys: (prefetched?: KeyResponse) => Promise<void>;
   },
   assertSameScope: () => void,
 ) {
   if (!(await readPendingRotation(store))) return;
-  await actions.runLifecycleTransition(epoch, async ({ signal }) => {
+  await actions.runLifecycleTransition(epoch, { kind: "reconcile" }, async ({ signal }) => {
     assertSameScope();
-    let lockOwner: symbol | null = null;
+    let lockLease: EditorLockLease | null = null;
     try {
-      lockOwner = await actions.acquireEditor(epoch);
+      lockLease = await actions.acquireEditor(epoch);
       assertSameScope();
       if (signal.aborted) throw new Error("保管庫はロックされています");
       await reconcilePendingRotation(store, actions.connectKeys, assertSameScope, signal);
     } finally {
-      if (lockOwner) await actions.releaseEditor(lockOwner);
+      if (lockLease?.acquired) await actions.releaseEditor(lockLease.owner);
     }
   });
 }
@@ -123,8 +125,9 @@ export async function dispatchTrackedKeyUpdate(params: {
   signal: AbortSignal;
   canDispatch: () => boolean;
   trackStorageWork: <T>(work: () => Promise<T>) => Promise<T>;
+  onPersisted?: () => void;
 }): Promise<number> {
-  const { store, pending, body, signal, canDispatch, trackStorageWork } = params;
+  const { store, pending, body, signal, canDispatch, trackStorageWork, onPersisted } = params;
   const operationId = crypto.randomUUID();
   if (!canDispatch()) throw new Error("保管庫はロックされています");
   await trackStorageWork(async () => {
@@ -135,6 +138,7 @@ export async function dispatchTrackedKeyUpdate(params: {
       throw new Error("保管庫はロックされています");
     }
   });
+  onPersisted?.();
   if (!canDispatch()) throw new Error("保管庫はロックされています");
   try {
     const result = await api.v1.keys.update(body, signal);
@@ -161,9 +165,14 @@ export async function assertPendingRotationResolved(
   await store.meta.delete(PENDING_ROTATION_KEY);
 }
 
-export async function clearPendingRotationIfTerminal(store: LocalStore, remoteVersion: number) {
+export async function clearPendingRotationIfTerminal(
+  store: LocalStore,
+  remoteVersion: number,
+): Promise<boolean> {
   const pending = parsePendingRotation((await store.meta.get(PENDING_ROTATION_KEY))?.value);
   if (pending && remoteVersion > pending.baseVersion) {
     await store.meta.delete(PENDING_ROTATION_KEY);
+    return true;
   }
+  return false;
 }

@@ -30,6 +30,24 @@ import { type LocalStore } from "@veylo/storage";
 
 const set = useVault.setState;
 
+async function commitLocalBundleUpdate(
+  runtime: VaultRuntime,
+  store: LocalStore,
+  expectedBundle: KeyBundle,
+  write: () => Promise<void>,
+) {
+  await runtime.trackStorageWork(() =>
+    store.transaction("rw", store.meta, async () => {
+      if (JSON.stringify(await store.bundle()) !== JSON.stringify(expectedBundle))
+        throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
+      await write();
+    }),
+  );
+  if (store.accountId) {
+    runtime.lockChannel?.postMessage({ type: "keys-updated", accountId: store.accountId });
+  }
+}
+
 async function verifyMigratedKeys(
   store: LocalStore,
   actions: VaultActions,
@@ -105,7 +123,7 @@ export async function migrateLocalLegacyStore(params: {
       if (runtime.accountGeneration !== accountEpoch || runtime.store !== store) {
         throw new Error("保管庫はロックされています");
       }
-      await store.transaction("rw", store.meta, async () => {
+      await commitLocalBundleUpdate(runtime, store, legacy, async () => {
         await store.meta.put({ key: "bundle", value: migrated });
         await saveLocalPasskeys(store, [record]);
         if (accountLabel !== undefined) await saveAccountLabel(store, accountLabel);
@@ -164,7 +182,7 @@ export async function addLocalPasskeyEntry(params: {
         .filter((entry) => entry.id !== record.id),
       record,
     ];
-    await store.transaction("rw", store.meta, async () => {
+    await commitLocalBundleUpdate(runtime, store, bundle, async () => {
       await store.meta.put({ key: "bundle", value: candidate });
       await saveLocalPasskeys(store, updatedRecords);
     });
@@ -189,7 +207,11 @@ export async function listStoredLocalPasskeys(store: LocalStore): Promise<Passke
   }));
 }
 
-export async function revokeLocalPasskeyEntry(store: LocalStore, id: string) {
+export async function revokeLocalPasskeyEntry(
+  runtime: VaultRuntime,
+  store: LocalStore,
+  id: string,
+) {
   const bundle = requireValue(await store.bundle());
   const next = await removePasskeyWrap(bundle, id);
   const records = await loadLocalPasskeys(store);
@@ -204,7 +226,7 @@ export async function revokeLocalPasskeyEntry(store: LocalStore, id: string) {
     .map((entry) =>
       entry.id === verified.id ? { ...entry, counter: verified.counter, lastUsedAt: now } : entry,
     );
-  await store.transaction("rw", store.meta, async () => {
+  await commitLocalBundleUpdate(runtime, store, bundle, async () => {
     await store.meta.put({ key: "bundle", value: next });
     await saveLocalPasskeys(store, updatedRecords);
   });

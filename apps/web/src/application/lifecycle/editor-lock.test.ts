@@ -123,16 +123,21 @@ it("coalesces concurrent acquisitions in the same runtime without self-conflict"
     if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
   });
 
-  const [first, second] = await Promise.all([manager.acquire(0), manager.acquire(0)]);
-  expect(typeof first).toBe("symbol");
-  expect(second).toBeNull();
-  expect(await isEditorLockAvailable()).toBe(false);
+  try {
+    const [first, second] = await Promise.all([manager.acquire(0), manager.acquire(0)]);
+    expect(first?.acquired).toBe(true);
+    expect(second?.acquired).toBe(false);
+    expect(first?.owner).toBe(second?.owner);
+    expect(await isEditorLockAvailable()).toBe(false);
 
-  await manager.release(Symbol("other-owner"));
-  expect(await isEditorLockAvailable()).toBe(false);
+    await manager.release(Symbol("other-owner"));
+    expect(await isEditorLockAvailable()).toBe(false);
 
-  await manager.release(first ?? undefined);
-  expect(await isEditorLockAvailable()).toBe(true);
+    await manager.release(first?.owner);
+    expect(await isEditorLockAvailable()).toBe(true);
+  } finally {
+    await manager.release();
+  }
 });
 
 it("serializes concurrent acquisitions while a previous lock is releasing", async () => {
@@ -141,18 +146,20 @@ it("serializes concurrent acquisitions while a previous lock is releasing", asyn
     if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
   });
 
-  const initialOwner = await manager.acquire(0);
-  expect(initialOwner).not.toBeNull();
+  try {
+    const initialLease = await manager.acquire(0);
+    expect(initialLease?.acquired).toBe(true);
 
-  const releasing = manager.release();
-  const [first, second] = await Promise.all([manager.acquire(0), manager.acquire(0)]);
-  await releasing;
+    const releasing = manager.release();
+    const [first, second] = await Promise.all([manager.acquire(0), manager.acquire(0)]);
+    await releasing;
 
-  expect(typeof first === "symbol" || typeof second === "symbol").toBe(true);
-  expect(first === null || second === null).toBe(true);
-  expect(await isEditorLockAvailable()).toBe(false);
-
-  await manager.release();
+    expect(first?.owner).toBe(second?.owner);
+    expect(Boolean(first?.acquired) !== Boolean(second?.acquired)).toBe(true);
+    expect(await isEditorLockAvailable()).toBe(false);
+  } finally {
+    await manager.release();
+  }
   expect(await isEditorLockAvailable()).toBe(true);
 });
 
@@ -168,12 +175,15 @@ it("waits briefly for a releasing external holder and acquires once released", a
   const acquiring = manager.acquire(0);
   setTimeout(() => external.release(), 40);
 
-  const owner = await acquiring;
-  await external.done;
-  expect(typeof owner).toBe("symbol");
-  expect(await isEditorLockAvailable()).toBe(false);
-
-  await manager.release();
+  try {
+    const lease = await acquiring;
+    await external.done;
+    expect(lease?.acquired).toBe(true);
+    expect(typeof lease?.owner).toBe("symbol");
+    expect(await isEditorLockAvailable()).toBe(false);
+  } finally {
+    await manager.release();
+  }
   expect(await isEditorLockAvailable()).toBe(true);
 });
 
@@ -194,9 +204,13 @@ it("protects an active external holder, reports honest guidance, and succeeds on
     await external.done;
   }
 
-  const owner = await manager.acquire(0);
-  expect(typeof owner).toBe("symbol");
-  await manager.release();
+  try {
+    const lease = await manager.acquire(0);
+    expect(lease?.acquired).toBe(true);
+    expect(typeof lease?.owner).toBe("symbol");
+  } finally {
+    await manager.release();
+  }
   expect(await isEditorLockAvailable()).toBe(true);
 });
 
@@ -1107,37 +1121,29 @@ it("does not overwrite a newly switched account's state when a rejected restore'
   const bundleA = requireValue(useVault.getState().bundle);
   await lockVault();
 
-  // First storeA.bundle() call is in restore's readBackup; second call is inside resetFailedRestore after external lock rejection.
-  const resetBundleStarted = createDeferred();
-  const resetBundleGate = createDeferred();
+  // Rejected restore before lock acquisition must not perform post-failure DB reads or mutate state.
   let calls = 0;
   vi.spyOn(storeA, "bundle").mockImplementation(async () => {
     calls++;
-    if (calls === 1) return bundleA;
-    resetBundleStarted.resolve();
-    await resetBundleGate.promise;
     return bundleA;
   });
 
   const external = holdExternalEditorLock();
   await external.acquired;
-  const rejectedRestore = restore(exportedA, recoveryA).then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  await resetBundleStarted.promise;
+  try {
+    await expect(restore(exportedA, recoveryA)).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(calls).toBe(1);
+  } finally {
+    external.release();
+    await external.done;
+  }
 
-  // Release external lock and switch to Account B while Account A's resetFailedRestore is paused at storeA.bundle().
-  external.release();
-  await external.done;
   await lockVault(false, false);
   await closeLocalAccount();
   const recoveryB = await createOpenedLocalVault();
   const accountBId = requireValue(useVault.getState().accountId);
   const bundleBJson = JSON.stringify(useVault.getState().bundle);
 
-  resetBundleGate.resolve();
-  expect(await rejectedRestore).toBeInstanceOf(Error);
   expect(useVault.getState().phase).toBe("open");
   expect(useVault.getState().accountId).toBe(accountBId);
   expect(JSON.stringify(useVault.getState().bundle)).toBe(bundleBJson);

@@ -6,6 +6,11 @@ const EDITOR_LOCK_WAIT_MS = 250;
 export const EDITOR_LOCK_HELD_MESSAGE =
   "別のタブ・ウィンドウまたはアプリ画面で保管庫のロックが保持されているため解除できません。開いている他のVeylo画面をロックまたは閉じてから再試行してください。該当する画面が見当たらない場合は、ブラウザを再起動してから再度お試しください。";
 
+export interface EditorLockLease {
+  owner: symbol;
+  acquired: boolean;
+}
+
 interface LockAttempt {
   epoch: number;
   owner: symbol;
@@ -112,7 +117,7 @@ export class EditorLockManager {
     return { ready, released };
   }
 
-  acquire = async (epoch = this.runtime.lockGeneration): Promise<symbol | null> => {
+  acquire = async (epoch = this.runtime.lockGeneration): Promise<EditorLockLease | null> => {
     this.assertNotLocked(epoch);
     const browser: Partial<Pick<Navigator, "locks">> = navigator;
     const locks = browser.locks;
@@ -125,7 +130,7 @@ export class EditorLockManager {
       this.assertNotLocked(epoch);
       const current = this.runtime.editorLock;
       if (current.status === "held") {
-        if (current.epoch === epoch) return null;
+        if (current.epoch === epoch) return { owner: current.owner, acquired: false };
         throw new Error("保管庫はロックされています");
       }
       if (current.status === "releasing") {
@@ -145,14 +150,19 @@ export class EditorLockManager {
       const { ready, released } = this.requestLock(locks, epoch, owner, abort);
       this.runtime.editorLock = { status: "acquiring", epoch, owner, abort, ready, released };
       await ready;
-      return owner;
+      return { owner, acquired: true };
     }
   };
 
-  holdsOwner = (owner: symbol | null): boolean =>
-    Boolean(
-      owner && this.runtime.editorLock.status === "held" && this.runtime.editorLock.owner === owner,
+  holdsOwner = (lease: EditorLockLease | null): boolean => {
+    const browser: Partial<Pick<Navigator, "locks">> = navigator;
+    if (!browser.locks) return true;
+    return Boolean(
+      lease &&
+      this.runtime.editorLock.status === "held" &&
+      this.runtime.editorLock.owner === lease.owner,
     );
+  };
 
   retain = (epoch: number) => {
     if (this.runtime.editorLock.status === "held") {

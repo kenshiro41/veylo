@@ -1,10 +1,18 @@
 import * as v from "valibot";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
-import { EditorLockManager } from "@/application/lifecycle/editor-lock.client";
+import {
+  type EditorLockLease,
+  EditorLockManager,
+} from "@/application/lifecycle/editor-lock.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import {
+  type LifecycleTransition,
+  type LifecycleTransitionTarget,
+  type VaultRuntime,
+  useVault,
+} from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import { isRecord, idSchema } from "@veylo/shared";
 const set = useVault.setState;
@@ -12,22 +20,18 @@ const validSelectedId = (selected: string | null) =>
   selected && v.safeParse(idSchema, selected).success ? selected : null;
 export const DEVICE_REVOKED_NOTICE =
   "この端末は失効されたため保管庫をロックしました。同期するにはパスキーでログインして再承認してください。";
-export function isDeviceRevokedError(error: unknown) {
+function isApiErrorCode(error: unknown, status: number, code: string) {
   return (
     error instanceof ApiError &&
-    error.status === 401 &&
+    error.status === status &&
     isRecord(error.data) &&
-    error.data.error === "DEVICE_REVOKED"
+    error.data.error === code
   );
 }
-export function isReauthRequiredError(error: unknown) {
-  return (
-    error instanceof ApiError &&
-    error.status === 403 &&
-    isRecord(error.data) &&
-    error.data.error === "REAUTH_REQUIRED"
-  );
-}
+export const isDeviceRevokedError = (error: unknown) =>
+  isApiErrorCode(error, 401, "DEVICE_REVOKED");
+export const isReauthRequiredError = (error: unknown) =>
+  isApiErrorCode(error, 403, "REAUTH_REQUIRED");
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
 const apiErrorMessages = new Map<unknown, string>([
@@ -124,10 +128,7 @@ export class VaultCore {
   };
   failedSave = (error: unknown) => {
     set({ saveFailed: true });
-    reportFrontendException(error, {
-      category: "indexeddb",
-      operation: "idb_save",
-    });
+    reportFrontendException(error, { category: "indexeddb", operation: "idb_save" });
     this.report(error);
   };
   assertSaved = () => {
@@ -302,15 +303,21 @@ export class VaultCore {
   };
   runLifecycleTransition = async <T>(
     epoch: number,
+    target: LifecycleTransitionTarget,
     work: (t: { advanceEpoch: (next: number) => void; signal: AbortSignal }) => Promise<T>,
   ): Promise<T> => {
-    while (this.runtime.locking || this.runtime.transition?.epoch === epoch) {
-      const pending = this.runtime.locking ?? this.runtime.transition?.done;
-      if (pending) await pending.catch(() => {});
+    while (
+      this.runtime.locking ||
+      this.runtime.hasPendingWrites ||
+      this.runtime.transition?.epoch === epoch
+    ) {
+      if (this.runtime.locking) await this.runtime.locking.catch(() => {});
+      else if (this.runtime.hasPendingWrites) await this.runtime.drainStorageWork();
+      else await this.runtime.transition?.done.catch(() => {});
     }
     this.assertNotLocked(epoch);
     const abort = new AbortController();
-    const tracker = { epoch, done: Promise.resolve(), abort };
+    const tracker: LifecycleTransition = { epoch, target, done: Promise.resolve(), abort };
     const task = work({
       advanceEpoch: (next) => {
         tracker.epoch = next;
@@ -330,9 +337,8 @@ export class VaultCore {
     }
   };
   runTeardown = (work: () => Promise<void> | void): Promise<void> => {
-    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration) {
+    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration)
       this.runtime.transition.abort.abort();
-    }
     const prior = this.runtime.locking;
     if (!prior && !this.runtime.hasPendingWrites) {
       const result = work();
@@ -345,7 +351,7 @@ export class VaultCore {
     return this.trackLocking(prior ? prior.catch(() => {}).then(execute) : execute());
   };
   acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
-  holdsEditorLock = (owner: symbol | null) => this.editorLock.holdsOwner(owner);
+  holdsEditorLock = (lease: EditorLockLease | null) => this.editorLock.holdsOwner(lease);
   retainEditor = (epoch: number) => this.editorLock.retain(epoch);
   releaseEditor = (owner?: symbol) => this.editorLock.release(owner);
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");

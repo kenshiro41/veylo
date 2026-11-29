@@ -15,6 +15,7 @@ import {
   createSelfDeviceGrant,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
+import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -291,7 +292,7 @@ export class VaultCreation {
 
   private async cleanupFailedCreation(
     epoch: number,
-    lockOwner: symbol | null,
+    lockLease: EditorLockLease | null,
     state: {
       createdKeys?: Unlocked;
       page?: PageDocument;
@@ -303,10 +304,10 @@ export class VaultCreation {
     state.page?.doc.destroy();
     if (state.openedNewStore && this.runtime.store === state.openedNewStore)
       this.runtime.closeStore();
-    if (state.createdNewDbId && this.actions().holdsEditorLock(lockOwner))
+    if (state.createdNewDbId && this.actions().holdsEditorLock(lockLease))
       await deleteAccountStore(state.createdNewDbId).catch(() => {});
-    if (epoch === this.runtime.lockGeneration && lockOwner)
-      await this.actions().releaseEditor(lockOwner);
+    if (epoch === this.runtime.lockGeneration && lockLease)
+      await this.actions().releaseEditor(lockLease.owner);
   }
 
   private async createInitialVault(
@@ -323,8 +324,8 @@ export class VaultCreation {
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
-    return this.actions().runLifecycleTransition(epoch, async () => {
-      const lockOwner = await this.actions().acquireEditor(epoch);
+    return this.actions().runLifecycleTransition(epoch, { kind: "create" }, async () => {
+      const lockLease = await this.actions().acquireEditor(epoch);
       const state: {
         createdKeys?: Unlocked;
         page?: PageDocument;
@@ -365,12 +366,12 @@ export class VaultCreation {
             this.actions().assertNotLocked(epoch);
             return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
           } catch (error) {
-            await this.cleanupFailedCreation(epoch, lockOwner, state);
+            await this.cleanupFailedCreation(epoch, lockLease, state);
             throw error;
           }
         });
       } catch (error) {
-        if (!enteredStorage) await this.cleanupFailedCreation(epoch, lockOwner, state);
+        if (!enteredStorage) await this.cleanupFailedCreation(epoch, lockLease, state);
         throw error;
       }
     });

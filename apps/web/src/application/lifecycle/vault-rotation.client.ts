@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { lockedStateFromSnapshot, readKeyState } from "@/application/account/key-state.client";
 import {
   assertLocalPasskey,
   loadLocalPasskeys,
@@ -15,6 +16,7 @@ import {
   requireCurrentRotationTargets,
   verifyRotationRecipients,
 } from "@/application/devices/device-rotation.client";
+import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
 import {
   PENDING_ROTATION_UNVERIFIED_MESSAGE,
   dispatchTrackedKeyUpdate,
@@ -100,6 +102,13 @@ export class VaultRotation {
       signal,
       canDispatch: () => this.canDispatchRotation(epoch, accountEpoch, signal),
       trackStorageWork: (work) => this.runtime.trackStorageWork(work),
+      onPersisted: () => {
+        if (store.accountId)
+          this.runtime.lockChannel?.postMessage({
+            type: "keys-updated",
+            accountId: store.accountId,
+          });
+      },
     });
   }
 
@@ -221,7 +230,7 @@ export class VaultRotation {
     }
   }
 
-  private async executeRotationStep(params: {
+  private executeRotationStep(params: {
     store: LocalStore;
     bundle: KeyBundle;
     vaultId: string;
@@ -232,30 +241,9 @@ export class VaultRotation {
     accountEpoch: number;
     signal: AbortSignal;
   }) {
-    const {
-      store,
-      bundle,
-      vaultId,
-      recoveryKey,
-      confirmation,
-      cloud,
-      epoch,
-      accountEpoch,
-      signal,
-    } = params;
-    if (cloud) {
-      return this.publishSyncedRotation({
-        store,
-        bundle,
-        vaultId,
-        recoveryKey,
-        confirmation: requireValue(confirmation),
-        epoch,
-        accountEpoch,
-        signal,
-      });
-    }
-    return this.publishLocalRotation({ store, bundle, vaultId, recoveryKey, epoch, accountEpoch });
+    return params.cloud
+      ? this.publishSyncedRotation({ ...params, confirmation: requireValue(params.confirmation) })
+      : this.publishLocalRotation(params);
   }
 
   private async prepareRotation(confirmation?: RotationRecipients) {
@@ -281,79 +269,85 @@ export class VaultRotation {
       bundle,
       followUp: state.revocationRotation,
       cloud,
-      hadHeldLock: this.runtime.editorLock.status === "held",
     };
   }
 
   rotate = async (vaultId: string, recoveryKey: string, confirmation?: RotationRecipients) => {
     const prep = await this.prepareRotation(confirmation);
-    const { store, accountEpoch, bundle, followUp, cloud, hadHeldLock } = prep;
+    const { store, accountEpoch, bundle, followUp, cloud } = prep;
     const epoch = prep.epoch + 1;
     await this.lockVault(true);
-    await this.actions().runLifecycleTransition(epoch, async ({ signal }) => {
-      this.assertSameScope(epoch, accountEpoch);
-      let lockOwner: symbol | null = null;
-      let opened: Unlocked | undefined;
-      try {
-        lockOwner = await this.actions().acquireEditor(epoch);
-        const [latestBundle, latestPendingRotation] = await Promise.all([
-          store.bundle(),
-          readPendingRotation(store),
-        ]);
+    await this.actions().runLifecycleTransition(
+      epoch,
+      { kind: "rotate", baseBundle: bundle },
+      async ({ signal }) => {
         this.assertSameScope(epoch, accountEpoch);
-        if (latestPendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
-        if (JSON.stringify(latestBundle) !== JSON.stringify(bundle)) {
-          throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
+        let lockLease: EditorLockLease | null = null;
+        let opened: Unlocked | undefined;
+        try {
+          lockLease = await this.actions().acquireEditor(epoch);
+          const snapshot = await readKeyState(store);
+          this.assertSameScope(epoch, accountEpoch);
+          if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+          if (snapshot.pendingKeys) {
+            set({ bundle: snapshot.bundle, pendingKeys: snapshot.pendingKeys });
+            throw new Error("クラウドの鍵で保管庫を解除してから鍵を変更してください");
+          }
+          if (JSON.stringify(snapshot.bundle) !== JSON.stringify(bundle)) {
+            throw new Error(
+              "別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください",
+            );
+          }
+          set({ phase: "loading" });
+          const res = await this.executeRotationStep({
+            store,
+            bundle,
+            vaultId,
+            recoveryKey,
+            confirmation,
+            cloud,
+            epoch,
+            accountEpoch,
+            signal,
+          });
+          opened = res.opened;
+          this.assertSameScope(epoch, accountEpoch);
+          const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
+          await this.persistRotation({
+            store,
+            expectedBundle: bundle,
+            next: res.next,
+            version: res.version,
+            rotatedRecords: res.rotatedRecords,
+            vaultId,
+            keyVersion: vault.keyVersion,
+            opened,
+            epoch,
+            accountEpoch,
+          });
+          this.assertSameScope(epoch, accountEpoch);
+          completeRevocationRotation(followUp, confirmation, vault.keyVersion);
+          this.runtime.keys = opened;
+          this.runtime.sealedVak = res.sealedVak;
+          this.runtime.generation++;
+          set({ bundle: res.next, phase: "open" });
+          await this.actions().loadWorkspaces();
+          await this.actions().refresh();
+          await this.actions().syncNow();
+          this.assertSameScope(epoch, accountEpoch);
+        } catch (error) {
+          await this.clearFailedRotation({
+            store,
+            epoch,
+            accountEpoch,
+            opened,
+            error,
+            lockLease,
+          });
+          throw error;
         }
-        set({ phase: "loading" });
-        const res = await this.executeRotationStep({
-          store,
-          bundle,
-          vaultId,
-          recoveryKey,
-          confirmation,
-          cloud,
-          epoch,
-          accountEpoch,
-          signal,
-        });
-        opened = res.opened;
-        this.assertSameScope(epoch, accountEpoch);
-        const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
-        await this.persistRotation({
-          store,
-          expectedBundle: bundle,
-          next: res.next,
-          version: res.version,
-          rotatedRecords: res.rotatedRecords,
-          vaultId,
-          keyVersion: vault.keyVersion,
-          opened,
-          epoch,
-          accountEpoch,
-        });
-        this.assertSameScope(epoch, accountEpoch);
-        completeRevocationRotation(followUp, confirmation, vault.keyVersion);
-        this.runtime.keys = opened;
-        this.runtime.sealedVak = res.sealedVak;
-        this.runtime.generation++;
-        set({ bundle: res.next, phase: "open" });
-        await this.actions().loadWorkspaces();
-        await this.actions().refresh();
-        await this.actions().syncNow();
-        this.assertSameScope(epoch, accountEpoch);
-      } catch (error) {
-        await this.clearFailedRotation({
-          store,
-          epoch,
-          accountEpoch,
-          opened,
-          error,
-          ownsLock: hadHeldLock || Boolean(lockOwner),
-        });
-        throw error;
-      }
-    });
+      },
+    );
   };
 
   private async persistRotation(params: {
@@ -382,27 +376,23 @@ export class VaultRotation {
     accountEpoch: number;
     opened: Unlocked | undefined;
     error: unknown;
-    ownsLock: boolean;
+    lockLease: EditorLockLease | null;
   }) {
-    const { store, epoch, accountEpoch, opened, error, ownsLock } = params;
+    const { store, epoch, accountEpoch, opened, error, lockLease } = params;
     opened?.clear();
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    if (ownsLock) await this.actions().releaseEditor();
-    const sameAccount = accountEpoch === this.runtime.accountGeneration;
-    const nextBundle = sameAccount ? await store.bundle() : undefined;
+    if (lockLease) await this.actions().releaseEditor(lockLease.owner);
+    const snapshot =
+      accountEpoch === this.runtime.accountGeneration ? await readKeyState(store) : undefined;
     if (epoch !== this.runtime.lockGeneration) throw error;
-    const stillSameAccount = accountEpoch === this.runtime.accountGeneration;
-    set({
-      bundle: stillSameAccount ? nextBundle : undefined,
-      phase: stillSameAccount ? "locked" : "setup",
-      items: [],
-      selected: null,
-      workspaces: [],
-      workspaceId: null,
-    });
+    set(
+      lockedStateFromSnapshot(
+        accountEpoch === this.runtime.accountGeneration ? snapshot : undefined,
+      ),
+    );
   }
 }

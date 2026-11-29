@@ -1,6 +1,6 @@
+import { readKeyState } from "@/application/account/key-state.client";
 import { loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { withSessionChange } from "@/application/account/passkeys.client";
-import { readKeyStateSnapshot } from "@/application/account/remote-key-merge.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
   loadDeviceIdentity,
@@ -9,6 +9,7 @@ import {
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
+import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
 import {
   PENDING_ROTATION_UNVERIFIED_MESSAGE,
   reconcilePendingRotationUnderLock,
@@ -269,17 +270,21 @@ export class VaultLifecycle {
     opened: Unlocked,
     options: ActivationOptions,
   ) {
-    const { epoch, accountEpoch } = options;
+    const { epoch, accountEpoch, pending } = options;
     try {
-      await this.actions().runLifecycleTransition(epoch, async () => {
-        if (accountEpoch !== this.runtime.accountGeneration)
-          throw new Error("保管庫はロックされています");
-        if (useVault.getState().phase === "open") {
-          opened.clear();
-          return;
-        }
-        await this.performActivation(store, bundle, opened, options);
-      });
+      await this.actions().runLifecycleTransition(
+        epoch,
+        { kind: "unlock", bundle, pendingVersion: pending?.version },
+        async () => {
+          if (accountEpoch !== this.runtime.accountGeneration)
+            throw new Error("保管庫はロックされています");
+          if (useVault.getState().phase === "open") {
+            opened.clear();
+            return;
+          }
+          await this.performActivation(store, bundle, opened, options);
+        },
+      );
     } catch (error) {
       opened.clear();
       throw error;
@@ -292,9 +297,9 @@ export class VaultLifecycle {
     opened: Unlocked,
     { pending, epoch, accountEpoch, sealedVak, approval }: ActivationOptions,
   ) {
-    let lockOwner: symbol | null = null;
+    let lockLease: EditorLockLease | null = null;
     try {
-      lockOwner = await this.actions().acquireEditor(epoch);
+      lockLease = await this.actions().acquireEditor(epoch);
       this.assertSameScope(epoch, accountEpoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       this.assertSameScope(epoch, accountEpoch);
@@ -307,7 +312,7 @@ export class VaultLifecycle {
           approval,
         });
       } else {
-        const snapshot = await readKeyStateSnapshot(store);
+        const snapshot = await readKeyState(store);
         this.assertSameScope(epoch, accountEpoch);
         if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
         if (snapshot.pendingKeys || JSON.stringify(snapshot.bundle) !== JSON.stringify(bundle)) {
@@ -330,14 +335,14 @@ export class VaultLifecycle {
       await this.openLocalPages(store, epoch, accountEpoch);
     } catch (e) {
       opened.clear();
-      await this.handleActivationFailure(epoch, e, lockOwner);
+      await this.handleActivationFailure(epoch, e, lockLease);
     }
   }
 
   private async handleActivationFailure(
     epoch: number,
     error: unknown,
-    lockOwner: symbol | null,
+    lockLease: EditorLockLease | null,
   ): Promise<never> {
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
@@ -345,7 +350,7 @@ export class VaultLifecycle {
     this.actions().clearPages();
     this.runtime.generation++;
     set({ phase: "locked", items: [], selected: null, workspaces: [], workspaceId: null });
-    if (lockOwner) await this.actions().releaseEditor(lockOwner);
+    if (lockLease) await this.actions().releaseEditor(lockLease.owner);
     throw error;
   }
 
