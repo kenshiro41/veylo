@@ -6,10 +6,8 @@ for (const touch of [false, true]) {
     test.use({ hasTouch: touch, viewport: touch ? { width: 390, height: 844 } : undefined });
     test("説明を表示し、操作を終えたら閉じる", async ({ page }) => {
       await page.goto("/");
-      await expect(page.getByText("エンドツーエンド暗号化", { exact: true })).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "エンドツーエンド暗号化", exact: true }),
-      ).toHaveCount(0);
+      await expect(page.getByText("エンドツーエンド暗号化", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("main").locator("footer")).toHaveCount(0);
       await createVaultOnPage(page);
       await expect(page.locator(".document-meta")).toHaveCount(0);
       for (const [region, label] of [

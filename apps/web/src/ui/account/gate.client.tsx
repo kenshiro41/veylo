@@ -15,7 +15,6 @@ import { SecretForm } from "@/ui/account/gate-secret-form.client";
 import { GateSetupDialog, type Setup } from "@/ui/account/gate-setup.client";
 import {
   GateChoice,
-  GateFooter,
   GateHeader,
   GateHeading,
   GateOptions,
@@ -205,7 +204,6 @@ export default function Gate({
           <GateContent key={viewKey} model={model} />
           {optionProps && <GateOptions {...optionProps} />}
         </section>
-        <GateFooter />
       </main>
       {setup && (
         <GateSetupDialog
