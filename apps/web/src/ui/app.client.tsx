@@ -17,7 +17,7 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { useTheme } from "@/ui/hooks/use-theme";
-import { type Panel } from "@/ui/panel";
+import { type OpenPanel, type Panel, type PanelFocus } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { Icon } from "@/ui/primitives/icon";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
@@ -103,7 +103,7 @@ function VaultScreen({
 }: {
   dark: boolean;
   toggleDark: () => void;
-  panel: (panel: Panel) => void;
+  panel: OpenPanel;
   linkNotice?: string;
   showError: boolean;
   focusGateHeading: boolean;
@@ -180,10 +180,27 @@ function deriveOverlayVisibility({
   };
 }
 
+function usePanelRequest() {
+  const [request, setRequest] = useState<{ panel: Panel; finalFocus?: PanelFocus }>({
+    panel: null,
+  });
+  const setPanel: Dispatch<SetStateAction<Panel>> = (update) => {
+    setRequest((current) => {
+      const panel = typeof update === "function" ? update(current.panel) : update;
+      if (panel === current.panel) return current;
+      return { panel, finalFocus: panel ? current.finalFocus : undefined };
+    });
+  };
+  const openPanel: OpenPanel = (panel, finalFocus) => {
+    setRequest({ panel, finalFocus });
+  };
+  return { ...request, setPanel, openPanel };
+}
+
 function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  const [panel, setPanel] = useState<Panel>(null);
+  const { panel, finalFocus, setPanel, openPanel } = usePanelRequest();
   const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
@@ -212,6 +229,8 @@ function useAppModel(queryClient: QueryClient) {
     dark,
     toggleDark,
     setPanel,
+    openPanel,
+    finalFocus,
     phase,
     panel: currentPanel,
     panelKey:
@@ -256,13 +275,21 @@ function AppShell() {
         <VaultScreen
           dark={dark}
           toggleDark={toggleDark}
-          panel={setPanel}
+          panel={openPanel}
           linkNotice={linkNotice}
           showError={showError}
           focusGateHeading={focusGateHeading}
         />
         {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
+        {panel && (
+          <Panels
+            key={panelKey}
+            panel={panel}
+            close={closeDialog2}
+            open={setPanel}
+            finalFocus={finalFocus}
+          />
+        )}
         {activeLink && (
           <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
         )}
