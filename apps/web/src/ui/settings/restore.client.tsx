@@ -1,8 +1,8 @@
 import { type SubmitEvent, type ComponentProps, useState } from "react";
-import type { PanelFocus } from "@/ui/panel";
 import { assertBackupSize } from "@/application/backup/backup.client";
 import { restore } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Modal } from "@/ui/vault-dialog.client";
