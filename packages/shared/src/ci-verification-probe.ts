@@ -1,2 +1,2 @@
-export const ciVerificationProbe:string=123;
+export const ciVerificationProbe: string = 123;
 debugger;
