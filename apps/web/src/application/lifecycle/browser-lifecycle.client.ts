@@ -2,7 +2,11 @@ import {
   readAutoLockMinutes,
   subscribeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
-import { reportFrontendException } from "@/application/observability/error-tracking.client";
+import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
+import {
+  initPostHogErrorTracking,
+  reportFrontendException,
+} from "@/application/observability/error-tracking.client";
 import { run } from "@/application/run-action.client";
 import {
   initialize,
@@ -32,12 +36,12 @@ const leaving = (event: BeforeUnloadEvent) => {
 };
 // Lock only this tab on pagehide/BFCache restore so reloading/closing a background tab never locks another open tab.
 const hide = () => run(() => lockVault(false, false));
-export function initializeBrowserApp() {
+function initializeBrowserApp() {
   run(initialize);
   if (import.meta.env.PROD) registerServiceWorker(report);
 }
 
-export function subscribeBrowserLifecycle() {
+function subscribeBrowserLifecycle() {
   let last = Date.now();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   const expired = () => {
@@ -125,7 +129,7 @@ const scope = (state: ReturnType<typeof useVault.getState>) =>
   state.workspaceId
     ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
     : null;
-export function subscribeVaultConnection() {
+function subscribeVaultConnection() {
   let activeScope = scope(useVault.getState());
   let close = watchVault();
   const unsubscribe = useVault.subscribe((state) => {
@@ -138,5 +142,19 @@ export function subscribeVaultConnection() {
   return () => {
     unsubscribe();
     close?.();
+  };
+}
+
+export function startBrowserRuntime() {
+  const stopTracking = initPostHogErrorTracking();
+  const stopLifecycle = subscribeBrowserLifecycle();
+  const stopVault = subscribeVaultConnection();
+  const stopDevices = subscribeDeviceConnection();
+  initializeBrowserApp();
+  return () => {
+    stopDevices();
+    stopVault();
+    stopLifecycle();
+    stopTracking();
   };
 }
