@@ -292,6 +292,7 @@ export class VaultLifecycle {
         store.bundle(),
         this.actions().pendingKeys(store),
       ]);
+      this.assertSameScope(epoch, accountEpoch);
       const stale = pending
         ? JSON.stringify(latestPending) !== JSON.stringify(pending)
         : Boolean(latestPending) || JSON.stringify(latestBundle) !== JSON.stringify(bundle);

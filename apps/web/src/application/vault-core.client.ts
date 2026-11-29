@@ -293,7 +293,10 @@ export class VaultCore {
     this.runtime.dirtyPages.clear();
     set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };
-  runLifecycleTransition = async <T>(epoch: number, work: () => Promise<T>): Promise<T> => {
+  runLifecycleTransition = async <T>(
+    epoch: number,
+    work: (transition: { advanceEpoch: (nextEpoch: number) => void }) => Promise<T>,
+  ): Promise<T> => {
     for (;;) {
       if (this.runtime.locking) {
         await this.runtime.locking.catch(() => {});
@@ -306,15 +309,17 @@ export class VaultCore {
       break;
     }
     this.assertNotLocked(epoch);
-    const task = work();
-    const tracker = {
-      epoch,
-      done: (async () => {
-        try {
-          await task;
-        } catch {}
-      })(),
-    };
+    const tracker = { epoch, done: Promise.resolve() };
+    const task = work({
+      advanceEpoch: (nextEpoch: number) => {
+        tracker.epoch = nextEpoch;
+      },
+    });
+    tracker.done = (async () => {
+      try {
+        await task;
+      } catch {}
+    })();
     this.runtime.transition = tracker;
     try {
       return await task;
@@ -345,10 +350,7 @@ export class VaultCore {
   };
   acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
   holdsEditorLock = (owner: symbol | null) => this.editorLock.holdsOwner(owner);
-  retainEditor = (epoch: number) => {
-    this.editorLock.retain(epoch);
-    if (this.runtime.transition) this.runtime.transition.epoch = epoch;
-  };
+  retainEditor = (epoch: number) => this.editorLock.retain(epoch);
   releaseEditor = (owner?: symbol) => this.editorLock.release(owner);
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {

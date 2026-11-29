@@ -943,3 +943,85 @@ it("rejects openVault when another context rotates keys in IndexedDB while decry
     "protected against stale unlock",
   );
 });
+
+it("does not overwrite a newly switched account's bundle when a stale unlock freshness read completes late", async () => {
+  const recoveryA = await createOpenedLocalVault();
+  const accountAId = requireValue(useVault.getState().accountId);
+  const storeA = requireValue(activeStore());
+  const bundleAV1 = requireValue(useVault.getState().bundle);
+  const vaultAId = bundleAV1.vaults[0].id;
+  await lockVault();
+
+  // Rotate A to V2 on disk while delaying storeA.bundle() inside performActivation's freshness check.
+  const rotatedA = await rotateVaultWithNewAccessKey(bundleAV1, vaultAId, recoveryA);
+  rotatedA.vakBytes.fill(0);
+
+  const freshnessStarted = createDeferred();
+  const freshnessGate = createDeferred();
+  let bundleCalls = 0;
+  vi.spyOn(storeA, "bundle").mockImplementation(async () => {
+    bundleCalls++;
+    if (bundleCalls === 1) return bundleAV1;
+    freshnessStarted.resolve();
+    await freshnessGate.promise;
+    return rotatedA.bundle;
+  });
+
+  const staleUnlockA = openVault(recoveryA).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await freshnessStarted.promise;
+
+  // Switch to Account B while Account A's stale freshness read is still suspended.
+  await lockVault(false, false);
+  await closeLocalAccount();
+  const recoveryB = await createOpenedLocalVault();
+  const accountBId = requireValue(useVault.getState().accountId);
+  const bundleBJson = JSON.stringify(useVault.getState().bundle);
+  expect(accountBId).not.toBe(accountAId);
+
+  // Resume Account A's delayed freshness read; Account B's bundle/keys/phase/lock must remain untouched.
+  freshnessGate.resolve();
+  expect(await staleUnlockA).toBeInstanceOf(Error);
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().accountId).toBe(accountBId);
+  expect(JSON.stringify(useVault.getState().bundle)).toBe(bundleBJson);
+  expect(await isEditorLockAvailable()).toBe(false);
+  expect(recoveryB).toBeTruthy();
+});
+
+it("does not block deleteLocalData behind a canceled openLocalPages read when retaining veylo-editor", async () => {
+  const recovery = await createOpenedLocalVault();
+  const accountId = requireValue(useVault.getState().accountId);
+  await lockVault();
+
+  const store = requireValue(activeStore());
+  const readStarted = createDeferred();
+  const readGate = createDeferred();
+  const originalItemsByVault = store.itemsByVault.bind(store);
+  vi.spyOn(store, "itemsByVault").mockImplementationOnce((vaultId) =>
+    originalItemsByVault(vaultId).then(async (rows) => {
+      readStarted.resolve();
+      await readGate.promise;
+      return rows;
+    }),
+  );
+
+  const interruptedOpen = openVault(recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await readStarted.promise;
+
+  // deleteLocalData must complete without waiting on the canceled readGate.
+  try {
+    await deleteLocalData();
+    expect(useVault.getState().phase).toBe("setup");
+    expect(await accountStoreExists(accountId)).toBe(false);
+    expect(await isEditorLockAvailable()).toBe(true);
+  } finally {
+    readGate.resolve();
+    expect(await interruptedOpen).toBeInstanceOf(Error);
+  }
+});
