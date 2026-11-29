@@ -12,6 +12,7 @@ import {
   readAutoLockMinutes,
   writeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
+import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 const vault = vi.hoisted(() => ({
@@ -26,6 +27,7 @@ const vault = vi.hoisted(() => ({
   poll: vi.fn(),
   resume: vi.fn(),
   watch: vi.fn(),
+  watchDevices: vi.fn(),
   report: vi.fn(),
   listeners: new Set<(state: { phase: string }) => void>(),
   subscribe: vi.fn<(listener: (state: { phase: string }) => void) => () => void>(),
@@ -36,12 +38,16 @@ vi.mock("@/application/vault.client", () => ({
   pollSync: vault.poll,
   resumeSync: vault.resume,
   watchVault: vault.watch,
+  watchDevices: vault.watchDevices,
   report: vault.report,
   useVault: {
     getState: () => ({
       ...vault.state,
       bundle: vault.state.hasBundle ? legacy.bundle : undefined,
-      session: vault.state.approved === undefined ? null : { approved: vault.state.approved },
+      session:
+        vault.state.approved === undefined
+          ? null
+          : { approved: vault.state.approved, userId: "user", deviceId: "device" },
     }),
     subscribe: vault.subscribe,
   },
@@ -88,7 +94,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 const mount = () =>
-  flushSync(() => root.render(createElement(StrictMode, null, createElement(Lifecycle))));
+  flushSync(() =>
+    root.render(
+      createElement(
+        StrictMode,
+        null,
+        createElement(BrowserRuntimeOwner, null, createElement(Lifecycle)),
+      ),
+    ),
+  );
 it("keeps one periodic sync after Strict Mode remounting and handles reconnection", async () => {
   mount();
   await vi.advanceTimersByTimeAsync(30000);
@@ -242,4 +256,25 @@ it("does not poll pending devices periodically and uses resumeSync on visibility
   window.dispatchEvent(new Event("online"));
   document.dispatchEvent(new Event("visibilitychange"));
   expect(vault.resume).toHaveBeenCalledTimes(2);
+});
+
+const renderScreen = (show: boolean) =>
+  flushSync(() =>
+    root.render(createElement(BrowserRuntimeOwner, null, show ? createElement(Lifecycle) : null)),
+  );
+
+it("keeps lifecycle subscriptions and the original idle deadline while screens change", async () => {
+  renderScreen(false);
+  expect(vault.initialize).not.toHaveBeenCalled();
+  renderScreen(true);
+  await vi.advanceTimersByTimeAsync(240000);
+  renderScreen(false);
+  vault.state.unsaved = 1;
+  expect(leave()).toBe(true);
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(vault.poll).toHaveBeenCalled();
+  renderScreen(true);
+  expect(vault.initialize).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(vault.lock).toHaveBeenCalledOnce();
 });

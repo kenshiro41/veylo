@@ -4,6 +4,8 @@
 
 `apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディターの独立したテーマ境界も維持する。共通UIとエディターは同じトークンを参照する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。
 
+テーマ設定は `useTheme` が `localStorage` の `veylo-theme` を購読し、ルートの `html[data-mode]` に反映する。通常画面や404画面は共通トークンを利用し、`.app` / `.app.dark` とエディターの独立したテーマ境界を維持する。SSR はライトテーマで描画し、ハイドレーション後に端末設定を反映する。
+
 ## 共通 UI
 
 ボタンはネイティブ HTML、ダイアログ・検索付き選択・ツールチップ・ポップオーバーは Ariakit を利用する。タグの追加・検索は日本語表示を維持する。単純な操作にはネイティブ HTML を優先する。
