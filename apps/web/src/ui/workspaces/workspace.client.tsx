@@ -24,6 +24,7 @@ import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
+import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
 import syncPopupStyles from "@/ui/workspaces/sync-status.module.css";
@@ -127,6 +128,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
           panel={panel}
           dark={dark}
           reviewRotation={reviewRotation}
+          choose={choose}
         />
       </main>
     </div>
@@ -144,10 +146,12 @@ function WorkspaceDocument({
   panel,
   dark,
   reviewRotation,
+  choose,
 }: Omit<WorkspaceProps, "toggleDark"> & {
   compact: boolean;
   menuTrigger: ReactNode;
   reviewRotation: () => void;
+  choose: (item: Item) => void;
 }) {
   const selectedId = useVault((state) => state.selected);
   const selected = useVault(selectDocumentItem, { compare: shallow });
@@ -163,10 +167,7 @@ function WorkspaceDocument({
             name="lock"
             label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
           />
-          <span className={styles.breadcrumbSeparator} aria-hidden="true">
-            <Icon name="chevron" size={13} />
-          </span>
-          <span className={styles.breadcrumbCurrent}>{selected?.title || "ワークスペース"}</span>
+          <PageBreadcrumbs choose={choose} />
         </div>
         <SyncStatus panel={panel} compact={compact} />
       </header>
@@ -202,6 +203,7 @@ function syncIndicator(
       ? { label: "この端末への保存に失敗", icon: "alert" }
       : { label: "この端末に保存しています…", icon: "sync" };
   if (!online) return { label: "オフライン", icon: "alert" };
+  if (syncStatus === "同期しています…") return { label: syncStatus, icon: "sync" };
   if (pending) return { label: `${pending}件の未同期`, icon: "sync" };
   const icon = syncIcons[syncStatus] ?? "alert";
   return { label: syncStatus, icon };
@@ -210,7 +212,6 @@ function syncIndicator(
 const syncIcons: Record<string, string> = {
   同期済み: "check",
   この端末に保存: "note",
-  "同期しています…": "sync",
 };
 
 function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
@@ -232,8 +233,11 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
   );
   const syncOrRetry = () => run(state.unsaved ? retryLocalSaves : syncNow);
   const openConflicts = () => panel("conflicts");
+  const indicator = syncIndicator(state, online);
+  const syncing = indicator.label === "同期しています…";
   return {
-    ...syncIndicator(state, online),
+    ...indicator,
+    spinning: indicator.icon === "sync" && (Boolean(state.unsaved) || syncing),
     canRetry: state.unsaved || (state.canSync && online),
     unsaved: state.unsaved,
     conflicts: state.conflicts,
@@ -241,6 +245,30 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
     openConflicts,
   };
 }
+function SyncStatusTrigger({
+  status,
+  compact,
+}: {
+  status: ReturnType<typeof useSyncStatusModel>;
+  compact: boolean;
+}) {
+  const icon = compact && status.conflicts ? "alert" : status.icon;
+  const showLabel = !compact && (icon === "alert" || (icon === "sync" && !status.spinning));
+  return (
+    <PopoverDisclosure
+      className={styles.syncStatusTrigger}
+      data-testid="sync-status-button"
+      aria-label={compact ? `同期ステータス（${status.label}）` : status.label}
+      title={status.label}
+      data-sync-icon={icon}
+      data-spinning={icon === "sync" && status.spinning}
+    >
+      <Icon name={icon} />
+      {showLabel && <span>{status.label}</span>}
+    </PopoverDisclosure>
+  );
+}
+
 function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact: boolean }) {
   const status = useSyncStatusModel(panel);
   const conflicts = status.conflicts > 0 && (
@@ -248,36 +276,25 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
       {status.conflicts}件の競合
     </button>
   );
-  if (compact)
-    return (
+  return (
+    <div className={styles.syncStatusGroup}>
       <PopoverProvider placement="bottom-end">
-        <PopoverDisclosure
-          render={
-            <IconButton
-              name={status.conflicts ? "alert" : status.icon}
-              label={`同期ステータス（${status.label}）`}
-              className={styles.syncStatusTrigger}
-            />
-          }
-        />
+        <SyncStatusTrigger status={status} compact={compact} />
         <Popover
           aria-label="同期ステータス"
           portal={false}
           fixed
           gutter={4}
+          unmountOnHide
           className={syncPopupStyles.popup}
         >
           <div className={styles.syncStatusDetails}>
             <output>{status.label}</output>
-            {conflicts}
+            {compact && conflicts}
             {status.canRetry && (
-              <button
-                type="button"
-                className={styles.syncStatusAction}
-                onClick={status.syncOrRetry}
-              >
+              <PopoverDismiss className={styles.syncStatusAction} onClick={status.syncOrRetry}>
                 {status.unsaved ? "保存を再試行" : "今すぐ同期"}
-              </button>
+              </PopoverDismiss>
             )}
             <PopoverDismiss className={styles.syncStatusAction} aria-label="同期ステータスを閉じる">
               閉じる
@@ -285,20 +302,7 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
           </div>
         </Popover>
       </PopoverProvider>
-    );
-  return (
-    <div className={styles.desktopSyncStatus}>
-      <button
-        type="button"
-        className={styles.syncButton}
-        data-testid="sync-status-button"
-        disabled={!status.canRetry}
-        onClick={status.syncOrRetry}
-      >
-        <Icon name={status.icon} size={14} />
-        <span>{status.label}</span>
-      </button>
-      {conflicts}
+      {!compact && conflicts}
     </div>
   );
 }

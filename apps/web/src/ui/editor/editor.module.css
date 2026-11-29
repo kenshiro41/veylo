@@ -61,9 +61,18 @@
 }
 
 /* Core editor surface and block layout */
+.root:global(.bn-container),
+.root:global(.bn-container) > :global(div:has(> .bn-editor)) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
 .root :global(.bn-editor) {
-  min-height: 240px;
+  flex: 1 0 auto;
   padding-inline: 0;
+  padding-bottom: var(--space-7);
   border-radius: var(--radius-md);
   background-color: var(--paper);
   color: var(--ink);
@@ -75,11 +84,18 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   outline: none;
+  border-inline-start: var(--focus-ring) solid transparent;
+  caret-color: var(--ink);
 }
 
 .root :global(.bn-editor:focus-visible) {
-  outline: var(--focus-ring) solid var(--accent);
-  outline-offset: 2px;
+  border-inline-start-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .root :global(.bn-editor:focus-visible) {
+    border-inline-start-color: Highlight;
+  }
 }
 
 .root :global(.bn-editor :is(p, h1, h2, h3, h4, h5, h6, li)) {

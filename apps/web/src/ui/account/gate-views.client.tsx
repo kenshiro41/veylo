@@ -13,15 +13,6 @@ export function GateHeader() {
   );
 }
 
-export function GateFooter() {
-  return (
-    <footer className={styles.footer}>
-      <Icon name="shield" size={16} />
-      <span>エンドツーエンド暗号化</span>
-    </footer>
-  );
-}
-
 export function GateHeading({
   children,
   focusOnMount,

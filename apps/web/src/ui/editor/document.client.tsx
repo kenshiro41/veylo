@@ -94,11 +94,12 @@ export default function Document({
           <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
         </Suspense>
       )}
-      <div className={styles.footer} data-testid="document-footer">
-        <Icon name="lock" size={12} />
-        <span>{readOnly ? "閲覧のみ" : "変更は暗号化して自動保存されます"}</span>
-        {!readOnly && <span className={styles.footerShortcut}>/ でブロックを追加</span>}
-      </div>
+      {readOnly && (
+        <div className={styles.footer}>
+          <Icon name="lock" size={12} />
+          <span>閲覧のみ</span>
+        </div>
+      )}
     </article>
   );
 }

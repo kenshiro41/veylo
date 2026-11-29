@@ -9,6 +9,7 @@ import {
   passkey,
   register,
   registerFixtureHooks,
+  runSyncStatusAction,
 } from "./veylo.fixture";
 
 registerFixtureHooks();
@@ -91,7 +92,7 @@ test("another open tab can create a workspace after passkey login and sees logou
   await createWorkspace(second, "パスキーで接続したワークスペース");
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
-  await expect(second.getByText("この端末に保存", { exact: true }).first()).toBeVisible();
+  await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("この端末に保存");
   expect((await api(second, "/me")).status).toBe(401);
   await second.close();
 });
@@ -160,16 +161,16 @@ test("enforces multi-tab editor lock handoff and preserves sync continuity acros
   await verifyHumanForLocalTest(page);
   await register(page, recovery);
   await page.getByLabel("ページタイトル").fill("Tab1 synced note");
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
   await verifyMultiTabLockHandoff(page, context, authA);
 
   const { ctxB, pageB, credB } = await createAccountB(browser);
   await rejectAccountBCredentialOnAccountA(page, authA, credB);
   await page.getByLabel("ページタイトル").fill("Account A after B");
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
-  await pageB.locator('[data-testid="sync-status-button"]').click();
+  await runSyncStatusAction(pageB);
   await expect(pageB.getByLabel("ページタイトル")).toHaveValue("Account B private");
   await ctxB.close();
 });
@@ -192,7 +193,7 @@ async function verifyMultiTabLockHandoff(
   await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(tab2.getByLabel("ページタイトル")).toHaveValue("Tab1 synced note");
   await tab2.getByLabel("ページタイトル").fill("Tab2 continuation");
-  await expect(tab2.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await expect(tab2.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await copyPasskey(tab2Auth, authA);
   await tab2.close();
 
@@ -208,7 +209,9 @@ async function createAccountB(browser: Browser) {
   const authB = await passkey(pageB);
   await verifyHumanForLocalTest(pageB);
   await register(pageB, recoveryB);
-  await expect(pageB.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await expect(pageB.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "同期済み",
+  );
   const {
     credentials: [credB],
   } = await authB.cdp.send("WebAuthn.getCredentials", { authenticatorId: authB.authenticatorId });

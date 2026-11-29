@@ -71,6 +71,14 @@ export async function createVaultOnPage(page: Page) {
   await waitForEditor(page);
   return recoveryKey;
 }
+export async function runSyncStatusAction(page: Page) {
+  await page.getByTestId("sync-status-button").click();
+  await page
+    .getByRole("dialog", { name: "同期ステータス" })
+    .getByRole("button", { name: /^(今すぐ同期|保存を再試行)$/ })
+    .click();
+}
+
 export async function unlockPasskey(page: Page) {
   await page.getByRole("button", { name: /^パスキーで解除/ }).click();
 }

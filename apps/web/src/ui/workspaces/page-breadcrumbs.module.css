@@ -1,0 +1,132 @@
+.nav {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  font-size: var(--text-sm);
+}
+
+.list,
+.measureList,
+.popupList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.list,
+.measureList {
+  display: flex;
+  align-items: center;
+}
+
+.segment {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.separator {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--faint);
+  margin-inline: var(--space-1);
+}
+
+.parent,
+.overflow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: var(--space-1);
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.overflow {
+  min-width: 36px;
+}
+
+.parent:hover,
+.overflow:hover,
+.overflow[aria-expanded="true"],
+.popupPage:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.currentSegment {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.current {
+  display: block;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.current:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+.measurement {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.measureList {
+  width: max-content;
+}
+
+.popup {
+  z-index: var(--layer-popover);
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 20px #0002;
+  padding: var(--space-1);
+  width: max-content;
+  max-width: min(400px, calc(100vw - 16px));
+  max-height: var(--popover-available-height, 50dvh);
+  overflow: auto;
+}
+
+.popupPage,
+.popupCurrent {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.popupCurrent {
+  font-weight: 500;
+  background: var(--wash);
+}
+
+@media (pointer: coarse) {
+  .parent,
+  .overflow,
+  .popupPage {
+    min-height: 44px;
+  }
+
+  .overflow {
+    min-width: 44px;
+  }
+}

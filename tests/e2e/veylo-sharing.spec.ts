@@ -10,6 +10,7 @@ import {
   newClientContext,
   passkey,
   register,
+  runSyncStatusAction,
 } from "./veylo.fixture";
 registerFixtureHooks();
 test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
@@ -198,7 +199,7 @@ async function grantEditing(owner: Page, member: Page) {
   await owner.getByRole("combobox", { name: /^アカウント / }).selectOption("editor");
   await expect(owner.getByText("メンバーの権限を変更しました", { exact: true })).toBeVisible();
   await owner.getByRole("button", { name: "閉じる", exact: true }).click();
-  await member.locator('[data-testid="sync-status-button"]').click();
+  await runSyncStatusAction(member);
   await expect(member.getByLabel("ページタイトル")).toBeEditable();
   await expect(member.locator(".bn-editor")).toHaveAttribute("contenteditable", "true");
 }
