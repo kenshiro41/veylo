@@ -68,7 +68,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         ).toBeVisible();
       } else {
         const headerY = requireValue(await page.locator('[data-testid="topbar"]').boundingBox()).y;
-        await page.locator('[data-testid="document-footer"]').scrollIntoViewIfNeeded();
+        await editor.locator(".bn-block-content").last().scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
         expect(
           requireValue(await page.locator('[data-testid="topbar"]').boundingBox()).y,
@@ -77,6 +77,43 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
           requireValue(await page.locator('[data-testid="sidebar"]').boundingBox()).y,
         ).toBeCloseTo(0, 0);
       }
+    });
+  });
+}
+
+for (const width of [390, 1440]) {
+  test.describe(`エディタの縦幅 ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 }, isMobile: width <= 600, hasTouch: width <= 600 });
+
+    test("空の本文は残りの画面を埋め、長い本文はページ全体でスクロールする", async ({ page }) => {
+      await createVault(page);
+      if (width <= 600) await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+      const close = page.getByRole("button", { name: "メニューを閉じる", exact: true });
+      if (await close.isVisible()) await close.click();
+      await expect(page.getByLabel("ページタイトル")).toHaveValue("無題のページ");
+      const editor = page.locator(".bn-editor");
+      await expect(editor).toBeVisible();
+      await expect
+        .poll(() =>
+          editor.evaluate(
+            (element) =>
+              element.getBoundingClientRect().bottom >= window.innerHeight - 1 &&
+              document.documentElement.scrollHeight <= window.innerHeight + 1,
+          ),
+        )
+        .toBe(true);
+      await editor.press("End");
+      await page.keyboard.insertText("長い本文 ".repeat(600));
+      await expect
+        .poll(() => editor.evaluate((element) => element.clientHeight > window.innerHeight))
+        .toBe(true);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
+      expect(await editor.evaluate((element) => element.scrollTop)).toBe(0);
+      expect(
+        await editor.evaluate((element) => element.scrollHeight - element.clientHeight),
+      ).toBeLessThanOrEqual(1);
     });
   });
 }
