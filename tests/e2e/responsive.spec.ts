@@ -194,6 +194,8 @@ test("画面幅とメニューの開閉を往復しても検索・フィルタ�
   await expect(sidebar).toBeHidden();
   await menu.click();
   await expect(drawer).toBeVisible();
+  await expect(menu).toHaveAttribute("aria-controls", "workspace-sidebar");
+  await expect(drawer).toHaveAttribute("id", "workspace-sidebar");
   await expect(search).toHaveValue("保持する");
   await expect(drawer.getByRole("button", { name: "お気に入り", exact: true })).toHaveAttribute(
     "aria-pressed",
@@ -202,7 +204,10 @@ test("画面幅とメニューの開閉を往復しても検索・フィルタ�
   await page.setViewportSize({ width: 961, height: 844 });
   await expect(page.getByRole("complementary", { name: "サイドバー" })).toBeVisible();
   await expect(search).toHaveValue("保持する");
-  await expect(page.getByRole("separator", { name: "サイドバーの幅を変更" })).toBeVisible();
+  const separator = page.getByRole("separator", { name: "サイドバーの幅を変更" });
+  await expect(separator).toBeVisible();
+  await expect(separator).toHaveAttribute("aria-controls", "workspace-sidebar");
+  await expect(sidebar).toHaveAttribute("id", "workspace-sidebar");
   await page.setViewportSize({ width: 960, height: 844 });
   await expect(sidebar).toBeHidden();
   await menu.click();
@@ -211,6 +216,38 @@ test("画面幅とメニューの開閉を往復しても検索・フィルタ�
   await expect(menu).toBeFocused();
   await expect(title).toHaveValue("保持する編集内容");
   await expect(page.getByTestId("sidebar")).toHaveCount(1);
+});
+
+test("モバイルサイドバー表示中は背景の長文をスクロールできない", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createVault(page);
+  const editor = page.locator(".bn-editor");
+  await editor.press("End");
+  await page.keyboard.insertText("長い本文 ".repeat(600));
+  await expect
+    .poll(() => editor.evaluate((element) => element.clientHeight > window.innerHeight))
+    .toBe(true);
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  await menu.focus();
+  await page.evaluate(() => window.scrollTo(0, 300));
+  const scrollY = () => page.evaluate(() => window.scrollY);
+  await expect.poll(scrollY).toBe(300);
+  await menu.click();
+  const drawer = page.getByRole("dialog", { name: "サイドバー" });
+  await expect(drawer).toBeVisible();
+  await expect.poll(scrollY).toBe(300);
+  await page.mouse.move(380, 400);
+  await page.mouse.wheel(0, 500);
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+  expect(await scrollY()).toBe(300);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(menu).toBeFocused();
+  expect(await scrollY()).toBe(300);
+  await page.mouse.wheel(0, 500);
+  await expect.poll(scrollY).toBeGreaterThan(300);
 });
 
 for (const hasTouch of [false, true]) {
