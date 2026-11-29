@@ -3,6 +3,7 @@ import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
 import * as Vault from "@/application/vault.client";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { queryKeys } from "@/ui/query-client";
@@ -36,6 +37,7 @@ const session = {
 let root: Root;
 let container: HTMLDivElement;
 let queryClient: QueryClient;
+let stopConnection: () => void;
 
 function Notifications() {
   useDeviceNotifications(queryClient);
@@ -51,6 +53,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", TestSocket);
   queryClient = new QueryClient();
   Vault.useVault.setState({ session, phase: "open" });
+  stopConnection = subscribeDeviceConnection();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -58,6 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   flushSync(() => root.unmount());
+  stopConnection();
   container.remove();
   queryClient.clear();
   Vault.useVault.reset();
@@ -99,4 +103,18 @@ it("invalidates each query once for a live notification batched with initial sta
       },
     ],
   ]);
+});
+
+it("retains the device connection without a screen and replays pending status on return", () => {
+  mount();
+  const socket = requireValue(sockets.at(-1));
+  const connections = sockets.length;
+  flushSync(() => root.render(null));
+  socket.receive({ type: "status", role: "approved", hasPending: true });
+  expect(socket.close).not.toHaveBeenCalled();
+  mount();
+  expect(sockets).toHaveLength(connections);
+  expect(socket.close).not.toHaveBeenCalled();
+  flushSync(() => Vault.useVault.setState({ phase: "locked" }));
+  expect(socket.close).toHaveBeenCalledOnce();
 });
