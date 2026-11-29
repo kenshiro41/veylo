@@ -520,9 +520,9 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
 
   // Server approval alone leaves the vault locked until the confirmation is entered.
   await copyCredentials(initialAuth, target.auth);
-  await expect(
-    target.page.getByRole("textbox", { name: "承認確認情報", exact: true }),
-  ).toHaveValue("");
+  await expect(target.page.getByRole("textbox", { name: "承認確認情報", exact: true })).toHaveValue(
+    "",
+  );
   await expect(target.page.getByLabel("ページタイトル")).toHaveCount(0);
   await confirmDeviceApproval(target.page, confirmation);
   await expect(target.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
