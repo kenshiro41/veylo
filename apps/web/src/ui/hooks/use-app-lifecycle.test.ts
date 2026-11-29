@@ -96,7 +96,11 @@ afterEach(() => {
 const mount = () =>
   flushSync(() =>
     root.render(
-      createElement(StrictMode, null, createElement(BrowserRuntimeOwner, null, createElement(Lifecycle))),
+      createElement(
+        StrictMode,
+        null,
+        createElement(BrowserRuntimeOwner, null, createElement(Lifecycle)),
+      ),
     ),
   );
 it("keeps one periodic sync after Strict Mode remounting and handles reconnection", async () => {
@@ -259,6 +263,8 @@ it("keeps lifecycle subscriptions and the original idle deadline while screens c
     flushSync(() =>
       root.render(createElement(BrowserRuntimeOwner, null, show ? createElement(Lifecycle) : null)),
     );
+  renderScreen(false);
+  expect(vault.initialize).not.toHaveBeenCalled();
   renderScreen(true);
   await vi.advanceTimersByTimeAsync(240000);
   renderScreen(false);
