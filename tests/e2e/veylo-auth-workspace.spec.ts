@@ -97,6 +97,36 @@ test("another open tab can create a workspace after passkey login and sees logou
   await second.close();
 });
 
+test("returns focus to the current mobile menu after workspace creation inside settings", async ({
+  page,
+}) => {
+  const recovery = await createVault(page);
+  await passkey(page);
+  await verifyHumanForLocalTest(page);
+  await register(page, recovery);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  await menu.click();
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
+  await expect(settings).toBeVisible();
+  await settings.getByLabel("新しいワークスペース名").fill("Focus handoff");
+  await settings.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+  const picker = page.locator('button[aria-label^="ワークスペースを切り替え"]');
+  await expect(picker).toHaveText("Focus handoff");
+  await expect(settings.getByLabel("ワークスペース名", { exact: true })).toHaveValue(
+    "Focus handoff",
+  );
+  await expect(settings.or(settings.locator(":focus")).and(page.locator(":focus"))).toHaveCount(1);
+  await settings.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(settings).toBeHidden();
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await menu.press("Enter");
+  await expect(page.getByRole("dialog", { name: "サイドバー" })).toBeVisible();
+  await expect(picker).toBeVisible();
+});
+
 test("requires a valid authenticator assertion and can log in with a spare passkey", async ({
   page,
 }) => {
