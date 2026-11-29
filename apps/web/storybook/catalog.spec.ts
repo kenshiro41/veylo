@@ -42,6 +42,7 @@ async function checkSelection(page: Page, theme: "light" | "dark") {
   await page.keyboard.press("Enter");
   const search = page.getByRole("combobox", { name: "表示順を検索" });
   await expect(search).toBeVisible();
+  await expect(page.getByRole("listbox", { name: "表示順", exact: true })).toBeVisible();
   await expect(page.getByRole("option", { name: "更新順" })).toBeVisible();
   await expect(search).toHaveCSS("background-color", colors.canvas);
   await checkAccessibility(page);
@@ -84,6 +85,8 @@ test("tag catalog adds comma-separated tags and retains options when selection c
   const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
   await trigger.click();
   await expect(search).toBeVisible();
+  await expect(page.getByRole("listbox", { name: "タグ", exact: true })).toBeVisible();
+  await checkAccessibility(page);
   const query = "仕事, 新規, , 調査, 新規";
   await search.fill(query);
   await page.getByRole("option", { name: `「${query}」を追加`, exact: true }).click();
