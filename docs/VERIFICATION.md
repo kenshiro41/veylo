@@ -51,17 +51,9 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 ## 全体検証・リリース
 
-リリース前や広範囲の変更では次のコマンドを実行します。実行できなかった項目がある場合は項目と理由を明記します。E2E / PWA 実行前には起動中の dev / preview サーバーを終了してください。
+リリース前や広範囲の変更では `bun run check:release` を実行します。実行できなかった項目がある場合は項目と理由を明記します。E2E / PWA 実行前には起動中の dev / preview サーバーを終了してください。
 
-```sh
-bun run ci
-bun run test:coverage
-bun run test:e2e
-bun run test:pwa
-bun run build
-bun run deploy:check
-bun audit
-```
+通常の E2E は dev サーバーで実行し、本番プレビュー専用の PWA・視覚比較・アセット検証は `test:release:preview` で同じビルドを用いて実行します。一括検証の最後の deploy dry-run もそのビルドを使用します。単独で実行する `test:pwa`、`test:visual`、`deploy:check` は引き続きそれぞれビルドを行います。
 
 リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は重要変異 104 件と [mutator.accepted.json](../mutator.accepted.json) の一致検査、`bun run test:mutation:runner` は一致検査と不正対象の拒否検査であり、いずれも変異の検出能力そのものを検証するものではありません。
 
@@ -84,12 +76,14 @@ bun audit
 
 ## 継続的な品質管理
 
-- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用し、PR CI はチェックのみを行います。Git フックのインストールを前提としません。
+- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用します。`check:static` と PR CI は静的チェックの失敗後も独立した検査を続け、いずれかが失敗した場合はテストを実行しません。PR CI は文書のみの変更でも整形を検査し、既存の変更判定に従って実装の検査・テストを省略します。Workflow・ローカル Action・actionlint 設定の変更時は actionlint、lockfile または Bun の依存設定の変更時は脆弱性監査も行います。manifest と lockfile の整合性は frozen install で検証します。Git フックのインストールを前提としません。
+- PR CI の actionlint は公式リリースの固定バージョン・アーキテクチャ別 SHA-256 を照合して実行します。Browser Mode は headless Chromium を使用するため、PR CI では専用のブラウザ格納先に headless shell と OS 依存を導入します。ローカルの E2E・視覚比較のセットアップは変更しません。
 - **未使用・重複検査**: `bun run check:unused`（Knip、設定: [knip.json](../knip.json)）、`bun run check:duplicates`（jscpd、設定: [.jscpd.json](../.jscpd.json)）、`bun run check:duplicates:tests`（設定: [.jscpd-tests.json](../.jscpd-tests.json)）をルートの開発依存として管理し、週次・手動実行およびリリース前に検査します。
   - TanStack の生成ルート・Worker エントリ・動的ロード・テスト/設定ファイル由来の検出結果は実際の参照関係と照合します。公開契約・暗号処理・独立したテストの意図的な重複を考慮し、機械的な削除・共通化は避けます。
   - 初回検出結果を確認するまで PR・自動デプロイの必須条件には含めず、重複率の上限も初回計測を確認してから設定します。
-- **定期監査・自動整形**: [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により、`main` の依存設定変更時・週次・手動実行で脆弱性を検査します。`main` の週次・手動実行では整形を適用し、`bun run check:static` 成功後に追跡済みファイルへ差分がある場合のみ GitHub Actions bot が `main` へコミット・push します（ブランチ保護や競合で拒否された場合は失敗とし、強制 push は行いません）。アドバイザリ検出時は影響と修正版を調査し、通常の PR で修正します。
-- **リリース候補**: ローカル検証は `bun run check:release` で一括実行できます。変異テストは独立した作業環境で別途実行し、性能関連の変更は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従って同条件で変更前後を比較します。PR CI に重い検証は追加しません。
+- **定期監査**: [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により、`main` の依存設定変更時・週次・手動実行で脆弱性を検査します。`main` の週次・手動実行では静的チェック（整形検査を含む）を行います。定期検査は読み取り専用とし、検出された問題は通常の PR で修正します。
+- **PR の自動整形**: `main` 宛ての同一リポジトリ内の PR で整形検査が失敗した場合、PR head の固定 SHA から整形し、追跡済みファイルに整形差分があれば head ブランチにのみコミット・push します。自動整形による `main` への直接 push は行いません。lockfile の変更は整形コミットに含めず、検出時は失敗とします。fork・Dependabot は検査のみとし、並行更新やブランチ保護による拒否時に強制 push は行いません。完全自動で新しい PR CI を起動するには、対象リポジトリだけに Contents: write を許可した GitHub App を設定し、Actions の変数 `FORMAT_APP_CLIENT_ID` とシークレット `FORMAT_APP_PRIVATE_KEY` を登録します。未設定時は `GITHUB_TOKEN` を使用し、新しい PR CI の承認が必要です。Workflow ファイルへの書き込みが権限で拒否された場合は手動で整形します。
+- **リリース候補**: README の Workers Builds 構成では `main` 更新後に自動公開されるため、公開前にリリース候補で `bun run check:release` と重要変異テストを完了させます。これらのローカル検証は自動デプロイの機械的なゲートではありません。検証後に候補の内容が変わった場合は改めて検証します。変異テストは独立した作業環境で別途実行し、性能関連の変更は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従って同条件で変更前後を比較します。PR CI に重い検証は追加しません。
 
 ## テスト設計と障害注入
 

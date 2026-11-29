@@ -1,6 +1,8 @@
 import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ariakit/react";
 import {
+  Component,
   type ComponentProps,
+  type ReactNode,
   type Ref,
   type RefObject,
   useLayoutEffect,
@@ -15,7 +17,11 @@ import styles from "./page-breadcrumbs.module.css";
 
 type Layout = { start: number; root: boolean };
 type Navigate = ComponentProps<"button">["onClick"];
-type FocusTarget = RefObject<HTMLElement | null>;
+type NavigationProps = {
+  nav: RefObject<HTMLElement | null>;
+  currentPage: RefObject<HTMLSpanElement | null>;
+  children: ReactNode;
+};
 
 // Each parent width includes its trailing separator. Keep the current page even when it must truncate.
 function fitPath(widths: number[], overflowWidth: number, available: number): Layout {
@@ -85,31 +91,36 @@ function PathMeasurement({ path, measure }: { path: Crumb[]; measure: Ref<HTMLOL
   );
 }
 
-// A focused ancestor may disappear because of navigation, synchronization or resizing.
-function useFocusOnRemoval<T extends HTMLElement>(fallback: FocusTarget) {
-  const ref = useRef<T>(null);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    return () => {
-      if (element?.contains(document.activeElement))
-        fallback.current?.focus({ preventScroll: true });
-    };
-  }, [fallback]);
-  return ref;
+// Snapshot focus before React removes an ancestor; restore only after a committed update.
+class BreadcrumbNavigation extends Component<NavigationProps, object, HTMLElement | null> {
+  override getSnapshotBeforeUpdate(): HTMLElement | null {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement) || !this.props.nav.current?.contains(focused))
+      return null;
+    return focused.matches(":focus-visible") ? focused : null;
+  }
+
+  override componentDidUpdate(
+    _previousProps: Readonly<NavigationProps>,
+    _previousState: Readonly<object>,
+    focused: HTMLElement | null,
+  ) {
+    if (!focused || focused.isConnected || document.activeElement !== document.body) return;
+    this.props.currentPage.current?.focus({ preventScroll: true });
+  }
+
+  override render() {
+    return (
+      <nav className={styles.nav} aria-label="パンくずリスト" ref={this.props.nav}>
+        {this.props.children}
+      </nav>
+    );
+  }
 }
 
-function ParentCrumb({
-  page,
-  navigate,
-  fallback,
-}: {
-  page: Crumb;
-  navigate: Navigate;
-  fallback: FocusTarget;
-}) {
-  const ref = useFocusOnRemoval<HTMLLIElement>(fallback);
+function ParentCrumb({ page, navigate }: { page: Crumb; navigate: Navigate }) {
   return (
-    <li className={styles.segment} ref={ref}>
+    <li className={styles.segment}>
       <button type="button" className={styles.parent} value={page.id} onClick={navigate}>
         {page.title}
       </button>
@@ -118,42 +129,11 @@ function ParentCrumb({
   );
 }
 
-function PopupParent({
-  page,
-  navigate,
-  disclosure,
-}: {
-  page: Crumb;
-  navigate: Navigate;
-  disclosure: FocusTarget;
-}) {
-  const ref = useFocusOnRemoval<HTMLButtonElement>(disclosure);
+function OverflowCrumb({ path, navigate }: { path: Crumb[]; navigate: Navigate }) {
   return (
-    <PopoverDismiss ref={ref} className={styles.popupPage} value={page.id} onClick={navigate}>
-      {page.title}
-    </PopoverDismiss>
-  );
-}
-
-function OverflowCrumb({
-  path,
-  navigate,
-  fallback,
-}: {
-  path: Crumb[];
-  navigate: Navigate;
-  fallback: FocusTarget;
-}) {
-  const ref = useFocusOnRemoval<HTMLLIElement>(fallback);
-  const disclosure = useRef<HTMLButtonElement>(null);
-  return (
-    <li className={styles.segment} ref={ref}>
+    <li className={styles.segment}>
       <PopoverProvider placement="bottom-start">
-        <PopoverDisclosure
-          ref={disclosure}
-          className={styles.overflow}
-          aria-label="ページ階層をすべて表示"
-        >
+        <PopoverDisclosure className={styles.overflow} aria-label="ページ階層をすべて表示">
           …
         </PopoverDisclosure>
         <Popover
@@ -172,7 +152,9 @@ function OverflowCrumb({
                     {page.title}
                   </span>
                 ) : (
-                  <PopupParent page={page} navigate={navigate} disclosure={disclosure} />
+                  <PopoverDismiss className={styles.popupPage} value={page.id} onClick={navigate}>
+                    {page.title}
+                  </PopoverDismiss>
                 )}
               </li>
             ))}
@@ -204,22 +186,15 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
   const { path, nav, measure, start, root, navigate, currentPage } = useBreadcrumbs(choose);
   const current = path.at(-1);
   return (
-    <nav className={styles.nav} aria-label="パンくずリスト" ref={nav}>
+    <BreadcrumbNavigation nav={nav} currentPage={currentPage}>
       <ol className={styles.list}>
         {path.slice(0, -1).map((page, i) => {
           if (start > 0 && i === (root ? 1 : 0))
             return (
-              <OverflowCrumb
-                key="overflow"
-                path={path}
-                navigate={navigate}
-                fallback={currentPage}
-              />
+              <OverflowCrumb key="overflow" path={path} navigate={navigate} />
             );
           if (i < start && !(root && i === 0)) return null;
-          return (
-            <ParentCrumb key={page.id} page={page} navigate={navigate} fallback={currentPage} />
-          );
+          return <ParentCrumb key={page.id} page={page} navigate={navigate} />;
         })}
         <li className={styles.currentSegment}>
           <span
@@ -234,6 +209,6 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
         </li>
       </ol>
       {path.length > 1 && <PathMeasurement path={path} measure={measure} />}
-    </nav>
+    </BreadcrumbNavigation>
   );
 }

@@ -1,4 +1,4 @@
-import { type ComponentProps, createElement, Profiler } from "react";
+import { type ComponentProps, createElement, Profiler, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -9,6 +9,7 @@ import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
 import { SearchSelect } from "@/ui/primitives/select.client";
 import type * as Selectors from "@/ui/primitives/select.client";
+import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
 const counters = vi.hoisted(() => ({
@@ -288,7 +289,10 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     const inline = nav.getByRole("list");
     expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual(titles);
     const rootButton = nav.getByRole("button", { name: "Root page" });
-    rootButton.element().focus();
+    const privacy = page.getByTestId("breadcrumbs").getByRole("button", { name: "プライベート" });
+    privacy.element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(rootButton).toHaveFocus();
     const renamed = chain.map((item) =>
       item.id === chain[1].id ? { ...item, title: "Updated parent" } : item,
     );
@@ -342,7 +346,6 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
       "Renamed parent",
       "Child page",
     ]);
-    const privacy = page.getByTestId("breadcrumbs").getByRole("button", { name: "プライベート" });
     privacy.element().focus();
     await userEvent.keyboard("{Tab}");
     await expect.element(nav.getByRole("button", { name: "Renamed parent" })).toHaveFocus();
@@ -426,5 +429,45 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
     if (previousSidebar === null) localStorage.removeItem("veylo-sidebar-width");
     else localStorage.setItem("veylo-sidebar-width", previousSidebar);
     await page.viewport(previousWidth, previousHeight);
+  }
+});
+
+it("restores focus only when a focused breadcrumb disappears from a surviving navigation", async () => {
+  const parent = { ...createItem(), title: "Ancestor" };
+  const child = { ...createItem(parent.id), title: "Current" };
+  const outside = document.createElement("button");
+  outside.textContent = "Outside navigation";
+  document.body.insertBefore(outside, container);
+  try {
+    outside.focus();
+    useVault.setState({ items: [parent, child], selected: child.id });
+    flushSync(() =>
+      root.render(
+        createElement(StrictMode, null, createElement(PageBreadcrumbs, { choose: () => {} })),
+      ),
+    );
+    const nav = page.getByRole("navigation", { name: "パンくずリスト" });
+    const ancestor = nav.getByRole("button", { name: "Ancestor" });
+    await expect.element(ancestor).toBeVisible();
+    expect(outside).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(ancestor).toHaveFocus();
+    flushSync(() => useVault.setState({ items: [{ ...child, parentId: null }] }));
+    const current = nav.getByText("Current", { exact: true });
+    await expect.element(current).toHaveFocus();
+
+    outside.focus();
+    flushSync(() => useVault.setState({ items: [parent, child] }));
+    await expect.element(ancestor).toBeVisible();
+    expect(outside).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(ancestor).toHaveFocus();
+    const focused = vi.fn();
+    current.element().addEventListener("focus", focused);
+    flushSync(() => root.render(null));
+    expect(focused).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+  } finally {
+    outside.remove();
   }
 });
