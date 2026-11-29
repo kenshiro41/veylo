@@ -2,8 +2,8 @@ import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ar
 import { type ComponentProps, type Ref, useLayoutEffect, useRef, useState } from "react";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/primitives/icon";
-import { type Crumb, createPagePathSelector } from "./page-breadcrumbs-path";
 import { type Item } from "@veylo/core";
+import { type Crumb, createPagePathSelector } from "./page-breadcrumbs-path";
 import styles from "./page-breadcrumbs.module.css";
 
 type Layout = { start: number; root: boolean };
