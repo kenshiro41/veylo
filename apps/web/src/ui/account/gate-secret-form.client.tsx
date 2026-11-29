@@ -5,6 +5,7 @@ import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import styles from "@/ui/account/gate.module.css";
+import { Notice } from "@/ui/primitives/notice.client";
 import surface from "@/ui/primitives/surface.module.css";
 
 const secretLabels = {
@@ -72,7 +73,7 @@ export function SecretForm({
           この端末にあるデータを開きます。同期にはパスキーでログインしてください。
         </p>
       )}
-      {keyUpdate && <p className={surface.notice}>新しい鍵で解除すると同期を再開できます。</p>}
+      {keyUpdate && <Notice>新しい鍵で解除すると同期を再開できます。</Notice>}
       <form className={styles.form} onSubmit={submit}>
         <Field label={labels.field}>
           <input

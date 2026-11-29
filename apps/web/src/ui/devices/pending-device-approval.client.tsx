@@ -11,6 +11,8 @@ import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import deviceStyles from "@/ui/devices/devices.module.css";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
+import { Notice } from "@/ui/primitives/notice.client";
 import styles from "@/ui/primitives/surface.module.css";
 
 function usePendingDeviceApproval() {
@@ -41,13 +43,12 @@ export function PendingDeviceApproval() {
     <>
       <p>承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。</p>
       <Button label="承認リンクをコピー" onClick={copy} busy={busy} disabled={!token} />
-      {message && <output className={styles.success}>{message}</output>}
-      <details className={styles.disclosure}>
-        <summary>リンクを開けない場合</summary>
+      {message && <Notice variant="success">{message}</Notice>}
+      <Disclosure summary="リンクを開けない場合">
         <Field label="承認リクエスト">
           <textarea readOnly value={token} rows={3} />
         </Field>
-      </details>
+      </Disclosure>
       <form onSubmit={submit}>
         <Field label="承認確認情報">
           <textarea
@@ -99,8 +100,7 @@ function PendingDeviceRecovery() {
   const { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, submit } =
     usePendingDeviceRecovery();
   return (
-    <details className={styles.disclosure}>
-      <summary>承認済み端末が使えない場合</summary>
+    <Disclosure summary="承認済み端末が使えない場合">
       <form onSubmit={submit}>
         <Field label="復旧キー">
           <input
@@ -123,6 +123,6 @@ function PendingDeviceRecovery() {
         </label>
         <Button label="復旧キーでこの端末を承認" type="submit" variant="primary" busy={busy} />
       </form>
-    </details>
+    </Disclosure>
   );
 }

@@ -7,6 +7,8 @@ import { importNotion, report } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
+import { Notice } from "@/ui/primitives/notice.client";
 import surface from "@/ui/primitives/surface.module.css";
 import styles from "@/ui/settings/settings.module.css";
 function useNotionImportFormModel({ close }: { close: () => void }) {
@@ -87,10 +89,10 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       </p>
       {preview && (
         <>
-          <p className={surface.notice}>
+          <Notice>
             {preview.pages.length}ページ・{preview.attachments.length}
             件の添付を追加します。既存のページは変更しません。
-          </p>
+          </Notice>
           <ul className={styles.importList}>
             {preview.pages.slice(0, 8).map((page) => (
               <li key={page.id}>{page.title}</li>
@@ -98,21 +100,20 @@ export default function NotionImportForm({ close }: { close: () => void }) {
             {preview.pages.length > 8 && <li>ほか{preview.pages.length - 8}ページ</li>}
           </ul>
           {preview.warnings.length > 0 && (
-            <details className={surface.disclosure}>
-              <summary>取り込み時の注意（{preview.warnings.length}件）</summary>
+            <Disclosure summary={`取り込み時の注意（${preview.warnings.length}件）`}>
               <ul className={styles.importList}>
                 {preview.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           )}
         </>
       )}
       {error && (
-        <p role="alert" className={surface.noticeError}>
+        <Notice variant="error">
           {error}
-        </p>
+        </Notice>
       )}
       {status && <output>{status}</output>}
       <div className={surface.actions}>

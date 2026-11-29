@@ -17,6 +17,7 @@ import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client"
 import SettingsPanel from "@/ui/settings/settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import panelStyles from "@/ui/panels.module.css";
+import { Notice } from "@/ui/primitives/notice.client";
 import styles from "@/ui/primitives/surface.module.css";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
@@ -197,9 +198,9 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
         ))}
         {status === "loading" && <p>履歴を読み込んでいます…</p>}
         {status === "error" && (
-          <p role="alert" className={styles.noticeError}>
+          <Notice variant="error">
             履歴を読み込めませんでした。
-          </p>
+          </Notice>
         )}
         {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
         {hasMore && (
@@ -275,9 +276,9 @@ function ConflictsDialog({ close }: { close: () => void }) {
       <p>複数の端末で同じページが編集されました。残す内容を選択してください。</p>
       {status === "loading" && <p>競合を読み込んでいます…</p>}
       {status === "error" && (
-        <p role="alert" className={styles.noticeError}>
+        <Notice variant="error">
           競合を読み込めませんでした。
-        </p>
+        </Notice>
       )}
       {status === "ready" && !rows.length && <p>未解決の競合はありません。</p>}
       {rows.map(({ conflict: c, choices }) => (
