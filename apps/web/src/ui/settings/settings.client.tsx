@@ -38,7 +38,9 @@ const settingsSections = [
 ] as const;
 
 function useSettingsPanelModel(initialSection: string, open: (panel: Panel) => void) {
-  const section = settingsSections.some(([id]) => id === initialSection) ? initialSection : "security";
+  const section = settingsSections.some(([id]) => id === initialSection)
+    ? initialSection
+    : "security";
   const tabs = useTabStore({
     defaultSelectedId: `settings-tab-${section}`,
     focusLoop: true,
@@ -59,7 +61,10 @@ export default function SettingsPanel({
   close: () => void;
   open: (panel: Panel) => void;
 }) {
-  const { tabs, selectedId, openDevices, reviewRotation } = useSettingsPanelModel(initialSection, open);
+  const { tabs, selectedId, openDevices, reviewRotation } = useSettingsPanelModel(
+    initialSection,
+    open,
+  );
   return (
     <Modal title="設定とセキュリティ" close={close}>
       <TabProvider store={tabs}>
