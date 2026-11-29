@@ -1,5 +1,12 @@
 import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { type AppLink } from "@/application/app-link.client";
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
