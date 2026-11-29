@@ -105,7 +105,7 @@ it("invalidates each query once for a live notification batched with initial sta
   ]);
 });
 
-it("retains the device connection without a screen and replays pending status on return", () => {
+it("retains the device connection without a screen and replays pending status on return", async () => {
   mount();
   const socket = requireValue(sockets.at(-1));
   const connections = sockets.length;
@@ -115,6 +115,9 @@ it("retains the device connection without a screen and replays pending status on
   mount();
   expect(sockets).toHaveLength(connections);
   expect(socket.close).not.toHaveBeenCalled();
+  await expect
+    .poll(() => queryClient.getQueryState(queryKeys.devices(session.userId, session.deviceId))?.status)
+    .toBe("success");
   flushSync(() => Vault.useVault.setState({ phase: "locked" }));
   expect(socket.close).toHaveBeenCalledOnce();
 });
