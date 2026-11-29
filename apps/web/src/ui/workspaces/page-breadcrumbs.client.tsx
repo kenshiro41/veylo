@@ -8,7 +8,7 @@ import styles from "./page-breadcrumbs.module.css";
 
 type Layout = { start: number; root: boolean };
 type Navigate = ComponentProps<"button">["onClick"];
-type FocusTarget = RefObject<HTMLSpanElement | null>;
+type FocusTarget = RefObject<HTMLElement | null>;
 
 // Each parent width includes its trailing separator. Keep the current page even when it must truncate.
 function fitPath(widths: number[], overflowWidth: number, available: number): Layout {
@@ -79,8 +79,8 @@ function PathMeasurement({ path, measure }: { path: Crumb[]; measure: Ref<HTMLOL
 }
 
 // A focused ancestor may disappear because of navigation, synchronization or resizing.
-function useFocusOnRemoval(fallback: FocusTarget) {
-  const ref = useRef<HTMLLIElement>(null);
+function useFocusOnRemoval<T extends HTMLElement>(fallback: FocusTarget) {
+  const ref = useRef<T>(null);
   useLayoutEffect(() => {
     const element = ref.current;
     return () => {
@@ -100,7 +100,7 @@ function ParentCrumb({
   navigate: Navigate;
   fallback: FocusTarget;
 }) {
-  const ref = useFocusOnRemoval(fallback);
+  const ref = useFocusOnRemoval<HTMLLIElement>(fallback);
   return (
     <li className={styles.segment} ref={ref}>
       <button type="button" className={styles.parent} value={page.id} onClick={navigate}>
@@ -111,30 +111,20 @@ function ParentCrumb({
   );
 }
 
-function PopupCrumb({
+function PopupParent({
   page,
-  current,
   navigate,
-  fallback,
+  disclosure,
 }: {
   page: Crumb;
-  current: boolean;
   navigate: Navigate;
-  fallback: FocusTarget;
+  disclosure: FocusTarget;
 }) {
-  const ref = useFocusOnRemoval(fallback);
+  const ref = useFocusOnRemoval<HTMLButtonElement>(disclosure);
   return (
-    <li ref={ref}>
-      {current ? (
-        <span className={styles.popupCurrent} aria-current="page">
-          {page.title}
-        </span>
-      ) : (
-        <PopoverDismiss className={styles.popupPage} value={page.id} onClick={navigate}>
-          {page.title}
-        </PopoverDismiss>
-      )}
-    </li>
+    <PopoverDismiss ref={ref} className={styles.popupPage} value={page.id} onClick={navigate}>
+      {page.title}
+    </PopoverDismiss>
   );
 }
 
@@ -147,11 +137,16 @@ function OverflowCrumb({
   navigate: Navigate;
   fallback: FocusTarget;
 }) {
-  const ref = useFocusOnRemoval(fallback);
+  const ref = useFocusOnRemoval<HTMLLIElement>(fallback);
+  const disclosure = useRef<HTMLButtonElement>(null);
   return (
     <li className={styles.segment} ref={ref}>
       <PopoverProvider placement="bottom-start">
-        <PopoverDisclosure className={styles.overflow} aria-label="ページ階層をすべて表示">
+        <PopoverDisclosure
+          ref={disclosure}
+          className={styles.overflow}
+          aria-label="ページ階層をすべて表示"
+        >
           …
         </PopoverDisclosure>
         <Popover
@@ -164,13 +159,15 @@ function OverflowCrumb({
         >
           <ol className={styles.popupList}>
             {path.map((page, i) => (
-              <PopupCrumb
-                key={page.id}
-                page={page}
-                current={i === path.length - 1}
-                navigate={navigate}
-                fallback={fallback}
-              />
+              <li key={page.id}>
+                {i === path.length - 1 ? (
+                  <span className={styles.popupCurrent} aria-current="page">
+                    {page.title}
+                  </span>
+                ) : (
+                  <PopupParent page={page} navigate={navigate} disclosure={disclosure} />
+                )}
+              </li>
             ))}
           </ol>
         </Popover>
@@ -205,12 +202,7 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
         {path.slice(0, -1).map((page, i) => {
           if (start > 0 && i === (root ? 1 : 0))
             return (
-              <OverflowCrumb
-                key="overflow"
-                path={path}
-                navigate={navigate}
-                fallback={currentPage}
-              />
+              <OverflowCrumb key="overflow" path={path} navigate={navigate} fallback={currentPage} />
             );
           if (i < start && !(root && i === 0)) return null;
           return (
