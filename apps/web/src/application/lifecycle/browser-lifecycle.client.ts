@@ -129,7 +129,7 @@ const scope = (state: ReturnType<typeof useVault.getState>) =>
   state.workspaceId
     ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
     : null;
-function subscribeVaultConnection() {
+export function subscribeVaultConnection() {
   let activeScope = scope(useVault.getState());
   let close = watchVault();
   const unsubscribe = useVault.subscribe((state) => {
