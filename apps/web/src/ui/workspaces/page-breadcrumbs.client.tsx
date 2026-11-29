@@ -1,5 +1,12 @@
 import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ariakit/react";
-import { type ComponentProps, type Ref, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type Ref,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
@@ -202,7 +209,12 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
         {path.slice(0, -1).map((page, i) => {
           if (start > 0 && i === (root ? 1 : 0))
             return (
-              <OverflowCrumb key="overflow" path={path} navigate={navigate} fallback={currentPage} />
+              <OverflowCrumb
+                key="overflow"
+                path={path}
+                navigate={navigate}
+                fallback={currentPage}
+              />
             );
           if (i < start && !(root && i === 0)) return null;
           return (
