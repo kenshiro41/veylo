@@ -1,3 +1,5 @@
+import type { RefObject } from "react";
+
 export type Panel =
   | "settings"
   | "workspaces"
@@ -9,3 +11,6 @@ export type Panel =
   | "delete"
   | "import"
   | null;
+
+export type PanelFocus = RefObject<HTMLElement | null>;
+export type OpenPanel = (panel: Panel, finalFocus?: PanelFocus) => void;
