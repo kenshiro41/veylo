@@ -264,7 +264,7 @@ export class VaultRuntime {
     return this.store;
   }
 
-  openStore = async (accountId: string): Promise<LocalStore> => {
+  async openStore(accountId: string): Promise<LocalStore> {
     if (this.store && this.accountId === accountId) {
       if (!this.store.isOpen()) await this.store.open();
       return this.store;
@@ -285,7 +285,7 @@ export class VaultRuntime {
     this.store = store;
     this.accountId = accountId;
     return store;
-  };
+  }
 
   closeStore = (): void => {
     this.accountGeneration++;

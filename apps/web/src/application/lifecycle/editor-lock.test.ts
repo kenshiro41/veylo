@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { passkey } from "@/application/account/passkey-mock";
 vi.mock("@simplewebauthn/browser", async () => {
@@ -12,6 +13,10 @@ import {
   EDITOR_LOCK_HELD_MESSAGE,
   EditorLockManager,
 } from "@/application/lifecycle/editor-lock.client";
+import {
+  PENDING_ROTATION_UNVERIFIED_MESSAGE,
+  readPendingRotation,
+} from "@/application/lifecycle/pending-rotation.client";
 import { VaultRuntime } from "@/application/vault-state.client";
 import {
   activeStore,
@@ -35,7 +40,7 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../../../../../packages/core/src/index";
 import { rotateVaultWithNewAccessKey, setupVault } from "../../../../../packages/crypto/src/index";
-import { requireValue } from "../../../../../packages/shared/src/index";
+import { keyBundleSchema, requireValue } from "../../../../../packages/shared/src/index";
 import {
   accountStoreExists,
   deleteAllAccountStores,
@@ -484,17 +489,22 @@ it("keeps veylo-editor held during newly-created DB rollback when lockVault inte
   useVault.reset({ phase: "setup" });
   expect(await accountStoreExists(accountId)).toBe(false);
 
-  // Pause inside restoreMissing (Phase 2, inside trackStorageWork, after openRestoreStore created the new DB).
+  // Pause inside restoreMissing's real IndexedDB write after openRestoreStore created the new DB.
   const writeStarted = createDeferred();
   const writeGate = createDeferred();
-  const trackSpy = vi.spyOn(VaultRuntime.prototype, "trackStorageWork");
-  trackSpy.mockImplementationOnce(function (this: VaultRuntime, work) {
-    trackSpy.mockRestore();
-    return this.trackStorageWork(async () => {
-      writeStarted.resolve();
-      await writeGate.promise;
-      return work();
-    });
+  const openStoreSpy = vi.spyOn(VaultRuntime.prototype, "openStore");
+  openStoreSpy.mockImplementationOnce(async function (this: VaultRuntime, id) {
+    openStoreSpy.mockRestore();
+    const store = await this.openStore(id);
+    const originalPut = store.revisions.put.bind(store.revisions);
+    vi.spyOn(store.revisions, "put").mockImplementationOnce((record, key) =>
+      originalPut(record, key).then(async (result) => {
+        writeStarted.resolve();
+        await writeGate.promise;
+        return result;
+      }),
+    );
+    return store;
   });
 
   const interruptedRestore = restore(exported, recovery).then(
@@ -502,6 +512,7 @@ it("keeps veylo-editor held during newly-created DB rollback when lockVault inte
     (error: unknown) => error,
   );
   await writeStarted.promise;
+  expect(await accountStoreExists(accountId)).toBe(true);
 
   // lockVault cancels restore immediately, but MUST hold veylo-editor until deleteAccountStore rollback completes.
   const locking = lockVault(false, false);
@@ -590,6 +601,7 @@ it("rolls back to locked and releases veylo-editor immediately when refresh fail
 
 it("keeps veylo-editor held until active storage work finishes during deleteLocalData teardown", async () => {
   const recovery = await createOpenedLocalVault();
+  const accountId = requireValue(useVault.getState().accountId);
   const item = createItem();
   item.title = "teardown test item";
   await save(item);
@@ -601,14 +613,19 @@ it("keeps veylo-editor held until active storage work finishes during deleteLoca
 
   const writeStarted = createDeferred();
   const writeGate = createDeferred();
-  const trackSpy = vi.spyOn(VaultRuntime.prototype, "trackStorageWork");
-  trackSpy.mockImplementationOnce(function (this: VaultRuntime, work) {
-    trackSpy.mockRestore();
-    return this.trackStorageWork(async () => {
-      writeStarted.resolve();
-      await writeGate.promise;
-      return work();
-    });
+  const openStoreSpy = vi.spyOn(VaultRuntime.prototype, "openStore");
+  openStoreSpy.mockImplementationOnce(async function (this: VaultRuntime, id) {
+    openStoreSpy.mockRestore();
+    const store = await this.openStore(id);
+    const originalPut = store.revisions.put.bind(store.revisions);
+    vi.spyOn(store.revisions, "put").mockImplementationOnce((record, key) =>
+      originalPut(record, key).then(async (result) => {
+        writeStarted.resolve();
+        await writeGate.promise;
+        return result;
+      }),
+    );
+    return store;
   });
 
   const restoring = restore(exported, recovery).then(
@@ -616,8 +633,9 @@ it("keeps veylo-editor held until active storage work finishes during deleteLoca
     (error: unknown) => error,
   );
   await writeStarted.promise;
+  expect(await accountStoreExists(accountId)).toBe(true);
 
-  // Trigger deleteLocalData while restore is inside tracked storage work; external lock must stay held.
+  // Trigger deleteLocalData while restore is inside its real DB write; external lock must stay held.
   const deleting = deleteLocalData();
   await Promise.resolve();
   expect(await isEditorLockAvailable()).toBe(false);
@@ -627,6 +645,7 @@ it("keeps veylo-editor held until active storage work finishes during deleteLoca
   await deleting;
 
   expect(useVault.getState().phase).toBe("setup");
+  expect(await accountStoreExists(accountId)).toBe(false);
   expect(await isEditorLockAvailable()).toBe(true);
 });
 
@@ -640,13 +659,15 @@ it("keeps veylo-editor held during pending saveKeyBundle commit when lockVault i
   const txStarted = createDeferred();
   const txGate = createDeferred();
   const originalMetaDelete = store.meta.delete.bind(store.meta);
-  vi.spyOn(store.meta, "delete").mockImplementationOnce((key) =>
-    originalMetaDelete(key).then(async (result) => {
+  const deleteSpy = vi.spyOn(store.meta, "delete").mockImplementation((key) => {
+    if (key !== "pendingKeys") return originalMetaDelete(key);
+    deleteSpy.mockRestore();
+    return originalMetaDelete(key).then(async (result) => {
       txStarted.resolve();
       await txGate.promise;
       return result;
-    }),
-  );
+    });
+  });
 
   const opening = openVault(recovery).then(
     () => undefined,
@@ -1236,6 +1257,7 @@ it("aborts an in-flight POST /api/keys during rotate when lockVault runs and kee
             },
           ]),
       ],
+      ["/api/keys", () => Response.json({ bundle, version: 1 })],
     ]);
     vi.stubGlobal(
       "fetch",
@@ -1282,6 +1304,210 @@ it("aborts an in-flight POST /api/keys during rotate when lockVault runs and kee
     expect(requireValue(useVault.getState().bundle).vaults[0].keyVersion).toBe(1);
     expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
       "safe across aborted cloud rotate",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    resetPasskey();
+  }
+});
+
+async function setupCloudRotateFixture() {
+  const recovery = generateRecoveryKey();
+  await createLocalVault(recovery);
+  const store = requireValue(activeStore());
+  const bundle = requireValue(useVault.getState().bundle);
+  const vaultId = bundle.vaults[0].id;
+  const item = createItem();
+  item.title = "reconciled across uncertain rotation";
+  await save(item);
+
+  const { commitDeviceIdentity } = await import("@/application/devices/device-identity.client");
+  const { generateDeviceKeyPair } = await import("@veylo/crypto");
+  const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
+  await commitDeviceIdentity(store, devicePair);
+  await store.meta.put({ key: "userId", value: bundle.id });
+  await store.meta.put({ key: "keyVersion", value: 1 });
+  useVault.setState({
+    accountKind: "cloud",
+    session: {
+      userId: bundle.id,
+      deviceId: devicePair.deviceId,
+      approved: true,
+    },
+  });
+  const confirmation = {
+    userId: bundle.id,
+    deviceId: devicePair.deviceId,
+    recipients: [{ id: devicePair.deviceId, keyFingerprint: devicePair.fingerprint }],
+  };
+  const routes = new Map<string, () => Response>([
+    [
+      "/api/me",
+      () =>
+        Response.json({
+          userId: bundle.id,
+          deviceId: devicePair.deviceId,
+          approved: true,
+          deviceKeyEnrolled: true,
+          hasGrant: true,
+          hasRecoveryKey: true,
+        }),
+    ],
+    [
+      "/api/auth/reauth/options",
+      () => Response.json({ challenge: "test-challenge", deviceId: devicePair.deviceId }),
+    ],
+    ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
+    [
+      "/api/devices",
+      () =>
+        Response.json([
+          {
+            id: devicePair.deviceId,
+            name: "This Device",
+            status: "approved",
+            signPublicKey: devicePair.signPublicKey,
+            encryptPublicKey: devicePair.encryptPublicKey,
+            keyFingerprint: devicePair.fingerprint,
+            createdAt: Date.now(),
+            lastSeenAt: Date.now(),
+          },
+        ]),
+    ],
+  ]);
+  return { recovery, store, bundle, vaultId, item, confirmation, routes };
+}
+
+it("reconciles to server V2 before editing when server commits POST /api/keys right before lockVault aborts fetch", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const { recovery, store, bundle, vaultId, item, confirmation, routes } =
+      await setupCloudRotateFixture();
+    let online = true;
+    vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+
+    let serverState: { bundle: typeof bundle; version: number } = { bundle, version: 1 };
+    const uploadCommitted = createDeferred();
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          window.location.origin,
+        ).pathname;
+        if (path === "/api/keys" && init?.method === "POST") {
+          const parsed = v.parse(
+            v.object({ bundle: keyBundleSchema }),
+            JSON.parse(typeof init.body === "string" ? init.body : "{}"),
+          );
+          // Server commits V2, but client aborts before receiving the response.
+          serverState = { bundle: parsed.bundle, version: 2 };
+          uploadCommitted.resolve();
+          return new Promise<Response>((_, reject) => {
+            init.signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          });
+        }
+        if (path === "/api/keys") return Response.json(serverState);
+        return routes.get(path)?.() ?? originalFetch(input, init);
+      }),
+    );
+
+    const rotating = rotate(vaultId, recovery, confirmation).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await uploadCommitted.promise;
+
+    await lockVault();
+    expect(await rotating).toBeInstanceOf(Error);
+    expect(await isEditorLockAvailable()).toBe(true);
+    expect(await readPendingRotation(store)).toMatchObject({
+      baseVersion: 1,
+      vaultId,
+      nextKeyVersion: 2,
+    });
+
+    // Offline unlock must refuse stale V1 editing while rotation outcome is unverified.
+    online = false;
+    await expect(openVault(recovery)).rejects.toThrow(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+    expect(useVault.getState().phase).toBe("locked");
+    expect(await isEditorLockAvailable()).toBe(true);
+
+    // Online unlock reconciles via GET /api/keys and converges directly to V2 before editing.
+    online = true;
+    await openVault(recovery);
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);
+    expect((await store.meta.get("keyVersion"))?.value).toBe(2);
+    expect(await readPendingRotation(store)).toBeUndefined();
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+      "reconciled across uncertain rotation",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    resetPasskey();
+  }
+});
+
+it("persists pendingRotation across response loss, offline mode, and restart, then converges to V2 when back online", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const { recovery, store, bundle, vaultId, item, confirmation, routes } =
+      await setupCloudRotateFixture();
+    let online = true;
+    vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+
+    let serverState: { bundle: typeof bundle; version: number } = { bundle, version: 1 };
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          window.location.origin,
+        ).pathname;
+        if (path === "/api/keys" && init?.method === "POST") {
+          const parsed = v.parse(
+            v.object({ bundle: keyBundleSchema }),
+            JSON.parse(typeof init.body === "string" ? init.body : "{}"),
+          );
+          // Server commits V2, then connection drops before response reaches client.
+          serverState = { bundle: parsed.bundle, version: 2 };
+          throw new TypeError("Failed to fetch");
+        }
+        if (path === "/api/keys") return Response.json(serverState);
+        return routes.get(path)?.() ?? originalFetch(input, init);
+      }),
+    );
+
+    await expect(rotate(vaultId, recovery, confirmation)).rejects.toThrow("Failed to fetch");
+    expect(await isEditorLockAvailable()).toBe(true);
+    expect(await readPendingRotation(store)).toMatchObject({ baseVersion: 1, nextKeyVersion: 2 });
+
+    // Simulate full browser restart while offline.
+    online = false;
+    closeAccountStore();
+    useVault.reset();
+    await initialize();
+    expect(useVault.getState().phase).toBe("locked");
+    await expect(openVault(recovery)).rejects.toThrow(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+    expect(useVault.getState().phase).toBe("locked");
+
+    // Return online and unlock: reconciles via GET /api/keys and opens directly in V2.
+    online = true;
+    await openVault(recovery);
+    const reopenedStore = requireValue(activeStore());
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);
+    expect((await reopenedStore.meta.get("keyVersion"))?.value).toBe(2);
+    expect(await readPendingRotation(reopenedStore)).toBeUndefined();
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+      "reconciled across uncertain rotation",
     );
   } finally {
     vi.unstubAllGlobals();

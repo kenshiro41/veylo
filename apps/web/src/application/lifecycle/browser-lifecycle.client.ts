@@ -41,7 +41,7 @@ function initializeBrowserApp() {
   if (import.meta.env.PROD) registerServiceWorker(report);
 }
 
-function subscribeBrowserLifecycle() {
+export function subscribeBrowserLifecycle() {
   let last = Date.now();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   const expired = () => {

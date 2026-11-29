@@ -15,10 +15,14 @@ import {
   requireCurrentRotationTargets,
   verifyRotationRecipients,
 } from "@/application/devices/device-rotation.client";
+import {
+  PENDING_ROTATION_UNVERIFIED_MESSAGE,
+  dispatchTrackedKeyUpdate,
+  readPendingRotation,
+} from "@/application/lifecycle/pending-rotation.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { api } from "@veylo/api-client";
 import { itemSchema } from "@veylo/core";
 import {
   decryptItem,
@@ -39,8 +43,19 @@ export class VaultRotation {
     private lockVault: (keepEditor?: boolean, broadcast?: boolean) => Promise<void>,
   ) {}
 
+  private canDispatchRotation(epoch: number, accountEpoch: number, signal: AbortSignal) {
+    return (
+      epoch === this.runtime.lockGeneration &&
+      accountEpoch === this.runtime.accountGeneration &&
+      this.runtime.editorLock.status === "held" &&
+      this.runtime.editorLock.epoch === epoch &&
+      !signal.aborted
+    );
+  }
+
   private async uploadSyncedRotation(params: {
     store: LocalStore;
+    vaultId: string;
     rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>;
     confirmation: RotationRecipients;
     recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>;
@@ -48,7 +63,8 @@ export class VaultRotation {
     accountEpoch: number;
     signal: AbortSignal;
   }) {
-    const { store, rotated, confirmation, recipients, epoch, accountEpoch, signal } = params;
+    const { store, vaultId, rotated, confirmation, recipients, epoch, accountEpoch, signal } =
+      params;
     const baseVersion = await store.transaction("r", store.meta, async () => {
       if (JSON.stringify(await store.bundle()) !== JSON.stringify(useVault.getState().bundle))
         throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
@@ -66,24 +82,25 @@ export class VaultRotation {
     });
     this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
-    this.assertSameScope(epoch, accountEpoch);
-    if (
-      this.runtime.editorLock.status !== "held" ||
-      this.runtime.editorLock.epoch !== epoch ||
-      signal.aborted
-    ) {
-      throw new Error("保管庫はロックされています");
-    }
-    const result = await api.v1.keys.update(
-      {
+    const nextVault = requireValue(rotated.bundle.vaults.find((entry) => entry.id === vaultId));
+    return dispatchTrackedKeyUpdate({
+      store,
+      pending: {
+        baseVersion,
+        vaultId,
+        nextKeyVersion: nextVault.keyVersion,
+        nextAccessKeyVersion: rotated.accessKeyVersion,
+      },
+      body: {
         bundle: rotated.bundle,
         baseVersion,
         nextAccessKeyVersion: rotated.accessKeyVersion,
         grants,
       },
       signal,
-    );
-    return result.version;
+      canDispatch: () => this.canDispatchRotation(epoch, accountEpoch, signal),
+      trackStorageWork: (work) => this.runtime.trackStorageWork(work),
+    });
   }
 
   private async publishSyncedRotation(params: {
@@ -109,6 +126,7 @@ export class VaultRotation {
       this.assertSameScope(epoch, accountEpoch);
       const version = await this.uploadSyncedRotation({
         store,
+        vaultId,
         rotated,
         confirmation,
         recipients,
@@ -240,24 +258,37 @@ export class VaultRotation {
     return this.publishLocalRotation({ store, bundle, vaultId, recoveryKey, epoch, accountEpoch });
   }
 
-  rotate = async (vaultId: string, recoveryKey: string, confirmation?: RotationRecipients) => {
+  private async prepareRotation(confirmation?: RotationRecipients) {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
-    let epoch = this.runtime.lockGeneration;
+    const epoch = this.runtime.lockGeneration;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
     this.assertSameScope(epoch, accountEpoch);
+    if (await readPendingRotation(store)) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
     const state = useVault.getState();
     const bundle = requireValue(state.bundle);
     if (!bundle.passkeyAccess) throw new Error("先にパスキー形式へ移行してください");
-    const followUp = state.revocationRotation;
     const cloud = await this.actions().requireKeyChangeCloud();
     if (cloud && !confirmation) throw new Error("配布先を確認してください");
     window.dispatchEvent(new Event("veylo:flush"));
     await this.runtime.writes;
     this.actions().assertSaved();
     this.assertSameScope(epoch, accountEpoch);
-    const hadHeldLock = this.runtime.editorLock.status === "held";
-    epoch++;
+    return {
+      store,
+      accountEpoch,
+      epoch,
+      bundle,
+      followUp: state.revocationRotation,
+      cloud,
+      hadHeldLock: this.runtime.editorLock.status === "held",
+    };
+  }
+
+  rotate = async (vaultId: string, recoveryKey: string, confirmation?: RotationRecipients) => {
+    const prep = await this.prepareRotation(confirmation);
+    const { store, accountEpoch, bundle, followUp, cloud, hadHeldLock } = prep;
+    const epoch = prep.epoch + 1;
     await this.lockVault(true);
     await this.actions().runLifecycleTransition(epoch, async ({ signal }) => {
       this.assertSameScope(epoch, accountEpoch);

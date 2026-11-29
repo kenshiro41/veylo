@@ -8,6 +8,7 @@ import {
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
+import { reconcilePendingRotation } from "@/application/lifecycle/pending-rotation.client";
 import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import {
@@ -231,6 +232,9 @@ export class VaultLifecycle {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     this.actions().assertNotLocked(epoch);
+    await reconcilePendingRotation(store, this.actions().connectKeys, () =>
+      this.assertSameScope(epoch, accountEpoch),
+    );
     const pending = await this.openTarget(store, approval);
     const bundle = pending?.bundle ?? (await store.bundle());
     this.assertSameScope(epoch, accountEpoch);

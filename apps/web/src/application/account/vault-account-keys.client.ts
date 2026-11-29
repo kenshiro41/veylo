@@ -28,6 +28,7 @@ import {
   consumeApprovalRequest,
   loadApprovalRequest,
 } from "@/application/devices/device-trust.client";
+import { PENDING_ROTATION_KEY } from "@/application/lifecycle/pending-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
@@ -283,6 +284,7 @@ export class VaultAccountKeys {
         }
         await store.meta.put({ key: "bundle", value: bundle });
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
+        await store.meta.delete(PENDING_ROTATION_KEY);
         await store.meta.delete("pendingKeys");
       });
       set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
@@ -345,9 +347,11 @@ export class VaultAccountKeys {
       if (!approval && JSON.stringify(local) === JSON.stringify(remote.bundle)) {
         if (update) await store.meta.put({ key: "keyVersion", value: remote.version });
         await store.meta.delete("pendingKeys");
+        await store.meta.delete(PENDING_ROTATION_KEY);
         return;
       }
       await store.meta.put({ key: "pendingKeys", value: remote });
+      await store.meta.delete(PENDING_ROTATION_KEY);
       return remote;
     });
     if (accountEpoch !== this.runtime.accountGeneration) return;
