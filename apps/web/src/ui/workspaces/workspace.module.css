@@ -42,6 +42,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   border-bottom: var(--border-width) solid var(--line);
   padding: var(--space-2) var(--space-4);
   gap: var(--space-3);
@@ -53,8 +54,8 @@
   gap: var(--space-1);
   font-size: var(--text-xs);
   color: var(--muted);
-  min-width: 0;
-  flex: 1;
+  min-width: min(100%, 14rem);
+  flex: 1 1 14rem;
 }
 
 .syncStatusGroup {
@@ -62,7 +63,10 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  flex-shrink: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-inline-start: auto;
 }
 
 .syncStatusTrigger {
@@ -76,7 +80,13 @@
   border-radius: var(--radius-sm);
   min-width: 36px;
   min-height: 36px;
+  max-width: 100%;
   overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.syncStatusTrigger span {
+  min-width: 0;
 }
 
 .syncStatusTrigger:hover,

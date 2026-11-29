@@ -131,16 +131,20 @@ function useBreadcrumbs(choose: (item: Item) => void) {
   const [selectPath] = useState(createPagePathSelector);
   const path = useVault(selectPath);
   const layout = usePathLayout(path);
+  const currentPage = useRef<HTMLSpanElement>(null);
   const navigate: Navigate = (event) => {
     const id = event.currentTarget.value;
     const item = useVault.getState().items.find((page) => page.id === id);
-    if (item) choose(item);
+    if (!item) return;
+    // The current-page element survives selection; focus it before removing the activated button.
+    if (event.detail === 0) currentPage.current?.focus({ preventScroll: true });
+    choose(item);
   };
-  return { path, ...layout, navigate };
+  return { path, ...layout, navigate, currentPage };
 }
 
 export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
-  const { path, nav, measure, start, root, navigate } = useBreadcrumbs(choose);
+  const { path, nav, measure, start, root, navigate, currentPage } = useBreadcrumbs(choose);
   const current = path.at(-1);
   return (
     <nav className={styles.nav} aria-label="パンくずリスト" ref={nav}>
@@ -154,6 +158,8 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
           <span
             className={styles.current}
             aria-current={current ? "page" : undefined}
+            ref={currentPage}
+            tabIndex={current ? -1 : undefined}
             title={current?.title}
           >
             {current?.title ?? "ワークスペース"}

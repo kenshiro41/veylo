@@ -2,7 +2,7 @@ import { type ComponentProps, createElement, Profiler } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { useVault } from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
@@ -290,14 +290,23 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     await page.viewport(390, 844);
     const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
     await expect.element(overflow).toBeVisible();
-    await overflow.click();
+    overflow.element().focus();
+    await userEvent.keyboard("{Enter}");
     const dialog = page.getByRole("dialog", { name: "ページ階層" });
     await expect.element(dialog).toBeVisible();
     const list = dialog.getByRole("list").element();
     expect(Array.from(list.children, (element) => element.textContent)).toEqual(titles);
-    await dialog.getByRole("button", { name: "Child page" }).click();
-    expect(useVault.getState().selected).toBe(chain[2].id);
+    const popupRoot = dialog.getByRole("button", { name: "Root page" });
+    await expect.element(popupRoot).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(dialog.getByRole("button", { name: "Parent page" })).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(popupRoot).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await expect.element(dialog).not.toBeInTheDocument();
+    expect(useVault.getState().selected).toBe(chain[0].id);
+    await expect.element(inline.getByText("Root page", { exact: true })).toHaveFocus();
+    flushSync(() => useVault.setState({ selected: chain[2].id }));
     await page.viewport(1440, 900);
     await expect.element(nav.getByRole("button", { name: "Root page" })).toBeVisible();
     await expect.element(overflow).not.toBeInTheDocument();
@@ -313,9 +322,86 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
       "Renamed parent",
       "Child page",
     ]);
-    await nav.getByRole("button", { name: "Renamed parent" }).click();
+    const privacy = page.getByTestId("breadcrumbs").getByRole("button", { name: "プライベート" });
+    privacy.element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(nav.getByRole("button", { name: "Renamed parent" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     expect(useVault.getState().selected).toBe(chain[1].id);
+    await expect.element(inline.getByText("Renamed parent", { exact: true })).toHaveFocus();
   } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
+});
+
+it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with warnings", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  const previousSidebar = localStorage.getItem("veylo-sidebar-width");
+  const warning = "未認証の更新があります。所有者に確認してください";
+  await page.viewport(961, 900);
+  try {
+    const { items } = mountWorkspace();
+    const chain = items.slice(0, 4).map((item, index) => ({
+      ...item,
+      title: `階層 ${index} ${"長いページ名".repeat(12)}`,
+      parentId: index ? items[index - 1].id : null,
+    }));
+    flushSync(() =>
+      useVault.setState({ items: chain, selected: chain[3].id, syncStatus: warning, conflicts: 3 }),
+    );
+    const resize = page.getByRole("separator", { name: "サイドバーの幅を変更" });
+    resize.element().focus();
+    await userEvent.keyboard("{End}");
+    expect(resize.element().getAttribute("aria-valuenow")).toBe(
+      resize.element().getAttribute("aria-valuemax"),
+    );
+    const header = page.getByTestId("topbar");
+    const nav = page.getByRole("navigation", { name: "パンくずリスト" });
+    const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
+    const sync = page.getByTestId("sync-status-button");
+    const conflict = page.getByRole("button", { name: "3件の競合" });
+    for (const width of [961, 960, 320]) {
+      await page.viewport(width, 900);
+      await expect.element(overflow).toBeVisible();
+      await expect
+        .poll(() => {
+          const headerRect = header.element().getBoundingClientRect();
+          const navRect = nav.element().getBoundingClientRect();
+          const overflowRect = overflow.element().getBoundingClientRect();
+          const syncRect = sync.element().getBoundingClientRect();
+          const currentRect = nav
+            .element()
+            .querySelector('[aria-current="page"]')
+            ?.getBoundingClientRect();
+          const separate = syncRect.top >= navRect.bottom || syncRect.left >= navRect.right;
+          return (
+            !!currentRect &&
+            currentRect.width > 0 &&
+            currentRect.right <= navRect.right + 1 &&
+            overflowRect.right <= currentRect.left &&
+            syncRect.right <= headerRect.right &&
+            separate &&
+            document.documentElement.scrollWidth <= window.innerWidth
+          );
+        })
+        .toBe(true);
+      if (width > 960) await expect.element(conflict).toBeVisible();
+      await overflow.click();
+      const hierarchy = page.getByRole("dialog", { name: "ページ階層" });
+      await expect.element(hierarchy.getByRole("button", { name: chain[0].title })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(hierarchy).not.toBeInTheDocument();
+      await sync.click();
+      const status = page.getByRole("dialog", { name: "同期ステータス" });
+      await expect.element(status.getByText(warning, { exact: true })).toBeVisible();
+      if (width <= 960) await expect.element(conflict).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(status).not.toBeVisible();
+    }
+  } finally {
+    if (previousSidebar === null) localStorage.removeItem("veylo-sidebar-width");
+    else localStorage.setItem("veylo-sidebar-width", previousSidebar);
     await page.viewport(previousWidth, previousHeight);
   }
 });

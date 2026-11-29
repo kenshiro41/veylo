@@ -70,6 +70,12 @@
   text-overflow: ellipsis;
 }
 
+.current:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-sm);
+}
+
 .measurement {
   position: absolute;
   inset: 0;
