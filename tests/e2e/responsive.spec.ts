@@ -243,7 +243,9 @@ test("モバイルサイドバー表示中は背景の長文をスクロール�
   await page.mouse.wheel(0, 500);
   await page.evaluate(
     () =>
-      new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
   );
   expect(await scrollY()).toBe(300);
   await page.keyboard.press("Escape");
