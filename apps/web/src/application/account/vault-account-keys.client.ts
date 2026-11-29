@@ -1,15 +1,15 @@
 import * as v from "valibot";
-import {
-  reconcilePostSpareDisplayName,
-  registerSpareWithFreshDisplayName,
-  updateCloudAccountDisplayName,
-} from "@/application/account/account-display-name.client";
+import { updateCloudAccountDisplayName } from "@/application/account/account-display-name.client";
 import {
   extractLocalPasskeyRecord,
   loadLocalPasskeys,
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
 import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
+import {
+  reconcilePostSpareDisplayName,
+  registerSpareWithFreshDisplayName,
+} from "@/application/account/spare-passkey-display-name.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   addLocalPasskeyEntry,

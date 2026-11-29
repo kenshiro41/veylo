@@ -603,8 +603,9 @@ it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache 
   if (!bundle) throw new Error("bundle missing");
   const unlockedKeys = await unlock(bundle, recovery);
 
-  // First checkApproval warms the in-memory cache; second checkApproval with unchanged envelope does 0 puts and 0 decrypts.
+  // First checkApproval warms the in-memory cache; second checkApproval with unchanged envelope does 0 puts, 0 decrypts, and 0 signals.
   await checkApproval();
+  signalMock.mockClear();
   const putSpy = vi.spyOn(store.meta, "put");
   const decryptSpy = vi.spyOn(crypto.subtle, "decrypt");
   await checkApproval();
@@ -612,6 +613,7 @@ it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache 
     0,
   );
   expect(decryptSpy).not.toHaveBeenCalled();
+  expect(signalMock).not.toHaveBeenCalled();
   putSpy.mockRestore();
   decryptSpy.mockRestore();
 
@@ -671,9 +673,10 @@ it("survives IDB cache failure after server-confirmed cloud registration", async
   failPut.restore();
 });
 
-it("serializes delayed post-spare GET with concurrent external rename + refresh and local rename without rolling back state, IDB, or Signal", async () => {
+it("serializes delayed post-spare GET with external rename + normal refresh and signals C without blocking session lock", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  const signalMock = vi.fn().mockResolvedValue(undefined);
+  const pendingSignal = Promise.withResolvers<void>();
+  const signalMock = vi.fn().mockImplementation(() => pendingSignal.promise);
   installSignalMock(signalMock);
   const server = mockDisplayNameServer(testSession(true));
   passkey.registration
@@ -719,7 +722,7 @@ it("serializes delayed post-spare GET with concurrent external rename + refresh 
   server.setServerEncryptedDisplayName(externalCEnvelope);
   const refreshPromise = checkApproval();
 
-  // Release delayed B GET; session lock serializes B -> refresh(C) so refresh(C) wins cleanly.
+  // Release delayed B GET; session lock serializes B -> refresh(C) without awaiting pendingSignal.
   delayedMeRelease.resolve(staleBSession);
   await refreshPromise;
 
@@ -728,21 +731,21 @@ it("serializes delayed post-spare GET with concurrent external rename + refresh 
   expect(useVault.getState().session?.encryptedDisplayName).toEqual(externalCEnvelope);
   expect((await store.meta.get("encryptedDisplayName"))?.value).toEqual(externalCEnvelope);
 
-  // Follow-up local rename to D also applies cleanly and signals D as the latest authenticator name.
-  expect(await updateAccountDisplayName("ローカル改名D")).toBe("updated");
-  const latestDEnvelope = server.displayNameUpdates.at(-1)?.encryptedDisplayName;
-  expect(latestDEnvelope).toBeDefined();
-  expect(useVault.getState().accountDisplayName).toBe("ローカル改名D");
-  expect(useVault.getState().session?.encryptedDisplayName).toEqual(latestDEnvelope);
-  expect((await store.meta.get("encryptedDisplayName"))?.value).toEqual(latestDEnvelope);
-  expect(signalMock).toHaveBeenLastCalledWith({
-    rpId: "veylo.example",
-    userId: encode(new TextEncoder().encode(bundle.id)),
-    name: "ローカル改名D",
-    displayName: "ローカル改名D",
+  // Without any local rename D, normal refresh signals the authenticator with C as the final name.
+  await vi.waitFor(() => {
+    expect(signalMock).toHaveBeenLastCalledWith({
+      rpId: "veylo.example",
+      userId: encode(new TextEncoder().encode(bundle.id)),
+      name: "外部改名C",
+      displayName: "外部改名C",
+    });
   });
-});
 
+  // Pending Signal API does not hold the session lock for subsequent session operations.
+  await lockVault();
+  expect(useVault.getState().phase).toBe("locked");
+  pendingSignal.resolve();
+});
 it("signals authenticator for newly added passkey even when normal refresh applies the renamed display name first", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const signalMock = vi.fn().mockResolvedValue(undefined);
