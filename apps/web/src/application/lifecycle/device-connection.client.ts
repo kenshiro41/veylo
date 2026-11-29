@@ -3,7 +3,7 @@ import { useVault, watchDevices } from "@/application/vault.client";
 type DeviceEvent = { hasPending: boolean; live: boolean };
 type DeviceListener = (scope: string, event: DeviceEvent) => void;
 const listeners = new Set<DeviceListener>();
-let latest: { scope: string; event: DeviceEvent } | null = null;
+let latest: { scope: string; hasPending: boolean } | null = null;
 
 export function deviceConnectionScope(state: ReturnType<typeof useVault.getState>) {
   const session = state.session;
@@ -14,7 +14,7 @@ export function deviceConnectionScope(state: ReturnType<typeof useVault.getState
 
 export function subscribeDeviceEvents(listener: DeviceListener) {
   listeners.add(listener);
-  if (latest) listener(latest.scope, { hasPending: latest.event.hasPending, live: false });
+  if (latest) listener(latest.scope, { hasPending: latest.hasPending, live: false });
   return () => {
     listeners.delete(listener);
   };
@@ -31,13 +31,13 @@ export function subscribeDeviceConnection() {
     close?.();
     close = scope
       ? watchDevices((event) => {
-          latest = { scope, event };
+          latest = { scope, hasPending: event.hasPending };
           for (const listener of listeners) listener(scope, event);
         })
       : undefined;
   };
-  const unsubscribe = useVault.subscribe(update);
   update(useVault.getState());
+  const unsubscribe = useVault.subscribe(update);
   return () => {
     unsubscribe();
     close?.();
