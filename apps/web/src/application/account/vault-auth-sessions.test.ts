@@ -11,6 +11,7 @@ import {
   passkey,
   initial,
 } from "@/application/account/vault-auth.fixture";
+import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
 import {
   connect,
   connectKeys,
@@ -28,7 +29,6 @@ import {
   useVault,
   watchDevices,
 } from "@/application/vault.client";
-import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
 import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import {
