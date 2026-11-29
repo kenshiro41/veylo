@@ -116,6 +116,7 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const followLocation = async () => {
     if (following) {
       again = true;
+      window.dispatchEvent(new Event("veylo:flush"));
       return;
     }
     following = true;
