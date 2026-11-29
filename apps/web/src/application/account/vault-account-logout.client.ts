@@ -209,6 +209,7 @@ export class VaultAccountLogout {
       this.runtime.serverSessionConfirmedEnded = true;
       setPendingLogout(null);
       setActiveAccount(null);
+      await this.runtime.transition?.done.catch(() => {});
       const setupRelease = this.teardownToSetup();
       this.runtime.lockChannel?.postMessage({ type: "logout", accountId });
       await Promise.all([lockedRelease, setupRelease]);
@@ -237,6 +238,7 @@ export class VaultAccountLogout {
       const { accountId, needsServerLogout } = this.resolveLogoutTarget();
       await this.drainWrites();
       const released = this.clearSocketsAndKeys();
+      await this.runtime.transition?.done.catch(() => {});
       await this.runtime.syncDone?.catch(() => {});
       const serverPending = await this.attemptBestEffortServerLogout(needsServerLogout);
       if (accountId) {

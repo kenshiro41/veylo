@@ -219,55 +219,58 @@ export class VaultRotation {
     this.assertSameScope(epoch, accountEpoch);
     epoch++;
     await this.lockVault(true);
-    this.assertSameScope(epoch, accountEpoch);
-    set({ phase: "loading" });
-    let opened: Unlocked | undefined;
-    try {
-      const res = await this.executeRotationStep({
-        store,
-        bundle,
-        vaultId,
-        recoveryKey,
-        confirmation,
-        cloud,
-        epoch,
-        accountEpoch,
-      });
-      opened = res.opened;
+    await this.actions().runLifecycleTransition(epoch, async () => {
       this.assertSameScope(epoch, accountEpoch);
-      await this.actions().saveKeyBundle(store, res.next, { version: res.version });
-      if (res.rotatedRecords) await saveLocalPasskeys(store, res.rotatedRecords);
-      const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
-      await this.reencryptVaultItems({
-        store,
-        vaultId,
-        keyVersion: vault.keyVersion,
-        opened,
-        epoch,
-        accountEpoch,
-      });
-      this.assertSameScope(epoch, accountEpoch);
-      completeRevocationRotation(followUp, confirmation, vault.keyVersion);
-      this.runtime.keys = opened;
-      this.runtime.sealedVak = res.sealedVak;
-      this.runtime.generation++;
-      set({ bundle: res.next, phase: "open" });
-      await this.actions().loadWorkspaces();
-      await this.actions().refresh();
-      await this.actions().syncNow();
-      this.assertSameScope(epoch, accountEpoch);
-    } catch (error) {
-      await this.clearFailedRotation(epoch, opened, error);
-      set({
-        bundle: accountEpoch === this.runtime.accountGeneration ? await store.bundle() : undefined,
-        phase: accountEpoch === this.runtime.accountGeneration ? "locked" : "setup",
-        items: [],
-        selected: null,
-        workspaces: [],
-        workspaceId: null,
-      });
-      throw error;
-    }
+      set({ phase: "loading" });
+      let opened: Unlocked | undefined;
+      try {
+        const res = await this.executeRotationStep({
+          store,
+          bundle,
+          vaultId,
+          recoveryKey,
+          confirmation,
+          cloud,
+          epoch,
+          accountEpoch,
+        });
+        opened = res.opened;
+        this.assertSameScope(epoch, accountEpoch);
+        await this.actions().saveKeyBundle(store, res.next, { version: res.version });
+        if (res.rotatedRecords) await saveLocalPasskeys(store, res.rotatedRecords);
+        const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
+        await this.reencryptVaultItems({
+          store,
+          vaultId,
+          keyVersion: vault.keyVersion,
+          opened,
+          epoch,
+          accountEpoch,
+        });
+        this.assertSameScope(epoch, accountEpoch);
+        completeRevocationRotation(followUp, confirmation, vault.keyVersion);
+        this.runtime.keys = opened;
+        this.runtime.sealedVak = res.sealedVak;
+        this.runtime.generation++;
+        set({ bundle: res.next, phase: "open" });
+        await this.actions().loadWorkspaces();
+        await this.actions().refresh();
+        await this.actions().syncNow();
+        this.assertSameScope(epoch, accountEpoch);
+      } catch (error) {
+        await this.clearFailedRotation(epoch, opened, error);
+        set({
+          bundle:
+            accountEpoch === this.runtime.accountGeneration ? await store.bundle() : undefined,
+          phase: accountEpoch === this.runtime.accountGeneration ? "locked" : "setup",
+          items: [],
+          selected: null,
+          workspaces: [],
+          workspaceId: null,
+        });
+        throw error;
+      }
+    });
   };
 
   private async clearFailedRotation(epoch: number, opened: Unlocked | undefined, error: unknown) {

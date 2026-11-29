@@ -7,6 +7,7 @@ import { type Unlocked, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import {
   type LocalStore,
+  accountStoreExists,
   deleteAccountStore,
   readAccountRegistry,
   registerAccount,
@@ -37,38 +38,56 @@ export class VaultAccountBackup {
     );
   };
 
+  private async cleanupOwnedStore(openedNewStore?: LocalStore, createdNewDbId?: string) {
+    if (openedNewStore && this.runtime.store === openedNewStore) this.runtime.closeStore();
+    if (createdNewDbId) await deleteAccountStore(createdNewDbId).catch(() => {});
+  }
+
+  private async openRestoreStore(existingStore: LocalStore | null, accountId: string) {
+    if (existingStore) return { store: existingStore };
+    const existedBefore = await accountStoreExists(accountId);
+    const store = await this.runtime.openStore(accountId);
+    return {
+      store,
+      openedNewStore: store,
+      createdNewDbId: existedBefore ? undefined : accountId,
+    };
+  }
+
+  private async sealRestoredVak(
+    targetBundle: Awaited<ReturnType<typeof readBackup>>["backup"]["bundle"],
+    recoveryKey: string,
+  ) {
+    if (!targetBundle.passkeyAccess) return this.runtime.sealedVak;
+    const vakBytes = await unwrapAccessKeyWithRecovery(targetBundle, recoveryKey);
+    try {
+      return await sealRuntimeVak(vakBytes, targetBundle.passkeyAccess.keyVersion ?? 1);
+    } finally {
+      vakBytes.fill(0);
+    }
+  }
+
   private async resetFailedRestore(params: {
     epoch: number;
-    openedNew: boolean;
+    openedNewStore?: LocalStore;
+    createdNewDbId?: string;
     startedOpen: boolean;
     lockOwner: symbol | null;
-    backupAccountId: string;
     existingStore: LocalStore | null;
     restoredKeys: Unlocked;
   }) {
-    const {
-      epoch,
-      openedNew,
-      startedOpen,
-      lockOwner,
-      backupAccountId,
-      existingStore,
-      restoredKeys,
-    } = params;
-    restoredKeys.clear();
-    if (openedNew) {
-      this.runtime.closeStore();
-      await deleteAccountStore(backupAccountId).catch(() => {});
-    }
+    const { epoch, openedNewStore, createdNewDbId, startedOpen, lockOwner, existingStore } = params;
+    params.restoredKeys.clear();
+    await this.cleanupOwnedStore(openedNewStore, createdNewDbId);
     if (epoch !== this.runtime.lockGeneration) return;
     if (startedOpen || lockOwner) {
       this.runtime.keys.clear();
       this.runtime.sealedVak = undefined;
       this.actions().clearPages();
       this.runtime.generation++;
-      await (lockOwner ? this.actions().releaseEditor(lockOwner) : this.actions().releaseEditor());
+      await this.actions().releaseEditor(lockOwner ?? undefined);
     }
-    const bundle = !openedNew && existingStore ? await existingStore.bundle() : undefined;
+    const bundle = !openedNewStore && existingStore ? await existingStore.bundle() : undefined;
     set({
       bundle,
       phase: bundle || useVault.getState().pendingKeys ? "locked" : "setup",
@@ -87,26 +106,21 @@ export class VaultAccountBackup {
       const { backup: data, keys: restoredKeys } = await readBackup(text, recoveryKey, existing);
       const startedOpen = useVault.getState().phase === "open";
       const openedNew = !existingStore;
-      const store = existingStore ?? (await this.runtime.openStore(data.bundle.id));
       let lockOwner: symbol | null = null;
+      let openedNewStore: LocalStore | undefined;
+      let createdNewDbId: string | undefined;
       try {
         this.actions().assertNotLocked(epoch);
-        this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
         lockOwner = await this.actions().acquireEditor(epoch);
-        await restoreMissing(store, data);
-        if (openedNew) {
-          registerAccount(data.bundle.id, "local", true);
-        }
+        this.actions().assertNotLocked(epoch);
+        const target = await this.openRestoreStore(existingStore, data.bundle.id);
+        openedNewStore = target.openedNewStore;
+        createdNewDbId = target.createdNewDbId;
+        this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
+        await restoreMissing(target.store, data);
+        if (openedNew) registerAccount(data.bundle.id, "local", true);
         const targetBundle = existing ?? data.bundle;
-        let sealedVak = this.runtime.sealedVak;
-        if (targetBundle.passkeyAccess) {
-          const vakBytes = await unwrapAccessKeyWithRecovery(targetBundle, recoveryKey);
-          try {
-            sealedVak = await sealRuntimeVak(vakBytes, targetBundle.passkeyAccess.keyVersion ?? 1);
-          } finally {
-            vakBytes.fill(0);
-          }
-        }
+        const sealedVak = await this.sealRestoredVak(targetBundle, recoveryKey);
         this.actions().assertNotLocked(epoch);
         this.runtime.keys.clear();
         this.runtime.sealedVak = sealedVak;
@@ -125,10 +139,10 @@ export class VaultAccountBackup {
       } catch (error) {
         await this.resetFailedRestore({
           epoch,
-          openedNew,
+          openedNewStore,
+          createdNewDbId,
           startedOpen,
           lockOwner,
-          backupAccountId: data.bundle.id,
           existingStore,
           restoredKeys,
         });

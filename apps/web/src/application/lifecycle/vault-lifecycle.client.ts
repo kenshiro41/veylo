@@ -77,6 +77,12 @@ export class VaultLifecycle {
     );
   };
 
+  private assertSameScope(epoch: number, accountEpoch: number) {
+    this.actions().assertNotLocked(epoch);
+    if (accountEpoch !== this.runtime.accountGeneration)
+      throw new Error("保管庫はロックされています");
+  }
+
   private loadInitialAccountState = async (
     registry: ReturnType<typeof readAccountRegistry>,
     hasLocalVault: boolean,
@@ -227,9 +233,7 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
     const pending = await this.openTarget(store, approval);
     const bundle = pending?.bundle ?? (await store.bundle());
-    this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
-      throw new Error("保管庫はロックされています");
+    this.assertSameScope(epoch, accountEpoch);
     if (!bundle) return;
     const { opened, sealedVak } = await open(bundle, pending);
     await this.activateVault(store, bundle, opened, {
@@ -258,47 +262,49 @@ export class VaultLifecycle {
     options: ActivationOptions,
   ) {
     const { epoch, accountEpoch } = options;
+    let lockOwner: symbol | null = null;
+    let committed = false;
     try {
-      await this.actions().runLifecycleTransition(epoch, async () => {
-        if (accountEpoch !== this.runtime.accountGeneration) {
+      committed = await this.actions().runLifecycleTransition(epoch, async () => {
+        if (accountEpoch !== this.runtime.accountGeneration)
           throw new Error("保管庫はロックされています");
-        }
         if (useVault.getState().phase === "open") {
           opened.clear();
-          return;
+          return false;
         }
-        await this.performActivation(store, bundle, opened, options);
+        lockOwner = await this.commitActivation(store, bundle, opened, options);
+        return true;
       });
     } catch (error) {
       opened.clear();
       throw error;
     }
+    if (!committed) return;
+    await this.openLocalPages(store, epoch, accountEpoch).catch((error: unknown) =>
+      this.handleActivationFailure(epoch, error, lockOwner),
+    );
   }
 
-  private async performActivation(
+  private async commitActivation(
     store: LocalStore,
     bundle: KeyBundle,
     opened: Unlocked,
     { pending, epoch, accountEpoch, sealedVak, approval }: ActivationOptions,
-  ) {
+  ): Promise<symbol | null> {
     let lockOwner: symbol | null = null;
     try {
       lockOwner = await this.actions().acquireEditor(epoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       if (pending) {
         await verifyLocalKeys(store, bundle, opened, await this.actions().cachedWorkspaces());
-        this.actions().assertNotLocked(epoch);
-        if (accountEpoch !== this.runtime.accountGeneration)
-          throw new Error("保管庫はロックされています");
+        this.assertSameScope(epoch, accountEpoch);
         await this.actions().saveKeyBundle(store, bundle, {
           version: pending.version,
           verified: pending,
           approval,
         });
       }
-      this.actions().assertNotLocked(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration)
-        throw new Error("保管庫はロックされています");
+      this.assertSameScope(epoch, accountEpoch);
       this.actions().clearPendingPasskey();
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;
@@ -310,10 +316,10 @@ export class VaultLifecycle {
         error: "",
         syncStatus: "この端末に保存",
       });
-      await this.openLocalPages(store, epoch, accountEpoch);
+      return lockOwner;
     } catch (e) {
       opened.clear();
-      await this.handleActivationFailure(epoch, e, lockOwner);
+      return await this.handleActivationFailure(epoch, e, lockOwner);
     }
   }
 
@@ -334,9 +340,7 @@ export class VaultLifecycle {
 
   private async openLocalPages(store: LocalStore, epoch: number, accountEpoch: number) {
     await this.actions().loadWorkspaces();
-    this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
-      throw new Error("保管庫はロックされています");
+    this.assertSameScope(epoch, accountEpoch);
     try {
       await this.actions().refresh();
     } catch (error) {

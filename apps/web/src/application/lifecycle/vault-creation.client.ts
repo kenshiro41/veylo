@@ -35,6 +35,7 @@ import {
 } from "@veylo/shared";
 import {
   type LocalStore,
+  accountStoreExists,
   deleteAccountStore,
   readAccountRegistry,
   registerAccount,
@@ -277,6 +278,36 @@ export class VaultCreation {
     return result.recoveryKey;
   }
 
+  private async openCreationStore(accountId: string) {
+    if (this.runtime.store) return { store: this.runtime.store };
+    const existedBefore = await accountStoreExists(accountId);
+    const store = await this.runtime.openStore(accountId);
+    return {
+      store,
+      openedNewStore: store,
+      createdNewDbId: existedBefore ? undefined : accountId,
+    };
+  }
+
+  private async cleanupFailedCreation(params: {
+    epoch: number;
+    lockOwner: symbol | null;
+    createdKeys?: Unlocked;
+    page?: PageDocument;
+    openedNewStore?: LocalStore;
+    createdNewDbId?: string;
+  }) {
+    params.createdKeys?.clear();
+    params.page?.doc.destroy();
+    if (params.openedNewStore && this.runtime.store === params.openedNewStore) {
+      this.runtime.closeStore();
+    }
+    if (params.createdNewDbId) await deleteAccountStore(params.createdNewDbId).catch(() => {});
+    if (params.epoch === this.runtime.lockGeneration && params.lockOwner) {
+      await this.actions().releaseEditor(params.lockOwner);
+    }
+  }
+
   private async createInitialVault(
     prepare: () => Promise<{
       bundle: KeyBundle;
@@ -295,21 +326,22 @@ export class VaultCreation {
       const lockOwner = await this.actions().acquireEditor(epoch);
       let createdKeys: Unlocked | undefined;
       let page: PageDocument | undefined;
-      let openedNewId: string | undefined;
+      let openedNewStore: LocalStore | undefined;
+      let createdNewDbId: string | undefined;
       try {
         await this.ensureNoExistingVault(epoch);
         const result = await prepare();
         createdKeys = result.keys;
         this.actions().assertNotLocked(epoch);
-        const hadStore = Boolean(this.runtime.store);
-        const store = this.runtime.store ?? (await this.runtime.openStore(result.bundle.id));
-        if (!hadStore) openedNewId = result.bundle.id;
+        const target = await this.openCreationStore(result.bundle.id);
+        openedNewStore = target.openedNewStore;
+        createdNewDbId = target.createdNewDbId;
         this.runtime.crdt = await import("@/application/pages/page-crdt.client");
         const workspaces = await this.actions().workspaceState(
           result.bundle,
           result.keys,
-          await this.actions().cachedWorkspaces(store),
-          { store },
+          await this.actions().cachedWorkspaces(target.store),
+          { store: target.store },
         );
         const welcome = createWelcomePage();
         const crdt = requireValue(this.runtime.crdt);
@@ -322,7 +354,7 @@ export class VaultCreation {
         );
         this.actions().assertNotLocked(epoch);
         await this.persistCreatedVault({
-          store,
+          store: target.store,
           bundle: result.bundle,
           encrypted,
           session: result.session,
@@ -333,15 +365,14 @@ export class VaultCreation {
         this.actions().assertNotLocked(epoch);
         return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
       } catch (error) {
-        createdKeys?.clear();
-        page?.doc.destroy();
-        if (openedNewId) {
-          this.runtime.closeStore();
-          await deleteAccountStore(openedNewId).catch(() => {});
-        }
-        if (epoch === this.runtime.lockGeneration && lockOwner) {
-          await this.actions().releaseEditor(lockOwner);
-        }
+        await this.cleanupFailedCreation({
+          epoch,
+          lockOwner,
+          createdKeys,
+          page,
+          openedNewStore,
+          createdNewDbId,
+        });
         throw error;
       }
     });

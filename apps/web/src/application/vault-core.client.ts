@@ -299,7 +299,7 @@ export class VaultCore {
         await this.runtime.locking.catch(() => {});
         continue;
       }
-      if (this.runtime.transition?.epoch === epoch) {
+      if (this.runtime.transition) {
         await this.runtime.transition.done.catch(() => {});
         continue;
       }

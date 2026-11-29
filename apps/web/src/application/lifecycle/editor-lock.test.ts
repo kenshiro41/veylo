@@ -16,6 +16,7 @@ import {
   openLocalAccount,
   openVault,
   restore,
+  rotate,
   save,
   updatePage,
   useVault,
@@ -23,7 +24,11 @@ import {
 import { createItem } from "../../../../../packages/core/src/index";
 import { setupVault } from "../../../../../packages/crypto/src/index";
 import { requireValue } from "../../../../../packages/shared/src/index";
-import { deleteAllAccountStores, registerAccount } from "../../../../../packages/storage/src/index";
+import {
+  accountStoreExists,
+  deleteAllAccountStores,
+  registerAccount,
+} from "../../../../../packages/storage/src/index";
 
 function createDeferred() {
   let resolve!: () => void;
@@ -312,4 +317,122 @@ it("locks and starts releasing veylo-editor synchronously via browser lifecycle 
   } finally {
     unsubscribe();
   }
+});
+
+it("preserves an existing account DB and outbox when restore is rejected by an external editor lock", async () => {
+  const recovery = await createOpenedLocalVault();
+  const accountId = requireValue(useVault.getState().accountId);
+  const item = createItem();
+  item.title = "existing outbox item";
+  await save(item);
+  const exported = await backup(recovery);
+  const initialQueueCount = await requireValue(activeStore()).queue.count();
+  expect(initialQueueCount).toBeGreaterThan(0);
+
+  // Simulate another tab on the setup gate (store closed in this runtime, existing DB on disk).
+  await lockVault(false, false);
+  closeAccountStore();
+  useVault.reset({ phase: "setup" });
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+  try {
+    await expect(restore(exported, recovery)).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(await accountStoreExists(accountId)).toBe(true);
+    expect(await isEditorLockAvailable()).toBe(false);
+  } finally {
+    external.release();
+    await external.done;
+  }
+
+  // Reopen the existing account DB and verify items and outbox are untouched.
+  const reopenedStore = await openAccountStore(accountId);
+  expect(await reopenedStore.queue.count()).toBe(initialQueueCount);
+  await openVault(recovery);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "existing outbox item",
+  );
+});
+
+it("waits for a canceled prior transition to finish rolling back before starting a new-generation unlock", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  item.title = "safe across generations";
+  await save(item);
+  const exported = await backup(recovery);
+  await lockVault();
+
+  const store = requireValue(activeStore());
+  const restoreBlocked = createDeferred();
+  const restoreStarted = createDeferred();
+  const originalItemGet = store.items.get.bind(store.items);
+  vi.spyOn(store.items, "get").mockImplementationOnce((key) =>
+    originalItemGet(key).then(async () => {
+      restoreStarted.resolve();
+      await restoreBlocked.promise;
+      throw new Error("delayed restore failure");
+    }),
+  );
+
+  const failingRestore = restore(exported, recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await restoreStarted.promise;
+
+  // Advance generation via lockVault, then start a new-generation unlock while old restore is still unwinding.
+  await lockVault(false, false);
+  let newUnlockSettled = false;
+  const newUnlock = openVault(recovery).then(() => (newUnlockSettled = true));
+  await Promise.resolve();
+  expect(newUnlockSettled).toBe(false);
+
+  restoreBlocked.resolve();
+  expect(await failingRestore).toBeInstanceOf(Error);
+  await newUnlock;
+
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "safe across generations",
+  );
+});
+
+it("serializes key rotation with concurrent unlock so rotation rollback never collides with another transition", async () => {
+  const recovery = await createOpenedLocalVault();
+  const store = requireValue(activeStore());
+
+  const rotationStarted = createDeferred();
+  const rotationGate = createDeferred();
+  const originalMetaGet = store.meta.get.bind(store.meta);
+  vi.spyOn(store.meta, "get").mockImplementation((key) =>
+    originalMetaGet(key).then(async (row) => {
+      if (typeof key === "string" && key === "localPasskeys") {
+        rotationStarted.resolve();
+        await rotationGate.promise;
+        throw new Error("simulated rotation abort");
+      }
+      return row;
+    }),
+  );
+
+  const vaultId = requireValue(useVault.getState().bundle).vaults[0].id;
+  const rotating = rotate(vaultId, generateRecoveryKey()).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await rotationStarted.promise;
+
+  // Attempt concurrent unlock while rotate holds veylo-editor inside runLifecycleTransition.
+  let openDone = false;
+  const concurrentOpen = openVault(recovery).then(() => (openDone = true));
+  await Promise.resolve();
+  expect(openDone).toBe(false);
+
+  rotationGate.resolve();
+  expect(await rotating).toBeInstanceOf(Error);
+  await concurrentOpen;
+
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
 });
