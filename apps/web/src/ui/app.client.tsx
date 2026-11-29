@@ -1,6 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
-import { Theme } from "@astryxdesign/core/theme";
-import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { type AppLink } from "@/application/app-link.client";
@@ -8,25 +5,28 @@ import { initPostHogErrorTracking } from "@/application/observability/error-trac
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
-import { Brand, Modal, ErrorNotice } from "@/ui/components.client";
+import { Brand } from "@/ui/brand.client";
 import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
 } from "@/ui/devices/devices.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
+import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle, useTheme } from "@/ui/hooks/use-app-lifecycle";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
-import { Icon } from "@/ui/icon";
-import loadingStyles from "@/ui/loading.module.css";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
+import { Icon } from "@/ui/primitives/icon";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
+import gateStyles from "@/ui/account/gate.module.css";
+import loadingStyles from "@/ui/loading.module.css";
+import iconStyles from "@/ui/primitives/icon-button.module.css";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
@@ -75,35 +75,38 @@ function useVaultSubscriptions(
   queryClient: QueryClient,
   setPanel: Dispatch<SetStateAction<Panel>>,
   resetNotifications: () => void,
+  onLeaveOpen: () => void,
 ) {
-  useEffect(
-    () =>
-      useVault.subscribe((state, previous) => {
-        if (shouldResetPanel(state, previous))
-          setPanel((current) => resetPanelOnChange(current, state, previous));
-        if (shouldClearQueryCache(previous, state)) {
-          queryClient.clear();
-          resetNotifications();
-        } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
-          queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
-      }),
-    [queryClient, setPanel, resetNotifications],
-  );
+  useEffect(() => {
+    let last = useVault.getState();
+    return useVault.subscribe((state) => {
+      const previous = last;
+      last = state;
+      if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
+      if (shouldResetPanel(state, previous))
+        setPanel((current) => resetPanelOnChange(current, state, previous));
+      if (shouldClearQueryCache(previous, state)) {
+        queryClient.clear();
+        resetNotifications();
+      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+        queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
+    });
+  }, [queryClient, setPanel, resetNotifications, onLeaveOpen]);
 }
 function VaultScreen({
   dark,
   toggleDark,
-  onCreated,
   panel,
   linkNotice,
   showError,
+  focusGateHeading,
 }: {
   dark: boolean;
   toggleDark: () => void;
-  onCreated: (key: string) => void;
   panel: (panel: Panel) => void;
   linkNotice?: string;
   showError: boolean;
+  focusGateHeading: boolean;
 }) {
   const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
@@ -119,10 +122,10 @@ function VaultScreen({
   if (phase !== "open")
     return (
       <Gate
-        onCreated={onCreated}
         onRestore={handleRestore}
         linkNotice={linkNotice}
         showError={showError}
+        focusInitialHeading={focusGateHeading}
       />
     );
   return (
@@ -136,7 +139,7 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
   return (
     <button
       type="button"
-      className="gate-theme icon-button"
+      className={`${gateStyles.themeSwitch} ${iconStyles.iconButton}`}
       aria-label="テーマ切り替え"
       onClick={toggleDark}
     >
@@ -147,14 +150,12 @@ function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () =
 function deriveOverlayVisibility({
   phase,
   panel,
-  recovery,
   link,
   modalOpen,
   hasPending,
 }: {
   phase: VaultSnapshot["phase"];
   panel: Panel;
-  recovery: string;
   link: AppLink | null;
   modalOpen: boolean;
   hasPending: boolean;
@@ -163,21 +164,18 @@ function deriveOverlayVisibility({
   if (phase !== "open") {
     return {
       currentPanel,
-      showRecovery: false,
       activeLink: null,
       showError: !currentPanel,
       showApprovalBanner: false,
       showApprovalModal: false,
     };
   }
-  const showRecovery = Boolean(recovery);
-  const activeLink = !currentPanel && !showRecovery ? link : null;
+  const activeLink = !currentPanel ? link : null;
   return {
     currentPanel,
-    showRecovery,
     activeLink,
-    showError: !currentPanel && !showRecovery && !activeLink && !modalOpen,
-    showApprovalBanner: hasPending && !modalOpen && !activeLink && !showRecovery,
+    showError: !currentPanel && !activeLink && !modalOpen,
+    showApprovalBanner: hasPending && !modalOpen && !activeLink,
     showApprovalModal: modalOpen,
   };
 }
@@ -186,52 +184,35 @@ function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   const [panel, setPanel] = useState<Panel>(null);
-  const [recovery, setRecovery] = useState("");
+  const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
   const notifications = useDeviceNotifications(queryClient);
-  useVaultSubscriptions(queryClient, setPanel, notifications.reset);
+  const markLeaveOpen = () => setFocusGateHeading(true);
+  useVaultSubscriptions(queryClient, setPanel, notifications.reset, markLeaveOpen);
   const onLocked = () => {
     queryClient.clear();
     notifications.reset();
     setPanel(null);
-    setRecovery("");
     clear();
   };
   useAppLifecycle(onLocked);
-  const {
-    currentPanel,
-    showRecovery,
-    activeLink,
-    showError,
-    showApprovalBanner,
-    showApprovalModal,
-  } = deriveOverlayVisibility({
-    phase,
-    panel,
-    recovery,
-    link,
-    modalOpen: notifications.modalOpen,
-    hasPending: notifications.pendingDevices.length > 0,
-  });
+  const { currentPanel, activeLink, showError, showApprovalBanner, showApprovalModal } =
+    deriveOverlayVisibility({
+      phase,
+      panel,
+      link,
+      modalOpen: notifications.modalOpen,
+      hasPending: notifications.pendingDevices.length > 0,
+    });
   const linkNotice = link ? linkNotices[link.kind] : undefined;
   const openDevices = () => setPanel("devices");
-  const close = () => setRecovery("");
-  const setUpSync = () => {
-    setRecovery("");
-    openDevices();
-  };
   const close2 = () => setPanel(null);
   return {
     dark,
     toggleDark,
-    setRecovery,
     setPanel,
     phase,
-    showRecovery,
-    closeDialog: close,
-    recovery,
-    setUpSync,
     panel: currentPanel,
     panelKey:
       currentPanel === "restore" || currentPanel === "rotation"
@@ -242,6 +223,7 @@ function useAppModel(queryClient: QueryClient) {
     activeLink,
     dismissLink: dismiss,
     showError,
+    focusGateHeading,
     openDevices,
     notifications,
     showApprovalBanner,
@@ -253,13 +235,8 @@ function AppShell() {
   const {
     dark,
     toggleDark,
-    setRecovery,
     setPanel,
     phase,
-    showRecovery,
-    closeDialog,
-    recovery,
-    setUpSync,
     panel,
     panelKey,
     closeDialog2,
@@ -267,37 +244,24 @@ function AppShell() {
     activeLink,
     dismissLink,
     showError,
+    focusGateHeading,
     openDevices,
     notifications,
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
   return (
-    <Theme theme={neutralTheme} mode={dark ? "dark" : "light"}>
-      <div className={`app ${dark ? "dark" : ""}`}>
-        <TurnstileChallenge />
+    <div className={`app ${dark ? "dark" : ""}`}>
+      <TurnstileChallenge>
         <VaultScreen
           dark={dark}
           toggleDark={toggleDark}
-          onCreated={setRecovery}
           panel={setPanel}
           linkNotice={linkNotice}
           showError={showError}
+          focusGateHeading={focusGateHeading}
         />
         {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-        {showRecovery && (
-          <Modal title="復旧キーを保管してください" close={closeDialog}>
-            <p>
-              マスターパスワードを忘れたときに必要です。このキーを持つ人は保管庫を解除できます。安全な場所に書き留めてください。
-            </p>
-            <code className="recovery-key">{recovery}</code>
-            <p className="muted">この画面を閉じると、復旧キーは再表示できません。</p>
-            <div className="modal-actions">
-              <Button label="安全な場所に保管しました" variant="primary" onClick={closeDialog} />
-              <Button label="保管したので同期を設定" onClick={setUpSync} />
-            </div>
-          </Modal>
-        )}
         {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
         {activeLink && (
           <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
@@ -315,8 +279,8 @@ function AppShell() {
             close={notifications.closeModal}
           />
         )}
-      </div>
-    </Theme>
+      </TurnstileChallenge>
+    </div>
   );
 }
 export default function App() {

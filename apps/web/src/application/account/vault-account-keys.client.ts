@@ -1,13 +1,22 @@
 import * as v from "valibot";
+import { updateCloudAccountDisplayName } from "@/application/account/account-display-name.client";
+import {
+  extractLocalPasskeyRecord,
+  loadLocalPasskeys,
+  saveLocalPasskeys,
+} from "@/application/account/local-passkeys.client";
 import {
   assertPasskey,
-  type PasskeySignalResult,
-  reauthenticate,
   registerSpare,
-  signalPasskeyUserDetails,
   withSessionChange,
 } from "@/application/account/passkeys.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
+import {
+  addLocalPasskeyEntry,
+  listStoredLocalPasskeys,
+  migrateLocalLegacyStore,
+  revokeLocalPasskeyEntry,
+} from "@/application/account/vault-local-keys.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
   createSelfDeviceGrant,
@@ -25,14 +34,11 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import {
   addPasskeyWrapWithAccessKey,
-  changePassword,
   enableDeviceKeyAccess,
-  encryptAccountDisplayName,
   unlock,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
 import {
-  accountDisplayNameSchema,
   type DeviceKeyGrant,
   type KeyBundle,
   type KeyResponse,
@@ -40,7 +46,7 @@ import {
   preservesRecoveryKeys,
   requireValue,
 } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore, readAccountRegistry } from "@veylo/storage";
 
 const set = useVault.setState;
 
@@ -112,6 +118,26 @@ export class VaultAccountKeys {
     });
   };
 
+  migrateLegacyLocalVault = async (
+    recoveryKey: string,
+    passkeyName?: string,
+    accountLabel?: string,
+  ) => {
+    const store = this.runtime.requireStore();
+    if ((await this.isRegisteredVault(store)) || useVault.getState().session) {
+      throw new Error("クラウド同期アカウントは端末設定から移行してください");
+    }
+    await migrateLocalLegacyStore({
+      runtime: this.runtime,
+      store,
+      epoch: this.runtime.lockGeneration,
+      actions: this.actions(),
+      recoveryKey,
+      passkeyName,
+      accountLabel,
+    });
+  };
+
   private async resolveVakForSpare(bundle: KeyBundle, recoveryKey?: string) {
     if (this.runtime.sealedVak) return openRuntimeVak(this.runtime.sealedVak);
     if (!recoveryKey) throw new Error("復旧キーを入力してください");
@@ -128,39 +154,14 @@ export class VaultAccountKeys {
     }
   }
 
-  updateAccountDisplayName = async (displayName: string): Promise<PasskeySignalResult> => {
-    const normalized = v.parse(accountDisplayNameSchema, displayName);
+  private async addCloudPasskey(
+    store: LocalStore,
+    epoch: number,
+    recoveryKey?: string,
+    passkeyName?: string,
+  ) {
     await this.actions().requireKeyChangeCloud();
-    const store = this.runtime.requireStore();
-    const epoch = this.runtime.lockGeneration;
-    const { bundle, session } = useVault.getState();
-    if (!bundle || !session?.approved || session.userId !== bundle.id) {
-      throw new Error("承認済みのクラウドアカウントで保管庫を開いてください");
-    }
-    const encrypted = await encryptAccountDisplayName(bundle, this.runtime.keys, normalized);
-    this.actions().assertNotLocked(epoch);
-    await api.v1.account.displayName.update({ encryptedDisplayName: encrypted });
-    this.actions().assertNotLocked(epoch);
-    await store.meta.put({ key: "encryptedDisplayName", value: encrypted });
-    const latestSession = useVault.getState().session;
-    set({
-      accountDisplayName: normalized,
-      ...(latestSession?.userId === bundle.id
-        ? { session: { ...latestSession, encryptedDisplayName: encrypted } }
-        : {}),
-    });
-    return signalPasskeyUserDetails({
-      rpId: latestSession?.rpId ?? session.rpId,
-      userId: bundle.id,
-      displayName: normalized,
-    });
-  };
-
-  addPasskey = async (recoveryKey?: string, passkeyName?: string) => {
-    await this.actions().requireKeyChangeCloud();
-    const store = this.runtime.requireStore();
     const bundle = requireValue(await store.bundle());
-    const epoch = this.runtime.lockGeneration;
     const { accountDisplayName, session } = useVault.getState();
     const displayName = session?.userId === bundle.id ? accountDisplayName : undefined;
     await withSessionChange(async () => {
@@ -183,12 +184,44 @@ export class VaultAccountKeys {
             return { bundle: candidate, baseVersion: await this.keyBaseVersion(store, bundle) };
           },
         });
-        if (result && candidate) await this.commitPasskeyBundle(store, candidate, result.version);
+        if (result && candidate) {
+          await this.commitPasskeyBundle(store, candidate, result.version);
+          const localRecord = extractLocalPasskeyRecord(result.registration, passkeyName);
+          if (localRecord) {
+            const existing = await loadLocalPasskeys(store);
+            await saveLocalPasskeys(store, [
+              ...existing.filter((entry) => entry.id !== localRecord.id),
+              localRecord,
+            ]);
+          }
+        }
       } finally {
         vakBytes.fill(0);
       }
     });
+  }
+
+  addPasskey = async (recoveryKey?: string, passkeyName?: string) => {
+    const store = this.runtime.requireStore();
+    const epoch = this.runtime.lockGeneration;
+    if ((await this.isRegisteredVault(store)) || useVault.getState().session) {
+      await this.addCloudPasskey(store, epoch, recoveryKey, passkeyName);
+      return;
+    }
+    await addLocalPasskeyEntry({
+      runtime: this.runtime,
+      store,
+      epoch,
+      actions: this.actions(),
+      recoveryKey,
+      passkeyName,
+    });
   };
+
+  updateAccountDisplayName = (displayName: string) =>
+    updateCloudAccountDisplayName(this.runtime, this.actions(), displayName);
+
+  listLocalPasskeys = () => listStoredLocalPasskeys(this.runtime.requireStore());
 
   private async keyBaseVersion(store: LocalStore, previous: KeyBundle) {
     return store.transaction("r", store.meta, async () => {
@@ -206,8 +239,20 @@ export class VaultAccountKeys {
 
   revokePasskey = (id: string) =>
     withSessionChange(async () => {
-      await assertPasskey(false, this.runtime.store);
+      const store = this.runtime.requireStore();
+      if (!(await this.isRegisteredVault(store)) && !useVault.getState().session) {
+        await revokeLocalPasskeyEntry(store, id);
+        return;
+      }
+      await assertPasskey(false, store);
       const res = await api.v1.auth.passkeys.revoke(id);
+      const existing = await loadLocalPasskeys(store);
+      if (existing.some((entry) => entry.id === id)) {
+        await saveLocalPasskeys(
+          store,
+          existing.filter((entry) => entry.id !== id),
+        );
+      }
       if (res.sessionEnded !== false) {
         this.related().session.clearCloudSession();
         this.runtime.lockChannel?.postMessage("session");
@@ -319,19 +364,20 @@ export class VaultAccountKeys {
       set({ pendingKeys: pending, phase: "locked" });
   };
 
-  verifyMaster = async (password: string, recovery = false) => {
+  verifyMaster = async (recoveryKey: string) => {
     const b = useVault.getState().bundle;
     if (!b) throw new Error("保管庫がありません");
-    (await unlock(b, password, recovery)).clear();
+    (await unlock(b, recoveryKey)).clear();
   };
 
-  private isRegisteredVault = async (store: LocalStore) => {
-    const [userId, keyVersion, bundle] = await Promise.all([
+  isRegisteredVault = async (store: LocalStore) => {
+    const [userId, keyVersion, identity] = await Promise.all([
       store.meta.get("userId"),
       store.meta.get("keyVersion"),
-      store.bundle(),
+      loadDeviceIdentity(store),
     ]);
-    return Boolean(userId?.value || keyVersion?.value || bundle?.passkeyAccess);
+    const entry = readAccountRegistry().accounts.find((item) => item.id === store.accountId);
+    return Boolean(userId?.value || keyVersion?.value || identity || entry?.kind === "cloud");
   };
 
   requireKeyChangeCloud = async () => {
@@ -346,29 +392,11 @@ export class VaultAccountKeys {
       throw new Error("クラウドの鍵で保管庫を解除してから鍵を変更してください");
     return !!session;
   };
-
-  updatePassword = async (old: string, password: string, recovery = false) => {
-    const store = this.runtime.requireStore();
-    const bundle = useVault.getState().bundle;
-    if (!bundle) return;
-    const cloud = await this.requireKeyChangeCloud();
-    const next = await changePassword(bundle, old, password, recovery);
-    let version: number | undefined;
-    if (cloud) {
-      await reauthenticate(store);
-      const baseVersion = Number((await store.meta.get("keyVersion"))?.value ?? 0);
-      const result = await api.v1.keys.update({ bundle: next, baseVersion });
-      version = result.version;
-    }
-    await this.saveKeyBundle(store, next, { version });
-    set({ bundle: next });
-  };
 }
 
 function assertRecoveryPaths(local: KeyBundle, remote: KeyBundle) {
   if (local.passkeyAccess) {
-    if (!remote.passkeyAccess)
-      throw new Error("パスキー解除からパスワード解除への変更を拒否しました");
+    if (!remote.passkeyAccess) throw new Error("パスキー解除から旧形式への変更を拒否しました");
     if ((remote.passkeyAccess.keyVersion ?? 1) < (local.passkeyAccess.keyVersion ?? 1))
       throw new Error("鍵バージョンの巻き戻しを検出しました");
   }

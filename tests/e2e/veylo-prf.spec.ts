@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import * as v from "valibot";
 import { unlock } from "../../packages/crypto/src/index";
 import {
+  accountPasskeysSchema,
   keyBundleSchema,
   keyResponseSchema,
   recordSchema,
@@ -13,8 +14,8 @@ import {
   confirmDeviceApproval,
   copyDeviceApprovalLink,
   createVault,
-  master,
   human,
+  newClientContext,
   passkey,
   registerFixtureHooks,
 } from "./veylo.fixture";
@@ -28,9 +29,143 @@ async function settings(page: Page) {
 async function syncedSetup(page: Page) {
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
-  const recovery = await page.locator(".recovery-key").innerText();
+  const recovery = await page.getByTestId("recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   return recovery;
+}
+
+async function stubTurnstileWidget(page: Page) {
+  await page.route(
+    "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+    (route) =>
+      route.fulfill({
+        contentType: "application/javascript",
+        body: `window.turnstile = (() => {
+        let nextId = 0;
+        const widgets = new Map();
+        return {
+          render(container, options) {
+            const id = "test-widget-" + (++nextId);
+            const wrapper = document.createElement("div");
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "安全確認を完了（テスト）";
+            button.onclick = () => options.callback("test-token");
+            const fail = document.createElement("button");
+            fail.type = "button";
+            fail.textContent = "安全確認を失敗（テスト）";
+            fail.onclick = () => options["error-callback"]();
+            const expire = document.createElement("button");
+            expire.type = "button";
+            expire.textContent = "安全確認を期限切れ（テスト）";
+            expire.onclick = () => options["expired-callback"]();
+            wrapper.append(button, fail, expire);
+            container.append(wrapper);
+            widgets.set(id, wrapper);
+            return id;
+          },
+          remove(id) {
+            widgets.get(id)?.remove();
+            widgets.delete(id);
+          },
+        };
+      })();`,
+      }),
+  );
+  await page.route("**/api/turnstile/verify", async (route) => {
+    await human(page);
+    await route.fulfill({ json: { ok: true } });
+  });
+}
+
+for (const phase of ["options", "verify"] as const) {
+  test(`new synced setup resumes register/${phase} after clearance expires`, async ({
+    page,
+  }, info) => {
+    await stubTurnstileWidget(page);
+    await page.goto("/");
+    const { cdp, authenticatorId } = await passkey(page);
+    let denied = 0;
+    let committed = 0;
+    let firstBody: string | null = null;
+    const previousPath = phase === "verify" ? "auth/register/options" : "turnstile/status";
+    let clearanceExpired = false;
+    await page.route(`**/api/${previousPath}`, async (route) => {
+      const headers = { ...route.request().headers(), "cf-connecting-ip": `test-${info.testId}` };
+      const response = await route.fetch({ headers });
+      if (response.ok() && !clearanceExpired) {
+        clearanceExpired = true;
+        await page.context().clearCookies({ name: "veylo_human" });
+      }
+      await route.fulfill({ response });
+    });
+    await page.route(`**/api/auth/register/${phase}`, async (route) => {
+      const request = route.request();
+      const headers = { ...request.headers(), "cf-connecting-ip": `test-${info.testId}` };
+      if (!denied) firstBody = request.postData();
+      else if (phase === "verify") expect(request.postData() === firstBody).toBe(true);
+      const response = await route.fetch({ headers });
+      if (response.status() === 403) {
+        denied++;
+        expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
+      } else if (response.ok()) committed++;
+      await route.fulfill({ response });
+    });
+    await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+    await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "復旧キーを保管してください" });
+    const submit = dialog.getByRole("button", { name: "保管したのでパスキーを設定" });
+    const confirm = dialog.getByRole("button", { name: "安全確認を完了（テスト）" });
+    await expect(confirm).toBeVisible();
+    await expect(submit).toBeDisabled();
+    const key = await dialog.getByTestId("recovery-key").innerText();
+    const label = dialog.getByLabel("パスキーの表示名（任意）");
+    await label.fill("テストPC");
+    await confirm.click();
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(confirm).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    if (phase === "options") {
+      await dialog.getByRole("button", { name: "安全確認を中止", exact: true }).click();
+      await expect(dialog.getByRole("button", { name: "安全確認を再試行" })).toBeEnabled();
+      await expect(submit).toBeDisabled();
+      await expect(label).toHaveValue("テストPC");
+      const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+      expect(credentials).toHaveLength(0);
+      await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
+      await confirm.click();
+      await expect(submit).toBeEnabled();
+      await submit.click();
+    } else {
+      for (const failure of [
+        "安全確認を中止",
+        "安全確認を失敗（テスト）",
+        "安全確認を期限切れ（テスト）",
+      ]) {
+        await dialog.getByRole("button", { name: failure, exact: true }).click();
+        await expect(submit).toBeDisabled();
+        await expect(label).toHaveValue("テストPC");
+        expect((await dialog.getByTestId("recovery-key").innerText()) === key).toBe(true);
+        const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+        expect(credentials).toHaveLength(1);
+        await dialog.getByRole("button", { name: "安全確認を再試行" }).click();
+        await expect(confirm).toBeVisible();
+      }
+      await confirm.click();
+    }
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+    expect(denied).toBe(1);
+    expect(committed).toBe(1);
+    const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+    expect(credentials).toHaveLength(1);
+    const session = v.parse(sessionSchema, (await api(page, "/me")).body);
+    const bundle = v.parse(keyResponseSchema, (await api(page, "/keys")).body).bundle;
+    expect(session.userId).toBe(bundle.id);
+    const passkeys = v.parse(accountPasskeysSchema, (await api(page, "/auth/passkeys")).body);
+    expect(passkeys).toHaveLength(1);
+  });
 }
 
 test("a single verified assertion opens a synced vault and never sends PRF output", async ({
@@ -44,7 +179,7 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   const response = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(response.bundle.kdf).toBeNull();
   expect(response.bundle.passkeyAccess?.credentials).toHaveLength(1);
-  expect(await unlock(response.bundle, recovery, true)).toBeInstanceOf(Map);
+  expect(await unlock(response.bundle, recovery)).toBeInstanceOf(Map);
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   let assertions = 0;
@@ -81,7 +216,9 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.context().setOffline(true);
-  await expect(page.getByRole("button", { name: "パスキーで解除", exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "パスキーで解除（オフライン）", exact: true }),
+  ).toBeEnabled();
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "アクセスを回復する" }).click();
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
@@ -116,7 +253,7 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
   await passkey(page, true);
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
   const originalSession = v.parse(sessionSchema, (await api(page, "/me")).body);
   expect(originalSession.approved).toBe(true);
 
@@ -137,7 +274,7 @@ test("choosing a different account's passkey keeps this browser's approval", asy
   page,
   browser,
 }) => {
-  const other = await browser.newContext();
+  const other = await newClientContext(browser);
   const otherPage = await other.newPage();
   await otherPage.goto("/");
   await human(otherPage);
@@ -247,12 +384,24 @@ test("enabling sync migrates local password vaults to VAK and refuses password d
   expect(migrated.bundle.kdf).toBeNull();
   expect(migrated.bundle.passkeyAccess?.credentials).toHaveLength(1);
   expect(migrated.bundle.vaults[0].recovery).toEqual(legacyBundle.vaults[0].recovery);
-  expect(migrated.bundle.vaults[0].master).not.toEqual(legacyBundle.vaults[0].master);
-  await expect(unlock(migrated.bundle, master)).rejects.toThrow("パスキー");
+  expect(migrated.bundle.passkeyAccess?.credentials).not.toEqual(
+    legacyBundle.passkeyAccess?.credentials,
+  );
+  await expect(unlock(migrated.bundle, "A".repeat(43))).rejects.toThrow();
   expect(
     (
       await api(page, "/keys", {
-        bundle: legacyBundle,
+        bundle: {
+          ...legacyBundle,
+          kdf: {
+            name: "argon2id",
+            salt: "AAAAAAAAAAAAAAAAAAAAAA",
+            memory: 65536,
+            iterations: 3,
+            parallelism: 1,
+          },
+          passkeyAccess: undefined,
+        },
         baseVersion: migrated.version,
       })
     ).status,
@@ -276,7 +425,7 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   const { credentials } = await firstAuth.cdp.send("WebAuthn.getCredentials", {
     authenticatorId: firstAuth.authenticatorId,
   });
-  const second = await browser.newContext();
+  const second = await newClientContext(browser);
   const secondPage = await second.newPage();
   await secondPage.goto("/");
   await human(secondPage);

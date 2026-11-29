@@ -14,15 +14,9 @@ vi.mock("@tanstack/react-router", async (original) => ({
   useRouter: () => ({ history }),
 }));
 vi.mock("@/application/vault.client", async () => {
-  const { create } = await import("zustand");
+  const { useVault: vault } = await import("@/application/vault-state.client");
   return {
-    useVault: create(() => ({
-      phase: "locked",
-      items: [],
-      selected: null,
-      workspaceId: null,
-      workspaces: [],
-    })),
+    useVault: vault,
     switchWorkspace: navigation.switchWorkspace,
     report: navigation.report,
   };
@@ -43,7 +37,7 @@ const mount = (url = "/") => {
   flushSync(() => root.render(createElement(Navigation)));
 };
 beforeEach(() => {
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   useVault.setState({
     phase: "open",
     items: [first, second],

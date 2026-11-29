@@ -176,7 +176,7 @@ export async function authorizeBrowser(
 }
 
 export const synced = (page: Page, timeout = 120_000) =>
-  expect(page.locator(".sync-button")).toHaveText("同期済み", { timeout });
+  expect(page.getByTestId("sync-status-button")).toHaveText("同期済み", { timeout });
 
 export async function unlock(page: Page) {
   await page.getByLabel("マスターパスワード", { exact: true }).fill(password);

@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
@@ -55,9 +55,11 @@ export interface VaultState {
   session: Session | null;
   accountId?: string;
   accountDisplayName?: string;
+  accountKind?: "cloud" | "local";
   hasLocalVault: boolean;
   pendingLogout: boolean;
   deviceFingerprint?: string;
+  deviceRevoked?: boolean;
   approvalNotice?: string;
   approvalRequest?: ApprovalRequest;
   revocationRotation?: { userId: string; deviceId: string; notesKeyVersion?: number };
@@ -66,23 +68,55 @@ export interface VaultState {
   workspaceId: string | null;
 }
 
-export const useVault = create<VaultState>(() => ({
-  phase: "loading",
-  items: [],
-  uncachedPages: new Set(),
-  selected: null,
-  pending: 0,
-  unsaved: 0,
-  saveFailed: false,
-  conflicts: 0,
-  syncStatus: "この端末に保存",
-  session: null,
-  hasLocalVault: false,
-  pendingLogout: false,
-  error: "",
-  workspaces: [],
-  workspaceId: null,
-}));
+type VaultStatePatch = Partial<VaultState> | ((state: VaultState) => Partial<VaultState>);
+
+function initialVaultState(): VaultState {
+  return {
+    phase: "loading",
+    items: [],
+    uncachedPages: new Set(),
+    selected: null,
+    pending: 0,
+    unsaved: 0,
+    saveFailed: false,
+    conflicts: 0,
+    syncStatus: "この端末に保存",
+    session: null,
+    hasLocalVault: false,
+    pendingLogout: false,
+    error: "",
+    workspaces: [],
+    workspaceId: null,
+  };
+}
+
+const vaultStore = new Store<VaultState>(initialVaultState());
+
+function useVaultState<TSelected>(
+  selector: (state: VaultState) => TSelected,
+  options?: UseSelectorOptions<TSelected>,
+): TSelected {
+  return useSelector(vaultStore, selector, options);
+}
+
+export const useVault = Object.assign(useVaultState, {
+  getState: (): VaultState => vaultStore.state,
+  setState: (partial: VaultStatePatch): void => {
+    vaultStore.setState((previous) => {
+      const patch = typeof partial === "function" ? partial(previous) : partial;
+      return Object.is(patch, previous) ? previous : { ...previous, ...patch };
+    });
+  },
+  reset: (overrides?: Partial<VaultState>): void => {
+    vaultStore.setState(() =>
+      overrides ? { ...initialVaultState(), ...overrides } : initialVaultState(),
+    );
+  },
+  subscribe: (listener: (state: VaultState) => void): (() => void) => {
+    const { unsubscribe } = vaultStore.subscribe(listener);
+    return unsubscribe;
+  },
+});
 
 export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "workspaces">) {
   return state.workspaces.some(
@@ -91,12 +125,12 @@ export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "wor
 }
 
 export function isCloudAccount(
-  state: Pick<VaultState, "session" | "accountId" | "bundle" | "pendingKeys">,
+  state: Pick<VaultState, "session" | "accountId" | "accountKind" | "bundle" | "pendingKeys">,
 ) {
-  if (state.session || state.bundle?.passkeyAccess || state.pendingKeys?.bundle.passkeyAccess)
-    return true;
+  if (state.session || state.pendingKeys || state.accountKind === "cloud") return true;
+  if (state.accountKind === "local") return false;
   if (!state.accountId) return false;
-  if (!state.bundle && !state.pendingKeys) return true;
+  if (!state.bundle) return true;
   return readAccountRegistry().accounts.some(
     (entry) => entry.id === state.accountId && entry.kind === "cloud",
   );
@@ -152,6 +186,7 @@ export class VaultRuntime {
   dirtyPages = new Map<string, number>();
   editSequence = 0;
   releaseEditorLock: (() => void) | undefined;
+  editorLockReleased?: Promise<void>;
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");

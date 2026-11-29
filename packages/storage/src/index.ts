@@ -12,11 +12,24 @@ import {
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
 import { resolveLegacyAccount } from "./legacy";
+import {
+  acknowledgeRevisionRecords,
+  confirmRevisionRecord,
+  nextAppliedLocalOrder,
+  queryRevisionsPage,
+  upgradeRevisionsToV3,
+  withHistoryOrder,
+  writeConfirmedRevisionRecord,
+  type HistoryCursor,
+  type LocalRevision,
+  type RevisionPage,
+} from "./revisions";
 export * from "./accounts";
+export { withHistoryOrder, type HistoryCursor, type LocalRevision } from "./revisions";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 
-export interface QuarantinedAttachment {
+interface QuarantinedAttachment {
   id: string;
   asset: unknown;
   reason: AttachmentQuarantineReason;
@@ -53,6 +66,7 @@ export interface LocalItem {
   id: string;
   item: EncryptedItem;
   version: number;
+  localOrder: number;
 }
 export interface Conflict {
   id: string;
@@ -60,7 +74,7 @@ export interface Conflict {
   remote: EncryptedItem;
   version: number;
 }
-export interface Meta {
+interface Meta {
   key: string;
   value: unknown;
 }
@@ -70,7 +84,11 @@ function assertRevisionVersion(known: number | undefined, incoming: number) {
 function latestVersion(...records: ({ version: number } | undefined)[]) {
   return Math.max(...records.map((record) => record?.version ?? 0));
 }
-function superseded(event: SyncEvent, stored: LocalItem | undefined, pending: boolean) {
+function superseded(
+  event: SyncEvent,
+  stored: Pick<LocalItem, "id" | "item" | "version"> | undefined,
+  pending: boolean,
+) {
   if (!stored || event.version > stored.version) return false;
   if (
     event.version === stored.version &&
@@ -84,17 +102,7 @@ export class LocalStore extends Dexie {
   items!: EntityTable<LocalItem, "id">;
   queue!: EntityTable<Mutation, "id">;
   conflicts!: EntityTable<Conflict, "id">;
-  revisions!: EntityTable<
-    {
-      id: string;
-      itemId: string;
-      item: EncryptedItem;
-      version?: number;
-      baseVersion?: number;
-      localOrder?: number;
-    },
-    "id"
-  >;
+  revisions!: EntityTable<LocalRevision, "id">;
   meta!: EntityTable<Meta, "key">;
   attachments!: EntityTable<{ id: string; asset: Attachment; uploaded: number }, "id">;
   constructor(
@@ -118,6 +126,16 @@ export class LocalStore extends Dexie {
       meta: "key",
       attachments: "id, uploaded",
     });
+    this.version(3)
+      .stores({
+        items: "id, item.vaultId",
+        queue: "id, item.id, item.vaultId",
+        conflicts: "id, local.vaultId",
+        revisions: "id, itemId, historyOrder",
+        meta: "key",
+        attachments: "id, uploaded",
+      })
+      .upgrade(upgradeRevisionsToV3);
   }
   itemsByVault(vaultId: string): Promise<LocalItem[]> {
     return this.items.where("item.vaultId").equals(vaultId).toArray();
@@ -143,17 +161,36 @@ export class LocalStore extends Dexie {
       throw new Error("保管庫のアカウント識別子が一致しません");
     return bundle;
   }
+  revisionsPage(
+    itemId: string,
+    options: { limit?: number; cursor?: HistoryCursor } = {},
+  ): Promise<RevisionPage> {
+    return queryRevisionsPage(
+      { db: this, revisions: this.revisions, meta: this.meta },
+      itemId,
+      options,
+    );
+  }
+  confirmRevision(item: EncryptedItem, version: number): Promise<void> {
+    return confirmRevisionRecord({ revisions: this.revisions, meta: this.meta }, item, version);
+  }
+  acknowledgeRevision(itemId: string, revisionId: string, version: number): Promise<void> {
+    return acknowledgeRevisionRecords(this.revisions, this.meta, { itemId, revisionId, version });
+  }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
-      await this.revisions.put({
-        id: item.revisionId,
-        itemId: item.id,
-        item,
-        baseVersion: previous?.version ?? 0,
-        localOrder: (await this.revisions.where("itemId").equals(item.id).count()) + 1,
-      });
-      await this.items.put({ id: item.id, item, version: previous?.version ?? 0 });
+      const localOrder = (previous?.localOrder ?? 0) + 1;
+      await this.revisions.put(
+        withHistoryOrder({
+          id: item.revisionId,
+          itemId: item.id,
+          item,
+          baseVersion: previous?.version ?? 0,
+          localOrder,
+        }),
+      );
+      await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
       await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
     });
@@ -228,15 +265,19 @@ export class LocalStore extends Dexie {
             version: event.version,
           });
         } else {
-          await this.items.put({ id: event.item.id, item: event.item, version: event.version });
+          await this.items.put({
+            id: event.item.id,
+            item: event.item,
+            version: event.version,
+            localOrder: nextAppliedLocalOrder(current, known),
+          });
         }
-        await this.revisions.put({
-          ...known,
-          id: event.item.revisionId,
-          itemId: event.item.id,
-          item: event.item,
-          version: event.version,
-        });
+        await writeConfirmedRevisionRecord(
+          { revisions: this.revisions, meta: this.meta },
+          known,
+          event.item,
+          event.version,
+        );
         await this.meta.delete(quarantineKey);
       },
     );
@@ -341,13 +382,7 @@ export async function migrateLegacyStore(): Promise<string | null> {
   } finally {
     legacy.close();
   }
-  const total =
-    snapshot.items.length +
-    snapshot.queue.length +
-    snapshot.conflicts.length +
-    snapshot.revisions.length +
-    snapshot.meta.length +
-    snapshot.attachments.length;
+  const total = Object.values(snapshot).reduce((sum, rows) => sum + rows.length, 0);
   if (total === 0) {
     await Dexie.delete(LEGACY_DB_NAME);
     return null;

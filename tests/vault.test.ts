@@ -19,7 +19,8 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
-  setup,
+  generateRecoveryKey,
+  setupVault,
   unlockWorkspaces,
   verifyBackup,
   newWorkspace,
@@ -39,7 +40,7 @@ import { deleteAllAccountStores, registerAccount } from "../packages/storage/src
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
 it("renames the personal workspace, isolates offline workspace edits, and backs up their keys", async () => {
   await renameWorkspace("  自分のノート  ");
@@ -54,7 +55,7 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   await currentDb().meta.put({ key: "workspaces", value: [...cached, shared] });
   await lockVault();
   expect(useVault.getState().workspaces).toEqual([]);
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().workspaces.map((w) => w.name)).toEqual(["自分のノート", "チーム"]);
   await switchWorkspace(shared.id);
   expect(useVault.getState().items).toEqual([]);
@@ -66,19 +67,19 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   await switchWorkspace(shared.id);
   expect(useVault.getState().items).toEqual([page]);
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ workspaceId: shared.id, items: [page] });
-  const text = await backup(password);
+  const text = await backup(initial.recoveryKey);
   expect(text).not.toContain("personal only");
   expect(text).not.toContain("チーム");
-  const verified = await verifyBackup(JSON.parse(text), password);
+  const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey);
   expect(verified.backup.items).toHaveLength(2);
   expect(verified.keys.has(shared.id)).toBe(true);
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
-  await restore(text, password);
+  useVault.reset();
+  await restore(text, initial.recoveryKey);
   await switchWorkspace(shared.id);
   expect(useVault.getState().items).toEqual([page]);
   await switchWorkspace(personal);
@@ -194,7 +195,7 @@ it.each(["removed", "conflicted"])(
         revoked: true,
       });
       await lockVault();
-      await openVault(initial.recoveryKey, true);
+      await openVault(initial.recoveryKey);
       expect(useVault.getState()).toMatchObject({ workspaceId: personal, items: [] });
       expect(await currentDb().queue.toArray()).toEqual([queued]);
     }
@@ -257,7 +258,7 @@ it.each(["id", "owner"])("rejects a cached personal workspace with a forged %s",
       },
     ],
   });
-  await expect(openVault(initial.recoveryKey, true)).rejects.toThrow("識別情報が不正");
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow("識別情報が不正");
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
 });
 it("creates, renames and invites to a shared workspace, then joins with another account", async () => {
@@ -302,12 +303,13 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  const member = await setup("invited member master password");
+  const member = await setupVault(generateRecoveryKey());
+  member.vakBytes.fill(0);
   const memberStore = await openAccountStore(member.bundle.id);
   registerAccount(member.bundle.id, "local", true);
   await memberStore.meta.put({ key: "bundle", value: member.bundle });
-  useVault.setState(useVault.getInitialState(), true);
-  await openVault(member.recoveryKey, true);
+  useVault.reset();
+  await openVault(member.recoveryKey);
   useVault.setState({ session: testSession() });
   await joinWorkspace(code);
   await syncNow();

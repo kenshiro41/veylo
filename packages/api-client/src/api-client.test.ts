@@ -20,7 +20,10 @@ it("keeps the current verification handler when an older registration is removed
     removePrevious();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
     expect(previous).not.toHaveBeenCalled();
-    expect(current).toHaveBeenCalledExactlyOnceWith("sitekey");
+    expect(current).toHaveBeenCalledExactlyOnceWith("sitekey", {
+      kind: "challenge",
+      signal: undefined,
+    });
     expect(fetch).toHaveBeenCalledTimes(2);
     removeCurrent();
     await expect(request("/sync")).rejects.toMatchObject({ status: 403 });
@@ -79,7 +82,10 @@ it("waits for human verification and retries only the rejected request once", as
   const unregister = setTurnstileHandler(verify);
   try {
     expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });
-    expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey");
+    expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey", {
+      kind: "challenge",
+      signal: undefined,
+    });
     expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
   } finally {
     unregister();
@@ -143,7 +149,7 @@ it("honors an explicit method", async () => {
     expect.objectContaining({ method: "PUT" }) as unknown,
   );
 });
-it("cancels requests through the browser's AbortSignal", async () => {
+it("rejects requests with an already aborted caller signal", async () => {
   const controller = new AbortController();
   controller.abort();
   await expect(request("/me", undefined, "GET", controller.signal)).rejects.toMatchObject({
@@ -312,3 +318,67 @@ it.each([
     expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });
   },
 );
+
+it.each([false, true])(
+  "replays a challenged registration only within its monotonic wait budget: expired=%s",
+  async (expired) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    const now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now);
+    const wallClock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600000);
+    const unregister = setTurnstileHandler(async () => {
+      wallClock.mockReturnValue(Date.now() - 1200000);
+      clock.mockReturnValue(now + (expired ? 1001 : 500));
+    });
+    try {
+      const pending = request("/auth/register/verify", {}, "POST", { retryDeadline: now + 1000 });
+      if (expired) {
+        await expect(pending).rejects.toThrow("期限");
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else {
+        await expect(pending).resolves.toEqual({ ok: true });
+        expect(fetch).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      unregister();
+    }
+  },
+);
+
+it("requests explicit manual retry instead of automatic challenge when a bounded replay is still denied", async () => {
+  const fetch = vi.fn(async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const deadline = performance.now() + 60_000;
+  const verify = vi.fn(async (_sitekey: string, wait: { kind: string; manualRetry?: boolean }) => {
+    if (wait.kind === "bounded" && wait.manualRetry) throw new Error("abandoned");
+  });
+  const unregister = setTurnstileHandler(verify);
+  try {
+    await expect(
+      request("/auth/register/verify", {}, "POST", { retryDeadline: deadline }),
+    ).rejects.toThrow("abandoned");
+    expect(verify).toHaveBeenNthCalledWith(1, "sitekey", {
+      kind: "bounded",
+      signal: undefined,
+      deadline,
+      manualRetry: false,
+    });
+    expect(verify).toHaveBeenNthCalledWith(2, "sitekey", {
+      kind: "bounded",
+      signal: undefined,
+      deadline,
+      manualRetry: true,
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    unregister();
+  }
+});

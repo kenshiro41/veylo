@@ -1,6 +1,15 @@
 import { Buffer } from "node:buffer";
 import { test, expect } from "@playwright/test";
-import { registerFixtureHooks, master, createVault, api, chooseLocalVault } from "./veylo.fixture";
+import {
+  registerFixtureHooks,
+  createVault,
+  api,
+  apiHeaders,
+  chooseLocalVault,
+  passkey,
+  unlockPasskey,
+  unlockWithRecovery,
+} from "./veylo.fixture";
 registerFixtureHooks();
 test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ page }) => {
   await page.goto("/");
@@ -10,20 +19,20 @@ test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ 
   );
   expect((await api(page, "/keys")).status).toBe(401);
   const bad = await page.request.post("/api/auth/register/options", {
-    headers: {
+    headers: apiHeaders({
       Origin: new URL(page.url()).origin,
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
-    },
+    }),
     data: "{bad json",
   });
   expect(bad.status()).toBe(400);
   const csrf = await page.request.post("/api/auth/register/options", {
-    headers: {
+    headers: apiHeaders({
       Origin: "https://evil.example",
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
-    },
+    }),
     data: {},
   });
   expect(csrf.status()).toBe(403);
@@ -32,9 +41,6 @@ test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ 
 test("エラートーストはモーダルの上に表示され、モーダルを閉じずに操作できる", async ({ page }) => {
   await page.goto("/");
   await chooseLocalVault(page);
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await page.getByLabel("マスターパスワード（確認）").fill("different master password");
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
   const toast = page.getByRole("alert");
   const expectToastInFront = async () => {
     await expect(toast).toBeVisible();
@@ -52,23 +58,18 @@ test("エラートーストはモーダルの上に表示され、モーダル�
       )
       .toBe(true);
   };
-  await expect(toast).toContainText("パスワードが一致しません");
-  await expectToastInFront();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "戻る", exact: true }).click();
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
   const modal = page.getByRole("dialog");
-  await expect(modal).toBeVisible();
-  await expectToastInFront();
-  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
-  await expect(toast).toHaveCount(0);
   await expect(modal).toBeVisible();
   await page.getByLabel("バックアップファイル").setInputFiles({
     name: "invalid.veylo",
     mimeType: "application/json",
     buffer: Buffer.from("{invalid json"),
   });
-  await modal.getByLabel("マスターパスワード", { exact: true }).fill(master);
+  await modal.getByLabel("復旧キー", { exact: true }).fill("A".repeat(43));
   await page.getByRole("button", { name: "検証して復元", exact: true }).click();
   await expectToastInFront();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -82,32 +83,28 @@ test("エラートーストはモーダルの上に表示され、モーダル�
   await dismiss.click();
   await expect(toast).toHaveCount(0);
 });
-test("マスターパスワード変更と復旧キーによる解除", async ({ page }) => {
+test("ローカルパスキー管理・復旧キー解除・メモの鍵更新", async ({ page }) => {
   const recovery = await createVault(page);
+  await passkey(page, true);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  await page.getByLabel("現在のマスターパスワード", { exact: true }).fill(master);
-  await page
-    .getByLabel("新しいマスターパスワード（12文字以上）")
-    .fill("updated very private password");
-  await page.getByRole("button", { name: "パスワードを変更", exact: true }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "パスワードを変更しました" }),
-  ).toBeVisible();
+  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
+  await page.getByText("この端末のパスキーを管理", { exact: true }).click();
+  await page.getByLabel("パスキー名（任意）", { exact: true }).fill("予備のパスキー");
+  await page.getByLabel("復旧キー（パスキー紛失後の再登録時のみ）", { exact: true }).fill(recovery);
+  await page.getByRole("button", { name: "予備のパスキーを追加", exact: true }).click();
+  await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
+  await expect(page.getByText("予備のパスキー · 保管庫を開けます", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByText("別の方法を使用", { exact: true }).click();
-  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
-  await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockPasskey(page);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await unlockWithRecovery(page, recovery);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("詳細設定", { exact: true }).click();
-  await page
-    .getByRole("dialog")
-    .getByLabel("マスターパスワード", { exact: true })
-    .fill("updated very private password");
   await page.getByRole("dialog").getByLabel("復旧キー", { exact: true }).fill(recovery);
   await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -126,15 +123,16 @@ test("5分間の無操作で保管庫をロックする", async ({ page }) => {
   await page.clock.install();
   await createVault(page);
   await page.clock.fastForward(301000);
-  await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
 });
 test("同じブラウザの複数タブから保管庫を上書きしない", async ({ page, context }) => {
-  await createVault(page);
+  const recovery = await createVault(page);
   const second = await context.newPage();
   await second.goto("/");
-  await second.getByLabel("マスターパスワード", { exact: true }).fill(master);
-  await second.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await unlockWithRecovery(second, recovery);
   await expect(second.getByRole("alert")).toContainText("別のタブで保管庫が開いています");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await second.getByRole("button", { name: "保管庫を解除", exact: true }).click();

@@ -1,5 +1,4 @@
 import * as v from "valibot";
-import { useVault, watchVault } from "@/application/vault.client";
 import {
   keyBundleSchema,
   recordSchema,
@@ -59,28 +58,6 @@ export class FakeSocket extends EventTarget {
   }
 }
 
-export function vaultScope(state: ReturnType<typeof useVault.getState>) {
-  return state.phase === "open" &&
-    state.session?.approved &&
-    !state.pendingKeys &&
-    state.workspaceId
-    ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
-    : null;
-}
-
 export function parseWsFrame(data: string) {
   return v.parse(recordSchema, JSON.parse(data));
-}
-
-export function mountScopeWatcher() {
-  let close = watchVault();
-  const unsub = useVault.subscribe((next, prev) => {
-    if (vaultScope(next) === vaultScope(prev)) return;
-    close?.();
-    close = watchVault();
-  });
-  return () => {
-    unsub();
-    close?.();
-  };
 }

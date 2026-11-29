@@ -17,7 +17,9 @@ bun --bun node_modules/@playwright/test/cli.js install chromium # Linux では�
 bun run db:migrate
 ```
 
-Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../scripts/bun-compat.ts) に限定し、本番コードには含めません。
+Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../scripts/bun-compat.ts) に限定し、本番コードには含めません。Knip のルート設定では Bun 組み込みの `undici` シムと、ビジュアル環境の照合に使う OS の Fontconfig コマンド `fc-match` のみを依存・バイナリ検出の例外とします。Bun の互換処理を削除する際は `undici` の例外も削除します。
+
+Knip 6.47.0 の [Bun プラグイン](https://github.com/webpro-nl/knip/blob/knip%406.47.0/packages/knip/src/plugins/bun/index.ts) は root の `bun test` スクリプトも各 workspace で解析し、`--preload` の相対パスを workspace に帰属させます。実行時は root の `scripts/bun-compat.ts` が正しいため、root 以外の workspace でこの specifier だけを `ignoreUnresolved` とし、root の解決・他の未解決 import・export 検出は維持します。Knip 更新時は例外を外して再監査し、誤検出が解消されたら削除します。
 
 ## 変更範囲別の検証
 
@@ -91,10 +93,24 @@ bun audit
 
 ## テスト設計と障害注入
 
+- Web、crypto、storage、sync、tests 配下の実ブラウザ固有 API に依存しないテストは `*.node.test.ts` とし、Node project で実行します。Web の application / ui、crypto、storage、sync、tests のその他の `*.test.ts` は Browser Mode で実行します。API client の fetch stub と通信制御・wire schema のテストは Node project で実行し、実ブラウザでの通信は統合テストと E2E で検証します。Node 対象は Browser Mode から除外し、実ブラウザ固有の保証をモックによって置換しません。
+
+`bun run ci` は API の実署名・認可の永続化境界を検証する `test:security-audit` と、性能レポートの集計・失敗時出力を検証する `test:performance:report` も実行します。
+
 - 純粋な変換と境界条件は対象モジュールの隣で検証します。暗号は実 Web Crypto と独立した固定ベクトル、同期は実 IndexedDB と制御された通信を使います。API ルートテストで外部境界を置き換える場合も、永続化や認可の契約は workerd の統合テストで確認します。
 - 復旧テストでは失敗の発生箇所を制御し、例外だけでなく保存済みデータ・履歴・outbox・カーソル・他利用者への副作用・再試行後の状態を確認します。
 - 生成テストでは実行回数と `seed` を明示し、暗号学的乱数自体の検証を除いて再現可能な入力を使用します。
 - E2E は実ブラウザでしか確認できない操作・端末間の動作に集中し、下位層で同じ条件を検証できる場合は下位層を優先します。失敗の隠蔽ではなく原因の解消を優先し、重い検証は変更範囲とリリース条件で選択します。
+
+## UI 回帰とアクセシビリティ
+
+- Browser Mode の `ui.fixture.ts` と E2E の `veylo.fixture.ts` を各ランナーの保管庫作成・後始末の正本とする。設定のタブ操作、入力エラー、削除・復元等は既存 Browser Mode、レスポンシブ・オフライン・エディタの操作は既存 E2E と editor-style を利用する。新規テストは実ブラウザの設定ダイアログのフォーカス循環と axe の画面監査を補う。エディタのサンプルデータは `editor-style.fixture.ts` を維持し、本番プレビューで内部モジュールをロードしない。
+- `bun run test:ui:a11y` はライト・ダークの初期画面、復旧キーの入力エラー、編集、設定、オフラインを axe-core の WCAG 2.0/2.1/2.2 A・AA タグで検査する。違反は失敗とし、一律のルール無効化は行わない。添付 JSON の incomplete は手動で確認する。
+- 手動検証: NVDA/VoiceOver の読み上げ順とライブ通知、全操作のキーボード到達性・フォーカス可視性、200% 拡大と文字サイズ変更、タッチ操作・実機ソフトキーボード、色だけに頼らない状態表現、実機 Passkey のシステム UI。axe 成功だけで WCAG 適合を宣言しない。
+- `bun run test:visual` は本番プレビューの初期画面・編集画面を PC (1280×900) / モバイル (390×844) × ライト / ダークで比較する。Chromium は lockfile の Playwright に合わせ、DPR 1、ja-JP、Asia/Tokyo、固定日時、reduce motion、カーソル非表示、架空のローカル保管庫を使用する。外部アカウントや本番データを使用せず、復旧キーの画面を撮影しない。編集画面はタイトルの反映・保存済みステータス・操作可能な状態を確認してから撮影する。
+- 視覚比較はローカルの Linux（既存基準は Ubuntu 24.04 / x64）で実行する。セットアップは lockfile に従う Bun・Playwright Chromium と fontconfig を使用する。Ubuntu では `sudo apt install fontconfig fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core` で基本フォントを導入し、基準環境と同じフォントを揃える。environment.json は OS・アーキテクチャ・Chromium・使用するフォント系統の照合結果を記録する。
+- 比較は `bun run test:visual`、同一環境での意図した UI 変更は `bun run test:visual:update`、初回または意図した環境変更は `bun run test:visual:rebaseline` を使う。再生成は一時ディレクトリに全8画像と manifest を作成し、全テスト成功後にまとめて置き換える。画像と manifest を同じ PR でレビューし、許容差は変更しない。
+- PR の標準 CI は既存の静的チェック・全 Vitest のままとする。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行する。従来の `design-baseline.spec.ts` はロードされた資産の計測と記録、視覚比較は `ui-visual.spec.ts` が担当する。
 
 ## 結果を記録する際の必須情報
 

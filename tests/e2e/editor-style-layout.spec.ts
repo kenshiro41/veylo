@@ -85,6 +85,8 @@ for (const dark of [false, true]) {
           (rect.top + rect.bottom) / 2 - (firstLine.top + firstLine.bottom) / 2,
         ),
         checkboxSquare: Math.abs(rect.width - rect.height),
+        checkboxTarget: Math.min(rect.width, rect.height),
+        checkboxVisual: Number.parseFloat(getComputedStyle(checkbox, "::before").width),
         codeWrap: getComputedStyle(findElement("code", pre)).whiteSpace,
         codeScrollable: pre.scrollWidth > pre.clientWidth,
         border: getComputedStyle(cell).borderTopColor,
@@ -100,6 +102,10 @@ for (const dark of [false, true]) {
     expect(metrics.headings[2]).toBeGreaterThan(metrics.font);
     expect(metrics.checkboxDifference).toBeLessThan(3);
     expect(metrics.checkboxSquare).toBeLessThan(1);
+    expect(metrics.checkboxTarget).toBeGreaterThanOrEqual(24);
+    expect(metrics.checkboxVisual).toBe(16);
+    await expect(page.getByRole("checkbox", { name: "完了のタスク", exact: true })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /^長いタスクの本文/ })).not.toBeChecked();
     expect(metrics.codeWrap).toBe("pre");
     expect(metrics.codeScrollable).toBe(true);
     const expectedBorder = await page.evaluate((value) => {

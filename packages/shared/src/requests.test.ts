@@ -19,7 +19,6 @@ import {
   registerRecoveryVerifySchema,
   registerVerifySchema,
   selfGrantSchema,
-  syncCursorSchema,
   syncStreamSchema,
   syncWorkspaceSchema,
   turnstileVerifySchema,
@@ -223,14 +222,10 @@ it("preserves stricter workspace requests and invitation defaults", () => {
   );
 });
 
-it("preserves Turnstile limits and sync query coercion", () => {
+it("preserves Turnstile limits and sync query scopes", () => {
   expect(v.parse(turnstileVerifySchema, { token: "x" })).toEqual({ token: "x" });
   expect(v.safeParse(turnstileVerifySchema, { token: "" }).success).toBe(false);
   expect(v.safeParse(turnstileVerifySchema, { token: "x".repeat(2049) }).success).toBe(false);
-  expect(v.parse(syncCursorSchema, "0")).toBe(0);
-  expect(v.parse(syncCursorSchema, "12")).toBe(12);
-  expect(v.safeParse(syncCursorSchema, "-1").success).toBe(false);
-  expect(v.safeParse(syncCursorSchema, "1.5").success).toBe(false);
   expect(v.parse(syncStreamSchema, undefined)).toBeUndefined();
   expect(v.parse(syncStreamSchema, "navigation")).toBe("navigation");
   expect(v.parse(syncStreamSchema, id)).toBe(id);

@@ -1,6 +1,42 @@
 import * as v from "valibot";
-import { type Envelope, envelopeSchema, idSchema } from "./primitives";
+import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 import { checkedObject, checkedVariant } from "./validation";
+
+export const accountLabelSchema = v.pipe(
+  v.string(),
+  v.trim(),
+  v.maxLength(100, "表示名は100文字以内にしてください"),
+  v.check(
+    (value) =>
+      Array.from(value).every((char) => {
+        const code = char.codePointAt(0) ?? 0;
+        return code >= 0x20 && code !== 0x7f;
+      }),
+    "表示名に使用できない制御文字が含まれています",
+  ),
+);
+
+export const localPasskeyTransportSchema = v.picklist([
+  "ble",
+  "cable",
+  "hybrid",
+  "internal",
+  "nfc",
+  "smart-card",
+  "usb",
+]);
+
+export const localPasskeySchema = checkedObject({
+  id: credentialIdSchema,
+  publicKey: v.pipe(b64, v.minLength(40), v.maxLength(1024)),
+  algorithm: v.union([v.literal(-7), v.literal(-257), v.literal(-8)]),
+  counter: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+  name: v.pipe(v.string(), v.maxLength(100)),
+  transports: v.array(localPasskeyTransportSchema),
+  createdAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+  lastUsedAt: v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
+});
+export type LocalPasskeyRecord = v.InferOutput<typeof localPasskeySchema>;
 
 export const devicePublicKeySchema = v.pipe(
   v.string(),
@@ -40,12 +76,10 @@ export const deviceTrustSchema = checkedObject({
 export const recoveryPublicKeySchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
 export const deviceStatusSchema = v.picklist(["pending", "approved", "revoked", "rejected"]);
-export type DeviceStatus = v.InferOutput<typeof deviceStatusSchema>;
 
 export const passkeyDeviceTypeSchema = v.nullable(v.picklist(["singleDevice", "multiDevice"]));
-export type PasskeyDeviceType = v.InferOutput<typeof passkeyDeviceTypeSchema>;
 
-export const deviceProofPurposeSchema = v.picklist([
+const deviceProofPurposeSchema = v.picklist([
   "register",
   "login",
   "reauth",
@@ -91,19 +125,16 @@ export const deviceChallengeSchema = checkedObject({
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type DeviceChallenge = v.InferOutput<typeof deviceChallengeSchema>;
 
 export const passkeyRevokeResponseSchema = checkedObject({
   ok: v.optional(v.literal(true)),
   sessionEnded: v.optional(v.boolean()),
 });
-export type PasskeyRevokeResponse = v.InferOutput<typeof passkeyRevokeResponseSchema>;
 
 export const deviceRecoverResponseSchema = checkedObject({
   approved: v.literal(true),
   revokedOtherDevices: v.boolean(),
 });
-export type DeviceRecoverResponse = v.InferOutput<typeof deviceRecoverResponseSchema>;
 
 export const deviceSocketMessageSchema = checkedVariant("type", [
   v.object({

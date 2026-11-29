@@ -3,17 +3,13 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { registerServiceWorker } from "@/application/lifecycle/browser-lifecycle.client";
+import { classifyFrontendError } from "@/application/observability/error-tracking-classify.client";
+import { sanitizePostHogEvent } from "@/application/observability/error-tracking-sanitize.client";
 import {
   captureFrontendException,
-  classifyFrontendError,
   getPostHogConfig,
   initPostHogErrorTracking,
-  parseStackLine,
   resetPostHogErrorTracking,
-  sanitizeFilename,
-  sanitizeFunctionName,
-  sanitizePostHogEvent,
-  sanitizeStackFrames,
 } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault-state.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
@@ -428,26 +424,7 @@ it("enforces sampling, deduplication, rate limits, and network failure isolation
   ).resolves.toMatchObject({ event: "$exception" });
 });
 
-it("validates stack parser, filename sanitizer, and before_send allowlist directly", () => {
-  expect(sanitizeFilename("https://veylo.ken41.com/assets/index-123.js?foo=bar#baz")).toBe(
-    "/assets/index-123.js",
-  );
-  expect(sanitizeFilename("chrome-extension://abc/content.js")).toBeNull();
-  expect(sanitizeFilename("blob:https://veylo.ken41.com/123")).toBeNull();
-  expect(
-    sanitizeFilename("https://veylo.ken41.com/11111111-2222-4333-8444-555555555555.js"),
-  ).toBeNull();
-  expect(sanitizeFunctionName("async Object.pullChanges")).toBe("pullChanges");
-  expect(sanitizeFunctionName("fn with spaces")).toBe("anonymous");
-  expect(parseStackLine("pullChanges@https://veylo.ken41.com/assets/sync.js:12:34")).toEqual({
-    platform: "web:javascript",
-    filename: "/assets/sync.js",
-    function: "pullChanges",
-    lineno: 12,
-    colno: 34,
-    in_app: true,
-  });
-  expect(sanitizeStackFrames(null)).toEqual({ frames: [], fromExtension: false });
+it("classifies key mismatch and sync conflict", () => {
   expect(classifyFrontendError(new ApiError(403, { error: "DEVICE_KEY_MISMATCH" }))).toMatchObject({
     category: "crypto",
     errorCode: "CRYPTO_KEY_TAMPER_DETECTED",

@@ -65,6 +65,8 @@ export class VaultAccountSession {
     set({
       session,
       accountId: session.userId,
+      accountKind: "cloud",
+      deviceRevoked: false,
       pendingLogout: false,
       ...(deviceFingerprint ? { deviceFingerprint } : {}),
       approvalRequest,
@@ -170,6 +172,7 @@ export class VaultAccountSession {
         bundle,
         pendingKeys,
         accountId: session.userId,
+        accountKind: "cloud",
         hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
         phase: bundle || pendingKeys ? "locked" : "setup",
       });
@@ -302,7 +305,10 @@ export class VaultAccountSession {
     if (!store) return;
     const account = session?.userId ?? accountId;
     const identity = session ?? (await loadDeviceIdentity(store));
-    if (account && identity) await rememberRevokedDevices(store, account, [identity.deviceId]);
+    if (account && identity) {
+      await rememberRevokedDevices(store, account, [identity.deviceId]);
+      set({ deviceRevoked: true });
+    }
   }
 
   private async performRevokedDeviceLock(broadcast: boolean, remember: boolean) {

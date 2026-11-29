@@ -4,13 +4,13 @@ import {
   encryptAccountDisplayName,
   generateRecoveryKey,
   rotateVaultWithNewAccessKey,
-  setupSyncedVault,
+  setupVault,
   unlockWithAccessKey,
 } from "./index";
 
 it("encrypts and decrypts the account display name bound to the account ID", async () => {
-  const first = await setupSyncedVault(generateRecoveryKey());
-  const second = await setupSyncedVault(generateRecoveryKey());
+  const first = await setupVault(generateRecoveryKey());
+  const second = await setupVault(generateRecoveryKey());
   const encrypted = await encryptAccountDisplayName(
     first.bundle,
     first.keys,
@@ -33,7 +33,7 @@ it("encrypts and decrypts the account display name bound to the account ID", asy
 
 it("decrypts an existing encrypted display name after personal VMK rotation", async () => {
   const recoveryKey = generateRecoveryKey();
-  const initial = await setupSyncedVault(recoveryKey);
+  const initial = await setupVault(recoveryKey);
   const encrypted = await encryptAccountDisplayName(initial.bundle, initial.keys, "個人用");
   const rotated = await rotateVaultWithNewAccessKey(
     initial.bundle,

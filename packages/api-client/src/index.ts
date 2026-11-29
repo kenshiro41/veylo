@@ -51,9 +51,25 @@ import type {
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
-import { ApiError, get, request, setTurnstileHandler } from "./transport";
+import {
+  ApiError,
+  get,
+  isTurnstileFailure,
+  request,
+  type RequestOptions,
+  setTurnstileHandler,
+  type TurnstileWait,
+  TurnstileWaitError,
+} from "./transport";
 
-export { ApiError, setTurnstileHandler };
+export {
+  ApiError,
+  isTurnstileFailure,
+  type RequestOptions,
+  setTurnstileHandler,
+  type TurnstileWait,
+  TurnstileWaitError,
+};
 
 export const api = {
   v1: {
@@ -65,8 +81,8 @@ export const api = {
       status: async (signal?: AbortSignal) => {
         await get("/turnstile/status", signal);
       },
-      verify: async (body: TurnstileVerifyBody) => {
-        await request("/turnstile/verify", body);
+      verify: async (body: TurnstileVerifyBody, signal?: AbortSignal) => {
+        await request("/turnstile/verify", body, "POST", signal);
       },
     },
     auth: {
@@ -77,10 +93,13 @@ export const api = {
           v.parse(sessionSchema, await request("/auth/login/verify", body)),
       },
       register: {
-        options: async (body: RegisterOptionsBody) =>
-          v.parse(registerOptionsResponseSchema, await request("/auth/register/options", body)),
-        verify: async (body: RegisterVerifyBody) =>
-          v.parse(sessionSchema, await request("/auth/register/verify", body)),
+        options: async (body: RegisterOptionsBody, signal?: AbortSignal) =>
+          v.parse(
+            registerOptionsResponseSchema,
+            await request("/auth/register/options", body, "POST", signal),
+          ),
+        verify: async (body: RegisterVerifyBody, wait?: RequestOptions) =>
+          v.parse(sessionSchema, await request("/auth/register/verify", body, "POST", wait)),
       },
       reauth: {
         options: async () =>

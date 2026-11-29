@@ -27,7 +27,9 @@ function emptyVaultState(hasLocalVault: boolean) {
     pendingKeys: undefined,
     accountId: undefined,
     accountDisplayName: undefined,
+    accountKind: undefined,
     deviceFingerprint: undefined,
+    deviceRevoked: false,
     session: null,
     approvalRequest: undefined,
     approvalNotice: undefined,
@@ -145,8 +147,8 @@ export class VaultAccountLogout {
     const record = accountId
       ? registry.accounts.find((entry) => entry.id === accountId)
       : undefined;
-    if (state.session || record?.kind === "cloud") return true;
-    if (state.bundle?.passkeyAccess || state.pendingKeys?.bundle.passkeyAccess) return true;
+    if (state.session || record?.kind === "cloud" || state.accountKind === "cloud") return true;
+    if (state.pendingKeys) return true;
     return Boolean(accountId && registry.pendingLogoutAccountId === accountId);
   }
 
@@ -221,6 +223,9 @@ export class VaultAccountLogout {
     if (accountId && this.runtime.accountId && this.runtime.accountId !== accountId) return;
     await this.drainWrites();
     this.runtime.serverSessionConfirmedEnded = true;
+    if (!accountId || readAccountRegistry().activeAccountId === accountId) {
+      setActiveAccount(null);
+    }
     this.teardownToSetup();
   };
 

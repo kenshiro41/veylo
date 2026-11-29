@@ -130,7 +130,10 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const unlisten = router.history.subscribe(() => {
     followLocation().catch(report);
   });
-  const unsubscribe = useVault.subscribe((state, previous) => {
+  let last = useVault.getState();
+  const unsubscribe = useVault.subscribe((state) => {
+    const previous = last;
+    last = state;
     handleVaultNavigationChange({
       history: router.history,
       state,
@@ -138,6 +141,7 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
       following,
       followLocation,
     });
+    last = useVault.getState();
   });
   followLocation().catch(report);
   return () => {

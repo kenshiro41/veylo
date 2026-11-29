@@ -115,7 +115,7 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
     expect(await currentDb().conflicts.count()).toBe(0);
     expect(useVault.getState().items).toEqual([item]);
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     expect(useVault.getState().items).toEqual([item]);
   },
 );
@@ -186,13 +186,15 @@ it.each([
       expect((await currentDb().meta.get("cursor"))?.value).toBe(2);
       expect(await currentDb().revisions.get(bad.revisionId)).toBeUndefined();
       expect(await currentDb().conflicts.count()).toBe(0);
-      expect((await history(item.id)).some((r) => r.id === good.revisionId)).toBe(true);
+      expect((await history(item.id)).items.some((r) => r.id === good.revisionId)).toBe(true);
       await lockVault();
-      await openVault(initial.recoveryKey, true);
+      await openVault(initial.recoveryKey);
       expect(useVault.getState().items).toEqual(
         expect.arrayContaining([item, otherItem]) as unknown,
       );
-      await save(requireValue((await history(item.id)).find((r) => r.id === good.revisionId)).item);
+      await save(
+        requireValue((await history(item.id)).items.find((r) => r.id === good.revisionId)).item,
+      );
       await syncNow();
       expect(await currentDb().queue.count()).toBe(0);
       expect(await decryptItem(key, remote)).toMatchObject(item);
@@ -239,7 +241,7 @@ it.each([false, true])(
     const workspace = await newWorkspace(initial.bundle, initial.keys, "audit shared workspace");
     await currentDb().meta.put({ key: "workspaces", value: [workspace] });
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     await switchWorkspace(workspace.id);
     const sharedKeys = new Map(initial.keys);
     await unlockWorkspaces(sharedKeys, initial.bundle, [workspace]);
@@ -286,9 +288,9 @@ it.each([false, true])(
     expect((await currentDb().items.get(first.id))?.version).toBe(3);
     expect((await currentDb().items.get(later.id))?.item).toEqual(later);
     expect((await currentDb().meta.get(`cursor:${workspace.id}`))?.value).toBe(4);
-    expect((await history(page.id)).some((r) => r.id === first.revisionId)).toBe(true);
+    expect((await history(page.id)).items.some((r) => r.id === first.revisionId)).toBe(true);
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     await syncNow();
     expect(useVault.getState().syncStatus).toContain("未認証");
     sharedKeys.clear();

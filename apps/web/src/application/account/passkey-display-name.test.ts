@@ -84,6 +84,7 @@ function mockDisplayNameServer(initialSession: Session) {
     user: { id: "user", name: "Veylo アカウント", displayName: "Veylo アカウント" },
     pubKeyCredParams: [{ type: "public-key", alg: -7 }],
     deviceId: initialSession.deviceId,
+    expiresInMs: 300_000,
   };
   const handlers = new Map<string, (init?: RequestInit) => Response>([
     [
@@ -238,7 +239,7 @@ it("registers, adds spare passkey with the same display name, updates existing a
   // Lock clears decrypted display name from memory; unlock restores it from encrypted envelope.
   await lockVault();
   expect(useVault.getState().accountDisplayName).toBeUndefined();
-  await openVault(recovery, true);
+  await openVault(recovery);
   expect(useVault.getState().accountDisplayName).toBe("個人メモ");
 
   // Signal API failure does not prevent saving the updated display name.

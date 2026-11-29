@@ -1,8 +1,9 @@
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { writeBackup, readBackup, restoreMissing } from "@/application/backup/backup.client";
+import { sealRuntimeVak } from "@/application/devices/device-identity.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { type Unlocked } from "@veylo/crypto";
+import { type Unlocked, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import {
   type LocalStore,
@@ -20,10 +21,10 @@ export class VaultAccountBackup {
     private related: () => { keys: VaultAccountKeys },
   ) {}
 
-  backup = async (password: string, recovery = false) => {
+  backup = async (recoveryKey: string) => {
     const store = this.runtime.requireStore();
     window.dispatchEvent(new Event("veylo:flush"));
-    await this.related().keys.verifyMaster(password, recovery);
+    await this.related().keys.verifyMaster(recoveryKey);
     await this.runtime.writes;
     this.actions().assertSaved();
     await this.actions().syncForBackup();
@@ -66,16 +67,11 @@ export class VaultAccountBackup {
     });
   }
 
-  restore = async (text: string, password: string, recovery = false) => {
+  restore = async (text: string, recoveryKey: string) => {
     const epoch = this.runtime.lockGeneration;
     const existingStore = this.runtime.store;
     const existing = existingStore ? await existingStore.bundle() : undefined;
-    const { backup: data, keys: restoredKeys } = await readBackup(
-      text,
-      password,
-      recovery,
-      existing,
-    );
+    const { backup: data, keys: restoredKeys } = await readBackup(text, recoveryKey, existing);
     const openedNew = !existingStore;
     const store = existingStore ?? (await this.runtime.openStore(data.bundle.id));
     try {
@@ -84,16 +80,27 @@ export class VaultAccountBackup {
       await this.actions().acquireEditor(epoch);
       await restoreMissing(store, data);
       if (openedNew) {
-        registerAccount(data.bundle.id, data.bundle.passkeyAccess ? "cloud" : "local", true);
+        registerAccount(data.bundle.id, "local", true);
+      }
+      const targetBundle = existing ?? data.bundle;
+      let sealedVak = this.runtime.sealedVak;
+      if (targetBundle.passkeyAccess) {
+        const vakBytes = await unwrapAccessKeyWithRecovery(targetBundle, recoveryKey);
+        try {
+          sealedVak = await sealRuntimeVak(vakBytes, targetBundle.passkeyAccess.keyVersion ?? 1);
+        } finally {
+          vakBytes.fill(0);
+        }
       }
       this.actions().assertNotLocked(epoch);
       this.runtime.keys.clear();
-      this.runtime.sealedVak = undefined;
+      this.runtime.sealedVak = sealedVak;
       this.runtime.keys = restoredKeys;
       this.runtime.generation++;
       set({
-        bundle: existing ?? data.bundle,
+        bundle: targetBundle,
         accountId: data.bundle.id,
+        accountKind: openedNew ? "local" : useVault.getState().accountKind,
         hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
         phase: "open",
       });

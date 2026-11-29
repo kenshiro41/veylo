@@ -4,7 +4,6 @@ import {
   keyBundleSchema,
   backupSchema,
   type KeyBundle,
-  type Envelope,
   type Backup,
   type EncryptedItem,
   type Attachment,
@@ -18,96 +17,33 @@ import {
   encodeItemPayload,
   MAX_ITEM_PLAINTEXT_BYTES,
 } from "./payload";
+import { encoder, encode, random, aes, seal, open, itemKey, type Unlocked } from "./primitives";
 import {
-  encoder,
-  encode,
-  random,
-  aes,
-  seal,
-  open,
-  derive,
-  itemKey,
-  type Unlocked,
-} from "./primitives";
-import {
-  accessAAD,
   accessKeyBytes,
   type PasskeyKey,
   recoveryWrappingKey,
-  rewrapVaults,
   unlockWithKey,
-  unwrapVaultKey,
-  verifyKeysMatch,
-  wrapAAD,
 } from "./vault-helpers";
 import { unlockWorkspaces } from "./workspaces";
 export { encryptItem, decryptItem, encryptPageMetadata, decryptPageMetadata } from "./items";
-export { encode, decode, seal, open, derive, itemKey, type Unlocked } from "./primitives";
+export { encode, decode, seal, open, itemKey, type Unlocked } from "./primitives";
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";
 export * from "./device-keys";
 export * from "./account-profile";
 export * from "./vault-access";
-async function validateNewPassword(password: string) {
-  if (password.length < 12) throw new Error("マスターパスワードは12文字以上にしてください");
-  const [{ ZxcvbnFactory }, common, en] = await Promise.all([
-    import("@zxcvbn-ts/core"),
-    import("@zxcvbn-ts/language-common"),
-    import("@zxcvbn-ts/language-en"),
-  ]);
-  const strength = new ZxcvbnFactory({
-    graphs: common.adjacencyGraphs,
-    dictionary: { ...common.dictionary, ...en.dictionary },
-  }).check(password, ["veylo"]);
-  if (strength.score < 3)
-    throw new Error(
-      "推測されやすいパスワードです。複数の無関係な単語を組み合わせるか、パスワード生成機能を使ってください。",
-    );
-}
+
 export function generateRecoveryKey() {
   const recoveryRaw = random();
   const recoveryKey = encode(recoveryRaw);
   recoveryRaw.fill(0);
   return recoveryKey;
 }
-export async function setup(password: string, recoveryKey = generateRecoveryKey()) {
-  await validateNewPassword(password);
-  const id = crypto.randomUUID();
-  const kdf: KeyBundle["kdf"] = {
-    algorithm: "argon2id",
-    salt: encode(random(16)),
-    memory: 65536,
-    iterations: 3,
-    parallelism: 1,
-  };
-  const kek = await derive(password, kdf);
-  const rk = await recoveryWrappingKey(recoveryKey);
-  const vid = crypto.randomUUID();
-  const raw = random();
-  try {
-    const vault = {
-      id: vid,
-      kind: "notes" as const,
-      keyVersion: 1,
-      previous: [],
-      master: await seal(kek, raw, wrapAAD(id, vid, 1, "master")),
-      recovery: await seal(rk, raw, wrapAAD(id, vid, 1, "recovery")),
-    };
-    const keys: Unlocked = new Map([[vid, await aes(raw)]]);
-    return { bundle: { v: 1, id, kdf, vaults: [vault] } satisfies KeyBundle, keys, recoveryKey };
-  } finally {
-    raw.fill(0);
-  }
-}
-export async function unlock(
-  input: unknown,
-  password: string,
-  recovery = false,
-): Promise<Unlocked> {
+
+export async function unlock(input: unknown, recoveryKey: string): Promise<Unlocked> {
   const bundle = v.parse(keyBundleSchema, input);
-  if (!recovery && !bundle.kdf) throw new Error("パスキーまたは復旧キーで開いてください");
-  const key = recovery ? await recoveryWrappingKey(password) : await derive(password, bundle.kdf);
-  return unlockWithKey(bundle, key, recovery);
+  const key = await recoveryWrappingKey(recoveryKey);
+  return unlockWithKey(bundle, key, true);
 }
 
 export async function derivePasskeyKey(prf: Uint8Array<ArrayBuffer>, credentialId: string) {
@@ -149,155 +85,6 @@ export async function unlockWithPasskey(bundle: KeyBundle, credential: PasskeyKe
   }
 }
 
-async function nextPasskeyAccess(
-  bundle: KeyBundle,
-  recovery: CryptoKey,
-  raw: Uint8Array,
-  credential: PasskeyKey,
-) {
-  const access = bundle.passkeyAccess;
-  const keyVersion = access?.keyVersion ?? 1;
-  const key = await seal(credential.key, raw, accessAAD(bundle.id, credential.id, keyVersion));
-  return {
-    v: 1 as const,
-    ...(access?.keyVersion !== undefined ? { keyVersion: access.keyVersion } : {}),
-    recovery:
-      access?.recovery ?? (await seal(recovery, raw, accessAAD(bundle.id, null, keyVersion))),
-    credentials: [
-      ...(access?.credentials.filter(({ id }) => id !== credential.id) ?? []),
-      { id: credential.id, key },
-    ],
-  };
-}
-
-export async function enablePasskeyAccess(
-  bundle: KeyBundle,
-  recoveryKey: string,
-  credential: PasskeyKey,
-  current: Unlocked,
-) {
-  const recovery = await recoveryWrappingKey(recoveryKey);
-  const access = bundle.passkeyAccess;
-  const raw = access
-    ? await accessKeyBytes(recovery, access.recovery, {
-        bundleId: bundle.id,
-        credentialId: null,
-        keyVersion: access.keyVersion ?? 1,
-      })
-    : random();
-  try {
-    const next = v.parse(keyBundleSchema, {
-      ...bundle,
-      kdf: null,
-      vaults: access ? bundle.vaults : await rewrapVaults(bundle, recovery, await aes(raw)),
-      passkeyAccess: await nextPasskeyAccess(bundle, recovery, raw, credential),
-    });
-    const keys = await unlockWithPasskey(next, credential);
-    try {
-      await verifyKeysMatch(next, keys, current, itemKey);
-    } finally {
-      keys.clear();
-    }
-    return next;
-  } finally {
-    raw.fill(0);
-  }
-}
-
-export async function changePassword(
-  input: unknown,
-  old: string,
-  password: string,
-  recovery = false,
-) {
-  const bundle = v.parse(keyBundleSchema, input);
-  if (!bundle.kdf) throw new Error("パスキーを使用する保管庫のパスワードは変更できません");
-  await validateNewPassword(password);
-  const oldKey = recovery ? await recoveryWrappingKey(old) : await derive(old, bundle.kdf);
-  const kdf = { ...bundle.kdf, salt: encode(random(16)) };
-  const next = await derive(password, kdf);
-  const vaults = [];
-  for (const vault of bundle.vaults) {
-    const rewrap = async (wrapped: (typeof vault.previous)[number]) => {
-      const raw = await unwrapVaultKey(
-        oldKey,
-        { bundleId: bundle.id, vaultId: vault.id },
-        wrapped,
-        recovery ? "recovery" : "master",
-      );
-      try {
-        return {
-          ...wrapped,
-          master: await seal(next, raw, wrapAAD(bundle.id, vault.id, wrapped.keyVersion, "master")),
-        };
-      } finally {
-        raw.fill(0);
-      }
-    };
-    vaults.push({
-      ...vault,
-      ...(await rewrap(vault)),
-      previous: await Promise.all(vault.previous.map(rewrap)),
-    });
-  }
-  return { ...bundle, kdf, vaults };
-}
-export async function rotateVault(
-  input: unknown,
-  vaultId: string,
-  password: string,
-  recoveryKey: string,
-) {
-  const bundle = v.parse(keyBundleSchema, input);
-  const rk = await recoveryWrappingKey(recoveryKey);
-  const kek = bundle.passkeyAccess
-    ? await recoverAccessKey(bundle, rk, bundle.passkeyAccess.recovery)
-    : await derive(password, bundle.kdf);
-  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
-  if (!vault) throw new Error("Vault が見つかりません");
-  const identity = { bundleId: bundle.id, vaultId };
-  const old = await unwrapVaultKey(kek, identity, vault, "master");
-  try {
-    const recovered = await unwrapVaultKey(rk, identity, vault, "recovery");
-    const matches = recovered.every((byte, i) => byte === old[i]);
-    recovered.fill(0);
-    if (!matches) throw new Error("マスターパスワードと復旧キーの鍵が一致しません");
-  } finally {
-    old.fill(0);
-  }
-  const raw = random();
-  const keyVersion = vault.keyVersion + 1;
-  try {
-    const next = {
-      ...vault,
-      keyVersion,
-      master: await seal(kek, raw, wrapAAD(bundle.id, vaultId, keyVersion, "master")),
-      recovery: await seal(rk, raw, wrapAAD(bundle.id, vaultId, keyVersion, "recovery")),
-      previous: [
-        ...vault.previous,
-        { keyVersion: vault.keyVersion, master: vault.master, recovery: vault.recovery },
-      ],
-    };
-    return v.parse(keyBundleSchema, {
-      ...bundle,
-      vaults: bundle.vaults.map((entry) => (entry.id === vaultId ? next : entry)),
-    });
-  } finally {
-    raw.fill(0);
-  }
-}
-async function recoverAccessKey(bundle: KeyBundle, recovery: CryptoKey, envelope: Envelope) {
-  const raw = await accessKeyBytes(recovery, envelope, {
-    bundleId: bundle.id,
-    credentialId: null,
-    keyVersion: bundle.passkeyAccess?.keyVersion ?? 1,
-  });
-  try {
-    return await aes(raw);
-  } finally {
-    raw.fill(0);
-  }
-}
 const assetAAD = (a: Pick<Attachment, "id" | "vaultId" | "keyVersion">, purpose: string) =>
   JSON.stringify(["veylo", 1, purpose, a.vaultId, a.id, a.keyVersion]);
 export async function encryptAttachment(
@@ -360,9 +147,9 @@ export async function createBackup(
     ),
   };
 }
-export async function verifyBackup(input: unknown, password: string, recovery = false) {
+export async function verifyBackup(input: unknown, recoveryKey: string) {
   const backup = v.parse(backupSchema, input);
-  const keys = await unlock(backup.bundle, password, recovery);
+  const keys = await unlock(backup.bundle, recoveryKey);
   await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? []);
   const { manifest, ...body } = backup;
   const vault = requireValue(backup.bundle.vaults.find((entry) => entry.kind === "notes"));

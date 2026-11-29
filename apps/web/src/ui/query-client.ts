@@ -10,6 +10,7 @@ export const queryKeys = {
   deviceSettings: (userId?: string, deviceId?: string) =>
     ["devices", "settings", userId, deviceId] as const,
   passkeys: (userId?: string, deviceId?: string) => ["auth", "passkeys", userId, deviceId] as const,
+  localPasskeys: (accountId?: string) => ["auth", "local-passkeys", accountId] as const,
   workspaceMembers: (
     userId: string | undefined,
     deviceId: string | undefined,

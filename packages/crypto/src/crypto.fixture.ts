@@ -1,9 +1,11 @@
 import { beforeAll } from "vite-plus/test";
-import { setup } from "./index";
-export let initial: Awaited<ReturnType<typeof setup>>;
-export const password = "my very private master password";
+import { generateRecoveryKey, setupVault } from "./index";
+
+export let initial: Awaited<ReturnType<typeof setupVault>>;
+export const legacyRecoveryKey = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
+
 const beforeAllFixture1 = async () => {
-  initial = await setup(password);
+  initial = await setupVault(generateRecoveryKey());
 };
 export function registerFixtureHooks() {
   beforeAll(beforeAllFixture1);

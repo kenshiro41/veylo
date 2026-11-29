@@ -35,8 +35,6 @@ const APPROVED_PASSKEY_NOTICE =
   "この端末が承認されました。パスキーで再認証して保管庫を解除してください。";
 const APPROVED_MISSING_GRANT_NOTICE =
   "この端末が承認されました。鍵共有がまだ保存されていないため、パスキーで再認証するか、復旧キーで保管庫を解除してください。";
-const APPROVED_PASSWORD_NOTICE =
-  "この端末が承認されました。マスターパスワードを入力して保管庫を解除してください。";
 
 export class VaultAccountApproval {
   constructor(
@@ -232,8 +230,6 @@ export class VaultAccountApproval {
   };
 }
 
-function approvedUnlockNotice(state: ReturnType<typeof useVault.getState>, session: Session) {
-  const target = state.pendingKeys?.bundle ?? state.bundle;
-  if (!target?.passkeyAccess) return APPROVED_PASSWORD_NOTICE;
+function approvedUnlockNotice(_state: ReturnType<typeof useVault.getState>, session: Session) {
   return session.hasGrant === false ? APPROVED_MISSING_GRANT_NOTICE : APPROVED_PASSKEY_NOTICE;
 }

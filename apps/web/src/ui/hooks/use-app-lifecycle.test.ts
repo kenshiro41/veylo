@@ -14,7 +14,6 @@ import {
 } from "@/application/lifecycle/auto-lock.client";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
-import { requireValue } from "../../../../../tests/fixtures/required";
 const vault = vi.hoisted(() => ({
   state: {
     phase: "open",
@@ -28,10 +27,8 @@ const vault = vi.hoisted(() => ({
   resume: vi.fn(),
   watch: vi.fn(),
   report: vi.fn(),
-  subscribe:
-    vi.fn<
-      (listener: (state: { phase: string }, previous: { phase: string }) => void) => () => void
-    >(),
+  listeners: new Set<(state: { phase: string }) => void>(),
+  subscribe: vi.fn<(listener: (state: { phase: string }) => void) => () => void>(),
 }));
 vi.mock("@/application/vault.client", () => ({
   initialize: vault.initialize,
@@ -65,13 +62,20 @@ beforeEach(() => {
   vault.state.hasBundle = false;
   vault.state.approved = undefined;
   vault.initialize.mockReset().mockImplementation(async () => {});
+  vault.listeners.clear();
   vault.lock.mockReset().mockImplementation(async () => {
     vault.state.phase = "locked";
+    for (const listener of vault.listeners) listener({ phase: "locked" });
   });
   vault.poll.mockReset();
   vault.resume.mockReset();
   vault.report.mockReset();
-  vault.subscribe.mockReset().mockReturnValue(() => {});
+  vault.subscribe.mockReset().mockImplementation((listener) => {
+    vault.listeners.add(listener);
+    return () => {
+      vault.listeners.delete(listener);
+    };
+  });
   locked.mockReset();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -207,8 +211,7 @@ it("respects configurable idle lock minutes, falls back safely on invalid storag
   expect(vault.lock).toHaveBeenCalledTimes(1);
 
   vault.state.phase = "open";
-  const [subscriber] = requireValue(vault.subscribe.mock.calls.at(-1));
-  subscriber({ phase: "open" }, { phase: "locked" });
+  for (const listener of vault.listeners) listener({ phase: "open" });
   writeAutoLockMinutes(30);
   await vi.advanceTimersByTimeAsync(600000);
   expect(vault.lock).toHaveBeenCalledTimes(1);
@@ -218,10 +221,11 @@ it("respects configurable idle lock minutes, falls back safely on invalid storag
   expect(vault.lock).toHaveBeenCalledTimes(2);
 });
 it("starts a fresh idle deadline after an explicit unlock", async () => {
+  vault.state.phase = "locked";
   mount();
   vi.setSystemTime(Date.now() + 300001);
-  const [subscriber] = requireValue(vault.subscribe.mock.calls.at(-1));
-  subscriber({ phase: "open" }, { phase: "locked" });
+  vault.state.phase = "open";
+  for (const listener of vault.listeners) listener({ phase: "open" });
   window.dispatchEvent(new Event("focus"));
   await Promise.resolve();
   expect(vault.lock).not.toHaveBeenCalled();

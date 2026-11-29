@@ -2,7 +2,14 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { Miniflare } from "miniflare";
 import { applyMigrations } from "../../tests/fixtures/d1-migrations";
 import { createItem } from "../../packages/core/src/index";
-import { setup, encryptItem, itemKey, decryptItem, decode } from "../../packages/crypto/src/index";
+import {
+  generateRecoveryKey,
+  setupVault,
+  encryptItem,
+  itemKey,
+  decryptItem,
+  decode,
+} from "../../packages/crypto/src/index";
 import { tokenHash } from "../../packages/auth/src/index";
 import {
   encryptedItemSchema,
@@ -196,7 +203,8 @@ export function seedRevision(db: D1Database, userId: string, item: EncryptedItem
 
 export async function seed(db: D1Database, devices: number, migrations?: URL) {
   await applyMigrations(db, migrations);
-  const { bundle, keys } = await setup(password);
+  const { bundle, keys, vakBytes } = await setupVault(generateRecoveryKey());
+  vakBytes.fill(0);
   const vault = requireValue(bundle.vaults[0]);
   const key = itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion });
   keys.clear();

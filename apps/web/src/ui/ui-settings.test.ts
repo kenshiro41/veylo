@@ -3,10 +3,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
+import { version as appVersion } from "../../../../package.json";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
-it("fetches device data only when device settings are opened", async () => {
+it("shows the release version and fetches device data only when device settings are opened", async () => {
   await workspace();
+  const version = `Veylo ${appVersion}`;
+  await expect
+    .element(page.getByRole("complementary").getByText(version, { exact: true }))
+    .toBeVisible();
   flushSync(() => useVault.setState({ selected: null, session: testSession() }));
   const requests = vi.fn(async (path: string) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
@@ -20,6 +25,7 @@ it("fetches device data only when device settings are opened", async () => {
   vi.stubGlobal("fetch", requests);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await expect.element(page.getByRole("tablist", { name: "設定セクション" })).toBeVisible();
+  await expect.element(page.getByRole("dialog").getByText(version, { exact: true })).toBeVisible();
   await expect
     .element(page.getByRole("tab", { name: "データとバックアップ", exact: true }))
     .toHaveAttribute("aria-selected", "true");
@@ -92,33 +98,23 @@ it("lets the user adjust the auto-lock timeout between security-focused duration
   expect(localStorage.getItem("veylo-auto-lock-minutes")).toBe("30");
   localStorage.removeItem("veylo-auto-lock-minutes");
 });
-it("isolates password and rotation inputs and discards secrets when leaving a settings section", async () => {
+it("isolates rotation and backup secret inputs and discards secrets when leaving a settings section", async () => {
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("詳細設定", { exact: true }).click();
-  await page.getByLabelText("現在のマスターパスワード", { exact: true }).fill("current secret");
-  await page.getByLabelText("新しいマスターパスワード（12文字以上）").fill("replacement secret");
-  await expect.element(page.getByLabelText("マスターパスワード", { exact: true })).toHaveValue("");
-  await page.getByLabelText("マスターパスワード", { exact: true }).fill("rotation secret");
-  await page.getByLabelText("復旧キー", { exact: true }).fill("recovery secret");
-  await expect
-    .element(page.getByLabelText("現在のマスターパスワード", { exact: true }))
-    .toHaveValue("current secret");
-  await page.getByLabelText("復旧キーで変更する").click();
+  await expect.element(page.getByLabelText("復旧キー", { exact: true })).toHaveValue("");
+  await page.getByLabelText("復旧キー", { exact: true }).fill("rotation recovery secret");
   await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
-  await expect.element(page.getByLabelText("マスターパスワードで確認")).toHaveValue("");
-  await page.getByLabelText("マスターパスワードで確認").fill("password input");
-  await page.getByLabelText("復旧キーを使う").click();
-  await expect.element(page.getByLabelText("復旧キーで確認")).toHaveValue("");
+  await expect.element(page.getByLabelText("復旧キーで確認", { exact: true })).toHaveValue("");
+  await page.getByLabelText("復旧キーで確認", { exact: true }).fill("backup recovery secret");
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  await expect.element(page.getByLabelText("復旧キーで変更する")).not.toBeChecked();
   for (const input of document.querySelectorAll<HTMLInputElement>('dialog input[type="password"]'))
     expect(input.value).toBe("");
 });
 it("searches page tags, selects multiple existing tags and saves additions and removals", async () => {
   const { a, b } = await workspace();
-  const tags = page.getByRole("button", { name: "タグ", exact: true });
+  const tags = page.getByRole("button", { name: /^タグ / });
   const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
   await tags.click();
   await expect.element(page.getByRole("option", { name: "work", exact: true })).toBeVisible();
@@ -152,7 +148,7 @@ it("searches page tags, selects multiple existing tags and saves additions and r
   await expect.element(search).toHaveValue("");
   await page.getByLabelText("ページタイトル").click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([
     "personal",
     "新規タグ",
@@ -185,7 +181,7 @@ it.each([
     const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
     await save({ ...a, tags });
     const revisions = await currentDb().revisions.count();
-    await page.getByRole("button", { name: "タグ", exact: true }).click();
+    await page.getByRole("button", { name: /^タグ / }).click();
     await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
     await page
       .getByRole("option", {

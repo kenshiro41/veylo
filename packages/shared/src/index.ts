@@ -15,7 +15,6 @@ import {
 } from "./validation";
 export {
   accountDisplayNameSchema,
-  b64,
   credentialIdSchema,
   DEFAULT_ACCOUNT_DISPLAY_NAME,
   type Envelope,
@@ -156,7 +155,7 @@ export const navigationEventSchema = checkedObject({
   }),
 });
 export type NavigationEvent = v.InferOutput<typeof navigationEventSchema>;
-export const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
+const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
 export const streamPageSchema = checkedObject({
   events: v.pipe(v.array(streamEventSchema), v.maxLength(100)),
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
@@ -216,7 +215,6 @@ export const workspaceInvitationPreviewSchema = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   encryptedKey: envelopeSchema,
 });
-export type WorkspaceInvitationPreview = v.InferOutput<typeof workspaceInvitationPreviewSchema>;
 export const syncStatusSchema = checkedObject({
   type: v.literal("status"),
   selective: v.optional(v.boolean()),
@@ -277,7 +275,6 @@ export const pullSchema = checkedObject({
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
   more: v.boolean(),
 });
-export type PullPage = v.InferOutput<typeof pullSchema>;
 export type StreamUpdate = Extract<
   v.InferOutput<typeof pageSocketMessageSchema>,
   { type: "update" }
@@ -378,18 +375,16 @@ export const loginOptionsResponseSchema = checkedLooseObject({
   newDevice: v.optional(v.boolean()),
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSchema>;
 export const registerOptionsResponseSchema = checkedLooseObject({
   ...registrationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
+  expiresInMs: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
-export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
 export const reauthOptionsResponseSchema = checkedLooseObject({
   ...authenticationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type ReauthOptionsResponse = v.InferOutput<typeof reauthOptionsResponseSchema>;
 export const sessionListSchema = v.array(v.unknown());
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");

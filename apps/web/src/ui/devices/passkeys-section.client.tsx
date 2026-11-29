@@ -1,20 +1,22 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   addPasskey,
-  connect,
+  listLocalPasskeys,
   migrateToPasskey,
   registerRecoveryKey,
   revokePasskey,
-  updateAccountDisplayName,
   useVault,
 } from "@/application/vault.client";
-import { Field } from "@/ui/components.client";
+import { AccountDisplayNameForm } from "@/ui/devices/account-display-name-form.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
-import { MAX_ACCOUNT_DISPLAY_NAME_LENGTH, type PasskeySummary } from "@veylo/shared";
+import { type PasskeySummary } from "@veylo/shared";
+import deviceStyles from "@/ui/devices/devices.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 
 function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {
   const [key, setKey] = useState("");
@@ -29,7 +31,7 @@ function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, succ
   return { key, busy, message, changeKey, submit };
 }
 
-export function RecoveryConfirmation({
+function RecoveryConfirmation({
   label,
   action,
   success,
@@ -53,14 +55,8 @@ export function RecoveryConfirmation({
           disabled={busy || disabled}
         />
       </Field>
-      <Button
-        label={label}
-        type="submit"
-        variant="primary"
-        isLoading={busy}
-        isDisabled={disabled}
-      />
-      {message && <output className="success">{message}</output>}
+      <Button label={label} type="submit" variant="primary" busy={busy} disabled={disabled} />
+      {message && <output className={styles.success}>{message}</output>}
     </form>
   );
 }
@@ -110,81 +106,27 @@ function useRegisteredPasskeys() {
 
 function RegisteredPasskeys() {
   const { rows, busy, load } = useRegisteredPasskeys();
-  if (!rows) return <Button label="パスキーの一覧を表示" onClick={load} isLoading={busy} />;
+  if (!rows)
+    return (
+      <div className={styles.actions}>
+        <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />
+      </div>
+    );
   return (
-    <ul>
+    <ul className={deviceStyles.list}>
       {rows.map(({ id, label, revoke, disabled }) => (
-        <li key={id} className="device-row">
-          <span>{label}</span>
+        <li key={id} className={deviceStyles.row}>
+          <span className={deviceStyles.body}>{label}</span>
           <Button
             label="パスキーを失効"
             size="sm"
             onClick={revoke}
-            isLoading={busy}
-            isDisabled={disabled}
+            busy={busy}
+            disabled={disabled}
           />
         </li>
       ))}
     </ul>
-  );
-}
-
-function displayNameStatusMessage(result: "updated" | "unsupported" | "failed") {
-  if (result === "updated") return "アカウント表示名を更新しました";
-  if (result === "unsupported")
-    return "アカウント表示名を保存しました（このブラウザでは既存パスキーへの自動反映に未対応です）";
-  return "アカウント表示名を保存しました（既存パスキーへの自動反映に失敗しました）";
-}
-
-function useAccountDisplayNameForm(initialName: string) {
-  const [name, setName] = useState(initialName);
-  const [statusMessage, setStatusMessage] = useState("");
-  const { busy, perform } = useAsyncAction();
-  const changeName = (e: ChangeEvent<HTMLInputElement>) => setName(e.target.value);
-  const submit = (e: SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setStatusMessage("");
-    return perform(
-      () => updateAccountDisplayName(name),
-      "",
-      (result) => setStatusMessage(displayNameStatusMessage(result)),
-    );
-  };
-  return { name, statusMessage, busy, changeName, submit };
-}
-
-function AccountDisplayNameFormInner({
-  initialName,
-  disabled,
-}: {
-  initialName: string;
-  disabled: boolean;
-}) {
-  const { name, statusMessage, busy, changeName, submit } = useAccountDisplayNameForm(initialName);
-  return (
-    <form onSubmit={submit}>
-      <Field label="アカウント表示名">
-        <input
-          value={name}
-          onChange={changeName}
-          placeholder="例: 仕事用"
-          maxLength={MAX_ACCOUNT_DISPLAY_NAME_LENGTH}
-          autoComplete="off"
-          spellCheck={false}
-          required
-          disabled={busy || disabled}
-        />
-      </Field>
-      <Button label="表示名を保存" type="submit" isLoading={busy} isDisabled={disabled} />
-      {statusMessage && <output className="success">{statusMessage}</output>}
-    </form>
-  );
-}
-
-function AccountDisplayNameForm({ disabled }: { disabled: boolean }) {
-  const currentName = useVault((state) => state.accountDisplayName ?? "");
-  return (
-    <AccountDisplayNameFormInner key={currentName} initialName={currentName} disabled={disabled} />
   );
 }
 
@@ -224,8 +166,8 @@ function SparePasskeyForm({ disabled }: { disabled: boolean }) {
           disabled={busy || disabled}
         />
       </Field>
-      <Button label="予備のパスキーを登録" type="submit" isLoading={busy} isDisabled={disabled} />
-      {message && <output className="success">{message}</output>}
+      <Button label="予備のパスキーを登録" type="submit" busy={busy} disabled={disabled} />
+      {message && <output className={styles.success}>{message}</output>}
     </form>
   );
 }
@@ -240,14 +182,14 @@ export function PasskeySettings({
   const hasAccess = useVault((state) => !!state.bundle?.passkeyAccess);
   const hasRecoveryKey = useVault((state) => state.session?.hasRecoveryKey);
   return (
-    <details className="gate-options">
+    <details className={styles.disclosure}>
       <summary>パスキーを管理</summary>
       <AccountDisplayNameForm disabled={busy} />
       {hasAccess ? (
         <>
           <SparePasskeyForm disabled={busy} />
           {hasRecoveryKey === false && (
-            <details>
+            <details className={styles.disclosure}>
               <summary>全端末喪失時の復旧を有効化</summary>
               <RecoveryConfirmation
                 label="復旧用認証鍵を登録"
@@ -256,7 +198,7 @@ export function PasskeySettings({
               />
             </details>
           )}
-          <details>
+          <details className={styles.disclosure}>
             <summary>登録済みのパスキーに保管庫の解除を追加</summary>
             <RecoveryConfirmation
               label="このパスキーで解除できるようにする"
@@ -266,7 +208,7 @@ export function PasskeySettings({
           </details>
         </>
       ) : (
-        <Button label="予備のパスキーを登録" isLoading={busy} onClick={registerSpare} />
+        <Button label="予備のパスキーを登録" busy={busy} onClick={registerSpare} />
       )}
       <RegisteredPasskeys />
     </details>
@@ -285,60 +227,113 @@ export function PasskeyMigration() {
   );
 }
 
-function useEnableSync(perform: ReturnType<typeof useAsyncAction>["perform"]) {
-  const [key, setKey] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const changeKey: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
-    setKey(event.target.value);
-  const changeDisplayName = (event: ChangeEvent<HTMLInputElement>) =>
-    setDisplayName(event.target.value);
-  const clearFields = () => {
-    setKey("");
-    setDisplayName("");
-  };
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
+function useLocalPasskeyManager() {
+  const accountId = useVault((state) => state.accountId);
+  const queryClient = useQueryClient();
+  const [name, setName] = useState("");
+  const [recoveryKey, setRecoveryKey] = useState("");
+  const [opened, setOpened] = useState(false);
+  const { busy: actionBusy, message, perform } = useAsyncAction();
+  const listQuery = useQuery({
+    queryKey: queryKeys.localPasskeys(accountId),
+    queryFn: () => listLocalPasskeys(),
+    enabled: opened,
+  });
+  const changeName = (e: ChangeEvent<HTMLInputElement>) => setName(e.target.value);
+  const changeRecoveryKey = (e: ChangeEvent<HTMLInputElement>) => setRecoveryKey(e.target.value);
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
     return perform(
-      () => connect("register", key, undefined, displayName.trim() || undefined),
-      "パスキーを登録しました",
-      clearFields,
+      async () => {
+        await addPasskey(recoveryKey.trim() || undefined, name.trim() || undefined);
+        await queryClient.invalidateQueries({ queryKey: queryKeys.localPasskeys(accountId) });
+      },
+      "予備のパスキーを登録しました",
+      () => {
+        setName("");
+        setRecoveryKey("");
+      },
     );
   };
-  return { key, displayName, changeKey, changeDisplayName, submit };
+  const load = () => {
+    if (!opened) {
+      setOpened(true);
+      return;
+    }
+    run(() => listQuery.refetch());
+  };
+  const entries = listQuery.data;
+  const rows = entries?.map((entry) => ({
+    id: entry.id,
+    label: formatPasskeyLabel(entry),
+    revoke: () =>
+      perform(async () => {
+        await revokePasskey(entry.id);
+        await listQuery.refetch();
+      }),
+    disabled: entries.length < 2,
+  }));
+  return {
+    name,
+    recoveryKey,
+    changeName,
+    changeRecoveryKey,
+    submit,
+    rows,
+    load,
+    busy: actionBusy || listQuery.isFetching,
+    message,
+  };
 }
 
-export function EnableSync({
-  busy,
-  perform,
-}: {
-  busy: boolean;
-  perform: ReturnType<typeof useAsyncAction>["perform"];
-}) {
-  const { key, displayName, changeKey, changeDisplayName, submit } = useEnableSync(perform);
+export function LocalPasskeySettings({ busy }: { busy: boolean }) {
+  const model = useLocalPasskeyManager();
+  const isBusy = busy || model.busy;
   return (
-    <form onSubmit={submit}>
-      <Field label="復旧キー">
-        <input
-          type="password"
-          autoComplete="off"
-          required
-          value={key}
-          onChange={changeKey}
-          disabled={busy}
-        />
-      </Field>
-      <Field label="ユーザー名（任意）">
-        <input
-          value={displayName}
-          onChange={changeDisplayName}
-          placeholder="例: 仕事用"
-          maxLength={MAX_ACCOUNT_DISPLAY_NAME_LENGTH}
-          autoComplete="off"
-          spellCheck={false}
-          disabled={busy}
-        />
-      </Field>
-      <Button label="パスキーを設定して同期" type="submit" variant="primary" isLoading={busy} />
-    </form>
+    <details className={styles.disclosure}>
+      <summary>この端末のパスキーを管理</summary>
+      <form onSubmit={model.submit}>
+        <Field label="パスキー名（任意）">
+          <input
+            value={model.name}
+            onChange={model.changeName}
+            placeholder="例: 予備のセキュリティキー"
+            maxLength={100}
+            disabled={isBusy}
+          />
+        </Field>
+        <Field label="復旧キー（パスキー紛失後の再登録時のみ）">
+          <input
+            type="password"
+            autoComplete="off"
+            value={model.recoveryKey}
+            onChange={model.changeRecoveryKey}
+            disabled={isBusy}
+          />
+        </Field>
+        <Button label="予備のパスキーを追加" type="submit" busy={isBusy} />
+        {model.message && <output className={styles.success}>{model.message}</output>}
+      </form>
+      {!model.rows ? (
+        <div className={styles.actions}>
+          <Button label="登録済みパスキーを表示" onClick={model.load} busy={isBusy} />
+        </div>
+      ) : (
+        <ul className={deviceStyles.list}>
+          {model.rows.map(({ id, label, revoke, disabled }) => (
+            <li key={id} className={deviceStyles.row}>
+              <span className={deviceStyles.body}>{label}</span>
+              <Button
+                label="パスキーを失効"
+                size="sm"
+                onClick={revoke}
+                busy={isBusy}
+                disabled={disabled}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }

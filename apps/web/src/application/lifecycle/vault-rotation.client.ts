@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import { assertPasskey, reauthenticate } from "@/application/account/passkeys.client";
+import {
+  assertLocalPasskey,
+  loadLocalPasskeys,
+  saveLocalPasskeys,
+} from "@/application/account/local-passkeys.client";
+import { assertPasskey } from "@/application/account/passkeys.client";
 import {
   createGrantsForDevices,
   sealRuntimeVak,
@@ -18,13 +23,11 @@ import { itemSchema } from "@veylo/core";
 import {
   decryptItem,
   itemKey,
-  rotateVault,
   rotateVaultWithNewAccessKey,
   type Unlocked,
-  unlock,
   unlockWithAccessKey,
 } from "@veylo/crypto";
-import { type KeyBundle, requireValue } from "@veylo/shared";
+import { type KeyBundle, type LocalPasskeyRecord, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 const set = useVault.setState;
@@ -86,7 +89,54 @@ export class VaultRotation {
       this.assertSameScope(epoch, accountEpoch);
       const version = await this.uploadSyncedRotation(store, rotated, confirmation, recipients);
       this.assertSameScope(epoch, accountEpoch);
-      return { next: rotated.bundle, version, opened, sealedVak };
+      return {
+        next: rotated.bundle,
+        version,
+        opened,
+        sealedVak,
+        rotatedRecords: undefined as LocalPasskeyRecord[] | undefined,
+      };
+    } catch (error) {
+      opened?.clear();
+      throw error;
+    } finally {
+      rotated.vakBytes.fill(0);
+    }
+  }
+
+  private async publishLocalRotation(params: {
+    store: LocalStore;
+    bundle: KeyBundle;
+    vaultId: string;
+    recoveryKey: string;
+    epoch: number;
+    accountEpoch: number;
+  }) {
+    const { store, bundle, vaultId, recoveryKey, epoch, accountEpoch } = params;
+    const records = await loadLocalPasskeys(store);
+    const verified = await assertLocalPasskey({
+      vaultId: bundle.id,
+      allowRecords: records,
+      purpose: "local-rotate",
+    });
+    this.assertSameScope(epoch, accountEpoch);
+    const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, verified.key);
+    let opened: Unlocked | undefined;
+    try {
+      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
+      const now = Date.now();
+      const rotatedRecords = records
+        .filter((entry) => entry.id === verified.id)
+        .map((entry) => ({ ...entry, counter: verified.counter, lastUsedAt: now }));
+      this.assertSameScope(epoch, accountEpoch);
+      return {
+        next: rotated.bundle,
+        version: undefined,
+        opened,
+        sealedVak,
+        rotatedRecords,
+      };
     } catch (error) {
       opened?.clear();
       throw error;
@@ -129,25 +179,15 @@ export class VaultRotation {
     store: LocalStore;
     bundle: KeyBundle;
     vaultId: string;
-    password: string;
     recoveryKey: string;
     confirmation?: RotationRecipients;
     cloud: boolean;
     epoch: number;
     accountEpoch: number;
   }) {
-    const {
-      store,
-      bundle,
-      vaultId,
-      password,
-      recoveryKey,
-      confirmation,
-      cloud,
-      epoch,
-      accountEpoch,
-    } = params;
-    if (bundle.passkeyAccess) {
+    const { store, bundle, vaultId, recoveryKey, confirmation, cloud, epoch, accountEpoch } =
+      params;
+    if (cloud) {
       return this.publishSyncedRotation({
         store,
         bundle,
@@ -158,24 +198,10 @@ export class VaultRotation {
         accountEpoch,
       });
     }
-    const next = await rotateVault(bundle, vaultId, password, recoveryKey);
-    this.assertSameScope(epoch, accountEpoch);
-    let version: number | undefined;
-    if (cloud) {
-      await reauthenticate(store);
-      const baseVersion = Number((await store.meta.get("keyVersion"))?.value);
-      version = (await api.v1.keys.update({ bundle: next, baseVersion })).version;
-    }
-    const opened = await unlock(next, password, false);
-    return { next, version, opened, sealedVak: undefined };
+    return this.publishLocalRotation({ store, bundle, vaultId, recoveryKey, epoch, accountEpoch });
   }
 
-  rotate = async (
-    vaultId: string,
-    password: string,
-    recoveryKey: string,
-    confirmation?: RotationRecipients,
-  ) => {
+  rotate = async (vaultId: string, recoveryKey: string, confirmation?: RotationRecipients) => {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     let epoch = this.runtime.lockGeneration;
@@ -183,9 +209,10 @@ export class VaultRotation {
     this.assertSameScope(epoch, accountEpoch);
     const state = useVault.getState();
     const bundle = requireValue(state.bundle);
+    if (!bundle.passkeyAccess) throw new Error("先にパスキー形式へ移行してください");
     const followUp = state.revocationRotation;
     const cloud = await this.actions().requireKeyChangeCloud();
-    if (bundle.passkeyAccess && !confirmation) throw new Error("配布先を確認してください");
+    if (cloud && !confirmation) throw new Error("配布先を確認してください");
     window.dispatchEvent(new Event("veylo:flush"));
     await this.runtime.writes;
     this.actions().assertSaved();
@@ -200,7 +227,6 @@ export class VaultRotation {
         store,
         bundle,
         vaultId,
-        password,
         recoveryKey,
         confirmation,
         cloud,
@@ -210,6 +236,7 @@ export class VaultRotation {
       opened = res.opened;
       this.assertSameScope(epoch, accountEpoch);
       await this.actions().saveKeyBundle(store, res.next, { version: res.version });
+      if (res.rotatedRecords) await saveLocalPasskeys(store, res.rotatedRecords);
       const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
       await this.reencryptVaultItems({
         store,
