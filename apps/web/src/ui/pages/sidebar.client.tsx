@@ -1,5 +1,5 @@
 import { shallow } from "@tanstack/react-store";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useState } from "react";
 import {
   useVault,
   add,
@@ -70,6 +70,7 @@ type SidebarProps = {
   dark: boolean;
   toggleDark: () => void;
   children: ReactNode;
+  settingsRef?: RefObject<HTMLButtonElement | null>;
 };
 function PageCount() {
   const count = useVault((state) => state.items.length);
@@ -108,7 +109,7 @@ function SidebarNav({
     </nav>
   );
 }
-function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
+function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: SidebarProps) {
   const {
     readOnly,
     shared,
@@ -175,7 +176,12 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
         )}
       </div>
       <SidebarTags tag={tag} setTag={setTag} />
-      <SidebarFooter openSettings={openSettings} dark={dark} toggleDark={toggleDark} />
+      <SidebarFooter
+        openSettings={openSettings}
+        dark={dark}
+        toggleDark={toggleDark}
+        settingsRef={settingsRef}
+      />
     </>
   );
 }
@@ -293,14 +299,21 @@ function SidebarFooter({
   openSettings,
   dark,
   toggleDark,
+  settingsRef,
 }: {
   openSettings: () => void;
   dark: boolean;
   toggleDark: () => void;
+  settingsRef?: RefObject<HTMLButtonElement | null>;
 }) {
   return (
     <div className={styles.bottom} data-testid="sidebar-bottom">
-      <button type="button" className={styles.footerAction} onClick={openSettings}>
+      <button
+        ref={settingsRef}
+        type="button"
+        className={styles.footerAction}
+        onClick={openSettings}
+      >
         <Icon name="settings" size={15} />
         設定とセキュリティ
       </button>
