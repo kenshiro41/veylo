@@ -11,6 +11,7 @@ it("shows a local write failure and retries it from the save status button", asy
   await page.getByLabelText("ページタイトル").fill("Retry title");
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
   await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+  await page.getByRole("button", { name: "保存を再試行", exact: true }).click();
   await expect.poll(() => useVault.getState().unsaved).toBe(0);
   await lockVault();
   await openVault(initial.recoveryKey);
@@ -23,7 +24,8 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
   await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
   await userEvent.keyboard("body awaiting local storage");
   expect(useVault.getState().unsaved).toBeGreaterThan(0);
-  const retry = page.getByRole("button", { name: "この端末への保存に失敗" });
+  await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+  const retry = page.getByRole("button", { name: "保存を再試行", exact: true });
   await expect.element(retry).toBeVisible();
   // Keep pending autosaves failing until the user actually clicks retry.
   retry.element().addEventListener("click", () => saveSpy.mockRestore(), { once: true });

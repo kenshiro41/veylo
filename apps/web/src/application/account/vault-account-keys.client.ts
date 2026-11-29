@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import {
+  reconcilePostSpareDisplayName,
   registerSpareWithFreshDisplayName,
   updateCloudAccountDisplayName,
 } from "@/application/account/account-display-name.client";
@@ -39,6 +40,7 @@ import {
 } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
+  type Envelope,
   type KeyBundle,
   type KeyResponse,
   keyResponseSchema,
@@ -161,6 +163,7 @@ export class VaultAccountKeys {
   ) {
     await this.actions().requireKeyChangeCloud();
     const bundle = requireValue(await store.bundle());
+    let postSpare: { bundle: KeyBundle; usedEnvelope: Envelope | null } | undefined;
     await withSessionChange(async () => {
       await assertPasskey(false, store);
       const base = {
@@ -171,11 +174,15 @@ export class VaultAccountKeys {
         lockEpoch: epoch,
         passkeyName,
       };
-      if (!bundle.passkeyAccess) return registerSpareWithFreshDisplayName(base);
+      if (!bundle.passkeyAccess) {
+        const registered = await registerSpareWithFreshDisplayName(base);
+        if (registered) postSpare = { bundle, usedEnvelope: registered.usedEnvelope };
+        return;
+      }
       const vakBytes = await this.resolveVakForSpare(bundle, recoveryKey);
       let candidate: KeyBundle | undefined;
       try {
-        const result = await registerSpareWithFreshDisplayName({
+        const registered = await registerSpareWithFreshDisplayName({
           ...base,
           prepareUnlock: async (credential) => {
             candidate = await addPasskeyWrapWithAccessKey(
@@ -188,6 +195,7 @@ export class VaultAccountKeys {
             return { bundle: candidate, baseVersion: await this.keyBaseVersion(store, bundle) };
           },
         });
+        const result = registered?.result;
         if (result && candidate) {
           await this.commitPasskeyBundle(store, candidate, result.version);
           const localRecord = extractLocalPasskeyRecord(result.registration, passkeyName);
@@ -199,10 +207,14 @@ export class VaultAccountKeys {
             ]);
           }
         }
+        if (registered)
+          postSpare = { bundle: candidate ?? bundle, usedEnvelope: registered.usedEnvelope };
       } finally {
         vakBytes.fill(0);
       }
     });
+    if (postSpare)
+      reconcilePostSpareDisplayName({ runtime: this.runtime, store, ...postSpare }).catch(() => {});
   }
 
   addPasskey = async (recoveryKey?: string, passkeyName?: string) => {

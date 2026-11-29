@@ -475,9 +475,10 @@ it("does not leak plaintext display name when locking during connect('register')
   expect(useVault.getState().accountDisplayName).toBe("ローカル同期名");
 });
 
-it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONFLICT, and signals on post-options rename", async () => {
+it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONFLICT, and reconciles post-options rename without blocking key commit or session lock", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  const signalMock = vi.fn().mockResolvedValue(undefined);
+  const pendingSignal = Promise.withResolvers<void>();
+  const signalMock = vi.fn().mockImplementation(() => pendingSignal.promise);
   installSignalMock(signalMock);
   const server = mockDisplayNameServer(testSession(true));
   passkey.registration
@@ -531,6 +532,7 @@ it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONF
   // Rename while user is still on the reauth prompt.
   server.setServerEncryptedDisplayName(afterReauthEnvelope);
   reauthWait.resolve(prf("cred-primary"));
+  // addPasskey resolves without waiting for pendingSignal and commits the new passkey bundle first.
   await addPromise;
 
   // Attempt 1 sent "再認証中の改名" (got 409), Attempt 2 retried with "競合リトライ後の名前".
@@ -538,18 +540,44 @@ it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONF
   expect(server.spareOptionBodies[0]).toMatchObject({ displayName: "再認証中の改名" });
   expect(server.spareOptionBodies[1]).toMatchObject({ displayName: "競合リトライ後の名前" });
 
-  // Post-verify reconciliation detected "verify前の最新名" and signaled WebAuthn.
-  expect(useVault.getState().accountDisplayName).toBe("verify前の最新名");
-  expect(signalMock).toHaveBeenLastCalledWith({
-    rpId: "veylo.example",
-    userId: encode(new TextEncoder().encode(bundle.id)),
-    name: "verify前の最新名",
-    displayName: "verify前の最新名",
+  const store = await openAccountStore(bundle.id);
+  const committedBundle = await store.meta.get("bundle");
+  expect(JSON.stringify(committedBundle?.value)).toContain("cred-spare-1");
+
+  // Background post-verify reconciliation detects "verify前の最新名" and fires Signal API without blocking.
+  await vi.waitFor(() => {
+    expect(useVault.getState().accountDisplayName).toBe("verify前の最新名");
+    expect(signalMock).toHaveBeenLastCalledWith({
+      rpId: "veylo.example",
+      userId: encode(new TextEncoder().encode(bundle.id)),
+      name: "verify前の最新名",
+      displayName: "verify前の最新名",
+    });
   });
+
+  // Subsequent session operations proceed immediately even while pendingSignal is still unresolved.
+  await lockVault();
+  expect(useVault.getState().phase).toBe("locked");
+  pendingSignal.resolve();
 });
 
-it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache failures on unlock and refresh", async () => {
+function mockRejectDisplayNameWrites(store: Awaited<ReturnType<typeof openAccountStore>>) {
+  let rejected = 0;
+  const originalPut = store.meta.put.bind(store.meta);
+  const spy = vi.spyOn(store.meta, "put").mockImplementation((entry) => {
+    if (entry.key !== "encryptedDisplayName") return originalPut(entry);
+    rejected += 1;
+    return store.meta.get("encryptedDisplayName").then(() => {
+      throw new Error("IDB quota exceeded");
+    });
+  });
+  return { count: () => rejected, restore: () => spy.mockRestore() };
+}
+
+it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache failures on refresh, unlock, and update", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const signalMock = vi.fn().mockResolvedValue(undefined);
+  installSignalMock(signalMock);
   const server = mockDisplayNameServer(testSession(true));
   passkey.registration.mockResolvedValueOnce(prf("cred-cache"));
   passkey.authentication.mockResolvedValue(prf("cred-cache"));
@@ -575,25 +603,58 @@ it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache 
   putSpy.mockRestore();
   decryptSpy.mockRestore();
 
-  // IDB cache write failure during refresh does not break checkApproval and still updates in-memory display name.
+  // Record existing IDB cache and reject BEFORE writing on all subsequent encryptedDisplayName puts.
+  const storedDisplayName = async () => (await store.meta.get("encryptedDisplayName"))?.value;
+  const beforeFail = await storedDisplayName();
+  expect(beforeFail).toBeDefined();
+  const failPut = mockRejectDisplayNameWrites(store);
+
+  // 1. Refresh survives IDB cache failure, preserves old IDB value, and updates in-memory display name.
   const nextEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "IDB失敗後も反映");
   server.setServerEncryptedDisplayName(nextEnvelope);
-  const originalPut = store.meta.put.bind(store.meta);
-  const failPutSpy = vi.spyOn(store.meta, "put").mockImplementation((entry) => {
-    if (entry.key === "encryptedDisplayName") {
-      return originalPut(entry).then(() => {
-        throw new Error("IDB quota exceeded");
-      });
-    }
-    return originalPut(entry);
-  });
   await checkApproval();
+  expect(failPut.count()).toBe(1);
+  expect(await storedDisplayName()).toEqual(beforeFail);
   expect(useVault.getState().accountDisplayName).toBe("IDB失敗後も反映");
 
-  // IDB cache write failure during openVault does not break unlock.
+  // 2. Unlock actually attempts to write the newer session envelope, survives the rejection, and opens cleanly.
   await lockVault();
   await openVault(recovery);
+  expect(failPut.count()).toBe(2);
+  expect(await storedDisplayName()).toEqual(beforeFail);
   expect(useVault.getState().phase).toBe("open");
   expect(useVault.getState().accountDisplayName).toBe("IDB失敗後も反映");
-  failPutSpy.mockRestore();
+
+  // 3. Server-confirmed display name update survives IDB cache failure and still updates state + Signal API.
+  expect(await updateAccountDisplayName("更新時IDB失敗")).toBe("updated");
+  expect(failPut.count()).toBe(3);
+  expect(await storedDisplayName()).toEqual(beforeFail);
+  expect(useVault.getState().accountDisplayName).toBe("更新時IDB失敗");
+  expect(signalMock).toHaveBeenLastCalledWith({
+    rpId: "veylo.example",
+    userId: encode(new TextEncoder().encode(accountId)),
+    name: "更新時IDB失敗",
+    displayName: "更新時IDB失敗",
+  });
+  failPut.restore();
+});
+
+it("survives IDB cache failure after server-confirmed cloud registration", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  mockDisplayNameServer(testSession(true));
+  passkey.registration.mockResolvedValueOnce(prf("cred-reg-idb-fail"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  const localInitial = await setupVault(recovery);
+  const regStore = await openAccountStore(localInitial.bundle.id);
+  await regStore.meta.put({ key: "bundle", value: localInitial.bundle });
+  await openVault(recovery);
+  const failPut = mockRejectDisplayNameWrites(regStore);
+
+  await connect("register", recovery, undefined, "登録時IDB失敗");
+  expect(failPut.count()).toBe(1);
+  expect(await regStore.meta.get("encryptedDisplayName")).toBeUndefined();
+  expect(useVault.getState().accountDisplayName).toBe("登録時IDB失敗");
+  failPut.restore();
 });

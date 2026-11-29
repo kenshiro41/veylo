@@ -266,7 +266,7 @@ async function fetchLatestSessionSafely(): Promise<Session | undefined> {
   }
 }
 
-async function reconcilePostSpareDisplayName(params: {
+export async function reconcilePostSpareDisplayName(params: {
   runtime: VaultRuntime;
   store: LocalStore;
   bundle: KeyBundle;
@@ -284,7 +284,7 @@ async function reconcilePostSpareDisplayName(params: {
   if (!isActiveApprovedCloudVault(active.guard) || !decrypted) return;
   rememberResolved(bundle, nextEnvelope);
   set({ accountDisplayName: decrypted, session: latest });
-  await signalPasskeyUserDetails({
+  signalPasskeyUserDetails({
     rpId: latest.rpId,
     userId: bundle.id,
     displayName: decrypted,
@@ -326,13 +326,7 @@ export async function registerSpareWithFreshDisplayName(params: {
         expectedEncryptedDisplayName: resolved.encryptedDisplayName,
         prepareUnlock,
       });
-      await reconcilePostSpareDisplayName({
-        runtime,
-        store,
-        bundle,
-        usedEnvelope: resolved.encryptedDisplayName,
-      });
-      return result;
+      return { result, usedEnvelope: resolved.encryptedDisplayName };
     } catch (error) {
       if (!isDisplayNameConflict(error) || attempt === 1) throw error;
     }
@@ -368,7 +362,7 @@ export async function updateCloudAccountDisplayName(
       encryptedDisplayName: encrypted,
     });
     assertActiveApprovedCloudVault(guard, actions);
-    await store.meta.put({ key: "encryptedDisplayName", value: encrypted });
+    await cacheDisplayNameSafely(store, encrypted);
     assertActiveApprovedCloudVault(guard, actions);
     rememberResolved(bundle, encrypted);
     const latestSession = useVault.getState().session;
@@ -397,6 +391,6 @@ export async function persistRegisteredDisplayName(
   encryptedDisplayName?: Envelope,
 ) {
   if (encryptedDisplayName) {
-    await store.meta.put({ key: "encryptedDisplayName", value: encryptedDisplayName });
+    await cacheDisplayNameSafely(store, encryptedDisplayName);
   }
 }

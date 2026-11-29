@@ -28,6 +28,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.addInitScript((theme) => localStorage.setItem("veylo-theme", theme), colorScheme);
     });
 
+    test("404画面を検査する", async ({ page }, info) => {
+      await page.goto("/missing-route");
+      await expect(page.getByRole("heading", { name: "ページが見つかりません" })).toBeVisible();
+      await checkAccessibility(page, info, "not-found", colorScheme);
+    });
+
     test("初期画面・入力エラーを検査する", async ({ page }, info) => {
       await page.goto("/");
       await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
@@ -53,6 +59,30 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await checkAccessibility(page, info, "editor", colorScheme);
+      const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+      const parent = page.getByRole("button", { name: /^親ページ / });
+      await parent.focus();
+      const unfocusedColor = await editor.evaluate(
+        (element) => getComputedStyle(element).borderInlineStartColor,
+      );
+      await page.keyboard.press("Tab");
+      await expect(editor).toBeFocused();
+      await expect(editor).not.toHaveCSS("border-inline-start-color", unfocusedColor);
+      await expect
+        .poll(() =>
+          editor.evaluate((element) => {
+            const style = getComputedStyle(element);
+            const selection = document.getSelection();
+            return (
+              parseFloat(style.borderInlineStartWidth) > 0 &&
+              style.borderInlineStartStyle === "solid" &&
+              style.caretColor === style.color &&
+              selection?.isCollapsed === true &&
+              element.contains(selection.anchorNode)
+            );
+          }),
+        )
+        .toBe(true);
       const dialog = await openSettings(page);
       await checkAccessibility(page, info, "settings", colorScheme);
       await dialog.getByRole("button", { name: "閉じる", exact: true }).click();

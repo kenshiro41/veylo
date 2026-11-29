@@ -15,7 +15,6 @@ import { SecretForm } from "@/ui/account/gate-secret-form.client";
 import { GateSetupDialog, type Setup } from "@/ui/account/gate-setup.client";
 import {
   GateChoice,
-  GateFooter,
   GateHeader,
   GateHeading,
   GateOptions,
@@ -26,8 +25,8 @@ import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
+import { Notice } from "@/ui/primitives/notice.client";
 import styles from "@/ui/account/gate.module.css";
-import surface from "@/ui/primitives/surface.module.css";
 
 type GateStep = "approval" | "new" | "passkey" | "migrate" | "pending-logout";
 function pendingBundle(state: ReturnType<typeof useVault.getState>) {
@@ -200,12 +199,11 @@ export default function Gate({
       <main className={styles.panel}>
         <GateHeader />
         <section className={styles.card} aria-label="保管庫へのアクセス">
-          {approvalNotice && <p className={surface.notice}>{approvalNotice}</p>}
-          {linkNotice && <p className={surface.notice}>{linkNotice}</p>}
+          {approvalNotice && <Notice>{approvalNotice}</Notice>}
+          {linkNotice && <Notice>{linkNotice}</Notice>}
           <GateContent key={viewKey} model={model} />
           {optionProps && <GateOptions {...optionProps} />}
         </section>
-        <GateFooter />
       </main>
       {setup && (
         <GateSetupDialog
@@ -257,9 +255,9 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
     return (
       <>
         <GateHeading focusOnMount={focusOnMount}>ログアウトを完了してください</GateHeading>
-        <p className={surface.notice}>
+        <Notice>
           サーバーセッションの終了がまだ完了していません。オンラインに戻ってからログアウトを再試行してください。
-        </p>
+        </Notice>
         <Button
           label="ログアウトを再試行"
           variant="primary"
@@ -336,7 +334,7 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
   return (
     <>
       <GateHeading focusOnMount={focusOnMount}>{heading}</GateHeading>
-      {keyUpdate && <p className={surface.notice}>新しい鍵で解除すると同期を再開できます。</p>}
+      {keyUpdate && <Notice>新しい鍵で解除すると同期を再開できます。</Notice>}
       <Button
         label={label}
         variant="primary"
@@ -348,11 +346,11 @@ function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
       />
       {signedIn && <DevicePairing />}
       {!localOnly && !online && (
-        <p className={surface.notice}>
+        <Notice>
           {canOffline
             ? "オフラインです。パスキーで保存済みの保管庫を開けます（オンライン復帰後に同期）。"
             : "オフラインです。保存済みの保管庫は復旧キーで開けます。"}
-        </p>
+        </Notice>
       )}
     </>
   );

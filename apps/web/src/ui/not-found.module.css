@@ -1,0 +1,45 @@
+.page {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--space-5);
+  background: var(--paper);
+  line-height: 1.65;
+}
+
+.content {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 28rem;
+  text-align: center;
+}
+
+.code {
+  margin: var(--space-5) 0 0;
+  color: var(--accent);
+  font-size: clamp(3rem, 12vw, 5rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+
+.title {
+  margin: 0;
+  font-size: 1.375rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.description {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.home {
+  margin-top: var(--space-2);
+  min-height: 44px;
+  text-decoration: none;
+}

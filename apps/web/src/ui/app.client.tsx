@@ -1,7 +1,6 @@
 import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { type AppLink } from "@/application/app-link.client";
-import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
@@ -13,10 +12,11 @@ import {
 } from "@/ui/devices/devices.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
-import { useAppLifecycle, useTheme } from "@/ui/hooks/use-app-lifecycle";
+import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
+import { useTheme } from "@/ui/hooks/use-theme";
 import { type Panel } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { Icon } from "@/ui/primitives/icon";
@@ -285,7 +285,6 @@ function AppShell() {
 }
 export default function App() {
   const [queryClient] = useState(createQueryClient);
-  useEffect(() => initPostHogErrorTracking(), []);
   useEffect(() => () => queryClient.clear(), [queryClient]);
   return (
     <AppErrorBoundary>

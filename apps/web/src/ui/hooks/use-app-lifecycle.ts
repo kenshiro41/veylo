@@ -1,24 +1,11 @@
-import { useEffect, useState } from "react";
-import {
-  initializeBrowserApp,
-  subscribeBrowserLifecycle,
-  subscribeVaultConnection,
-} from "@/application/lifecycle/browser-lifecycle.client";
+import { useEffect } from "react";
+import { startBrowserRuntime } from "@/application/lifecycle/browser-lifecycle.client";
+import { useStartBrowserRuntime } from "@/ui/browser-runtime-owner";
 
 export function useAppLifecycle(onLocked: () => void) {
-  useEffect(initializeBrowserApp, []);
-  useEffect(subscribeVaultConnection, []);
+  useStartBrowserRuntime(startBrowserRuntime);
   useEffect(() => {
     window.addEventListener("veylo:locked", onLocked);
     return () => window.removeEventListener("veylo:locked", onLocked);
   }, [onLocked]);
-  useEffect(subscribeBrowserLifecycle, []);
-}
-export function useTheme() {
-  const [dark, setDark] = useState(() => localStorage.getItem("veylo-theme") === "dark");
-  useEffect(() => {
-    document.documentElement.dataset.mode = dark ? "dark" : "light";
-    localStorage.setItem("veylo-theme", dark ? "dark" : "light");
-  }, [dark]);
-  return { dark, toggleDark: () => setDark((current) => !current) };
 }

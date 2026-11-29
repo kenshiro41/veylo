@@ -16,9 +16,13 @@ import DeviceSettings from "@/ui/devices/devices.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
 import { type Panel } from "@/ui/panel";
+import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
+import { Notice } from "@/ui/primitives/notice.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
@@ -198,9 +202,9 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <>
-      <h3 className={`${surface.sectionHeading} ${surface.sectionHeadingFirst}`}>インポート</h3>
+      <SectionHeading first>インポート</SectionHeading>
       <Button label="Notionからインポート" disabled={readOnly} onClick={handleClick2} />
-      <h3 className={surface.sectionHeading}>暗号化バックアップ</h3>
+      <SectionHeading>暗号化バックアップ</SectionHeading>
       <Button label="バックアップから復元" onClick={restoreBackup} />
       <BackupSizeEstimate />
       <form onSubmit={handleSubmit}>
@@ -221,7 +225,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
           busy={busy}
         />
       </form>
-      <h3 className={surface.sectionHeading}>この端末のデータ</h3>
+      <SectionHeading>この端末のデータ</SectionHeading>
       {!confirmDelete ? (
         <Button label="この端末のデータを削除" disabled={busy} onClick={startDelete} />
       ) : (
@@ -235,7 +239,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
           <Button label="キャンセル" disabled={busy} onClick={cancelDelete} />
         </div>
       )}
-      {message && <output className={surface.success}>{message}</output>}
+      {message && <Notice variant="success">{message}</Notice>}
       <div className={styles.version}>Veylo {appVersion}</div>
     </>
   );
@@ -278,29 +282,22 @@ function SecuritySettings() {
   const { action, autoLockMinutes } = useSecuritySettingsModel();
   return (
     <>
-      <div className={surface.banner}>
-        <span className={surface.bannerIcon} aria-hidden="true">
-          <Icon name="shield" size={24} />
-        </span>
-        <div className={surface.bannerBody}>
-          <h3>自動ロック</h3>
-          <Field label="自動ロックまでの時間">
-            <select value={autoLockMinutes} onChange={changeAutoLock}>
-              {AUTO_LOCK_MINUTES.map((minutes) => (
-                <option key={minutes} value={minutes}>
-                  {minutes}分
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-      </div>
+      <Banner title="自動ロック" icon={<Icon name="shield" size={24} />}>
+        <Field label="自動ロックまでの時間">
+          <select value={autoLockMinutes} onChange={changeAutoLock}>
+            {AUTO_LOCK_MINUTES.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes}分
+              </option>
+            ))}
+          </select>
+        </Field>
+      </Banner>
       <p>復旧キーと、暗号化バックアップを安全な場所に保管してください。</p>
-      <details className={surface.disclosure}>
-        <summary>詳細設定</summary>
+      <Disclosure summary="詳細設定">
         <RotationSettings {...action} />
-      </details>
-      {action.message && <output className={surface.success}>{action.message}</output>}
+      </Disclosure>
+      {action.message && <Notice variant="success">{action.message}</Notice>}
     </>
   );
 }
