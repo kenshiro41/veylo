@@ -116,6 +116,19 @@ jobs:
       - name: Audit dependencies
         if: ${{ !cancelled() && steps.bun.outcome == 'success' && steps.changes.outputs.dependencies == 'true' }}
         run: bun audit
+      - name: Verify local failure propagation (temporary probe)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash
+        run: |
+          if bun run ci > "$RUNNER_TEMP/ci-probe.log" 2>&1; then
+            cat "$RUNNER_TEMP/ci-probe.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/ci-probe.log"
+          grep -F 'typecheck' "$RUNNER_TEMP/ci-probe.log"
+          if grep -F 'test:mutation:runner' "$RUNNER_TEMP/ci-probe.log"; then
+            exit 1
+          fi
       - run: bun run test:mutation:runner
         if: steps.changes.outputs.run == 'true'
       - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
