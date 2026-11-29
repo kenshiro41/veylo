@@ -6,10 +6,10 @@ const RuntimeContext = createContext<((start: StartRuntime) => void) | null>(nul
 function createRuntimeOwner() {
   let stop: (() => void) | null = null;
   return {
-    activate(start: StartRuntime) {
+    activate: (start: StartRuntime) => {
       stop ??= start();
     },
-    dispose() {
+    dispose: () => {
       stop?.();
       stop = null;
     },
