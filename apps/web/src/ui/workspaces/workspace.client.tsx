@@ -236,7 +236,6 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
   const syncing = indicator.label === "同期しています…";
   return {
     ...indicator,
-    syncing,
     spinning: indicator.icon === "sync" && (Boolean(state.unsaved) || syncing),
     canRetry: state.unsaved || (state.canSync && online),
     unsaved: state.unsaved,
@@ -253,8 +252,7 @@ function SyncStatusTrigger({
   compact: boolean;
 }) {
   const icon = compact && status.conflicts ? "alert" : status.icon;
-  const showLabel =
-    !compact && icon !== "check" && icon !== "note" && !(icon === "sync" && status.syncing);
+  const showLabel = !compact && (icon === "alert" || (icon === "sync" && !status.spinning));
   return (
     <PopoverDisclosure
       className={styles.syncStatusTrigger}

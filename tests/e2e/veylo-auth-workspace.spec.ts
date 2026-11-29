@@ -92,7 +92,7 @@ test("another open tab can create a workspace after passkey login and sees logou
   await createWorkspace(second, "パスキーで接続したワークスペース");
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
-  await expect(second.getByText("この端末に保存", { exact: true }).first()).toBeVisible();
+  await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("この端末に保存");
   expect((await api(second, "/me")).status).toBe(401);
   await second.close();
 });

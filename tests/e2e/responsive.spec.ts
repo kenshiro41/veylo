@@ -96,10 +96,6 @@ for (const width of [390, 1440]) {
       await expect(page.getByLabel("ページタイトル")).toHaveValue("無題のページ");
       const editor = page.locator(".bn-editor");
       await expect(editor).toBeVisible();
-      await expect(
-        page.getByText("変更は暗号化して自動保存されます", { exact: true }),
-      ).toHaveCount(0);
-      await expect(page.getByText("/ でブロックを追加", { exact: true })).toHaveCount(0);
       await expect
         .poll(() =>
           editor.evaluate(

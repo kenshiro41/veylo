@@ -206,23 +206,23 @@ it("keeps sync details accessible while only allowing available actions", async 
   }
 });
 
-it("shows only the local save icon with accessible status details", async () => {
+it.each([
+  {
+    active: { syncStatus: "この端末に保存", unsaved: 1, pending: 0 },
+    activeLabel: "この端末に保存しています…",
+    complete: { syncStatus: "この端末に保存", unsaved: 0, pending: 0 },
+    completeIcon: "note",
+  },
+  {
+    active: { syncStatus: "同期しています…", unsaved: 0, pending: 2 },
+    activeLabel: "同期しています…",
+    complete: { syncStatus: "同期済み", unsaved: 0, pending: 0 },
+    completeIcon: "check",
+  },
+])("shows icon-only progress and completion for $activeLabel", async (status) => {
   mountWorkspace();
-  flushSync(() => useVault.setState({ syncStatus: "この端末に保存", pending: 0 }));
   const trigger = page.getByTestId("sync-status-button");
-  expect(trigger.element().textContent).toBe("");
-  expect(trigger.element().getAttribute("title")).toBe("この端末に保存");
-  expect(trigger.element().getAttribute("data-sync-icon")).toBe("note");
-  await trigger.click();
-  await expect
-    .element(page.getByRole("dialog", { name: "同期ステータス" }).getByText("この端末に保存"))
-    .toBeVisible();
-});
-
-it("animates active synchronization and replaces it with an icon-only completion status", async () => {
-  mountWorkspace();
-  const trigger = page.getByTestId("sync-status-button");
-  flushSync(() => useVault.setState({ syncStatus: "同期しています…", pending: 2 }));
+  flushSync(() => useVault.setState(status.active));
   const syncing = trigger.element();
   const svg = syncing.querySelector("svg");
   if (!svg) throw new Error("Missing sync icon");
@@ -230,20 +230,26 @@ it("animates active synchronization and replaces it with an icon-only completion
   const spinningAnimation = getComputedStyle(svg).animationName;
   expect(spinningAnimation === "none").toBe(reducedMotion);
   expect(syncing.textContent).toBe("");
-  expect(syncing.getAttribute("title")).toBe("同期しています…");
-  expect(syncing.getAttribute("data-spinning")).toBe("true");
+  expect(syncing.getAttribute("title")).toBe(status.activeLabel);
+  await expect.element(trigger).toHaveAccessibleName(status.activeLabel);
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "同期ステータス" });
-  await expect.element(dialog.getByText("同期しています…", { exact: true })).toBeVisible();
-  flushSync(() => useVault.setState({ syncStatus: "同期済み", pending: 0 }));
+  await expect.element(dialog.getByText(status.activeLabel, { exact: true })).toBeVisible();
+  flushSync(() => useVault.setState(status.complete));
   expect(trigger.element().textContent).toBe("");
   const completedAnimation = getComputedStyle(svg).animationName;
-  expect(completedAnimation === "none").toBe(reducedMotion);
-  if (!reducedMotion) expect(completedAnimation).not.toBe(spinningAnimation);
-  expect(trigger.element().getAttribute("title")).toBe("同期済み");
-  expect(trigger.element().getAttribute("data-sync-icon")).toBe("check");
-  expect(trigger.element().getAttribute("data-spinning")).toBe("false");
-  await expect.element(dialog.getByText("同期済み", { exact: true })).toBeVisible();
+  if (reducedMotion || status.completeIcon === "note") {
+    expect(completedAnimation).toBe("none");
+  } else {
+    expect(completedAnimation).not.toBe("none");
+    expect(completedAnimation).not.toBe(spinningAnimation);
+  }
+  expect(trigger.element().getAttribute("title")).toBe(status.complete.syncStatus);
+  expect(trigger.element().getAttribute("data-sync-icon")).toBe(status.completeIcon);
+  await expect.element(trigger).toHaveAccessibleName(status.complete.syncStatus);
+  await expect
+    .element(dialog.getByText(status.complete.syncStatus, { exact: true }))
+    .toBeVisible();
 });
 
 it("keeps the conflict button at least 44px tall inside the compact sync popover", async () => {
