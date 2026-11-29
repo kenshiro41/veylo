@@ -140,13 +140,28 @@ test.describe("スマートフォンのヘッダー", () => {
     await expect(status).toBeHidden();
     await menu.press("Enter");
     await expect(page.getByRole("button", { name: "メニューを閉じる" })).toBeFocused();
-    await expect(page.locator("main")).toHaveAttribute("inert", "");
+    const drawer = page.getByRole("dialog", { name: "サイドバー" });
+    await expect(drawer).toHaveAttribute("aria-modal", "true");
+    const titleInput = page.getByLabel("ページタイトル");
+    await titleInput.evaluate((element) => element.focus());
+    await expect(titleInput).not.toBeFocused();
+    const first = drawer.getByRole("button", { name: /^ワークスペースを切り替え/ });
+    const last = drawer.getByRole("button", { name: "テーマ切り替え", exact: true });
+    await first.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(last).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toBeFocused();
     await expect(menu).toHaveAttribute("aria-expanded", "false");
     const sidebar = page.locator('[data-testid="sidebar"]');
     await expect(sidebar).toBeHidden();
-    await expect(page.locator("main")).not.toHaveAttribute("inert", "");
+    await expect(titleInput).toBeEditable();
+    await menu.tap();
+    await expect(sidebar).toBeVisible();
+    await page.touchscreen.tap(310, 400);
+    await expect(sidebar).toBeHidden();
     await menu.tap();
     await expect(sidebar).toBeVisible();
     await page.getByRole("button", { name: "メニューを閉じる", exact: true }).tap();
@@ -161,6 +176,43 @@ test.describe("スマートフォンのヘッダー", () => {
     await title.fill("モバイルで編集できる");
     await expect(title).toHaveValue("モバイルで編集できる");
   });
+});
+
+test("画面幅とメニューの開閉を往復しても検索・フィルター・編集状態を保持する", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 961, height: 844 });
+  await createVault(page);
+  const title = page.getByLabel("ページタイトル");
+  await title.fill("保持する編集内容");
+  const sidebar = page.getByTestId("sidebar");
+  await expect(sidebar).toHaveRole("complementary");
+  const search = page.getByRole("textbox", { name: "ページを検索" });
+  await search.fill("保持する");
+  await page.getByRole("button", { name: "お気に入り", exact: true }).click();
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  const drawer = page.getByRole("dialog", { name: "サイドバー" });
+  await page.setViewportSize({ width: 960, height: 844 });
+  await expect(sidebar).toBeHidden();
+  await menu.click();
+  await expect(drawer).toBeVisible();
+  await expect(search).toHaveValue("保持する");
+  await expect(drawer.getByRole("button", { name: "お気に入り", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.setViewportSize({ width: 961, height: 844 });
+  await expect(sidebar).toHaveRole("complementary");
+  await expect(search).toHaveValue("保持する");
+  await expect(page.getByRole("separator", { name: "サイドバーの幅を変更" })).toBeVisible();
+  await page.setViewportSize({ width: 960, height: 844 });
+  await expect(sidebar).toBeHidden();
+  await menu.click();
+  await expect(search).toHaveValue("保持する");
+  await drawer.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+  await expect(menu).toBeFocused();
+  await expect(title).toHaveValue("保持する編集内容");
+  await expect(page.getByTestId("sidebar")).toHaveCount(1);
 });
 
 for (const hasTouch of [false, true]) {
