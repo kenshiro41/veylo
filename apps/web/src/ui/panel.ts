@@ -13,4 +13,5 @@ export type Panel =
   | null;
 
 export type PanelFocus = RefObject<HTMLElement | null>;
-export type OpenPanel = (panel: Panel, finalFocus?: PanelFocus) => void;
+export type PanelReturn = "workspace-navigation";
+export type OpenPanel = (panel: Panel, returnTo?: PanelReturn) => void;
