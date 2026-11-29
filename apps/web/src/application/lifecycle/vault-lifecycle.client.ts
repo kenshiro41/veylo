@@ -285,7 +285,6 @@ export class VaultLifecycle {
     { pending, epoch, accountEpoch, sealedVak, approval }: ActivationOptions,
   ) {
     let lockOwner: symbol | null = null;
-    let committedGeneration: number | undefined;
     try {
       lockOwner = await this.actions().acquireEditor(epoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
@@ -302,7 +301,7 @@ export class VaultLifecycle {
       this.actions().clearPendingPasskey();
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;
-      committedGeneration = ++this.runtime.generation;
+      this.runtime.generation++;
       set({
         bundle,
         phase: "open",
@@ -313,7 +312,7 @@ export class VaultLifecycle {
       await this.openLocalPages(store, epoch, accountEpoch);
     } catch (e) {
       opened.clear();
-      await this.handleActivationFailure(epoch, e, lockOwner, committedGeneration);
+      await this.handleActivationFailure(epoch, e, lockOwner);
     }
   }
 
@@ -321,11 +320,8 @@ export class VaultLifecycle {
     epoch: number,
     error: unknown,
     lockOwner: symbol | null,
-    committedGeneration?: number,
   ): Promise<never> {
     if (epoch !== this.runtime.lockGeneration) throw error;
-    if (committedGeneration !== undefined && committedGeneration !== this.runtime.generation)
-      throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
@@ -352,7 +348,9 @@ export class VaultLifecycle {
       this.actions().assertNotLocked(epoch);
       if (accountEpoch !== this.runtime.accountGeneration)
         throw new Error("保管庫はロックされています", { cause: error });
-      await store.meta.put({ key: "workspaceId", value: personalId });
+      await this.runtime.trackStorageWork(async () => {
+        await store.meta.put({ key: "workspaceId", value: personalId });
+      });
       set({
         error:
           "共有ワークスペースを開けなかったため、個人ワークスペースを開きました。共有メモを開くには所有者に確認してください",

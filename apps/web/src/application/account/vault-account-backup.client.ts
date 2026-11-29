@@ -11,6 +11,7 @@ import {
   deleteAccountStore,
   readAccountRegistry,
   registerAccount,
+  removeAccountRecord,
 } from "@veylo/storage";
 
 const set = useVault.setState;
@@ -38,14 +39,17 @@ export class VaultAccountBackup {
     );
   };
 
-  private async cleanupOwnedStore(
-    openedNewStore: LocalStore | undefined,
-    createdNewDbId: string | undefined,
-    lockOwner: symbol | null,
-  ) {
+  private async cleanupOwnedStore(params: {
+    openedNewStore?: LocalStore;
+    createdNewDbId?: string;
+    registeredNewAccountId?: string;
+    lockOwner: symbol | null;
+  }) {
+    const { openedNewStore, createdNewDbId, registeredNewAccountId, lockOwner } = params;
     if (openedNewStore && this.runtime.store === openedNewStore) this.runtime.closeStore();
     if (createdNewDbId && this.actions().holdsEditorLock(lockOwner)) {
       await deleteAccountStore(createdNewDbId).catch(() => {});
+      if (registeredNewAccountId) removeAccountRecord(registeredNewAccountId);
     }
   }
 
@@ -77,14 +81,28 @@ export class VaultAccountBackup {
     epoch: number;
     openedNewStore?: LocalStore;
     createdNewDbId?: string;
+    registeredNewAccountId?: string;
     startedOpen: boolean;
     lockOwner: symbol | null;
     existingStore: LocalStore | null;
     restoredKeys: Unlocked;
   }) {
-    const { epoch, openedNewStore, createdNewDbId, startedOpen, lockOwner, existingStore } = params;
+    const {
+      epoch,
+      openedNewStore,
+      createdNewDbId,
+      registeredNewAccountId,
+      startedOpen,
+      lockOwner,
+      existingStore,
+    } = params;
     params.restoredKeys.clear();
-    await this.cleanupOwnedStore(openedNewStore, createdNewDbId, lockOwner);
+    await this.cleanupOwnedStore({
+      openedNewStore,
+      createdNewDbId,
+      registeredNewAccountId,
+      lockOwner,
+    });
     if (epoch !== this.runtime.lockGeneration) return;
     if (startedOpen || lockOwner) {
       this.runtime.keys.clear();
@@ -115,6 +133,7 @@ export class VaultAccountBackup {
       let lockOwner: symbol | null = null;
       let openedNewStore: LocalStore | undefined;
       let createdNewDbId: string | undefined;
+      let registeredNewAccountId: string | undefined;
       try {
         this.actions().assertNotLocked(epoch);
         lockOwner = await this.actions().acquireEditor(epoch);
@@ -136,10 +155,14 @@ export class VaultAccountBackup {
           createdNewDbId = target.createdNewDbId;
           this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
           await restoreMissing(target.store, data);
-          if (openedNew) registerAccount(data.bundle.id, "local", true);
           const targetBundle = existing ?? data.bundle;
           const sealedVak = await this.sealRestoredVak(targetBundle, recoveryKey);
           this.actions().assertNotLocked(epoch);
+          if (openedNew) {
+            const hadRegistry = readAccountRegistry().accounts.some((e) => e.id === data.bundle.id);
+            registerAccount(data.bundle.id, "local", true);
+            if (!hadRegistry) registeredNewAccountId = data.bundle.id;
+          }
           this.runtime.keys.clear();
           this.runtime.sealedVak = sealedVak;
           this.runtime.keys = restoredKeys;
@@ -159,6 +182,7 @@ export class VaultAccountBackup {
             epoch,
             openedNewStore,
             createdNewDbId,
+            registeredNewAccountId,
             startedOpen,
             lockOwner,
             existingStore,

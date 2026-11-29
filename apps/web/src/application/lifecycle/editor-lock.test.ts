@@ -10,7 +10,9 @@ import {
   backup,
   closeAccountStore,
   closeLocalAccount,
+  deleteLocalData,
   generateRecoveryKey,
+  initialize,
   lockVault,
   openAccountStore,
   openLocalAccount,
@@ -27,6 +29,7 @@ import { requireValue } from "../../../../../packages/shared/src/index";
 import {
   accountStoreExists,
   deleteAllAccountStores,
+  readAccountRegistry,
   registerAccount,
 } from "../../../../../packages/storage/src/index";
 
@@ -482,6 +485,13 @@ it("keeps veylo-editor held during newly-created DB rollback when lockVault inte
 
   expect(await isEditorLockAvailable()).toBe(true);
   expect(await accountStoreExists(accountId)).toBe(false);
+  expect(readAccountRegistry().activeAccountId).toBeNull();
+  expect(readAccountRegistry().accounts.some((entry) => entry.id === accountId)).toBe(false);
+
+  // Restarting after rollback must stay on setup and must not recreate a ghost DB.
+  await initialize();
+  expect(useVault.getState().phase).toBe("setup");
+  expect(await accountStoreExists(accountId)).toBe(false);
 });
 
 it("keeps openLocalPages inside the shared lifecycle transition so a delayed refresh failure never destroys a concurrent restore", async () => {
@@ -525,4 +535,101 @@ it("keeps openLocalPages inside the shared lifecycle transition so a delayed ref
   expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
     "restored after failed refresh",
   );
+});
+
+it("rolls back to locked and releases veylo-editor immediately when refresh fails after loadWorkspaces", async () => {
+  const recovery = await createOpenedLocalVault();
+  await lockVault();
+
+  const store = requireValue(activeStore());
+  const originalItemsByVault = store.itemsByVault.bind(store);
+  vi.spyOn(store, "itemsByVault").mockImplementationOnce((vaultId) =>
+    originalItemsByVault(vaultId).then(() => {
+      throw new Error("refresh failure after loadWorkspaces");
+    }),
+  );
+
+  await expect(openVault(recovery)).rejects.toThrow("refresh failure after loadWorkspaces");
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    items: [],
+    workspaces: [],
+    workspaceId: null,
+  });
+  expect(await isEditorLockAvailable()).toBe(true);
+});
+
+it("keeps veylo-editor held until active storage work finishes during deleteLocalData teardown", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  item.title = "teardown test item";
+  await save(item);
+  const exported = await backup(recovery);
+  await lockVault(false, false);
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+
+  const sealStarted = createDeferred();
+  const sealGate = createDeferred();
+  const originalGenerateKey = crypto.subtle.generateKey.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "generateKey").mockImplementationOnce(async (...args) => {
+    sealStarted.resolve();
+    await sealGate.promise;
+    return originalGenerateKey(...args);
+  });
+
+  const restoring = restore(exported, recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await sealStarted.promise;
+
+  // Trigger deleteLocalData while restore is inside tracked storage work; external lock must stay held.
+  const deleting = deleteLocalData();
+  await Promise.resolve();
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  sealGate.resolve();
+  expect(await restoring).toBeInstanceOf(Error);
+  await deleting;
+
+  expect(useVault.getState().phase).toBe("setup");
+  expect(await isEditorLockAvailable()).toBe(true);
+});
+
+it("keeps veylo-editor held during pending saveKeyBundle commit when lockVault interrupts activateVault", async () => {
+  const recovery = await createOpenedLocalVault();
+  const store = requireValue(activeStore());
+  const bundle = requireValue(useVault.getState().bundle);
+  await lockVault();
+
+  await store.meta.put({ key: "pendingKeys", value: { bundle, version: 1 } });
+  const txStarted = createDeferred();
+  const txGate = createDeferred();
+  const originalMetaDelete = store.meta.delete.bind(store.meta);
+  vi.spyOn(store.meta, "delete").mockImplementationOnce((key) =>
+    originalMetaDelete(key).then(async (result) => {
+      txStarted.resolve();
+      await txGate.promise;
+      return result;
+    }),
+  );
+
+  const opening = openVault(recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await txStarted.promise;
+
+  const locking = lockVault(false, false);
+  await Promise.resolve();
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  txGate.resolve();
+  expect(await opening).toBeInstanceOf(Error);
+  await locking;
+
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
 });

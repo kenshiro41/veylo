@@ -265,21 +265,24 @@ export class VaultAccountKeys {
     } = {},
   ) => {
     const { version, verified, approval } = options;
-    await store.transaction("rw", store.meta, async () => {
-      if (version !== undefined)
-        await this.validateRemoteBundle(store, bundle, version, await store.bundle());
-      if (verified && JSON.stringify(await this.pendingKeys(store)) !== JSON.stringify(verified))
-        throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
-      if (approval) {
-        if (approval.request.userId !== bundle.id) throw new Error("アカウントと鍵が一致しません");
-        await this.assertApprovalSession(store, approval.request);
-        await consumeApprovalRequest(store, approval.request, approval.pin);
-      }
-      await store.meta.put({ key: "bundle", value: bundle });
-      if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
-      await store.meta.delete("pendingKeys");
+    await this.runtime.trackStorageWork(async () => {
+      await store.transaction("rw", store.meta, async () => {
+        if (version !== undefined)
+          await this.validateRemoteBundle(store, bundle, version, await store.bundle());
+        if (verified && JSON.stringify(await this.pendingKeys(store)) !== JSON.stringify(verified))
+          throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+        if (approval) {
+          if (approval.request.userId !== bundle.id)
+            throw new Error("アカウントと鍵が一致しません");
+          await this.assertApprovalSession(store, approval.request);
+          await consumeApprovalRequest(store, approval.request, approval.pin);
+        }
+        await store.meta.put({ key: "bundle", value: bundle });
+        if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
+        await store.meta.delete("pendingKeys");
+      });
+      set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
     });
-    set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
   };
 
   private async assertApprovalSession(store: LocalStore, request: ApprovalRequest) {
