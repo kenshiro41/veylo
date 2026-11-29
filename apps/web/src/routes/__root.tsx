@@ -1,5 +1,6 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { type ReactNode } from "react";
+import { useTheme } from "@/ui/hooks/use-theme";
 import { NotFoundPage } from "@/ui/not-found";
 import css from "@/styles.css?url";
 
@@ -27,8 +28,9 @@ export const Route = createRootRoute({
 });
 
 function RootDocument({ children }: { children: ReactNode }) {
+  const { dark } = useTheme();
   return (
-    <html lang="ja">
+    <html lang="ja" data-mode={dark ? "dark" : "light"}>
       <head>
         <HeadContent />
       </head>
