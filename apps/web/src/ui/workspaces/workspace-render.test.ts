@@ -206,6 +206,19 @@ it("keeps sync details accessible while only allowing available actions", async 
   }
 });
 
+it("shows only the local save icon with accessible status details", async () => {
+  mountWorkspace();
+  flushSync(() => useVault.setState({ syncStatus: "この端末に保存", pending: 0 }));
+  const trigger = page.getByTestId("sync-status-button");
+  expect(trigger.element().textContent).toBe("");
+  expect(trigger.element().getAttribute("title")).toBe("この端末に保存");
+  expect(trigger.element().getAttribute("data-sync-icon")).toBe("note");
+  await trigger.click();
+  await expect
+    .element(page.getByRole("dialog", { name: "同期ステータス" }).getByText("この端末に保存"))
+    .toBeVisible();
+});
+
 it("animates active synchronization and replaces it with an icon-only completion status", async () => {
   mountWorkspace();
   const trigger = page.getByTestId("sync-status-button");

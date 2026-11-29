@@ -253,7 +253,8 @@ function SyncStatusTrigger({
   compact: boolean;
 }) {
   const icon = compact && status.conflicts ? "alert" : status.icon;
-  const showLabel = !compact && icon !== "check" && !(icon === "sync" && status.syncing);
+  const showLabel =
+    !compact && icon !== "check" && icon !== "note" && !(icon === "sync" && status.syncing);
   return (
     <PopoverDisclosure
       className={styles.syncStatusTrigger}
