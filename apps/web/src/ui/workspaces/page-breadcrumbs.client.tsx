@@ -152,14 +152,19 @@ function OverflowCrumb({ path, navigate }: { path: Crumb[]; navigate: Navigate }
   );
 }
 
-export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
+function useBreadcrumbs(choose: (item: Item) => void) {
   const path = useVault(selectPath, { compare: samePath });
-  const { nav, measure, start, root } = usePathLayout(path);
+  const layout = usePathLayout(path);
   const navigate: Navigate = (event) => {
     const id = event.currentTarget.value;
     const item = useVault.getState().items.find((page) => page.id === id);
     if (item) choose(item);
   };
+  return { path, ...layout, navigate };
+}
+
+export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
+  const { path, nav, measure, start, root, navigate } = useBreadcrumbs(choose);
   const current = path.at(-1);
   return (
     <nav className={styles.nav} aria-label="パンくずリスト" ref={nav}>
