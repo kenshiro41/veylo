@@ -56,6 +56,35 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
     });
 
+    test("モバイルサイドバーから設定へ遷移し、メニューへフォーカスを戻す", async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await createVault(page);
+      const menu = page.getByRole("button", { name: "メニュー", exact: true });
+      const sidebar = page.getByTestId("sidebar");
+      await menu.press("Enter");
+      const drawer = page.getByRole("dialog", { name: "サイドバー" });
+      await expect(drawer).toBeVisible();
+      await checkAccessibility(page, info, "mobile-sidebar", colorScheme);
+      await drawer.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+      const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
+      await expect(settings).toBeVisible();
+      await expect(sidebar).toBeHidden();
+      const focused = page.locator(":focus");
+      await expect(settings.or(settings.locator(":focus")).and(focused)).toHaveCount(1);
+      await checkAccessibility(page, info, "mobile-settings", colorScheme);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByLabel("ページタイトル")).toBeEditable();
+      await menu.click();
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+      await expect(menu).toBeFocused();
+    });
+
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await checkAccessibility(page, info, "editor", colorScheme);
