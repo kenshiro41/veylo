@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { ApiError, api } from "@veylo/api-client";
+import { type KeyResponse } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export const PENDING_ROTATION_KEY = "pendingRotation";
@@ -8,6 +9,7 @@ export const PENDING_ROTATION_UNVERIFIED_MESSAGE =
   "前回の鍵更新の結果を確認できません。オンライン状態で再ログインまたは同期してから保管庫を開いてください";
 
 const pendingRotationSchema = v.object({
+  operationId: v.string(),
   baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
   vaultId: v.string(),
   nextKeyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
@@ -26,8 +28,13 @@ export async function writePendingRotation(store: LocalStore, pending: PendingRo
   await store.meta.put({ key: PENDING_ROTATION_KEY, value: pending });
 }
 
-export async function clearPendingRotation(store: LocalStore) {
-  await store.meta.delete(PENDING_ROTATION_KEY);
+export async function clearPendingRotationIfMatches(store: LocalStore, operationId: string) {
+  await store.transaction("rw", store.meta, async () => {
+    const current = await readPendingRotation(store);
+    if (current?.operationId === operationId) {
+      await store.meta.delete(PENDING_ROTATION_KEY);
+    }
+  });
 }
 
 export function isDefiniteRotationRejection(error: unknown): boolean {
@@ -42,13 +49,22 @@ export function isDefiniteRotationRejection(error: unknown): boolean {
 
 export async function reconcilePendingRotation(
   store: LocalStore,
-  connectKeys: () => Promise<void>,
+  connectKeys: (prefetched?: KeyResponse) => Promise<void>,
   assertSameScope: () => void,
 ) {
-  if (!(await readPendingRotation(store))) return;
+  const pending = await readPendingRotation(store);
+  if (!pending) return;
   if (!navigator.onLine) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  let remote: KeyResponse;
   try {
-    await connectKeys();
+    remote = await api.v1.keys.fence({ baseVersion: pending.baseVersion });
+  } catch {
+    throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  }
+  assertSameScope();
+  if (remote.version <= pending.baseVersion) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  try {
+    await connectKeys(remote);
   } catch {
     throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
   }
@@ -58,29 +74,52 @@ export async function reconcilePendingRotation(
 
 export async function dispatchTrackedKeyUpdate(params: {
   store: LocalStore;
-  pending: PendingRotation;
+  pending: Omit<PendingRotation, "operationId">;
   body: Parameters<typeof api.v1.keys.update>[0];
   signal: AbortSignal;
   canDispatch: () => boolean;
   trackStorageWork: <T>(work: () => Promise<T>) => Promise<T>;
 }): Promise<number> {
   const { store, pending, body, signal, canDispatch, trackStorageWork } = params;
+  const operationId = crypto.randomUUID();
   if (!canDispatch()) throw new Error("保管庫はロックされています");
   await trackStorageWork(async () => {
     if (!canDispatch()) throw new Error("保管庫はロックされています");
-    await writePendingRotation(store, pending);
+    await writePendingRotation(store, { ...pending, operationId });
+    if (!canDispatch()) {
+      await clearPendingRotationIfMatches(store, operationId);
+      throw new Error("保管庫はロックされています");
+    }
   });
-  if (!canDispatch()) {
-    await trackStorageWork(() => clearPendingRotation(store));
-    throw new Error("保管庫はロックされています");
-  }
+  if (!canDispatch()) throw new Error("保管庫はロックされています");
   try {
     const result = await api.v1.keys.update(body, signal);
     return result.version;
   } catch (error) {
-    if (isDefiniteRotationRejection(error)) {
-      await trackStorageWork(() => clearPendingRotation(store));
+    if (isDefiniteRotationRejection(error) && canDispatch()) {
+      await trackStorageWork(async () => {
+        if (canDispatch()) await clearPendingRotationIfMatches(store, operationId);
+      });
     }
     throw error;
+  }
+}
+
+export async function assertPendingRotationResolved(
+  store: LocalStore,
+  version: number | undefined,
+) {
+  const pending = await readPendingRotation(store);
+  if (!pending) return;
+  if (version === undefined || version <= pending.baseVersion) {
+    throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  }
+  await store.meta.delete(PENDING_ROTATION_KEY);
+}
+
+export async function clearPendingRotationIfTerminal(store: LocalStore, remoteVersion: number) {
+  const pending = await readPendingRotation(store);
+  if (pending && remoteVersion > pending.baseVersion) {
+    await store.meta.delete(PENDING_ROTATION_KEY);
   }
 }

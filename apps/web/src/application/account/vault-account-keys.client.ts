@@ -28,7 +28,10 @@ import {
   consumeApprovalRequest,
   loadApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import { PENDING_ROTATION_KEY } from "@/application/lifecycle/pending-rotation.client";
+import {
+  assertPendingRotationResolved,
+  clearPendingRotationIfTerminal,
+} from "@/application/lifecycle/pending-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
@@ -282,9 +285,9 @@ export class VaultAccountKeys {
           await this.assertApprovalSession(store, approval.request);
           await consumeApprovalRequest(store, approval.request, approval.pin);
         }
+        await assertPendingRotationResolved(store, version);
         await store.meta.put({ key: "bundle", value: bundle });
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
-        await store.meta.delete(PENDING_ROTATION_KEY);
         await store.meta.delete("pendingKeys");
       });
       set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
@@ -330,12 +333,12 @@ export class VaultAccountKeys {
       ? v.parse(v.optional(keyResponseSchema), (await store.meta.get("pendingKeys"))?.value)
       : undefined;
 
-  connectKeys = async () => {
+  connectKeys = async (prefetched?: KeyResponse) => {
     const store = this.runtime.store;
     if (!store) return;
     const accountEpoch = this.runtime.accountGeneration;
     const session = useVault.getState().session;
-    const remote = await api.v1.keys.get();
+    const remote = prefetched ?? (await api.v1.keys.get());
     if (useVault.getState().session !== session || accountEpoch !== this.runtime.accountGeneration)
       return;
     const pending = await store.transaction("rw", store.meta, async () => {
@@ -344,14 +347,13 @@ export class VaultAccountKeys {
       const local = await store.bundle();
       const update = await this.validateRemoteBundle(store, remote.bundle, remote.version, local);
       const approval = session && (await loadApprovalRequest(store, session));
+      await clearPendingRotationIfTerminal(store, remote.version);
       if (!approval && JSON.stringify(local) === JSON.stringify(remote.bundle)) {
         if (update) await store.meta.put({ key: "keyVersion", value: remote.version });
         await store.meta.delete("pendingKeys");
-        await store.meta.delete(PENDING_ROTATION_KEY);
         return;
       }
       await store.meta.put({ key: "pendingKeys", value: remote });
-      await store.meta.delete(PENDING_ROTATION_KEY);
       return remote;
     });
     if (accountEpoch !== this.runtime.accountGeneration) return;

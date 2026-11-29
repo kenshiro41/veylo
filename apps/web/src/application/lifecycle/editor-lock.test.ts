@@ -16,6 +16,7 @@ import {
 import {
   PENDING_ROTATION_UNVERIFIED_MESSAGE,
   readPendingRotation,
+  writePendingRotation,
 } from "@/application/lifecycle/pending-rotation.client";
 import { VaultRuntime } from "@/application/vault-state.client";
 import {
@@ -23,6 +24,7 @@ import {
   backup,
   closeAccountStore,
   closeLocalAccount,
+  connectKeys,
   deleteLocalData,
   createLocalVault,
   generateRecoveryKey,
@@ -1258,14 +1260,12 @@ it("aborts an in-flight POST /api/keys during rotate when lockVault runs and kee
           ]),
       ],
       ["/api/keys", () => Response.json({ bundle, version: 1 })],
+      ["/api/keys/fence", () => Response.json({ bundle, version: 2 })],
     ]);
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-          window.location.origin,
-        ).pathname;
+        const path = requestPath(input);
         if (path === "/api/keys" && init?.method === "POST") {
           capturedSignal = init.signal ?? undefined;
           uploadStarted.resolve();
@@ -1310,6 +1310,15 @@ it("aborts an in-flight POST /api/keys during rotate when lockVault runs and kee
     resetPasskey();
   }
 });
+
+function requestPath(input: RequestInfo | URL): string {
+  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  return new URL(raw, window.location.origin).pathname;
+}
+
+function parseBody<T>(body: BodyInit | null | undefined, schema: v.GenericSchema<unknown, T>): T {
+  return v.parse(schema, JSON.parse(typeof body === "string" ? body : "{}"));
+}
 
 async function setupCloudRotateFixture() {
   const recovery = generateRecoveryKey();
@@ -1392,15 +1401,9 @@ it("reconciles to server V2 before editing when server commits POST /api/keys ri
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-          window.location.origin,
-        ).pathname;
+        const path = requestPath(input);
         if (path === "/api/keys" && init?.method === "POST") {
-          const parsed = v.parse(
-            v.object({ bundle: keyBundleSchema }),
-            JSON.parse(typeof init.body === "string" ? init.body : "{}"),
-          );
+          const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
           // Server commits V2, but client aborts before receiving the response.
           serverState = { bundle: parsed.bundle, version: 2 };
           uploadCommitted.resolve();
@@ -1412,7 +1415,7 @@ it("reconciles to server V2 before editing when server commits POST /api/keys ri
             );
           });
         }
-        if (path === "/api/keys") return Response.json(serverState);
+        if (path === "/api/keys" || path === "/api/keys/fence") return Response.json(serverState);
         return routes.get(path)?.() ?? originalFetch(input, init);
       }),
     );
@@ -1467,20 +1470,14 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-          window.location.origin,
-        ).pathname;
+        const path = requestPath(input);
         if (path === "/api/keys" && init?.method === "POST") {
-          const parsed = v.parse(
-            v.object({ bundle: keyBundleSchema }),
-            JSON.parse(typeof init.body === "string" ? init.body : "{}"),
-          );
+          const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
           // Server commits V2, then connection drops before response reaches client.
           serverState = { bundle: parsed.bundle, version: 2 };
           throw new TypeError("Failed to fetch");
         }
-        if (path === "/api/keys") return Response.json(serverState);
+        if (path === "/api/keys" || path === "/api/keys/fence") return Response.json(serverState);
         return routes.get(path)?.() ?? originalFetch(input, init);
       }),
     );
@@ -1509,6 +1506,193 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
     expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
       "reconciled across uncertain rotation",
     );
+  } finally {
+    vi.unstubAllGlobals();
+    resetPasskey();
+  }
+});
+
+it("does not clear pendingRotation on non-terminal GET /api/keys V1 while POST is still in flight, then converges to V2 via fence", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const { recovery, store, bundle, vaultId, confirmation, routes } =
+      await setupCloudRotateFixture();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    let serverState: { bundle: typeof bundle; version: number } = { bundle, version: 1 };
+    let pendingServerCommit: (() => void) | undefined;
+    const postDispatched = createDeferred();
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = requestPath(input);
+        if (path === "/api/keys" && init?.method === "POST") {
+          const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
+          pendingServerCommit = () => {
+            if (serverState.version === 1) serverState = { bundle: parsed.bundle, version: 2 };
+          };
+          postDispatched.resolve();
+          return new Promise<Response>((_, reject) => {
+            init.signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          });
+        }
+        if (path === "/api/keys/fence") {
+          const parsed = parseBody(init?.body, v.object({ baseVersion: v.number() }));
+          if (serverState.version === parsed.baseVersion) {
+            serverState = { bundle: serverState.bundle, version: serverState.version + 1 };
+          }
+          return Response.json(serverState);
+        }
+        if (path === "/api/keys") return Response.json(serverState);
+        return routes.get(path)?.() ?? originalFetch(input, init);
+      }),
+    );
+
+    const rotating = rotate(vaultId, recovery, confirmation).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await postDispatched.promise;
+    await lockVault();
+    expect(await rotating).toBeInstanceOf(Error);
+
+    // Normal sync GET /api/keys returns V1 (version === baseVersion === 1) while POST is still in flight.
+    // This is NOT terminal and MUST NOT clear pendingRotation.
+    await connectKeys();
+    expect(await readPendingRotation(store)).toMatchObject({ baseVersion: 1, nextKeyVersion: 2 });
+
+    // Now the in-flight POST commits V2 on the server AFTER the stale GET V1.
+    pendingServerCommit?.();
+
+    // Next unlock fences via POST /api/keys/fence and converges directly to V2 before any edit.
+    await openVault(recovery);
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);
+    expect((await store.meta.get("keyVersion"))?.value).toBe(2);
+    expect(await readPendingRotation(store)).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+    resetPasskey();
+  }
+});
+
+it("blocks offline restore and blocks concurrent unlock when another context leaves pendingRotation during decryption", async () => {
+  const recovery = await createOpenedLocalVault();
+  const store = requireValue(activeStore());
+  const bundle = requireValue(useVault.getState().bundle);
+  const vaultId = bundle.vaults[0].id;
+  const item = createItem();
+  item.title = "v1 item before uncertain rotation";
+  await save(item);
+  const exported = await backup(recovery);
+  await lockVault();
+
+  // 1. Offline restore into an account with pendingRotation MUST be rejected after acquiring veylo-editor.
+  await writePendingRotation(store, {
+    operationId: "op-offline-restore",
+    baseVersion: 1,
+    vaultId,
+    nextKeyVersion: 2,
+    nextAccessKeyVersion: 2,
+  });
+  await expect(restore(exported, recovery)).rejects.toThrow(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
+  expect((await readPendingRotation(store))?.operationId).toBe("op-offline-restore");
+
+  // Clear marker, then test concurrent openVault where another context writes pendingRotation during decryption.
+  await store.meta.delete("pendingRotation");
+  const decryptStarted = createDeferred();
+  const decryptGate = createDeferred();
+  const originalDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementationOnce(async (...args) => {
+    decryptStarted.resolve();
+    await decryptGate.promise;
+    return originalDecrypt(...args);
+  });
+
+  const opening = openVault(recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await decryptStarted.promise;
+
+  // Another context dispatches & aborts a rotation while openVault is decrypting, leaving pendingRotation.
+  await writePendingRotation(store, {
+    operationId: "op-during-decrypt",
+    baseVersion: 1,
+    vaultId,
+    nextKeyVersion: 2,
+    nextAccessKeyVersion: 2,
+  });
+  decryptGate.resolve();
+
+  const openError = await opening;
+  expect(openError).toBeInstanceOf(Error);
+  expect(openError instanceof Error ? openError.message : "").toContain(
+    PENDING_ROTATION_UNVERIFIED_MESSAGE,
+  );
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
+  expect((await readPendingRotation(store))?.operationId).toBe("op-during-decrypt");
+});
+
+it("prevents a delayed 4xx from a canceled rotate from deleting a newer operation's pendingRotation marker", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const { recovery, store, bundle, vaultId, confirmation, routes } =
+      await setupCloudRotateFixture();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    const postDispatched = createDeferred();
+    const delayedReject = createDeferred();
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = requestPath(input);
+        if (path === "/api/keys" && init?.method === "POST") {
+          postDispatched.resolve();
+          await delayedReject.promise;
+          return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+        }
+        return routes.get(path)?.() ?? originalFetch(input, init);
+      }),
+    );
+
+    const oldRotate = rotate(vaultId, recovery, confirmation).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await postDispatched.promise;
+    const oldMarker = requireValue(await readPendingRotation(store));
+
+    // Cancel old rotate via lockVault, then a newer rotation writes a distinct operationId marker.
+    await lockVault();
+    await writePendingRotation(store, {
+      operationId: "newer-operation-id",
+      baseVersion: 2,
+      vaultId,
+      nextKeyVersion: 3,
+      nextAccessKeyVersion: 3,
+    });
+    expect(oldMarker.operationId).not.toBe("newer-operation-id");
+
+    // Now the old canceled POST /api/keys receives a delayed 403 response.
+    delayedReject.resolve();
+    expect(await oldRotate).toBeInstanceOf(Error);
+
+    // The newer operation's marker MUST remain intact.
+    expect(await readPendingRotation(store)).toMatchObject({
+      operationId: "newer-operation-id",
+      baseVersion: 2,
+    });
+    expect(bundle.vaults[0].keyVersion).toBe(1);
   } finally {
     vi.unstubAllGlobals();
     resetPasskey();

@@ -8,7 +8,11 @@ import {
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
-import { reconcilePendingRotation } from "@/application/lifecycle/pending-rotation.client";
+import {
+  PENDING_ROTATION_UNVERIFIED_MESSAGE,
+  readPendingRotation,
+  reconcilePendingRotation,
+} from "@/application/lifecycle/pending-rotation.client";
 import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import {
@@ -292,11 +296,13 @@ export class VaultLifecycle {
     try {
       lockOwner = await this.actions().acquireEditor(epoch);
       this.assertSameScope(epoch, accountEpoch);
-      const [latestBundle, latestPending] = await Promise.all([
+      const [latestBundle, latestPending, latestPendingRotation] = await Promise.all([
         store.bundle(),
         this.actions().pendingKeys(store),
+        readPendingRotation(store),
       ]);
       this.assertSameScope(epoch, accountEpoch);
+      if (latestPendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
       const stale = pending
         ? JSON.stringify(latestPending) !== JSON.stringify(pending)
         : Boolean(latestPending) || JSON.stringify(latestBundle) !== JSON.stringify(bundle);

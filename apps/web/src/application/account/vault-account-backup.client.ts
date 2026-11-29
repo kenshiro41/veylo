@@ -1,6 +1,10 @@
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { writeBackup, readBackup, restoreMissing } from "@/application/backup/backup.client";
 import { sealRuntimeVak } from "@/application/devices/device-identity.client";
+import {
+  PENDING_ROTATION_UNVERIFIED_MESSAGE,
+  readPendingRotation,
+} from "@/application/lifecycle/pending-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
@@ -161,6 +165,8 @@ export class VaultAccountBackup {
         const target = await this.openRestoreStore(existingStore, data.bundle.id);
         openedNewStore = target.openedNewStore;
         createdNewDbId = target.createdNewDbId;
+        if (await readPendingRotation(target.store))
+          throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
         await restoreMissing(target.store, data);
         this.actions().assertNotLocked(epoch);
         if (openedNew) {

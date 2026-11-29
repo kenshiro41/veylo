@@ -296,8 +296,12 @@ export class VaultRotation {
       let opened: Unlocked | undefined;
       try {
         lockOwner = await this.actions().acquireEditor(epoch);
-        const latestBundle = await store.bundle();
+        const [latestBundle, latestPendingRotation] = await Promise.all([
+          store.bundle(),
+          readPendingRotation(store),
+        ]);
         this.assertSameScope(epoch, accountEpoch);
+        if (latestPendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
         if (JSON.stringify(latestBundle) !== JSON.stringify(bundle)) {
           throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
         }

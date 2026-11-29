@@ -30,6 +30,7 @@ import type {
   AuthVerifyBody,
   ClaimGrantBody,
   InvitationTokenBody,
+  KeysFenceBody,
   KeysUpdateBody,
   LoginOptionsBody,
   PasskeyAddBody,
@@ -136,6 +137,8 @@ export const api = {
       get: async (signal?: AbortSignal) => v.parse(keyResponseSchema, await get("/keys", signal)),
       update: async (body: KeysUpdateBody, signal?: AbortSignal) =>
         v.parse(keyVersionSchema, await request("/keys", body, "POST", signal)),
+      fence: async (body: KeysFenceBody, signal?: AbortSignal) =>
+        v.parse(keyResponseSchema, await request("/keys/fence", body, "POST", signal)),
     },
     devices: {
       list: async (signal?: AbortSignal) =>
