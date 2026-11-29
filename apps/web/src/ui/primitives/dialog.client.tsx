@@ -32,10 +32,10 @@ export function Dialog({
       hideOnEscape={dismissible ? undefined : false}
       hideOnInteractOutside={dismissible ? undefined : false}
       backdrop={<div className={styles.backdrop} />}
-      className={`modal ${styles.dialog}`}
+      className={styles.dialog}
     >
       <FocusTrapRegion enabled>
-        <div className={`modal-head ${styles.heading}`}>
+        <div className={styles.heading}>
           <DialogHeading render={<Heading />}>{title}</DialogHeading>
           <DialogDismiss
             disabled={!dismissible}

@@ -88,6 +88,7 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
           fixed
           sameWidth
           gutter={4}
+          unmountOnHide
           className={styles.popup}
         >
           <Combobox
@@ -96,7 +97,7 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
             className={styles.search}
             autoSelect
           />
-          <ComboboxList>
+          <ComboboxList aria-label={props.label}>
             {visible.map((option) => (
               <ComboboxItem key={option.value} value={option.value} className={styles.option}>
                 {option.label}
@@ -131,6 +132,7 @@ export function TagSelect(props: TagProps) {
           fixed
           sameWidth
           gutter={4}
+          unmountOnHide
           className={styles.popup}
         >
           <Combobox
@@ -139,7 +141,7 @@ export function TagSelect(props: TagProps) {
             className={styles.search}
             autoSelect
           />
-          <ComboboxList>
+          <ComboboxList aria-label={props.label}>
             {visible.map((option) => (
               <ComboboxItem key={option} value={option} className={styles.option}>
                 {option}

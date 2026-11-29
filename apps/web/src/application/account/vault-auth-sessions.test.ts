@@ -11,6 +11,7 @@ import {
   passkey,
   initial,
 } from "@/application/account/vault-auth.fixture";
+import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
 import {
   connect,
   connectKeys,
@@ -540,5 +541,24 @@ it("recovers from transient /api/me 503 after WS approval, handles APPROVED clos
     stop1?.();
     stop2?.();
     vi.useRealTimers();
+  }
+});
+
+it("locks the open vault on device revocation without any mounted screen", async () => {
+  MockDeviceWebSocket.instances = [];
+  vi.stubGlobal("WebSocket", MockDeviceWebSocket);
+  await save(createItem());
+  useVault.setState({ session: { ...testSession(), userId: initial.bundle.id } });
+  const stop = subscribeDeviceConnection();
+  try {
+    const socket = MockDeviceWebSocket.instances[0];
+    socket.dispatchEvent(new Event("open"));
+    socket.emitFrame({ type: "status", role: "approved", status: "revoked" });
+    await expect.poll(() => useVault.getState().approvalNotice).toBeTruthy();
+    expect(useVault.getState()).toMatchObject({ phase: "locked", session: null, items: [] });
+    expect(socket.readyState).toBe(3);
+    expect(await currentDb().items.count()).toBe(1);
+  } finally {
+    stop();
   }
 });

@@ -1,8 +1,99 @@
 import { Buffer } from "node:buffer";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, resolve as resolvePath } from "node:path";
 import { test, expect } from "@playwright/test";
+import { renderServiceWorker } from "../../apps/web/pwa";
 import { notionZip } from "../fixtures/notion-export";
 import { requireValue } from "../fixtures/required";
 import { chooseLocalVault, passkey, unlockPasskey } from "./veylo.fixture";
+
+const CONTENT_TYPES: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".woff2": "font/woff2",
+};
+
+function createSyntheticPreviousGeneration(currentClientDir: string) {
+  const previousDir = mkdtempSync(join(tmpdir(), "veylo-pwa-prev-"));
+  cpSync(currentClientDir, previousDir, { recursive: true });
+  const indexPath = join(previousDir, "index.html");
+  const originalHtml = readFileSync(indexPath, "utf8");
+  const stylesMatch = originalHtml.match(/\/assets\/(styles-[A-Za-z0-9_-]+\.css)/u);
+  const currentStylesName = requireValue(stylesMatch?.[1]);
+  const legacyStylesName = "styles-legacyv1.css";
+  const currentStylesPath = join(previousDir, "assets", currentStylesName);
+  const legacyStylesPath = join(previousDir, "assets", legacyStylesName);
+  renameSync(currentStylesPath, legacyStylesPath);
+  writeFileSync(
+    legacyStylesPath,
+    `${readFileSync(legacyStylesPath, "utf8")}\nhtml{--veylo-pwa-css-generation:legacy;}\n`,
+  );
+  const legacyHtml = originalHtml.replaceAll(
+    `/assets/${currentStylesName}`,
+    `/assets/${legacyStylesName}`,
+  );
+  writeFileSync(indexPath, legacyHtml);
+  writeFileSync(join(previousDir, "sw.js"), renderServiceWorker(previousDir, legacyHtml));
+  return {
+    previousDir,
+    currentStylesPath: `/assets/${currentStylesName}`,
+    legacyStylesPath: `/assets/${legacyStylesName}`,
+  };
+}
+
+async function startSwitchableStaticServer(initialDir: string) {
+  let activeDir = initialDir;
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (pathname === "/api" || pathname.startsWith("/api/")) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not_found" }));
+      return;
+    }
+    const candidate = join(activeDir, pathname === "/" ? "index.html" : pathname.slice(1));
+    const isImmutable = pathname.startsWith("/assets/");
+    if (isImmutable && !existsSync(candidate)) {
+      res.writeHead(404, { "cache-control": "no-store", "content-type": "text/plain" });
+      res.end("Not Found");
+      return;
+    }
+    const filePath = existsSync(candidate) ? candidate : join(activeDir, "index.html");
+    res.writeHead(200, {
+      "cache-control": isImmutable ? "public, max-age=31536000, immutable" : "no-cache",
+      "content-type": CONTENT_TYPES[extname(filePath)] ?? "application/octet-stream",
+    });
+    res.end(readFileSync(filePath));
+  });
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP server address");
+  const { port } = address;
+  return {
+    origin: `http://localhost:${port}`,
+    switchTo(nextDir: string) {
+      activeDir = nextDir;
+    },
+    async close() {
+      await new Promise<void>((resolveClose, rejectClose) =>
+        server.close((error) => (error ? rejectClose(error) : resolveClose())),
+      );
+    },
+  };
+}
+
 test("production assets preserve CSP and API navigation reaches the Worker", async ({
   page,
   request,
@@ -150,4 +241,169 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
     await apiPage.close();
   }
   await context.setOffline(false);
+});
+
+test("PWA cache generation update evicts old synthetic cache, switches controller, applies new CSS, and unlocks offline", async ({
+  browser,
+}) => {
+  test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
+  const currentClientDir = resolvePath("apps/web/dist/client");
+  const { previousDir, currentStylesPath, legacyStylesPath } =
+    createSyntheticPreviousGeneration(currentClientDir);
+  const server = await startSwitchableStaticServer(previousDir);
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    await page.goto(server.origin);
+    await passkey(page, true);
+    await chooseLocalVault(page);
+    await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+    await expect(page.locator(".bn-editor")).toBeVisible();
+    await page.getByLabel("ページタイトル").fill("PWA update profile note");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller)
+        await new Promise<void>((resolveReady) =>
+          navigator.serviceWorker.addEventListener("controllerchange", () => resolveReady(), {
+            once: true,
+          }),
+        );
+    });
+    const oldCaches = await page.evaluate(() => caches.keys());
+    expect(oldCaches).toHaveLength(1);
+    const oldCacheName = requireValue(oldCaches[0]);
+    expect(oldCacheName).toMatch(/^veylo-shell-[0-9a-f]{16}$/u);
+    const oldCssState = await page.evaluate(() => ({
+      generation: getComputedStyle(document.documentElement)
+        .getPropertyValue("--veylo-pwa-css-generation")
+        .trim(),
+      stylesheets: [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].map(
+        (link) => new URL(link.href).pathname,
+      ),
+    }));
+    expect(oldCssState.generation).toBe("legacy");
+    expect(oldCssState.stylesheets).toContain(legacyStylesPath);
+
+    await page.getByRole("button", { name: "ロック", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+    ).toBeVisible();
+
+    server.switchTo(currentClientDir);
+    await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (!registration) throw new Error("Expected an active service worker registration");
+      const updateFound = new Promise<ServiceWorker>((resolveFound, rejectFound) => {
+        if (registration.installing) {
+          resolveFound(registration.installing);
+          return;
+        }
+        if (registration.waiting) {
+          resolveFound(registration.waiting);
+          return;
+        }
+        registration.addEventListener(
+          "updatefound",
+          () => {
+            if (registration.installing) resolveFound(registration.installing);
+            else rejectFound(new Error("updatefound fired without an installing worker"));
+          },
+          { once: true },
+        );
+      });
+      await registration.update();
+      const nextWorker = await updateFound;
+      if (nextWorker.state === "redundant")
+        throw new Error("Updated service worker became redundant during install");
+      if (nextWorker.state !== "installed" && nextWorker.state !== "activated") {
+        await new Promise<void>((resolveInstalled, rejectInstalled) => {
+          const onStateChange = () => {
+            if (nextWorker.state === "installed" || nextWorker.state === "activated") {
+              nextWorker.removeEventListener("statechange", onStateChange);
+              resolveInstalled();
+            } else if (nextWorker.state === "redundant") {
+              nextWorker.removeEventListener("statechange", onStateChange);
+              rejectInstalled(new Error("Updated service worker became redundant before install"));
+            }
+          };
+          nextWorker.addEventListener("statechange", onStateChange);
+          onStateChange();
+        });
+      }
+    });
+    // Release the old controlled client without destroying the virtual WebAuthn authenticator.
+    await page.goto("about:blank");
+    await page.goto(server.origin);
+    await expect(
+      page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+    ).toBeVisible();
+    await page.evaluate(async (evictedCache) => {
+      const registration = await navigator.serviceWorker.ready;
+      const worker = registration.installing ?? registration.waiting ?? registration.active;
+      if (!worker) throw new Error("Expected an updated service worker");
+      await new Promise<void>((resolveActivated, rejectActivated) => {
+        const onChange = () => {
+          if (worker.state === "redundant") {
+            cleanup();
+            rejectActivated(new Error("Updated service worker became redundant during activation"));
+          } else if (
+            worker.state === "activated" &&
+            navigator.serviceWorker.controller === worker
+          ) {
+            cleanup();
+            resolveActivated();
+          }
+        };
+        const cleanup = () => {
+          worker.removeEventListener("statechange", onChange);
+          navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+        };
+        worker.addEventListener("statechange", onChange);
+        navigator.serviceWorker.addEventListener("controllerchange", onChange);
+        onChange();
+      });
+      if (registration.active !== worker || registration.waiting)
+        throw new Error("Updated service worker is not the active generation");
+      const names = await caches.keys();
+      if (names.includes(evictedCache))
+        throw new Error(`Expected old cache ${evictedCache} to be deleted after activation`);
+    }, oldCacheName);
+
+    const newCaches = await page.evaluate(() => caches.keys());
+    expect(newCaches).toHaveLength(1);
+    const newCacheName = requireValue(newCaches[0]);
+    expect(newCacheName).toMatch(/^veylo-shell-[0-9a-f]{16}$/u);
+    expect(newCacheName).not.toBe(oldCacheName);
+
+    const newCssState = await page.evaluate(() => ({
+      generation: getComputedStyle(document.documentElement)
+        .getPropertyValue("--veylo-pwa-css-generation")
+        .trim(),
+      stylesheets: [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].map(
+        (link) => new URL(link.href).pathname,
+      ),
+    }));
+    expect(newCssState.generation).toBe("");
+    expect(newCssState.stylesheets).toContain(currentStylesPath);
+    expect(newCssState.stylesheets).not.toContain(legacyStylesPath);
+
+    await context.setOffline(true);
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+    ).toBeVisible();
+    await unlockPasskey(page);
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("PWA update profile note");
+    await expect(page.locator(".bn-editor")).toBeVisible();
+    await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
+    await expect(page.locator(".bn-editor .bn-block-content").first()).toHaveCSS(
+      "border-radius",
+      "4px",
+    );
+    await context.setOffline(false);
+  } finally {
+    await context.close();
+    await server.close();
+    rmSync(previousDir, { recursive: true, force: true });
+  }
 });

@@ -10,7 +10,7 @@ export function IconTooltip({ name, label }: { name: string; label: string }) {
       <TooltipAnchor
         store={tooltip}
         render={<button type="button" aria-label={label} />}
-        className={`icon-button ${iconStyles.iconButton}`}
+        className={iconStyles.iconButton}
         aria-label={label}
         onClick={tooltip.show}
       >
