@@ -29,7 +29,7 @@ import { run } from "@/ui/hooks/use-async-action";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
 import Sidebar from "@/ui/pages/sidebar.client";
-import { type Panel } from "@/ui/panel";
+import { type OpenPanel, type Panel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
@@ -43,7 +43,7 @@ import styles from "@/ui/workspaces/workspace.module.css";
 type WorkspaceProps = {
   dark: boolean;
   toggleDark: () => void;
-  panel: (panel: Panel) => void;
+  panel: OpenPanel;
 };
 
 const compactQuery = "(max-width: 960px)";
@@ -54,13 +54,14 @@ function useSidebarMenu() {
   const menuOpen = compact && open;
   const store = useDialogStore({ open: menuOpen, setOpen });
   const closeButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const media = window.matchMedia(compactQuery);
     const reset = () => setOpen(false);
     media.addEventListener("change", reset);
     return () => media.removeEventListener("change", reset);
   }, []);
-  return { compact, menuOpen, store, closeButton };
+  return { compact, menuOpen, store, closeButton, menuButton };
 }
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
@@ -73,7 +74,7 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   };
   const openPanel = (next: Panel) => {
     menu.store.hide();
-    panel(next);
+    panel(next, menu.menuOpen ? menu.menuButton : undefined);
   };
   const followLink = usePageLinks(choose);
   const reviewRotation = () => panel("rotation");
@@ -85,9 +86,13 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
 export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
   const { sidebar, menu, choose, openPanel, followLink, reviewRotation, style } =
     useWorkspaceLayout(panel);
-  const { compact, menuOpen, store, closeButton } = menu;
+  const { compact, menuOpen, store, closeButton, menuButton } = menu;
   const menuTrigger = compact && (
-    <DialogDisclosure store={store} render={<IconButton name="menu" label="メニュー" />} />
+    <DialogDisclosure
+      store={store}
+      ref={menuButton}
+      render={<IconButton name="menu" label="メニュー" />}
+    />
   );
   return (
     <div className={styles.workspace} data-testid="workspace" style={style}>
