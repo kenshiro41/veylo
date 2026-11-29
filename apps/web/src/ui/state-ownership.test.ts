@@ -16,6 +16,7 @@ import {
 } from "@/application/vault.client";
 import { routeTree } from "@/routeTree.gen";
 import App, { RoutedApp } from "@/ui/app.client";
+import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import DeviceSettings from "@/ui/devices/devices.client";
 import Panels from "@/ui/panels.client";
 import type * as QueryClientModule from "@/ui/query-client";
@@ -137,7 +138,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   useVault.setState({ selected: item.id, session });
   const history = createMemoryHistory({ initialEntries: ["/"] });
   const router = createRouter({ routeTree, history });
-  const routerProps = { router, children: createElement(RoutedApp) };
+  const routerProps = { router, children: createElement(BrowserRuntimeOwner, null, createElement(RoutedApp)) };
   flushSync(() => root.render(createElement(RouterContextProvider, routerProps)));
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
   expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
@@ -196,7 +197,7 @@ it.each(["account", "device", "approval", "expired"] as const)(
       accountId: userA,
       session: { approved: true, userId: userA, deviceId: device1 },
     });
-    flushSync(() => root.render(createElement(App)));
+    flushSync(() => root.render(createElement(BrowserRuntimeOwner, null, createElement(App))));
     await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
     await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
     await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
@@ -239,7 +240,7 @@ it("evicts workspace member queries on workspace switch and gcTime: 0 dialog clo
     workspaceId: wsA.id,
     session: { ...testSession(), userId: bundle.id },
   });
-  flushSync(() => root.render(createElement(App)));
+  flushSync(() => root.render(createElement(BrowserRuntimeOwner, null, createElement(App))));
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "メンバー一覧を更新" })).toBeVisible();
   await expect.poll(() => captured.client?.getQueryCache().getAll().length).toBe(1);
