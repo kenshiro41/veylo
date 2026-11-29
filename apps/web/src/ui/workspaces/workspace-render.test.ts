@@ -453,7 +453,7 @@ it("restores focus only when a focused breadcrumb disappears from a surviving na
     await userEvent.keyboard("{Tab}");
     await expect.element(ancestor).toHaveFocus();
     flushSync(() => useVault.setState({ items: [{ ...child, parentId: null }] }));
-    const current = nav.getByText("Current", { exact: true });
+    const current = nav.getByRole("list").getByText("Current", { exact: true });
     await expect.element(current).toHaveFocus();
 
     outside.focus();
