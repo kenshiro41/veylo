@@ -109,3 +109,29 @@ test("tag catalog adds comma-separated tags and retains options when selection c
   await added.click();
   await expect(trigger).toHaveAccessibleName("タグ 仕事, 調査, 新規");
 });
+
+test("notice variants preserve announcement semantics", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-notice--error");
+  await expect(page.getByRole("alert")).toHaveText("処理に失敗しました。");
+  await checkAccessibility(page);
+  await page.goto("/iframe.html?id=primitives-notice--success");
+  await expect(page.getByRole("status")).toHaveText("保存しました。");
+  await checkAccessibility(page);
+  await page.goto("/iframe.html?id=primitives-notice--default");
+  await expect(page.getByText("接続状態を確認してください。")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("disclosure opens and closes with the keyboard", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-disclosure--default");
+  const summary = page.getByText("詳細設定", { exact: true });
+  const content = page.getByText("詳細情報の例");
+  await expect(content).toBeHidden();
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(content).toBeVisible();
+  await expect(summary).toBeFocused();
+  await checkAccessibility(page);
+  await page.keyboard.press("Space");
+  await expect(content).toBeHidden();
+});

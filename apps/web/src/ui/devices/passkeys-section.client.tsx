@@ -10,7 +10,9 @@ import {
 } from "@/application/vault.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
+import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type PasskeySummary } from "@veylo/shared";
@@ -55,7 +57,7 @@ function RecoveryConfirmation({
         />
       </Field>
       <Button label={label} type="submit" variant="primary" busy={busy} disabled={disabled} />
-      {message && <output className={styles.success}>{message}</output>}
+      {message && <Notice variant="success">{message}</Notice>}
     </form>
   );
 }
@@ -166,7 +168,7 @@ function SparePasskeyForm({ disabled }: { disabled: boolean }) {
         />
       </Field>
       <Button label="予備のパスキーを登録" type="submit" busy={busy} disabled={disabled} />
-      {message && <output className={styles.success}>{message}</output>}
+      {message && <Notice variant="success">{message}</Notice>}
     </form>
   );
 }
@@ -181,35 +183,32 @@ export function PasskeySettings({
   const hasAccess = useVault((state) => !!state.bundle?.passkeyAccess);
   const hasRecoveryKey = useVault((state) => state.session?.hasRecoveryKey);
   return (
-    <details className={styles.disclosure}>
-      <summary>パスキーを管理</summary>
+    <Disclosure summary="パスキーを管理">
       {hasAccess ? (
         <>
           <SparePasskeyForm disabled={busy} />
           {hasRecoveryKey === false && (
-            <details className={styles.disclosure}>
-              <summary>全端末喪失時の復旧を有効化</summary>
+            <Disclosure summary="全端末喪失時の復旧を有効化">
               <RecoveryConfirmation
                 label="復旧用認証鍵を登録"
                 action={registerRecoveryKey}
                 success="復旧用認証鍵を登録しました"
               />
-            </details>
+            </Disclosure>
           )}
-          <details className={styles.disclosure}>
-            <summary>登録済みのパスキーに保管庫の解除を追加</summary>
+          <Disclosure summary="登録済みのパスキーに保管庫の解除を追加">
             <RecoveryConfirmation
               label="このパスキーで解除できるようにする"
               action={migrateToPasskey}
               success="パスキーで解除できます"
             />
-          </details>
+          </Disclosure>
         </>
       ) : (
         <Button label="予備のパスキーを登録" busy={busy} onClick={registerSpare} />
       )}
       <RegisteredPasskeys />
-    </details>
+    </Disclosure>
   );
 }
 
@@ -288,8 +287,7 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
   const model = useLocalPasskeyManager();
   const isBusy = busy || model.busy;
   return (
-    <details className={styles.disclosure}>
-      <summary>この端末のパスキーを管理</summary>
+    <Disclosure summary="この端末のパスキーを管理">
       <form onSubmit={model.submit}>
         <Field label="パスキー名（任意）">
           <input
@@ -310,7 +308,7 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
           />
         </Field>
         <Button label="予備のパスキーを追加" type="submit" busy={isBusy} />
-        {model.message && <output className={styles.success}>{model.message}</output>}
+        {model.message && <Notice variant="success">{model.message}</Notice>}
       </form>
       {!model.rows ? (
         <div className={styles.actions}>
@@ -332,6 +330,6 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
           ))}
         </ul>
       )}
-    </details>
+    </Disclosure>
   );
 }
