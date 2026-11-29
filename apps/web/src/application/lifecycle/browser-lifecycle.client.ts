@@ -34,7 +34,7 @@ const leaving = (event: BeforeUnloadEvent) => {
   if (!useVault.getState().unsaved) return;
   event.preventDefault();
 };
-// Lock only this tab on pagehide/BFCache restore so reloading/closing a background tab never locks another open tab.
+// Lock only this tab on pagehide/freeze/BFCache restore so reloading, freezing, or closing a background tab never locks another open tab.
 const hide = () => run(() => lockVault(false, false));
 function initializeBrowserApp() {
   run(initialize);
@@ -101,6 +101,7 @@ export function subscribeBrowserLifecycle() {
   window.addEventListener("keydown", activity);
   window.addEventListener("focus", expired);
   document.addEventListener("visibilitychange", visibility);
+  document.addEventListener("freeze", hide);
   window.addEventListener("pagehide", hide);
   window.addEventListener("pageshow", show);
   window.addEventListener("online", resume);
@@ -114,6 +115,7 @@ export function subscribeBrowserLifecycle() {
     window.removeEventListener("keydown", activity);
     window.removeEventListener("focus", expired);
     document.removeEventListener("visibilitychange", visibility);
+    document.removeEventListener("freeze", hide);
     window.removeEventListener("pagehide", hide);
     window.removeEventListener("pageshow", show);
     window.removeEventListener("online", resume);

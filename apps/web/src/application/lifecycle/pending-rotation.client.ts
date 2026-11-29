@@ -47,22 +47,34 @@ export function isDefiniteRotationRejection(error: unknown): boolean {
   );
 }
 
+async function fenceRemoteKeys(
+  baseVersion: number,
+  assertSameScope: () => void,
+  signal?: AbortSignal,
+): Promise<KeyResponse> {
+  try {
+    const remote = await api.v1.keys.fence({ baseVersion }, signal);
+    assertSameScope();
+    if (signal?.aborted) throw new Error("保管庫はロックされています");
+    if (remote.version <= baseVersion) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+    return remote;
+  } catch (error) {
+    assertSameScope();
+    if (signal?.aborted) throw new Error("保管庫はロックされています", { cause: error });
+    throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE, { cause: error });
+  }
+}
+
 export async function reconcilePendingRotation(
   store: LocalStore,
   connectKeys: (prefetched?: KeyResponse) => Promise<void>,
   assertSameScope: () => void,
+  signal?: AbortSignal,
 ) {
   const pending = await readPendingRotation(store);
   if (!pending) return;
   if (!navigator.onLine) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
-  let remote: KeyResponse;
-  try {
-    remote = await api.v1.keys.fence({ baseVersion: pending.baseVersion });
-  } catch {
-    throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
-  }
-  assertSameScope();
-  if (remote.version <= pending.baseVersion) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  const remote = await fenceRemoteKeys(pending.baseVersion, assertSameScope, signal);
   try {
     await connectKeys(remote);
   } catch {
@@ -70,6 +82,35 @@ export async function reconcilePendingRotation(
   }
   assertSameScope();
   if (await readPendingRotation(store)) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+}
+
+export async function reconcilePendingRotationUnderLock(
+  store: LocalStore,
+  epoch: number,
+  actions: {
+    runLifecycleTransition: (
+      epoch: number,
+      work: (context: { signal: AbortSignal }) => Promise<void>,
+    ) => Promise<void>;
+    acquireEditor: (epoch: number) => Promise<symbol | null>;
+    releaseEditor: (owner?: symbol) => Promise<void>;
+    connectKeys: (prefetched?: KeyResponse) => Promise<void>;
+  },
+  assertSameScope: () => void,
+) {
+  if (!(await readPendingRotation(store))) return;
+  await actions.runLifecycleTransition(epoch, async ({ signal }) => {
+    assertSameScope();
+    let lockOwner: symbol | null = null;
+    try {
+      lockOwner = await actions.acquireEditor(epoch);
+      assertSameScope();
+      if (signal.aborted) throw new Error("保管庫はロックされています");
+      await reconcilePendingRotation(store, actions.connectKeys, assertSameScope, signal);
+    } finally {
+      if (lockOwner) await actions.releaseEditor(lockOwner);
+    }
+  });
 }
 
 export async function dispatchTrackedKeyUpdate(params: {

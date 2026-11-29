@@ -1698,3 +1698,70 @@ it("prevents a delayed 4xx from a canceled rotate from deleting a newer operatio
     resetPasskey();
   }
 });
+
+function parseBaseVersion(body: BodyInit | null | undefined) {
+  if (typeof body !== "string") return -1;
+  const match = /"baseVersion":(\d+)/.exec(body);
+  return match ? Number(match[1]) : -1;
+}
+
+it("does not dispatch POST /api/keys/fence when another context holds veylo-editor during an in-flight rotation", async () => {
+  const recovery = await createOpenedLocalVault();
+  const store = requireValue(activeStore());
+  const bundle = requireValue(await store.bundle());
+  const vaultId = bundle.vaults[0].id;
+  await lockVault();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+  let fenceCalls = 0;
+  let serverVersion = 1;
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = requestPath(input);
+      if (path === "/api/keys/fence" && init?.method === "POST") {
+        fenceCalls++;
+        serverVersion++;
+        return Response.json({ bundle, version: serverVersion });
+      }
+      if (path === "/api/keys" && init?.method === "POST") {
+        if (parseBaseVersion(init.body) !== serverVersion) {
+          return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+        }
+        serverVersion++;
+        return Response.json({ version: serverVersion });
+      }
+      return originalFetch(input, init);
+    }),
+  );
+
+  // Context A legitimately holds veylo-editor, persists pendingRotation, and has POST /api/keys in flight.
+  const external = holdExternalEditorLock();
+  await external.acquired;
+  try {
+    await writePendingRotation(store, {
+      operationId: "context-a-active-rotate",
+      baseVersion: 1,
+      vaultId,
+      nextKeyVersion: 2,
+      nextAccessKeyVersion: 2,
+    });
+
+    // Context B tries to unlock while Context A holds the lock -> must fail with EDITOR_LOCK_HELD_MESSAGE without fencing.
+    await expect(openVault(recovery)).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(fenceCalls).toBe(0);
+
+    // Context A's in-flight POST /api/keys succeeds cleanly with baseVersion=1 (no KEY_CONFLICT).
+    const response = await fetch("/api/keys", {
+      method: "POST",
+      body: JSON.stringify({ baseVersion: 1, bundle }),
+    });
+    expect(response.status).toBe(200);
+    expect(serverVersion).toBe(2);
+  } finally {
+    vi.unstubAllGlobals();
+    external.release();
+    await external.done;
+  }
+});

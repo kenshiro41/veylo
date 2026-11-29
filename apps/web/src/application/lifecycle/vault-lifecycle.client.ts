@@ -11,7 +11,7 @@ import { loadApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   PENDING_ROTATION_UNVERIFIED_MESSAGE,
   readPendingRotation,
-  reconcilePendingRotation,
+  reconcilePendingRotationUnderLock,
 } from "@/application/lifecycle/pending-rotation.client";
 import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
@@ -236,7 +236,7 @@ export class VaultLifecycle {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     this.actions().assertNotLocked(epoch);
-    await reconcilePendingRotation(store, this.actions().connectKeys, () =>
+    await reconcilePendingRotationUnderLock(store, epoch, this.actions(), () =>
       this.assertSameScope(epoch, accountEpoch),
     );
     const pending = await this.openTarget(store, approval);

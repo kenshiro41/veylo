@@ -214,6 +214,12 @@ it.each(["pagehide", "pageshow"])(
     listeners.mockRestore();
   },
 );
+it("locks only the current tab on document freeze without broadcasting", async () => {
+  mount();
+  document.dispatchEvent(new Event("freeze"));
+  await Promise.resolve();
+  expect(vault.lock).toHaveBeenCalledExactlyOnceWith(false, false);
+});
 it("respects configurable idle lock minutes, falls back safely on invalid storage, and reacts to cross-tab changes", async () => {
   localStorage.setItem(AUTO_LOCK_STORAGE_KEY, "999");
   expect(readAutoLockMinutes()).toBe(5);
