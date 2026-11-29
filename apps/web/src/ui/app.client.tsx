@@ -255,6 +255,8 @@ function AppShell() {
     dark,
     toggleDark,
     setPanel,
+    openPanel,
+    finalFocus,
     phase,
     panel,
     panelKey,
