@@ -1,21 +1,25 @@
-import { createContext, type ReactNode, useContext, useEffect, useRef } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 
 type StartRuntime = () => () => void;
 const RuntimeContext = createContext<((start: StartRuntime) => void) | null>(null);
 
-export function BrowserRuntimeOwner({ children }: { children: ReactNode }) {
-  const stop = useRef<(() => void) | null>(null);
-  const activate = (start: StartRuntime) => {
-    stop.current ??= start();
-  };
-  useEffect(
-    () => () => {
-      stop.current?.();
-      stop.current = null;
+function createRuntimeOwner() {
+  let stop: (() => void) | null = null;
+  return {
+    activate(start: StartRuntime) {
+      stop ??= start();
     },
-    [],
-  );
-  return <RuntimeContext value={activate}>{children}</RuntimeContext>;
+    dispose() {
+      stop?.();
+      stop = null;
+    },
+  };
+}
+
+export function BrowserRuntimeOwner({ children }: { children: ReactNode }) {
+  const [owner] = useState(createRuntimeOwner);
+  useEffect(() => owner.dispose, [owner]);
+  return <RuntimeContext value={owner.activate}>{children}</RuntimeContext>;
 }
 
 export function useStartBrowserRuntime(start: StartRuntime) {
