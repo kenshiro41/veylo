@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ChangeEvent, type SubmitEvent, useState } from "react";
+import { type ChangeEvent, type SubmitEvent, useId, useState } from "react";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   approveDevice,
@@ -276,30 +276,30 @@ function usePendingDeviceOption(id: string, onSelect: (id: string) => void) {
 
 function PendingDeviceOption({
   device,
+  name,
   selected,
   onSelect,
 }: {
   device: Device;
+  name: string;
   selected: boolean;
   onSelect: (id: string) => void;
 }) {
   const handleSelect = usePendingDeviceOption(device.id, onSelect);
   return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      className={
-        selected
-          ? `${deviceStyles.pendingOption} ${deviceStyles.pendingOptionActive}`
-          : deviceStyles.pendingOption
-      }
-      onClick={handleSelect}
-    >
+    <label className={deviceStyles.pendingOption}>
+      <input
+        type="radio"
+        name={name}
+        value={device.id}
+        checked={selected}
+        onChange={handleSelect}
+      />
       <strong>{device.name}</strong>
       <small>
         {device.id.slice(0, 8)} · {new Date(device.createdAt).toLocaleString("ja-JP")}
       </small>
-    </button>
+    </label>
   );
 }
 
@@ -312,6 +312,7 @@ export function PendingApprovalModal({
   isLoading: boolean;
   close: () => void;
 }) {
+  const pickerName = useId();
   const { selected, confirmation, setConfirmation, selectDevice, rejected, markRejected } =
     usePendingApprovalModal(pendingDevices);
 
@@ -332,6 +333,7 @@ export function PendingApprovalModal({
                 <PendingDeviceOption
                   key={device.id}
                   device={device}
+                  name={pickerName}
                   selected={selected.id === device.id}
                   onSelect={selectDevice}
                 />
