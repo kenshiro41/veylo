@@ -1,4 +1,14 @@
-import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ariakit/react";
+import {
+  Dialog,
+  DialogDisclosure,
+  DialogDismiss,
+  FocusTrapRegion,
+  Popover,
+  PopoverDisclosure,
+  PopoverDismiss,
+  PopoverProvider,
+  useDialogStore,
+} from "@ariakit/react";
 import { shallow } from "@tanstack/react-store";
 import {
   type CSSProperties,
@@ -36,28 +46,21 @@ type WorkspaceProps = {
   panel: (panel: Panel) => void;
 };
 
+const compactQuery = "(max-width: 960px)";
+
 function useSidebarMenu() {
-  const compact = useMediaQuery("(max-width: 960px)");
+  const compact = useMediaQuery(compactQuery);
   const [open, setOpen] = useState(false);
   const menuOpen = compact && open;
-  const menuButton = useRef<HTMLButtonElement>(null);
+  const store = useDialogStore({ open: menuOpen, setOpen });
   const closeButton = useRef<HTMLButtonElement>(null);
-  const closeMenu = () => setOpen(false);
-  const openMenu = () => setOpen(true);
   useEffect(() => {
-    if (!menuOpen) return;
-    const trigger = menuButton.current;
-    closeButton.current?.focus();
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setOpen(false);
-    };
-    window.addEventListener("keydown", dismiss);
-    return () => {
-      window.removeEventListener("keydown", dismiss);
-      if (document.activeElement === document.body) trigger?.focus({ preventScroll: true });
-    };
-  }, [menuOpen]);
-  return { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu };
+    const media = window.matchMedia(compactQuery);
+    const reset = () => setOpen(false);
+    media.addEventListener("change", reset);
+    return () => media.removeEventListener("change", reset);
+  }, []);
+  return { compact, menuOpen, store, closeButton };
 }
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
@@ -66,10 +69,10 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   const choose = (item: Item) => {
     window.dispatchEvent(new Event("veylo:flush"));
     useVault.setState({ selected: item.id });
-    menu.closeMenu();
+    menu.store.hide();
   };
   const openPanel = (next: Panel) => {
-    menu.closeMenu();
+    menu.store.hide();
     panel(next);
   };
   const followLink = usePageLinks(choose);
@@ -82,46 +85,42 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
 export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
   const { sidebar, menu, choose, openPanel, followLink, reviewRotation, style } =
     useWorkspaceLayout(panel);
-  const { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu } = menu;
+  const { compact, menuOpen, store, closeButton } = menu;
   const menuTrigger = compact && (
-    <IconButton
-      ref={menuButton}
-      name="menu"
-      label="メニュー"
-      aria-controls="workspace-sidebar"
-      aria-expanded={menuOpen}
-      onClick={openMenu}
-    />
+    <DialogDisclosure store={store} render={<IconButton name="menu" label="メニュー" />} />
   );
   return (
     <div className={styles.workspace} data-testid="workspace" style={style}>
-      <aside
-        id="workspace-sidebar"
+      <Dialog
+        store={store}
+        render={<aside />}
+        role={compact ? "dialog" : "complementary"}
+        aria-label="サイドバー"
         data-testid="sidebar"
-        className={`${styles.sidebar} ${menuOpen ? styles.sidebarShown : ""}`}
+        className={styles.sidebar}
+        modal={compact}
+        portal={false}
+        alwaysVisible={!compact}
+        unmountOnHide={false}
+        focusable={compact}
+        autoFocusOnShow={compact}
+        autoFocusOnHide={compact}
+        initialFocus={closeButton}
+        backdrop={compact && <div className={styles.sidebarBackdrop} />}
       >
-        <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
-          {menuOpen ? (
-            <IconButton
-              ref={closeButton}
-              name="close"
-              label="メニューを閉じる"
-              onClick={closeMenu}
-            />
-          ) : null}
-        </Sidebar>
-      </aside>
+        <FocusTrapRegion enabled={menuOpen} className={styles.sidebarContent}>
+          <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
+            {compact && (
+              <DialogDismiss
+                ref={closeButton}
+                render={<IconButton name="close" label="メニューを閉じる" />}
+              />
+            )}
+          </Sidebar>
+        </FocusTrapRegion>
+      </Dialog>
       {!compact && <SidebarResize {...sidebar} />}
-      {menuOpen && (
-        <button
-          type="button"
-          className={styles.sidebarBackdrop}
-          aria-hidden="true"
-          tabIndex={-1}
-          onClick={closeMenu}
-        />
-      )}
-      <main className={styles.main} inert={menuOpen} onClickCapture={followLink}>
+      <main className={styles.main} onClickCapture={followLink}>
         <WorkspaceDocument
           compact={compact}
           menuTrigger={menuTrigger}
