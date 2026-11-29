@@ -190,9 +190,7 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
       <ol className={styles.list}>
         {path.slice(0, -1).map((page, i) => {
           if (start > 0 && i === (root ? 1 : 0))
-            return (
-              <OverflowCrumb key="overflow" path={path} navigate={navigate} />
-            );
+            return <OverflowCrumb key="overflow" path={path} navigate={navigate} />;
           if (i < start && !(root && i === 0)) return null;
           return <ParentCrumb key={page.id} page={page} navigate={navigate} />;
         })}
