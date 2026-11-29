@@ -13,6 +13,7 @@ import { shallow } from "@tanstack/react-store";
 import {
   type CSSProperties,
   type ReactNode,
+  type RefObject,
   useEffect,
   useRef,
   useState,
@@ -44,6 +45,7 @@ type WorkspaceProps = {
   dark: boolean;
   toggleDark: () => void;
   panel: OpenPanel;
+  navigationFocus?: RefObject<HTMLButtonElement | null>;
 };
 
 const compactQuery = "(max-width: 960px)";
@@ -54,14 +56,13 @@ function useSidebarMenu() {
   const menuOpen = compact && open;
   const store = useDialogStore({ open: menuOpen, setOpen });
   const closeButton = useRef<HTMLButtonElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const media = window.matchMedia(compactQuery);
     const reset = () => setOpen(false);
     media.addEventListener("change", reset);
     return () => media.removeEventListener("change", reset);
   }, []);
-  return { compact, menuOpen, store, closeButton, menuButton };
+  return { compact, menuOpen, store, closeButton };
 }
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
@@ -74,7 +75,7 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   };
   const openPanel = (next: Panel) => {
     menu.store.hide();
-    panel(next, menu.menuOpen ? menu.menuButton : undefined);
+    panel(next, menu.menuOpen || next === "settings" ? "workspace-navigation" : undefined);
   };
   const followLink = usePageLinks(choose);
   const reviewRotation = () => panel("rotation");
@@ -83,14 +84,14 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   };
   return { sidebar, menu, choose, openPanel, followLink, reviewRotation, style };
 }
-export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
+export default function Workspace({ dark, toggleDark, panel, navigationFocus }: WorkspaceProps) {
   const { sidebar, menu, choose, openPanel, followLink, reviewRotation, style } =
     useWorkspaceLayout(panel);
-  const { compact, menuOpen, store, closeButton, menuButton } = menu;
+  const { compact, menuOpen, store, closeButton } = menu;
   const menuTrigger = compact && (
     <DialogDisclosure
       store={store}
-      ref={menuButton}
+      ref={navigationFocus}
       render={<IconButton name="menu" label="メニュー" />}
     />
   );
@@ -103,6 +104,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
       >
         <Dialog
           store={store}
+          id="workspace-sidebar"
           role={compact ? "dialog" : "presentation"}
           aria-label={compact ? "サイドバー" : undefined}
           data-testid="sidebar"
@@ -118,7 +120,13 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
           backdrop={compact && <div className={styles.sidebarBackdrop} />}
         >
           <FocusTrapRegion enabled={menuOpen} className={styles.sidebarContent}>
-            <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
+            <Sidebar
+              choose={choose}
+              panel={openPanel}
+              dark={dark}
+              toggleDark={toggleDark}
+              settingsRef={compact ? undefined : navigationFocus}
+            >
               {compact && (
                 <DialogDismiss
                   ref={closeButton}
@@ -156,7 +164,7 @@ function WorkspaceDocument({
   dark,
   reviewRotation,
   choose,
-}: Omit<WorkspaceProps, "toggleDark"> & {
+}: Omit<WorkspaceProps, "toggleDark" | "navigationFocus"> & {
   compact: boolean;
   menuTrigger: ReactNode;
   reviewRotation: () => void;
