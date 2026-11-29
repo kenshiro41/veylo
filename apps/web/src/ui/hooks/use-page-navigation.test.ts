@@ -210,7 +210,11 @@ it("preserves an unmatched URL reached during a workspace switch", async () => {
   const pending = Promise.withResolvers<void>();
   navigation.switchWorkspace.mockImplementation(async () => {
     await pending.promise;
-    useVault.setState({ workspaceId: otherWorkspaceId, selected: first.id, items: [first, second] });
+    useVault.setState({
+      workspaceId: otherWorkspaceId,
+      selected: first.id,
+      items: [first, second],
+    });
   });
   mount(path(first.id));
   history.push(path(second.id, otherWorkspaceId));
