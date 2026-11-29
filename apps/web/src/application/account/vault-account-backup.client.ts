@@ -38,9 +38,15 @@ export class VaultAccountBackup {
     );
   };
 
-  private async cleanupOwnedStore(openedNewStore?: LocalStore, createdNewDbId?: string) {
+  private async cleanupOwnedStore(
+    openedNewStore: LocalStore | undefined,
+    createdNewDbId: string | undefined,
+    lockOwner: symbol | null,
+  ) {
     if (openedNewStore && this.runtime.store === openedNewStore) this.runtime.closeStore();
-    if (createdNewDbId) await deleteAccountStore(createdNewDbId).catch(() => {});
+    if (createdNewDbId && this.actions().holdsEditorLock(lockOwner)) {
+      await deleteAccountStore(createdNewDbId).catch(() => {});
+    }
   }
 
   private async openRestoreStore(existingStore: LocalStore | null, accountId: string) {
@@ -78,7 +84,7 @@ export class VaultAccountBackup {
   }) {
     const { epoch, openedNewStore, createdNewDbId, startedOpen, lockOwner, existingStore } = params;
     params.restoredKeys.clear();
-    await this.cleanupOwnedStore(openedNewStore, createdNewDbId);
+    await this.cleanupOwnedStore(openedNewStore, createdNewDbId, lockOwner);
     if (epoch !== this.runtime.lockGeneration) return;
     if (startedOpen || lockOwner) {
       this.runtime.keys.clear();
@@ -113,34 +119,9 @@ export class VaultAccountBackup {
         this.actions().assertNotLocked(epoch);
         lockOwner = await this.actions().acquireEditor(epoch);
         this.actions().assertNotLocked(epoch);
-        const target = await this.openRestoreStore(existingStore, data.bundle.id);
-        openedNewStore = target.openedNewStore;
-        createdNewDbId = target.createdNewDbId;
-        this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
-        await restoreMissing(target.store, data);
-        if (openedNew) registerAccount(data.bundle.id, "local", true);
-        const targetBundle = existing ?? data.bundle;
-        const sealedVak = await this.sealRestoredVak(targetBundle, recoveryKey);
-        this.actions().assertNotLocked(epoch);
-        this.runtime.keys.clear();
-        this.runtime.sealedVak = sealedVak;
-        this.runtime.keys = restoredKeys;
-        this.runtime.generation++;
-        set({
-          bundle: targetBundle,
-          accountId: data.bundle.id,
-          accountKind: openedNew ? "local" : useVault.getState().accountKind,
-          hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
-          phase: "open",
-        });
-        await this.actions().loadWorkspaces();
-        await this.actions().refresh();
-        this.actions().assertNotLocked(epoch);
       } catch (error) {
         await this.resetFailedRestore({
           epoch,
-          openedNewStore,
-          createdNewDbId,
           startedOpen,
           lockOwner,
           existingStore,
@@ -148,6 +129,44 @@ export class VaultAccountBackup {
         });
         throw error;
       }
+      await this.runtime.trackStorageWork(async () => {
+        try {
+          const target = await this.openRestoreStore(existingStore, data.bundle.id);
+          openedNewStore = target.openedNewStore;
+          createdNewDbId = target.createdNewDbId;
+          this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
+          await restoreMissing(target.store, data);
+          if (openedNew) registerAccount(data.bundle.id, "local", true);
+          const targetBundle = existing ?? data.bundle;
+          const sealedVak = await this.sealRestoredVak(targetBundle, recoveryKey);
+          this.actions().assertNotLocked(epoch);
+          this.runtime.keys.clear();
+          this.runtime.sealedVak = sealedVak;
+          this.runtime.keys = restoredKeys;
+          this.runtime.generation++;
+          set({
+            bundle: targetBundle,
+            accountId: data.bundle.id,
+            accountKind: openedNew ? "local" : useVault.getState().accountKind,
+            hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
+            phase: "open",
+          });
+          await this.actions().loadWorkspaces();
+          await this.actions().refresh();
+          this.actions().assertNotLocked(epoch);
+        } catch (error) {
+          await this.resetFailedRestore({
+            epoch,
+            openedNewStore,
+            createdNewDbId,
+            startedOpen,
+            lockOwner,
+            existingStore,
+            restoredKeys,
+          });
+          throw error;
+        }
+      });
     });
   };
 }

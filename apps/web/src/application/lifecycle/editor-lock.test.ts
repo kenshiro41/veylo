@@ -380,16 +380,18 @@ it("waits for a canceled prior transition to finish rolling back before starting
   );
   await restoreStarted.promise;
 
-  // Advance generation via lockVault, then start a new-generation unlock while old restore is still unwinding.
-  await lockVault(false, false);
+  // Advance generation via lockVault while old restore is still mutating storage:
+  // veylo-editor must remain held (blocking external contexts) and new unlock must wait until rollback finishes.
+  const locking = lockVault(false, false);
   let newUnlockSettled = false;
   const newUnlock = openVault(recovery).then(() => (newUnlockSettled = true));
   await Promise.resolve();
   expect(newUnlockSettled).toBe(false);
+  expect(await isEditorLockAvailable()).toBe(false);
 
   restoreBlocked.resolve();
   expect(await failingRestore).toBeInstanceOf(Error);
-  await newUnlock;
+  await Promise.all([locking, newUnlock]);
 
   expect(useVault.getState().phase).toBe("open");
   expect(await isEditorLockAvailable()).toBe(false);
@@ -435,4 +437,92 @@ it("serializes key rotation with concurrent unlock so rotation rollback never co
 
   expect(useVault.getState().phase).toBe("open");
   expect(await isEditorLockAvailable()).toBe(false);
+});
+
+it("keeps veylo-editor held during newly-created DB rollback when lockVault interrupts restore", async () => {
+  const recovery = await createOpenedLocalVault();
+  const accountId = requireValue(useVault.getState().accountId);
+  const item = createItem();
+  item.title = "fresh restore item";
+  await save(item);
+  const exported = await backup(recovery);
+
+  // Start from an empty browser with no DB for this accountId.
+  await lockVault(false, false);
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  expect(await accountStoreExists(accountId)).toBe(false);
+
+  // Pause inside crypto.subtle.generateKey (used by sealRuntimeVak after restoreMissing + registerAccount)
+  // so lockVault interrupts restore right before commit while a newly created DB exists.
+  const sealStarted = createDeferred();
+  const sealGate = createDeferred();
+  const originalGenerateKey = crypto.subtle.generateKey.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "generateKey").mockImplementationOnce(async (...args) => {
+    sealStarted.resolve();
+    await sealGate.promise;
+    return originalGenerateKey(...args);
+  });
+
+  const interruptedRestore = restore(exported, recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await sealStarted.promise;
+
+  // lockVault cancels restore immediately, but MUST hold veylo-editor until deleteAccountStore rollback completes.
+  const locking = lockVault(false, false);
+  await Promise.resolve();
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  sealGate.resolve();
+  expect(await interruptedRestore).toBeInstanceOf(Error);
+  await locking;
+
+  expect(await isEditorLockAvailable()).toBe(true);
+  expect(await accountStoreExists(accountId)).toBe(false);
+});
+
+it("keeps openLocalPages inside the shared lifecycle transition so a delayed refresh failure never destroys a concurrent restore", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  item.title = "restored after failed refresh";
+  await save(item);
+  const exported = await backup(recovery);
+  await lockVault();
+
+  const store = requireValue(activeStore());
+  const refreshStarted = createDeferred();
+  const refreshGate = createDeferred();
+  const originalItemsByVault = store.itemsByVault.bind(store);
+  vi.spyOn(store, "itemsByVault").mockImplementationOnce((vaultId) =>
+    originalItemsByVault(vaultId).then(async () => {
+      refreshStarted.resolve();
+      await refreshGate.promise;
+      throw new Error("delayed refresh failure");
+    }),
+  );
+
+  const failingOpen = openVault(recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await refreshStarted.promise;
+
+  // Start restore at the same lock generation while openLocalPages is paused; restore must wait.
+  let restoreFinished = false;
+  const concurrentRestore = restore(exported, recovery).then(() => (restoreFinished = true));
+  await Promise.resolve();
+  expect(restoreFinished).toBe(false);
+
+  refreshGate.resolve();
+  expect(await failingOpen).toBeInstanceOf(Error);
+  await concurrentRestore;
+
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "restored after failed refresh",
+  );
 });

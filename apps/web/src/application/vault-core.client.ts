@@ -299,7 +299,7 @@ export class VaultCore {
         await this.runtime.locking.catch(() => {});
         continue;
       }
-      if (this.runtime.transition) {
+      if (this.runtime.transition?.epoch === epoch) {
         await this.runtime.transition.done.catch(() => {});
         continue;
       }
@@ -323,6 +323,7 @@ export class VaultCore {
     }
   };
   acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
+  holdsEditorLock = (owner: symbol | null) => this.editorLock.holdsOwner(owner);
   retainEditor = (epoch: number) => this.editorLock.retain(epoch);
   releaseEditor = (owner?: symbol) => this.editorLock.release(owner);
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");

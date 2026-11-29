@@ -184,6 +184,8 @@ export class VaultRuntime {
       : undefined;
   private writeChain = Promise.resolve();
   private writesSettled = true;
+  private activeStorageWork = 0;
+  private storageWorkDone = Promise.resolve();
   syncAgain = false;
   syncDone: Promise<void> | undefined;
   initializing: Promise<void> | undefined;
@@ -226,8 +228,34 @@ export class VaultRuntime {
   }
 
   get hasPendingWrites(): boolean {
-    return !this.writesSettled;
+    return !this.writesSettled || this.activeStorageWork > 0;
   }
+
+  trackStorageWork = <T>(work: () => Promise<T>): Promise<T> => {
+    this.activeStorageWork++;
+    const task = work();
+    const settled = (async () => {
+      try {
+        await task;
+      } catch {}
+    })();
+    const previous = this.storageWorkDone;
+    this.storageWorkDone = (async () => {
+      await Promise.all([previous, settled]);
+    })();
+    return task.finally(() => {
+      this.activeStorageWork--;
+    });
+  };
+
+  drainStorageWork = async (): Promise<void> => {
+    while (this.hasPendingWrites) {
+      const pendingWrites = this.writeChain;
+      const pendingStorage = this.storageWorkDone;
+      await Promise.all([pendingWrites.catch(() => {}), pendingStorage.catch(() => {})]);
+      if (pendingWrites === this.writeChain && pendingStorage === this.storageWorkDone) break;
+    }
+  };
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");

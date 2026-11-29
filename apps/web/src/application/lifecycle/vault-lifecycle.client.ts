@@ -262,36 +262,30 @@ export class VaultLifecycle {
     options: ActivationOptions,
   ) {
     const { epoch, accountEpoch } = options;
-    let lockOwner: symbol | null = null;
-    let committed = false;
     try {
-      committed = await this.actions().runLifecycleTransition(epoch, async () => {
+      await this.actions().runLifecycleTransition(epoch, async () => {
         if (accountEpoch !== this.runtime.accountGeneration)
           throw new Error("保管庫はロックされています");
         if (useVault.getState().phase === "open") {
           opened.clear();
-          return false;
+          return;
         }
-        lockOwner = await this.commitActivation(store, bundle, opened, options);
-        return true;
+        await this.performActivation(store, bundle, opened, options);
       });
     } catch (error) {
       opened.clear();
       throw error;
     }
-    if (!committed) return;
-    await this.openLocalPages(store, epoch, accountEpoch).catch((error: unknown) =>
-      this.handleActivationFailure(epoch, error, lockOwner),
-    );
   }
 
-  private async commitActivation(
+  private async performActivation(
     store: LocalStore,
     bundle: KeyBundle,
     opened: Unlocked,
     { pending, epoch, accountEpoch, sealedVak, approval }: ActivationOptions,
-  ): Promise<symbol | null> {
+  ) {
     let lockOwner: symbol | null = null;
+    let committedGeneration: number | undefined;
     try {
       lockOwner = await this.actions().acquireEditor(epoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
@@ -308,7 +302,7 @@ export class VaultLifecycle {
       this.actions().clearPendingPasskey();
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;
-      this.runtime.generation++;
+      committedGeneration = ++this.runtime.generation;
       set({
         bundle,
         phase: "open",
@@ -316,10 +310,10 @@ export class VaultLifecycle {
         error: "",
         syncStatus: "この端末に保存",
       });
-      return lockOwner;
+      await this.openLocalPages(store, epoch, accountEpoch);
     } catch (e) {
       opened.clear();
-      return await this.handleActivationFailure(epoch, e, lockOwner);
+      await this.handleActivationFailure(epoch, e, lockOwner, committedGeneration);
     }
   }
 
@@ -327,8 +321,11 @@ export class VaultLifecycle {
     epoch: number,
     error: unknown,
     lockOwner: symbol | null,
+    committedGeneration?: number,
   ): Promise<never> {
     if (epoch !== this.runtime.lockGeneration) throw error;
+    if (committedGeneration !== undefined && committedGeneration !== this.runtime.generation)
+      throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
@@ -365,11 +362,7 @@ export class VaultLifecycle {
   }
 
   private async drainAndFinishLock(keepEditor: boolean) {
-    while (this.runtime.hasPendingWrites) {
-      const pendingWrites = this.runtime.writes;
-      await pendingWrites.catch(() => {});
-      if (pendingWrites === this.runtime.writes) break;
-    }
+    await this.runtime.drainStorageWork();
     await this.finishLock(keepEditor);
   }
 

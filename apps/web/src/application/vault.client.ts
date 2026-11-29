@@ -158,6 +158,7 @@ const actions: VaultActions = {
   clearPages: coreActions.clearPages,
   runLifecycleTransition: coreActions.runLifecycleTransition,
   acquireEditor: coreActions.acquireEditor,
+  holdsEditorLock: coreActions.holdsEditorLock,
   retainEditor: coreActions.retainEditor,
   releaseEditor: coreActions.releaseEditor,
   personalVault: coreActions.personalVault,

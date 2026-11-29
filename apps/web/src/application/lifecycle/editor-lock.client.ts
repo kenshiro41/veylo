@@ -149,6 +149,11 @@ export class EditorLockManager {
     }
   };
 
+  holdsOwner = (owner: symbol | null): boolean =>
+    Boolean(
+      owner && this.runtime.editorLock.status === "held" && this.runtime.editorLock.owner === owner,
+    );
+
   retain = (epoch: number) => {
     if (this.runtime.editorLock.status === "held") {
       this.runtime.editorLock = { ...this.runtime.editorLock, epoch };

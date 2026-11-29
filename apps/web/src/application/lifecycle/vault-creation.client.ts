@@ -289,23 +289,24 @@ export class VaultCreation {
     };
   }
 
-  private async cleanupFailedCreation(params: {
-    epoch: number;
-    lockOwner: symbol | null;
-    createdKeys?: Unlocked;
-    page?: PageDocument;
-    openedNewStore?: LocalStore;
-    createdNewDbId?: string;
-  }) {
-    params.createdKeys?.clear();
-    params.page?.doc.destroy();
-    if (params.openedNewStore && this.runtime.store === params.openedNewStore) {
+  private async cleanupFailedCreation(
+    epoch: number,
+    lockOwner: symbol | null,
+    state: {
+      createdKeys?: Unlocked;
+      page?: PageDocument;
+      openedNewStore?: LocalStore;
+      createdNewDbId?: string;
+    },
+  ) {
+    state.createdKeys?.clear();
+    state.page?.doc.destroy();
+    if (state.openedNewStore && this.runtime.store === state.openedNewStore)
       this.runtime.closeStore();
-    }
-    if (params.createdNewDbId) await deleteAccountStore(params.createdNewDbId).catch(() => {});
-    if (params.epoch === this.runtime.lockGeneration && params.lockOwner) {
-      await this.actions().releaseEditor(params.lockOwner);
-    }
+    if (state.createdNewDbId && this.actions().holdsEditorLock(lockOwner))
+      await deleteAccountStore(state.createdNewDbId).catch(() => {});
+    if (epoch === this.runtime.lockGeneration && lockOwner)
+      await this.actions().releaseEditor(lockOwner);
   }
 
   private async createInitialVault(
@@ -324,55 +325,52 @@ export class VaultCreation {
     const epoch = this.runtime.lockGeneration;
     return this.actions().runLifecycleTransition(epoch, async () => {
       const lockOwner = await this.actions().acquireEditor(epoch);
-      let createdKeys: Unlocked | undefined;
-      let page: PageDocument | undefined;
-      let openedNewStore: LocalStore | undefined;
-      let createdNewDbId: string | undefined;
+      const state: {
+        createdKeys?: Unlocked;
+        page?: PageDocument;
+        openedNewStore?: LocalStore;
+        createdNewDbId?: string;
+      } = {};
+      let enteredStorage = false;
       try {
         await this.ensureNoExistingVault(epoch);
         const result = await prepare();
-        createdKeys = result.keys;
+        state.createdKeys = result.keys;
         this.actions().assertNotLocked(epoch);
-        const target = await this.openCreationStore(result.bundle.id);
-        openedNewStore = target.openedNewStore;
-        createdNewDbId = target.createdNewDbId;
-        this.runtime.crdt = await import("@/application/pages/page-crdt.client");
-        const workspaces = await this.actions().workspaceState(
-          result.bundle,
-          result.keys,
-          await this.actions().cachedWorkspaces(target.store),
-          { store: target.store },
-        );
-        const welcome = createWelcomePage();
-        const crdt = requireValue(this.runtime.crdt);
-        page = crdt.loadPage(welcome, welcome.id);
-        const vault = result.bundle.vaults[0];
-        const encrypted = await encryptPage(
-          requireValue(result.keys.get(vault.id)),
-          { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
-          crdt.snapshotPage(page),
-        );
-        this.actions().assertNotLocked(epoch);
-        await this.persistCreatedVault({
-          store: target.store,
-          bundle: result.bundle,
-          encrypted,
-          session: result.session,
-          devicePair: result.devicePair,
-          localPasskey: result.localPasskey,
-          accountLabel: result.accountLabel,
+        enteredStorage = true;
+        return await this.runtime.trackStorageWork(async () => {
+          try {
+            const target = await this.openCreationStore(result.bundle.id);
+            state.openedNewStore = target.openedNewStore;
+            state.createdNewDbId = target.createdNewDbId;
+            this.runtime.crdt = await import("@/application/pages/page-crdt.client");
+            const workspaces = await this.actions().workspaceState(
+              result.bundle,
+              result.keys,
+              await this.actions().cachedWorkspaces(target.store),
+              { store: target.store },
+            );
+            const welcome = createWelcomePage();
+            const crdt = requireValue(this.runtime.crdt);
+            const page = crdt.loadPage(welcome, welcome.id);
+            state.page = page;
+            const vault = result.bundle.vaults[0];
+            const encrypted = await encryptPage(
+              requireValue(result.keys.get(vault.id)),
+              { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
+              crdt.snapshotPage(page),
+            );
+            this.actions().assertNotLocked(epoch);
+            await this.persistCreatedVault({ store: target.store, encrypted, ...result });
+            this.actions().assertNotLocked(epoch);
+            return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
+          } catch (error) {
+            await this.cleanupFailedCreation(epoch, lockOwner, state);
+            throw error;
+          }
         });
-        this.actions().assertNotLocked(epoch);
-        return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
       } catch (error) {
-        await this.cleanupFailedCreation({
-          epoch,
-          lockOwner,
-          createdKeys,
-          page,
-          openedNewStore,
-          createdNewDbId,
-        });
+        if (!enteredStorage) await this.cleanupFailedCreation(epoch, lockOwner, state);
         throw error;
       }
     });

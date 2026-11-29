@@ -236,16 +236,18 @@ export class VaultRotation {
         });
         opened = res.opened;
         this.assertSameScope(epoch, accountEpoch);
-        await this.actions().saveKeyBundle(store, res.next, { version: res.version });
-        if (res.rotatedRecords) await saveLocalPasskeys(store, res.rotatedRecords);
         const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
-        await this.reencryptVaultItems({
-          store,
-          vaultId,
-          keyVersion: vault.keyVersion,
-          opened,
-          epoch,
-          accountEpoch,
+        await this.runtime.trackStorageWork(async () => {
+          await this.actions().saveKeyBundle(store, res.next, { version: res.version });
+          if (res.rotatedRecords) await saveLocalPasskeys(store, res.rotatedRecords);
+          await this.reencryptVaultItems({
+            store,
+            vaultId,
+            keyVersion: vault.keyVersion,
+            opened: requireValue(opened),
+            epoch,
+            accountEpoch,
+          });
         });
         this.assertSameScope(epoch, accountEpoch);
         completeRevocationRotation(followUp, confirmation, vault.keyVersion);
