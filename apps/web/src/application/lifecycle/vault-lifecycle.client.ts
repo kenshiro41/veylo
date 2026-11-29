@@ -265,7 +265,21 @@ export class VaultLifecycle {
       approval?: ApprovalCommit;
     },
   ) {
-    try {
+    const previousActivation = this.runtime.activating;
+    const activation = (async () => {
+      if (previousActivation && previousActivation.epoch === epoch) {
+        await previousActivation.promise.catch(() => {});
+      }
+      if (this.runtime.locking) {
+        await this.runtime.locking.catch(() => {});
+      }
+      this.actions().assertNotLocked(epoch);
+      if (accountEpoch !== this.runtime.accountGeneration)
+        throw new Error("保管庫はロックされています");
+      if (!pending && useVault.getState().phase === "open") {
+        opened.clear();
+        return;
+      }
       await this.actions().acquireEditor(epoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       if (pending) {
@@ -294,19 +308,26 @@ export class VaultLifecycle {
         syncStatus: "この端末に保存",
       });
       await this.openLocalPages(store, epoch, accountEpoch);
+    })();
+    const entry = { epoch, promise: activation };
+    this.runtime.activating = entry;
+    try {
+      await activation;
     } catch (e) {
       opened.clear();
-      this.handleActivationFailure(epoch, e);
+      await this.handleActivationFailure(epoch, e);
+    } finally {
+      if (this.runtime.activating === entry) this.runtime.activating = undefined;
     }
   }
 
-  private handleActivationFailure(epoch: number, error: unknown): never {
+  private async handleActivationFailure(epoch: number, error: unknown): Promise<never> {
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    this.actions().releaseEditor();
+    await this.actions().releaseEditor(epoch);
     set({
       phase: "locked",
       items: [],
@@ -345,23 +366,16 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
   }
 
-  lockVault = async (keepEditor = false, broadcast = true) => {
-    this.runtime.lockGeneration++;
-    this.actions().clearPendingPasskey();
-    if (broadcast) this.runtime.lockChannel?.postMessage("lock");
-    window.dispatchEvent(new Event("veylo:flush"));
-    let pendingWrites: Promise<void>;
-    do {
-      pendingWrites = this.runtime.writes;
-      await pendingWrites.catch(() => {});
-    } while (pendingWrites !== this.runtime.writes);
+  private finalizeLock(lockEpoch: number, keepEditor: boolean): Promise<void> {
     const unsaved = this.runtime.dirtyPages.size;
     this.runtime.generation++;
     this.actions().resetSyncQueue();
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
-    if (!keepEditor) this.actions().releaseEditor();
+    const releasePromise = keepEditor
+      ? (this.actions().transferEditorLock(lockEpoch), Promise.resolve())
+      : this.actions().releaseEditor();
     set({
       phase: useVault.getState().bundle || useVault.getState().pendingKeys ? "locked" : "setup",
       items: [],
@@ -375,5 +389,32 @@ export class VaultLifecycle {
         : "",
     });
     window.dispatchEvent(new Event("veylo:locked"));
+    return releasePromise;
+  }
+
+  lockVault = async (keepEditor = false, broadcast = true) => {
+    const lockEpoch = ++this.runtime.lockGeneration;
+    this.actions().clearPendingPasskey();
+    if (broadcast) this.runtime.lockChannel?.postMessage("lock");
+    window.dispatchEvent(new Event("veylo:flush"));
+    const previousLock = this.runtime.locking;
+    const task =
+      !previousLock && !this.runtime.hasPendingWrites
+        ? this.finalizeLock(lockEpoch, keepEditor)
+        : (async () => {
+            if (previousLock) await previousLock.catch(() => {});
+            let pendingWrites: Promise<void>;
+            do {
+              pendingWrites = this.runtime.writes;
+              await pendingWrites.catch(() => {});
+            } while (pendingWrites !== this.runtime.writes);
+            await this.finalizeLock(lockEpoch, keepEditor);
+          })();
+    this.runtime.locking = task;
+    try {
+      await task;
+    } finally {
+      if (this.runtime.locking === task) this.runtime.locking = undefined;
+    }
   };
 }

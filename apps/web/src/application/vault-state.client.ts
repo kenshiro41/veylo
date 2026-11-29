@@ -2,6 +2,7 @@ import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-sto
 import { type PasskeyKey } from "@/application/account/passkeys.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
+import { type EditorLockState } from "@/application/lifecycle/editor-lock.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type VaultSocket } from "@/application/sync/page-socket.client";
@@ -160,7 +161,23 @@ export class VaultRuntime {
     typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel("veylo-vault")
       : undefined;
-  writes = Promise.resolve();
+  private activeWrites = 0;
+  private writeChain: Promise<void> = Promise.resolve();
+  get writes(): Promise<void> {
+    return this.writeChain;
+  }
+  set writes(next: Promise<void>) {
+    this.writeChain = next;
+    this.activeWrites++;
+    next
+      .finally(() => {
+        this.activeWrites--;
+      })
+      .catch(() => {});
+  }
+  get hasPendingWrites(): boolean {
+    return this.activeWrites > 0;
+  }
   syncAgain = false;
   syncDone: Promise<void> | undefined;
   initializing: Promise<void> | undefined;
@@ -184,8 +201,9 @@ export class VaultRuntime {
   selfRevokedPending = false;
   dirtyPages = new Map<string, number>();
   editSequence = 0;
-  releaseEditorLock: (() => void) | undefined;
-  editorLockReleased?: Promise<void>;
+  editorLock: EditorLockState = { status: "idle" };
+  locking?: Promise<void>;
+  activating?: { epoch: number; promise: Promise<void> };
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");

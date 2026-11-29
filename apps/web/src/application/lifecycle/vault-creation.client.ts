@@ -338,7 +338,7 @@ export class VaultCreation {
         this.runtime.closeStore();
         await deleteAccountStore(openedNewId).catch(() => {});
       }
-      if (epoch === this.runtime.lockGeneration) this.actions().releaseEditor();
+      if (epoch === this.runtime.lockGeneration) await this.actions().releaseEditor(epoch);
       throw error;
     }
   }

@@ -199,6 +199,60 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
   expect((await history(item.id)).items[0].item).toEqual(item);
 });
+it("waits for an in-flight lockVault before reacquiring the editor lock on immediate reopen", async () => {
+  const item = createItem();
+  await save(item);
+  let finishWrite!: () => void;
+  const writeBlocked = new Promise<void>((resolve) => {
+    finishWrite = resolve;
+  });
+  const storeSave = currentDb().save.bind(currentDb());
+  const saving = vi.spyOn(currentDb(), "save").mockImplementationOnce(async (encrypted) => {
+    await writeBlocked;
+    return storeSave(encrypted);
+  });
+  const pendingSave = save({ ...item, title: "Pending before lock" });
+  await expect.poll(() => saving.mock.calls.length).toBe(1);
+  const locking = lockVault();
+  const reopening = openVault(initial.recoveryKey);
+  try {
+    finishWrite();
+    await Promise.all([pendingSave, locking, reopening]);
+  } finally {
+    saving.mockRestore();
+  }
+  expect(useVault.getState()).toMatchObject({ phase: "open" });
+  expect(useVault.getState().items.some((entry) => entry.title === "Pending before lock")).toBe(
+    true,
+  );
+  await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+    expect(lock).toBeNull();
+  });
+});
+it("handles concurrent openVault calls in a single tab without breaking the unlocked vault or lock", async () => {
+  const item = createItem();
+  await save(item);
+  await lockVault();
+  await Promise.all([openVault(initial.recoveryKey), openVault(initial.recoveryKey)]);
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
+  await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+    expect(lock).toBeNull();
+  });
+  await lockVault();
+  await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+    expect(lock).not.toBeNull();
+  });
+});
+it("clears keys and transitions to locked synchronously when no writes are pending", async () => {
+  const item = createItem();
+  await save(item);
+  const locking = lockVault(false, false);
+  expect(useVault.getState()).toMatchObject({ phase: "locked", items: [] });
+  await locking;
+  await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+    expect(lock).not.toBeNull();
+  });
+});
 it("revokes decrypted attachment URLs when locking", async () => {
   const item = createItem();
   const attachment = await uploadAttachment(new File(["private bytes"], "file"), item);

@@ -31,10 +31,10 @@
 
 ### ロック時の破棄経路
 
-トリガー: 手動ロック、無操作タイマー（5 / 15 / 30 分）、`pagehide`、BFCache `pageshow`、別タブの `BroadcastChannel("veylo-vault")`、起動・復元失敗。
+トリガー: 手動ロック、無操作タイマー（5 / 15 / 30 分）、`pagehide`、`freeze`、BFCache `pageshow`、別タブの `BroadcastChannel("veylo-vault")`、起動・復元失敗。
 
 - `lockVault()` は `lockGeneration++`、`generation++`、`resetSyncQueue()`、`keys.clear()`、`sealedVak = undefined`、`clearPages()`（全 `Y.Doc.destroy()`・全 Blob URL `revokeObjectURL`・`dirtyPages.clear()`・`socket.close()`）、`releaseEditor()` を実行し、TanStack Store（`useVault`）の `items` / `workspaces` / `selected` / `workspaceId` / `conflicts` / `uncachedPages` をクリアして `veylo:locked` を発火します。
-- `pagehide` と BFCache `pageshow` は `broadcast = false` で当該タブのみをロックし、別タブのアクティブな編集を中断しません。
+- `pagehide`・`freeze`・BFCache `pageshow` は `broadcast = false` で当該タブのみをロックし、別タブのアクティブな編集を中断しません。未保存書き込みがない場合は `await` を挟まず同期的に鍵破棄と `veylo-editor` ロック解放を開始し、解放完了まで待機します。Web Locks API の制約上、別コンテキストの保持元種別や生存状態は確定できないため、`steal: true` は使用せず短時間待機後に安全な復旧案内を提示します。
 - `AppShell` は `veylo:locked`（`onLocked`）と `useVault` 購読（`previous.phase === "open" && next.phase !== "open"`）の両方で `queryClient.clear()`・パネル閉鎖・一時復旧キー消去・アプリリンク消去を行い、起動・復元・ローテーション失敗経路でも QueryCache やダイアログ状態を残しません。
 - `loadWorkspaces()`・`joinWorkspace()`・`restore()` の途中中断や失敗時は、一時作成した `CryptoKey` マップ（`currentKeys` / `candidateKeys` / `restoredKeys`）と `sealedVak` を `finally` / `catch` で確実に破棄します。
 - `uploadAttachment()` と `attachmentUrl()` は暗号化・復号の `Uint8Array` 平文バッファを `try ... finally { bytes.fill(0); }` でゼロ化します。

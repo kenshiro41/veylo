@@ -154,6 +154,7 @@ export function buildActions() {
     clearPages: core.clearPages,
     acquireEditor: core.acquireEditor,
     releaseEditor: core.releaseEditor,
+    transferEditorLock: core.transferEditorLock,
     personalVault: core.personalVault,
     notesVault: core.notesVault,
     pendingCount: core.pendingCount,

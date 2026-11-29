@@ -183,7 +183,9 @@ async function verifyMultiTabLockHandoff(
   const tab2Auth = await sharePasskey(authA, tab2);
   await tab2.goto("/");
   await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
-  await expect(tab2.getByRole("alert")).toContainText("別のタブ");
+  await expect(tab2.getByRole("alert")).toContainText(
+    "別のタブ・ウィンドウやPWAなどで保管庫が開いている可能性があるため解除できません",
+  );
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect(

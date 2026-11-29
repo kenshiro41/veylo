@@ -257,7 +257,7 @@ export class VaultRotation {
       await this.actions().syncNow();
       this.assertSameScope(epoch, accountEpoch);
     } catch (error) {
-      this.clearFailedRotation(epoch, opened, error);
+      await this.clearFailedRotation(epoch, opened, error);
       set({
         bundle: accountEpoch === this.runtime.accountGeneration ? await store.bundle() : undefined,
         phase: accountEpoch === this.runtime.accountGeneration ? "locked" : "setup",
@@ -270,13 +270,13 @@ export class VaultRotation {
     }
   };
 
-  private clearFailedRotation(epoch: number, opened: Unlocked | undefined, error: unknown) {
+  private async clearFailedRotation(epoch: number, opened: Unlocked | undefined, error: unknown) {
     opened?.clear();
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    this.actions().releaseEditor();
+    await this.actions().releaseEditor(epoch);
   }
 }

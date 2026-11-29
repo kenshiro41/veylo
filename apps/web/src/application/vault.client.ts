@@ -158,6 +158,7 @@ const actions: VaultActions = {
   clearPages: coreActions.clearPages,
   acquireEditor: coreActions.acquireEditor,
   releaseEditor: coreActions.releaseEditor,
+  transferEditorLock: coreActions.transferEditorLock,
   personalVault: coreActions.personalVault,
   notesVault: coreActions.notesVault,
   pendingCount: coreActions.pendingCount,
