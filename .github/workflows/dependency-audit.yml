@@ -48,12 +48,12 @@ jobs:
       - name: Verify clean checkout
         run: test -z "$(git status --porcelain)"
       - run: bun run format
-      - run: bun run check:static
+      - run: bun run format:check
       - name: Commit formatting changes
+        id: commit
         shell: bash
         run: |
-          git add -u -- . ':!bun.lock' ':!**/package.json'
-          git add -u -- package.json ':(glob)apps/*/package.json' ':(glob)packages/*/package.json'
+          git add -u
           if git diff --cached --quiet; then
             exit 0
           fi
@@ -61,7 +61,11 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'style: apply automatic formatting'
-          git push origin HEAD:refs/heads/main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - run: bun run check:static
+      - name: Push formatting changes
+        if: ${{ !cancelled() && steps.commit.outputs.changed == 'true' }}
+        run: git push origin HEAD:refs/heads/main
 
   code-analysis:
     if: github.event_name != 'push'
@@ -75,8 +79,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+        id: install
       - run: bun run check:unused
       - run: bun run check:duplicates
-        if: "!cancelled()"
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run check:duplicates:tests
-        if: "!cancelled()"
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
