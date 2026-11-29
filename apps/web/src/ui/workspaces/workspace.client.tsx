@@ -24,6 +24,7 @@ import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
+import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { type Item } from "@veylo/core";
 import syncPopupStyles from "@/ui/workspaces/sync-status.module.css";
@@ -127,6 +128,7 @@ export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
           panel={panel}
           dark={dark}
           reviewRotation={reviewRotation}
+          choose={choose}
         />
       </main>
     </div>
@@ -144,10 +146,12 @@ function WorkspaceDocument({
   panel,
   dark,
   reviewRotation,
+  choose,
 }: Omit<WorkspaceProps, "toggleDark"> & {
   compact: boolean;
   menuTrigger: ReactNode;
   reviewRotation: () => void;
+  choose: (item: Item) => void;
 }) {
   const selectedId = useVault((state) => state.selected);
   const selected = useVault(selectDocumentItem, { compare: shallow });
@@ -163,10 +167,7 @@ function WorkspaceDocument({
             name="lock"
             label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
           />
-          <span className={styles.breadcrumbSeparator} aria-hidden="true">
-            <Icon name="chevron" size={13} />
-          </span>
-          <span className={styles.breadcrumbCurrent}>{selected?.title || "ワークスペース"}</span>
+          <PageBreadcrumbs choose={choose} />
         </div>
         <SyncStatus panel={panel} compact={compact} />
       </header>

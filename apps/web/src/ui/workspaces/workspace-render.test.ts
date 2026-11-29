@@ -269,3 +269,42 @@ it("keeps the conflict button at least 44px tall inside the compact sync popover
     await page.viewport(previousWidth, previousHeight);
   }
 });
+
+it("navigates the complete page hierarchy when breadcrumbs overflow", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(1440, 900);
+  try {
+    const { items } = mountWorkspace();
+    const titles = ["Root page", "Parent page", "Child page", "Current page"];
+    const chain = items.slice(0, titles.length).map((item, index) => ({
+      ...item,
+      title: titles[index],
+      parentId: index ? items[index - 1].id : null,
+    }));
+    flushSync(() => useVault.setState({ items: chain, selected: chain[3].id }));
+    const nav = page.getByRole("navigation", { name: "パンくずリスト" });
+    await expect.element(nav.getByRole("button", { name: "Root page" })).toBeVisible();
+    await expect.element(nav.getByRole("button", { name: "Parent page" })).toBeVisible();
+    await expect.element(nav.getByRole("button", { name: "Child page" })).toBeVisible();
+    await expect.element(nav.getByText("Current page", { exact: true }).first()).toBeVisible();
+    await page.viewport(390, 844);
+    const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
+    await expect.element(overflow).toBeVisible();
+    await overflow.click();
+    const dialog = page.getByRole("dialog", { name: "ページ階層" });
+    await expect.element(dialog).toBeVisible();
+    const list = dialog.getByRole("list").element();
+    expect(Array.from(list.children, (element) => element.textContent)).toEqual(titles);
+    await dialog.getByRole("button", { name: "Parent page" }).click();
+    expect(useVault.getState().selected).toBe(chain[1].id);
+    await expect.element(dialog).not.toBeInTheDocument();
+    await page.viewport(1440, 900);
+    await expect.element(nav.getByRole("button", { name: "Root page" })).toBeVisible();
+    await expect.element(nav.getByRole("button", { name: "ページ階層をすべて表示" })).not.toBeInTheDocument();
+    await nav.getByRole("button", { name: "Root page" }).click();
+    expect(useVault.getState().selected).toBe(chain[0].id);
+  } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
+});

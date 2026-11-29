@@ -54,21 +54,7 @@
   font-size: var(--text-xs);
   color: var(--muted);
   min-width: 0;
-}
-
-.breadcrumbSeparator {
-  color: var(--faint);
-  flex-shrink: 0;
-}
-
-.breadcrumbCurrent {
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  max-width: min(36vw, 360px);
+  flex: 1;
 }
 
 .syncStatusGroup {
@@ -214,18 +200,6 @@
     position: static;
   }
 
-  .breadcrumbs {
-    flex: 1;
-    gap: var(--space-1);
-  }
-
-  .breadcrumbs > svg {
-    flex-shrink: 0;
-  }
-
-  .breadcrumbCurrent {
-    max-width: none;
-  }
 }
 
 @media (max-height: 600px) {
