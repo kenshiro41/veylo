@@ -471,13 +471,15 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
 
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
   await expect(dialog.getByRole("group", { name: "承認待ちの端末" })).toBeVisible();
-  const options = dialog.getByRole("group", { name: "承認待ちの端末" }).getByRole("button");
+  const options = dialog.getByRole("group", { name: "承認待ちの端末" }).getByRole("radio");
   await expect(options).toHaveCount(2);
 
   // Reject device3 after selecting its entry
-  const rejectedOption = options.filter({ hasText: device3.deviceId.slice(0, 8) });
+  const rejectedOption = dialog.getByRole("radio", {
+    name: new RegExp(device3.deviceId.slice(0, 8)),
+  });
   await rejectedOption.click();
-  await expect(rejectedOption).toHaveAttribute("aria-pressed", "true");
+  await expect(rejectedOption).toBeChecked();
   await dialog.getByRole("button", { name: "拒否", exact: true }).click();
   await expect(dialog.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
 
