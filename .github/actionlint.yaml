@@ -1,0 +1,7 @@
+# actionlint 1.7.12 ships stale metadata for this action. Keep the canonical
+# client-id input; remove these exact exceptions when upstream #669 is fixed.
+paths:
+  .github/workflows/pr-tests.yml:
+    ignore:
+      - 'missing input "app-id" which is required by action "actions/create-github-app-token@v3"'
+      - 'input "client-id" is not defined in action "actions/create-github-app-token@v3"'

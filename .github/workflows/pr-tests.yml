@@ -35,17 +35,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Default to running checks when a comparison or previous run is unavailable.
-          echo "run=true" >> "$GITHUB_OUTPUT"
-          echo "workflows=true" >> "$GITHUB_OUTPUT"
-          echo "dependencies=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "run=true"
+            echo "workflows=true"
+            echo "dependencies=true"
+          } >> "$GITHUB_OUTPUT"
 
           if [[ "$(git rev-parse HEAD^1)" == "$BASE_SHA" ]] &&
             [[ "$(git rev-parse HEAD^2)" == "$AFTER_SHA" ]]; then
-            if git diff --quiet "$BASE_SHA" HEAD -- .github/workflows; then
+            if git diff --quiet "$BASE_SHA" HEAD -- .github/workflows .github/actions .github/actionlint.yaml; then
               echo "workflows=false" >> "$GITHUB_OUTPUT"
             fi
-            if git diff --quiet "$BASE_SHA" HEAD -- bun.lock bunfig.toml package.json \
-              ':(glob)**/package.json'; then
+            # Frozen install verifies manifests against the lockfile; script-only edits
+            # do not change the audited dependency graph.
+            if git diff --quiet "$BASE_SHA" HEAD -- bun.lock bunfig.toml; then
               echo "dependencies=false" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -149,6 +152,7 @@ jobs:
         id: commit
         shell: bash
         run: |
+          git diff --quiet -- bun.lock
           git add -u
           if git diff --cached --quiet; then
             echo "::warning::No formatting changes on the PR head; inspect the merge commit."
