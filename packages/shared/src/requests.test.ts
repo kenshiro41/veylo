@@ -1,7 +1,14 @@
 import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
-import { accountDisplayNameSchema, backupSchema, type PasskeyResponse } from "./index";
+import {
+  accountDisplayNameEnvelopeSchema,
+  accountDisplayNameSchema,
+  backupSchema,
+  MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH,
+  type PasskeyResponse,
+  sessionSchema,
+} from "./index";
 import {
   approveBodySchema,
   authVerifyBodySchema,
@@ -78,9 +85,41 @@ it("preserves optional and explicitly null login device IDs", () => {
   expect(v.parse(passkeyOptionsBodySchema, { displayName: "個人用" })).toEqual({
     displayName: "個人用",
   });
-  expect(v.parse(accountDisplayNameUpdateSchema, { encryptedDisplayName: manifest })).toEqual({
-    encryptedDisplayName: manifest,
+  const displayNameEnvelope = { ...manifest, data: "A".repeat(40) };
+  const oversizedDisplayName = {
+    ...manifest,
+    data: "A".repeat(MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH + 1),
+  };
+  expect(
+    v.parse(accountDisplayNameUpdateSchema, {
+      expectedUserId: id,
+      encryptedDisplayName: displayNameEnvelope,
+    }),
+  ).toEqual({
+    expectedUserId: id,
+    encryptedDisplayName: displayNameEnvelope,
   });
+  expect(
+    v.safeParse(accountDisplayNameUpdateSchema, { encryptedDisplayName: displayNameEnvelope })
+      .success,
+  ).toBe(false);
+  expect(
+    v.safeParse(accountDisplayNameUpdateSchema, {
+      expectedUserId: id,
+      encryptedDisplayName: oversizedDisplayName,
+    }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(accountDisplayNameEnvelopeSchema, { ...manifest, data: "A".repeat(22) }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(sessionSchema, {
+      approved: true,
+      userId: id,
+      deviceId: id,
+      encryptedDisplayName: oversizedDisplayName,
+    }).success,
+  ).toBe(false);
   expect(v.safeParse(accountDisplayNameSchema, "a".repeat(64)).success).toBe(true);
   for (const invalid of [
     "",
@@ -136,6 +175,21 @@ it("preserves the registration bundle refinement and trimmed passkey name", () =
   expect(v.safeParse(schema, { ...input, bundle }).success).toBe(false);
   expect(v.safeParse(schema, { ...input, passkeyName: null }).success).toBe(false);
   expect(v.safeParse(schema, { ...input, passkeyName: "x".repeat(101) }).success).toBe(false);
+  expect(
+    v.safeParse(schema, {
+      ...input,
+      encryptedDisplayName: { ...manifest, data: "A".repeat(40) },
+    }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(schema, {
+      ...input,
+      encryptedDisplayName: {
+        ...manifest,
+        data: "A".repeat(MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH + 1),
+      },
+    }).success,
+  ).toBe(false);
 });
 
 it("preserves raw and wrapped passkey requests and validates unlock inputs", () => {

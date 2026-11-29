@@ -702,22 +702,54 @@ it("sets human-readable WebAuthn user.name and displayName while preserving stab
 });
 
 it("updates encrypted display name only for the authenticated approved account and exposes it in /api/me", async () => {
-  const encryptedDisplayName = bundle.vaults[0].master;
+  const encryptedDisplayName = {
+    v: 1 as const,
+    iv: bundle.vaults[0].master.iv,
+    data: "A".repeat(64),
+  };
   accounts.updateDisplayName.mockResolvedValue(true);
-  expect((await call("/account/display-name", { encryptedDisplayName })).status).toBe(200);
+  expect(
+    (await call("/account/display-name", { expectedUserId: userId, encryptedDisplayName })).status,
+  ).toBe(200);
   expect(accounts.updateDisplayName).toHaveBeenCalledExactlyOnceWith(userId, encryptedDisplayName);
 
-  // Invalid envelope is rejected.
-  expect((await call("/account/display-name", { encryptedDisplayName: "plaintext" })).status).toBe(
-    400,
-  );
+  // Cross-account update (e.g. cookie switched in another tab) is rejected before DB write.
+  expect(
+    await result(
+      await call("/account/display-name", {
+        expectedUserId: crypto.randomUUID(),
+        encryptedDisplayName,
+      }),
+    ),
+  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+  expect(accounts.updateDisplayName).toHaveBeenCalledTimes(1);
+
+  // Invalid or oversized envelope is rejected.
+  expect(
+    (
+      await call("/account/display-name", {
+        expectedUserId: userId,
+        encryptedDisplayName: "plaintext",
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await call("/account/display-name", {
+        expectedUserId: userId,
+        encryptedDisplayName: { ...encryptedDisplayName, data: "A".repeat(365) },
+      })
+    ).status,
+  ).toBe(400);
 
   // Pending device cannot update account display name.
   accounts.session.mockResolvedValueOnce({
     session,
     device: { id: deviceId, name: "Pending", status: "pending" },
   });
-  expect((await call("/account/display-name", { encryptedDisplayName })).status).toBe(403);
+  expect(
+    (await call("/account/display-name", { expectedUserId: userId, encryptedDisplayName })).status,
+  ).toBe(403);
 
   // /api/me exposes encryptedDisplayName and rpId for Signal API synchronization.
   accounts.account.mockResolvedValueOnce({

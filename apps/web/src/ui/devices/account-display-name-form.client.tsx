@@ -13,31 +13,35 @@ function displayNameStatusMessage(result: "updated" | "unsupported" | "failed") 
   return "アカウント表示名を保存しました（既存パスキーへの自動反映に失敗しました）";
 }
 
-function useAccountDisplayNameForm(initialName: string) {
-  const [name, setName] = useState(initialName);
+function useAccountDisplayNameForm(currentName: string) {
+  const [draft, setDraft] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const { busy, perform } = useAsyncAction();
-  const changeName = (e: ChangeEvent<HTMLInputElement>) => setName(e.target.value);
+  const name = draft ?? currentName;
+  const changeName = (e: ChangeEvent<HTMLInputElement>) => setDraft(e.target.value);
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setStatusMessage("");
     return perform(
       () => updateAccountDisplayName(name),
       "",
-      (result) => setStatusMessage(displayNameStatusMessage(result)),
+      (result) => {
+        setDraft(null);
+        setStatusMessage(displayNameStatusMessage(result));
+      },
     );
   };
   return { name, statusMessage, busy, changeName, submit };
 }
 
 function AccountDisplayNameFormInner({
-  initialName,
+  currentName,
   disabled,
 }: {
-  initialName: string;
+  currentName: string;
   disabled: boolean;
 }) {
-  const { name, statusMessage, busy, changeName, submit } = useAccountDisplayNameForm(initialName);
+  const { name, statusMessage, busy, changeName, submit } = useAccountDisplayNameForm(currentName);
   return (
     <form onSubmit={submit}>
       <Field label="アカウント表示名">
@@ -59,9 +63,10 @@ function AccountDisplayNameFormInner({
 }
 
 export function AccountDisplayNameForm({ disabled }: { disabled: boolean }) {
+  const accountId = useVault((state) => state.accountId ?? "");
   const currentName = useVault((state) => state.accountDisplayName ?? "");
   return (
-    <AccountDisplayNameFormInner key={currentName} initialName={currentName} disabled={disabled} />
+    <AccountDisplayNameFormInner key={accountId} currentName={currentName} disabled={disabled} />
   );
 }
 

@@ -71,7 +71,7 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
         registration.current = controller;
         setPhase({ kind: "preparing" });
         try {
-          await createSyncedVault(setup.recoveryKey, label, label, {
+          await createSyncedVault(setup.recoveryKey, undefined, label, {
             signal: controller.signal,
             onStage: (kind) => setPhase({ kind }),
           });

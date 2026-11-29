@@ -64,12 +64,14 @@ export class VaultCreation {
   createSyncedVault = async (
     recoveryKey: string,
     passkeyName?: string,
-    accountLabel?: string,
+    accountDisplayName?: string,
     control?: RegistrationControl,
   ) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
     const normalizedDisplayName =
-      accountLabel !== undefined ? v.parse(accountDisplayNameSchema, accountLabel) : undefined;
+      accountDisplayName !== undefined
+        ? v.parse(accountDisplayNameSchema, accountDisplayName)
+        : undefined;
     const progress = { registered: false };
     try {
       await withSessionChange(
@@ -186,7 +188,6 @@ export class VaultCreation {
         devicePair,
         deviceFingerprint: devicePair.fingerprint,
         localPasskey,
-        accountLabel,
         accountDisplayName: accountLabel,
         encryptedDisplayName,
       };
@@ -244,7 +245,7 @@ export class VaultCreation {
           throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
         await store.meta.put({ key: "bundle", value: bundle });
         if (localPasskey) await saveLocalPasskeys(store, [localPasskey]);
-        if (accountLabel) await saveAccountLabel(store, accountLabel);
+        if (!session && accountLabel) await saveAccountLabel(store, accountLabel);
         if (session) {
           await store.meta.put({ key: "userId", value: session.userId });
           await store.meta.put({ key: "keyVersion", value: 1 });

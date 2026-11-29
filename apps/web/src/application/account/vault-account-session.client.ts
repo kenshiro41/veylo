@@ -1,3 +1,4 @@
+import { reconcileSessionDisplayName } from "@/application/account/account-display-name.client";
 import {
   reauthenticate,
   withSessionChange,
@@ -241,6 +242,7 @@ export class VaultAccountSession {
     )
       return { status: "stale" };
     this.syncSessionState(session, fingerprint, request);
+    await reconcileSessionDisplayName(this.runtime, accepted.store, session);
     return { status: session.approved ? "approved" : "pending", session };
   }
 

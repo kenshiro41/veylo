@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { requireValue } from "@veylo/shared";
 import { accountDisplayNameUpdateSchema, keysUpdateSchema } from "@veylo/shared/requests";
@@ -20,8 +21,14 @@ accountRoutes.post("/api/keys", async (c) => {
 });
 
 accountRoutes.post("/api/account/display-name", async (c) => {
-  const { encryptedDisplayName } = v.parse(accountDisplayNameUpdateSchema, await c.req.json());
-  await accounts(c).updateDisplayName(currentSession(c).userId, encryptedDisplayName);
+  const { expectedUserId, encryptedDisplayName } = v.parse(
+    accountDisplayNameUpdateSchema,
+    await c.req.json(),
+  );
+  const session = currentSession(c);
+  if (expectedUserId !== session.userId)
+    throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  await accounts(c).updateDisplayName(session.userId, encryptedDisplayName);
   return c.json({ ok: true });
 });
 

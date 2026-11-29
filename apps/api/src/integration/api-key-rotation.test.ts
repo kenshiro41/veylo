@@ -241,7 +241,7 @@ it.each([
     });
     expect(await result(response.clone())).toEqual({
       status: 200,
-      body: { userId, deviceId, approved: true },
+      body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
     });
     expect(accounts.register).toHaveBeenCalledWith(
       expect.objectContaining({

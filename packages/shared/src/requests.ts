@@ -14,7 +14,12 @@ import {
   workspaceRoleSchema,
   workspaceSchema,
 } from "./index";
-import { accountDisplayNameSchema, envelopeSchema, idSchema } from "./primitives";
+import {
+  accountDisplayNameEnvelopeSchema,
+  accountDisplayNameSchema,
+  envelopeSchema,
+  idSchema,
+} from "./primitives";
 import { checkedObject } from "./validation";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
@@ -67,7 +72,7 @@ export const registerVerifySchema = <T>() =>
     deviceProof: deviceProofSchema,
     recoveryPublicKey: recoveryPublicKeySchema,
     passkeyName: v.optional(passkeyNameSchema),
-    encryptedDisplayName: v.optional(envelopeSchema),
+    encryptedDisplayName: v.optional(accountDisplayNameEnvelopeSchema),
     deviceGrant: deviceKeyGrantSchema,
   });
 // Existing callers send a normalized KeyBundle. The server additionally
@@ -83,7 +88,8 @@ export const passkeyOptionsBodySchema = checkedObject({
 export type PasskeyOptionsBody = v.InferInput<typeof passkeyOptionsBodySchema>;
 
 export const accountDisplayNameUpdateSchema = checkedObject({
-  encryptedDisplayName: envelopeSchema,
+  expectedUserId: idSchema,
+  encryptedDisplayName: accountDisplayNameEnvelopeSchema,
 });
 export type AccountDisplayNameUpdateBody = v.InferInput<typeof accountDisplayNameUpdateSchema>;
 

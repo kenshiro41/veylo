@@ -11,16 +11,19 @@ import {
   closeAccountStore,
   createSyncedVault,
   lockVault,
+  openAccountStore,
   openVault,
+  checkApproval,
   updateAccountDisplayName,
   useVault,
 } from "@/application/vault.client";
-import { encode, generateRecoveryKey } from "@veylo/crypto";
+import { encode, encryptAccountDisplayName, generateRecoveryKey, unlock } from "@veylo/crypto";
 import {
+  accountDisplayNameEnvelopeSchema,
   type Envelope,
   type KeyBundle,
   type Session,
-  envelopeSchema,
+  idSchema,
   keyBundleSchema,
 } from "@veylo/shared";
 import { jsonBody } from "../../../../../tests/fixtures/http";
@@ -65,19 +68,18 @@ function installSignalMock(fn?: ReturnType<typeof vi.fn>) {
   }
 }
 
-function requestPath(input: string | URL | Request) {
-  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  return new URL(raw, "http://localhost").pathname;
-}
-
 function mockDisplayNameServer(initialSession: Session) {
   let state: Session = { ...initialSession, rpId: "veylo.example", encryptedDisplayName: null };
+  let activeCookieUserId: string | undefined;
   let bundle: KeyBundle | undefined;
   let version = 1;
+  let syncCursor = 0;
+  const syncEvents: { cursor: number; version: number; mutationId: unknown; item: unknown }[] = [];
   const registerOptionBodies: Record<string, unknown>[] = [];
   const registerVerifyBodies: Record<string, unknown>[] = [];
   const spareOptionBodies: Record<string, unknown>[] = [];
-  const displayNameUpdates: Envelope[] = [];
+  const displayNameUpdates: { expectedUserId: string; encryptedDisplayName: Envelope }[] = [];
+  let onDisplayNameRequest: (() => Promise<void> | void) | undefined;
   const baseOptions = {
     challenge: "challenge",
     rp: { name: "Veylo", id: "veylo.example" },
@@ -86,7 +88,10 @@ function mockDisplayNameServer(initialSession: Session) {
     deviceId: initialSession.deviceId,
     expiresInMs: 300_000,
   };
-  const handlers = new Map<string, (init?: RequestInit) => Response>([
+  const handlers = new Map<
+    string,
+    (init: RequestInit | undefined, url: URL) => Promise<Response> | Response
+  >([
     [
       "/api/auth/register/options",
       (init) => {
@@ -111,8 +116,9 @@ function mockDisplayNameServer(initialSession: Session) {
         bundle = v.parse(keyBundleSchema, body.bundle);
         const encrypted =
           body.encryptedDisplayName !== undefined
-            ? v.parse(envelopeSchema, body.encryptedDisplayName)
+            ? v.parse(accountDisplayNameEnvelopeSchema, body.encryptedDisplayName)
             : null;
+        activeCookieUserId = bundle.id;
         state = { ...state, userId: bundle.id, encryptedDisplayName: encrypted };
         return Response.json(state);
       },
@@ -147,9 +153,15 @@ function mockDisplayNameServer(initialSession: Session) {
     ],
     [
       "/api/account/display-name",
-      (init) => {
-        const encrypted = v.parse(envelopeSchema, jsonBody(init).encryptedDisplayName);
-        displayNameUpdates.push(encrypted);
+      async (init) => {
+        await onDisplayNameRequest?.();
+        const body = jsonBody(init);
+        const expectedUserId = v.parse(idSchema, body.expectedUserId);
+        if (activeCookieUserId && expectedUserId !== activeCookieUserId) {
+          return Response.json({ error: "ACCOUNT_MISMATCH" }, { status: 400 });
+        }
+        const encrypted = v.parse(accountDisplayNameEnvelopeSchema, body.encryptedDisplayName);
+        displayNameUpdates.push({ expectedUserId, encryptedDisplayName: encrypted });
         state = { ...state, encryptedDisplayName: encrypted };
         return Response.json({ ok: true });
       },
@@ -157,16 +169,57 @@ function mockDisplayNameServer(initialSession: Session) {
     ["/api/me", () => Response.json(state)],
     ["/api/workspaces", () => Response.json([])],
     ["/api/keys", () => Response.json({ bundle, version })],
-    ["/api/sync", () => Response.json({ events: [], cursor: 0, more: false })],
+    [
+      "/api/sync",
+      (init, url) => {
+        if (init?.method === "POST") {
+          const body = jsonBody(init);
+          const item = v.parse(v.looseObject({ revisionId: idSchema }), body.item ?? body);
+          syncCursor += 1;
+          const event = {
+            cursor: syncCursor,
+            version: 1,
+            mutationId: body.mutationId ?? item.revisionId,
+            item: body.item ?? body,
+          };
+          syncEvents.push(event);
+          return Response.json(event);
+        }
+        const after = Number(url.searchParams.get("cursor") ?? "0");
+        const events = syncEvents.filter((event) => event.cursor > after);
+        return Response.json({
+          events,
+          cursor: events.at(-1)?.cursor ?? after,
+          more: false,
+        });
+      },
+    ],
   ]);
   vi.stubGlobal(
     "fetch",
     vi.fn((input: string | URL | Request, init?: RequestInit) => {
-      const handler = handlers.get(requestPath(input));
-      return Promise.resolve(handler ? handler(init) : Response.json({ ok: true }));
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(raw, "http://localhost");
+      const handler = handlers.get(url.pathname);
+      return Promise.resolve(handler ? handler(init, url) : Response.json({ ok: true }));
     }),
   );
-  return { registerOptionBodies, registerVerifyBodies, spareOptionBodies, displayNameUpdates };
+  return {
+    registerOptionBodies,
+    registerVerifyBodies,
+    spareOptionBodies,
+    displayNameUpdates,
+    setServerEncryptedDisplayName: (encrypted: Envelope | null) => {
+      state = { ...state, encryptedDisplayName: encrypted };
+    },
+    setActiveCookieUserId: (id: string) => {
+      activeCookieUserId = id;
+    },
+    setOnDisplayNameRequest: (hook?: () => Promise<void> | void) => {
+      onDisplayNameRequest = hook;
+    },
+    getBundle: () => bundle,
+  };
 }
 
 it("signals WebAuthn current user details when supported and degrades safely otherwise", async () => {
@@ -202,8 +255,7 @@ it("registers, adds spare passkey with the same display name, updates existing a
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const signalMock = vi.fn().mockResolvedValue(undefined);
   installSignalMock(signalMock);
-  const { registerOptionBodies, registerVerifyBodies, spareOptionBodies, displayNameUpdates } =
-    mockDisplayNameServer(testSession(true));
+  const server = mockDisplayNameServer(testSession(true));
   passkey.registration
     .mockResolvedValueOnce(prf("cred-primary"))
     .mockResolvedValueOnce(prf("cred-spare"));
@@ -214,20 +266,25 @@ it("registers, adds spare passkey with the same display name, updates existing a
 
   closeAccountStore();
   const recovery = generateRecoveryKey();
-  await createSyncedVault(recovery, "Primary", "  仕事用アカウント  ");
+  await createSyncedVault(recovery, undefined, "  仕事用アカウント  ");
   const accountId = useVault.getState().bundle?.id ?? "";
-  expect(registerOptionBodies[0]).toEqual({ bundleId: accountId, displayName: "仕事用アカウント" });
-  expect(registerVerifyBodies[0]).toHaveProperty("encryptedDisplayName");
-  expect(JSON.stringify(registerVerifyBodies[0])).not.toContain("仕事用アカウント");
+  expect(server.registerOptionBodies[0]).toEqual({
+    bundleId: accountId,
+    displayName: "仕事用アカウント",
+  });
+  expect(server.registerVerifyBodies[0]).toHaveProperty("encryptedDisplayName");
+  expect(server.registerVerifyBodies[0]).not.toHaveProperty("passkeyName");
+  expect(JSON.stringify(server.registerVerifyBodies[0])).not.toContain("仕事用アカウント");
   expect(useVault.getState().accountDisplayName).toBe("仕事用アカウント");
 
   await addPasskey(undefined, "Spare Key");
-  expect(spareOptionBodies[0]).toEqual({ displayName: "仕事用アカウント" });
+  expect(server.spareOptionBodies[0]).toEqual({ displayName: "仕事用アカウント" });
 
   // Rename account display name and verify Signal API receives base64url(userId) + new name.
   expect(await updateAccountDisplayName("  個人メモ  ")).toBe("updated");
-  expect(displayNameUpdates).toHaveLength(1);
-  expect(JSON.stringify(displayNameUpdates[0])).not.toContain("個人メモ");
+  expect(server.displayNameUpdates).toHaveLength(1);
+  expect(server.displayNameUpdates[0].expectedUserId).toBe(accountId);
+  expect(JSON.stringify(server.displayNameUpdates[0])).not.toContain("個人メモ");
   expect(useVault.getState().accountDisplayName).toBe("個人メモ");
   expect(signalMock).toHaveBeenCalledWith({
     rpId: "veylo.example",
@@ -255,5 +312,103 @@ it("registers, adds spare passkey with the same display name, updates existing a
   await expect(updateAccountDisplayName("別アカウント")).rejects.toThrow(
     "承認済みのクラウドアカウントで保管庫を開いてください",
   );
-  expect(displayNameUpdates).toHaveLength(2);
+  expect(server.displayNameUpdates).toHaveLength(2);
+});
+
+it("rejects display name update when another tab switches cookie mid-flight and aborts state/Signal on lock during IDB write", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const signalMock = vi.fn().mockResolvedValue(undefined);
+  installSignalMock(signalMock);
+  const server = mockDisplayNameServer(testSession(true));
+  passkey.registration.mockResolvedValueOnce(prf("cred-race"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, undefined, "初期表示名");
+  const accountId = useVault.getState().bundle?.id ?? "";
+  signalMock.mockClear();
+
+  // 1. Cookie switched to another account in another tab after update starts -> API rejects before DB write.
+  server.setOnDisplayNameRequest(() => {
+    server.setActiveCookieUserId(crypto.randomUUID());
+  });
+  await expect(updateAccountDisplayName("競合更新名")).rejects.toThrow();
+  expect(server.displayNameUpdates).toHaveLength(0);
+  expect(useVault.getState().accountDisplayName).toBe("初期表示名");
+  expect(signalMock).not.toHaveBeenCalled();
+
+  // Restore cookie to Account A.
+  server.setOnDisplayNameRequest(undefined);
+  server.setActiveCookieUserId(accountId);
+
+  // 2. Lock vault while IDB meta.put is delayed -> locked state stays clean and Signal API is never called.
+  const store = await openAccountStore(accountId);
+  const putDeferred = Promise.withResolvers<void>();
+  const putStarted = Promise.withResolvers<void>();
+  const originalPut = store.meta.put.bind(store.meta);
+  vi.spyOn(store.meta, "put").mockImplementation((entry) => {
+    if (entry.key !== "encryptedDisplayName") return originalPut(entry);
+    putStarted.resolve();
+    return originalPut(entry).then(async (key) => {
+      await putDeferred.promise;
+      return key;
+    });
+  });
+
+  const updatePromise = updateAccountDisplayName("ロック中更新");
+  await putStarted.promise;
+  await lockVault();
+  putDeferred.resolve();
+  await expect(updatePromise).rejects.toThrow();
+  expect(useVault.getState().phase).toBe("locked");
+  expect(useVault.getState().accountDisplayName).toBeUndefined();
+  expect(signalMock).not.toHaveBeenCalled();
+});
+
+it("reconciles cross-device display name updates before spare passkey registration and fails closed on undecryptable ciphertext", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const server = mockDisplayNameServer(testSession(true));
+  passkey.registration
+    .mockResolvedValueOnce(prf("cred-d1"))
+    .mockResolvedValueOnce(prf("cred-d1-spare"));
+  passkey.authentication
+    .mockResolvedValueOnce(prf("cred-d1"))
+    .mockResolvedValueOnce(prf("cred-d1"))
+    .mockResolvedValueOnce(prf("cred-d1-spare"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, undefined, "端末1の初期名");
+  const bundle = server.getBundle();
+  expect(bundle).toBeDefined();
+  if (!bundle) throw new Error("bundle missing");
+  const unlockedKeys = await unlock(bundle, recovery);
+
+  // Another device updates the encrypted display name on the server; refreshSession reconciles it.
+  const renamedFromDevice2 = await encryptAccountDisplayName(bundle, unlockedKeys, "端末2で変更後");
+  server.setServerEncryptedDisplayName(renamedFromDevice2);
+  await checkApproval();
+  expect(useVault.getState().accountDisplayName).toBe("端末2で変更後");
+
+  // Another device updates again without refreshSession; addPasskey fetches latest and uses the new name.
+  const latestFromDevice2 = await encryptAccountDisplayName(
+    bundle,
+    unlockedKeys,
+    "最新の統一表示名",
+  );
+  server.setServerEncryptedDisplayName(latestFromDevice2);
+  await addPasskey(undefined, "Spare From D1");
+  expect(server.spareOptionBodies[0]).toEqual({ displayName: "最新の統一表示名" });
+  expect(useVault.getState().accountDisplayName).toBe("最新の統一表示名");
+
+  // Corrupted/undecryptable encryptedDisplayName fails closed instead of silently registering stale/default name.
+  server.setServerEncryptedDisplayName({
+    v: 1,
+    iv: "AAAAAAAAAAAAAAAA",
+    data: "B".repeat(48),
+  });
+  await expect(addPasskey(undefined, "Should Not Register")).rejects.toThrow(
+    "アカウント表示名の復号に失敗しました",
+  );
+  expect(server.spareOptionBodies).toHaveLength(1);
 });

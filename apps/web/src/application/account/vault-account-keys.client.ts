@@ -1,5 +1,8 @@
 import * as v from "valibot";
-import { updateCloudAccountDisplayName } from "@/application/account/account-display-name.client";
+import {
+  resolveDisplayNameForSparePasskey,
+  updateCloudAccountDisplayName,
+} from "@/application/account/account-display-name.client";
 import {
   extractLocalPasskeyRecord,
   loadLocalPasskeys,
@@ -162,9 +165,14 @@ export class VaultAccountKeys {
   ) {
     await this.actions().requireKeyChangeCloud();
     const bundle = requireValue(await store.bundle());
-    const { accountDisplayName, session } = useVault.getState();
-    const displayName = session?.userId === bundle.id ? accountDisplayName : undefined;
     await withSessionChange(async () => {
+      const displayName = await resolveDisplayNameForSparePasskey({
+        runtime: this.runtime,
+        actions: this.actions(),
+        store,
+        bundle,
+        lockEpoch: epoch,
+      });
       await assertPasskey(false, store);
       if (!bundle.passkeyAccess) return registerSpare({ passkeyName, displayName });
       const vakBytes = await this.resolveVakForSpare(bundle, recoveryKey);
