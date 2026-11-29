@@ -21,13 +21,13 @@ function accessiblePage(requested: string, workspaceId: string, workspaces: { id
     workspaces.some((workspace) => workspace.id === workspaceId)
   );
 }
-function locationTarget(location: { pathname: string; hash: string }, fallback: string) {
+function locationTarget(location: { pathname: string; hash: string }) {
   const { pathname, hash } = location;
   const match = /^\/([^/]+)\/pages\/([^/]+)\/?$/.exec(pathname);
   if (pathname === "/") {
     return {
       pathname,
-      workspaceId: fallback,
+      workspaceId: null,
       requested: new URLSearchParams(hash.slice(1)).get("page"),
     };
   }
@@ -67,7 +67,6 @@ function handleVaultNavigationChange(params: {
   followLocation: () => Promise<void>;
 }) {
   const { history, state, previous, following, followLocation } = params;
-  if (!locationTarget(history.location, state.workspaceId ?? "")) return;
   if (syncAccountRoute(history, state, previous)) return;
   if (following || state.phase !== "open") return;
   if (previous.phase !== "open" || (!previous.workspaceId && state.workspaceId)) {
@@ -86,10 +85,11 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const followCurrentLocation = () => {
     const state = useVault.getState();
     if (state.phase !== "open" || !state.workspaceId) return;
-    const target = locationTarget(router.history.location, state.workspaceId);
+    const target = locationTarget(router.history.location);
     window.dispatchEvent(new Event("veylo:flush"));
     if (!target) return;
-    const { pathname, workspaceId, requested } = target;
+    const { pathname, requested } = target;
+    const workspaceId = target.workspaceId ?? state.workspaceId;
     if (!requested) {
       selectDefaultPage(state, workspaceId, router.history);
       return;
@@ -139,6 +139,7 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const unsubscribe = useVault.subscribe((state) => {
     const previous = last;
     last = state;
+    if (!locationTarget(router.history.location)) return;
     handleVaultNavigationChange({
       history: router.history,
       state,
