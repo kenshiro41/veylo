@@ -507,6 +507,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
 
   await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
   const confirmationField = dialog.getByRole("textbox", { name: "承認確認情報", exact: true });
+  await expect(confirmationField).toBeVisible();
   await expect(confirmationField).not.toHaveValue("");
   const confirmation = await confirmationField.inputValue();
   expect(approvalRequests).toEqual([`/api/devices/${target.deviceId}/approve`]);
@@ -525,6 +526,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   await expect(target.page.getByLabel("ページタイトル")).toHaveCount(0);
   await confirmDeviceApproval(target.page, confirmation);
   await expect(target.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
+  await copyCredentials(target.auth, initialAuth);
 
   // The other device remains pending and receives no periodic /api/me polling.
   await expect(
