@@ -738,6 +738,10 @@ it("does not roll back newer display name state, IDB cache, or Signal when delay
   });
 });
 
+function isIdbKeyRequest(val: unknown): val is IDBRequest<IDBValidKey> {
+  return val instanceof IDBRequest;
+}
+
 it("opens a newly created synced vault cleanly when encryptedDisplayName IDB cache write fails", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   mockDisplayNameServer(testSession(true));
@@ -761,9 +765,7 @@ it("opens a newly created synced vault cleanly when encryptedDisplayName IDB cac
       this,
       key === undefined ? [value] : [value, key],
     );
-    const isKeyRequest = (val: unknown): val is IDBRequest<IDBValidKey> =>
-      val instanceof IDBRequest;
-    if (!isKeyRequest(req)) throw new Error("unexpected IDBRequest");
+    if (!isIdbKeyRequest(req)) throw new Error("unexpected IDBRequest");
     return req;
   });
   closeAccountStore();
