@@ -28,6 +28,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.addInitScript((theme) => localStorage.setItem("veylo-theme", theme), colorScheme);
     });
 
+    test("404画面を検査する", async ({ page }, info) => {
+      await page.goto("/missing-route");
+      await expect(page.getByRole("heading", { name: "ページが見つかりません" })).toBeVisible();
+      await checkAccessibility(page, info, "not-found", colorScheme);
+    });
+
     test("初期画面・入力エラーを検査する", async ({ page }, info) => {
       await page.goto("/");
       await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
