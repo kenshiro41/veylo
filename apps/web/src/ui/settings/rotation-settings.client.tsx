@@ -9,12 +9,12 @@ import {
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel } from "@/ui/panel";
+import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { formatVerificationCode } from "@veylo/shared";
-import { Banner } from "@/ui/primitives/banner.client";
-import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import surface from "@/ui/primitives/surface.module.css";
 import styles from "@/ui/settings/settings.module.css";
 

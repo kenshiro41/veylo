@@ -10,13 +10,13 @@ import {
 } from "@/application/vault.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
+import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type PasskeySummary } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
-import { Disclosure } from "@/ui/primitives/disclosure.client";
-import { Notice } from "@/ui/primitives/notice.client";
 import styles from "@/ui/primitives/surface.module.css";
 
 function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, success: string) {

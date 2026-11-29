@@ -12,7 +12,9 @@ export function SectionHeading({
 }) {
   return (
     <h3
-      className={first ? `${styles.sectionHeading} ${styles.sectionHeadingFirst}` : styles.sectionHeading}
+      className={
+        first ? `${styles.sectionHeading} ${styles.sectionHeadingFirst}` : styles.sectionHeading
+      }
     >
       {meta === undefined ? children : <span>{children}</span>}
       {meta !== undefined && <small className={styles.sectionMeta}>{meta}</small>}

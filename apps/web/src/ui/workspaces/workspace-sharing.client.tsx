@@ -6,10 +6,10 @@ import { invitationHashPrefix } from "@/application/workspaces/workspace-invitat
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type WorkspaceMember, type WorkspaceRole, workspaceRoleSchema } from "@veylo/shared";
-import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import styles from "@/ui/primitives/surface.module.css";
 
 function useWorkspaceSharingModel({

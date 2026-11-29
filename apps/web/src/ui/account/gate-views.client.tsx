@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Brand } from "@/ui/brand.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/account/gate.module.css";
 import { Notice } from "@/ui/primitives/notice.client";
+import styles from "@/ui/account/gate.module.css";
 
 export function GateHeader() {
   return (

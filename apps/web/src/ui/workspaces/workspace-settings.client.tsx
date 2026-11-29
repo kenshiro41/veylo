@@ -11,10 +11,10 @@ import {
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
-import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
-import { type Workspace } from "@veylo/shared";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
+import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
+import { type Workspace } from "@veylo/shared";
 import styles from "@/ui/primitives/surface.module.css";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
@@ -167,9 +167,7 @@ function WorkspaceConnection({
 }) {
   const { session, loginOrCheck } = useWorkspaceConnection(perform);
   if (session?.approved)
-    return (
-      <Notice>クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。</Notice>
-    );
+    return <Notice>クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。</Notice>;
   return (
     <Notice block>
       <p>

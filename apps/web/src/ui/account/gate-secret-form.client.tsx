@@ -4,8 +4,8 @@ import { GateHeading } from "@/ui/account/gate-views.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
-import styles from "@/ui/account/gate.module.css";
 import { Notice } from "@/ui/primitives/notice.client";
+import styles from "@/ui/account/gate.module.css";
 
 const secretLabels = {
   recover: {

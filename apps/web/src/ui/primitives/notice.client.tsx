@@ -3,10 +3,7 @@ import styles from "@/ui/primitives/surface.module.css";
 
 type NoticeProps = {
   children: ReactNode;
-} & (
-  | { variant?: "info"; block?: boolean }
-  | { variant: "error" | "success"; block?: never }
-);
+} & ({ variant?: "info"; block?: boolean } | { variant: "error" | "success"; block?: never });
 
 export function Notice({ children, variant = "info", block }: NoticeProps) {
   if (variant === "success") return <output className={styles.success}>{children}</output>;

@@ -6,8 +6,8 @@ import {
 import { importNotion, report } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
-import { Field } from "@/ui/primitives/field.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
+import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import surface from "@/ui/primitives/surface.module.css";
 import styles from "@/ui/settings/settings.module.css";
@@ -110,9 +110,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
           )}
         </>
       )}
-      {error && (
-        <Notice variant="error">{error}</Notice>
-      )}
+      {error && <Notice variant="error">{error}</Notice>}
       {status && <output>{status}</output>}
       <div className={surface.actions}>
         <Button label="キャンセル" disabled={busy} onClick={close} />

@@ -26,16 +26,16 @@ import {
   PasskeySettings,
 } from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
+import { Notice } from "@/ui/primitives/notice.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
-import { Banner } from "@/ui/primitives/banner.client";
-import { Notice } from "@/ui/primitives/notice.client";
-import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import styles from "@/ui/primitives/surface.module.css";
 
 export {

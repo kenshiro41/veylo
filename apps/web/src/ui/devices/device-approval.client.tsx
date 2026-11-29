@@ -12,14 +12,14 @@ import {
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
+import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { type Device } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
-import { Disclosure } from "@/ui/primitives/disclosure.client";
-import { Notice } from "@/ui/primitives/notice.client";
 import styles from "@/ui/primitives/surface.module.css";
 
 export { PendingDeviceApproval } from "@/ui/devices/pending-device-approval.client";
@@ -109,12 +109,8 @@ function ApproveTarget({
           <textarea required rows={3} maxLength={200} value={input} onChange={changeInput} />
         </Field>
       )}
-      {!keysEnrolled && (
-        <Notice variant="error">承認対象端末の公開鍵が登録されていません</Notice>
-      )}
-      {error && (
-        <Notice variant="error">{error}</Notice>
-      )}
+      {!keysEnrolled && <Notice variant="error">承認対象端末の公開鍵が登録されていません</Notice>}
+      {error && <Notice variant="error">{error}</Notice>}
       <div className={styles.actions}>
         <Button
           label="この端末を承認"
@@ -144,12 +140,12 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
   });
   if (confirmation) return <DeviceApprovalConfirmation confirmation={confirmation} />;
   if (request && parseApprovalRequest(request)?.userId !== userId)
-    return (
-      <Notice variant="error">承認リクエストがこのアカウントと一致しません</Notice>
-    );
+    return <Notice variant="error">承認リクエストがこのアカウントと一致しません</Notice>;
   if (devicesQuery.isError)
     return (
-      <Notice variant="error">端末一覧を取得できませんでした。承認リンクを開き直してください。</Notice>
+      <Notice variant="error">
+        端末一覧を取得できませんでした。承認リンクを開き直してください。
+      </Notice>
     );
   const target = devicesQuery.data;
   if (!target)
@@ -321,9 +317,7 @@ export function PendingApprovalModal({
 
   return (
     <Modal title="新しい端末の承認" close={close}>
-      {rejected && !confirmation && (
-        <Notice variant="success">端末の承認を拒否しました</Notice>
-      )}
+      {rejected && !confirmation && <Notice variant="success">端末の承認を拒否しました</Notice>}
       {confirmation ? (
         <DeviceApprovalConfirmation confirmation={confirmation} />
       ) : isLoading && !pendingDevices.length ? (

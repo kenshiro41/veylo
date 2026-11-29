@@ -9,10 +9,10 @@ import {
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
-import { Field } from "@/ui/primitives/field.client";
-import deviceStyles from "@/ui/devices/devices.module.css";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
+import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
+import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
 
 function usePendingDeviceApproval() {
