@@ -304,7 +304,26 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     await page.viewport(320, 844);
     const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
     await expect.element(overflow).toBeVisible();
+    await expect.element(rootButton).toBeVisible();
+    await expect.element(rootButton).toHaveFocus();
+
+    // Force an actual removal on resize rather than assuming that overflow hides the root.
+    await page.viewport(1440, 900);
+    const longRootTitle = "Long root page ".repeat(5).trim();
+    const longRootChain = chain.map((item) =>
+      item.id === chain[0].id ? { ...item, title: longRootTitle } : item,
+    );
+    flushSync(() => useVault.setState({ items: longRootChain }));
+    const longRoot = nav.getByRole("button", { name: longRootTitle, exact: true });
+    await expect.element(longRoot).toHaveFocus();
+    expect(longRoot.element().getBoundingClientRect().width).toBeGreaterThan(320);
+    const focusedRoot = longRoot.element();
+    await page.viewport(320, 844);
+    await expect.element(overflow).toBeVisible();
+    await expect.poll(() => focusedRoot.isConnected).toBe(false);
     await expect.element(inline.getByText("Current page", { exact: true })).toHaveFocus();
+
+    flushSync(() => useVault.setState({ items: chain }));
     await page.viewport(390, 844);
     await expect.element(overflow).toBeVisible();
     overflow.element().focus();
@@ -423,7 +442,8 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
       await userEvent.keyboard("{Escape}");
       await expect.element(sync).toHaveAttribute("aria-expanded", "false");
       await expect.element(sync).toHaveFocus();
-      expect(statusElement).not.toBeVisible();
+      await expect.poll(() => statusElement.isConnected).toBe(false);
+      await expect.element(status).not.toBeInTheDocument();
     }
   } finally {
     if (previousSidebar === null) localStorage.removeItem("veylo-sidebar-width");

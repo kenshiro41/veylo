@@ -285,6 +285,7 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
           portal={false}
           fixed
           gutter={4}
+          unmountOnHide
           className={syncPopupStyles.popup}
         >
           <div className={styles.syncStatusDetails}>
