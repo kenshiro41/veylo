@@ -287,7 +287,8 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     await expect.element(nav.getByRole("button", { name: "Root page" })).toBeVisible();
     await expect.element(nav.getByRole("button", { name: "Parent page" })).toBeVisible();
     await expect.element(nav.getByRole("button", { name: "Child page" })).toBeVisible();
-    await expect.element(nav.getByText("Current page", { exact: true }).first()).toBeVisible();
+    const inline = nav.getByRole("list");
+    expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual(titles);
     await page.viewport(390, 844);
     const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
     await expect.element(overflow).toBeVisible();
@@ -296,14 +297,26 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     await expect.element(dialog).toBeVisible();
     const list = dialog.getByRole("list").element();
     expect(Array.from(list.children, (element) => element.textContent)).toEqual(titles);
-    await dialog.getByRole("button", { name: "Parent page" }).click();
-    expect(useVault.getState().selected).toBe(chain[1].id);
+    await dialog.getByRole("button", { name: "Child page" }).click();
+    expect(useVault.getState().selected).toBe(chain[2].id);
     await expect.element(dialog).not.toBeInTheDocument();
     await page.viewport(1440, 900);
     await expect.element(nav.getByRole("button", { name: "Root page" })).toBeVisible();
-    await expect.element(nav.getByRole("button", { name: "ページ階層をすべて表示" })).not.toBeInTheDocument();
-    await nav.getByRole("button", { name: "Root page" }).click();
-    expect(useVault.getState().selected).toBe(chain[0].id);
+    await expect.element(overflow).not.toBeInTheDocument();
+    flushSync(() =>
+      useVault.setState({
+        items: chain.map((item) =>
+          item.id === chain[1].id ? { ...item, title: "Renamed parent", parentId: null } : item,
+        ),
+      }),
+    );
+    await expect.element(nav.getByRole("button", { name: "Renamed parent" })).toBeVisible();
+    expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual([
+      "Renamed parent",
+      "Child page",
+    ]);
+    await nav.getByRole("button", { name: "Renamed parent" }).click();
+    expect(useVault.getState().selected).toBe(chain[1].id);
   } finally {
     await page.viewport(previousWidth, previousHeight);
   }

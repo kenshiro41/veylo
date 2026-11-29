@@ -23,7 +23,9 @@ function selectPath(state: ReturnType<typeof useVault.getState>): Crumb[] {
 }
 
 function samePath(a: Crumb[], b: Crumb[]) {
-  return a.length === b.length && a.every((page, i) => page.id === b[i].id && page.title === b[i].title);
+  return (
+    a.length === b.length && a.every((page, i) => page.id === b[i].id && page.title === b[i].title)
+  );
 }
 
 // Each parent width includes its trailing separator. Keep the current page even when it must truncate.
@@ -44,7 +46,7 @@ function fitPath(widths: number[], overflowWidth: number, available: number): La
 function usePathLayout(path: Crumb[]) {
   const nav = useRef<HTMLElement>(null);
   const measure = useRef<HTMLOListElement>(null);
-  const [layout, setLayout] = useState<Layout>({ start: 0, root: false });
+  const [layout, setLayout] = useState<Layout & { path: Crumb[] } | null>(null);
   useLayoutEffect(() => {
     const container = nav.current;
     const row = measure.current;
@@ -53,15 +55,18 @@ function usePathLayout(path: Crumb[]) {
       const widths = Array.from(row.children, (child) => child.getBoundingClientRect().width);
       const next = fitPath(widths.slice(0, -1), widths.at(-1) ?? 0, container.clientWidth);
       setLayout((previous) =>
-        previous.start === next.start && previous.root === next.root ? previous : next,
+        previous?.path === path && previous.start === next.start && previous.root === next.root
+          ? previous
+          : { ...next, path },
       );
     });
     observer.observe(container);
     observer.observe(row);
     return () => observer.disconnect();
   }, [path]);
-  const start = Math.min(layout.start, Math.max(0, path.length - 1));
-  return { nav, measure, start, root: start > 1 && layout.root };
+  const measured = layout?.path === path ? layout : null;
+  const start = measured?.start ?? Math.max(0, path.length - 1);
+  return { nav, measure, start, root: start > 1 && Boolean(measured?.root) };
 }
 
 function Separator() {
@@ -165,7 +170,11 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
           <ParentCrumb key={page.id} page={page} navigate={navigate} />
         ))}
         <li className={styles.currentSegment}>
-          <span className={styles.current} aria-current="page" title={current?.title}>
+          <span
+            className={styles.current}
+            aria-current={current ? "page" : undefined}
+            title={current?.title}
+          >
             {current?.title ?? "ワークスペース"}
           </span>
         </li>
