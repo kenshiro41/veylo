@@ -768,4 +768,48 @@ it("updates encrypted display name only for the authenticated approved account a
       rpId: "localhost",
     },
   });
+
+  // /api/auth/passkeys/options enforces expectedUserId and expectedEncryptedDisplayName.
+  expect(
+    await result(
+      await call("/auth/passkeys/options", {
+        displayName: "仕事用",
+        expectedUserId: crypto.randomUUID(),
+      }),
+    ),
+  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+  accounts.account.mockResolvedValueOnce({
+    id: userId,
+    bundle,
+    bundleVersion: 1,
+    recoveryPublicKey: null,
+    encryptedDisplayName,
+  });
+  expect(
+    await result(
+      await call("/auth/passkeys/options", {
+        displayName: "仕事用",
+        expectedUserId: userId,
+        expectedEncryptedDisplayName: { ...encryptedDisplayName, data: "B".repeat(64) },
+      }),
+    ),
+  ).toEqual({ status: 409, body: { error: "DISPLAY_NAME_CONFLICT" } });
+  accounts.account.mockResolvedValueOnce({
+    id: userId,
+    bundle,
+    bundleVersion: 1,
+    recoveryPublicKey: null,
+    encryptedDisplayName,
+  });
+  accounts.passkeyIds.mockResolvedValueOnce([]);
+  webauthn.generateRegistrationOptions.mockResolvedValueOnce({ challenge: "spare-challenge" });
+  expect(
+    (
+      await call("/auth/passkeys/options", {
+        displayName: "仕事用",
+        expectedUserId: userId,
+        expectedEncryptedDisplayName: encryptedDisplayName,
+      })
+    ).status,
+  ).toBe(200);
 });

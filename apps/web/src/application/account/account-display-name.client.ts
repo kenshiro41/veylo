@@ -1,17 +1,20 @@
 import * as v from "valibot";
 import {
+  type PasskeyKey,
   type PasskeySignalResult,
+  registerSpare,
   signalPasskeyUserDetails,
   withSessionChange,
 } from "@/application/account/passkeys.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { api } from "@veylo/api-client";
+import { ApiError, api } from "@veylo/api-client";
 import { decryptAccountDisplayName, encryptAccountDisplayName, type Unlocked } from "@veylo/crypto";
 import {
   accountDisplayNameEnvelopeSchema,
   accountDisplayNameSchema,
   type Envelope,
+  isRecord,
   type KeyBundle,
   type Session,
 } from "@veylo/shared";
@@ -28,12 +31,66 @@ type ActiveVaultGuard = {
   sessionEpoch: number;
 };
 
-async function readStoredDisplayName(store: LocalStore): Promise<Envelope | undefined> {
-  const parsed = v.safeParse(
-    v.optional(accountDisplayNameEnvelopeSchema),
-    (await store.meta.get("encryptedDisplayName"))?.value,
+type ResolvedCache = {
+  bundleId: string;
+  keyVersion: number;
+  iv: string;
+  data: string;
+};
+
+let lastResolved: ResolvedCache | null = null;
+
+export function sameDisplayNameEnvelope(
+  a: Envelope | null | undefined,
+  b: Envelope | null | undefined,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.iv === b.iv && a.data === b.data;
+}
+
+function notesKeyVersion(bundle: KeyBundle): number {
+  return bundle.vaults.find((vault) => vault.kind === "notes")?.keyVersion ?? 1;
+}
+
+function isCachedDisplayName(bundle: KeyBundle, envelope: Envelope): boolean {
+  return (
+    lastResolved !== null &&
+    lastResolved.bundleId === bundle.id &&
+    lastResolved.keyVersion === notesKeyVersion(bundle) &&
+    lastResolved.iv === envelope.iv &&
+    lastResolved.data === envelope.data &&
+    useVault.getState().accountDisplayName !== undefined
   );
-  return parsed.success ? parsed.output : undefined;
+}
+
+function rememberResolved(bundle: KeyBundle, envelope: Envelope): void {
+  lastResolved = {
+    bundleId: bundle.id,
+    keyVersion: notesKeyVersion(bundle),
+    iv: envelope.iv,
+    data: envelope.data,
+  };
+}
+
+async function readStoredDisplayName(store: LocalStore): Promise<Envelope | undefined> {
+  try {
+    const parsed = v.safeParse(
+      v.optional(accountDisplayNameEnvelopeSchema),
+      (await store.meta.get("encryptedDisplayName"))?.value,
+    );
+    return parsed.success ? parsed.output : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function cacheDisplayNameSafely(store: LocalStore, envelope: Envelope): Promise<void> {
+  try {
+    await store.meta.put({ key: "encryptedDisplayName", value: envelope });
+  } catch {
+    // Caching the optional encrypted profile must not break unlock, refresh, or sync.
+  }
 }
 
 function isActiveApprovedCloudVault(guard: ActiveVaultGuard) {
@@ -66,13 +123,19 @@ export async function resolveAccountDisplayName(
   const currentSession = useVault.getState().session;
   const sessionEnvelope =
     currentSession?.userId === bundle.id ? currentSession.encryptedDisplayName : undefined;
-  if (sessionEnvelope) {
-    await store.meta.put({ key: "encryptedDisplayName", value: sessionEnvelope });
+  const stored = await readStoredDisplayName(store);
+  if (sessionEnvelope && !sameDisplayNameEnvelope(stored, sessionEnvelope)) {
+    await cacheDisplayNameSafely(store, sessionEnvelope);
   }
-  const stored = sessionEnvelope ?? (await readStoredDisplayName(store));
-  if (!stored) return undefined;
+  const target = sessionEnvelope ?? stored;
+  if (!target) {
+    lastResolved = null;
+    return undefined;
+  }
   try {
-    return await decryptAccountDisplayName(bundle, opened, stored);
+    const decrypted = await decryptAccountDisplayName(bundle, opened, target);
+    if (decrypted !== undefined) rememberResolved(bundle, target);
+    return decrypted;
   } catch {
     return undefined;
   }
@@ -124,20 +187,34 @@ function captureActiveGuard(
   };
 }
 
+function applyResolvedDisplayName(
+  bundle: KeyBundle,
+  envelope: Envelope,
+  decrypted: string | undefined,
+): void {
+  if (decrypted !== undefined) rememberResolved(bundle, envelope);
+  if (useVault.getState().accountDisplayName !== decrypted) set({ accountDisplayName: decrypted });
+}
+
 export async function reconcileSessionDisplayName(
   runtime: VaultRuntime,
   store: LocalStore,
   session: Session,
+  previousSession?: Session | null,
 ): Promise<void> {
   const envelope = session.approved ? session.encryptedDisplayName : undefined;
-  if (!envelope) return;
-  const active = captureActiveGuard(runtime, store, session.userId);
-  if (!active) return;
-  await store.meta.put({ key: "encryptedDisplayName", value: envelope });
+  const active = envelope ? captureActiveGuard(runtime, store, session.userId) : undefined;
+  if (!envelope || !active) return;
+  if (
+    sameDisplayNameEnvelope(previousSession?.encryptedDisplayName, envelope) &&
+    isCachedDisplayName(active.bundle, envelope)
+  )
+    return;
+  await cacheDisplayNameSafely(store, envelope);
   if (!isActiveApprovedCloudVault(active.guard)) return;
   const decrypted = await tryDecryptDisplayName(active.bundle, runtime.keys, envelope);
   if (!isActiveApprovedCloudVault(active.guard)) return;
-  if (useVault.getState().accountDisplayName !== decrypted) set({ accountDisplayName: decrypted });
+  applyResolvedDisplayName(active.bundle, envelope, decrypted);
 }
 
 export async function resolveDisplayNameForSparePasskey(params: {
@@ -146,7 +223,7 @@ export async function resolveDisplayNameForSparePasskey(params: {
   store: LocalStore;
   bundle: KeyBundle;
   lockEpoch: number;
-}): Promise<string | undefined> {
+}): Promise<{ displayName: string | undefined; encryptedDisplayName: Envelope | null }> {
   const { runtime, actions, store, bundle, lockEpoch } = params;
   const guard: ActiveVaultGuard = {
     runtime,
@@ -162,15 +239,13 @@ export async function resolveDisplayNameForSparePasskey(params: {
   if (!latestSession.approved || latestSession.userId !== bundle.id) {
     throw new Error("承認済みのクラウドアカウントで保管庫を開いてください");
   }
-  const envelope = latestSession.encryptedDisplayName ?? (await readStoredDisplayName(store));
-  if (latestSession.encryptedDisplayName) {
-    await store.meta.put({
-      key: "encryptedDisplayName",
-      value: latestSession.encryptedDisplayName,
-    });
+  const serverEnvelope = latestSession.encryptedDisplayName ?? null;
+  if (serverEnvelope) {
+    await cacheDisplayNameSafely(store, serverEnvelope);
     assertActiveApprovedCloudVault(guard, actions);
   }
-  if (!envelope) return undefined;
+  const envelope = serverEnvelope ?? (await readStoredDisplayName(store));
+  if (!envelope) return { displayName: undefined, encryptedDisplayName: serverEnvelope };
   let decrypted: string | undefined;
   try {
     decrypted = await decryptAccountDisplayName(bundle, runtime.keys, envelope);
@@ -178,8 +253,90 @@ export async function resolveDisplayNameForSparePasskey(params: {
     throw new Error("アカウント表示名の復号に失敗しました。最新の状態でやり直してください");
   }
   assertActiveApprovedCloudVault(guard, actions);
+  if (decrypted !== undefined) rememberResolved(bundle, envelope);
   set({ accountDisplayName: decrypted, session: latestSession });
-  return decrypted;
+  return { displayName: decrypted, encryptedDisplayName: serverEnvelope };
+}
+
+async function fetchLatestSessionSafely(): Promise<Session | undefined> {
+  try {
+    return await api.v1.me();
+  } catch {
+    return undefined;
+  }
+}
+
+async function reconcilePostSpareDisplayName(params: {
+  runtime: VaultRuntime;
+  store: LocalStore;
+  bundle: KeyBundle;
+  usedEnvelope: Envelope | null;
+}): Promise<void> {
+  const { runtime, store, bundle, usedEnvelope } = params;
+  const active = captureActiveGuard(runtime, store, bundle.id);
+  if (!active) return;
+  const latest = await fetchLatestSessionSafely();
+  const nextEnvelope = latest?.userId === bundle.id ? latest.encryptedDisplayName : undefined;
+  if (!latest || !nextEnvelope || sameDisplayNameEnvelope(usedEnvelope, nextEnvelope)) return;
+  await cacheDisplayNameSafely(store, nextEnvelope);
+  if (!isActiveApprovedCloudVault(active.guard)) return;
+  const decrypted = await tryDecryptDisplayName(bundle, runtime.keys, nextEnvelope);
+  if (!isActiveApprovedCloudVault(active.guard) || !decrypted) return;
+  rememberResolved(bundle, nextEnvelope);
+  set({ accountDisplayName: decrypted, session: latest });
+  await signalPasskeyUserDetails({
+    rpId: latest.rpId,
+    userId: bundle.id,
+    displayName: decrypted,
+  }).catch(() => {});
+}
+
+function isDisplayNameConflict(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    isRecord(error.data) &&
+    error.data.error === "DISPLAY_NAME_CONFLICT"
+  );
+}
+
+export async function registerSpareWithFreshDisplayName(params: {
+  runtime: VaultRuntime;
+  actions: VaultActions;
+  store: LocalStore;
+  bundle: KeyBundle;
+  lockEpoch: number;
+  passkeyName?: string;
+  prepareUnlock?: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>;
+}) {
+  const { runtime, actions, store, bundle, lockEpoch, passkeyName, prepareUnlock } = params;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resolved = await resolveDisplayNameForSparePasskey({
+      runtime,
+      actions,
+      store,
+      bundle,
+      lockEpoch,
+    });
+    try {
+      const result = await registerSpare({
+        passkeyName,
+        displayName: resolved.displayName,
+        expectedUserId: bundle.id,
+        expectedEncryptedDisplayName: resolved.encryptedDisplayName,
+        prepareUnlock,
+      });
+      await reconcilePostSpareDisplayName({
+        runtime,
+        store,
+        bundle,
+        usedEnvelope: resolved.encryptedDisplayName,
+      });
+      return result;
+    } catch (error) {
+      if (!isDisplayNameConflict(error) || attempt === 1) throw error;
+    }
+  }
 }
 
 export async function updateCloudAccountDisplayName(
@@ -213,6 +370,7 @@ export async function updateCloudAccountDisplayName(
     assertActiveApprovedCloudVault(guard, actions);
     await store.meta.put({ key: "encryptedDisplayName", value: encrypted });
     assertActiveApprovedCloudVault(guard, actions);
+    rememberResolved(bundle, encrypted);
     const latestSession = useVault.getState().session;
     set({
       accountDisplayName: normalized,

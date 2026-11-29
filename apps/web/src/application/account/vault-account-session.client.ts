@@ -241,8 +241,9 @@ export class VaultAccountSession {
       })
     )
       return { status: "stale" };
+    const previousSession = useVault.getState().session;
     this.syncSessionState(session, fingerprint, request);
-    await reconcileSessionDisplayName(this.runtime, accepted.store, session);
+    await reconcileSessionDisplayName(this.runtime, accepted.store, session, previousSession);
     return { status: session.approved ? "approved" : "pending", session };
   }
 

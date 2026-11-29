@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import {
-  resolveDisplayNameForSparePasskey,
+  registerSpareWithFreshDisplayName,
   updateCloudAccountDisplayName,
 } from "@/application/account/account-display-name.client";
 import {
@@ -8,11 +8,7 @@ import {
   loadLocalPasskeys,
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
-import {
-  assertPasskey,
-  registerSpare,
-  withSessionChange,
-} from "@/application/account/passkeys.client";
+import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   addLocalPasskeyEntry,
@@ -166,21 +162,21 @@ export class VaultAccountKeys {
     await this.actions().requireKeyChangeCloud();
     const bundle = requireValue(await store.bundle());
     await withSessionChange(async () => {
-      const displayName = await resolveDisplayNameForSparePasskey({
+      await assertPasskey(false, store);
+      const base = {
         runtime: this.runtime,
         actions: this.actions(),
         store,
         bundle,
         lockEpoch: epoch,
-      });
-      await assertPasskey(false, store);
-      if (!bundle.passkeyAccess) return registerSpare({ passkeyName, displayName });
+        passkeyName,
+      };
+      if (!bundle.passkeyAccess) return registerSpareWithFreshDisplayName(base);
       const vakBytes = await this.resolveVakForSpare(bundle, recoveryKey);
       let candidate: KeyBundle | undefined;
       try {
-        const result = await registerSpare({
-          passkeyName,
-          displayName,
+        const result = await registerSpareWithFreshDisplayName({
+          ...base,
           prepareUnlock: async (credential) => {
             candidate = await addPasskeyWrapWithAccessKey(
               bundle,

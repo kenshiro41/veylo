@@ -188,6 +188,20 @@ export class VaultAccountAuth {
     return true;
   }
 
+  private openDisplayNamePatch(
+    store: LocalStore,
+    epoch: number,
+    accountEpoch: number,
+    accountDisplayName?: string,
+  ) {
+    const canPublish =
+      epoch === this.runtime.lockGeneration &&
+      accountEpoch === this.runtime.accountGeneration &&
+      this.runtime.store === store &&
+      useVault.getState().phase === "open";
+    return canPublish ? { accountDisplayName } : {};
+  }
+
   private async syncBoundAccountState(store: LocalStore, session: Session) {
     const [storedBundle, storedPendingKeys] = await Promise.all([
       store.bundle(),
@@ -209,6 +223,7 @@ export class VaultAccountAuth {
       store: LocalStore;
       mode: "register" | "login";
       epoch: number;
+      accountEpoch: number;
       existingStore: LocalStore | null;
       priorIdentity?: DeviceKeyPair;
     },
@@ -225,7 +240,11 @@ export class VaultAccountAuth {
       await this.related().keys.saveKeyBundle(store, bundle, { version: 1 });
       if (mode === "register") await saveLocalPasskeys(store, localRecord ? [localRecord] : []);
       await persistRegisteredDisplayName(store, encryptedDisplayName);
-      set({ bundle, accountKind: "cloud", accountDisplayName });
+      set({
+        bundle,
+        accountKind: "cloud",
+        ...this.openDisplayNamePatch(store, epoch, params.accountEpoch, accountDisplayName),
+      });
     }
     const approvalRequest =
       mode === "login"
@@ -246,6 +265,7 @@ export class VaultAccountAuth {
     epoch: number;
   }) {
     const { mode, epoch } = params;
+    const accountEpoch = this.runtime.accountGeneration;
     this.related().session.clearPendingPasskey();
     const existingStore = this.runtime.store;
     const {
@@ -275,6 +295,7 @@ export class VaultAccountAuth {
       localRecord,
       mode,
       epoch,
+      accountEpoch,
       existingStore,
       priorIdentity,
       accountDisplayName,

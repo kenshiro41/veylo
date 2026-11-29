@@ -9,6 +9,7 @@ import { passkey, registerFixtureHooks } from "@/application/account/vault-auth.
 import {
   addPasskey,
   closeAccountStore,
+  connect,
   createSyncedVault,
   lockVault,
   openAccountStore,
@@ -17,7 +18,13 @@ import {
   updateAccountDisplayName,
   useVault,
 } from "@/application/vault.client";
-import { encode, encryptAccountDisplayName, generateRecoveryKey, unlock } from "@veylo/crypto";
+import {
+  encode,
+  encryptAccountDisplayName,
+  generateRecoveryKey,
+  setupVault,
+  unlock,
+} from "@veylo/crypto";
 import {
   accountDisplayNameEnvelopeSchema,
   type Envelope,
@@ -80,6 +87,7 @@ function mockDisplayNameServer(initialSession: Session) {
   const spareOptionBodies: Record<string, unknown>[] = [];
   const displayNameUpdates: { expectedUserId: string; encryptedDisplayName: Envelope }[] = [];
   let onDisplayNameRequest: (() => Promise<void> | void) | undefined;
+  let onSpareOptionsRequest: (() => Promise<void> | void) | undefined;
   const baseOptions = {
     challenge: "challenge",
     rp: { name: "Veylo", id: "veylo.example" },
@@ -130,9 +138,17 @@ function mockDisplayNameServer(initialSession: Session) {
     ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
     [
       "/api/auth/passkeys/options",
-      (init) => {
+      async (init) => {
+        await onSpareOptionsRequest?.();
         const body = jsonBody(init);
         spareOptionBodies.push(body);
+        if (body.expectedEncryptedDisplayName !== undefined) {
+          const current = state.encryptedDisplayName ?? null;
+          const expected = body.expectedEncryptedDisplayName ?? null;
+          if (JSON.stringify(current) !== JSON.stringify(expected)) {
+            return Response.json({ error: "DISPLAY_NAME_CONFLICT" }, { status: 409 });
+          }
+        }
         const name = typeof body.displayName === "string" ? body.displayName : "Veylo アカウント";
         return Response.json({
           ...baseOptions,
@@ -218,6 +234,9 @@ function mockDisplayNameServer(initialSession: Session) {
     setOnDisplayNameRequest: (hook?: () => Promise<void> | void) => {
       onDisplayNameRequest = hook;
     },
+    setOnSpareOptionsRequest: (hook?: () => Promise<void> | void) => {
+      onSpareOptionsRequest = hook;
+    },
     getBundle: () => bundle,
   };
 }
@@ -278,7 +297,10 @@ it("registers, adds spare passkey with the same display name, updates existing a
   expect(useVault.getState().accountDisplayName).toBe("仕事用アカウント");
 
   await addPasskey(undefined, "Spare Key");
-  expect(server.spareOptionBodies[0]).toEqual({ displayName: "仕事用アカウント" });
+  expect(server.spareOptionBodies[0]).toMatchObject({
+    displayName: "仕事用アカウント",
+    expectedUserId: accountId,
+  });
 
   // Rename account display name and verify Signal API receives base64url(userId) + new name.
   expect(await updateAccountDisplayName("  個人メモ  ")).toBe("updated");
@@ -398,7 +420,7 @@ it("reconciles cross-device display name updates before spare passkey registrati
   );
   server.setServerEncryptedDisplayName(latestFromDevice2);
   await addPasskey(undefined, "Spare From D1");
-  expect(server.spareOptionBodies[0]).toEqual({ displayName: "最新の統一表示名" });
+  expect(server.spareOptionBodies[0]).toMatchObject({ displayName: "最新の統一表示名" });
   expect(useVault.getState().accountDisplayName).toBe("最新の統一表示名");
 
   // Corrupted/undecryptable encryptedDisplayName fails closed instead of silently registering stale/default name.
@@ -411,4 +433,167 @@ it("reconciles cross-device display name updates before spare passkey registrati
     "アカウント表示名の復号に失敗しました",
   );
   expect(server.spareOptionBodies).toHaveLength(1);
+});
+
+it("does not leak plaintext display name when locking during connect('register') and recovers cleanly on unlock", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  mockDisplayNameServer(testSession(true));
+  passkey.registration.mockResolvedValueOnce(prf("cred-cloud-reg"));
+  passkey.authentication.mockResolvedValue(prf("cred-cloud-reg"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  const initial = await setupVault(recovery);
+  const accountId = initial.bundle.id;
+  const store = await openAccountStore(accountId);
+  await store.meta.put({ key: "bundle", value: initial.bundle });
+  await openVault(recovery);
+  const putStarted = Promise.withResolvers<void>();
+  const putDeferred = Promise.withResolvers<void>();
+  const originalPut = store.meta.put.bind(store.meta);
+  vi.spyOn(store.meta, "put").mockImplementation((entry) => {
+    if (entry.key !== "encryptedDisplayName") return originalPut(entry);
+    putStarted.resolve();
+    return originalPut(entry).then(async (key) => {
+      await putDeferred.promise;
+      return key;
+    });
+  });
+
+  const regPromise = connect("register", recovery, undefined, "ローカル同期名");
+  await putStarted.promise;
+  await lockVault();
+  putDeferred.resolve();
+  await regPromise.catch(() => {});
+
+  expect(useVault.getState().phase).toBe("locked");
+  expect(useVault.getState().accountDisplayName).toBeUndefined();
+
+  vi.restoreAllMocks();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  await openVault(recovery);
+  expect(useVault.getState().accountDisplayName).toBe("ローカル同期名");
+});
+
+it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONFLICT, and signals on post-options rename", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const signalMock = vi.fn().mockResolvedValue(undefined);
+  installSignalMock(signalMock);
+  const server = mockDisplayNameServer(testSession(true));
+  passkey.registration
+    .mockResolvedValueOnce(prf("cred-primary"))
+    .mockResolvedValueOnce(prf("cred-spare-1"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, undefined, "最初の名前");
+  const bundle = server.getBundle();
+  if (!bundle) throw new Error("bundle missing");
+  const unlockedKeys = await unlock(bundle, recovery);
+
+  // 1. Device 2 renames while assertPasskey(false) is waiting for user interaction.
+  const reauthWait = Promise.withResolvers<ReturnType<typeof prf>>();
+  passkey.authentication
+    .mockImplementationOnce(() => reauthWait.promise)
+    .mockResolvedValueOnce(prf("cred-spare-1"));
+
+  // 2. Also trigger a DISPLAY_NAME_CONFLICT on the first /options attempt, then rename again before /verify finishes.
+  const afterReauthEnvelope = await encryptAccountDisplayName(
+    bundle,
+    unlockedKeys,
+    "再認証中の改名",
+  );
+  const conflictRetryEnvelope = await encryptAccountDisplayName(
+    bundle,
+    unlockedKeys,
+    "競合リトライ後の名前",
+  );
+  const postOptionsEnvelope = await encryptAccountDisplayName(
+    bundle,
+    unlockedKeys,
+    "verify前の最新名",
+  );
+  let optionsAttempts = 0;
+  server.setOnSpareOptionsRequest(() => {
+    optionsAttempts += 1;
+    if (optionsAttempts === 1) {
+      server.setServerEncryptedDisplayName(conflictRetryEnvelope);
+    }
+  });
+  passkey.registration.mockReset();
+  passkey.registration.mockImplementationOnce(async () => {
+    // Simulate another device renaming between /options and /verify.
+    server.setServerEncryptedDisplayName(postOptionsEnvelope);
+    return prf("cred-spare-1");
+  });
+
+  const addPromise = addPasskey(undefined, "Spare Race");
+  // Rename while user is still on the reauth prompt.
+  server.setServerEncryptedDisplayName(afterReauthEnvelope);
+  reauthWait.resolve(prf("cred-primary"));
+  await addPromise;
+
+  // Attempt 1 sent "再認証中の改名" (got 409), Attempt 2 retried with "競合リトライ後の名前".
+  expect(server.spareOptionBodies).toHaveLength(2);
+  expect(server.spareOptionBodies[0]).toMatchObject({ displayName: "再認証中の改名" });
+  expect(server.spareOptionBodies[1]).toMatchObject({ displayName: "競合リトライ後の名前" });
+
+  // Post-verify reconciliation detected "verify前の最新名" and signaled WebAuthn.
+  expect(useVault.getState().accountDisplayName).toBe("verify前の最新名");
+  expect(signalMock).toHaveBeenLastCalledWith({
+    rpId: "veylo.example",
+    userId: encode(new TextEncoder().encode(bundle.id)),
+    name: "verify前の最新名",
+    displayName: "verify前の最新名",
+  });
+});
+
+it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache failures on unlock and refresh", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const server = mockDisplayNameServer(testSession(true));
+  passkey.registration.mockResolvedValueOnce(prf("cred-cache"));
+  passkey.authentication.mockResolvedValue(prf("cred-cache"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, undefined, "キャッシュ確認名");
+  const accountId = useVault.getState().bundle?.id ?? "";
+  const store = await openAccountStore(accountId);
+  const bundle = server.getBundle();
+  if (!bundle) throw new Error("bundle missing");
+  const unlockedKeys = await unlock(bundle, recovery);
+
+  // First checkApproval warms the in-memory cache; second checkApproval with unchanged envelope does 0 puts and 0 decrypts.
+  await checkApproval();
+  const putSpy = vi.spyOn(store.meta, "put");
+  const decryptSpy = vi.spyOn(crypto.subtle, "decrypt");
+  await checkApproval();
+  expect(putSpy.mock.calls.filter(([entry]) => entry.key === "encryptedDisplayName")).toHaveLength(
+    0,
+  );
+  expect(decryptSpy).not.toHaveBeenCalled();
+  putSpy.mockRestore();
+  decryptSpy.mockRestore();
+
+  // IDB cache write failure during refresh does not break checkApproval and still updates in-memory display name.
+  const nextEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "IDB失敗後も反映");
+  server.setServerEncryptedDisplayName(nextEnvelope);
+  const originalPut = store.meta.put.bind(store.meta);
+  const failPutSpy = vi.spyOn(store.meta, "put").mockImplementation((entry) => {
+    if (entry.key === "encryptedDisplayName") {
+      return originalPut(entry).then(() => {
+        throw new Error("IDB quota exceeded");
+      });
+    }
+    return originalPut(entry);
+  });
+  await checkApproval();
+  expect(useVault.getState().accountDisplayName).toBe("IDB失敗後も反映");
+
+  // IDB cache write failure during openVault does not break unlock.
+  await lockVault();
+  await openVault(recovery);
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().accountDisplayName).toBe("IDB失敗後も反映");
+  failPutSpy.mockRestore();
 });

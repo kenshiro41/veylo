@@ -84,6 +84,8 @@ export type RegisterVerifyBody = Omit<
 
 export const passkeyOptionsBodySchema = checkedObject({
   displayName: v.optional(accountDisplayNameSchema),
+  expectedUserId: v.optional(idSchema),
+  expectedEncryptedDisplayName: v.optional(v.nullable(accountDisplayNameEnvelopeSchema)),
 });
 export type PasskeyOptionsBody = v.InferInput<typeof passkeyOptionsBodySchema>;
 
