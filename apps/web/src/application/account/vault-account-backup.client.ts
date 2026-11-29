@@ -79,6 +79,7 @@ export class VaultAccountBackup {
 
   private async resetFailedRestore(params: {
     epoch: number;
+    accountEpoch: number;
     openedNewStore?: LocalStore;
     createdNewDbId?: string;
     registeredNewAccountId?: string;
@@ -89,6 +90,7 @@ export class VaultAccountBackup {
   }) {
     const {
       epoch,
+      accountEpoch,
       openedNewStore,
       createdNewDbId,
       registeredNewAccountId,
@@ -111,7 +113,22 @@ export class VaultAccountBackup {
       this.runtime.generation++;
       await this.actions().releaseEditor(lockOwner ?? undefined);
     }
-    const bundle = !openedNewStore && existingStore ? await existingStore.bundle() : undefined;
+    await this.publishFailedRestoreState(epoch, accountEpoch, openedNewStore, existingStore);
+  }
+
+  private async publishFailedRestoreState(
+    epoch: number,
+    accountEpoch: number,
+    openedNewStore: LocalStore | undefined,
+    existingStore: LocalStore | null,
+  ) {
+    const keepExisting = !openedNewStore && existingStore !== null;
+    const bundle =
+      keepExisting && accountEpoch === this.runtime.accountGeneration
+        ? await existingStore.bundle()
+        : undefined;
+    if (epoch !== this.runtime.lockGeneration) return;
+    if (keepExisting && accountEpoch !== this.runtime.accountGeneration) return;
     set({
       bundle,
       phase: bundle || useVault.getState().pendingKeys ? "locked" : "setup",
@@ -125,6 +142,7 @@ export class VaultAccountBackup {
   restore = async (text: string, recoveryKey: string) => {
     const epoch = this.runtime.lockGeneration;
     await this.actions().runLifecycleTransition(epoch, async () => {
+      const accountEpoch = this.runtime.accountGeneration;
       const existingStore = this.runtime.store;
       const existing = existingStore ? await existingStore.bundle() : undefined;
       const { backup: data, keys: restoredKeys } = await readBackup(text, recoveryKey, existing);
@@ -141,6 +159,7 @@ export class VaultAccountBackup {
       } catch (error) {
         await this.resetFailedRestore({
           epoch,
+          accountEpoch,
           startedOpen,
           lockOwner,
           existingStore,
@@ -180,6 +199,7 @@ export class VaultAccountBackup {
         } catch (error) {
           await this.resetFailedRestore({
             epoch,
+            accountEpoch,
             openedNewStore,
             createdNewDbId,
             registeredNewAccountId,

@@ -1025,3 +1025,94 @@ it("does not block deleteLocalData behind a canceled openLocalPages read when re
     expect(await interruptedOpen).toBeInstanceOf(Error);
   }
 });
+
+it("does not overwrite a newly switched account's state when a delayed rotate bundle check resumes late", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const recoveryA = generateRecoveryKey();
+    await createLocalVault(recoveryA);
+    const storeA = requireValue(activeStore());
+    const bundleA = requireValue(useVault.getState().bundle);
+    const vaultAId = bundleA.vaults[0].id;
+    await lockVault();
+
+    const bundleCheckStarted = createDeferred();
+    const bundleCheckGate = createDeferred();
+    vi.spyOn(storeA, "bundle").mockImplementationOnce(async () => {
+      bundleCheckStarted.resolve();
+      await bundleCheckGate.promise;
+      return bundleA;
+    });
+
+    const staleRotate = rotate(vaultAId, recoveryA).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await bundleCheckStarted.promise;
+
+    // Switch to Account B while Account A's rotate bundle check is still paused.
+    await lockVault(false, false);
+    await closeLocalAccount();
+    const recoveryB = await createOpenedLocalVault();
+    const accountBId = requireValue(useVault.getState().accountId);
+    const bundleBJson = JSON.stringify(useVault.getState().bundle);
+
+    bundleCheckGate.resolve();
+    expect(await staleRotate).toBeInstanceOf(Error);
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().accountId).toBe(accountBId);
+    expect(JSON.stringify(useVault.getState().bundle)).toBe(bundleBJson);
+    expect(await isEditorLockAvailable()).toBe(false);
+    expect(recoveryB).toBeTruthy();
+  } finally {
+    resetPasskey();
+  }
+});
+
+it("does not overwrite a newly switched account's state when a rejected restore's resetFailedRestore bundle read finishes late", async () => {
+  const recoveryA = await createOpenedLocalVault();
+  const itemA = createItem();
+  itemA.title = "account A backup item";
+  await save(itemA);
+  const exportedA = await backup(recoveryA);
+  const storeA = requireValue(activeStore());
+  const bundleA = requireValue(useVault.getState().bundle);
+  await lockVault();
+
+  // First storeA.bundle() call is in restore's readBackup; second call is inside resetFailedRestore after external lock rejection.
+  const resetBundleStarted = createDeferred();
+  const resetBundleGate = createDeferred();
+  let calls = 0;
+  vi.spyOn(storeA, "bundle").mockImplementation(async () => {
+    calls++;
+    if (calls === 1) return bundleA;
+    resetBundleStarted.resolve();
+    await resetBundleGate.promise;
+    return bundleA;
+  });
+
+  const external = holdExternalEditorLock();
+  await external.acquired;
+  const rejectedRestore = restore(exportedA, recoveryA).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await resetBundleStarted.promise;
+
+  // Release external lock and switch to Account B while Account A's resetFailedRestore is paused at storeA.bundle().
+  external.release();
+  await external.done;
+  await lockVault(false, false);
+  await closeLocalAccount();
+  const recoveryB = await createOpenedLocalVault();
+  const accountBId = requireValue(useVault.getState().accountId);
+  const bundleBJson = JSON.stringify(useVault.getState().bundle);
+
+  resetBundleGate.resolve();
+  expect(await rejectedRestore).toBeInstanceOf(Error);
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().accountId).toBe(accountBId);
+  expect(JSON.stringify(useVault.getState().bundle)).toBe(bundleBJson);
+  expect(await isEditorLockAvailable()).toBe(false);
+  expect(recoveryB).toBeTruthy();
+});

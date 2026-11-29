@@ -339,8 +339,8 @@ export class VaultLifecycle {
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    if (lockOwner) await this.actions().releaseEditor(lockOwner);
     set({ phase: "locked", items: [], selected: null, workspaces: [], workspaceId: null });
+    if (lockOwner) await this.actions().releaseEditor(lockOwner);
     throw error;
   }
 
@@ -364,6 +364,7 @@ export class VaultLifecycle {
       await this.runtime.trackStorageWork(async () => {
         await store.meta.put({ key: "workspaceId", value: personalId });
       });
+      this.assertSameScope(epoch, accountEpoch);
       set({
         error:
           "共有ワークスペースを開けなかったため、個人ワークスペースを開きました。共有メモを開くには所有者に確認してください",

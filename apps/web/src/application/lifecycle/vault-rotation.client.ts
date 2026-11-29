@@ -226,8 +226,9 @@ export class VaultRotation {
       let opened: Unlocked | undefined;
       try {
         lockOwner = await this.actions().acquireEditor(epoch);
+        const latestBundle = await store.bundle();
         this.assertSameScope(epoch, accountEpoch);
-        if (JSON.stringify(await store.bundle()) !== JSON.stringify(bundle)) {
+        if (JSON.stringify(latestBundle) !== JSON.stringify(bundle)) {
           throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
         }
         set({ phase: "loading" });
@@ -267,15 +268,13 @@ export class VaultRotation {
         await this.actions().syncNow();
         this.assertSameScope(epoch, accountEpoch);
       } catch (error) {
-        await this.clearFailedRotation(epoch, opened, error, hadHeldLock || Boolean(lockOwner));
-        set({
-          bundle:
-            accountEpoch === this.runtime.accountGeneration ? await store.bundle() : undefined,
-          phase: accountEpoch === this.runtime.accountGeneration ? "locked" : "setup",
-          items: [],
-          selected: null,
-          workspaces: [],
-          workspaceId: null,
+        await this.clearFailedRotation({
+          store,
+          epoch,
+          accountEpoch,
+          opened,
+          error,
+          ownsLock: hadHeldLock || Boolean(lockOwner),
         });
         throw error;
       }
@@ -302,12 +301,15 @@ export class VaultRotation {
     });
   }
 
-  private async clearFailedRotation(
-    epoch: number,
-    opened: Unlocked | undefined,
-    error: unknown,
-    ownsLock: boolean,
-  ) {
+  private async clearFailedRotation(params: {
+    store: LocalStore;
+    epoch: number;
+    accountEpoch: number;
+    opened: Unlocked | undefined;
+    error: unknown;
+    ownsLock: boolean;
+  }) {
+    const { store, epoch, accountEpoch, opened, error, ownsLock } = params;
     opened?.clear();
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
@@ -315,5 +317,17 @@ export class VaultRotation {
     this.actions().clearPages();
     this.runtime.generation++;
     if (ownsLock) await this.actions().releaseEditor();
+    const sameAccount = accountEpoch === this.runtime.accountGeneration;
+    const nextBundle = sameAccount ? await store.bundle() : undefined;
+    if (epoch !== this.runtime.lockGeneration) throw error;
+    const stillSameAccount = accountEpoch === this.runtime.accountGeneration;
+    set({
+      bundle: stillSameAccount ? nextBundle : undefined,
+      phase: stillSameAccount ? "locked" : "setup",
+      items: [],
+      selected: null,
+      workspaces: [],
+      workspaceId: null,
+    });
   }
 }
