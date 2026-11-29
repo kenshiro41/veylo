@@ -88,8 +88,8 @@ bun audit
 - **未使用・重複検査**: `bun run check:unused`（Knip、設定: [knip.json](../knip.json)）、`bun run check:duplicates`（jscpd、設定: [.jscpd.json](../.jscpd.json)）、`bun run check:duplicates:tests`（設定: [.jscpd-tests.json](../.jscpd-tests.json)）をルートの開発依存として管理し、週次・手動実行およびリリース前に検査します。
   - TanStack の生成ルート・Worker エントリ・動的ロード・テスト/設定ファイル由来の検出結果は実際の参照関係と照合します。公開契約・暗号処理・独立したテストの意図的な重複を考慮し、機械的な削除・共通化は避けます。
   - 初回検出結果を確認するまで PR・自動デプロイの必須条件には含めず、重複率の上限も初回計測を確認してから設定します。
-- **定期監査・自動整形**: [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により、`main` の依存設定変更時・週次・手動実行で脆弱性を検査します。`main` の週次・手動実行では整形を適用し、整形の成功と追跡済みファイルの差分を確認して GitHub Actions bot がコミットします。その他の静的チェックが失敗しても整形コミットは push し、検査の失敗状態は維持します。アドバイザリ検出時は影響と修正版を調査し、通常の PR で修正します。
-- **PR の自動整形**: `main` 宛ての同一リポジトリ内の PR で整形検査が失敗した場合、PR head の固定 SHA から整形し、追跡済みファイルに整形差分があれば head ブランチにのみコミット・push します。lockfile の変更は整形コミットに含めず、検出時は失敗とします。fork・Dependabot は検査のみとし、並行更新やブランチ保護による拒否時に強制 push は行いません。完全自動で新しい PR CI を起動するには、対象リポジトリだけに Contents: write を許可した GitHub App を設定し、Actions の変数 `FORMAT_APP_CLIENT_ID` とシークレット `FORMAT_APP_PRIVATE_KEY` を登録します。未設定時は `GITHUB_TOKEN` を使用し、新しい PR CI の承認が必要です。Workflow ファイルへの書き込みが権限で拒否された場合は手動で整形します。
+- **定期監査**: [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により、`main` の依存設定変更時・週次・手動実行で脆弱性を検査します。`main` の週次・手動実行では静的チェック（整形検査を含む）を行います。定期検査は読み取り専用とし、検出された問題は通常の PR で修正します。
+- **PR の自動整形**: `main` 宛ての同一リポジトリ内の PR で整形検査が失敗した場合、PR head の固定 SHA から整形し、追跡済みファイルに整形差分があれば head ブランチにのみコミット・push します。自動整形による `main` への直接 push は行いません。lockfile の変更は整形コミットに含めず、検出時は失敗とします。fork・Dependabot は検査のみとし、並行更新やブランチ保護による拒否時に強制 push は行いません。完全自動で新しい PR CI を起動するには、対象リポジトリだけに Contents: write を許可した GitHub App を設定し、Actions の変数 `FORMAT_APP_CLIENT_ID` とシークレット `FORMAT_APP_PRIVATE_KEY` を登録します。未設定時は `GITHUB_TOKEN` を使用し、新しい PR CI の承認が必要です。Workflow ファイルへの書き込みが権限で拒否された場合は手動で整形します。
 - **リリース候補**: ローカル検証は `bun run check:release` で一括実行できます。変異テストは独立した作業環境で別途実行し、性能関連の変更は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従って同条件で変更前後を比較します。PR CI に重い検証は追加しません。
 
 ## テスト設計と障害注入

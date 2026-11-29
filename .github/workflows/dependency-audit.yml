@@ -30,43 +30,17 @@ jobs:
 
   static-checks:
     if: github.event_name != 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-    concurrency:
-      group: periodic-format-main
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: Verify clean checkout
-        run: test -z "$(git status --porcelain)"
-      - run: bun run format
-      - run: bun run format:check
-      - name: Commit formatting changes
-        id: commit
-        shell: bash
-        run: |
-          git diff --quiet -- bun.lock
-          git add -u
-          if git diff --cached --quiet; then
-            exit 0
-          fi
-          git diff --cached --check
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'style: apply automatic formatting'
-          echo "changed=true" >> "$GITHUB_OUTPUT"
       - run: bun run check:static
-      - name: Push formatting changes
-        if: ${{ !cancelled() && steps.commit.outputs.changed == 'true' }}
-        run: git push origin HEAD:refs/heads/main
 
   code-analysis:
     if: github.event_name != 'push'
