@@ -242,18 +242,11 @@ export class VaultAccountLogout {
     await this.runtime.initializing;
     await withSessionChange(async () => {
       const { accountId, needsServerLogout } = this.resolveLogoutTarget();
-      const heldBefore = this.runtime.editorLock.status === "held";
-      const targetEpoch = this.runtime.lockGeneration;
-      let acquiredOwner: symbol | null = null;
-      if (!heldBefore) {
-        acquiredOwner = await this.actions().acquireEditor(targetEpoch);
-      }
-      try {
-        await this.teardown(true, () => this.setLockedState(false));
-        const epoch = this.runtime.lockGeneration;
-        await this.actions().runLifecycleTransition(epoch, async () => {
-          const extraOwner = await this.actions().acquireEditor(epoch);
-          if (extraOwner) acquiredOwner = extraOwner;
+      await this.teardown(true, () => this.setLockedState(false));
+      const epoch = this.runtime.lockGeneration;
+      await this.actions().runLifecycleTransition(epoch, async () => {
+        await this.actions().acquireEditor(epoch);
+        try {
           await this.runtime.trackStorageWork(async () => {
             await this.runtime.syncDone?.catch(() => {});
             const serverPending = await this.attemptBestEffortServerLogout(needsServerLogout);
@@ -271,10 +264,10 @@ export class VaultAccountLogout {
             if (serverPending) set({ pendingLogout: true });
             window.dispatchEvent(new Event("veylo:locked"));
           });
-        });
-      } finally {
-        await this.actions().releaseEditor(heldBefore ? undefined : (acquiredOwner ?? undefined));
-      }
+        } finally {
+          await this.actions().releaseEditor();
+        }
+      });
     });
   };
 

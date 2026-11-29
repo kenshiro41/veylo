@@ -1,4 +1,12 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { passkey } from "@/application/account/passkey-mock";
+vi.mock("@simplewebauthn/browser", async () => {
+  const mock = await import("@/application/account/passkey-mock");
+  return {
+    startRegistration: mock.passkey.registration,
+    startAuthentication: mock.passkey.authentication,
+  };
+});
 import { subscribeBrowserLifecycle } from "@/application/lifecycle/browser-lifecycle.client";
 import {
   EDITOR_LOCK_HELD_MESSAGE,
@@ -11,7 +19,9 @@ import {
   closeAccountStore,
   closeLocalAccount,
   deleteLocalData,
+  createLocalVault,
   generateRecoveryKey,
+  history,
   initialize,
   lockVault,
   openAccountStore,
@@ -24,7 +34,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { createItem } from "../../../../../packages/core/src/index";
-import { setupVault } from "../../../../../packages/crypto/src/index";
+import { rotateVaultWithNewAccessKey, setupVault } from "../../../../../packages/crypto/src/index";
 import { requireValue } from "../../../../../packages/shared/src/index";
 import {
   accountStoreExists,
@@ -32,6 +42,23 @@ import {
   readAccountRegistry,
   registerAccount,
 } from "../../../../../packages/storage/src/index";
+import { VirtualPasskeyAuthenticator } from "../../../../../tests/fixtures/local-passkey";
+
+function setupVirtualPasskey() {
+  const authenticator = new VirtualPasskeyAuthenticator();
+  passkey.registration.mockImplementation(
+    (input: Parameters<typeof authenticator.registerInput>[0]) =>
+      authenticator.registerInput(input),
+  );
+  passkey.authentication.mockImplementation(
+    (input: Parameters<typeof authenticator.authenticateInput>[0]) =>
+      authenticator.authenticateInput(input),
+  );
+  return () => {
+    passkey.registration.mockReset();
+    passkey.authentication.mockReset();
+  };
+}
 
 function createDeferred() {
   let resolve!: () => void;
@@ -738,5 +765,123 @@ it("rejects rotate when an external holder owns veylo-editor and leaves stored b
   await openVault(recovery);
   expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
     "untouched by rejected rotate",
+  );
+});
+
+it("rejects rotate from a stale locked snapshot after another tab rotated keys and preserves V2 data and history", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const recoveryV1 = generateRecoveryKey();
+    await createLocalVault(recoveryV1);
+    const item = createItem();
+    item.title = "v1 item before external rotation";
+    await save(item);
+    const store = requireValue(activeStore());
+    const staleBundleV1 = requireValue(useVault.getState().bundle);
+    const vaultId = staleBundleV1.vaults[0].id;
+    await lockVault();
+
+    // Simulate another tab rotating V1 -> V2 in IndexedDB and then releasing veylo-editor.
+    const rotated = await rotateVaultWithNewAccessKey(staleBundleV1, vaultId, recoveryV1);
+    rotated.vakBytes.fill(0);
+    await store.meta.put({ key: "bundle", value: rotated.bundle });
+    const bundleV2Json = JSON.stringify(rotated.bundle);
+
+    // Current tab still holds the stale V1 bundle in useVault state; rotate must be rejected before overwriting V2.
+    useVault.setState({ bundle: staleBundleV1, phase: "locked" });
+    await expect(rotate(vaultId, recoveryV1)).rejects.toThrow("別のタブで鍵が更新されました");
+    expect(JSON.stringify(await store.bundle())).toBe(bundleV2Json);
+    expect(await isEditorLockAvailable()).toBe(true);
+
+    // Existing V2 bundle, item, outbox, and V1 history must remain decryptable.
+    await openVault(recoveryV1);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+      "v1 item before external rotation",
+    );
+    expect((await history(item.id)).items.length).toBeGreaterThan(0);
+  } finally {
+    resetPasskey();
+  }
+});
+
+it("succeeds when rotating a locked local vault with a fresh matching bundle and holds veylo-editor", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const recoveryV1 = generateRecoveryKey();
+    await createLocalVault(recoveryV1);
+    const item = createItem();
+    item.title = "locked rotate item";
+    await save(item);
+    const vaultId = requireValue(useVault.getState().bundle).vaults[0].id;
+    await lockVault();
+    expect(await isEditorLockAvailable()).toBe(true);
+
+    await rotate(vaultId, recoveryV1);
+
+    expect(useVault.getState().phase).toBe("open");
+    expect(requireValue(useVault.getState().bundle).vaults[0].keyVersion).toBe(2);
+    expect(await isEditorLockAvailable()).toBe(false);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+      "locked rotate item",
+    );
+    expect((await history(item.id)).items.length).toBeGreaterThan(0);
+  } finally {
+    resetPasskey();
+  }
+});
+
+it("releases deleteLocalData lock atomically inside the transition so a queued restore retains its own lock", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  item.title = "restored right after delete";
+  await save(item);
+  const exported = await backup(recovery);
+
+  const deleteStarted = createDeferred();
+  const deleteGate = createDeferred();
+  const originalDeleteDb = indexedDB.deleteDatabase.bind(indexedDB);
+  vi.spyOn(indexedDB, "deleteDatabase").mockImplementationOnce((name) => {
+    deleteStarted.resolve();
+    const request = originalDeleteDb(name);
+    const originalAdd = request.addEventListener.bind(request);
+    let heldSuccess: EventListenerOrEventListenerObject | null = null;
+    Object.defineProperty(request, "onsuccess", {
+      configurable: true,
+      set(handler: ((this: IDBOpenDBRequest, ev: Event) => unknown) | null) {
+        if (!handler) return;
+        heldSuccess = handler;
+        deleteGate.promise
+          .then(() => {
+            if (typeof heldSuccess === "function") heldSuccess.call(request, new Event("success"));
+            return true;
+          })
+          .catch(() => {});
+      },
+      get() {
+        return heldSuccess;
+      },
+    });
+    originalAdd("error", () => {});
+    return request;
+  });
+
+  const deleting = deleteLocalData();
+  await deleteStarted.promise;
+
+  // Queue restore at the same epoch while deleteLocalData is still deleting; external acquisition must stay blocked.
+  let restoreDone = false;
+  const queuedRestore = restore(exported, recovery).then(() => (restoreDone = true));
+  await Promise.resolve();
+  expect(restoreDone).toBe(false);
+  expect(await isEditorLockAvailable()).toBe(false);
+
+  deleteGate.resolve();
+  await Promise.all([deleting, queuedRestore]);
+
+  // After both settle, restore must remain open AND still hold its own veylo-editor lock.
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "restored right after delete",
   );
 });

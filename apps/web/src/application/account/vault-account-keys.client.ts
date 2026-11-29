@@ -262,13 +262,17 @@ export class VaultAccountKeys {
       version?: number;
       verified?: KeyResponse;
       approval?: ApprovalCommit;
+      expectedBundle?: KeyBundle;
     } = {},
   ) => {
-    const { version, verified, approval } = options;
+    const { version, verified, approval, expectedBundle } = options;
     await this.runtime.trackStorageWork(async () => {
       await store.transaction("rw", store.meta, async () => {
+        const currentBundle = await store.bundle();
+        if (expectedBundle && JSON.stringify(currentBundle) !== JSON.stringify(expectedBundle))
+          throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
         if (version !== undefined)
-          await this.validateRemoteBundle(store, bundle, version, await store.bundle());
+          await this.validateRemoteBundle(store, bundle, version, currentBundle);
         if (verified && JSON.stringify(await this.pendingKeys(store)) !== JSON.stringify(verified))
           throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
         if (approval) {

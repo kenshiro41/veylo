@@ -227,6 +227,9 @@ export class VaultRotation {
       try {
         lockOwner = await this.actions().acquireEditor(epoch);
         this.assertSameScope(epoch, accountEpoch);
+        if (JSON.stringify(await store.bundle()) !== JSON.stringify(bundle)) {
+          throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
+        }
         set({ phase: "loading" });
         const res = await this.executeRotationStep({
           store,
@@ -241,17 +244,17 @@ export class VaultRotation {
         opened = res.opened;
         this.assertSameScope(epoch, accountEpoch);
         const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
-        await this.runtime.trackStorageWork(async () => {
-          await this.actions().saveKeyBundle(store, res.next, { version: res.version });
-          if (res.rotatedRecords) await saveLocalPasskeys(store, res.rotatedRecords);
-          await this.reencryptVaultItems({
-            store,
-            vaultId,
-            keyVersion: vault.keyVersion,
-            opened: requireValue(opened),
-            epoch,
-            accountEpoch,
-          });
+        await this.persistRotation({
+          store,
+          expectedBundle: bundle,
+          next: res.next,
+          version: res.version,
+          rotatedRecords: res.rotatedRecords,
+          vaultId,
+          keyVersion: vault.keyVersion,
+          opened,
+          epoch,
+          accountEpoch,
         });
         this.assertSameScope(epoch, accountEpoch);
         completeRevocationRotation(followUp, confirmation, vault.keyVersion);
@@ -278,6 +281,26 @@ export class VaultRotation {
       }
     });
   };
+
+  private async persistRotation(params: {
+    store: LocalStore;
+    expectedBundle: KeyBundle;
+    next: KeyBundle;
+    version: number | undefined;
+    rotatedRecords: LocalPasskeyRecord[] | undefined;
+    vaultId: string;
+    keyVersion: number;
+    opened: Unlocked;
+    epoch: number;
+    accountEpoch: number;
+  }) {
+    const { store, expectedBundle, next, version, rotatedRecords } = params;
+    await this.runtime.trackStorageWork(async () => {
+      await this.actions().saveKeyBundle(store, next, { version, expectedBundle });
+      if (rotatedRecords) await saveLocalPasskeys(store, rotatedRecords);
+      await this.reencryptVaultItems(params);
+    });
+  }
 
   private async clearFailedRotation(
     epoch: number,
