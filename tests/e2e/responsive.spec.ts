@@ -178,9 +178,7 @@ test.describe("スマートフォンのヘッダー", () => {
   });
 });
 
-test("画面幅とメニューの開閉を往復しても検索・フィルター・編集状態を保持する", async ({
-  page,
-}) => {
+test("画面幅とメニューの開閉を往復しても検索・フィルター・編集状態を保持する", async ({ page }) => {
   await page.setViewportSize({ width: 961, height: 844 });
   await createVault(page);
   const title = page.getByLabel("ページタイトル");
