@@ -1,5 +1,6 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { type ReactNode } from "react";
+import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import { useTheme } from "@/ui/hooks/use-theme";
 import { NotFoundPage } from "@/ui/not-found";
 import css from "@/styles.css?url";
@@ -35,7 +36,7 @@ function RootDocument({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        {children}
+        <BrowserRuntimeOwner>{children}</BrowserRuntimeOwner>
         <Scripts />
       </body>
     </html>
