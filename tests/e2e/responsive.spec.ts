@@ -194,7 +194,10 @@ test("画面幅とメニューの開閉を往復しても検索・フィルタ�
   await expect(sidebar).toBeHidden();
   await menu.click();
   await expect(drawer).toBeVisible();
-  await expect(menu).toHaveAttribute("aria-controls", "workspace-sidebar");
+  await expect(page.locator('button[aria-label="メニュー"]')).toHaveAttribute(
+    "aria-controls",
+    "workspace-sidebar",
+  );
   await expect(drawer).toHaveAttribute("id", "workspace-sidebar");
   await expect(search).toHaveValue("保持する");
   await expect(drawer.getByRole("button", { name: "お気に入り", exact: true })).toHaveAttribute(
@@ -239,7 +242,8 @@ test("モバイルサイドバー表示中は背景の長文をスクロール�
   await page.mouse.move(380, 400);
   await page.mouse.wheel(0, 500);
   await page.evaluate(
-    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   );
   expect(await scrollY()).toBe(300);
   await page.keyboard.press("Escape");
