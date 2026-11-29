@@ -37,6 +37,7 @@
   --hover: #edf3ff;
 }
 
+:root[data-mode="dark"],
 .app.dark,
 .veylo-editor.dark {
   --paper: #182131;
