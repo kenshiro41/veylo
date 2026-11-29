@@ -18,10 +18,13 @@ const pendingRotationSchema = v.object({
 
 export type PendingRotation = v.InferOutput<typeof pendingRotationSchema>;
 
-export async function readPendingRotation(store: LocalStore): Promise<PendingRotation | undefined> {
-  const raw = (await store.meta.get(PENDING_ROTATION_KEY))?.value;
+export function parsePendingRotation(raw: unknown): PendingRotation | undefined {
   if (raw === undefined) return undefined;
   return v.parse(pendingRotationSchema, raw);
+}
+
+export async function readPendingRotation(store: LocalStore): Promise<PendingRotation | undefined> {
+  return parsePendingRotation((await store.meta.get(PENDING_ROTATION_KEY))?.value);
 }
 
 export async function writePendingRotation(store: LocalStore, pending: PendingRotation) {
@@ -159,7 +162,7 @@ export async function assertPendingRotationResolved(
 }
 
 export async function clearPendingRotationIfTerminal(store: LocalStore, remoteVersion: number) {
-  const pending = await readPendingRotation(store);
+  const pending = parsePendingRotation((await store.meta.get(PENDING_ROTATION_KEY))?.value);
   if (pending && remoteVersion > pending.baseVersion) {
     await store.meta.delete(PENDING_ROTATION_KEY);
   }

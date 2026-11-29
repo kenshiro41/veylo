@@ -167,6 +167,8 @@ export class VaultAccountBackup {
         createdNewDbId = target.createdNewDbId;
         if (await readPendingRotation(target.store))
           throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+        if (await this.actions().pendingKeys(target.store))
+          throw new Error("クラウドの鍵で保管庫を解除してから復元してください");
         await restoreMissing(target.store, data);
         this.actions().assertNotLocked(epoch);
         if (openedNew) {

@@ -1765,3 +1765,99 @@ it("does not dispatch POST /api/keys/fence when another context holds veylo-edit
     await external.done;
   }
 });
+
+it("preserves pendingKeys V2 when a delayed GET /api/keys V1 completes after fence V2, and rejects same-version substitution", async () => {
+  const recovery = await createOpenedLocalVault();
+  const store = requireValue(activeStore());
+  const v1Bundle = requireValue(useVault.getState().bundle);
+  const vaultId = v1Bundle.vaults[0].id;
+  const item = createItem();
+  item.title = "safe across delayed GET V1";
+  await save(item);
+  await lockVault();
+
+  const { bundle: v2Bundle } = await rotateVaultWithNewAccessKey(v1Bundle, vaultId, recovery);
+  await store.meta.put({ key: "userId", value: v1Bundle.id });
+  await store.meta.put({ key: "keyVersion", value: 1 });
+  await writePendingRotation(store, {
+    operationId: "op-delayed-get",
+    baseVersion: 1,
+    vaultId,
+    nextKeyVersion: 2,
+    nextAccessKeyVersion: 2,
+  });
+
+  const delayedGetStarted = createDeferred();
+  const delayedGetGate = createDeferred();
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = requestPath(input);
+      if (path === "/api/keys") {
+        delayedGetStarted.resolve();
+        await delayedGetGate.promise;
+        return Response.json({ bundle: v1Bundle, version: 1 });
+      }
+      return originalFetch(input, init);
+    }),
+  );
+
+  try {
+    // 1. Start a normal GET /api/keys that will return stale V1 (version 1) late.
+    const delayedGet = connectKeys();
+    await delayedGetStarted.promise;
+
+    // 2. Fence returns V2 (version 2), persists pendingKeys=V2, and clears pendingRotation.
+    await connectKeys({ bundle: v2Bundle, version: 2 });
+    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+    expect(await readPendingRotation(store)).toBeUndefined();
+
+    // 3. Delayed GET V1 now enters connectKeys transaction: MUST NOT delete pendingKeys V2.
+    delayedGetGate.resolve();
+    await delayedGet;
+    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+    expect(useVault.getState().pendingKeys).toEqual({ bundle: v2Bundle, version: 2 });
+
+    // 4. Same-version content mismatch (version 2 with different bundle) MUST be rejected.
+    await expect(connectKeys({ bundle: v1Bundle, version: 2 })).rejects.toThrow(
+      "鍵データの差し替えを検出しました",
+    );
+
+    // 5. Subsequent unlock converges directly to V2.
+    await openVault(recovery);
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);
+    expect((await store.meta.get("keyVersion"))?.value).toBe(2);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+      "safe across delayed GET V1",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("blocks restoring a V1 backup into an account with unapplied V2 pendingKeys even when pendingRotation is cleared", async () => {
+  const recovery = await createOpenedLocalVault();
+  const store = requireValue(activeStore());
+  const v1Bundle = requireValue(useVault.getState().bundle);
+  const vaultId = v1Bundle.vaults[0].id;
+  const item = createItem();
+  item.title = "v1 backup blocked by v2 pendingKeys";
+  await save(item);
+  const exportedV1 = await backup(recovery);
+  await lockVault();
+
+  const { bundle: v2Bundle } = await rotateVaultWithNewAccessKey(v1Bundle, vaultId, recovery);
+  await store.meta.put({ key: "keyVersion", value: 1 });
+  await store.meta.put({ key: "pendingKeys", value: { bundle: v2Bundle, version: 2 } });
+  expect(await readPendingRotation(store)).toBeUndefined();
+
+  await expect(restore(exportedV1, recovery)).rejects.toThrow(
+    "クラウドの鍵で保管庫を解除してから復元してください",
+  );
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
+  expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+  expect((await store.bundle())?.vaults[0].keyVersion).toBe(1);
+});

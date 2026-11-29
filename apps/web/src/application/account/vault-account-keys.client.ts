@@ -9,6 +9,10 @@ import {
   registerSpare,
   withSessionChange,
 } from "@/application/account/passkeys.client";
+import {
+  mergeRemoteKeyResponse,
+  publishRemoteKeyMerge,
+} from "@/application/account/remote-key-merge.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   addLocalPasskeyEntry,
@@ -26,12 +30,8 @@ import {
 import {
   type ApprovalRequest,
   consumeApprovalRequest,
-  loadApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import {
-  assertPendingRotationResolved,
-  clearPendingRotationIfTerminal,
-} from "@/application/lifecycle/pending-rotation.client";
+import { assertPendingRotationResolved } from "@/application/lifecycle/pending-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
@@ -341,35 +341,25 @@ export class VaultAccountKeys {
     const remote = prefetched ?? (await api.v1.keys.get());
     if (useVault.getState().session !== session || accountEpoch !== this.runtime.accountGeneration)
       return;
-    const pending = await store.transaction("rw", store.meta, async () => {
-      const bound = session?.userId ?? (await store.meta.get("userId"))?.value;
-      if (bound && bound !== remote.bundle.id) throw new Error("アカウントと鍵が一致しません");
-      const local = await store.bundle();
-      const update = await this.validateRemoteBundle(store, remote.bundle, remote.version, local);
-      const approval = session && (await loadApprovalRequest(store, session));
-      await clearPendingRotationIfTerminal(store, remote.version);
-      if (!approval && JSON.stringify(local) === JSON.stringify(remote.bundle)) {
-        if (update) await store.meta.put({ key: "keyVersion", value: remote.version });
-        await store.meta.delete("pendingKeys");
-        return;
-      }
-      await store.meta.put({ key: "pendingKeys", value: remote });
-      return remote;
-    });
+    const merged = await store.transaction("rw", store.meta, () =>
+      mergeRemoteKeyResponse({
+        store,
+        session,
+        remote,
+        pendingKeys: this.pendingKeys,
+        validateRemoteBundle: (target, bundle, version, local) =>
+          this.validateRemoteBundle(target, bundle, version, local),
+        assertRecoveryPaths,
+      }),
+    );
     if (accountEpoch !== this.runtime.accountGeneration) return;
-    if (!pending) {
-      set((state) => ({
-        bundle: remote.bundle,
-        pendingKeys: undefined,
-        phase: state.phase === "setup" ? "locked" : state.phase,
-      }));
-      return;
-    }
-    if (useVault.getState().phase === "open") await this.actions().lockVault();
-    if (useVault.getState().session === session && accountEpoch === this.runtime.accountGeneration)
-      set({ pendingKeys: pending, phase: "locked" });
+    await publishRemoteKeyMerge({
+      merged,
+      session,
+      isSameAccount: () => accountEpoch === this.runtime.accountGeneration,
+      lockVault: () => this.actions().lockVault(),
+    });
   };
-
   verifyMaster = async (recoveryKey: string) => {
     const b = useVault.getState().bundle;
     if (!b) throw new Error("保管庫がありません");
