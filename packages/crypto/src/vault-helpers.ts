@@ -1,5 +1,4 @@
-import * as v from "valibot";
-import { type Envelope, type KeyBundle, keyBundleSchema } from "@veylo/shared";
+import { type Envelope, type KeyBundle } from "@veylo/shared";
 import { aes, decode, open, seal, type Unlocked } from "./primitives";
 
 export type PasskeyKey = { id: string; key: CryptoKey };
@@ -39,7 +38,7 @@ export async function unwrapVaultKey(
   throw new Error("保管庫の鍵の長さが不正です");
 }
 
-export async function unlockVaultKeys(
+async function unlockVaultKeys(
   keys: Unlocked,
   { bundleId, key, recovery }: { bundleId: string; key: CryptoKey; recovery: boolean },
   vault: KeyBundle["vaults"][number],
@@ -133,8 +132,4 @@ export async function verifyKeysMatch(
       await open(getItemKey(candidate, ref), test, "veylo:access-test");
     }
   }
-}
-
-export function parseBundle(input: unknown): KeyBundle {
-  return v.parse(keyBundleSchema, input);
 }

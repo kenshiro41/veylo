@@ -25,7 +25,7 @@ export type ReadScope = {
   readSeq: number;
 };
 
-export type RefreshDeps = {
+type RefreshDeps = {
   runtime: VaultRuntime;
   isStaleRead: (epoch: number, accountEpoch: number) => boolean;
   assertKnownVaultId: (vaultId: string, keys: Unlocked) => void;
