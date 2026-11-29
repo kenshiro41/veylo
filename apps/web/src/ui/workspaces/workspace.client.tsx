@@ -245,10 +245,32 @@ function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
     openConflicts,
   };
 }
-function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact: boolean }) {
-  const status = useSyncStatusModel(panel);
+function SyncStatusTrigger({
+  status,
+  compact,
+}: {
+  status: ReturnType<typeof useSyncStatusModel>;
+  compact: boolean;
+}) {
   const icon = compact && status.conflicts ? "alert" : status.icon;
   const showLabel = !compact && icon !== "check" && !(icon === "sync" && status.syncing);
+  return (
+    <PopoverDisclosure
+      className={styles.syncStatusTrigger}
+      data-testid="sync-status-button"
+      aria-label={compact ? `同期ステータス（${status.label}）` : status.label}
+      title={status.label}
+      data-sync-icon={icon}
+      data-spinning={icon === "sync" && status.spinning}
+    >
+      <Icon name={icon} />
+      {showLabel && <span>{status.label}</span>}
+    </PopoverDisclosure>
+  );
+}
+
+function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact: boolean }) {
+  const status = useSyncStatusModel(panel);
   const conflicts = status.conflicts > 0 && (
     <button type="button" className={styles.conflictChip} onClick={status.openConflicts}>
       {status.conflicts}件の競合
@@ -257,17 +279,7 @@ function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact
   return (
     <div className={styles.syncStatusGroup}>
       <PopoverProvider placement="bottom-end">
-        <PopoverDisclosure
-          className={styles.syncStatusTrigger}
-          data-testid="sync-status-button"
-          aria-label={compact ? `同期ステータス（${status.label}）` : status.label}
-          title={status.label}
-          data-sync-icon={icon}
-          data-spinning={icon === "sync" && status.spinning}
-        >
-          <Icon name={icon} />
-          {showLabel && <span>{status.label}</span>}
-        </PopoverDisclosure>
+        <SyncStatusTrigger status={status} compact={compact} />
         <Popover
           aria-label="同期ステータス"
           portal={false}
