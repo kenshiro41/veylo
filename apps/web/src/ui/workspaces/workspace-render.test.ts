@@ -287,8 +287,21 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     await expect.element(nav.getByRole("button", { name: "Child page" })).toBeVisible();
     const inline = nav.getByRole("list");
     expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual(titles);
-    await page.viewport(390, 844);
+    const rootButton = nav.getByRole("button", { name: "Root page" });
+    rootButton.element().focus();
+    const renamed = chain.map((item) =>
+      item.id === chain[1].id ? { ...item, title: "Updated parent" } : item,
+    );
+    flushSync(() => useVault.setState({ items: renamed }));
+    await expect.element(nav.getByRole("button", { name: "Updated parent" })).toBeVisible();
+    await expect.element(rootButton).toHaveFocus();
+    flushSync(() => useVault.setState({ items: chain }));
+    await expect.element(rootButton).toHaveFocus();
+    await page.viewport(320, 844);
     const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
+    await expect.element(overflow).toBeVisible();
+    await expect.element(inline.getByText("Current page", { exact: true })).toHaveFocus();
+    await page.viewport(390, 844);
     await expect.element(overflow).toBeVisible();
     overflow.element().focus();
     await userEvent.keyboard("{Enter}");
@@ -300,7 +313,14 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     await expect.element(popupRoot).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(dialog.getByRole("button", { name: "Parent page" })).toHaveFocus();
-    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(useVault.getState().selected).toBe(chain[1].id);
+    await expect.element(inline.getByText("Parent page", { exact: true })).toHaveFocus();
+    flushSync(() => useVault.setState({ selected: chain[3].id }));
+    await expect.element(overflow).toBeVisible();
+    overflow.element().focus();
+    await userEvent.keyboard("{Enter}");
     await expect.element(popupRoot).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(dialog).not.toBeInTheDocument();
@@ -396,8 +416,11 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
       const status = page.getByRole("dialog", { name: "同期ステータス" });
       await expect.element(status.getByText(warning, { exact: true })).toBeVisible();
       if (width <= 960) await expect.element(conflict).toBeVisible();
+      const statusElement = status.element();
       await userEvent.keyboard("{Escape}");
-      await expect.element(status).not.toBeVisible();
+      await expect.element(sync).toHaveAttribute("aria-expanded", "false");
+      await expect.element(sync).toHaveFocus();
+      expect(statusElement).not.toBeVisible();
     }
   } finally {
     if (previousSidebar === null) localStorage.removeItem("veylo-sidebar-width");
