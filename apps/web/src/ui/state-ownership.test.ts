@@ -138,7 +138,10 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   useVault.setState({ selected: item.id, session });
   const history = createMemoryHistory({ initialEntries: ["/"] });
   const router = createRouter({ routeTree, history });
-  const routerProps = { router, children: createElement(BrowserRuntimeOwner, null, createElement(RoutedApp)) };
+  const routerProps = {
+    router,
+    children: createElement(BrowserRuntimeOwner, null, createElement(RoutedApp)),
+  };
   flushSync(() => root.render(createElement(RouterContextProvider, routerProps)));
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
   expect(history.location.pathname).toBe(`/${bundle.vaults[0].id}/pages/${item.id}`);
