@@ -39,7 +39,6 @@ export {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-  PendingDeviceApproval,
 } from "@/ui/devices/device-approval.client";
 
 async function loadDeviceSettings(userId?: string, signal?: AbortSignal) {

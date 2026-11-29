@@ -30,7 +30,7 @@ function useRecoveryConfirmation(action: (key: string) => Promise<unknown>, succ
   return { key, busy, message, changeKey, submit };
 }
 
-export function RecoveryConfirmation({
+function RecoveryConfirmation({
   label,
   action,
   success,
