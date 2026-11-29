@@ -24,11 +24,15 @@ function accessiblePage(requested: string, workspaceId: string, workspaces: { id
 function locationTarget(location: { pathname: string; hash: string }, fallback: string) {
   const { pathname, hash } = location;
   const match = /^\/([^/]+)\/pages\/([^/]+)\/?$/.exec(pathname);
-  return {
-    pathname,
-    workspaceId: match?.[1] ?? fallback,
-    requested: pathname === "/" ? new URLSearchParams(hash.slice(1)).get("page") : match?.[2],
-  };
+  if (pathname === "/") {
+    return {
+      pathname,
+      workspaceId: fallback,
+      requested: new URLSearchParams(hash.slice(1)).get("page"),
+    };
+  }
+  if (match) return { pathname, workspaceId: match[1], requested: match[2] };
+  return null;
 }
 export function usePageNavigation() {
   const router = useRouter();
@@ -63,6 +67,7 @@ function handleVaultNavigationChange(params: {
   followLocation: () => Promise<void>;
 }) {
   const { history, state, previous, following, followLocation } = params;
+  if (!locationTarget(history.location, state.workspaceId ?? "")) return;
   if (syncAccountRoute(history, state, previous)) return;
   if (following || state.phase !== "open") return;
   if (previous.phase !== "open" || (!previous.workspaceId && state.workspaceId)) {
@@ -81,11 +86,10 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const followCurrentLocation = () => {
     const state = useVault.getState();
     if (state.phase !== "open" || !state.workspaceId) return;
-    const { pathname, workspaceId, requested } = locationTarget(
-      router.history.location,
-      state.workspaceId,
-    );
+    const target = locationTarget(router.history.location, state.workspaceId);
     window.dispatchEvent(new Event("veylo:flush"));
+    if (!target) return;
+    const { pathname, workspaceId, requested } = target;
     if (!requested) {
       selectDefaultPage(state, workspaceId, router.history);
       return;
