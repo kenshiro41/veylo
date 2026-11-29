@@ -1,10 +1,12 @@
 import { expect, it } from "vite-plus/test";
+import { classifyFrontendError } from "@/application/observability/error-tracking-classify.client";
 import {
   parseStackLine,
   sanitizeFilename,
   sanitizeFunctionName,
   sanitizeStackFrames,
 } from "@/application/observability/error-tracking-stack.client";
+import { ApiError } from "@veylo/api-client";
 
 it("sanitizes stack frames, filenames, and function names", () => {
   expect(sanitizeFilename("https://veylo.ken41.com/assets/index-123.js?foo=bar#baz")).toBe(
@@ -26,4 +28,15 @@ it("sanitizes stack frames, filenames, and function names", () => {
     in_app: true,
   });
   expect(sanitizeStackFrames(null)).toEqual({ frames: [], fromExtension: false });
+});
+
+it("classifies key mismatch and sync conflict", () => {
+  expect(classifyFrontendError(new ApiError(403, { error: "DEVICE_KEY_MISMATCH" }))).toMatchObject({
+    category: "crypto",
+    errorCode: "CRYPTO_KEY_TAMPER_DETECTED",
+  });
+  expect(classifyFrontendError(new ApiError(409, {}))).toMatchObject({
+    category: "sync",
+    errorCode: "SYNC_CONFLICT",
+  });
 });
