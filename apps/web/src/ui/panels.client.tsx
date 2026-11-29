@@ -10,7 +10,7 @@ import {
   report,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { type Panel } from "@/ui/panel";
+import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import RestoreDialog from "@/ui/settings/restore.client";
@@ -24,27 +24,30 @@ export default function Panels({
   panel,
   close,
   open,
+  finalFocus,
 }: {
   panel: Exclude<Panel, null>;
   close: () => void;
   open: (panel: Panel) => void;
+  finalFocus?: PanelFocus;
 }) {
   if (panel === "import")
     return (
-      <Modal title="Notionからインポート" close={close}>
+      <Modal title="Notionからインポート" close={close} finalFocus={finalFocus}>
         <Suspense fallback={<p>読み込んでいます…</p>}>
           <NotionImportForm close={close} />
         </Suspense>
       </Modal>
     );
-  if (panel === "restore") return <RestoreDialog close={close} />;
-  if (panel === "rotation") return <RevocationRotationPanel close={close} open={open} />;
+  if (panel === "restore") return <RestoreDialog close={close} finalFocus={finalFocus} />;
+  if (panel === "rotation") return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
   if (panel === "delete") return <DeleteDialog close={close} />;
   if (panel === "history") return <PageHistory close={close} />;
   if (panel === "conflicts") return <ConflictsDialog close={close} />;
   return (
     <SettingsPanel
       initialSection={panel === "settings" ? "general" : panel}
+      finalFocus={finalFocus}
       close={close}
       open={open}
     />
