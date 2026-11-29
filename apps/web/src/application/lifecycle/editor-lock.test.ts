@@ -1861,3 +1861,145 @@ it("blocks restoring a V1 backup into an account with unapplied V2 pendingKeys e
   expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
   expect((await store.bundle())?.vaults[0].keyVersion).toBe(1);
 });
+
+it("rejects a delayed rotate V2 response after connectKeys persisted a newer V3 pendingKeys, preserving V3 in IndexedDB", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const {
+      recovery,
+      store,
+      bundle: v1Bundle,
+      vaultId,
+      confirmation,
+      routes,
+    } = await setupCloudRotateFixture();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    const v2Temp = await rotateVaultWithNewAccessKey(v1Bundle, vaultId, recovery);
+    const { bundle: v3Bundle } = await rotateVaultWithNewAccessKey(
+      v2Temp.bundle,
+      vaultId,
+      recovery,
+    );
+
+    const postStarted = createDeferred();
+    const delayedV2Response = createDeferred();
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = requestPath(input);
+        if (path === "/api/keys" && init?.method === "POST") {
+          postStarted.resolve();
+          await delayedV2Response.promise;
+          return Response.json({ version: 2 });
+        }
+        if (path === "/api/keys") return Response.json({ bundle: v3Bundle, version: 3 });
+        return routes.get(path)?.() ?? originalFetch(input, init);
+      }),
+    );
+
+    // 1. Start rotate (V1 -> V2); POST /api/keys is in flight with delayed response.
+    const rotating = rotate(vaultId, recovery, confirmation).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await postStarted.promise;
+
+    // 2. Another device commits V3, and normal connectKeys persists pendingKeys=V3 (clearing pendingRotation).
+    await connectKeys();
+    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v3Bundle, version: 3 });
+    expect(await readPendingRotation(store)).toBeUndefined();
+
+    // 3. Delayed V2 response arrives: rotate MUST fail and MUST NOT overwrite or delete V3 pendingKeys.
+    delayedV2Response.resolve();
+    expect(await rotating).toBeInstanceOf(Error);
+    expect(useVault.getState().phase).toBe("locked");
+    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v3Bundle, version: 3 });
+    expect((await store.bundle())?.vaults[0].keyVersion).toBe(1);
+    expect((await store.meta.get("keyVersion"))?.value).toBe(1);
+    expect(await isEditorLockAvailable()).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+    resetPasskey();
+  }
+});
+
+it("invalidates in-flight restore and openVault when connectKeys persists V2 pendingKeys before publish", async () => {
+  const recovery = await createOpenedLocalVault();
+  const store = requireValue(activeStore());
+  const v1Bundle = requireValue(useVault.getState().bundle);
+  const vaultId = v1Bundle.vaults[0].id;
+  const item = createItem();
+  item.title = "toctou protected item";
+  await save(item);
+  const exportedV1 = await backup(recovery);
+  await lockVault();
+
+  const { bundle: v2Bundle } = await rotateVaultWithNewAccessKey(v1Bundle, vaultId, recovery);
+  await store.meta.put({ key: "userId", value: v1Bundle.id });
+  await store.meta.put({ key: "keyVersion", value: 1 });
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestPath(input) === "/api/keys")
+        return Response.json({ bundle: v2Bundle, version: 2 });
+      return originalFetch(input, init);
+    }),
+  );
+
+  try {
+    // 1. Pause restore right inside its IndexedDB write, then complete connectKeys V2 concurrently.
+    const writeStarted = createDeferred();
+    const writeGate = createDeferred();
+    const originalGet = store.items.get.bind(store.items);
+    vi.spyOn(store.items, "get").mockImplementationOnce((key) =>
+      originalGet(key).then(async (result) => {
+        writeStarted.resolve();
+        await writeGate.promise;
+        return result;
+      }),
+    );
+
+    const restoring = restore(exportedV1, recovery).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await writeStarted.promise;
+    const syncingDuringRestore = connectKeys();
+    writeGate.resolve();
+    expect(await restoring).toBeInstanceOf(Error);
+    await syncingDuringRestore;
+    expect(useVault.getState().phase).toBe("locked");
+    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+    expect(await isEditorLockAvailable()).toBe(true);
+
+    // 2. Clear pendingKeys, then pause openVault before activation commit and complete connectKeys V2.
+    await store.meta.delete("pendingKeys");
+    useVault.setState({ pendingKeys: undefined });
+    const decryptStarted = createDeferred();
+    const decryptGate = createDeferred();
+    const originalDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, "decrypt").mockImplementationOnce(async (...args) => {
+      decryptStarted.resolve();
+      await decryptGate.promise;
+      return originalDecrypt(...args);
+    });
+
+    const opening = openVault(recovery).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await decryptStarted.promise;
+    await connectKeys();
+    decryptGate.resolve();
+
+    expect(await opening).toBeInstanceOf(Error);
+    expect(useVault.getState().phase).toBe("locked");
+    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+    expect(await isEditorLockAvailable()).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

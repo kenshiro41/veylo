@@ -10,6 +10,7 @@ import {
   withSessionChange,
 } from "@/application/account/passkeys.client";
 import {
+  assertKeyCommitAllowed,
   mergeRemoteKeyResponse,
   publishRemoteKeyMerge,
 } from "@/application/account/remote-key-merge.client";
@@ -31,7 +32,6 @@ import {
   type ApprovalRequest,
   consumeApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import { assertPendingRotationResolved } from "@/application/lifecycle/pending-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
@@ -277,15 +277,13 @@ export class VaultAccountKeys {
           throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
         if (version !== undefined)
           await this.validateRemoteBundle(store, bundle, version, currentBundle);
-        if (verified && JSON.stringify(await this.pendingKeys(store)) !== JSON.stringify(verified))
-          throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+        await assertKeyCommitAllowed({ store, bundle, version, verified });
         if (approval) {
           if (approval.request.userId !== bundle.id)
             throw new Error("アカウントと鍵が一致しません");
           await this.assertApprovalSession(store, approval.request);
           await consumeApprovalRequest(store, approval.request, approval.pin);
         }
-        await assertPendingRotationResolved(store, version);
         await store.meta.put({ key: "bundle", value: bundle });
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
         await store.meta.delete("pendingKeys");
@@ -356,7 +354,9 @@ export class VaultAccountKeys {
     await publishRemoteKeyMerge({
       merged,
       session,
+      invalidateActive: !prefetched,
       isSameAccount: () => accountEpoch === this.runtime.accountGeneration,
+      hasActiveTransition: () => Boolean(this.runtime.transition),
       lockVault: () => this.actions().lockVault(),
     });
   };

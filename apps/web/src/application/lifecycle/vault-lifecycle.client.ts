@@ -1,5 +1,6 @@
 import { loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { withSessionChange } from "@/application/account/passkeys.client";
+import { readKeyStateSnapshot } from "@/application/account/remote-key-merge.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
   loadDeviceIdentity,
@@ -10,7 +11,6 @@ import {
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   PENDING_ROTATION_UNVERIFIED_MESSAGE,
-  readPendingRotation,
   reconcilePendingRotationUnderLock,
 } from "@/application/lifecycle/pending-rotation.client";
 import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
@@ -296,21 +296,8 @@ export class VaultLifecycle {
     try {
       lockOwner = await this.actions().acquireEditor(epoch);
       this.assertSameScope(epoch, accountEpoch);
-      const [latestBundle, latestPending, latestPendingRotation] = await Promise.all([
-        store.bundle(),
-        this.actions().pendingKeys(store),
-        readPendingRotation(store),
-      ]);
-      this.assertSameScope(epoch, accountEpoch);
-      if (latestPendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
-      const stale = pending
-        ? JSON.stringify(latestPending) !== JSON.stringify(pending)
-        : Boolean(latestPending) || JSON.stringify(latestBundle) !== JSON.stringify(bundle);
-      if (stale) {
-        set({ bundle: latestBundle, pendingKeys: latestPending });
-        throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
-      }
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
+      this.assertSameScope(epoch, accountEpoch);
       if (pending) {
         await verifyLocalKeys(store, bundle, opened, await this.actions().cachedWorkspaces());
         this.assertSameScope(epoch, accountEpoch);
@@ -319,6 +306,14 @@ export class VaultLifecycle {
           verified: pending,
           approval,
         });
+      } else {
+        const snapshot = await readKeyStateSnapshot(store);
+        this.assertSameScope(epoch, accountEpoch);
+        if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+        if (snapshot.pendingKeys || JSON.stringify(snapshot.bundle) !== JSON.stringify(bundle)) {
+          set({ bundle: snapshot.bundle, pendingKeys: snapshot.pendingKeys });
+          throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+        }
       }
       this.assertSameScope(epoch, accountEpoch);
       this.actions().clearPendingPasskey();

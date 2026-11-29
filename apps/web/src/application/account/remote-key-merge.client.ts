@@ -1,12 +1,23 @@
+import * as v from "valibot";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
-import { clearPendingRotationIfTerminal } from "@/application/lifecycle/pending-rotation.client";
+import {
+  PENDING_ROTATION_UNVERIFIED_MESSAGE,
+  assertPendingRotationResolved,
+  clearPendingRotationIfTerminal,
+  parsePendingRotation,
+  PENDING_ROTATION_KEY,
+} from "@/application/lifecycle/pending-rotation.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
-import { type KeyBundle, type KeyResponse } from "@veylo/shared";
+import { type KeyBundle, type KeyResponse, keyResponseSchema } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export type RemoteKeyMergeResult =
   | { stale: true; bundle: KeyBundle | undefined; pending: KeyResponse }
   | { stale: false; bundle: KeyBundle | undefined; pending: KeyResponse | undefined };
+
+function parsePendingKeys(raw: unknown): KeyResponse | undefined {
+  return v.parse(v.optional(keyResponseSchema), raw);
+}
 
 function assertRemoteVersion(storedVersion: unknown, remoteVersion: number) {
   if (remoteVersion < Number(storedVersion ?? 0))
@@ -29,6 +40,49 @@ function classifyPendingUpdate(
     assertRecoveryPaths(existingPending.bundle, remote.bundle);
   }
   return "advance";
+}
+
+export async function assertKeyCommitAllowed(params: {
+  store: LocalStore;
+  bundle: KeyBundle;
+  version: number | undefined;
+  verified: KeyResponse | undefined;
+}) {
+  const { store, bundle, version, verified } = params;
+  const existingPending = parsePendingKeys((await store.meta.get("pendingKeys"))?.value);
+  if (verified) {
+    if (JSON.stringify(existingPending) !== JSON.stringify(verified))
+      throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+  } else if (existingPending) {
+    if (version === undefined || version < existingPending.version) {
+      throw new Error(
+        "別の端末で鍵が更新されました。最新の鍵で保管庫を解除してからやり直してください",
+      );
+    }
+    if (
+      version === existingPending.version &&
+      JSON.stringify(existingPending.bundle) !== JSON.stringify(bundle)
+    ) {
+      throw new Error("鍵データの差し替えを検出しました");
+    }
+  }
+  await assertPendingRotationResolved(store, version);
+}
+
+export async function readKeyStateSnapshot(store: LocalStore) {
+  return store.transaction("r", store.meta, async () => ({
+    bundle: await store.bundle(),
+    pendingKeys: parsePendingKeys((await store.meta.get("pendingKeys"))?.value),
+    pendingRotation: parsePendingRotation((await store.meta.get(PENDING_ROTATION_KEY))?.value),
+  }));
+}
+
+export function assertNoUnappliedKeyState(snapshot: {
+  pendingKeys: unknown;
+  pendingRotation: unknown;
+}) {
+  if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  if (snapshot.pendingKeys) throw new Error("クラウドの鍵で保管庫を解除してから復元してください");
 }
 
 async function persistAdvancedRemoteKeys(params: {
@@ -81,10 +135,13 @@ export async function mergeRemoteKeyResponse(params: {
 export async function publishRemoteKeyMerge(params: {
   merged: RemoteKeyMergeResult;
   session: VaultState["session"];
+  invalidateActive: boolean;
   isSameAccount: () => boolean;
+  hasActiveTransition: () => boolean;
   lockVault: () => Promise<void>;
 }) {
-  const { merged, session, isSameAccount, lockVault } = params;
+  const { merged, session, invalidateActive, isSameAccount, hasActiveTransition, lockVault } =
+    params;
   if (merged.stale) {
     if (useVault.getState().session === session) {
       useVault.setState((state) => ({
@@ -102,7 +159,9 @@ export async function publishRemoteKeyMerge(params: {
     }));
     return;
   }
-  if (useVault.getState().phase === "open") await lockVault();
+  if (useVault.getState().phase === "open" || (invalidateActive && hasActiveTransition())) {
+    await lockVault();
+  }
   if (useVault.getState().session === session && isSameAccount()) {
     useVault.setState({
       bundle: merged.bundle ?? useVault.getState().bundle,
