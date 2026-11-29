@@ -40,7 +40,8 @@ export default function Panels({
       </Modal>
     );
   if (panel === "restore") return <RestoreDialog close={close} finalFocus={finalFocus} />;
-  if (panel === "rotation") return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
+  if (panel === "rotation")
+    return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
   if (panel === "delete") return <DeleteDialog close={close} />;
   if (panel === "history") return <PageHistory close={close} />;
   if (panel === "conflicts") return <ConflictsDialog close={close} />;
