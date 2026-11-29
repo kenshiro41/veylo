@@ -1,7 +1,10 @@
 .page {
   display: grid;
   place-items: center;
+  min-height: 100dvh;
   padding: var(--space-5);
+  background: var(--paper);
+  line-height: 1.65;
 }
 
 .content {
