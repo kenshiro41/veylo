@@ -670,10 +670,19 @@ it("rejects deleteLocalData when an external holder owns veylo-editor and keeps 
   const queueCount = await requireValue(activeStore()).queue.count();
   await lockVault();
 
+  const approvedSession = {
+    userId: accountId,
+    deviceId: crypto.randomUUID(),
+    approved: true,
+    expiresAt: Date.now() + 60_000,
+  };
+  useVault.setState({ session: approvedSession });
+
   const external = holdExternalEditorLock();
   await external.acquired;
   try {
     await expect(deleteLocalData()).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
+    expect(useVault.getState().session).toEqual(approvedSession);
     expect(await accountStoreExists(accountId)).toBe(true);
     expect(readAccountRegistry().accounts.some((entry) => entry.id === accountId)).toBe(true);
     expect(await isEditorLockAvailable()).toBe(false);
@@ -883,5 +892,54 @@ it("releases deleteLocalData lock atomically inside the transition so a queued r
   expect(await isEditorLockAvailable()).toBe(false);
   expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
     "restored right after delete",
+  );
+});
+
+it("rejects openVault when another context rotates keys in IndexedDB while decryption is in flight", async () => {
+  const recovery = await createOpenedLocalVault();
+  const item = createItem();
+  item.title = "protected against stale unlock";
+  await save(item);
+  const store = requireValue(activeStore());
+  const bundleV1 = requireValue(useVault.getState().bundle);
+  const vaultId = bundleV1.vaults[0].id;
+  await lockVault();
+
+  // Pause inside crypto.subtle.deriveBits/decrypt during openVault's unlock() while another context rotates V1 -> V2.
+  const decryptStarted = createDeferred();
+  const decryptGate = createDeferred();
+  const originalDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementationOnce(async (...args) => {
+    decryptStarted.resolve();
+    await decryptGate.promise;
+    return originalDecrypt(...args);
+  });
+
+  const staleUnlock = openVault(recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await decryptStarted.promise;
+
+  // Another context rotates V1 -> V2 in IndexedDB and releases veylo-editor before staleUnlock reaches acquireEditor.
+  const rotated = await rotateVaultWithNewAccessKey(bundleV1, vaultId, recovery);
+  rotated.vakBytes.fill(0);
+  await store.meta.put({ key: "bundle", value: rotated.bundle });
+
+  decryptGate.resolve();
+  const error = await staleUnlock;
+  expect(error).toBeInstanceOf(Error);
+  if (!(error instanceof Error)) throw new Error("Expected Error");
+  expect(error.message).toContain("別のタブで鍵が更新されました");
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
+  expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);
+
+  // Retrying openVault now uses the latest V2 bundle and opens cleanly.
+  await openVault(recovery);
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "protected against stale unlock",
   );
 });

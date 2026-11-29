@@ -287,6 +287,18 @@ export class VaultLifecycle {
     let lockOwner: symbol | null = null;
     try {
       lockOwner = await this.actions().acquireEditor(epoch);
+      this.assertSameScope(epoch, accountEpoch);
+      const [latestBundle, latestPending] = await Promise.all([
+        store.bundle(),
+        this.actions().pendingKeys(store),
+      ]);
+      const stale = pending
+        ? JSON.stringify(latestPending) !== JSON.stringify(pending)
+        : Boolean(latestPending) || JSON.stringify(latestBundle) !== JSON.stringify(bundle);
+      if (stale) {
+        set({ bundle: latestBundle, pendingKeys: latestPending });
+        throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+      }
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       if (pending) {
         await verifyLocalKeys(store, bundle, opened, await this.actions().cachedWorkspaces());

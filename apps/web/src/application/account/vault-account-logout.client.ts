@@ -238,32 +238,38 @@ export class VaultAccountLogout {
     await this.teardownToSetup();
   };
 
+  private async executeDeleteLocalData(accountId: string | undefined, needsServerLogout: boolean) {
+    await this.runtime.trackStorageWork(async () => {
+      await this.runtime.syncDone?.catch(() => {});
+      const serverPending = await this.attemptBestEffortServerLogout(needsServerLogout);
+      if (accountId) {
+        this.runtime.lockChannel?.postMessage({ type: "delete-local", accountId });
+        this.runtime.closeStore();
+        await deleteAccountStore(accountId);
+        removeAccountRecord(accountId);
+        setPendingLogout(serverPending ? accountId : null);
+      } else {
+        this.runtime.closeStore();
+        if (!serverPending) setPendingLogout(null);
+      }
+      set(emptyVaultState(hasLocalOnlyAccount()));
+      if (serverPending) set({ pendingLogout: true });
+      window.dispatchEvent(new Event("veylo:locked"));
+    });
+  }
+
   deleteLocalData = async () => {
     await this.runtime.initializing;
     await withSessionChange(async () => {
       const { accountId, needsServerLogout } = this.resolveLogoutTarget();
-      await this.teardown(true, () => this.setLockedState(false));
+      const alreadyHeld = this.runtime.editorLock.status === "held";
+      if (alreadyHeld) await this.teardown(true, () => this.setLockedState(false));
       const epoch = this.runtime.lockGeneration;
       await this.actions().runLifecycleTransition(epoch, async () => {
         await this.actions().acquireEditor(epoch);
         try {
-          await this.runtime.trackStorageWork(async () => {
-            await this.runtime.syncDone?.catch(() => {});
-            const serverPending = await this.attemptBestEffortServerLogout(needsServerLogout);
-            if (accountId) {
-              this.runtime.lockChannel?.postMessage({ type: "delete-local", accountId });
-              this.runtime.closeStore();
-              await deleteAccountStore(accountId);
-              removeAccountRecord(accountId);
-              setPendingLogout(serverPending ? accountId : null);
-            } else {
-              this.runtime.closeStore();
-              if (!serverPending) setPendingLogout(null);
-            }
-            set(emptyVaultState(hasLocalOnlyAccount()));
-            if (serverPending) set({ pendingLogout: true });
-            window.dispatchEvent(new Event("veylo:locked"));
-          });
+          if (!alreadyHeld) await this.teardown(true, () => this.setLockedState(false));
+          await this.executeDeleteLocalData(accountId, needsServerLogout);
         } finally {
           await this.actions().releaseEditor();
         }

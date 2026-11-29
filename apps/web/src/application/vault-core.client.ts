@@ -345,7 +345,10 @@ export class VaultCore {
   };
   acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
   holdsEditorLock = (owner: symbol | null) => this.editorLock.holdsOwner(owner);
-  retainEditor = (epoch: number) => this.editorLock.retain(epoch);
+  retainEditor = (epoch: number) => {
+    this.editorLock.retain(epoch);
+    if (this.runtime.transition) this.runtime.transition.epoch = epoch;
+  };
   releaseEditor = (owner?: symbol) => this.editorLock.release(owner);
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {
