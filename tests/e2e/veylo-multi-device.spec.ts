@@ -14,6 +14,7 @@ import {
   approveDeviceFromLink,
   confirmDeviceApproval,
   copyDeviceApprovalLink,
+  newClientContext,
   openDeviceApprovalLink,
   human,
   passkey,
@@ -56,12 +57,7 @@ async function openNewDeviceContext(
   hasPrf: boolean,
   clientIp = `device-${crypto.randomUUID()}`,
 ) {
-  const ctx = await browser.newContext();
-  await ctx.route("**/api/**", (route) =>
-    route.continue({
-      headers: { ...route.request().headers(), "CF-Connecting-IP": clientIp },
-    }),
-  );
+  const ctx = await newClientContext(browser, undefined, clientIp);
   const page = await ctx.newPage();
   await page.goto("/");
   await human(page);
@@ -249,12 +245,7 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
     .getByRole("button", { name: "閉じる", exact: true })
     .click();
 
-  const userBCtx = await browser.newContext();
-  await userBCtx.route("**/api/**", (route) =>
-    route.continue({
-      headers: { ...route.request().headers(), "CF-Connecting-IP": `userb-${crypto.randomUUID()}` },
-    }),
-  );
+  const userBCtx = await newClientContext(browser, undefined, `userb-${crypto.randomUUID()}`);
   const userB = await userBCtx.newPage();
   await createSyncedAccount(userB, true);
   await userBCtx.clearCookies({ name: "veylo_human" });
@@ -851,12 +842,7 @@ test("full total-device-loss 2FA recovery, negative checks, interrupted grant re
   await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
 
   // Create an unrelated account to obtain a valid-format wrong 43-char recovery key
-  const otherCtx = await browser.newContext();
-  await otherCtx.route("**/api/**", (route) =>
-    route.continue({
-      headers: { ...route.request().headers(), "CF-Connecting-IP": `other-${crypto.randomUUID()}` },
-    }),
-  );
+  const otherCtx = await newClientContext(browser, undefined, `other-${crypto.randomUUID()}`);
   const otherPage = await otherCtx.newPage();
   const { recovery: wrongRecoveryKey } = await createSyncedAccount(otherPage, true);
   await otherCtx.close();
