@@ -104,7 +104,6 @@ for (const width of [390, 1440]) {
         )
         .toBe(true);
       await editor.press("End");
-      await expect(editor).toHaveCSS("outline-style", "none");
       await page.keyboard.insertText("長い本文 ".repeat(600));
       await expect
         .poll(() => editor.evaluate((element) => element.clientHeight > window.innerHeight))

@@ -2,31 +2,12 @@ import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ar
 import { type ComponentProps, type Ref, useLayoutEffect, useRef, useState } from "react";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/primitives/icon";
+import { type Crumb, createPagePathSelector } from "./page-breadcrumbs-path";
 import { type Item } from "@veylo/core";
 import styles from "./page-breadcrumbs.module.css";
 
-type Crumb = Pick<Item, "id" | "title">;
 type Layout = { start: number; root: boolean };
 type Navigate = ComponentProps<"button">["onClick"];
-
-function selectPath(state: ReturnType<typeof useVault.getState>): Crumb[] {
-  const pages = new Map(state.items.map((item) => [item.id, item]));
-  const path: Crumb[] = [];
-  const visited = new Set<string>();
-  let item = state.selected ? pages.get(state.selected) : undefined;
-  while (item && !visited.has(item.id)) {
-    visited.add(item.id);
-    path.push({ id: item.id, title: item.title || "無題" });
-    item = item.parentId ? pages.get(item.parentId) : undefined;
-  }
-  return path.toReversed();
-}
-
-function samePath(a: Crumb[], b: Crumb[]) {
-  return (
-    a.length === b.length && a.every((page, i) => page.id === b[i].id && page.title === b[i].title)
-  );
-}
 
 // Each parent width includes its trailing separator. Keep the current page even when it must truncate.
 function fitPath(widths: number[], overflowWidth: number, available: number): Layout {
@@ -147,7 +128,8 @@ function OverflowCrumb({ path, navigate }: { path: Crumb[]; navigate: Navigate }
 }
 
 function useBreadcrumbs(choose: (item: Item) => void) {
-  const path = useVault(selectPath, { compare: samePath });
+  const [selectPath] = useState(createPagePathSelector);
+  const path = useVault(selectPath);
   const layout = usePathLayout(path);
   const navigate: Navigate = (event) => {
     const id = event.currentTarget.value;

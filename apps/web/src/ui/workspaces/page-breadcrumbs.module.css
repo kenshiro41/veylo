@@ -32,10 +32,6 @@
   margin-inline: var(--space-1);
 }
 
-.separator svg {
-  transform: rotate(-90deg);
-}
-
 .parent,
 .overflow {
   display: inline-flex;
