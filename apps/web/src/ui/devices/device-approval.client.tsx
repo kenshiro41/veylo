@@ -110,14 +110,10 @@ function ApproveTarget({
         </Field>
       )}
       {!keysEnrolled && (
-        <Notice variant="error">
-          承認対象端末の公開鍵が登録されていません
-        </Notice>
+        <Notice variant="error">承認対象端末の公開鍵が登録されていません</Notice>
       )}
       {error && (
-        <Notice variant="error">
-          {error}
-        </Notice>
+        <Notice variant="error">{error}</Notice>
       )}
       <div className={styles.actions}>
         <Button
@@ -149,15 +145,11 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
   if (confirmation) return <DeviceApprovalConfirmation confirmation={confirmation} />;
   if (request && parseApprovalRequest(request)?.userId !== userId)
     return (
-      <Notice variant="error">
-        承認リクエストがこのアカウントと一致しません
-      </Notice>
+      <Notice variant="error">承認リクエストがこのアカウントと一致しません</Notice>
     );
   if (devicesQuery.isError)
     return (
-      <Notice variant="error">
-        端末一覧を取得できませんでした。承認リンクを開き直してください。
-      </Notice>
+      <Notice variant="error">端末一覧を取得できませんでした。承認リンクを開き直してください。</Notice>
     );
   const target = devicesQuery.data;
   if (!target)

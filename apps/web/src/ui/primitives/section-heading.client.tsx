@@ -11,7 +11,9 @@ export function SectionHeading({
   meta?: ReactNode;
 }) {
   return (
-    <h3 className={first ? `${styles.sectionHeading} ${styles.sectionHeadingFirst}` : styles.sectionHeading}>
+    <h3
+      className={first ? `${styles.sectionHeading} ${styles.sectionHeadingFirst}` : styles.sectionHeading}
+    >
       {meta === undefined ? children : <span>{children}</span>}
       {meta !== undefined && <small className={styles.sectionMeta}>{meta}</small>}
     </h3>

@@ -27,7 +27,6 @@ import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/account/gate.module.css";
 import { Notice } from "@/ui/primitives/notice.client";
-import surface from "@/ui/primitives/surface.module.css";
 
 type GateStep = "approval" | "new" | "passkey" | "migrate" | "pending-logout";
 function pendingBundle(state: ReturnType<typeof useVault.getState>) {
@@ -256,9 +255,7 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
     return (
       <>
         <GateHeading focusOnMount={focusOnMount}>ログアウトを完了してください</GateHeading>
-        <Notice>
-          サーバーセッションの終了がまだ完了していません。オンラインに戻ってからログアウトを再試行してください。
-        </Notice>
+        <Notice>サーバーセッションの終了がまだ完了していません。オンラインに戻ってからログアウトを再試行してください。</Notice>
         <Button
           label="ログアウトを再試行"
           variant="primary"

@@ -364,9 +364,7 @@ function ApprovedDevices({
       <p>
         セッションの終了は端末の承認を保持します。端末を失効すると、再ログイン後に再承認が必要です。
       </p>
-      <SectionHeading meta={`${data.sessionCount}個の有効なセッション`}>
-        登録端末
-      </SectionHeading>
+      <SectionHeading meta={`${data.sessionCount}個の有効なセッション`}>登録端末</SectionHeading>
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
       {data.devices.some(
         (device) =>

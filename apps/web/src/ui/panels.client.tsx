@@ -198,9 +198,7 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
         ))}
         {status === "loading" && <p>履歴を読み込んでいます…</p>}
         {status === "error" && (
-          <Notice variant="error">
-            履歴を読み込めませんでした。
-          </Notice>
+          <Notice variant="error">履歴を読み込めませんでした。</Notice>
         )}
         {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
         {hasMore && (
@@ -276,9 +274,7 @@ function ConflictsDialog({ close }: { close: () => void }) {
       <p>複数の端末で同じページが編集されました。残す内容を選択してください。</p>
       {status === "loading" && <p>競合を読み込んでいます…</p>}
       {status === "error" && (
-        <Notice variant="error">
-          競合を読み込めませんでした。
-        </Notice>
+        <Notice variant="error">競合を読み込めませんでした。</Notice>
       )}
       {status === "ready" && !rows.length && <p>未解決の競合はありません。</p>}
       {rows.map(({ conflict: c, choices }) => (

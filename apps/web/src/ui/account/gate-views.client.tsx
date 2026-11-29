@@ -4,7 +4,6 @@ import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/account/gate.module.css";
 import { Notice } from "@/ui/primitives/notice.client";
-import surface from "@/ui/primitives/surface.module.css";
 
 export function GateHeader() {
   return (

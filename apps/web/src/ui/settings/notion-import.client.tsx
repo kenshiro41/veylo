@@ -111,9 +111,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
         </>
       )}
       {error && (
-        <Notice variant="error">
-          {error}
-        </Notice>
+        <Notice variant="error">{error}</Notice>
       )}
       {status && <output>{status}</output>}
       <div className={surface.actions}>

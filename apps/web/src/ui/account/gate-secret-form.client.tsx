@@ -6,7 +6,6 @@ import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import styles from "@/ui/account/gate.module.css";
 import { Notice } from "@/ui/primitives/notice.client";
-import surface from "@/ui/primitives/surface.module.css";
 
 const secretLabels = {
   recover: {

@@ -168,9 +168,7 @@ function WorkspaceConnection({
   const { session, loginOrCheck } = useWorkspaceConnection(perform);
   if (session?.approved)
     return (
-      <Notice>
-        クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。
-      </Notice>
+      <Notice>クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。</Notice>
     );
   return (
     <Notice block>
@@ -229,9 +227,7 @@ function WorkspaceName({
   });
   return (
     <>
-      <SectionHeading first>
-        現在のワークスペース
-      </SectionHeading>
+      <SectionHeading first>現在のワークスペース</SectionHeading>
       <p>
         {current?.access
           ? owner
