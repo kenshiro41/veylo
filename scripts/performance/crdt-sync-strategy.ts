@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
-import * as Y from "../../apps/web/node_modules/yjs";
+import * as Y from "yjs";
 import {
   compressBytes,
   decode,

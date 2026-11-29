@@ -2,7 +2,14 @@ import { test, expect, type Browser, type BrowserContext, type Page } from "@pla
 import * as v from "valibot";
 import { recordSchema } from "../../packages/shared/src/index";
 import { humanCookie } from "../fixtures/human";
-import { api, createVault, passkey, register, registerFixtureHooks } from "./veylo.fixture";
+import {
+  api,
+  createVault,
+  newClientContext,
+  passkey,
+  register,
+  registerFixtureHooks,
+} from "./veylo.fixture";
 
 registerFixtureHooks();
 
@@ -194,15 +201,7 @@ async function verifyMultiTabLockHandoff(
 }
 
 async function createAccountB(browser: Browser) {
-  const ctxB = await browser.newContext();
-  await ctxB.route("**/api/**", (route) =>
-    route.continue({
-      headers: {
-        ...route.request().headers(),
-        "CF-Connecting-IP": `acct-b-${crypto.randomUUID()}`,
-      },
-    }),
-  );
+  const ctxB = await newClientContext(browser, undefined, `acct-b-${crypto.randomUUID()}`);
   const pageB = await ctxB.newPage();
   const recoveryB = await createVault(pageB);
   await pageB.getByLabel("ページタイトル").fill("Account B private");

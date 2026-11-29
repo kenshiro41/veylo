@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createVault, unlockPasskey } from "./veylo.fixture";
+import { createVault, createVaultOnPage, unlockPasskey } from "./veylo.fixture";
 
 for (const touch of [false, true]) {
   test.describe(touch ? "セキュリティアイコン（タッチ）" : "セキュリティアイコン（マウス）", () => {
@@ -10,7 +10,7 @@ for (const touch of [false, true]) {
       await expect(
         page.getByRole("button", { name: "エンドツーエンド暗号化", exact: true }),
       ).toHaveCount(0);
-      await createVault(page);
+      await createVaultOnPage(page);
       await expect(page.locator(".document-meta")).toHaveCount(0);
       for (const [region, label] of [
         ['[data-testid="breadcrumbs"]', "プライベート"],

@@ -14,32 +14,6 @@ import type {
   PostHogExceptionProperties,
 } from "@/application/observability/error-tracking-types.client";
 
-export {
-  ALLOWED_CATEGORIES,
-  ALLOWED_OPERATIONS,
-  ALLOWED_ERROR_CODES,
-  ALLOWED_SCREENS,
-} from "@/application/observability/error-tracking-allowlist.client";
-export { classifyFrontendError } from "@/application/observability/error-tracking-classify.client";
-export {
-  parseStackLine,
-  sanitizeFilename,
-  sanitizeFunctionName,
-  sanitizeStackFrames,
-} from "@/application/observability/error-tracking-stack.client";
-export type {
-  ErrorCategory,
-  ErrorOperation,
-  FrontendErrorCode,
-  ScreenCategory,
-  MechanismType,
-  PostHogStackFrame,
-  PostHogExceptionEntry,
-  PostHogExceptionProperties,
-  PostHogExceptionEvent,
-  ErrorCaptureContext,
-} from "@/application/observability/error-tracking-types.client";
-
 const ALLOWED_MECHANISMS: ReadonlySet<string> = new Set<MechanismType>([
   "generic",
   "onuncaughtexception",

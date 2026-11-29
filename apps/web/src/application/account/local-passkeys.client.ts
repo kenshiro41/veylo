@@ -10,7 +10,6 @@ import { type LocalPasskeyRecord, accountLabelSchema, localPasskeySchema } from 
 import { type LocalStore } from "@veylo/storage";
 
 export {
-  derToP1363,
   extractLocalPasskeyRecord,
   verifyLocalAssertionResponse,
   verifyLocalRegistrationResponse,
@@ -19,7 +18,7 @@ export {
 type Registration = Awaited<ReturnType<typeof startRegistration>>;
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 
-export type LocalChallengePurpose =
+type LocalChallengePurpose =
   | "local-register"
   | "local-unlock"
   | "local-add-passkey"

@@ -21,7 +21,7 @@ import { type LocalStore } from "@veylo/storage";
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 type Registration = Awaited<ReturnType<typeof startRegistration>>;
 export type PasskeyKey = { id: string; key: CryptoKey };
-export const missingPRF =
+const missingPRF =
   "このパスキーでは解除用の応答を取得できません。別のパスキーか復旧キーを使ってください";
 export const prf = { eval: { first: new TextEncoder().encode("veylo:vault-unlock:1") } };
 

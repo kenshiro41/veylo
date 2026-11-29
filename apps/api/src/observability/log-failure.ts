@@ -1,6 +1,6 @@
 import { version as appVersion } from "../../../../package.json";
 
-export type FailureCode =
+type FailureCode =
   | "API_REQUEST_FAILED"
   | "SYNC_NOTIFICATION_FAILED"
   | "DEVICE_NOTIFICATION_FAILED"
@@ -8,7 +8,7 @@ export type FailureCode =
   | "WS_SYNC_FAILED"
   | "WS_CONNECTION_FAILED";
 
-export type ObservabilityOperation =
+type ObservabilityOperation =
   | "api_request"
   | "auth_verify"
   | "turnstile_verify"
@@ -31,7 +31,7 @@ export interface ObservabilityLogContext {
   reconnect?: boolean;
 }
 
-export interface StructuredLogEntry {
+interface StructuredLogEntry {
   level: "error" | "warn" | "info";
   operation: ObservabilityOperation;
   error_code: string | null;

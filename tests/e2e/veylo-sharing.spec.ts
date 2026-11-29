@@ -3,7 +3,14 @@ import { test, expect } from "@playwright/test";
 import * as v from "valibot";
 import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
 import { requireValue } from "../fixtures/required";
-import { registerFixtureHooks, createVault, api, passkey, register } from "./veylo.fixture";
+import {
+  registerFixtureHooks,
+  createVault,
+  api,
+  newClientContext,
+  passkey,
+  register,
+} from "./veylo.fixture";
 registerFixtureHooks();
 test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
   page,
@@ -11,7 +18,7 @@ test("ワークスペースを作成・切り替え・招待し、別アカウ�
 }) => {
   test.setTimeout(120000);
   page.setDefaultTimeout(15000);
-  const memberContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const memberContext = await newClientContext(browser);
   const member = await memberContext.newPage();
   try {
     const { personalId, sharedId, sharedURL, link } = await publishWorkspaceInvitation(page);
