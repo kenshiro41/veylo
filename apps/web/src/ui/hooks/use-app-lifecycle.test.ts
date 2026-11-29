@@ -258,11 +258,12 @@ it("does not poll pending devices periodically and uses resumeSync on visibility
   expect(vault.resume).toHaveBeenCalledTimes(2);
 });
 
+const renderScreen = (show: boolean) =>
+  flushSync(() =>
+    root.render(createElement(BrowserRuntimeOwner, null, show ? createElement(Lifecycle) : null)),
+  );
+
 it("keeps lifecycle subscriptions and the original idle deadline while screens change", async () => {
-  const renderScreen = (show: boolean) =>
-    flushSync(() =>
-      root.render(createElement(BrowserRuntimeOwner, null, show ? createElement(Lifecycle) : null)),
-    );
   renderScreen(false);
   expect(vault.initialize).not.toHaveBeenCalled();
   renderScreen(true);
