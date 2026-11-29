@@ -54,6 +54,7 @@ it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navi
     expect(controls).toBeTruthy();
     const panel = controls ? document.getElementById(controls) : null;
     expect(panel?.getAttribute("role")).toBe("tabpanel");
+    expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
     const isSelected = tab.getAttribute("aria-selected") === "true";
     expect(tab.tabIndex).toBe(isSelected ? 0 : -1);
     expect(panel?.hidden).toBe(!isSelected);
@@ -85,6 +86,22 @@ it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navi
   await expect.element(securityTab).toHaveFocus();
   await expect.element(securityTab).toHaveAttribute("aria-selected", "true");
 });
+it("moves selection and focus to device settings from the workspace panel", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  const workspacesTab = page.getByRole("tab", { name: "ワークスペース", exact: true });
+  const devicesTab = page.getByRole("tab", { name: "アカウントと端末", exact: true });
+  await workspacesTab.click();
+  await page.getByRole("button", { name: "端末管理を開く", exact: true }).click();
+  await expect.element(devicesTab).toHaveFocus();
+  await expect.element(devicesTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(devicesTab).toHaveAttribute("tabindex", "0");
+  await expect.element(workspacesTab).toHaveAttribute("tabindex", "-1");
+  await expect.element(page.getByRole("tabpanel", { name: "アカウントと端末" })).toBeVisible();
+  await expect
+    .element(page.getByRole("heading", { name: "現在のワークスペース" }))
+    .not.toBeInTheDocument();
+});
 it("lets the user adjust the auto-lock timeout between security-focused durations", async () => {
   localStorage.removeItem("veylo-auto-lock-minutes");
   await workspace();
@@ -109,8 +126,10 @@ it("isolates rotation and backup secret inputs and discards secrets when leaving
   await expect.element(page.getByLabelText("復旧キーで確認", { exact: true })).toHaveValue("");
   await page.getByLabelText("復旧キーで確認", { exact: true }).fill("backup recovery secret");
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  for (const input of document.querySelectorAll<HTMLInputElement>('dialog input[type="password"]'))
-    expect(input.value).toBe("");
+  await page.getByText("詳細設定", { exact: true }).click();
+  await expect.element(page.getByLabelText("復旧キー", { exact: true })).toHaveValue("");
+  await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
+  await expect.element(page.getByLabelText("復旧キーで確認", { exact: true })).toHaveValue("");
 });
 it("searches page tags, selects multiple existing tags and saves additions and removals", async () => {
   const { a, b } = await workspace();
