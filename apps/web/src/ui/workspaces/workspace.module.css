@@ -199,7 +199,6 @@
   .workspace:has([data-editor-title]:focus, :global(.bn-editor):focus) .topbar {
     position: static;
   }
-
 }
 
 @media (max-height: 600px) {

@@ -81,7 +81,9 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   // Preserve an offline edit & revision history on A right before logout
   await context.setOffline(true);
   await page.getByLabel("ページタイトル").fill("アカウントAのオフライン編集");
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("オフライン");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "オフライン",
+  );
   await expect
     .poll(async () => {
       const dumped: unknown = JSON.parse(await dumpAccountItems(page, idA));

@@ -46,7 +46,7 @@ function fitPath(widths: number[], overflowWidth: number, available: number): La
 function usePathLayout(path: Crumb[]) {
   const nav = useRef<HTMLElement>(null);
   const measure = useRef<HTMLOListElement>(null);
-  const [layout, setLayout] = useState<Layout & { path: Crumb[] } | null>(null);
+  const [layout, setLayout] = useState<(Layout & { path: Crumb[] }) | null>(null);
   useLayoutEffect(() => {
     const container = nav.current;
     const row = measure.current;
@@ -77,13 +77,7 @@ function Separator() {
   );
 }
 
-function PathMeasurement({
-  path,
-  measure,
-}: {
-  path: Crumb[];
-  measure: Ref<HTMLOListElement>;
-}) {
+function PathMeasurement({ path, measure }: { path: Crumb[]; measure: Ref<HTMLOListElement> }) {
   return (
     <div className={styles.measurement} aria-hidden="true" inert>
       <ol className={styles.measureList} ref={measure}>

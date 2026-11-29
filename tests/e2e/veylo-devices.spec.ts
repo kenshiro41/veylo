@@ -333,7 +333,9 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
     )
     .toBe(true);
   for (const device of [page, newPage])
-    await expect(device.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
+    await expect(device.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+      "同期済み",
+    );
   const converged = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor; // Wait past the save debounce to detect remote updates being sent back as local edits.
   await page.waitForTimeout(1200);
   expect(v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor).toBe(converged);
@@ -350,7 +352,9 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
     });
   await expect(secondTitles).toHaveText(beforeMove.toReversed());
   await runSyncStatusAction(newPage);
-  await expect(newPage.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
+  await expect(newPage.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "同期済み",
+  );
   await runSyncStatusAction(page);
   await expect(page.locator('[data-testid="page-link-title"]')).toHaveText(beforeMove.toReversed());
 }

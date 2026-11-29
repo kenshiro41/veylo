@@ -85,9 +85,7 @@ for (const width of [390, 1440]) {
   test.describe(`エディタの縦幅 ${width}px`, () => {
     test.use({ viewport: { width, height: 844 }, isMobile: width <= 600, hasTouch: width <= 600 });
 
-    test("空の本文は残りの画面を埋め、長い本文はページ全体でスクロールする", async ({
-      page,
-    }) => {
+    test("空の本文は残りの画面を埋め、長い本文はページ全体でスクロールする", async ({ page }) => {
       await createVault(page);
       if (width <= 600) await page.getByRole("button", { name: "メニュー", exact: true }).click();
       await page.getByRole("button", { name: "ページを追加", exact: true }).click();

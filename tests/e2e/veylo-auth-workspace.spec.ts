@@ -209,7 +209,9 @@ async function createAccountB(browser: Browser) {
   const authB = await passkey(pageB);
   await verifyHumanForLocalTest(pageB);
   await register(pageB, recoveryB);
-  await expect(pageB.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
+  await expect(pageB.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "同期済み",
+  );
   const {
     credentials: [credB],
   } = await authB.cdp.send("WebAuthn.getCredentials", { authenticatorId: authB.authenticatorId });

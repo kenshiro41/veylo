@@ -247,9 +247,7 @@ it.each([
   expect(trigger.element().getAttribute("title")).toBe(status.complete.syncStatus);
   expect(trigger.element().getAttribute("data-sync-icon")).toBe(status.completeIcon);
   await expect.element(trigger).toHaveAccessibleName(status.complete.syncStatus);
-  await expect
-    .element(dialog.getByText(status.complete.syncStatus, { exact: true }))
-    .toBeVisible();
+  await expect.element(dialog.getByText(status.complete.syncStatus, { exact: true })).toBeVisible();
 });
 
 it("keeps the conflict button at least 44px tall inside the compact sync popover", async () => {

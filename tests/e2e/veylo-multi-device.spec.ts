@@ -438,7 +438,9 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
 
   await device2.page.locator(".bn-editor").click();
   await device2.page.keyboard.type("Device2 post-rotation sync");
-  await expect(device2.page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
+  await expect(device2.page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "同期済み",
+  );
   await expect(page.locator(".bn-editor")).toContainText("Device2 post-rotation sync");
 
   await device2.ctx.close();
@@ -829,7 +831,9 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
   await device3Page.getByLabel("ページタイトル").fill("復旧後更新メモ");
-  await expect(device3Page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
+  await expect(device3Page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "同期済み",
+  );
 }
 
 test("full total-device-loss 2FA recovery, negative checks, interrupted grant re-issuance, and non-revoking recovery", async ({
