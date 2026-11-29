@@ -39,18 +39,24 @@ export class VaultRotation {
     private lockVault: (keepEditor?: boolean, broadcast?: boolean) => Promise<void>,
   ) {}
 
-  private async uploadSyncedRotation(
-    store: LocalStore,
-    rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>,
-    confirmation: RotationRecipients,
-    recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>,
-  ) {
+  private async uploadSyncedRotation(params: {
+    store: LocalStore;
+    rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>;
+    confirmation: RotationRecipients;
+    recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>;
+    epoch: number;
+    accountEpoch: number;
+    signal: AbortSignal;
+  }) {
+    const { store, rotated, confirmation, recipients, epoch, accountEpoch, signal } = params;
     const baseVersion = await store.transaction("r", store.meta, async () => {
       if (JSON.stringify(await store.bundle()) !== JSON.stringify(useVault.getState().bundle))
         throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
       return Number((await store.meta.get("keyVersion"))?.value);
     });
+    this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
+    this.assertSameScope(epoch, accountEpoch);
     const grants = await createGrantsForDevices({
       vakBytes: rotated.vakBytes,
       userId: rotated.bundle.id,
@@ -58,13 +64,25 @@ export class VaultRotation {
       targets: recipients.targets,
       accessKeyVersion: rotated.accessKeyVersion,
     });
+    this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
-    const result = await api.v1.keys.update({
-      bundle: rotated.bundle,
-      baseVersion,
-      nextAccessKeyVersion: rotated.accessKeyVersion,
-      grants,
-    });
+    this.assertSameScope(epoch, accountEpoch);
+    if (
+      this.runtime.editorLock.status !== "held" ||
+      this.runtime.editorLock.epoch !== epoch ||
+      signal.aborted
+    ) {
+      throw new Error("保管庫はロックされています");
+    }
+    const result = await api.v1.keys.update(
+      {
+        bundle: rotated.bundle,
+        baseVersion,
+        nextAccessKeyVersion: rotated.accessKeyVersion,
+        grants,
+      },
+      signal,
+    );
     return result.version;
   }
 
@@ -76,8 +94,10 @@ export class VaultRotation {
     confirmation: RotationRecipients;
     epoch: number;
     accountEpoch: number;
+    signal: AbortSignal;
   }) {
-    const { store, bundle, vaultId, recoveryKey, confirmation, epoch, accountEpoch } = params;
+    const { store, bundle, vaultId, recoveryKey, confirmation, epoch, accountEpoch, signal } =
+      params;
     const prfKey = await assertPasskey(true, store);
     const recipients = await verifyRotationRecipients(store, bundle.id, confirmation);
     this.assertSameScope(epoch, accountEpoch);
@@ -87,7 +107,15 @@ export class VaultRotation {
       opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       this.assertSameScope(epoch, accountEpoch);
-      const version = await this.uploadSyncedRotation(store, rotated, confirmation, recipients);
+      const version = await this.uploadSyncedRotation({
+        store,
+        rotated,
+        confirmation,
+        recipients,
+        epoch,
+        accountEpoch,
+        signal,
+      });
       this.assertSameScope(epoch, accountEpoch);
       return {
         next: rotated.bundle,
@@ -184,9 +212,19 @@ export class VaultRotation {
     cloud: boolean;
     epoch: number;
     accountEpoch: number;
+    signal: AbortSignal;
   }) {
-    const { store, bundle, vaultId, recoveryKey, confirmation, cloud, epoch, accountEpoch } =
-      params;
+    const {
+      store,
+      bundle,
+      vaultId,
+      recoveryKey,
+      confirmation,
+      cloud,
+      epoch,
+      accountEpoch,
+      signal,
+    } = params;
     if (cloud) {
       return this.publishSyncedRotation({
         store,
@@ -196,6 +234,7 @@ export class VaultRotation {
         confirmation: requireValue(confirmation),
         epoch,
         accountEpoch,
+        signal,
       });
     }
     return this.publishLocalRotation({ store, bundle, vaultId, recoveryKey, epoch, accountEpoch });
@@ -220,7 +259,7 @@ export class VaultRotation {
     const hadHeldLock = this.runtime.editorLock.status === "held";
     epoch++;
     await this.lockVault(true);
-    await this.actions().runLifecycleTransition(epoch, async () => {
+    await this.actions().runLifecycleTransition(epoch, async ({ signal }) => {
       this.assertSameScope(epoch, accountEpoch);
       let lockOwner: symbol | null = null;
       let opened: Unlocked | undefined;
@@ -241,6 +280,7 @@ export class VaultRotation {
           cloud,
           epoch,
           accountEpoch,
+          signal,
         });
         opened = res.opened;
         this.assertSameScope(epoch, accountEpoch);

@@ -293,27 +293,29 @@ export class VaultCore {
     this.runtime.dirtyPages.clear();
     set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };
+  private trackLocking = (task: Promise<void>): Promise<void> => {
+    const tracked = task.finally(() => {
+      if (this.runtime.locking === tracked) this.runtime.locking = undefined;
+    });
+    this.runtime.locking = tracked;
+    return tracked;
+  };
   runLifecycleTransition = async <T>(
     epoch: number,
-    work: (transition: { advanceEpoch: (nextEpoch: number) => void }) => Promise<T>,
+    work: (t: { advanceEpoch: (next: number) => void; signal: AbortSignal }) => Promise<T>,
   ): Promise<T> => {
-    for (;;) {
-      if (this.runtime.locking) {
-        await this.runtime.locking.catch(() => {});
-        continue;
-      }
-      if (this.runtime.transition?.epoch === epoch) {
-        await this.runtime.transition.done.catch(() => {});
-        continue;
-      }
-      break;
+    while (this.runtime.locking || this.runtime.transition?.epoch === epoch) {
+      const pending = this.runtime.locking ?? this.runtime.transition?.done;
+      if (pending) await pending.catch(() => {});
     }
     this.assertNotLocked(epoch);
-    const tracker = { epoch, done: Promise.resolve() };
+    const abort = new AbortController();
+    const tracker = { epoch, done: Promise.resolve(), abort };
     const task = work({
-      advanceEpoch: (nextEpoch: number) => {
-        tracker.epoch = nextEpoch;
+      advanceEpoch: (next) => {
+        tracker.epoch = next;
       },
+      signal: abort.signal,
     });
     tracker.done = (async () => {
       try {
@@ -328,25 +330,19 @@ export class VaultCore {
     }
   };
   runTeardown = (work: () => Promise<void> | void): Promise<void> => {
+    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration) {
+      this.runtime.transition.abort.abort();
+    }
     const prior = this.runtime.locking;
     if (!prior && !this.runtime.hasPendingWrites) {
       const result = work();
-      if (!result) return Promise.resolve();
-      const tracked = result.finally(() => {
-        if (this.runtime.locking === tracked) this.runtime.locking = undefined;
-      });
-      this.runtime.locking = tracked;
-      return tracked;
+      return result ? this.trackLocking(result) : Promise.resolve();
     }
     const execute = async () => {
       if (this.runtime.hasPendingWrites) await this.runtime.drainStorageWork();
       await work();
     };
-    const tracked = (prior ? prior.catch(() => {}).then(execute) : execute()).finally(() => {
-      if (this.runtime.locking === tracked) this.runtime.locking = undefined;
-    });
-    this.runtime.locking = tracked;
-    return tracked;
+    return this.trackLocking(prior ? prior.catch(() => {}).then(execute) : execute());
   };
   acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
   holdsEditorLock = (owner: symbol | null) => this.editorLock.holdsOwner(owner);

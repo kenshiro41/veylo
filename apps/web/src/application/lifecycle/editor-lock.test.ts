@@ -484,29 +484,31 @@ it("keeps veylo-editor held during newly-created DB rollback when lockVault inte
   useVault.reset({ phase: "setup" });
   expect(await accountStoreExists(accountId)).toBe(false);
 
-  // Pause inside crypto.subtle.generateKey (used by sealRuntimeVak after restoreMissing + registerAccount)
-  // so lockVault interrupts restore right before commit while a newly created DB exists.
-  const sealStarted = createDeferred();
-  const sealGate = createDeferred();
-  const originalGenerateKey = crypto.subtle.generateKey.bind(crypto.subtle);
-  vi.spyOn(crypto.subtle, "generateKey").mockImplementationOnce(async (...args) => {
-    sealStarted.resolve();
-    await sealGate.promise;
-    return originalGenerateKey(...args);
+  // Pause inside restoreMissing (Phase 2, inside trackStorageWork, after openRestoreStore created the new DB).
+  const writeStarted = createDeferred();
+  const writeGate = createDeferred();
+  const trackSpy = vi.spyOn(VaultRuntime.prototype, "trackStorageWork");
+  trackSpy.mockImplementationOnce(function (this: VaultRuntime, work) {
+    trackSpy.mockRestore();
+    return this.trackStorageWork(async () => {
+      writeStarted.resolve();
+      await writeGate.promise;
+      return work();
+    });
   });
 
   const interruptedRestore = restore(exported, recovery).then(
     () => undefined,
     (error: unknown) => error,
   );
-  await sealStarted.promise;
+  await writeStarted.promise;
 
   // lockVault cancels restore immediately, but MUST hold veylo-editor until deleteAccountStore rollback completes.
   const locking = lockVault(false, false);
   await Promise.resolve();
   expect(await isEditorLockAvailable()).toBe(false);
 
-  sealGate.resolve();
+  writeGate.resolve();
   expect(await interruptedRestore).toBeInstanceOf(Error);
   await locking;
 
@@ -597,27 +599,30 @@ it("keeps veylo-editor held until active storage work finishes during deleteLoca
   await deleteAllAccountStores();
   useVault.reset({ phase: "setup" });
 
-  const sealStarted = createDeferred();
-  const sealGate = createDeferred();
-  const originalGenerateKey = crypto.subtle.generateKey.bind(crypto.subtle);
-  vi.spyOn(crypto.subtle, "generateKey").mockImplementationOnce(async (...args) => {
-    sealStarted.resolve();
-    await sealGate.promise;
-    return originalGenerateKey(...args);
+  const writeStarted = createDeferred();
+  const writeGate = createDeferred();
+  const trackSpy = vi.spyOn(VaultRuntime.prototype, "trackStorageWork");
+  trackSpy.mockImplementationOnce(function (this: VaultRuntime, work) {
+    trackSpy.mockRestore();
+    return this.trackStorageWork(async () => {
+      writeStarted.resolve();
+      await writeGate.promise;
+      return work();
+    });
   });
 
   const restoring = restore(exported, recovery).then(
     () => undefined,
     (error: unknown) => error,
   );
-  await sealStarted.promise;
+  await writeStarted.promise;
 
   // Trigger deleteLocalData while restore is inside tracked storage work; external lock must stay held.
   const deleting = deleteLocalData();
   await Promise.resolve();
   expect(await isEditorLockAvailable()).toBe(false);
 
-  sealGate.resolve();
+  writeGate.resolve();
   expect(await restoring).toBeInstanceOf(Error);
   await deleting;
 
@@ -1115,4 +1120,171 @@ it("does not overwrite a newly switched account's state when a rejected restore'
   expect(JSON.stringify(useVault.getState().bundle)).toBe(bundleBJson);
   expect(await isEditorLockAvailable()).toBe(false);
   expect(recoveryB).toBeTruthy();
+});
+
+it("allows lockVault to immediately clear keys and release veylo-editor when restore pauses in post-commit refresh, keeping DB and outbox intact", async () => {
+  const recovery = await createOpenedLocalVault();
+  const accountId = requireValue(useVault.getState().accountId);
+  const item = createItem();
+  item.title = "committed before delayed refresh";
+  await save(item);
+  const exported = await backup(recovery);
+  const store = requireValue(activeStore());
+  await lockVault();
+
+  // Pause inside Phase 3 refresh (itemsByVault) AFTER Phase 2 restoreMissing committed durably.
+  const refreshStarted = createDeferred();
+  const refreshGate = createDeferred();
+  const originalItemsByVault = store.itemsByVault.bind(store);
+  vi.spyOn(store, "itemsByVault").mockImplementationOnce((vaultId) =>
+    originalItemsByVault(vaultId).then(async (rows) => {
+      refreshStarted.resolve();
+      await refreshGate.promise;
+      return rows;
+    }),
+  );
+
+  const restoring = restore(exported, recovery).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await refreshStarted.promise;
+
+  // lockVault must NOT hang on post-commit refresh: it clears keys and releases veylo-editor immediately.
+  await lockVault(false, false);
+  expect(useVault.getState().phase).toBe("locked");
+  expect(await isEditorLockAvailable()).toBe(true);
+  expect(await accountStoreExists(accountId)).toBe(true);
+  expect(await store.queue.count()).toBeGreaterThan(0);
+
+  // Another context (or subsequent unlock) can immediately acquire veylo-editor and read the restored data.
+  await openVault(recovery);
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+    "committed before delayed refresh",
+  );
+
+  refreshGate.resolve();
+  expect(await restoring).toBeInstanceOf(Error);
+  expect(useVault.getState().phase).toBe("open");
+  expect(await isEditorLockAvailable()).toBe(false);
+});
+
+it("aborts an in-flight POST /api/keys during rotate when lockVault runs and keeps a subsequent unlock intact", async () => {
+  const resetPasskey = setupVirtualPasskey();
+  try {
+    const recovery = generateRecoveryKey();
+    await createLocalVault(recovery);
+    const store = requireValue(activeStore());
+    const bundle = requireValue(useVault.getState().bundle);
+    const vaultId = bundle.vaults[0].id;
+    const item = createItem();
+    item.title = "safe across aborted cloud rotate";
+    await save(item);
+
+    // Configure cloud session + device identity so rotate takes the synced uploadSyncedRotation path.
+    const { commitDeviceIdentity } = await import("@/application/devices/device-identity.client");
+    const { generateDeviceKeyPair } = await import("@veylo/crypto");
+    const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
+    await commitDeviceIdentity(store, devicePair);
+    await store.meta.put({ key: "userId", value: bundle.id });
+    await store.meta.put({ key: "keyVersion", value: 1 });
+    useVault.setState({
+      accountKind: "cloud",
+      session: {
+        userId: bundle.id,
+        deviceId: devicePair.deviceId,
+        approved: true,
+      },
+    });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    const uploadStarted = createDeferred();
+    let capturedSignal: AbortSignal | undefined;
+    const originalFetch = globalThis.fetch;
+    const routes = new Map<string, () => Response>([
+      [
+        "/api/me",
+        () =>
+          Response.json({
+            userId: bundle.id,
+            deviceId: devicePair.deviceId,
+            approved: true,
+            deviceKeyEnrolled: true,
+            hasGrant: true,
+            hasRecoveryKey: true,
+          }),
+      ],
+      [
+        "/api/auth/reauth/options",
+        () => Response.json({ challenge: "test-challenge", deviceId: devicePair.deviceId }),
+      ],
+      ["/api/auth/reauth/verify", () => Response.json({ ok: true })],
+      [
+        "/api/devices",
+        () =>
+          Response.json([
+            {
+              id: devicePair.deviceId,
+              name: "This Device",
+              status: "approved",
+              signPublicKey: devicePair.signPublicKey,
+              encryptPublicKey: devicePair.encryptPublicKey,
+              keyFingerprint: devicePair.fingerprint,
+              createdAt: Date.now(),
+              lastSeenAt: Date.now(),
+            },
+          ]),
+      ],
+    ]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          window.location.origin,
+        ).pathname;
+        if (path === "/api/keys" && init?.method === "POST") {
+          capturedSignal = init.signal ?? undefined;
+          uploadStarted.resolve();
+          return new Promise<Response>((_, reject) => {
+            init.signal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          });
+        }
+        return routes.get(path)?.() ?? originalFetch(input, init);
+      }),
+    );
+
+    const confirmation = {
+      userId: bundle.id,
+      deviceId: devicePair.deviceId,
+      recipients: [{ id: devicePair.deviceId, keyFingerprint: devicePair.fingerprint }],
+    };
+    const rotating = rotate(vaultId, recovery, confirmation).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await uploadStarted.promise;
+
+    // lockVault must abort POST /api/keys via AbortSignal without hanging, and release veylo-editor.
+    await lockVault(false, false);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(await rotating).toBeInstanceOf(Error);
+    expect(await isEditorLockAvailable()).toBe(true);
+
+    // Re-opening after the aborted rotation keeps the vault intact at keyVersion 1.
+    await openVault(recovery);
+    expect(useVault.getState().phase).toBe("open");
+    expect(requireValue(useVault.getState().bundle).vaults[0].keyVersion).toBe(1);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)?.title).toBe(
+      "safe across aborted cloud rotate",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    resetPasskey();
+  }
 });

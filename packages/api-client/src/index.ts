@@ -134,8 +134,8 @@ export const api = {
     },
     keys: {
       get: async (signal?: AbortSignal) => v.parse(keyResponseSchema, await get("/keys", signal)),
-      update: async (body: KeysUpdateBody) =>
-        v.parse(keyVersionSchema, await request("/keys", body)),
+      update: async (body: KeysUpdateBody, signal?: AbortSignal) =>
+        v.parse(keyVersionSchema, await request("/keys", body, "POST", signal)),
     },
     devices: {
       list: async (signal?: AbortSignal) =>

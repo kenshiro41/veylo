@@ -190,7 +190,7 @@ export class VaultRuntime {
   syncDone: Promise<void> | undefined;
   initializing: Promise<void> | undefined;
   locking?: Promise<void>;
-  transition?: { epoch: number; done: Promise<void> };
+  transition?: { epoch: number; done: Promise<void>; abort: AbortController };
   retryInitialization = false;
   changingWorkspace = false;
   crdt?: typeof PageCrdt;
@@ -231,7 +231,7 @@ export class VaultRuntime {
     return !this.writesSettled || this.activeStorageWork > 0;
   }
 
-  trackStorageWork = <T>(work: () => Promise<T>): Promise<T> => {
+  trackStorageWork<T>(work: () => Promise<T>): Promise<T> {
     this.activeStorageWork++;
     const task = work();
     const settled = (async () => {
@@ -246,7 +246,7 @@ export class VaultRuntime {
     return task.finally(() => {
       this.activeStorageWork--;
     });
-  };
+  }
 
   drainStorageWork = async (): Promise<void> => {
     while (this.hasPendingWrites) {
