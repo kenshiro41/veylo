@@ -671,7 +671,7 @@ it("survives IDB cache failure after server-confirmed cloud registration", async
   failPut.restore();
 });
 
-it("does not roll back newer display name state, IDB cache, or Signal when delayed post-spare GET resolves later", async () => {
+it("serializes delayed post-spare GET with concurrent external rename + refresh and local rename without rolling back state, IDB, or Signal", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const signalMock = vi.fn().mockResolvedValue(undefined);
   installSignalMock(signalMock);
@@ -690,6 +690,7 @@ it("does not roll back newer display name state, IDB cache, or Signal when delay
   if (!bundle) throw new Error("bundle missing");
   const unlockedKeys = await unlock(bundle, recovery);
   const staleBEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "古いB");
+  const externalCEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "外部改名C");
 
   const delayedMeStarted = Promise.withResolvers<void>();
   const delayedMeRelease = Promise.withResolvers<Session | undefined>();
@@ -713,28 +714,77 @@ it("does not roll back newer display name state, IDB cache, or Signal when delay
   await addPasskey(undefined, "Spare Delayed Reconcile");
   await delayedMeStarted.promise;
 
-  // Snapshot the stale B session before the user renames to C.
+  // Snapshot stale B for the in-flight GET, then another device renames to C and normal refresh runs.
   const staleBSession: Session = { ...server.getSession(), encryptedDisplayName: staleBEnvelope };
+  server.setServerEncryptedDisplayName(externalCEnvelope);
+  const refreshPromise = checkApproval();
 
-  // While post-spare GET for B is still in flight, rename to C on this device.
-  expect(await updateAccountDisplayName("新しいC")).toBe("updated");
-  const latestCEnvelope = server.displayNameUpdates.at(-1)?.encryptedDisplayName;
-  expect(latestCEnvelope).toBeDefined();
-
-  // Now release the delayed stale GET returning B and flush microtasks.
+  // Release delayed B GET; session lock serializes B -> refresh(C) so refresh(C) wins cleanly.
   delayedMeRelease.resolve(staleBSession);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await refreshPromise;
 
   const store = await openAccountStore(bundle.id);
-  expect(useVault.getState().accountDisplayName).toBe("新しいC");
-  expect(useVault.getState().session?.encryptedDisplayName).toEqual(latestCEnvelope);
-  expect((await store.meta.get("encryptedDisplayName"))?.value).toEqual(latestCEnvelope);
-  expect(signalMock).toHaveBeenCalledTimes(1);
+  expect(useVault.getState().accountDisplayName).toBe("外部改名C");
+  expect(useVault.getState().session?.encryptedDisplayName).toEqual(externalCEnvelope);
+  expect((await store.meta.get("encryptedDisplayName"))?.value).toEqual(externalCEnvelope);
+
+  // Follow-up local rename to D also applies cleanly and signals D as the latest authenticator name.
+  expect(await updateAccountDisplayName("ローカル改名D")).toBe("updated");
+  const latestDEnvelope = server.displayNameUpdates.at(-1)?.encryptedDisplayName;
+  expect(latestDEnvelope).toBeDefined();
+  expect(useVault.getState().accountDisplayName).toBe("ローカル改名D");
+  expect(useVault.getState().session?.encryptedDisplayName).toEqual(latestDEnvelope);
+  expect((await store.meta.get("encryptedDisplayName"))?.value).toEqual(latestDEnvelope);
   expect(signalMock).toHaveBeenLastCalledWith({
     rpId: "veylo.example",
     userId: encode(new TextEncoder().encode(bundle.id)),
-    name: "新しいC",
-    displayName: "新しいC",
+    name: "ローカル改名D",
+    displayName: "ローカル改名D",
+  });
+});
+
+it("signals authenticator for newly added passkey even when normal refresh applies the renamed display name first", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const signalMock = vi.fn().mockResolvedValue(undefined);
+  installSignalMock(signalMock);
+  const server = mockDisplayNameServer(testSession(true));
+  passkey.registration
+    .mockResolvedValueOnce(prf("cred-sig-primary"))
+    .mockResolvedValueOnce(prf("cred-sig-spare"));
+  passkey.authentication
+    .mockResolvedValueOnce(prf("cred-sig-primary"))
+    .mockResolvedValueOnce(prf("cred-sig-spare"));
+
+  closeAccountStore();
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, undefined, "初期A");
+  const bundle = server.getBundle();
+  if (!bundle) throw new Error("bundle missing");
+  const unlockedKeys = await unlock(bundle, recovery);
+  const renamedBEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "別端末改名B");
+
+  let refreshPromise: Promise<unknown> | undefined;
+  passkey.registration.mockReset();
+  passkey.registration.mockImplementationOnce(async () => {
+    // Another device renames to B between /options and /verify, and normal refresh queues ahead of post-spare.
+    server.setServerEncryptedDisplayName(renamedBEnvelope);
+    refreshPromise = checkApproval();
+    return prf("cred-sig-spare");
+  });
+
+  await addPasskey(undefined, "Spare Refresh First");
+  await refreshPromise;
+
+  // Normal refresh already applied B to state & IDB, yet post-spare still signals the authenticator with B.
+  await vi.waitFor(() => {
+    expect(useVault.getState().accountDisplayName).toBe("別端末改名B");
+    expect(useVault.getState().session?.encryptedDisplayName).toEqual(renamedBEnvelope);
+    expect(signalMock).toHaveBeenCalledWith({
+      rpId: "veylo.example",
+      userId: encode(new TextEncoder().encode(bundle.id)),
+      name: "別端末改名B",
+      displayName: "別端末改名B",
+    });
   });
 });
 
