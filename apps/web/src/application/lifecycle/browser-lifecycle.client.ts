@@ -146,15 +146,19 @@ function subscribeVaultConnection() {
 }
 
 export function startBrowserRuntime() {
-  const stopTracking = initPostHogErrorTracking();
-  const stopLifecycle = subscribeBrowserLifecycle();
-  const stopVault = subscribeVaultConnection();
-  const stopDevices = subscribeDeviceConnection();
-  initializeBrowserApp();
-  return () => {
-    stopDevices();
-    stopVault();
-    stopLifecycle();
-    stopTracking();
+  const cleanup: (() => void)[] = [];
+  const stop = () => {
+    while (cleanup.length) cleanup.pop()?.();
   };
+  try {
+    cleanup.push(initPostHogErrorTracking());
+    cleanup.push(subscribeBrowserLifecycle());
+    cleanup.push(subscribeVaultConnection());
+    cleanup.push(subscribeDeviceConnection());
+    initializeBrowserApp();
+    return stop;
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }
