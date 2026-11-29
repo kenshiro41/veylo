@@ -186,7 +186,7 @@ test("画面幅とメニューの開閉を往復しても検索・フィルタ�
   const title = page.getByLabel("ページタイトル");
   await title.fill("保持する編集内容");
   const sidebar = page.getByTestId("sidebar");
-  await expect(sidebar).toHaveRole("complementary");
+  await expect(page.getByRole("complementary", { name: "サイドバー" })).toBeVisible();
   const search = page.getByRole("textbox", { name: "ページを検索" });
   await search.fill("保持する");
   await page.getByRole("button", { name: "お気に入り", exact: true }).click();
@@ -202,7 +202,7 @@ test("画面幅とメニューの開閉を往復しても検索・フィルタ�
     "true",
   );
   await page.setViewportSize({ width: 961, height: 844 });
-  await expect(sidebar).toHaveRole("complementary");
+  await expect(page.getByRole("complementary", { name: "サイドバー" })).toBeVisible();
   await expect(search).toHaveValue("保持する");
   await expect(page.getByRole("separator", { name: "サイドバーの幅を変更" })).toBeVisible();
   await page.setViewportSize({ width: 960, height: 844 });
