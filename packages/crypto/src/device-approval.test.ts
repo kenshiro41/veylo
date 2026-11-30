@@ -153,10 +153,7 @@ it("normalizes nested histories, credentials, and omitted optional/default field
     ...nestedKeys,
     bundle: {
       ...nestedKeys.bundle,
-      vaults: [
-        { ...nestedKeys.bundle.vaults[0], previous: [] },
-        nestedKeys.bundle.vaults[1],
-      ],
+      vaults: [{ ...nestedKeys.bundle.vaults[0], previous: [] }, nestedKeys.bundle.vaults[1]],
     },
   };
   expect(await verifyApprovalConfirmationMac(secret, { ...input, keys: changedKeys }, mac)).toBe(
