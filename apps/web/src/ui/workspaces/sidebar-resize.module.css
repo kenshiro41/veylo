@@ -27,3 +27,24 @@
     display: none;
   }
 }
+
+.widthPopup {
+  z-index: var(--layer-popover);
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  max-width: calc(100vw - 16px);
+}
+
+.widthControl {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.widthControl input {
+  accent-color: var(--accent);
+  min-height: 44px;
+}
