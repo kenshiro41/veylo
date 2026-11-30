@@ -67,10 +67,11 @@ function writeDeviceTrust(store: LocalStore, userId: string, trust: DeviceTrust)
   });
 }
 
-export function saveDevicePin(store: LocalStore, userId: string, pin: DevicePin) {
+export function saveDevicePin(store: LocalStore, userId: string, pin: DevicePin, directlyPaired = false) {
   return store.transaction("rw", store.meta, async () => {
     const trust = await checkDevicePin(store, userId, pin);
     if (trust.existing) return;
+    if (trust.pending && !directlyPaired) throw new Error("未確定の端末承認を完了してください");
     await writeDeviceTrust(store, userId, {
       ...trust,
       pins: [...trust.pins, pin],
@@ -114,12 +115,13 @@ function revokedTrust(trust: DeviceTrust, ids: string[]): DeviceTrust {
 }
 
 // A local, explicit rejection is a deny decision, not evidence from a remote list.
-export function rejectDeviceApprovalPin(store: LocalStore, userId: string, deviceId: string) {
+export function rejectDeviceApprovalPin(store: LocalStore, userId: string, deviceId: string, pendingOnly = false) {
   return store.transaction("rw", store.meta, async () => {
     const trust = await loadDeviceTrust(store, userId);
     if (trust.pins.some(({ id }) => id === deviceId))
       throw new Error("照合済みの端末を取り消すには端末を失効させてください");
     const uncertain = trust.pendingPins?.some(({ id }) => id === deviceId) ?? false;
+    if (pendingOnly && !uncertain) throw new Error("未確定の端末承認がありません");
     await writeDeviceTrust(store, userId, revokedTrust(trust, [deviceId]));
     return uncertain;
   });

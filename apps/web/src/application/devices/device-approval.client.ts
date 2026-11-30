@@ -101,7 +101,7 @@ export async function verifyApprovalConfirmation(params: {
   return pin;
 }
 
-export type OobAuthorization = { request: OobApprovalRequest; secret: string; deadline: number };
+export type OobAuthorization = { request: OobApprovalRequest; secret: string; deadline: number; assertOwned: () => void };
 
 export async function approvalConfirmation(input: {
   request: ApprovalRequest;

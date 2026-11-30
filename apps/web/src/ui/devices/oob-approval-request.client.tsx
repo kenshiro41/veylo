@@ -1,5 +1,6 @@
 import qrcode from "qrcode-generator";
-import { useEffect, useState } from "react";
+import { useSelector } from "@tanstack/react-store";
+import { runtime } from "@/application/vault-runtime.client";
 import { formatOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
 import {
   confirmDeviceApproval,
@@ -10,7 +11,7 @@ import {
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
-import { approvalLifetimeMs, type OobApprovalPayload } from "@veylo/shared";
+import { type OobApprovalPayload } from "@veylo/shared";
 
 function qrImage(payload: OobApprovalPayload) {
   const code = qrcode(0, "M");
@@ -20,32 +21,13 @@ function qrImage(payload: OobApprovalPayload) {
 }
 
 function useOobRequest() {
-  const [payload, setPayload] = useState<OobApprovalPayload>();
+  const payload = useSelector(runtime.oobApprovalOwner.store, (value) => value?.payload);
   const request = useVault((state) => state.approvalRequest);
   const { busy, perform } = useAsyncAction();
-  useEffect(() => {
-    if (!payload) return;
-    const clear = () => setPayload(undefined);
-    const timer = setTimeout(clear, approvalLifetimeMs);
-    window.addEventListener("veylo:locked", clear);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("veylo:locked", clear);
-    };
-  }, [payload]);
-  const active =
-    payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
-  const start = () =>
-    perform(
-      async () => {
-        setPayload(undefined);
-        return startOobApproval();
-      },
-      "",
-      setPayload,
-    );
+  const active = payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
+  const start = () => perform(startOobApproval);
   const confirm = () => perform(() => confirmDeviceApproval(""));
-  const cancel = () => perform(renewDeviceApproval, "", () => setPayload(undefined));
+  const cancel = () => perform(renewDeviceApproval);
   return { active, busy, start, confirm, cancel };
 }
 

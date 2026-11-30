@@ -1,5 +1,6 @@
 import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
+import { ApprovalSecretOwner } from "@/application/devices/approval-secret.client";
 import { type ActiveOobApproval } from "@/application/devices/device-oob.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
@@ -218,8 +219,7 @@ export class VaultRuntime {
   stopWatching?: () => void;
   deviceSocket: DeviceSocket | undefined;
   stopWatchingDevices?: () => void;
-  oobApproval?: ActiveOobApproval;
-  private oobApprovalTimer?: ReturnType<typeof setTimeout>;
+  readonly oobApprovalOwner = new ApprovalSecretOwner<ActiveOobApproval>();
   approvalCheck?: { epoch: number; promise: Promise<ApprovalCheckOutcome> };
   revokingLock?: Promise<void>;
   ignoringDeviceExpiry = false;
@@ -302,19 +302,16 @@ export class VaultRuntime {
     return store;
   }
 
+  get oobApproval() {
+    return this.oobApprovalOwner.current();
+  }
+
   clearOobApproval() {
-    clearTimeout(this.oobApprovalTimer);
-    this.oobApprovalTimer = undefined;
-    this.oobApproval = undefined;
+    this.oobApprovalOwner.clear();
   }
 
   setOobApproval(active: ActiveOobApproval) {
-    this.clearOobApproval();
-    this.oobApproval = active;
-    this.oobApprovalTimer = setTimeout(
-      () => this.clearOobApproval(),
-      Math.max(0, active.deadline - performance.now()),
-    );
+    this.oobApprovalOwner.publish(active);
   }
 
   advanceLockGeneration() {

@@ -1,4 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useSelector } from "@tanstack/react-store";
+import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { useEffect, useState } from "react";
 import {
   approveDevice,
@@ -9,8 +11,9 @@ import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
+import { verifyApprovalRequestMac } from "@veylo/crypto";
 import { api } from "@veylo/api-client";
-import { type Device, type OobApprovalPayload } from "@veylo/shared";
+import { type Device } from "@veylo/shared";
 
 function useApprovalTarget(requestId: string, userId: string | undefined) {
   const [target, setTarget] = useState<Device | null>();
@@ -18,7 +21,11 @@ function useApprovalTarget(requestId: string, userId: string | undefined) {
     if (!userId) return;
     const owner = new AbortController();
     const load = async () => {
-      const { request } = await api.v1.devices.approval.read(requestId);
+      const { request, requestMac } = await api.v1.devices.approval.read(requestId);
+      const active = incomingApproval.current();
+      if (active?.payload.requestId !== requestId || !(await verifyApprovalRequestMac(active.payload.secret, request, requestMac))) throw new Error("承認情報を照合できません");
+      if (owner.signal.aborted || incomingApproval.current() !== active) return;
+      incomingApproval.limit(requestId, performance.now() + Math.max(0, request.expiresAt - Date.now()));
       if (request.userId !== userId) throw new Error("別のアカウントの承認リクエストです");
       const devices = await listDevicesAndRememberRevocations(userId, owner.signal);
       const device = devices.find(
@@ -36,29 +43,33 @@ function useApprovalTarget(requestId: string, userId: string | undefined) {
   return target;
 }
 
-function useApprovalReview(payload: OobApprovalPayload) {
+function useApprovalReview(requestId: string) {
   const userId = useVault((state) => state.session?.userId);
-  const target = useApprovalTarget(payload.requestId, userId);
+  const target = useApprovalTarget(requestId, userId);
+  const active = useSelector(incomingApproval.store, (value) => value?.payload.requestId === requestId);
   const queryClient = useQueryClient();
   const { busy, message, perform } = useAsyncAction();
   const approve = () =>
     perform(async () => {
-      if (!target) return;
-      await approveDevice(target, payload);
+      const current = incomingApproval.current();
+      if (!target || current?.payload.requestId !== requestId) throw new Error("承認リクエストの有効期限が切れました");
+      await approveDevice(target, current.payload);
+      incomingApproval.clear(requestId);
       await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot });
     }, "端末を承認しました。新しい端末で確認してください。");
-  return { target, busy, message, approve };
+  return { target, active, busy, message, approve };
 }
 
 export function OobApprovalReview({
-  payload,
+  requestId,
   close,
 }: {
-  payload: OobApprovalPayload;
+  requestId: string;
   close: () => void;
 }) {
-  const { target, busy, message, approve } = useApprovalReview(payload);
+  const { target, active, busy, message, approve } = useApprovalReview(requestId);
   if (message) return <Notice variant="success">{message}</Notice>;
+  if (!active) return <Notice>承認リクエストの有効期限が切れました。作り直してください。</Notice>;
   return (
     <>
       {target ? (

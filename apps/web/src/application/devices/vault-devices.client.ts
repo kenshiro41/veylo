@@ -17,7 +17,7 @@ import {
   registerVerifiedRecoveryPublicKey,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
-import { assertApprovalFresh, verifyOobTarget } from "@/application/devices/device-oob.client";
+import { verifyOobTarget } from "@/application/devices/device-oob.client";
 import {
   type ApprovalRequest,
   type DevicePin,
@@ -196,7 +196,7 @@ export class VaultDevices {
       const { revoked } = await checkDevicePin(store, session.userId, target);
       if (revoked.includes(approver.deviceId)) throw new Error("この端末は失効済みです");
       assertCurrent();
-      if (oob) assertApprovalFresh(oob.request, oob.deadline);
+      oob?.assertOwned();
       await api.v1.devices.approve(target.id, {
         targetKeyFingerprint: target.keyFingerprint,
         expectedAccessKeyVersion: accessKeyVersion,
@@ -251,7 +251,7 @@ export class VaultDevices {
     this.actions().assertNotLocked(epoch);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました。もう一度照合してください");
-    await saveDevicePin(store, userId, { id, signPublicKey, encryptPublicKey, keyFingerprint });
+    await saveDevicePin(store, userId, { id, signPublicKey, encryptPublicKey, keyFingerprint }, true);
   };
 
   rejectDevice = async (deviceId: string, locallyRejected = false) => {
@@ -260,9 +260,7 @@ export class VaultDevices {
     await reauthenticate(store);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
-    if (locallyRejected && !(await loadDeviceTrust(store, session.userId)).pendingPins?.some(({ id }) => id === deviceId))
-      throw new Error("未確定の端末承認がありません");
-    const uncertain = await rejectDeviceApprovalPin(store, session.userId, deviceId);
+    const uncertain = await rejectDeviceApprovalPin(store, session.userId, deviceId, locallyRejected);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
     if (uncertain)

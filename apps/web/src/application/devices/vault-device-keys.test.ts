@@ -287,7 +287,6 @@ it("approves a new pending device with verification code + ECDH grant and reject
   expect(approvedBody).toMatchObject({
     targetKeyFingerprint: newPair.fingerprint,
     expectedAccessKeyVersion: 1,
-    renewApproval: true,
     grant: expect.objectContaining({ targetDeviceId: newDeviceId }) as unknown,
   });
   const storedId = v.parse(recordSchema, (await currentDb().meta.get("deviceIdentity"))?.value);
@@ -303,7 +302,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   ).toBe(true);
   await rememberRevokedDevices(store, userId, [newDeviceId]);
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow("失効");
-  expect(approveCalls).toBe(2);
+  expect(approveCalls).toBe(1);
 });
 
 it("recovers a pending device after losing all devices and keeps independent passkey sessions on revoke", async () => {
