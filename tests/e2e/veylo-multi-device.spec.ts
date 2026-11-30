@@ -446,6 +446,25 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   await device2.ctx.close();
 });
 
+async function verifyMobileNotificationNavigation(page: Page) {
+  const viewport = requireValue(page.viewportSize());
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  await menu.click();
+  const sidebar = page.getByRole("dialog", { name: "サイドバー" });
+  await expect(sidebar).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() => sidebar.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  await expect(page.getByRole("button", { name: "確認する", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(sidebar).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  await expect(page.getByRole("button", { name: "確認する", exact: true })).toBeVisible();
+  await page.setViewportSize(viewport);
+}
+
 async function receiveApprovalLink(page: Page, link: string) {
   await page.evaluate((url) => {
     window.history.replaceState(window.history.state, "", "/");
@@ -486,6 +505,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   await expect(settingsButton).toBeFocused();
   await expect(banner).toContainText("2件");
 
+  await verifyMobileNotificationNavigation(page);
   const review = banner.getByRole("button", { name: "確認する", exact: true });
   await review.click();
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
