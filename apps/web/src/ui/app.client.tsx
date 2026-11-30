@@ -278,6 +278,7 @@ function resolvePanelFocus(
 }
 function AppShell() {
   const queryClient = useQueryClient();
+  const reviewRef = useRef<HTMLButtonElement>(null);
   const {
     dark,
     toggleDark,
@@ -300,6 +301,11 @@ function AppShell() {
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
+  const approvalFinalFocus: PanelFocus = {
+    get current() {
+      return reviewRef.current ?? navigationFocus.current;
+    },
+  };
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
       <TurnstileChallenge>
@@ -337,6 +343,7 @@ function AppShell() {
           <DeviceApprovalBanner
             pendingDevices={notifications.pendingDevices}
             onReview={notifications.openModal}
+            reviewRef={reviewRef}
           />
         )}
         {showApprovalModal && (
@@ -344,6 +351,7 @@ function AppShell() {
             pendingDevices={notifications.pendingDevices}
             isLoading={notifications.isLoading}
             close={notifications.closeModal}
+            finalFocus={approvalFinalFocus}
           />
         )}
       </TurnstileChallenge>
