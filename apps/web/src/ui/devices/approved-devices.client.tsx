@@ -131,6 +131,10 @@ function useApprovedDevicesModel({
   const changeApprovalInput = (event: ChangeEvent<HTMLTextAreaElement>) =>
     setApprovalInput(event.target.value);
   const clearApprovalInput = () => setApprovalInput("");
+  const refreshDevices = async () => {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot, refetchType: "none" });
+    await settingsQuery.refetch({ throwOnError: true });
+  };
   const rows = data.devices.map((device) => {
     const canApprove =
       request &&
@@ -150,11 +154,7 @@ function useApprovedDevicesModel({
               close();
               return;
             }
-            await queryClient.invalidateQueries({
-              queryKey: queryKeys.devicesRoot,
-              refetchType: "none",
-            });
-            await settingsQuery.refetch({ throwOnError: true });
+            await refreshDevices();
           },
           "端末を更新しました",
           clearApprovalInput,
@@ -163,20 +163,14 @@ function useApprovedDevicesModel({
         perform(
           async () => {
             await rejectMutation.mutateAsync(device.id);
-            await queryClient.invalidateQueries({
-              queryKey: queryKeys.devicesRoot,
-              refetchType: "none",
-            });
-            await settingsQuery.refetch({ throwOnError: true });
+            await refreshDevices();
           },
           "端末の承認を拒否しました",
           clearApprovalInput,
         ),
     };
   });
-  const localReject = pendingResolutionActions(data, perform, () =>
-    settingsQuery.refetch({ throwOnError: true }),
-  );
+  const localReject = pendingResolutionActions(data, perform, refreshDevices);
   return {
     localReject,
     currentDeviceId,
@@ -231,6 +225,11 @@ function DeviceRow({
       )}
     </div>
   );
+}
+
+function hasOtherActiveDevice(devices: Device[], currentDeviceId?: string) {
+  return devices.some((device) => device.id !== currentDeviceId &&
+    (device.status === "pending" || device.status === "approved"));
 }
 
 function UncertainApprovals({
@@ -310,11 +309,7 @@ export function ApprovedDevices({
       <ApprovalCamera />
       <UncertainApprovals hasPending={data.pendingPins.length > 0} actions={localReject} />
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
-      {data.devices.some(
-        (device) =>
-          device.id !== currentDeviceId &&
-          (device.status === "pending" || device.status === "approved"),
-      ) && (
+      {hasOtherActiveDevice(data.devices, currentDeviceId) && (
         <Field label="承認リクエスト">
           <textarea
             value={approvalInput}

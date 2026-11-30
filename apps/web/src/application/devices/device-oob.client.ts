@@ -147,11 +147,12 @@ export async function verifyOobTarget(input: {
 }) {
   const { store, userId, pin, payload } = input;
   const owner = incomingApproval.current();
+  if (owner?.payload !== payload) throw new Error("承認リクエストが変更されました");
   const record = await api.v1.devices.approval.read(payload.requestId);
   const { request } = record;
   assertApprovalFresh(request);
   const deadline = Math.min(
-    owner?.deadline ?? Infinity,
+    owner.deadline,
     performance.now() + Math.min(approvalLifetimeMs, request.expiresAt - Date.now()),
   );
   if (
@@ -167,7 +168,7 @@ export async function verifyOobTarget(input: {
     throw new Error("承認リクエストを照合できません");
   await checkDevicePin(store, userId, pin);
   const assertOwned = () => {
-    if (owner && incomingApproval.current()?.payload !== payload)
+    if (incomingApproval.current()?.payload !== payload)
       throw new Error("承認リクエストが変更されました");
     assertApprovalFresh(request, deadline);
   };
