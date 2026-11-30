@@ -3,8 +3,7 @@ import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import type * as VaultModule from "@/application/vault.client";
-import { useVault } from "@/application/vault.client";
+import * as VaultModule from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
@@ -13,6 +12,7 @@ import type * as Selectors from "@/ui/primitives/select.client";
 import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
+const { useVault } = VaultModule;
 const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
 vi.mock("@/application/vault.client", async (importOriginal) => {
   const original = await importOriginal<typeof VaultModule>();
@@ -518,7 +518,7 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
   expect(useVault.getState().items).toEqual(items);
 });
 
-it("announces connectivity changes and local save recovery without opening the popover", async () => {
+it("announces connectivity and local save recovery outside the popover", async () => {
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   try {
     mountWorkspace();
@@ -550,9 +550,8 @@ it("announces repeated raw sync warnings even when pending items mask the indica
     flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
     await expect.element(warning).toHaveTextContent("");
   }
-  flushSync(() =>
-    useVault.setState({ syncStatus: "同期を再試行します", error: "同期エラー" }),
-  );
+  const error = "同期エラー";
+  flushSync(() => useVault.setState({ syncStatus: "同期を再試行します", error }));
   await expect.element(warning).toHaveTextContent("");
 });
 
@@ -613,7 +612,9 @@ it("announces recovery from sync failures but not ordinary background sync", asy
     flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
     await expect.element(warning).toHaveTextContent("");
     await expect.element(completion).toHaveTextContent("");
-    flushSync(() => useVault.setState({ pending: 0, syncStatus: "同期済み" }));
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ pending: 0 }));
     await expect.element(completion).toHaveTextContent("同期済み");
     flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
     await expect.element(completion).toHaveTextContent("");
