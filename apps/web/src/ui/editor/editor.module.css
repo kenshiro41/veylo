@@ -1,4 +1,4 @@
-.root {
+.root:global(.bn-root[data-color-scheme]) {
   --editor-font-family:
     Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", sans-serif;
   --editor-mono-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -38,7 +38,7 @@
   font-size: var(--text-sm);
 }
 
-.root:global([data-color-scheme="dark"]) {
+.root:global(.bn-root[data-color-scheme="dark"]) {
   --editor-shadow: 0 8px 24px #00000066;
   --bn-colors-highlights-gray-text: #d4d4d4;
   --bn-colors-highlights-gray-background: #303030;
