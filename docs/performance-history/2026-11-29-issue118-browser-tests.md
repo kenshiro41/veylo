@@ -19,6 +19,8 @@
 - 既存 fake timers、fast-check 設定、実 IndexedDB・Web Locks・BroadcastChannel の契約を維持。否定アサーションの観測窓を一律に短縮しない。
 - Vite の root/browser optimizeDeps（UI TSX entries、fast-check include、server-entry exclude）、preTransformRequests: false、maxWorkers の既定値は測定前に変更しない。実ログの依存キャッシュは `node_modules/.vite/vitest/`。CI の実行範囲は維持する。
 
+最新 main 取り込み後の [CI](https://github.com/kenshiro41/veylo/actions/runs/46357444370/job/141644733594) は 113 ファイル・1142 テスト成功、95.75 秒。Backup/Sync の blocked は観測されなかったが、Storage の v2 移行ケース 1 件と UI settings 2 件、workspace settings の別接続警告が残った。移行ケースも共通 cleanup を使用し、barrier 失敗時も削除を試み、複数所有 DB の失敗を集約する。設定画面の容量見積もりは既存の runtime storage work に登録し、ロック時に完了を待つ。UI の警告との因果関係と解消は未実証。Backup 50 MiB ケースは 12.132 秒、ファイル全体 13.076 秒。暗号化・base64url・DB の内訳および同一 main 条件での比較は未取得。
+
 ## 全ファイル棚卸し
 
 以下は #127 の実行ログの件数・ファイル別 Duration（変更前）と静的調査の判断。共有 fixture の変更はその利用側にも影響する。新規テスト 1 件を追加し、Web Locks ケースは移動のみのため、変更後の期待件数は 654 件（実収集未確認）。

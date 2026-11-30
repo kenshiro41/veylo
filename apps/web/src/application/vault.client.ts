@@ -238,7 +238,8 @@ export const {
   closeLocalAccount,
 } = actions;
 
-export const estimateLocalBackupSize = () => estimateBackupSize(runtime.requireStore());
+export const estimateLocalBackupSize = () =>
+  runtime.trackStorageWork(() => estimateBackupSize(runtime.requireStore()));
 export const rotationRecipients = () => getRotationRecipients(runtime.requireStore());
 export const listDevicesAndRememberRevocations = (userId?: string, signal?: AbortSignal) =>
   listAccountDevices(runtime.requireStore(userId), userId, signal);

@@ -4,7 +4,7 @@ import { type Mutation, type SyncEvent } from "@veylo/shared";
 import { LocalStore } from "@veylo/storage";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../tests/fixtures/required";
-import { deleteOwnedTestStore } from "../../../tests/fixtures/storage";
+import { deleteOwnedTestStores } from "../../../tests/fixtures/storage";
 export const vaultId = crypto.randomUUID();
 export const encrypted = (id: string = crypto.randomUUID()) =>
   encryptedItem({ id, vaultId, updatedAt: Date.now() });
@@ -48,7 +48,7 @@ export function store() {
 const afterEachFixture1 = async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  for (const db of stores.splice(0)) await deleteOwnedTestStore(db);
+  await deleteOwnedTestStores(stores.splice(0));
 };
 export function registerFixtureHooks() {
   afterEach(afterEachFixture1);

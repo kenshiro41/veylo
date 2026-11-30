@@ -405,7 +405,7 @@ it("upgrades v1 IndexedDB stores to v2 vault indexes and executes vault-scoped q
     expect(await upgraded.conflictCountByVault(vaultA)).toBe(1);
     expect(await upgraded.conflictCountByVault(vaultB)).toBe(0);
   } finally {
-    await upgraded.delete();
+    await deleteOwnedTestStore(upgraded);
   }
 });
 
@@ -565,7 +565,7 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
     expect((await upgraded.revisions.get(nextSave.revisionId))?.localOrder).toBe(5);
     expect((await upgraded.items.get(itemId))?.localOrder).toBe(5);
   } finally {
-    await upgraded.delete();
+    await deleteOwnedTestStore(upgraded);
   }
 });
 
@@ -682,7 +682,7 @@ it("initializes localOrder to 0 for remote-only v2 pages on v3 upgrade and on fr
     expect((await upgraded.items.get(itemId))?.localOrder).toBe(1);
     expect((await upgraded.revisions.get(localAfterUpgrade.revisionId))?.localOrder).toBe(1);
   } finally {
-    await upgraded.delete();
+    await deleteOwnedTestStore(upgraded);
   }
 
   // Case 2: Fresh v3 store receiving remote-only events via apply() initializes localOrder=0.
