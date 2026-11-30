@@ -1,6 +1,12 @@
 const render = (dark: boolean, readOnly = false) =>
   flushSync(() =>
-    root.render(createElement(StrictMode, null, createElement(Editor, { key: item.id, item, dark, readOnly }))),
+    root.render(
+      createElement(
+        StrictMode,
+        null,
+        createElement(Editor, { key: item.id, item, dark, readOnly }),
+      ),
+    ),
   );
 import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
