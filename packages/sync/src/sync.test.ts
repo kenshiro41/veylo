@@ -143,6 +143,7 @@ it("keeps a pending edit when a rejected conflict is quarantined and permits ret
   await synchronize(db, transport, undefined, validate);
   expect((await db.items.get(local.id))?.item).toEqual(local);
   expect((await db.queue.get(local.revisionId))?.baseVersion).toBe(1);
+  expect((await db.revisions.get(local.revisionId))?.baseVersion).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
   await synchronize(db, transport, undefined, validate);
   expect(await db.queue.count()).toBe(0);

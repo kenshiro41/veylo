@@ -112,7 +112,17 @@ it.each([
     expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(expectedBase);
     expect((await db.revisions.get(edited.revisionId))?.historyOrder[1]).toBe(expectedBase);
     expect(await db.revisions.get(rejected.revisionId)).toBeUndefined();
+    if (rejectedVersion < 3) {
+      const confirmed = { ...item, revisionId: crypto.randomUUID() };
+      await db.apply(syncEvent(confirmed, 3));
+    }
     expect(await db.conflicts.count()).toBe(0);
+    const next = { ...edited, revisionId: crypto.randomUUID() };
+    await db.save(next);
+    expect(await db.queue.toArray()).toEqual([
+      { id: next.revisionId, baseVersion: expectedBase, item: next },
+    ]);
+    expect((await db.revisions.get(next.revisionId))?.baseVersion).toBe(expectedBase);
   },
 );
 it("rolls back quarantine and version changes if rebasing the pending edit fails", async () => {
