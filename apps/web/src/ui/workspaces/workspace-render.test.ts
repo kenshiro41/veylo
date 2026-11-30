@@ -422,6 +422,12 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
             .element()
             .querySelector('[aria-current="page"]')
             ?.getBoundingClientRect();
+          const announcements = Array.from(header.element().querySelectorAll("output")).map(
+            (element) => ({
+              rect: element.getBoundingClientRect(),
+              position: getComputedStyle(element).position,
+            }),
+          );
           const checks = {
             currentVisible: !!currentRect && currentRect.width > 0,
             currentInside: !!currentRect && currentRect.right <= navRect.right + 1,
@@ -429,14 +435,11 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
             syncInside: syncRect.right <= headerRect.right,
             separate: syncRect.top >= navRect.bottom || syncRect.left >= navRect.right,
             noHorizontalScroll: document.documentElement.scrollWidth <= window.innerWidth,
+            announcementsInside: announcements.every(
+              ({ rect }) => rect.left >= 0 && rect.right <= window.innerWidth,
+            ),
           };
           if (Object.values(checks).every(Boolean)) return "";
-          const announcements = Array.from(header.element().querySelectorAll("output")).map(
-            (element) => ({
-              rect: element.getBoundingClientRect(),
-              position: getComputedStyle(element).position,
-            }),
-          );
           return JSON.stringify({
             width,
             checks,
