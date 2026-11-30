@@ -29,13 +29,14 @@ async function themeColors(canvas: Locator) {
   });
 }
 
+function linear(value: string | undefined) {
+  const channel = Number(value) / 255;
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+}
+
 function luminance(color: string) {
   const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
   if (!match) throw new Error(`Expected an opaque RGB color: ${color}`);
-  const linear = (value: string | undefined) => {
-    const channel = Number(value) / 255;
-    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-  };
   return 0.2126 * linear(match[1]) + 0.7152 * linear(match[2]) + 0.0722 * linear(match[3]);
 }
 
