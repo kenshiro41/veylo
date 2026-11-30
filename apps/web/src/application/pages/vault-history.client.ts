@@ -134,7 +134,10 @@ export class VaultHistory {
       [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
         const current = await store.conflicts.get(id);
-        const local = await assertConflictVersion(store, { item: conflict.remote, version: conflict.version });
+        const local = await assertConflictVersion(store, {
+          item: conflict.remote,
+          version: conflict.version,
+        });
         if (
           current?.version !== conflict.version ||
           current.remote.revisionId !== conflict.remote.revisionId ||

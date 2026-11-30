@@ -11,7 +11,10 @@ export async function assertConflictVersion(
   const local = await store.items.get(item.id);
   const pending = await store.queue.where("item.id").equals(item.id).first();
   const current = await store.conflicts.get(item.id);
-  if (version < Math.max(sentBaseVersion, local?.version ?? 0, pending?.baseVersion ?? 0, current?.version ?? 0))
+  if (
+    version <
+    Math.max(sentBaseVersion, local?.version ?? 0, pending?.baseVersion ?? 0, current?.version ?? 0)
+  )
     throw new Error("同期バージョンの巻き戻しを検出しました");
   if (current?.version === version && current.remote.revisionId !== item.revisionId)
     throw new Error("同期データの差し替えを検出しました");

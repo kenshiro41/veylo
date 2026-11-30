@@ -6,7 +6,12 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, recordSchema, requireValue } from "@veylo/shared";
-import { assertConflictVersion, type LocalStore, type LocalItem, type Conflict } from "@veylo/storage";
+import {
+  assertConflictVersion,
+  type LocalStore,
+  type LocalItem,
+  type Conflict,
+} from "@veylo/storage";
 
 export class VaultSyncConflicts {
   constructor(
@@ -52,7 +57,10 @@ export class VaultSyncConflicts {
       [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
         const current = await store.conflicts.get(row.id);
-        const local = await assertConflictVersion(store, { item: conflict.remote, version: conflict.version });
+        const local = await assertConflictVersion(store, {
+          item: conflict.remote,
+          version: conflict.version,
+        });
         if (
           current?.version !== conflict.version ||
           current.remote.revisionId !== conflict.remote.revisionId ||
@@ -92,7 +100,10 @@ export class VaultSyncConflicts {
     },
   ) => {
     if (this.isStaleConflictScope(conflict, vault.id, epoch, accountEpoch)) return;
-    const row = await assertConflictVersion(store, { item: conflict.remote, version: conflict.version });
+    const row = await assertConflictVersion(store, {
+      item: conflict.remote,
+      version: conflict.version,
+    });
     if (!row) return;
     const localValue = await decryptItem(itemKey(currentKeys, row.item), row.item);
     const remoteValue = await decryptItem(itemKey(currentKeys, conflict.remote), conflict.remote); // Unrelated legacy snapshots retain the existing explicit conflict recovery.
