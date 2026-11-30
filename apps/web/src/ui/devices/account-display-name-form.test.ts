@@ -196,7 +196,7 @@ it("does not store synced account display name in plaintext in D1 passkeys.name 
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
   const secretName = "秘密の同期アカウント名";
-  await page.getByLabelText("パスキーの表示名（任意）").fill(secretName);
+  await page.getByLabelText("アカウント表示名（任意）").fill(secretName);
   await page.getByRole("button", { name: "保管したのでパスキーを設定" }).click();
   await expect.poll(() => useVault.getState().phase).toBe("open");
 

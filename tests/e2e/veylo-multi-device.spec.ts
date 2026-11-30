@@ -88,7 +88,7 @@ async function openPasskeyManager(page: Page) {
 }
 
 async function ensurePasskeyListVisible(page: Page) {
-  const button = page.getByRole("button", { name: "パスキーの一覧を表示", exact: true });
+  const button = page.getByRole("button", { name: "登録済みパスキーを表示", exact: true });
   if (await button.isVisible()) await button.click();
 }
 
@@ -810,7 +810,7 @@ test("recovers cleanly from pending manual check, transient /api/me 503 after ap
   // 1. Valid pending manual check must not display rejected/invalid notice
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
-  await device2.page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
+  await device2.page.getByRole("button", { name: "承認状態を確認", exact: true }).click();
   await expect(
     device2.page.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
@@ -939,7 +939,7 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   await human(device3Page);
   expect(v.parse(sessionSchema, (await api(device3Page, "/me")).body).hasGrant).toBe(false);
   await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
-  await expect(device3Page.getByRole("alert")).toContainText("この端末の鍵共有がまだありません");
+  await expect(device3Page.getByRole("alert")).toContainText("この端末の鍵共有データがありません");
   await device3Page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
 
   // Unlocking via recovery key re-issues self-grant, enabling subsequent non-PRF Passkey unlock

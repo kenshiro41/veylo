@@ -62,13 +62,13 @@ function syncBannerDescription({
   if (cloud) {
     if (!approved) return "この端末は承認待ちです。承認されるまで同期は保留されます。";
     return pending > 0
-      ? `この端末は承認済みです。未同期の変更 ${pending}件はこの端末に保持されています。`
+      ? `この端末は承認済みです。未同期の変更（${pending}件）はこの端末に保存されています。`
       : "この端末は承認済みです。";
   }
   if (registered) {
     return pending > 0
-      ? `クラウド同期を停止中です（この端末で編集を続けられます）。未同期の変更 ${pending}件は再接続後に同期されます。`
-      : "クラウド同期を停止中です（この端末で編集を続けられます）。再開するには再接続してください。";
+      ? `クラウド同期を停止しています（この端末での編集は続けられます）。未同期の変更（${pending}件）は再接続後に同期されます。`
+      : "クラウド同期を停止しています（この端末での編集は続けられます）。同期を再開するには再接続してください。";
   }
   return "この端末だけに保存しています。複数端末で同期するには下でパスキーを設定してください。";
 }
@@ -105,7 +105,11 @@ export default function DeviceSettings({ close }: { close: () => void }) {
             {registered ? (
               <>
                 <Button label="クラウド同期に再接続" busy={busy} onClick={login} />
-                <Button label="ログアウト（別アカウントへ切替）" busy={busy} onClick={signOut} />
+                <Button
+                  label="ログアウト（別アカウントへ切り替え）"
+                  busy={busy}
+                  onClick={signOut}
+                />
               </>
             ) : (
               <Button label="別のアカウントでログイン" busy={busy} onClick={switchLocalAccount} />
@@ -118,7 +122,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
           <div className={styles.actions}>
             <Button label="承認状態を確認" busy={busy} onClick={verifyApproval} />
             <Button label="クラウド同期を停止" busy={busy} onClick={endSession} />
-            <Button label="ログアウト（別アカウントへ切替）" busy={busy} onClick={signOut} />
+            <Button label="ログアウト（別アカウントへ切り替え）" busy={busy} onClick={signOut} />
           </div>
         </>
       ) : (

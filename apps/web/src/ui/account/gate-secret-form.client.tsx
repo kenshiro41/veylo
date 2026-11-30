@@ -66,7 +66,7 @@ export function SecretForm({
       <GateHeading focusOnMount={focusOnMount}>{labels.title}</GateHeading>
       {migrating ? (
         <p className={styles.description}>
-          旧形式のローカル保管庫です。復旧キーを確認して、この端末用のパスキーを設定してください。
+          旧形式のローカル保管庫です。復旧キーを入力し、この端末用のパスキーを設定してください。
         </p>
       ) : (
         <p className={styles.description}>
@@ -83,7 +83,7 @@ export function SecretForm({
           disabled={busy}
         />
         {migrating && (
-          <Field label="パスキーの表示名（任意）">
+          <Field label="アカウント表示名（任意）">
             <input
               value={passkeyName}
               onChange={changePasskeyName}

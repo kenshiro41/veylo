@@ -260,7 +260,7 @@ async function assertVaultRecoveryMatch(
   oldVak: Uint8Array,
 ) {
   const vault = bundle.vaults.find((entry) => entry.id === vaultId);
-  if (!vault) throw new Error("Vault が見つかりません");
+  if (!vault) throw new Error("保管庫が見つかりません");
   const identity = { bundleId: bundle.id, vaultId };
   const oldVmk = await unwrapVaultKey(await aes(oldVak), identity, vault, "master");
   try {
