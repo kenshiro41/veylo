@@ -20,7 +20,6 @@ import {
   checkedLooseObject,
   checkedVariant,
   hasValidPreviousKeyVersions,
-  stringRecordSchema,
 } from "./validation";
 export * from "./primitives";
 export * from "./device-auth";
@@ -373,9 +372,6 @@ export type PasskeyResponse = {
   response: object;
   clientExtensionResults: Record<string, unknown>;
 };
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
 export const loginOptionsResponseSchema = checkedLooseObject({
   ...authenticationOptionsSchema.pipe[1].entries,
@@ -398,4 +394,4 @@ export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");
   return value;
 }
-export const recordSchema = stringRecordSchema;
+export { isRecord, stringRecordSchema as recordSchema } from "./validation";
