@@ -11,7 +11,7 @@ import {
   recordSchema,
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
-import { resolveLegacyAccount } from "./legacy";
+import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
   confirmRevisionRecord,
@@ -322,68 +322,6 @@ export function createAccountStore(accountId: string): LocalStore {
 
 export async function deleteAccountStore(accountId: string): Promise<void> {
   await Dexie.delete(accountDbName(accountId));
-}
-
-async function readLegacySnapshot(legacy: LocalStore) {
-  return legacy.transaction(
-    "r",
-    [
-      legacy.items,
-      legacy.queue,
-      legacy.conflicts,
-      legacy.revisions,
-      legacy.meta,
-      legacy.attachments,
-    ],
-    async () => {
-      const [items, queue, conflicts, revisions, meta, attachments] = await Promise.all([
-        legacy.items.toArray(),
-        legacy.queue.toArray(),
-        legacy.conflicts.toArray(),
-        legacy.revisions.toArray(),
-        legacy.meta.toArray(),
-        legacy.attachments.toArray(),
-      ]);
-      return { items, queue, conflicts, revisions, meta, attachments };
-    },
-  );
-}
-
-async function copyLegacySnapshot(
-  target: LocalStore,
-  snapshot: Awaited<ReturnType<typeof readLegacySnapshot>>,
-) {
-  if ((await target.meta.get("migratedFromLegacy"))?.value === true) return;
-  const counts = await Promise.all([
-    target.items.count(),
-    target.queue.count(),
-    target.conflicts.count(),
-    target.revisions.count(),
-    target.meta.count(),
-    target.attachments.count(),
-  ]);
-  if (counts.some((count) => count > 0))
-    throw new Error("移行先のアカウントストレージに既存データが存在します");
-  await target.transaction(
-    "rw",
-    [
-      target.items,
-      target.queue,
-      target.conflicts,
-      target.revisions,
-      target.meta,
-      target.attachments,
-    ],
-    async () => {
-      await target.items.bulkPut(snapshot.items);
-      await target.queue.bulkPut(snapshot.queue);
-      await target.conflicts.bulkPut(snapshot.conflicts);
-      await target.revisions.bulkPut(snapshot.revisions);
-      await target.meta.bulkPut(snapshot.meta);
-      await target.attachments.bulkPut(snapshot.attachments);
-      await target.meta.put({ key: "migratedFromLegacy", value: true });
-    },
-  );
 }
 
 export async function migrateLegacyStore(): Promise<string | null> {
