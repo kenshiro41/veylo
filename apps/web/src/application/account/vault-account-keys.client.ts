@@ -393,19 +393,19 @@ export class VaultAccountKeys {
     store: LocalStore,
     bundle: KeyBundle,
     version: number,
-    local?: KeyBundle,
+    local: KeyBundle | undefined,
   ) {
+    const storedVersion = (await store.meta.get("keyVersion"))?.value;
+    const localVersion = Number(storedVersion ?? 0);
+    if (version < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
     if (!local) return true;
-    const storedVersion = Number((await store.meta.get("keyVersion"))?.value ?? 0);
-    const localVersion = storedVersion || 1;
-    if (version < localVersion)
-      throw new Error("サーバーから古い鍵データを受信しました。更新を再試行してください");
-    if (local.id !== bundle.id)
+    if (bundle.id !== local.id)
       throw new Error(
         "クラウドには別の保管庫があります。新しいブラウザプロファイルでログインしてください",
       );
     if (JSON.stringify(local) === JSON.stringify(bundle)) return storedVersion !== version;
-    if (version === localVersion) throw new Error("鍵データの差し替えを検出しました");
+    if (localVersion > 0 && version === localVersion)
+      throw new Error("鍵データの差し替えを検出しました");
     assertRecoveryPaths(local, bundle);
     return true;
   }
