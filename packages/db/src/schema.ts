@@ -1,7 +1,12 @@
 import { sql } from "drizzle-orm";
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
-  Workspace, Envelope, KeyBundle, EncryptedItem, OobApprovalRequest, OobApprovalReceipt,
+  Workspace,
+  Envelope,
+  KeyBundle,
+  EncryptedItem,
+  OobApprovalRequest,
+  OobApprovalReceipt,
 } from "@veylo/shared";
 
 export const users = sqliteTable("users", {

@@ -4,7 +4,13 @@ import * as v from "valibot";
 import { idSchema } from "@veylo/shared";
 import { type AppEnv, accounts, currentSession, recent } from "../context";
 import { handleApprove } from "./device-approval";
-import { approvalOptions, registerApproval, cancelApproval, readApproval, readApprovalReceipt } from "./device-approval-requests";
+import {
+  approvalOptions,
+  registerApproval,
+  cancelApproval,
+  readApproval,
+  readApprovalReceipt,
+} from "./device-approval-requests";
 import { grantOptions, claimGrant, selfGrant } from "./device-grant-routes";
 import { connectDeviceNotifications, deviceNotificationContext } from "./device-notification";
 import {

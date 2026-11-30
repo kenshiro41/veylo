@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type OobApprovalCommit } from "@veylo/shared";
+import { approvalRequestGuard, D1ApprovalRequestRepository } from "./device-approval-requests";
 import { deviceRoomSession, hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
-import { approvalRequestGuard, D1ApprovalRequestRepository } from "./device-approval-requests";
 
 function grantMatchesApproval(
   grant: DeviceKeyGrant,
@@ -147,10 +147,14 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
     const [updated] = await this.db.batch([
       updateStmt,
       grantStmt,
-      ...(input.oob ? [this.approvalReceiptStatement(userId, targetDeviceId, {
-        ...input.oob,
-        grantId: input.grant.id,
-      })] : []),
+      ...(input.oob
+        ? [
+            this.approvalReceiptStatement(userId, targetDeviceId, {
+              ...input.oob,
+              grantId: input.grant.id,
+            }),
+          ]
+        : []),
     ]);
     if (updated.meta.changes === 0) {
       await this.assertAuthorized(userId);

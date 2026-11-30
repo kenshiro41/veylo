@@ -169,7 +169,10 @@ export const api = {
         register: async (body: OobApprovalRegistration) => {
           await request("/devices/approval/register", body);
         },
-        cancel: async (body: { requestId: string; deviceProof: OobApprovalRegistration["deviceProof"] }) => {
+        cancel: async (body: {
+          requestId: string;
+          deviceProof: OobApprovalRegistration["deviceProof"];
+        }) => {
           await request("/devices/approval/cancel", body);
         },
         read: async (requestId: string) =>

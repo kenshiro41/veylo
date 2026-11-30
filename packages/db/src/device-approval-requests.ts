@@ -18,16 +18,18 @@ function liveTarget(session: TargetSession) {
 function previousRequestGuard(session: TargetSession, id: string | null) {
   const match = sql`select 1 from device_approval_requests r
     where r.target_device_id = ${session.deviceId} and r.user_id = ${session.userId}`;
-  return id === null
-    ? sql`not exists (${match})`
-    : sql`exists (${match} and r.request_id = ${id})`;
+  return id === null ? sql`not exists (${match})` : sql`exists (${match} and r.request_id = ${id})`;
 }
 
-export function approvalRequestGuard(userId: string, targetId: string, input: {
-  approverDeviceId: string;
-  targetKeyFingerprint: string;
-  oob?: OobApprovalCommit;
-}) {
+export function approvalRequestGuard(
+  userId: string,
+  targetId: string,
+  input: {
+    approverDeviceId: string;
+    targetKeyFingerprint: string;
+    oob?: OobApprovalCommit;
+  },
+) {
   const scope = sql`r.target_device_id = ${targetId} and r.user_id = ${userId}`;
   if (!input.oob) return sql`not exists (select 1 from device_approval_requests r where ${scope})`;
   return sql`exists (select 1 from device_approval_requests r
@@ -49,19 +51,25 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
     const row = await this.db
       .select({ requestId: deviceApprovalRequests.requestId })
       .from(deviceApprovalRequests)
-      .where(and(
-        eq(deviceApprovalRequests.userId, session.userId),
-        eq(deviceApprovalRequests.targetDeviceId, session.deviceId),
-        liveTarget(session),
-      ))
+      .where(
+        and(
+          eq(deviceApprovalRequests.userId, session.userId),
+          eq(deviceApprovalRequests.targetDeviceId, session.deviceId),
+          liveTarget(session),
+        ),
+      )
       .get();
     return row?.requestId ?? null;
   }
 
   async registerApprovalRequest(session: TargetSession, input: OobApprovalRegistration) {
     const { request, requestMac, previousRequestId } = input;
-    if (request.userId !== session.userId || request.targetDeviceId !== session.deviceId ||
-      previousRequestId === request.requestId) return false;
+    if (
+      request.userId !== session.userId ||
+      request.targetDeviceId !== session.deviceId ||
+      previousRequestId === request.requestId
+    )
+      return false;
     const row = {
       targetDeviceId: session.deviceId,
       userId: session.userId,
@@ -87,8 +95,12 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
       .onConflictDoUpdate({
         target: deviceApprovalRequests.targetDeviceId,
         set: { ...row, previousGrantId: oldGrant },
-        setWhere: and(eq(deviceApprovalRequests.userId, session.userId),
-          previousRequestId === null ? sql`0` : eq(deviceApprovalRequests.requestId, previousRequestId)),
+        setWhere: and(
+          eq(deviceApprovalRequests.userId, session.userId),
+          previousRequestId === null
+            ? sql`0`
+            : eq(deviceApprovalRequests.requestId, previousRequestId),
+        ),
       })
       .run();
     return result.meta.changes === 1;
@@ -97,12 +109,14 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
   async cancelApprovalRequest(session: TargetSession, requestId: string) {
     const result = await this.db
       .delete(deviceApprovalRequests)
-      .where(and(
-        eq(deviceApprovalRequests.targetDeviceId, session.deviceId),
-        eq(deviceApprovalRequests.userId, session.userId),
-        eq(deviceApprovalRequests.requestId, requestId),
-        liveTarget(session),
-      ))
+      .where(
+        and(
+          eq(deviceApprovalRequests.targetDeviceId, session.deviceId),
+          eq(deviceApprovalRequests.userId, session.userId),
+          eq(deviceApprovalRequests.requestId, requestId),
+          liveTarget(session),
+        ),
+      )
       .run();
     return result.meta.changes === 1;
   }
@@ -116,17 +130,19 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
       })
       .from(deviceApprovalRequests)
       .innerJoin(devices, eq(devices.id, deviceApprovalRequests.targetDeviceId))
-      .where(and(
-        eq(deviceApprovalRequests.userId, userId),
-        eq(devices.userId, userId),
-        eq(deviceApprovalRequests.requestId, requestId),
-        gt(deviceApprovalRequests.expiresAt, now),
-        isNull(deviceApprovalRequests.receipt),
-        inArray(devices.status, ["pending", "approved"]),
-        this.authorized(userId),
-        sql`exists (select 1 from sessions s where s.id = ${deviceApprovalRequests.sessionId}
+      .where(
+        and(
+          eq(deviceApprovalRequests.userId, userId),
+          eq(devices.userId, userId),
+          eq(deviceApprovalRequests.requestId, requestId),
+          gt(deviceApprovalRequests.expiresAt, now),
+          isNull(deviceApprovalRequests.receipt),
+          inArray(devices.status, ["pending", "approved"]),
+          this.authorized(userId),
+          sql`exists (select 1 from sessions s where s.id = ${deviceApprovalRequests.sessionId}
           and s.user_id = ${userId} and s.device_id = ${devices.id} and s.expires_at > ${now})`,
-      ))
+        ),
+      )
       .get();
   }
 
@@ -137,32 +153,43 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
       .innerJoin(devices, eq(devices.id, deviceApprovalRequests.targetDeviceId))
       .innerJoin(deviceKeyGrants, eq(deviceKeyGrants.targetDeviceId, devices.id))
       .innerJoin(users, eq(users.id, deviceApprovalRequests.userId))
-      .where(and(
-        eq(deviceApprovalRequests.userId, session.userId),
-        eq(deviceApprovalRequests.targetDeviceId, session.deviceId),
-        eq(deviceApprovalRequests.sessionId, session.id),
-        eq(deviceApprovalRequests.requestId, requestId),
-        gt(deviceApprovalRequests.expiresAt, now),
-        eq(devices.userId, session.userId),
-        eq(devices.status, "approved"),
-        eq(deviceKeyGrants.userId, session.userId),
-        eq(deviceKeyGrants.accessKeyVersion, users.accessKeyVersion),
-        sql`json_extract(${deviceApprovalRequests.receipt}, '$.grantId') = ${deviceKeyGrants.id}`,
-        sql`json_extract(${deviceApprovalRequests.receipt}, '$.bundleVersion') = ${users.bundleVersion}`,
-        sql`exists (select 1 from devices a where a.id = ${deviceKeyGrants.approverDeviceId}
+      .where(
+        and(
+          eq(deviceApprovalRequests.userId, session.userId),
+          eq(deviceApprovalRequests.targetDeviceId, session.deviceId),
+          eq(deviceApprovalRequests.sessionId, session.id),
+          eq(deviceApprovalRequests.requestId, requestId),
+          gt(deviceApprovalRequests.expiresAt, now),
+          eq(devices.userId, session.userId),
+          eq(devices.status, "approved"),
+          eq(deviceKeyGrants.userId, session.userId),
+          eq(deviceKeyGrants.accessKeyVersion, users.accessKeyVersion),
+          sql`json_extract(${deviceApprovalRequests.receipt}, '$.grantId') = ${deviceKeyGrants.id}`,
+          sql`json_extract(${deviceApprovalRequests.receipt}, '$.bundleVersion') = ${users.bundleVersion}`,
+          sql`exists (select 1 from devices a where a.id = ${deviceKeyGrants.approverDeviceId}
           and a.user_id = ${session.userId} and a.status = 'approved')`,
-        this.authorized(session.userId),
-      ))
+          this.authorized(session.userId),
+        ),
+      )
       .get();
   }
 
-  protected approvalReceiptStatement(userId: string, targetId: string, receipt: OobApprovalCommit & { grantId: string }) {
-    return this.db.update(deviceApprovalRequests).set({ receipt }).where(and(
-      eq(deviceApprovalRequests.userId, userId),
-      eq(deviceApprovalRequests.targetDeviceId, targetId),
-      eq(deviceApprovalRequests.requestId, receipt.requestId),
-      isNull(deviceApprovalRequests.receipt),
-      sql`changes() = 1`,
-    ));
+  protected approvalReceiptStatement(
+    userId: string,
+    targetId: string,
+    receipt: OobApprovalCommit & { grantId: string },
+  ) {
+    return this.db
+      .update(deviceApprovalRequests)
+      .set({ receipt })
+      .where(
+        and(
+          eq(deviceApprovalRequests.userId, userId),
+          eq(deviceApprovalRequests.targetDeviceId, targetId),
+          eq(deviceApprovalRequests.requestId, receipt.requestId),
+          isNull(deviceApprovalRequests.receipt),
+          sql`changes() = 1`,
+        ),
+      );
   }
 }

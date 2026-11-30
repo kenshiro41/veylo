@@ -10,7 +10,12 @@ import {
   oobApprovalRegistrationSchema,
 } from "@veylo/shared";
 import { type Ctx, accounts, currentSession } from "../context";
-import { assertDeviceProof, consumeChallenge, expectedDeviceKeys, issueChallenge } from "./device-proof";
+import {
+  assertDeviceProof,
+  consumeChallenge,
+  expectedDeviceKeys,
+  issueChallenge,
+} from "./device-proof";
 
 const purpose = "device-approval-request";
 
@@ -30,7 +35,11 @@ export async function approvalOptions(c: Ctx) {
   });
 }
 
-async function verifyRequestProof(c: Ctx, proof: DeviceProof, transcript: (challenge: string) => string) {
+async function verifyRequestProof(
+  c: Ctx,
+  proof: DeviceProof,
+  transcript: (challenge: string) => string,
+) {
   const session = currentSession(c);
   const challenge = await consumeChallenge(c, purpose);
   if (

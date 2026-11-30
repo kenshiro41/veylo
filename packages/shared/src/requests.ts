@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { oobApprovalCommitSchema } from "./device-approval";
 import {
   deviceKeyGrantSchema,
   deviceProofSchema,
@@ -6,7 +7,6 @@ import {
   recoveryPublicKeySchema,
   signatureSchema,
 } from "./device-auth";
-import { oobApprovalCommitSchema } from "./device-approval";
 import {
   type KeyBundle,
   keyBundleSchema,
