@@ -36,13 +36,7 @@ function useApprovalTarget(requestId: string, userId: string | undefined) {
   return target;
 }
 
-export function OobApprovalReview({
-  payload,
-  close,
-}: {
-  payload: OobApprovalPayload;
-  close: () => void;
-}) {
+function useApprovalReview(payload: OobApprovalPayload) {
   const userId = useVault((state) => state.session?.userId);
   const target = useApprovalTarget(payload.requestId, userId);
   const queryClient = useQueryClient();
@@ -53,6 +47,11 @@ export function OobApprovalReview({
       await approveDevice(target, payload);
       await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot });
     }, "端末を承認しました。新しい端末で確認してください。");
+  return { target, busy, message, approve };
+}
+
+export function OobApprovalReview({ payload, close }: { payload: OobApprovalPayload; close: () => void }) {
+  const { target, busy, message, approve } = useApprovalReview(payload);
   if (message) return <Notice variant="success">{message}</Notice>;
   return (
     <>

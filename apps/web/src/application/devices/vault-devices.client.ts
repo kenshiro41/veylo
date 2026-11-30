@@ -4,7 +4,7 @@ import {
   reauthenticate,
   withSessionChange,
 } from "@/application/account/passkeys.client";
-import { formatApprovalConfirmation } from "@/application/devices/device-approval.client";
+import { approvalConfirmation, type OobAuthorization } from "@/application/devices/device-approval.client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,
@@ -33,17 +33,13 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api, ApiError } from "@veylo/api-client";
 import {
   computeDeviceFingerprint,
-  signApprovalConfirmation,
   signRecoveryChallenge,
   unwrapAccessKeyWithRecovery,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
 import {
   type Device,
-  type DeviceKeyGrant,
-  type KeyResponse,
   type OobApprovalPayload,
-  type OobApprovalRequest,
   deviceRecoveryTranscript,
   devicePublicKeySchema,
   idSchema,
@@ -51,34 +47,6 @@ import {
   requireValue,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
-
-type OobAuthorization = { request: OobApprovalRequest; secret: string; deadline: number };
-
-async function approvalConfirmation(input: {
-  request: ApprovalRequest;
-  approver: DevicePin;
-  grant: DeviceKeyGrant;
-  keys: KeyResponse;
-  oob?: OobAuthorization;
-}) {
-  const { request, approver, grant, keys, oob } = input;
-  if (!oob)
-    return { confirmation: await formatApprovalConfirmation(request, approver, grant, keys) };
-  return {
-    confirmation: "",
-    receipt: {
-      requestId: oob.request.requestId,
-      confirmationMac: await signApprovalConfirmation(oob.secret, {
-        request: oob.request,
-        approver,
-        grant,
-        keys,
-      }),
-      approverEncryptPublicKey: approver.encryptPublicKey,
-      bundleVersion: keys.version,
-    },
-  };
-}
 
 export class VaultDevices {
   constructor(
