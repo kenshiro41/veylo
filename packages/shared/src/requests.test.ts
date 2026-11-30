@@ -126,6 +126,18 @@ it("preserves optional and explicitly null login device IDs", () => {
     }).success,
   ).toBe(false);
   expect(
+    v.safeParse(passkeyOptionsBodySchema, {
+      expectedUserId: id,
+      expectedEncryptedDisplayName: displayNameEnvelope,
+    }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(passkeyOptionsBodySchema, {
+      expectedUserId: id,
+      expectedEncryptedDisplayName: oversizedDisplayName,
+    }).success,
+  ).toBe(false);
+  expect(
     v.safeParse(accountDisplayNameEnvelopeSchema, { ...manifest, data: "A".repeat(22) }).success,
   ).toBe(false);
   expect(
@@ -154,7 +166,13 @@ it("preserves optional and explicitly null login device IDs", () => {
     expect(v.safeParse(registerOptionsSchema, { bundleId: id, displayName: invalid }).success).toBe(
       false,
     );
-    expect(v.safeParse(passkeyOptionsBodySchema, { displayName: invalid }).success).toBe(false);
+    expect(
+      v.safeParse(passkeyOptionsBodySchema, {
+        displayName: invalid,
+        expectedUserId: id,
+        expectedEncryptedDisplayName: null,
+      }).success,
+    ).toBe(false);
   }
   expect(v.safeParse(registerOptionsSchema, { bundleId: null }).success).toBe(false);
 });
