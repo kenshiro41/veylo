@@ -502,7 +502,9 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
     }),
   );
   const nav = page.getByRole("navigation", { name: "ページ一覧" });
-  await expect.element(nav.getByRole("group", { name: "選択ページの並べ替え" })).not.toBeInTheDocument();
+  await expect
+    .element(nav.getByRole("group", { name: "選択ページの並べ替え" }))
+    .not.toBeInTheDocument();
   const current = nav.getByRole("button", { name: /Page 3/ });
   await expect.element(current).toHaveAttribute("draggable", "false");
   current.element().focus();
