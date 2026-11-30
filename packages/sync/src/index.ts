@@ -8,7 +8,7 @@ import {
   conflictSchema,
   encryptedItemSchema,
 } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { assertConflictVersion, type LocalStore } from "@veylo/storage";
 type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push">;
 // Validation may inspect the current snapshot of this item before it is replaced.
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
@@ -42,20 +42,6 @@ async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
     await db.meta.delete(`quarantine:${event.item.vaultId}:${event.item.id}`);
   });
 }
-async function validateConflict(
-  db: LocalStore,
-  mutation: Mutation,
-  conflict: { item: EncryptedItem; version: number },
-) {
-  const remote = conflict.item;
-  const local = await db.items.get(mutation.item.id);
-  if (local && conflict.version < local.version)
-    throw new Error("同期バージョンの巻き戻しを検出しました");
-  const known = await db.revisions.get(remote.revisionId);
-  if (known?.version && known.version !== conflict.version)
-    throw new Error("過去の暗号文の再送を検出しました");
-  return local;
-}
 async function recordConflict(
   db: LocalStore,
   mutation: Mutation,
@@ -75,18 +61,24 @@ async function recordConflict(
     });
     return;
   }
-  const local = await validateConflict(db, mutation, conflict);
-  if (validation === false) {
-    await db.quarantine(remote, conflict.version);
-    return;
-  }
-  if (local)
-    await db.conflicts.put({
-      id: mutation.item.id,
-      local: local.item,
-      remote,
-      version: conflict.version,
-    });
+  await db.transaction(
+    "rw",
+    [db.items, db.queue, db.conflicts, db.revisions, db.meta],
+    async () => {
+      const local = await assertConflictVersion(db, conflict, mutation.baseVersion);
+      if (validation === false) {
+        await db.quarantine(remote, conflict.version);
+        return;
+      }
+      if (local)
+        await db.conflicts.put({
+          id: mutation.item.id,
+          local: local.item,
+          remote,
+          version: conflict.version,
+        });
+    },
+  );
 }
 function assertQueuedVault(
   bundle: KeyBundle | undefined,
@@ -126,15 +118,15 @@ async function pushMutation(
   options: { validate?: ValidateItem; changedIds: Set<string> },
 ) {
   const { validate, changedIds } = options;
+  const queued = await db.queue.get(mutation.id);
+  if (!queued) return;
   try {
-    const queued = await db.queue.get(mutation.id);
-    if (!queued) return;
     const event = await transport.push(queued);
     assertAcknowledgement(queued, event);
     await acknowledge(db, queued, event);
     changedIds.add(queued.item.id);
   } catch (error) {
-    await recordConflict(db, mutation, error, validate);
+    await recordConflict(db, queued, error, validate);
     changedIds.add(mutation.item.id);
   }
 }

@@ -6,7 +6,7 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, recordSchema, requireValue } from "@veylo/shared";
-import { type LocalStore, type LocalItem, type Conflict } from "@veylo/storage";
+import { assertConflictVersion, type LocalStore, type LocalItem, type Conflict } from "@veylo/storage";
 
 export class VaultSyncConflicts {
   constructor(
@@ -44,23 +44,31 @@ export class VaultSyncConflicts {
   private async saveMergedConflict(
     store: LocalStore,
     conflict: Conflict,
-    rowId: string,
+    row: LocalItem,
     encrypted: EncryptedItem,
   ) {
     await store.transaction(
       "rw",
       [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
-        const current = await store.items.get(rowId);
+        const current = await store.conflicts.get(row.id);
+        const local = await assertConflictVersion(store, { item: conflict.remote, version: conflict.version });
+        if (
+          current?.version !== conflict.version ||
+          current.remote.revisionId !== conflict.remote.revisionId ||
+          local?.item.revisionId !== row.item.revisionId
+        )
+          throw new Error("競合が更新されました。内容を確認して再試行してください");
+        await store.queue.where("item.id").equals(row.id).delete();
         await store.items.put({
-          id: rowId,
+          id: row.id,
           item: conflict.remote,
           version: conflict.version,
-          localOrder: current?.localOrder ?? 0,
+          localOrder: local.localOrder,
         });
         await store.confirmRevision(conflict.remote, conflict.version);
         await store.save(encrypted);
-        await store.conflicts.delete(rowId);
+        await store.conflicts.delete(row.id);
       },
     );
   }
@@ -84,7 +92,7 @@ export class VaultSyncConflicts {
     },
   ) => {
     if (this.isStaleConflictScope(conflict, vault.id, epoch, accountEpoch)) return;
-    const row = await store.items.get(conflict.id);
+    const row = await assertConflictVersion(store, { item: conflict.remote, version: conflict.version });
     if (!row) return;
     const localValue = await decryptItem(itemKey(currentKeys, row.item), row.item);
     const remoteValue = await decryptItem(itemKey(currentKeys, conflict.remote), conflict.remote); // Unrelated legacy snapshots retain the existing explicit conflict recovery.
@@ -116,7 +124,7 @@ export class VaultSyncConflicts {
         accountEpoch !== this.runtime.accountGeneration
       )
         return;
-      await this.saveMergedConflict(store, conflict, row.id, encrypted);
+      await this.saveMergedConflict(store, conflict, row, encrypted);
       this.request({ push: true });
       this.runtime.syncAgain = true;
     } finally {

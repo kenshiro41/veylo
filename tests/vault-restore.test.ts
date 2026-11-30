@@ -728,3 +728,65 @@ it.each([
     expect(useVault.getState().items[0]?.title).toBe(title);
   },
 );
+
+it.each(["local", "remote", "both", "automatic"] as const)(
+  "rejects an older server head after restore and protects the %s conflict resolution",
+  async (choice) => {
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const page = { ...createItem(), title: "Confirmed" };
+    const confirmed = await encryptItem(key, vault.id, 1, page.id, page);
+    const older = await encryptItem(key, vault.id, 1, page.id, { ...page, title: "Older" });
+    await currentDb().apply(syncEvent(confirmed, 3));
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    await updatePage(page.id, { title: "Offline edit" });
+    const { text } = await backup(initial.recoveryKey);
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+
+    const db = currentDb();
+    const row = requireValue(await db.items.get(page.id));
+    const queue = await db.queue.toArray();
+    const revisions = await db.revisions.toArray();
+    expect(row.version).toBe(0);
+    expect(queue[0]?.baseVersion).toBe(3);
+    const conflict = { id: page.id, local: row.item, remote: older, version: 2 };
+    const push = vi.fn(() => Response.json({ item: older, version: 2 }, { status: 409 }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces")
+          return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
+        if (path === "/api/sync" && init?.method === "POST") return push();
+        return syncPullResponse(path, []);
+      }),
+    );
+    onlineSpy.mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    await expect(syncNow()).rejects.toThrow("巻き戻し");
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(await db.conflicts.count()).toBe(0);
+    expect(await db.items.get(page.id)).toEqual(row);
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+
+    // Exercise the persistence boundary even if a stale conflict already exists locally.
+    await db.conflicts.put(conflict);
+    if (choice === "automatic") {
+      await expect(syncNow()).rejects.toThrow("巻き戻し");
+    } else {
+      onlineSpy.mockReturnValue(false);
+      await expect(resolve(page.id, choice)).rejects.toThrow("巻き戻し");
+    }
+    expect(await db.conflicts.get(page.id)).toEqual(conflict);
+    expect(await db.items.get(page.id)).toEqual(row);
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+  },
+);

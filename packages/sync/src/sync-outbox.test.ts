@@ -115,3 +115,35 @@ it("never rewinds a newer item version or rebased queue entry on a delayed ACK",
   expect((await db.revisions.get(later.revisionId))?.baseVersion).toBe(3);
   expect((await db.revisions.get(later.revisionId))?.historyOrder[1]).toBe(3);
 });
+
+it.each([
+  { sentBase: 3, currentBase: 3 },
+  { sentBase: 1, currentBase: 3 },
+  { sentBase: 3, currentBase: null },
+])(
+  "rejects a rolled-back conflict against sent base $sentBase and current base $currentBase",
+  async ({ sentBase, currentBase }) => {
+    const db = store();
+    const item = encrypted();
+    await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
+    await db.queue.put({ id: item.revisionId, item, baseVersion: sentBase });
+    await db.save({ ...item, revisionId: crypto.randomUUID() });
+    const queued = (await db.queue.toArray())[0];
+    const remote = encrypted(item.id);
+    await expect(
+      synchronize(db, {
+        async push(mutation) {
+          expect(mutation.baseVersion).toBe(sentBase);
+          if (currentBase === null) await db.queue.delete(mutation.id);
+          else await db.queue.update(mutation.id, { baseVersion: currentBase });
+          throw new ApiError(409, { item: remote, version: 2 });
+        },
+      }),
+    ).rejects.toThrow("巻き戻し");
+    expect(await db.conflicts.count()).toBe(0);
+    expect((await db.items.get(item.id))?.item).toEqual(queued.item);
+    expect((await db.items.get(item.id))?.version).toBe(0);
+    expect(await db.revisions.count()).toBe(1);
+    expect((await db.queue.get(queued.id))?.baseVersion).toBe(currentBase ?? undefined);
+  },
+);
