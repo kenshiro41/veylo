@@ -200,19 +200,21 @@ export class LocalStore extends Dexie {
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
+      const pending = previous && (await this.queue.get(previous.item.revisionId));
+      const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
       const localOrder = (previous?.localOrder ?? 0) + 1;
       await this.revisions.put(
         withHistoryOrder({
           id: item.revisionId,
           itemId: item.id,
           item,
-          baseVersion: previous?.version ?? 0,
+          baseVersion,
           localOrder,
         }),
       );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
-      await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
+      await this.queue.put({ id: item.revisionId, baseVersion, item });
     });
   }
   async quarantine(item: EncryptedItem, version: number, cursor?: number) {
@@ -276,14 +278,19 @@ export class LocalStore extends Dexie {
           .where("item.id")
           .equals(event.item.id)
           .filter((mutation) => mutation.id !== event.mutationId)
-          .count();
+          .first();
         if (current && pending && current.item.revisionId !== event.item.revisionId) {
-          await this.conflicts.put({
-            id: event.item.id,
-            local: current.item,
-            remote: event.item,
-            version: event.version,
-          });
+          if (event.version <= pending.baseVersion) {
+            // A restored draft may not have received its confirmed base snapshot yet.
+            await this.items.update(current.id, { version: event.version });
+          } else {
+            await this.conflicts.put({
+              id: event.item.id,
+              local: current.item,
+              remote: event.item,
+              version: event.version,
+            });
+          }
         } else {
           await this.items.put({
             id: event.item.id,

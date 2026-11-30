@@ -127,6 +127,43 @@ it("coalesces only the edited item, retains history, and uses its acknowledged b
   expect(await db.queue.count()).toBe(2);
   expect(await db.revisions.where("itemId").equals(a.id).count()).toBe(3);
 });
+it("keeps a restored mutation base separate from the received version while saving and pulling", async () => {
+  const item = encryptedItem();
+  const pending = { ...item, revisionId: crypto.randomUUID() };
+  await db.items.put({ id: item.id, item: pending, version: 0, localOrder: 0 });
+  await db.queue.put({ id: pending.revisionId, baseVersion: 3, item: pending });
+  const edited = { ...pending, revisionId: crypto.randomUUID() };
+  await db.save(edited);
+  expect(await db.queue.toArray()).toEqual([{ id: edited.revisionId, baseVersion: 3, item: edited }]);
+  expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(3);
+  expect((await db.items.get(item.id))?.version).toBe(0);
+
+  const older = { ...item, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(older, 2));
+  await db.apply(syncEvent(item, 3));
+  expect(await db.items.get(item.id)).toEqual({
+    id: item.id,
+    item: edited,
+    version: 3,
+    localOrder: 1,
+  });
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await db.queue.toArray()).toEqual([{ id: edited.revisionId, baseVersion: 3, item: edited }]);
+  expect((await db.revisionsPage(item.id)).revisions.map(({ id }) => id)).toEqual([
+    edited.revisionId,
+    item.revisionId,
+    older.revisionId,
+  ]);
+
+  const newer = { ...item, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(newer, 4));
+  expect(await db.conflicts.get(item.id)).toEqual({
+    id: item.id,
+    local: edited,
+    remote: newer,
+    version: 4,
+  });
+});
 it("rolls back items, revisions, and pending mutations together on a failed transaction", async () => {
   const item = encryptedItem();
   await db.save(item);

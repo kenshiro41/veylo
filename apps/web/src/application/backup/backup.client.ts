@@ -290,7 +290,9 @@ async function restoreMissingPages(db: LocalStore, data: Backup, workspaces: Wor
     const baseVersion = pending.get(item.revisionId);
     if (baseVersion !== undefined || isWritableBackupVault(data, workspaces, item.vaultId))
       await db.queue.put({ id: item.revisionId, baseVersion: baseVersion ?? 0, item });
-    await db.revisions.put(withHistoryOrder({ id: item.revisionId, itemId: item.id, item }));
+    await db.revisions.put(
+      withHistoryOrder({ id: item.revisionId, itemId: item.id, item, baseVersion }),
+    );
   }
 }
 
