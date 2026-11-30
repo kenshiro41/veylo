@@ -6,14 +6,21 @@ import {
   passkeyDeviceTypeSchema,
 } from "./device-auth";
 import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
-import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+import {
+  accountDisplayNameEnvelopeSchema,
+  b64,
+  credentialIdSchema,
+  type Envelope,
+  envelopeSchema,
+  idSchema,
+} from "./primitives";
 import {
   checkedObject,
   checkedLooseObject,
   checkedVariant,
   stringRecordSchema,
 } from "./validation";
-export { credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+export * from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = checkedObject({
   algorithm: v.literal("argon2id"),
@@ -326,6 +333,8 @@ export const sessionSchema = checkedObject({
   hasGrant: v.optional(v.boolean()),
   hasRecoveryKey: v.optional(v.boolean()),
   keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
+  encryptedDisplayName: v.optional(v.nullable(accountDisplayNameEnvelopeSchema)),
+  rpId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
 });
 export type Session = v.InferOutput<typeof sessionSchema>;
 export const keyResponseSchema = checkedObject({

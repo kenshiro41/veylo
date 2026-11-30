@@ -1,3 +1,5 @@
+import * as v from "valibot";
+import { persistRegisteredDisplayName } from "@/application/account/account-display-name.client";
 import {
   extractLocalPasskeyRecord,
   registerLocalPasskey,
@@ -16,19 +18,22 @@ import {
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
 import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
+import { createWelcomePage } from "@/application/lifecycle/welcome-page.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { createItem } from "@veylo/core";
 import {
   addPasskeyWrapWithAccessKey,
   type DeviceKeyPair,
+  encryptAccountDisplayName,
   setupVault,
   type Unlocked,
 } from "@veylo/crypto";
 import {
+  accountDisplayNameSchema,
   type EncryptedItem,
+  type Envelope,
   type KeyBundle,
   type LocalPasskeyRecord,
   type Session,
@@ -62,10 +67,14 @@ export class VaultCreation {
   createSyncedVault = async (
     recoveryKey: string,
     passkeyName?: string,
-    accountLabel?: string,
+    accountDisplayName?: string,
     control?: RegistrationControl,
   ) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
+    const normalizedDisplayName =
+      accountDisplayName !== undefined
+        ? v.parse(accountDisplayNameSchema, accountDisplayName)
+        : undefined;
     const progress = { registered: false };
     try {
       await withSessionChange(
@@ -75,7 +84,7 @@ export class VaultCreation {
             const result = await this.registerNewVault(
               recoveryKey,
               passkeyName,
-              accountLabel,
+              normalizedDisplayName,
               control,
             );
             progress.registered = true;
@@ -136,6 +145,7 @@ export class VaultCreation {
     try {
       const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
       const prfState = { enabled: false };
+      let encryptedDisplayName: Envelope | undefined;
       const { session, bundle, devicePair, registration } = await registerPasskey(
         initial.bundle,
         async (credential, pair) => {
@@ -154,14 +164,18 @@ export class VaultCreation {
             initial.vakBytes,
             1,
           );
+          encryptedDisplayName = accountLabel
+            ? await encryptAccountDisplayName(finalBundle, initial.keys, accountLabel)
+            : undefined;
           return {
             bundle: finalBundle,
             recoveryPublicKey: initial.recoveryPublicKey,
             deviceGrant,
+            ...(encryptedDisplayName ? { encryptedDisplayName } : {}),
           };
         },
         passkeyName,
-        { kind: "new-vault", ...control },
+        { kind: "new-vault", accountDisplayName: accountLabel, ...control },
       );
       registered = true;
       if (session.userId !== initial.bundle.id || !session.approved)
@@ -177,7 +191,8 @@ export class VaultCreation {
         devicePair,
         deviceFingerprint: devicePair.fingerprint,
         localPasskey,
-        accountLabel,
+        accountDisplayName: accountLabel,
+        encryptedDisplayName,
       };
     } catch (error) {
       initial.keys.clear();
@@ -223,7 +238,7 @@ export class VaultCreation {
           throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
         await store.meta.put({ key: "bundle", value: bundle });
         if (localPasskey) await saveLocalPasskeys(store, [localPasskey]);
-        if (accountLabel) await saveAccountLabel(store, accountLabel);
+        if (!session && accountLabel) await saveAccountLabel(store, accountLabel);
         if (session) {
           await store.meta.put({ key: "userId", value: session.userId });
           await store.meta.put({ key: "keyVersion", value: 1 });
@@ -241,6 +256,7 @@ export class VaultCreation {
       session?: Session;
       sealedVak?: SealedVak;
       deviceFingerprint?: string;
+      accountDisplayName?: string;
     };
     workspaces: Awaited<ReturnType<VaultActions["workspaceState"]>>;
     welcome: ReturnType<typeof createWelcomePage>;
@@ -262,6 +278,7 @@ export class VaultCreation {
     set({
       bundle: result.bundle,
       accountId: result.session?.userId ?? result.bundle.id,
+      accountDisplayName: result.accountDisplayName,
       accountKind: result.session ? "cloud" : "local",
       deviceRevoked: false,
       hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
@@ -321,6 +338,8 @@ export class VaultCreation {
       deviceFingerprint?: string;
       localPasskey?: LocalPasskeyRecord;
       accountLabel?: string;
+      accountDisplayName?: string;
+      encryptedDisplayName?: Envelope;
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
@@ -364,6 +383,10 @@ export class VaultCreation {
             this.actions().assertNotLocked(epoch);
             await this.persistCreatedVault({ store: target.store, encrypted, ...result });
             this.actions().assertNotLocked(epoch);
+            if (result.session && result.encryptedDisplayName) {
+              await persistRegisteredDisplayName(target.store, result.encryptedDisplayName);
+              this.actions().assertNotLocked(epoch);
+            }
             return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
           } catch (error) {
             await this.cleanupFailedCreation(epoch, lockLease, state);
@@ -376,34 +399,4 @@ export class VaultCreation {
       }
     });
   }
-}
-
-function createWelcomePage() {
-  const welcome = createItem();
-  welcome.title = "使い方";
-  welcome.icon = "🌿";
-  welcome.tags = ["はじめに"];
-  welcome.favorite = true;
-  welcome.blocks = [
-    {
-      type: "paragraph",
-      content:
-        "サイドバーの「＋」からページを作成できます。ページのタイトル、本文、タグを編集できます。",
-    },
-    { type: "heading", props: { level: 2 }, content: "ブロックの追加" },
-    {
-      type: "paragraph",
-      content: "「/」を入力すると、見出し、リスト、テーブルなどのブロックを追加できます。",
-    },
-    { type: "checkListItem", props: { checked: true }, content: "保管庫を作成する" },
-    { type: "checkListItem", props: { checked: false }, content: "ページを作成する" },
-    { type: "checkListItem", props: { checked: false }, content: "復旧キーを安全な場所に保管する" },
-    { type: "heading", props: { level: 2 }, content: "保存と同期" },
-    {
-      type: "paragraph",
-      content:
-        "変更は端末で暗号化して自動保存され、オフラインでも編集できます。パスキーを登録すると、承認した端末間で暗号化したメモを同期できます。",
-    },
-  ];
-  return welcome;
 }

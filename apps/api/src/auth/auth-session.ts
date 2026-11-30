@@ -41,17 +41,20 @@ export async function finishReauth(params: {
 }
 
 async function loginSessionResponse(
+  c: Ctx,
   db: ReturnType<typeof accounts>,
   userId: string,
   device: { id: string; name: string; status: string },
 ) {
   const approved = device.status === "approved";
-  const account = approved ? undefined : await db.account(userId);
+  const account = await db.account(userId);
   return {
     userId,
     deviceId: device.id,
     deviceName: device.name,
     approved,
+    rpId: c.env.RP_ID,
+    encryptedDisplayName: account?.encryptedDisplayName ?? null,
     ...(account?.recoveryPublicKey ? { hasRecoveryKey: true } : {}),
   };
 }
@@ -108,5 +111,5 @@ export async function loginSession(params: {
       ),
     );
   }
-  return c.json(await loginSessionResponse(db, credential.userId, device));
+  return c.json(await loginSessionResponse(c, db, credential.userId, device));
 }

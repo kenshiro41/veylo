@@ -22,6 +22,7 @@ export class VaultAccount {
   migrateToPasskey: VaultAccountKeys["migrateToPasskey"];
   migrateLegacyLocalVault: VaultAccountKeys["migrateLegacyLocalVault"];
   addPasskey: VaultAccountKeys["addPasskey"];
+  updateAccountDisplayName: VaultAccountKeys["updateAccountDisplayName"];
   listLocalPasskeys: VaultAccountKeys["listLocalPasskeys"];
   revokePasskey: VaultAccountKeys["revokePasskey"];
   saveKeyBundle: VaultAccountKeys["saveKeyBundle"];
@@ -65,6 +66,7 @@ export class VaultAccount {
     this.migrateToPasskey = keys.migrateToPasskey;
     this.migrateLegacyLocalVault = keys.migrateLegacyLocalVault;
     this.addPasskey = keys.addPasskey;
+    this.updateAccountDisplayName = keys.updateAccountDisplayName;
     this.listLocalPasskeys = keys.listLocalPasskeys;
     this.revokePasskey = keys.revokePasskey;
     this.saveKeyBundle = keys.saveKeyBundle;

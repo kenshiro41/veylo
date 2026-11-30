@@ -1,10 +1,12 @@
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import * as v from "valibot";
 import {
+  extractLocalPasskeyRecord,
   verifyLocalAssertionResponse,
   verifyLocalRegistrationResponse,
 } from "@/application/account/local-passkeys-verify.client";
 import { type PasskeyKey, prf, readPasskeyKey } from "@/application/account/passkeys.client";
+import { type VaultRuntime } from "@/application/vault-state.client";
 import { encode } from "@veylo/crypto";
 import { type LocalPasskeyRecord, accountLabelSchema, localPasskeySchema } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -235,4 +237,32 @@ export async function saveAccountLabel(store: LocalStore, label: string) {
     return;
   }
   await store.meta.put({ key: ACCOUNT_LABEL_KEY, value: sanitized });
+}
+
+export async function upsertLocalPasskey(store: LocalStore, record: LocalPasskeyRecord) {
+  const existing = await loadLocalPasskeys(store);
+  await saveLocalPasskeys(store, [...existing.filter((entry) => entry.id !== record.id), record]);
+}
+
+export async function rememberActiveLocalPasskey(params: {
+  runtime: VaultRuntime;
+  store: LocalStore;
+  accountEpoch: number;
+  registration: Parameters<typeof extractLocalPasskeyRecord>[0];
+  passkeyName?: string;
+}) {
+  const { runtime, store, accountEpoch, registration, passkeyName } = params;
+  const localRecord = extractLocalPasskeyRecord(registration, passkeyName);
+  if (!localRecord || accountEpoch !== runtime.accountGeneration || runtime.store !== store) return;
+  await upsertLocalPasskey(store, localRecord);
+}
+
+export async function removeLocalPasskey(store: LocalStore, id: string) {
+  const existing = await loadLocalPasskeys(store);
+  if (existing.some((entry) => entry.id === id)) {
+    await saveLocalPasskeys(
+      store,
+      existing.filter((entry) => entry.id !== id),
+    );
+  }
 }

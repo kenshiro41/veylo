@@ -1,4 +1,11 @@
-import { readKeyState } from "@/application/account/key-state.client";
+import {
+  resolveAccountDisplayName,
+  syncActivePasskeyDisplayName,
+} from "@/application/account/account-display-name.client";
+import {
+  assertCommittedKeySnapshot,
+  resolveOpenTarget,
+} from "@/application/account/key-state.client";
 import { loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { withSessionChange } from "@/application/account/passkeys.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
@@ -10,10 +17,7 @@ import {
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
 import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
-import {
-  PENDING_ROTATION_UNVERIFIED_MESSAGE,
-  reconcilePendingRotationUnderLock,
-} from "@/application/lifecycle/pending-rotation.client";
+import { reconcilePendingRotationUnderLock } from "@/application/lifecycle/pending-rotation.client";
 import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import {
@@ -69,11 +73,10 @@ export class VaultLifecycle {
     this.closeLocalAccount = this.localAccounts.closeLocalAccount;
   }
 
-  initialize = () => {
-    return (this.runtime.initializing ??= this.initializeVault().finally(() => {
+  initialize = () =>
+    (this.runtime.initializing ??= this.initializeVault().finally(() => {
       this.runtime.initializing = undefined;
     }));
-  };
 
   isOfflineOrUnauthenticated = (error: unknown) =>
     error instanceof TypeError ||
@@ -237,7 +240,7 @@ export class VaultLifecycle {
     await reconcilePendingRotationUnderLock(store, epoch, this.actions(), () =>
       this.assertSameScope(epoch, accountEpoch),
     );
-    const pending = await this.openTarget(store, approval);
+    const pending = await resolveOpenTarget(store, approval);
     const bundle = pending?.bundle ?? (await store.bundle());
     this.assertSameScope(epoch, accountEpoch);
     if (!bundle) return;
@@ -249,16 +252,6 @@ export class VaultLifecycle {
       sealedVak,
       approval,
     });
-  }
-
-  private async openTarget(store: LocalStore, approval?: ApprovalCommit) {
-    const pending = await this.actions().pendingKeys(store);
-    const { session } = useVault.getState();
-    if (approval) return requireValue(pending);
-    if (pending && session && (await loadApprovalRequest(store, session))) {
-      throw new Error("承認確認情報を入力するか、復旧キーを使ってください");
-    }
-    return pending;
   }
 
   private async activateVault(
@@ -314,26 +307,26 @@ export class VaultLifecycle {
           accountEpoch,
         });
       } else {
-        const snapshot = await readKeyState(store);
-        this.assertSameScope(epoch, accountEpoch);
-        if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
-        if (snapshot.pendingKeys || JSON.stringify(snapshot.bundle) !== JSON.stringify(bundle)) {
-          set({ bundle: snapshot.bundle, pendingKeys: snapshot.pendingKeys });
-          throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
-        }
+        await assertCommittedKeySnapshot(store, bundle, () =>
+          this.assertSameScope(epoch, accountEpoch),
+        );
       }
       this.assertSameScope(epoch, accountEpoch);
       this.actions().clearPendingPasskey();
+      const accountDisplayName = await resolveAccountDisplayName(store, bundle, opened);
+      this.assertSameScope(epoch, accountEpoch);
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;
       this.runtime.generation++;
       set({
         bundle,
+        accountDisplayName,
         phase: "open",
         approvalNotice: undefined,
         error: "",
         syncStatus: "この端末に保存",
       });
+      syncActivePasskeyDisplayName(bundle.id, accountDisplayName);
       await this.openLocalPages(store, epoch, accountEpoch);
     } catch (e) {
       opened.clear();
@@ -351,7 +344,14 @@ export class VaultLifecycle {
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    set({ phase: "locked", items: [], selected: null, workspaces: [], workspaceId: null });
+    set({
+      phase: "locked",
+      accountDisplayName: undefined,
+      items: [],
+      selected: null,
+      workspaces: [],
+      workspaceId: null,
+    });
     if (lockLease) await this.actions().releaseEditor(lockLease.owner);
     throw error;
   }
@@ -370,9 +370,7 @@ export class VaultLifecycle {
       this.actions().clearPages();
       set({ workspaceId: personalId, items: [], selected: null });
       await this.actions().refresh();
-      this.actions().assertNotLocked(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration)
-        throw new Error("保管庫はロックされています", { cause: error });
+      this.assertSameScope(epoch, accountEpoch);
       await this.runtime.trackStorageWork(async () => {
         await store.meta.put({ key: "workspaceId", value: personalId });
       });
@@ -398,6 +396,7 @@ export class VaultLifecycle {
     const locked = Boolean(useVault.getState().bundle || useVault.getState().pendingKeys);
     set({
       phase: locked ? "locked" : "setup",
+      accountDisplayName: undefined,
       items: [],
       selected: null,
       conflicts: 0,
