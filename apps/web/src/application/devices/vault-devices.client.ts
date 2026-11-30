@@ -251,7 +251,12 @@ export class VaultDevices {
     this.actions().assertNotLocked(epoch);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました。もう一度照合してください");
-    await saveDevicePin(store, userId, { id, signPublicKey, encryptPublicKey, keyFingerprint }, true);
+    await saveDevicePin(
+      store,
+      userId,
+      { id, signPublicKey, encryptPublicKey, keyFingerprint },
+      true,
+    );
   };
 
   rejectDevice = async (deviceId: string, locallyRejected = false) => {
@@ -260,7 +265,12 @@ export class VaultDevices {
     await reauthenticate(store);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
-    const uncertain = await rejectDeviceApprovalPin(store, session.userId, deviceId, locallyRejected);
+    const uncertain = await rejectDeviceApprovalPin(
+      store,
+      session.userId,
+      deviceId,
+      locallyRejected,
+    );
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
     if (uncertain)

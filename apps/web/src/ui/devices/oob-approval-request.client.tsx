@@ -1,7 +1,7 @@
-import qrcode from "qrcode-generator";
 import { useSelector } from "@tanstack/react-store";
-import { runtime } from "@/application/vault-runtime.client";
+import qrcode from "qrcode-generator";
 import { formatOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   confirmDeviceApproval,
   renewDeviceApproval,
@@ -24,7 +24,8 @@ function useOobRequest() {
   const payload = useSelector(runtime.oobApprovalOwner.store, (value) => value?.payload);
   const request = useVault((state) => state.approvalRequest);
   const { busy, perform } = useAsyncAction();
-  const active = payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
+  const active =
+    payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
   const start = () => perform(startOobApproval);
   const confirm = () => perform(() => confirmDeviceApproval(""));
   const cancel = () => perform(renewDeviceApproval);

@@ -278,7 +278,9 @@ it("approves a new pending device with verification code + ECDH grant and reject
   });
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
   loseResponse = false;
-  await pinPeerDevice([userId, newPair.deviceId, newPair.signPublicKey, newPair.encryptPublicKey].join("."));
+  await pinPeerDevice(
+    [userId, newPair.deviceId, newPair.signPublicKey, newPair.encryptPublicKey].join("."),
+  );
   expect((await loadDeviceTrust(store, userId)).pendingPins).toBeUndefined();
   expect(approveCalls).toBe(1);
   expect(

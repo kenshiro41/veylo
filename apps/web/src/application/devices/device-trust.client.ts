@@ -67,7 +67,12 @@ function writeDeviceTrust(store: LocalStore, userId: string, trust: DeviceTrust)
   });
 }
 
-export function saveDevicePin(store: LocalStore, userId: string, pin: DevicePin, directlyPaired = false) {
+export function saveDevicePin(
+  store: LocalStore,
+  userId: string,
+  pin: DevicePin,
+  directlyPaired = false,
+) {
   return store.transaction("rw", store.meta, async () => {
     const trust = await checkDevicePin(store, userId, pin);
     if (trust.existing) return;
@@ -115,7 +120,12 @@ function revokedTrust(trust: DeviceTrust, ids: string[]): DeviceTrust {
 }
 
 // A local, explicit rejection is a deny decision, not evidence from a remote list.
-export function rejectDeviceApprovalPin(store: LocalStore, userId: string, deviceId: string, pendingOnly = false) {
+export function rejectDeviceApprovalPin(
+  store: LocalStore,
+  userId: string,
+  deviceId: string,
+  pendingOnly = false,
+) {
   return store.transaction("rw", store.meta, async () => {
     const trust = await loadDeviceTrust(store, userId);
     if (trust.pins.some(({ id }) => id === deviceId))

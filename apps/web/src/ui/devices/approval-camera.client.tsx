@@ -1,6 +1,9 @@
 import { useSelector } from "@tanstack/react-store";
-import { incomingApproval, receiveApprovalPayload } from "@/application/devices/approval-secret.client";
 import { useEffect, useRef, useState } from "react";
+import {
+  incomingApproval,
+  receiveApprovalPayload,
+} from "@/application/devices/approval-secret.client";
 import { scanApprovalCamera } from "@/application/devices/device-approval-camera.client";
 import { useVault } from "@/application/vault.client";
 import { Button } from "@/ui/primitives/button.client";
@@ -28,7 +31,7 @@ function useApprovalCamera() {
       owner.current = null;
       setScanning(false);
       incomingApproval.clear(requestId.current);
-    requestId.current = undefined;
+      requestId.current = undefined;
     };
     window.addEventListener("veylo:locked", onLock);
     return () => {
