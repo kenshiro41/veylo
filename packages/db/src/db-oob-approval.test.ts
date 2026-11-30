@@ -157,7 +157,7 @@ it("reissues an approved but unverified target and invalidates old receipts and 
   expect(await approver.approveDevice(userId, deviceId, approval(f, second, true))).toBe(false);
 });
 
-it("rejects stale target sessions, expired requests, substituted keys and grants changed after registration", async () => {
+it("rejects stale target sessions, expired requests, and substituted keys", async () => {
   const f = await fixture();
   const { session, target, approver } = f;
   const { userId, deviceId } = session;
