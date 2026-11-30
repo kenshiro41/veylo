@@ -134,7 +134,9 @@ it("keeps a restored mutation base separate from the received version while savi
   await db.queue.put({ id: pending.revisionId, baseVersion: 3, item: pending });
   const edited = { ...pending, revisionId: crypto.randomUUID() };
   await db.save(edited);
-  expect(await db.queue.toArray()).toEqual([{ id: edited.revisionId, baseVersion: 3, item: edited }]);
+  expect(await db.queue.toArray()).toEqual([
+    { id: edited.revisionId, baseVersion: 3, item: edited },
+  ]);
   expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(3);
   expect((await db.items.get(item.id))?.version).toBe(0);
 
@@ -148,7 +150,9 @@ it("keeps a restored mutation base separate from the received version while savi
     localOrder: 1,
   });
   expect(await db.conflicts.count()).toBe(0);
-  expect(await db.queue.toArray()).toEqual([{ id: edited.revisionId, baseVersion: 3, item: edited }]);
+  expect(await db.queue.toArray()).toEqual([
+    { id: edited.revisionId, baseVersion: 3, item: edited },
+  ]);
   expect((await db.revisionsPage(item.id)).revisions.map(({ id }) => id)).toEqual([
     edited.revisionId,
     item.revisionId,
