@@ -246,17 +246,22 @@ export class VaultDevices {
     )
       throw new Error("照合情報がこのアカウントの別端末と一致しません");
     const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
-    if (useVault.getState().session !== session)
+    const epoch = this.runtime.lockGeneration;
+    await reauthenticate(store);
+    this.actions().assertNotLocked(epoch);
+    if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました。もう一度照合してください");
     await saveDevicePin(store, userId, { id, signPublicKey, encryptPublicKey, keyFingerprint });
   };
 
-  rejectDevice = async (deviceId: string) => {
+  rejectDevice = async (deviceId: string, locallyRejected = false) => {
     const store = this.runtime.requireStore();
     const session = requireValue(useVault.getState().session);
     await reauthenticate(store);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
+    if (locallyRejected && !(await loadDeviceTrust(store, session.userId)).pendingPins?.some(({ id }) => id === deviceId))
+      throw new Error("未確定の端末承認がありません");
     const uncertain = await rejectDeviceApprovalPin(store, session.userId, deviceId);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
@@ -264,7 +269,7 @@ export class VaultDevices {
       useVault.setState({
         revocationRotation: { userId: session.userId, deviceId: session.deviceId },
       });
-    await api.v1.devices.reject(deviceId);
+    if (!locallyRejected) await api.v1.devices.reject(deviceId);
   };
 
   revokeDevice = async (deviceId: string) => {

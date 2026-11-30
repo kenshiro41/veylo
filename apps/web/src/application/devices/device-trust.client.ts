@@ -71,8 +71,11 @@ export function saveDevicePin(store: LocalStore, userId: string, pin: DevicePin)
   return store.transaction("rw", store.meta, async () => {
     const trust = await checkDevicePin(store, userId, pin);
     if (trust.existing) return;
-    if (trust.pending) throw new Error("未確定の端末承認を完了してください");
-    await writeDeviceTrust(store, userId, { ...trust, pins: [...trust.pins, pin] });
+    await writeDeviceTrust(store, userId, {
+      ...trust,
+      pins: [...trust.pins, pin],
+      pendingPins: trust.pendingPins?.filter(({ id }) => id !== pin.id),
+    });
   });
 }
 

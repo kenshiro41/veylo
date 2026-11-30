@@ -40,6 +40,7 @@ import {
   lockVault,
   openAccountStore,
   openVault,
+  pinPeerDevice,
   recoverDevice,
   renewDeviceApproval,
   registerRecoveryKey,
@@ -277,11 +278,9 @@ it("approves a new pending device with verification code + ECDH grant and reject
   });
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
   loseResponse = false;
-  await expect(approveDevice({ ...pendingTarget, status: targetStatus }, request)).resolves.toEqual(
-    expect.any(String),
-  );
+  await pinPeerDevice([userId, newPair.deviceId, newPair.signPublicKey, newPair.encryptPublicKey].join("."));
   expect((await loadDeviceTrust(store, userId)).pendingPins).toBeUndefined();
-  expect(approveCalls).toBe(2);
+  expect(approveCalls).toBe(1);
   expect(
     (await loadDeviceTrust(currentDb(), requireValue(useVault.getState().bundle).id)).pins,
   ).toEqual([devicePin(newPair)]);
@@ -1168,7 +1167,7 @@ it("stops rotation before wrapping grants when the approved device list differs 
   expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toEqual([dev2]);
 });
 
-it("resolves a failed approval by explicit rejection without trusting a hidden recipient", async () => {
+it("resolves a failed approval rejected by another device without trusting a hidden recipient", async () => {
   const dev1 = crypto.randomUUID();
   const dev2 = crypto.randomUUID();
   const peer = await generateDeviceKeyPair(dev2);
@@ -1207,9 +1206,9 @@ it("resolves a failed approval by explicit rejection without trusting a hidden r
   expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toEqual([]);
   state.devices = [self];
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
-  state.devices = [self, target];
-  await rejectDevice(dev2);
-  expect(rejected).toBe(true);
+  state.devices = [self, { ...target, status: "rejected" }];
+  await rejectDevice(dev2, true);
+  expect(rejected).toBe(false);
   const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
   expect(trust.pendingPins).toBeUndefined();
   expect(trust.revoked).toContain(dev2);
