@@ -457,10 +457,6 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   // Open two pending devices concurrently
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
-  let pendingMePolls = 0;
-  device2.page.on("request", (req) => {
-    if (new URL(req.url()).pathname === "/api/me") pendingMePolls++;
-  });
   const device3 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device3.auth, initialAuth);
 
@@ -470,41 +466,94 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   await banner.getByRole("button", { name: "確認する", exact: true }).click();
 
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
-  await expect(dialog.getByRole("group", { name: "承認待ちの端末" })).toBeVisible();
-  const options = dialog.getByRole("group", { name: "承認待ちの端末" }).getByRole("button");
+  const picker = dialog.getByRole("group", { name: "承認待ちの端末" });
+  const options = picker.getByRole("radio");
   await expect(options).toHaveCount(2);
+  await expect(options.first()).toBeChecked();
 
-  // Reject device3 after selecting its entry
-  const rejectedOption = options.filter({ hasText: device3.deviceId.slice(0, 8) });
-  await rejectedOption.click();
-  await expect(rejectedOption).toHaveAttribute("aria-pressed", "true");
+  // Select the non-default device regardless of the ordering of the pending list.
+  const device2Option = picker.getByRole("radio", {
+    name: new RegExp(device2.deviceId.slice(0, 8)),
+  });
+  const target = (await device2Option.isChecked()) ? device3 : device2;
+  const remaining = target === device2 ? device3 : device2;
+  const targetOption = picker.getByRole("radio", {
+    name: new RegExp(target.deviceId.slice(0, 8)),
+  });
+  const remainingOption = picker.getByRole("radio", {
+    name: new RegExp(remaining.deviceId.slice(0, 8)),
+  });
+
+  await target.page.getByText("リンクを開けない場合", { exact: true }).click();
+  const request = await target.page
+    .getByRole("textbox", { name: "承認リクエスト", exact: true })
+    .inputValue();
+  expect(request).toBeTruthy();
+
+  const approvalRequests: string[] = [];
+  page.on("request", (req) => {
+    const path = new URL(req.url()).pathname;
+    if (/^\/api\/devices\/[^/]+\/approve$/.test(path)) approvalRequests.push(path);
+  });
+
+  await expect(targetOption).not.toBeChecked();
+  await targetOption.click();
+  await expect(targetOption).toBeChecked();
+  await expect(remainingOption).not.toBeChecked();
+  await expect(options).toHaveCount(2);
+  await dialog.getByRole("textbox", { name: "承認リクエスト", exact: true }).fill(request);
+  await expect(remainingOption).not.toBeChecked();
+  expect(approvalRequests).toEqual([]);
+
+  await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
+  const confirmationField = dialog.getByRole("textbox", { name: "承認確認情報", exact: true });
+  await expect(confirmationField).toBeVisible();
+  await expect(confirmationField).not.toHaveValue("");
+  const confirmation = await confirmationField.inputValue();
+  expect(approvalRequests).toEqual([`/api/devices/${target.deviceId}/approve`]);
+
+  const devices = v.parse(v.array(deviceSchema), (await api(page, "/devices")).body);
+  expect(devices.find((device) => device.id === target.deviceId)?.status).toBe("approved");
+  expect(devices.find((device) => device.id === remaining.deviceId)?.status).toBe("pending");
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(banner).toBeVisible();
+
+  // Server approval alone leaves the vault locked until the confirmation is entered.
+  await copyCredentials(initialAuth, target.auth);
+  await expect(target.page.getByRole("textbox", { name: "承認確認情報", exact: true })).toHaveValue(
+    "",
+  );
+  await expect(target.page.getByLabel("ページタイトル")).toHaveCount(0);
+  await confirmDeviceApproval(target.page, confirmation);
+  await expect(target.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
+  await copyCredentials(target.auth, initialAuth);
+
+  // The other device remains pending and receives no periodic /api/me polling.
+  await expect(
+    remaining.page.getByRole("heading", { name: "この端末を承認する", exact: true }),
+  ).toBeVisible();
+  await expect(remaining.page.getByLabel("ページタイトル")).toHaveCount(0);
+  expect((await api(remaining.page, "/keys")).status).toBe(403);
+  let pendingMePolls = 0;
+  remaining.page.on("request", (req) => {
+    if (new URL(req.url()).pathname === "/api/me") pendingMePolls++;
+  });
+  await remaining.page.waitForTimeout(6000);
+  expect(pendingMePolls).toBe(0);
+
+  // Reopen the picker for the remaining device and verify immediate WS rejection.
+  await banner.getByRole("button", { name: "確認する", exact: true }).click();
+  await expect(picker).toHaveCount(0);
   await dialog.getByRole("button", { name: "拒否", exact: true }).click();
   await expect(dialog.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
-
-  // Rejected device3 receives immediate WS rejection and returns to Gate with notice
   await expect(
-    device3.page.getByText(
+    remaining.page.getByText(
       "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
     ),
   ).toBeVisible();
-  await device3.ctx.close();
-
-  // Wait > 6s while device2 waits on open WS: verify zero periodic /api/me polling
-  await device2.page.waitForTimeout(6000);
-  expect(pendingMePolls).toBe(0);
-
+  await remaining.ctx.close();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
-  const confirmation = await approveDeviceRequest(page, device2);
   await expect(banner).toHaveCount(0);
-
-  // Server approval alone leaves the vault locked until the confirmation is entered.
-  await copyCredentials(initialAuth, device2.auth);
-  await expect(
-    device2.page.getByRole("textbox", { name: "承認確認情報", exact: true }),
-  ).toHaveValue("");
-  await expect(device2.page.getByLabel("ページタイトル")).toHaveCount(0);
-  await confirmDeviceApproval(device2.page, confirmation);
-  await expect(device2.page.getByLabel("ページタイトル")).toHaveValue("WS承認通知メモ");
 
   // Reloading the pending device preserves its local request.
   const device4 = await openNewDeviceContext(browser, initialAuth, false);
@@ -551,7 +600,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
     device4.page.getByRole("button", { name: "パスキーで解除", exact: true }),
   ).toBeVisible();
 
-  await device2.ctx.close();
+  await target.ctx.close();
   await device4.ctx.close();
 });
 
