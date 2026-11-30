@@ -836,9 +836,11 @@ it("opens a newly created synced vault cleanly when encryptedDisplayName IDB cac
     expect(useVault.getState().accountDisplayName).toBe("新規作成IDB失敗");
 
     const createdStore = await openAccountStore(accountId);
-    expect((await createdStore.meta.get("bundle"))?.value).toBeDefined();
-    expect((await createdStore.meta.get("userId"))?.value).toBe(accountId);
-    expect(await createdStore.meta.get("encryptedDisplayName")).toBeUndefined();
+    await createdStore.transaction("r", createdStore.meta, async () => {
+      expect((await createdStore.meta.get("bundle"))?.value).toBeDefined();
+      expect((await createdStore.meta.get("userId"))?.value).toBe(accountId);
+      expect(await createdStore.meta.get("encryptedDisplayName")).toBeUndefined();
+    });
   } finally {
     idbSpy.mockRestore();
   }

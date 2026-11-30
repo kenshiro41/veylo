@@ -2,7 +2,7 @@
 
 ## 調査時点と参考計測
 
-- 現在の比較元: `7066287befd051f385830cf6ca5132648c90eaf3` (2026-11-30 JST の main)。以下の初回測定・棚卸しは旧比較元 `7b85c9936f09c319a2f4654d54e486cef2ce65c7` (#116 / #127 マージ直後) の参考記録。新比較元での再計測は未実施。
+- 現在の比較元: `66ee5aa595c40a4d3855e0880ea5e2d232aff27f` (2026-11-30 JST の main)。以下の初回測定・棚卸しは旧比較元 `7b85c9936f09c319a2f4654d54e486cef2ce65c7` (#116 / #127 マージ直後) の参考記録。新比較元での再計測は未実施。
 - [#127 の CI ログ](https://github.com/kenshiro41/veylo/actions/runs/46181381513/job/141091486708): Browser Mode 72 ファイル・653 テスト成功。Vitest 全体の Duration は 93.58 秒（tests 90%、import 6%、worker 4%）。ブラウザのファイル別 Duration 合計は 79.397 秒。合計は wall time ではない。
 - 同 CI は Node forks の `child.channel?.unref is not a function` で失敗した。単一試行の参考値であり、成功した全体実行や同条件の cold/warm 比較ではない。
 - 72 ファイルのソースを取得し、import、hook、テスト名、待機箇所とプロパティテストを静的に棚卸しした。fixture と長時間ケースは関連する実装も参照した。
@@ -24,6 +24,8 @@
 次の [CI](https://github.com/kenshiro41/veylo/actions/runs/46358524519/job/141648167680) は 114 ファイル・1144 テスト成功、92.53 秒。前回の Storage 移行・UI settings・workspace settings の警告は観測されず、別の device approval と account DB 検証で blocked が各 1 件残った。端末復旧テストは session.approved が先に更新されるため、実復旧 action の完了とその後の同期を待ち、lock/close/delete の順序で終了する。account DB の検証は共通の接続終了処理を使用し、公開 deleteAccountStore と削除後の存在確認を維持する。Backup 50 MiB は 9.100 秒（ファイル全体 9.992 秒）。前回の 12.132 秒・旧参考の 8.070 秒と変動があり、同条件の計測なしでは性能劣化を確定できない。これらの対策後の反復検証は未実施。
 
 次の [CI](https://github.com/kenshiro41/veylo/actions/runs/46359847388/job/141652309439) は 114 ファイル・1144 テスト成功、110.94 秒。前回の device approval / account foreign bundle の blocked は観測されなかったが、自端末失効と空 legacy DB 移行で各 1 件観測された。端末復旧後は新規同期要求ではなく所有 runtime の既存 syncDone を待つ。自端末失効のテストは session 消失ではなく revoke mutation の完了後に呼ばれる close を待つ。legacy snapshot は単一の readonly transaction で全対象テーブルを読み、整合した snapshot と transaction 完了の両方を保証する。今回の変更後の検証は未実施。Backup は 12.134 秒、50 MiB ケース 10.787 秒。比較元の再計測と個別プロファイルは引き続き未取得。
+
+次の [CI](https://github.com/kenshiro41/veylo/actions/runs/46361397474/job/141657129632) は 117 ファイル・1162 テスト成功、110.35 秒。前回の自端末失効・legacy DB の blocked は観測されなかったが、新規同期保管庫作成時の表示名キャッシュ書き込み失敗ケースで 1 件残った。作成 action が background sync を開始するため、共通の auth fixture と端末復旧テストで同一の runtime 所有者を参照し、lock と既存同期の終了後に接続を閉じて削除する。末尾の meta の検証も単一 readonly transaction 内にまとめる。原因の切り分けと警告の解消は未実証。Backup は 11.685 秒、50 MiB ケースは 10.468 秒。同一環境での比較、プロファイル、反復計測は未実施のため追加の性能変更は採用しない。
 
 ## 全ファイル棚卸し
 

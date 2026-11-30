@@ -2,8 +2,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
 import { passkey } from "@/application/account/passkey-mock";
 import {
   activeStore,
-  closeAccountStore,
-  lockVault,
   openAccountStore,
   openVault,
   useVault,
@@ -11,6 +9,7 @@ import {
 import { generateRecoveryKey, setupVault } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
+import { disposeTestVault } from "../../../../../tests/fixtures/vault-runtime";
 export let initial: Awaited<ReturnType<typeof setupVault>>;
 export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
@@ -35,15 +34,10 @@ const resetPasskeyMocks = () => {
 const afterEachFixture3 = async () => {
   vi.restoreAllMocks();
   try {
-    await lockVault();
+    await disposeTestVault();
   } finally {
-    closeAccountStore();
-    try {
-      await deleteAllAccountStores();
-    } finally {
-      useVault.reset();
-      vi.unstubAllGlobals();
-    }
+    useVault.reset();
+    vi.unstubAllGlobals();
   }
 };
 export function registerFixtureHooks(options: { seedVault: boolean } = { seedVault: true }) {

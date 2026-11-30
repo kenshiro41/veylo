@@ -8,6 +8,7 @@ export const unusedDatabase: D1Database = {
   batch: unavailable,
   exec: unavailable,
   withSession: unavailable,
+  // D1Database requires this deprecated method; the fixture rejects any invocation.
   dump: unavailable,
 };
 export function workerEnv(overrides: Partial<Env> = {}): Env {
