@@ -29,6 +29,8 @@
 
 ## 3. スコープ分離と非同期競合の境界
 
+- OOB承認の共有秘密は要求生成側と受領側の `ApprovalSecretOwner` に保持し、UIは所有者のストアを購読する。生成時のmonotonic deadlineを使い、受領時は上限5分を認証済み要求の残存期限で短縮する。期限・ロック・セッション切替・取消で所有者が参照を破棄し、UIに独立した秘密や有効期限を保持しない。IndexedDBの未照合マーカー・未確定pinは秘密と独立に保持する。
+
 ### ロック時の破棄経路
 
 トリガー: 手動ロック、無操作タイマー（5 / 15 / 30 分）、`pagehide`、`freeze`、BFCache `pageshow`、別タブの `BroadcastChannel("veylo-vault")`、起動・復元失敗。

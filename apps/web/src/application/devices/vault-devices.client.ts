@@ -26,6 +26,7 @@ import {
   devicePin,
   loadDeviceTrust,
   parseApprovalRequest,
+  parsePeerDevicePin,
   rejectDeviceApprovalPin,
   rememberRevokedDevices,
   saveDevicePin,
@@ -44,8 +45,6 @@ import {
   type Device,
   type OobApprovalPayload,
   deviceRecoveryTranscript,
-  devicePublicKeySchema,
-  idSchema,
   keyResponseSchema,
   requireValue,
 } from "@veylo/shared";
@@ -234,29 +233,13 @@ export class VaultDevices {
   pinPeerDevice = async (input: string) => {
     const store = this.runtime.requireStore();
     const { session } = await this.pairingIdentity(store);
-    const parts = input.trim().split(".");
-    const [userId, id, signPublicKey, encryptPublicKey] = parts;
-    if (
-      parts.length !== 4 ||
-      userId !== session.userId ||
-      id === session.deviceId ||
-      !v.safeParse(idSchema, id).success ||
-      !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
-      !v.safeParse(devicePublicKeySchema, encryptPublicKey).success
-    )
-      throw new Error("照合情報がこのアカウントの別端末と一致しません");
-    const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
+    const pin = await parsePeerDevicePin(input, session);
     const epoch = this.runtime.lockGeneration;
     await reauthenticate(store);
     this.actions().assertNotLocked(epoch);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました。もう一度照合してください");
-    await saveDevicePin(
-      store,
-      userId,
-      { id, signPublicKey, encryptPublicKey, keyFingerprint },
-      true,
-    );
+    await saveDevicePin(store, session.userId, pin, true);
   };
 
   rejectDevice = async (deviceId: string, locallyRejected = false) => {

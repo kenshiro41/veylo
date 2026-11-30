@@ -1,6 +1,6 @@
 import * as v from "valibot";
-import { type DeviceKeyPair, encode } from "@veylo/crypto";
-import { type Session, approvalRequestSchema, deviceTrustSchema } from "@veylo/shared";
+import { computeDeviceFingerprint, type DeviceKeyPair, encode } from "@veylo/crypto";
+import { type Session, approvalRequestSchema, deviceTrustSchema, devicePublicKeySchema, idSchema } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export type DevicePin = {
@@ -223,4 +223,20 @@ export async function persistOobApprovalRequest(
       throw new Error("端末の承認リクエストが変更されました");
     await store.meta.put({ key: requestKey(request), value: request });
   });
+}
+
+export async function parsePeerDevicePin(input: string, session: Session): Promise<DevicePin> {
+  const parts = input.trim().split(".");
+  const [userId, id, signPublicKey, encryptPublicKey] = parts;
+  if (
+    parts.length !== 4 ||
+    userId !== session.userId ||
+    id === session.deviceId ||
+    !v.safeParse(idSchema, id).success ||
+    !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
+    !v.safeParse(devicePublicKeySchema, encryptPublicKey).success
+  )
+    throw new Error("照合情報がこのアカウントの別端末と一致しません");
+  const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
+  return { id, signPublicKey, encryptPublicKey, keyFingerprint };
 }
