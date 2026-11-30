@@ -1,3 +1,4 @@
+import { readKeyState } from "@/application/account/key-state.client";
 import { loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { withSessionChange } from "@/application/account/passkeys.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
@@ -8,6 +9,11 @@ import {
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
+import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
+import {
+  PENDING_ROTATION_UNVERIFIED_MESSAGE,
+  reconcilePendingRotationUnderLock,
+} from "@/application/lifecycle/pending-rotation.client";
 import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import {
@@ -28,6 +34,13 @@ import { type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
 import { type LocalStore, migrateLegacyStore, readAccountRegistry } from "@veylo/storage";
 
 const set = useVault.setState;
+type ActivationOptions = {
+  pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
+  epoch: number;
+  accountEpoch: number;
+  sealedVak?: SealedVak;
+  approval?: ApprovalCommit;
+};
 
 export class VaultLifecycle {
   createLocalVault: VaultCreation["createLocalVault"];
@@ -62,13 +75,16 @@ export class VaultLifecycle {
     }));
   };
 
-  isOfflineOrUnauthenticated = (error: unknown) => {
-    return (
-      error instanceof TypeError ||
-      (error instanceof DOMException && error.name === "TimeoutError") ||
-      (error instanceof ApiError && error.status === 401)
-    );
-  };
+  isOfflineOrUnauthenticated = (error: unknown) =>
+    error instanceof TypeError ||
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof ApiError && error.status === 401);
+
+  private assertSameScope(epoch: number, accountEpoch: number) {
+    this.actions().assertNotLocked(epoch);
+    if (accountEpoch !== this.runtime.accountGeneration)
+      throw new Error("保管庫はロックされています");
+  }
 
   private loadInitialAccountState = async (
     registry: ReturnType<typeof readAccountRegistry>,
@@ -213,19 +229,17 @@ export class VaultLifecycle {
     {
       epoch = this.runtime.lockGeneration,
       approval,
-    }: {
-      epoch?: number;
-      approval?: ApprovalCommit;
-    } = {},
+    }: { epoch?: number; approval?: ApprovalCommit } = {},
   ) {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     this.actions().assertNotLocked(epoch);
+    await reconcilePendingRotationUnderLock(store, epoch, this.actions(), () =>
+      this.assertSameScope(epoch, accountEpoch),
+    );
     const pending = await this.openTarget(store, approval);
     const bundle = pending?.bundle ?? (await store.bundle());
-    this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
-      throw new Error("保管庫はロックされています");
+    this.assertSameScope(epoch, accountEpoch);
     if (!bundle) return;
     const { opened, sealedVak } = await open(bundle, pending);
     await this.activateVault(store, bundle, opened, {
@@ -251,37 +265,64 @@ export class VaultLifecycle {
     store: LocalStore,
     bundle: KeyBundle,
     opened: Unlocked,
-    {
-      pending,
-      epoch,
-      accountEpoch,
-      sealedVak,
-      approval,
-    }: {
-      pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
-      epoch: number;
-      accountEpoch: number;
-      sealedVak?: SealedVak;
-      approval?: ApprovalCommit;
-    },
+    options: ActivationOptions,
   ) {
+    const { epoch, accountEpoch, pending } = options;
     try {
-      await this.actions().acquireEditor(epoch);
+      const keyGuard = pending
+        ? { mode: "pending" as const, bundle, version: pending.version }
+        : { mode: "committed" as const, bundle };
+      await this.actions().runLifecycleTransition(
+        epoch,
+        async () => {
+          if (accountEpoch !== this.runtime.accountGeneration)
+            throw new Error("保管庫はロックされています");
+          if (useVault.getState().phase === "open") {
+            opened.clear();
+            return;
+          }
+          await this.performActivation(store, bundle, opened, options);
+        },
+        keyGuard,
+      );
+    } catch (error) {
+      opened.clear();
+      throw error;
+    }
+  }
+
+  private async performActivation(
+    store: LocalStore,
+    bundle: KeyBundle,
+    opened: Unlocked,
+    { pending, epoch, accountEpoch, sealedVak, approval }: ActivationOptions,
+  ) {
+    let lockLease: EditorLockLease | null = null;
+    try {
+      lockLease = await this.actions().acquireEditor(epoch);
+      this.assertSameScope(epoch, accountEpoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
+      this.assertSameScope(epoch, accountEpoch);
       if (pending) {
         await verifyLocalKeys(store, bundle, opened, await this.actions().cachedWorkspaces());
-        this.actions().assertNotLocked(epoch);
-        if (accountEpoch !== this.runtime.accountGeneration)
-          throw new Error("保管庫はロックされています");
+        this.assertSameScope(epoch, accountEpoch);
         await this.actions().saveKeyBundle(store, bundle, {
           version: pending.version,
           verified: pending,
           approval,
+          epoch,
+          accountEpoch,
         });
+      } else {
+        const snapshot = await readKeyState(store);
+        this.assertSameScope(epoch, accountEpoch);
+        if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+        if (snapshot.pendingKeys || JSON.stringify(snapshot.bundle) !== JSON.stringify(bundle)) {
+          set({ bundle: snapshot.bundle, pendingKeys: snapshot.pendingKeys });
+          throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+        }
       }
-      this.actions().assertNotLocked(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration)
-        throw new Error("保管庫はロックされています");
+      this.assertSameScope(epoch, accountEpoch);
       this.actions().clearPendingPasskey();
       this.runtime.keys = opened;
       this.runtime.sealedVak = sealedVak;
@@ -296,32 +337,28 @@ export class VaultLifecycle {
       await this.openLocalPages(store, epoch, accountEpoch);
     } catch (e) {
       opened.clear();
-      this.handleActivationFailure(epoch, e);
+      await this.handleActivationFailure(epoch, e, lockLease);
     }
   }
 
-  private handleActivationFailure(epoch: number, error: unknown): never {
+  private async handleActivationFailure(
+    epoch: number,
+    error: unknown,
+    lockLease: EditorLockLease | null,
+  ): Promise<never> {
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
     this.runtime.generation++;
-    this.actions().releaseEditor();
-    set({
-      phase: "locked",
-      items: [],
-      selected: null,
-      workspaces: [],
-      workspaceId: null,
-    });
+    set({ phase: "locked", items: [], selected: null, workspaces: [], workspaceId: null });
+    if (lockLease) await this.actions().releaseEditor(lockLease.owner);
     throw error;
   }
 
   private async openLocalPages(store: LocalStore, epoch: number, accountEpoch: number) {
     await this.actions().loadWorkspaces();
-    this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
-      throw new Error("保管庫はロックされています");
+    this.assertSameScope(epoch, accountEpoch);
     try {
       await this.actions().refresh();
     } catch (error) {
@@ -336,7 +373,10 @@ export class VaultLifecycle {
       this.actions().assertNotLocked(epoch);
       if (accountEpoch !== this.runtime.accountGeneration)
         throw new Error("保管庫はロックされています", { cause: error });
-      await store.meta.put({ key: "workspaceId", value: personalId });
+      await this.runtime.trackStorageWork(async () => {
+        await store.meta.put({ key: "workspaceId", value: personalId });
+      });
+      this.assertSameScope(epoch, accountEpoch);
       set({
         error:
           "共有ワークスペースを開けなかったため、個人ワークスペースを開きました。共有メモを開くには所有者に確認してください",
@@ -345,25 +385,19 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
   }
 
-  lockVault = async (keepEditor = false, broadcast = true) => {
-    this.runtime.lockGeneration++;
-    this.actions().clearPendingPasskey();
-    if (broadcast) this.runtime.lockChannel?.postMessage("lock");
-    window.dispatchEvent(new Event("veylo:flush"));
-    let pendingWrites: Promise<void>;
-    do {
-      pendingWrites = this.runtime.writes;
-      await pendingWrites.catch(() => {});
-    } while (pendingWrites !== this.runtime.writes);
+  private finishLock(keepEditor: boolean) {
     const unsaved = this.runtime.dirtyPages.size;
     this.runtime.generation++;
     this.actions().resetSyncQueue();
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
     this.actions().clearPages();
-    if (!keepEditor) this.actions().releaseEditor();
+    const release = keepEditor
+      ? (this.actions().retainEditor(this.runtime.lockGeneration), undefined)
+      : this.actions().releaseEditor();
+    const locked = Boolean(useVault.getState().bundle || useVault.getState().pendingKeys);
     set({
-      phase: useVault.getState().bundle || useVault.getState().pendingKeys ? "locked" : "setup",
+      phase: locked ? "locked" : "setup",
       items: [],
       selected: null,
       conflicts: 0,
@@ -375,5 +409,14 @@ export class VaultLifecycle {
         : "",
     });
     window.dispatchEvent(new Event("veylo:locked"));
+    return release;
+  }
+
+  lockVault = (keepEditor = false, broadcast = true): Promise<void> => {
+    this.runtime.lockGeneration++;
+    this.actions().clearPendingPasskey();
+    if (broadcast) this.runtime.lockChannel?.postMessage("lock");
+    window.dispatchEvent(new Event("veylo:flush"));
+    return this.actions().runTeardown(() => this.finishLock(keepEditor));
   };
 }

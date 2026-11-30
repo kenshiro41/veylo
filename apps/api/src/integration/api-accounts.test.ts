@@ -290,3 +290,13 @@ it("logs only a fixed failure code when a database write error contains private 
   for (const secret of [userId, item.id, item.content.data, "private database diagnostic"])
     expect(rawLog).not.toContain(secret);
 });
+
+it("fences a baseVersion via POST /api/keys/fence without requiring recent reauth", async () => {
+  accounts.fenceKeyVersion.mockResolvedValueOnce({ bundle, bundleVersion: 2 });
+  expect(await result(await call("/keys/fence", { baseVersion: 1 }))).toEqual({
+    status: 200,
+    body: { bundle, version: 2 },
+  });
+  expect(accounts.fenceKeyVersion).toHaveBeenCalledWith(userId, 1);
+  expect((await call("/keys/fence", { baseVersion: 0 })).status).toBe(400);
+});

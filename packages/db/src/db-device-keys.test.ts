@@ -954,3 +954,118 @@ it("withholds device grants when session reauthentication has expired and restor
   await db.reauthenticate(user.sessionHash);
   expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
 });
+
+it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concurrent key updates", async () => {
+  // 1. Fence wins: old updateKeys/grants/cleanup must not mutate bundle, accessKeyVersion, or grants.
+  const userFence = await register();
+  const dbFence = new D1AccountRepository(d1, userFence.sessionHash, 300_000);
+  await dbFence.enrollDeviceKey(userFence.bundle.id, userFence.deviceId, {
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  const v1GrantFence = makeGrant(userFence.deviceId, userFence.deviceId, 1);
+  expect(await dbFence.upsertSelfGrant(userFence.bundle.id, userFence.deviceId, v1GrantFence)).toBe(
+    true,
+  );
+
+  const fenced = await dbFence.fenceKeyVersion(userFence.bundle.id, 1);
+  expect(fenced).toMatchObject({
+    id: userFence.bundle.id,
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+    bundle: userFence.bundle,
+  });
+
+  const nextBundleFence = v.parse(keyBundleSchema, {
+    ...userFence.bundle,
+    kdf: null,
+    passkeyAccess: { v: 1, keyVersion: 2, recovery: envelope, credentials: [] },
+  });
+  const v2GrantFence = makeGrant(userFence.deviceId, userFence.deviceId, 2);
+  expect(
+    await dbFence.updateKeys(userFence.bundle.id, nextBundleFence, 1, {
+      nextAccessKeyVersion: 2,
+      grants: [v2GrantFence],
+    }),
+  ).toBeUndefined();
+  expect(await dbFence.account(userFence.bundle.id)).toMatchObject({
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+    bundle: userFence.bundle,
+  });
+  expect((await dbFence.getDeviceGrant(userFence.bundle.id, userFence.deviceId))?.grant).toEqual(
+    v1GrantFence,
+  );
+
+  // 2. Retrying the same fence(baseVersion=1) is idempotent and does not increment bundleVersion again.
+  const retriedFence = await dbFence.fenceKeyVersion(userFence.bundle.id, 1);
+  expect(retriedFence).toMatchObject({
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+    bundle: userFence.bundle,
+  });
+
+  // 3. Rotate wins: fence(baseVersion=1) returns the latest committed V2 bundle/version without incrementing.
+  const userRotate = await register();
+  const dbRotate = new D1AccountRepository(d1, userRotate.sessionHash, 300_000);
+  await dbRotate.enrollDeviceKey(userRotate.bundle.id, userRotate.deviceId, {
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  const v1GrantRotate = makeGrant(userRotate.deviceId, userRotate.deviceId, 1);
+  expect(
+    await dbRotate.upsertSelfGrant(userRotate.bundle.id, userRotate.deviceId, v1GrantRotate),
+  ).toBe(true);
+  const nextBundleRotate = v.parse(keyBundleSchema, {
+    ...userRotate.bundle,
+    kdf: null,
+    passkeyAccess: { v: 1, keyVersion: 2, recovery: envelope, credentials: [] },
+  });
+  const v2GrantRotate = makeGrant(userRotate.deviceId, userRotate.deviceId, 2);
+  expect(
+    await dbRotate.updateKeys(userRotate.bundle.id, nextBundleRotate, 1, {
+      nextAccessKeyVersion: 2,
+      grants: [v2GrantRotate],
+    }),
+  ).toMatchObject({ bundleVersion: 2, accessKeyVersion: 2 });
+
+  const afterRotateFence = await dbRotate.fenceKeyVersion(userRotate.bundle.id, 1);
+  expect(afterRotateFence).toMatchObject({
+    bundleVersion: 2,
+    accessKeyVersion: 2,
+    bundle: nextBundleRotate,
+  });
+  expect((await dbRotate.getDeviceGrant(userRotate.bundle.id, userRotate.deviceId))?.grant).toEqual(
+    v2GrantRotate,
+  );
+
+  // 4. Cross-account and revoked-device sessions are rejected without mutating bundleVersion.
+  await expect(dbRotate.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
+
+  const secondDev = await addApprovedDevice(
+    dbFence,
+    userFence.bundle.id,
+    userFence.deviceId,
+    "revoked-for-fence",
+  );
+  const revokedSessionId = crypto.randomUUID();
+  await accounts.startPasskeySession(
+    {
+      id: revokedSessionId,
+      userId: userFence.bundle.id,
+      deviceId: secondDev.deviceId,
+      expiresAt: Date.now() + 600_000,
+      reauthAt: Date.now(),
+      createdAt: Date.now(),
+    },
+    userFence.credential.id,
+    "approved",
+  );
+  const dbRevoked = new D1AccountRepository(d1, revokedSessionId, 300_000);
+  expect(await dbFence.changeDevice(userFence.bundle.id, secondDev.deviceId, "revoke")).toBe(true);
+  await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
+});
