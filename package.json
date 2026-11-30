@@ -54,7 +54,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
-    "@cloudflare/workers-types": "5.20261121.1",
+    "@cloudflare/workers-types": "5.20261123.1",
     "@mizchi/mutator": "0.5.3",
     "@playwright/test": "1.65.1",
     "@simplewebauthn/browser": "14.0.0",
@@ -68,7 +68,7 @@
     "fast-check": "4.11.0",
     "fflate": "0.8.3",
     "jscpd": "5.4.3",
-    "knip": "6.47.0",
+    "knip": "6.48.0",
     "miniflare": "5.20261103.0-beta",
     "valibot": "1.5.0",
     "vite": "catalog:",
@@ -78,6 +78,7 @@
     "yjs": "13.6.33"
   },
   "overrides": {
+    "@storybook/react-vite@10.6.8>@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1",
     "esbuild": "0.28.2",
     "prosemirror-view": "1.42.9",
     "vite": "catalog:",

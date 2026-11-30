@@ -46,7 +46,7 @@
   - **セッションを終了（`disconnect()`）**: ローカルファースト編集を継続するため、開いた保管庫を維持したままクラウドセッションのみを終了します。
   - **この端末のデータを削除（`deleteLocalData()`）**: サーバーログアウト完了後に当該アカウントの `veylo-account-<accountId>` 自体を削除します。
 - **Turnstile（Bot 対策）**: 未認証の登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト（`/api/me` を除く）、および `/api/turnstile/status` に 1 時間有効な署名付き HttpOnly Cookie（`veylo_human`）を要求します。検証済みの有効セッションを持つ通常 API・同期・再認証・WebSocket 接続では Turnstile を再要求せず、セッション検証・端末承認・直近 5 分再認証・CSRF 検証・Rate Limiter で防御します。
-- **自動ロック**: 既定は 5 分間の無操作で自動ロックし、「設定とセキュリティ → セキュリティと復旧」から 5 分 / 15 分 / 30 分を選択できます（無効化不可、非機密設定 `veylo-auto-lock-minutes` のみ `localStorage` へ保存）。鍵は平文で永続化せず、`pagehide` / BFCache 復元時は当該タブのみロックして他タブの編集を中断しません。
+- **自動ロック**: 既定は 5 分間の無操作で自動ロックし、「設定とセキュリティ → セキュリティと復旧」から 5 分 / 15 分 / 30 分を選択できます（無効化不可、非機密設定 `veylo-auto-lock-minutes` のみ `localStorage` へ保存）。鍵は平文で永続化せず、`pagehide` / `freeze` / BFCache 復元時は当該タブのみロックして他タブの編集を中断しません。
 - **Vault Access Key (VAK) と端末別鍵共有 (`device_key_grants`)**: パスキー方式（`kdf: null`）の保管庫ではランダムな 256-bit `VAK` が現行・過去 VMK をラップし、`VAK` 自体は (a) 256-bit 復旧キー、(b) 0 個以上の PRF 対応パスキー鍵、(c) 承認済み端末ごとの署名付き ECDH 鍵共有 `device_key_grants` で保護します。
 
 ## 暗号・端末認証・鍵共有フロー

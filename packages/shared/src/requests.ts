@@ -135,6 +135,11 @@ export const keysUpdateSchema = checkedObject({
 });
 export type KeysUpdateBody = v.InferOutput<typeof keysUpdateSchema>;
 
+export const keysFenceSchema = checkedObject({
+  baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+export type KeysFenceBody = v.InferOutput<typeof keysFenceSchema>;
+
 export const approveBodySchema = checkedObject({
   targetKeyFingerprint: fingerprintSchema,
   expectedAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),

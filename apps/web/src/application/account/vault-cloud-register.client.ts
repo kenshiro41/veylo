@@ -24,6 +24,7 @@ export type RegisteredCloudAccount = {
   bundle: KeyBundle;
   devicePair: DeviceKeyPair;
   localRecord?: LocalPasskeyRecord;
+  sealedVak?: SealedVak;
   accountDisplayName?: string;
   encryptedDisplayName?: Envelope;
 };
@@ -82,7 +83,6 @@ export async function registerExistingVaultAccount(params: {
     passkeyName,
     { kind: "existing-vault", store: existingStore, accountDisplayName: displayName },
   );
-  runtime.sealedVak = nextSealedVak;
   const localRecord = prfState.enabled
     ? extractLocalPasskeyRecord(res.registration, passkeyName)
     : undefined;
@@ -91,6 +91,7 @@ export async function registerExistingVaultAccount(params: {
     bundle: res.bundle,
     devicePair: res.devicePair,
     localRecord,
+    sealedVak: nextSealedVak,
     accountDisplayName: displayName,
     encryptedDisplayName,
   };

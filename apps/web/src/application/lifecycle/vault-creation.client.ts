@@ -17,11 +17,12 @@ import {
   createSelfDeviceGrant,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
+import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
+import { createWelcomePage } from "@/application/lifecycle/welcome-page.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { createItem } from "@veylo/core";
 import {
   addPasskeyWrapWithAccessKey,
   type DeviceKeyPair,
@@ -40,6 +41,7 @@ import {
 } from "@veylo/shared";
 import {
   type LocalStore,
+  accountStoreExists,
   deleteAccountStore,
   readAccountRegistry,
   registerAccount,
@@ -294,6 +296,37 @@ export class VaultCreation {
     return result.recoveryKey;
   }
 
+  private async openCreationStore(accountId: string) {
+    if (this.runtime.store) return { store: this.runtime.store };
+    const existedBefore = await accountStoreExists(accountId);
+    const store = await this.runtime.openStore(accountId);
+    return {
+      store,
+      openedNewStore: store,
+      createdNewDbId: existedBefore ? undefined : accountId,
+    };
+  }
+
+  private async cleanupFailedCreation(
+    epoch: number,
+    lockLease: EditorLockLease | null,
+    state: {
+      createdKeys?: Unlocked;
+      page?: PageDocument;
+      openedNewStore?: LocalStore;
+      createdNewDbId?: string;
+    },
+  ) {
+    state.createdKeys?.clear();
+    state.page?.doc.destroy();
+    if (state.openedNewStore && this.runtime.store === state.openedNewStore)
+      this.runtime.closeStore();
+    if (state.createdNewDbId && this.actions().holdsEditorLock(lockLease))
+      await deleteAccountStore(state.createdNewDbId).catch(() => {});
+    if (epoch === this.runtime.lockGeneration && lockLease)
+      await this.actions().releaseEditor(lockLease.owner);
+  }
+
   private async createInitialVault(
     prepare: () => Promise<{
       bundle: KeyBundle;
@@ -310,89 +343,60 @@ export class VaultCreation {
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
-    await this.actions().acquireEditor(epoch);
-    let createdKeys: Unlocked | undefined;
-    let page: PageDocument | undefined;
-    let openedNewId: string | undefined;
-    try {
-      await this.ensureNoExistingVault(epoch);
-      const result = await prepare();
-      createdKeys = result.keys;
-      this.actions().assertNotLocked(epoch);
-      const hadStore = Boolean(this.runtime.store);
-      const store = this.runtime.store ?? (await this.runtime.openStore(result.bundle.id));
-      if (!hadStore) openedNewId = result.bundle.id;
-      this.runtime.crdt = await import("@/application/pages/page-crdt.client");
-      const workspaces = await this.actions().workspaceState(
-        result.bundle,
-        result.keys,
-        await this.actions().cachedWorkspaces(store),
-        { store },
-      );
-      const welcome = createWelcomePage();
-      const crdt = requireValue(this.runtime.crdt);
-      page = crdt.loadPage(welcome, welcome.id);
-      const vault = result.bundle.vaults[0];
-      const encrypted = await encryptPage(
-        requireValue(result.keys.get(vault.id)),
-        { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
-        crdt.snapshotPage(page),
-      );
-      this.actions().assertNotLocked(epoch);
-      await this.persistCreatedVault({
-        store,
-        bundle: result.bundle,
-        encrypted,
-        session: result.session,
-        devicePair: result.devicePair,
-        localPasskey: result.localPasskey,
-        accountLabel: result.accountLabel,
-      });
-      this.actions().assertNotLocked(epoch);
-      if (result.session && result.encryptedDisplayName) {
-        await persistRegisteredDisplayName(store, result.encryptedDisplayName);
+    return this.actions().runLifecycleTransition(epoch, async () => {
+      const lockLease = await this.actions().acquireEditor(epoch);
+      const state: {
+        createdKeys?: Unlocked;
+        page?: PageDocument;
+        openedNewStore?: LocalStore;
+        createdNewDbId?: string;
+      } = {};
+      let enteredStorage = false;
+      try {
+        await this.ensureNoExistingVault(epoch);
+        const result = await prepare();
+        state.createdKeys = result.keys;
         this.actions().assertNotLocked(epoch);
+        enteredStorage = true;
+        return await this.runtime.trackStorageWork(async () => {
+          try {
+            const target = await this.openCreationStore(result.bundle.id);
+            state.openedNewStore = target.openedNewStore;
+            state.createdNewDbId = target.createdNewDbId;
+            this.runtime.crdt = await import("@/application/pages/page-crdt.client");
+            const workspaces = await this.actions().workspaceState(
+              result.bundle,
+              result.keys,
+              await this.actions().cachedWorkspaces(target.store),
+              { store: target.store },
+            );
+            const welcome = createWelcomePage();
+            const crdt = requireValue(this.runtime.crdt);
+            const page = crdt.loadPage(welcome, welcome.id);
+            state.page = page;
+            const vault = result.bundle.vaults[0];
+            const encrypted = await encryptPage(
+              requireValue(result.keys.get(vault.id)),
+              { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
+              crdt.snapshotPage(page),
+            );
+            this.actions().assertNotLocked(epoch);
+            await this.persistCreatedVault({ store: target.store, encrypted, ...result });
+            this.actions().assertNotLocked(epoch);
+            if (result.session && result.encryptedDisplayName) {
+              await persistRegisteredDisplayName(target.store, result.encryptedDisplayName);
+              this.actions().assertNotLocked(epoch);
+            }
+            return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
+          } catch (error) {
+            await this.cleanupFailedCreation(epoch, lockLease, state);
+            throw error;
+          }
+        });
+      } catch (error) {
+        if (!enteredStorage) await this.cleanupFailedCreation(epoch, lockLease, state);
+        throw error;
       }
-      return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
-    } catch (error) {
-      createdKeys?.clear();
-      page?.doc.destroy();
-      if (openedNewId) {
-        this.runtime.closeStore();
-        await deleteAccountStore(openedNewId).catch(() => {});
-      }
-      if (epoch === this.runtime.lockGeneration) this.actions().releaseEditor();
-      throw error;
-    }
+    });
   }
-}
-
-function createWelcomePage() {
-  const welcome = createItem();
-  welcome.title = "使い方";
-  welcome.icon = "🌿";
-  welcome.tags = ["はじめに"];
-  welcome.favorite = true;
-  welcome.blocks = [
-    {
-      type: "paragraph",
-      content:
-        "サイドバーの「＋」からページを作成できます。ページのタイトル、本文、タグを編集できます。",
-    },
-    { type: "heading", props: { level: 2 }, content: "ブロックの追加" },
-    {
-      type: "paragraph",
-      content: "「/」を入力すると、見出し、リスト、テーブルなどのブロックを追加できます。",
-    },
-    { type: "checkListItem", props: { checked: true }, content: "保管庫を作成する" },
-    { type: "checkListItem", props: { checked: false }, content: "ページを作成する" },
-    { type: "checkListItem", props: { checked: false }, content: "復旧キーを安全な場所に保管する" },
-    { type: "heading", props: { level: 2 }, content: "保存と同期" },
-    {
-      type: "paragraph",
-      content:
-        "変更は端末で暗号化して自動保存され、オフラインでも編集できます。パスキーを登録すると、承認した端末間で暗号化したメモを同期できます。",
-    },
-  ];
-  return welcome;
 }

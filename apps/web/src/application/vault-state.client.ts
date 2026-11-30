@@ -18,6 +18,39 @@ import { type LocalStore, createAccountStore, readAccountRegistry } from "@veylo
 
 export type ApprovalCheckOutcome = "confirmed" | "pending" | "expired" | "stale";
 
+export type EditorLockState =
+  | { status: "idle" }
+  | {
+      status: "acquiring";
+      epoch: number;
+      owner: symbol;
+      abort: AbortController;
+      ready: Promise<void>;
+      released: Promise<void>;
+    }
+  | {
+      status: "held";
+      epoch: number;
+      owner: symbol;
+      release: () => void;
+      released: Promise<void>;
+    }
+  | {
+      status: "releasing";
+      released: Promise<void>;
+    };
+
+export type TransitionKeyGuard =
+  | { mode: "committed"; bundle?: KeyBundle; allowPendingRotation?: boolean }
+  | { mode: "pending"; bundle: KeyBundle; version: number };
+
+export interface LifecycleTransition {
+  epoch: number;
+  keyGuard?: TransitionKeyGuard;
+  done: Promise<void>;
+  abort: AbortController;
+}
+
 export interface SealedVak {
   key: CryptoKey;
   envelope: Envelope;
@@ -161,10 +194,15 @@ export class VaultRuntime {
     typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel("veylo-vault")
       : undefined;
-  writes = Promise.resolve();
+  private writeChain = Promise.resolve();
+  private writesSettled = true;
+  private activeStorageWork = 0;
+  private storageWorkDone = Promise.resolve();
   syncAgain = false;
   syncDone: Promise<void> | undefined;
   initializing: Promise<void> | undefined;
+  locking?: Promise<void>;
+  transition?: LifecycleTransition;
   retryInitialization = false;
   changingWorkspace = false;
   crdt?: typeof PageCrdt;
@@ -185,8 +223,51 @@ export class VaultRuntime {
   selfRevokedPending = false;
   dirtyPages = new Map<string, number>();
   editSequence = 0;
-  releaseEditorLock: (() => void) | undefined;
-  editorLockReleased?: Promise<void>;
+  editorLock: EditorLockState = { status: "idle" };
+
+  get writes(): Promise<void> {
+    return this.writeChain;
+  }
+
+  set writes(next: Promise<void>) {
+    this.writeChain = next;
+    this.writesSettled = false;
+    next
+      .finally(() => {
+        if (this.writeChain === next) this.writesSettled = true;
+      })
+      .catch(() => {});
+  }
+
+  get hasPendingWrites(): boolean {
+    return !this.writesSettled || this.activeStorageWork > 0;
+  }
+
+  trackStorageWork<T>(work: () => Promise<T>): Promise<T> {
+    this.activeStorageWork++;
+    const task = work();
+    const settled = (async () => {
+      try {
+        await task;
+      } catch {}
+    })();
+    const previous = this.storageWorkDone;
+    this.storageWorkDone = (async () => {
+      await Promise.all([previous, settled]);
+    })();
+    return task.finally(() => {
+      this.activeStorageWork--;
+    });
+  }
+
+  drainStorageWork = async (): Promise<void> => {
+    while (this.hasPendingWrites) {
+      const pendingWrites = this.writeChain;
+      const pendingStorage = this.storageWorkDone;
+      await Promise.all([pendingWrites.catch(() => {}), pendingStorage.catch(() => {})]);
+      if (pendingWrites === this.writeChain && pendingStorage === this.storageWorkDone) break;
+    }
+  };
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");
@@ -195,7 +276,7 @@ export class VaultRuntime {
     return this.store;
   }
 
-  openStore = async (accountId: string): Promise<LocalStore> => {
+  async openStore(accountId: string): Promise<LocalStore> {
     if (this.store && this.accountId === accountId) {
       if (!this.store.isOpen()) await this.store.open();
       return this.store;
@@ -216,7 +297,7 @@ export class VaultRuntime {
     this.store = store;
     this.accountId = accountId;
     return store;
-  };
+  }
 
   closeStore = (): void => {
     this.accountGeneration++;

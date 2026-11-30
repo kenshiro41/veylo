@@ -13,7 +13,10 @@ import {
 import { APPROVAL_CONFIRMATION_REQUIRED } from "@/application/account/vault-account-approval.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
-import { registerExistingVaultAccount } from "@/application/account/vault-cloud-register.client";
+import {
+  type RegisteredCloudAccount,
+  registerExistingVaultAccount,
+} from "@/application/account/vault-cloud-register.client";
 import {
   unlockLocalPasskeyVault,
   unlockOfflineSyncedVault,
@@ -33,13 +36,7 @@ import { isDeviceRevokedError, isReauthRequiredError } from "@/application/vault
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import { type DeviceKeyPair } from "@veylo/crypto";
-import {
-  type Envelope,
-  type KeyBundle,
-  type LocalPasskeyRecord,
-  type Session,
-  idSchema,
-} from "@veylo/shared";
+import { type KeyBundle, type Session, idSchema } from "@veylo/shared";
 import {
   type LocalStore,
   readAccountRegistry,
@@ -49,18 +46,22 @@ import {
 
 const set = useVault.setState;
 
-type ConnectedAccountResult = {
-  session: Session;
+type ConnectedAccountResult = Omit<RegisteredCloudAccount, "bundle"> & {
   key?: PasskeyKey;
   bundle?: KeyBundle;
-  devicePair: DeviceKeyPair;
-  localRecord?: LocalPasskeyRecord;
-  accountDisplayName?: string;
-  encryptedDisplayName?: Envelope;
 };
 
 const MISSING_GRANT_MESSAGE =
   "この端末の鍵共有がまだありません。復旧キーで保管庫を開いてください（解除後はパスキーだけで開けます）";
+
+type ConnectedAccountPayload = ConnectedAccountResult & {
+  store: LocalStore;
+  mode: "register" | "login";
+  epoch: number;
+  accountEpoch: number;
+  existingStore: LocalStore | null;
+  priorIdentity?: DeviceKeyPair;
+};
 
 export class VaultAccountAuth {
   constructor(
@@ -218,43 +219,45 @@ export class VaultAccountAuth {
     });
   }
 
-  private async commitConnectedCloudAccount(
-    params: ConnectedAccountResult & {
-      store: LocalStore;
-      mode: "register" | "login";
-      epoch: number;
-      accountEpoch: number;
-      existingStore: LocalStore | null;
-      priorIdentity?: DeviceKeyPair;
-    },
-  ) {
-    const { store, session, key, bundle, devicePair, localRecord, mode, epoch, existingStore } =
-      params;
-    const { priorIdentity, accountDisplayName, encryptedDisplayName } = params;
-    await commitDeviceIdentity(store, devicePair);
-    registerAccount(session.userId, "cloud", true);
-    setPendingLogout(null);
-    this.runtime.serverSessionConfirmedEnded = false;
-    if (!existingStore) await this.syncBoundAccountState(store, session);
-    if (bundle?.passkeyAccess) {
-      await this.related().keys.saveKeyBundle(store, bundle, { version: 1 });
-      if (mode === "register") await saveLocalPasskeys(store, localRecord ? [localRecord] : []);
-      await persistRegisteredDisplayName(store, encryptedDisplayName);
+  private async persistConnectedBundle(p: ConnectedAccountPayload, bundle: KeyBundle) {
+    await this.related().keys.saveKeyBundle(p.store, bundle, {
+      version: 1,
+      epoch: p.epoch,
+      accountEpoch: p.accountEpoch,
+      sealedVak: p.sealedVak,
+    });
+    if (p.mode === "register")
+      await saveLocalPasskeys(p.store, p.localRecord ? [p.localRecord] : []);
+    await persistRegisteredDisplayName(p.store, p.encryptedDisplayName);
+    if (p.accountEpoch === this.runtime.accountGeneration) {
       set({
-        bundle,
         accountKind: "cloud",
-        ...this.openDisplayNamePatch(store, epoch, params.accountEpoch, accountDisplayName),
+        ...this.openDisplayNamePatch(p.store, p.epoch, p.accountEpoch, p.accountDisplayName),
       });
     }
+  }
+
+  private async commitConnectedCloudAccount(p: ConnectedAccountPayload) {
+    await commitDeviceIdentity(p.store, p.devicePair);
+    registerAccount(p.session.userId, "cloud", true);
+    setPendingLogout(null);
+    this.runtime.serverSessionConfirmedEnded = false;
+    if (!p.existingStore) await this.syncBoundAccountState(p.store, p.session);
+    if (p.bundle?.passkeyAccess) await this.persistConnectedBundle(p, p.bundle);
     const approvalRequest =
-      mode === "login"
-        ? (await this.related().session.sessionApproval(store, session, priorIdentity)).request
+      p.mode === "login"
+        ? (await this.related().session.sessionApproval(p.store, p.session, p.priorIdentity))
+            .request
         : undefined;
-    this.related().session.applyConnectedSession(session, devicePair.fingerprint, approvalRequest);
-    if (mode === "login" && epoch === this.runtime.lockGeneration)
-      this.related().session.rememberPendingUnlock(session, epoch, key);
+    this.related().session.applyConnectedSession(
+      p.session,
+      p.devicePair.fingerprint,
+      approvalRequest,
+    );
+    if (p.mode === "login" && p.epoch === this.runtime.lockGeneration)
+      this.related().session.rememberPendingUnlock(p.session, p.epoch, p.key);
     this.runtime.lockChannel?.postMessage("session");
-    return session;
+    return p.session;
   }
 
   private async establishCloudSession(params: {
@@ -265,7 +268,6 @@ export class VaultAccountAuth {
     epoch: number;
   }) {
     const { mode, epoch } = params;
-    const accountEpoch = this.runtime.accountGeneration;
     this.related().session.clearPendingPasskey();
     const existingStore = this.runtime.store;
     const {
@@ -274,10 +276,12 @@ export class VaultAccountAuth {
       bundle,
       devicePair,
       localRecord,
+      sealedVak,
       accountDisplayName,
       encryptedDisplayName,
     } = await this.authenticateVault({ ...params, existingStore });
     const store = existingStore ?? (await this.runtime.openStore(session.userId));
+    const accountEpoch = this.runtime.accountGeneration;
     const priorIdentity = mode === "login" ? await loadDeviceIdentity(store) : undefined;
     if (!(await this.related().session.acceptSession(store, session))) {
       if (!existingStore) this.runtime.closeStore();
@@ -293,6 +297,7 @@ export class VaultAccountAuth {
       bundle,
       devicePair,
       localRecord,
+      sealedVak,
       mode,
       epoch,
       accountEpoch,

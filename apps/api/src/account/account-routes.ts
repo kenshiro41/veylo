@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { requireValue } from "@veylo/shared";
-import { accountDisplayNameUpdateSchema, keysUpdateSchema } from "@veylo/shared/requests";
+import {
+  accountDisplayNameUpdateSchema,
+  keysFenceSchema,
+  keysUpdateSchema,
+} from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, cookie, recent } from "../context";
 import { updateAccountKeys } from "./key-update";
 
@@ -30,6 +34,12 @@ accountRoutes.post("/api/account/display-name", async (c) => {
     throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   await accounts(c).updateDisplayName(session.userId, encryptedDisplayName);
   return c.json({ ok: true });
+});
+
+accountRoutes.post("/api/keys/fence", async (c) => {
+  const input = v.parse(keysFenceSchema, await c.req.json());
+  const row = await accounts(c).fenceKeyVersion(currentSession(c).userId, input.baseVersion);
+  return c.json({ bundle: requireValue(row).bundle, version: requireValue(row).bundleVersion });
 });
 
 accountRoutes.get("/api/sessions", async (c) =>

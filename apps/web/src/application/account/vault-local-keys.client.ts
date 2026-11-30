@@ -1,3 +1,4 @@
+import { publishCommittedKeyBundle } from "@/application/account/key-state.client";
 import {
   assertLocalPasskey,
   loadAccountLabel,
@@ -9,7 +10,7 @@ import {
 import { openRuntimeVak, sealRuntimeVak } from "@/application/devices/device-identity.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { type SealedVak, type VaultRuntime } from "@/application/vault-state.client";
 import {
   type Unlocked,
   addPasskeyWrapWithAccessKey,
@@ -28,7 +29,44 @@ import {
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
-const set = useVault.setState;
+async function commitLocalBundleUpdate(params: {
+  runtime: VaultRuntime;
+  store: LocalStore;
+  expectedBundle: KeyBundle;
+  nextBundle: KeyBundle;
+  epoch: number;
+  accountEpoch: number;
+  sealedVak?: SealedVak;
+  write: () => Promise<void>;
+}) {
+  const { runtime, store, expectedBundle, nextBundle, epoch, accountEpoch, sealedVak, write } =
+    params;
+  await runtime.trackStorageWork(async () => {
+    if (
+      epoch !== runtime.lockGeneration ||
+      accountEpoch !== runtime.accountGeneration ||
+      runtime.store !== store
+    ) {
+      throw new Error("保管庫はロックされています");
+    }
+    await store.transaction("rw", store.meta, async () => {
+      if (JSON.stringify(await store.bundle()) !== JSON.stringify(expectedBundle))
+        throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
+      await write();
+    });
+    publishCommittedKeyBundle({
+      runtime,
+      store,
+      accountEpoch,
+      lockEpoch: epoch,
+      bundle: nextBundle,
+      sealedVak,
+    });
+  });
+  if (store.accountId) {
+    runtime.lockChannel?.postMessage({ type: "keys-updated", accountId: store.accountId });
+  }
+}
 
 async function verifyMigratedKeys(
   store: LocalStore,
@@ -101,16 +139,19 @@ export async function migrateLocalLegacyStore(params: {
     );
     try {
       await verifyMigratedKeys(store, actions, migrated, key);
-      actions.assertNotLocked(epoch);
-      if (runtime.accountGeneration !== accountEpoch || runtime.store !== store) {
-        throw new Error("保管庫はロックされています");
-      }
-      await store.transaction("rw", store.meta, async () => {
-        await store.meta.put({ key: "bundle", value: migrated });
-        await saveLocalPasskeys(store, [record]);
-        if (accountLabel !== undefined) await saveAccountLabel(store, accountLabel);
+      await commitLocalBundleUpdate({
+        runtime,
+        store,
+        expectedBundle: legacy,
+        nextBundle: migrated,
+        epoch,
+        accountEpoch,
+        write: async () => {
+          await store.meta.put({ key: "bundle", value: migrated });
+          await saveLocalPasskeys(store, [record]);
+          if (accountLabel !== undefined) await saveAccountLabel(store, accountLabel);
+        },
       });
-      set({ bundle: migrated, pendingKeys: undefined });
       await actions.openWithAccessKey(vakBytes, epoch);
     } finally {
       vakBytes.fill(0);
@@ -128,7 +169,7 @@ export async function addLocalPasskeyEntry(params: {
   recoveryKey?: string;
   passkeyName?: string;
 }) {
-  const { runtime, store, epoch, actions, recoveryKey, passkeyName } = params;
+  const { runtime, store, epoch, recoveryKey, passkeyName } = params;
   const accountEpoch = runtime.accountGeneration;
   const bundle = requireValue(await store.bundle());
   if (!bundle.passkeyAccess) throw new Error("パスキー解除が有効ではありません");
@@ -149,10 +190,9 @@ export async function addLocalPasskeyEntry(params: {
       purpose: "local-add-passkey",
     });
     const candidate = await addPasskeyWrapWithAccessKey(bundle, vakBytes, key, runtime.keys);
-    actions.assertNotLocked(epoch);
-    if (runtime.accountGeneration !== accountEpoch || runtime.store !== store) {
-      throw new Error("保管庫はロックされています");
-    }
+    const nextSealedVak = runtime.sealedVak
+      ? undefined
+      : await sealRuntimeVak(vakBytes, candidate.passkeyAccess?.keyVersion ?? 1);
     const now = Date.now();
     const updatedRecords = [
       ...records
@@ -164,14 +204,19 @@ export async function addLocalPasskeyEntry(params: {
         .filter((entry) => entry.id !== record.id),
       record,
     ];
-    await store.transaction("rw", store.meta, async () => {
-      await store.meta.put({ key: "bundle", value: candidate });
-      await saveLocalPasskeys(store, updatedRecords);
+    await commitLocalBundleUpdate({
+      runtime,
+      store,
+      expectedBundle: bundle,
+      nextBundle: candidate,
+      epoch,
+      accountEpoch,
+      sealedVak: nextSealedVak,
+      write: async () => {
+        await store.meta.put({ key: "bundle", value: candidate });
+        await saveLocalPasskeys(store, updatedRecords);
+      },
     });
-    if (!runtime.sealedVak) {
-      runtime.sealedVak = await sealRuntimeVak(vakBytes, candidate.passkeyAccess?.keyVersion ?? 1);
-    }
-    set({ bundle: candidate });
   } finally {
     vakBytes.fill(0);
   }
@@ -189,7 +234,13 @@ export async function listStoredLocalPasskeys(store: LocalStore): Promise<Passke
   }));
 }
 
-export async function revokeLocalPasskeyEntry(store: LocalStore, id: string) {
+export async function revokeLocalPasskeyEntry(
+  runtime: VaultRuntime,
+  store: LocalStore,
+  id: string,
+) {
+  const epoch = runtime.lockGeneration;
+  const accountEpoch = runtime.accountGeneration;
   const bundle = requireValue(await store.bundle());
   const next = await removePasskeyWrap(bundle, id);
   const records = await loadLocalPasskeys(store);
@@ -204,9 +255,16 @@ export async function revokeLocalPasskeyEntry(store: LocalStore, id: string) {
     .map((entry) =>
       entry.id === verified.id ? { ...entry, counter: verified.counter, lastUsedAt: now } : entry,
     );
-  await store.transaction("rw", store.meta, async () => {
-    await store.meta.put({ key: "bundle", value: next });
-    await saveLocalPasskeys(store, updatedRecords);
+  await commitLocalBundleUpdate({
+    runtime,
+    store,
+    expectedBundle: bundle,
+    nextBundle: next,
+    epoch,
+    accountEpoch,
+    write: async () => {
+      await store.meta.put({ key: "bundle", value: next });
+      await saveLocalPasskeys(store, updatedRecords);
+    },
   });
-  set({ bundle: next });
 }

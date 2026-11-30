@@ -133,9 +133,23 @@ test("同じブラウザの複数タブから保管庫を上書きしない", as
   const second = await context.newPage();
   await second.goto("/");
   await unlockWithRecovery(second, recovery);
-  await expect(second.getByRole("alert")).toContainText("別のタブで保管庫が開いています");
+  await expect(second.getByRole("alert")).toContainText(
+    "保管庫のロックが保持されているため解除できません",
+  );
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await second.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(second.getByLabel("ページタイトル")).toHaveValue("使い方");
+  const third = await context.newPage();
+  await third.goto("/");
+  await unlockWithRecovery(third, recovery);
+  await expect(third.getByRole("alert")).toContainText(
+    "保管庫のロックが保持されているため解除できません",
+  );
   await second.close();
+  await third.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(third.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await third.reload();
+  await unlockWithRecovery(third, recovery);
+  await expect(third.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await third.close();
 });
