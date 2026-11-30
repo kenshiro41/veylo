@@ -91,6 +91,7 @@ function createMultiAccountServer(accounts: Record<string, CloudAccountSpec>) {
     pendingLoginAccount = target;
     return Response.json({
       challenge: "reg-ch",
+      expiresInMs: 300000,
       rp: { name: "Veylo" },
       user: { id: "u", name: "u", displayName: "u" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }],
@@ -220,7 +221,7 @@ beforeEach(async () => {
   localStorage.clear();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   passkey.registration.mockReset();
   passkey.authentication.mockReset();
 });
@@ -231,7 +232,7 @@ afterEach(async () => {
   await lockVault().catch(() => {});
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   localStorage.clear();
 });
 
@@ -334,7 +335,7 @@ it("isolates Account A and B storage while preserving device, pins, outbox, atta
   });
   const reopenedItemA = useVault.getState().items.find((entry) => entry.id === itemA.id);
   expect(reopenedItemA?.title).toBe("Account A Offline Draft");
-  expect((await history(itemA.id)).length).toBeGreaterThanOrEqual(2);
+  expect((await history(itemA.id)).items.length).toBeGreaterThanOrEqual(2);
   expect((await loadDeviceTrust(reopenedStoreA, accountA.id)).pins).toEqual([devicePin(peerPairA)]);
   expect(await reopenedStoreA.attachments.count()).toBe(1);
   // Outbox preserved & flushed during connect("login") -> syncInBackground, using incremental cursor (no cursor=0 full pull)!
@@ -423,7 +424,7 @@ it("persists pendingLogout across offline failure and reload, then finishes when
 
   // Simulated reload while still offline stays in pending-logout state and does NOT restore old session
   closeAccountStore();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await initialize();
   expect(useVault.getState()).toMatchObject({
     phase: "locked",

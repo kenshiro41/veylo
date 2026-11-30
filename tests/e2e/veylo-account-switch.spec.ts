@@ -12,7 +12,7 @@ registerFixtureHooks();
 
 async function createVaultWithoutReset(page: Page) {
   await chooseLocalVault(page);
-  const recoveryKey = await page.locator(".recovery-key").innerText();
+  const recoveryKey = await page.getByTestId("recovery-key").innerText();
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await expect(page.locator(".bn-editor")).toBeVisible();
@@ -76,12 +76,20 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   const idA = await getActiveAccountId(page);
 
   await page.getByLabel("ページタイトル").fill("アカウントAの秘密メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
   // Preserve an offline edit & revision history on A right before logout
   await context.setOffline(true);
   await page.getByLabel("ページタイトル").fill("アカウントAのオフライン編集");
-  await page.waitForTimeout(300);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "オフライン",
+  );
+  await expect
+    .poll(async () => {
+      const dumped: unknown = JSON.parse(await dumpAccountItems(page, idA));
+      return Array.isArray(dumped) && Array.isArray(dumped[1]) ? dumped[1].length : 0;
+    })
+    .toBeGreaterThan(0);
   await context.setOffline(false);
 
   await clickLogoutFromWorkspace(page);
@@ -106,7 +114,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   expect(idB).not.toBe(idA);
 
   await page.getByLabel("ページタイトル").fill("アカウントBの極秘ノート");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "アカウントA",
   );
@@ -136,7 +144,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   await human(page);
   await page.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("アカウントAのオフライン編集");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "アカウントB",
   );

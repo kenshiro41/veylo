@@ -13,7 +13,8 @@ import {
   useVault,
 } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
-import DeviceSettings, { DeviceApprovalDialog } from "@/ui/devices/devices.client";
+import { DeviceApprovalDialog } from "@/ui/devices/device-approval.client";
+import DeviceSettings from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
@@ -35,7 +36,7 @@ let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
 beforeEach(async () => {
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   queryClient = createQueryClient();
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
@@ -49,7 +50,7 @@ afterEach(async () => {
   container.remove();
   await lockVault();
   closeAccountStore();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await deleteAllAccountStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

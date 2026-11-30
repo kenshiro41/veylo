@@ -13,6 +13,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import App from "@/ui/app.client";
+import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import { createItem } from "@veylo/core";
 import { generateRecoveryKey, setupVault } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
@@ -34,7 +35,7 @@ const beforeEachFixture2 = async () => {
   document.head.append(stylesheet);
   localStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(Response.json({ error: "AUTH_REQUIRED" }, { status: 401 })),
@@ -55,11 +56,12 @@ const afterEachFixture3 = async () => {
   container.remove();
   viewport.remove();
   stylesheet.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 };
-export const mount = () => flushSync(() => root.render(createElement(App)));
+export const mount = () =>
+  flushSync(() => root.render(createElement(BrowserRuntimeOwner, null, createElement(App))));
 export async function workspace() {
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);

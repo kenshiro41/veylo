@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import { requireValue } from "@veylo/shared";
-import { keysUpdateSchema } from "@veylo/shared/requests";
+import { keysFenceSchema, keysUpdateSchema } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, cookie, recent } from "../context";
 import { updateAccountKeys } from "./key-update";
 
@@ -17,6 +17,12 @@ accountRoutes.post("/api/keys", async (c) => {
   const input = v.parse(keysUpdateSchema, await c.req.json());
   const db = accounts(c, true);
   return c.json(await updateAccountKeys(db, currentSession(c), input));
+});
+
+accountRoutes.post("/api/keys/fence", async (c) => {
+  const input = v.parse(keysFenceSchema, await c.req.json());
+  const row = await accounts(c).fenceKeyVersion(currentSession(c).userId, input.baseVersion);
+  return c.json({ bundle: requireValue(row).bundle, version: requireValue(row).bundleVersion });
 });
 
 accountRoutes.get("/api/sessions", async (c) =>

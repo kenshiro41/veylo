@@ -1,14 +1,16 @@
-import { Button } from "@astryxdesign/core/Button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, useState } from "react";
 import * as v from "valibot";
 import { useVault, inviteToWorkspace, stopSharing } from "@/application/vault.client";
 import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
-import { Field } from "@/ui/components.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type WorkspaceMember, type WorkspaceRole, workspaceRoleSchema } from "@veylo/shared";
+import styles from "@/ui/primitives/surface.module.css";
 
 function useWorkspaceSharingModel({
   workspaceId,
@@ -115,24 +117,24 @@ export function WorkspaceSharing({
     });
   return (
     <>
-      <h3 className="settings-heading">メンバーを招待</h3>
+      <SectionHeading>メンバーを招待</SectionHeading>
       <p>招待リンクは7日間有効で、1回だけ使えます。</p>
       <Field label="招待するメンバーの権限">
         <select value={role} onChange={changeInviteRole} disabled={!connected || busy}>
           <RoleOptions />
         </select>
       </Field>
-      <Button label="招待リンクを発行" isLoading={busy} isDisabled={!connected} onClick={issue} />
+      <Button label="招待リンクを発行" busy={busy} disabled={!connected} onClick={issue} />
       {invitation && (
         <>
           <Field label="招待リンク">
             <textarea value={invitation} readOnly rows={3} spellCheck={false} />
           </Field>
           <Button label="招待リンクをコピー" onClick={copy} />
-          <p className="muted">招待リンクは、参加してほしい相手だけに送ってください。</p>
+          <p className={styles.muted}>招待リンクは、参加してほしい相手だけに送ってください。</p>
         </>
       )}
-      <h3 className="settings-heading">メンバーの権限</h3>
+      <SectionHeading>メンバーの権限</SectionHeading>
       {rows.map((member) => (
         <Field key={member.id} label={`アカウント ${member.userId}`}>
           <select value={member.role} onChange={member.changeRole} disabled={!connected || busy}>
@@ -140,16 +142,17 @@ export function WorkspaceSharing({
           </select>
         </Field>
       ))}
-      <Button label="メンバー一覧を更新" isDisabled={!connected || busy} onClick={reload} />
-      <h3 className="settings-heading">共有を停止</h3>
+      <Button label="メンバー一覧を更新" disabled={!connected || busy} onClick={reload} />
+      <SectionHeading>共有を停止</SectionHeading>
       <p>
         自分以外の全員と未使用の招待を失効し、今後の編集に使う鍵を更新します。
         必要な人は新しいリンクで再招待してください。取得済みの平文や過去の鍵は回収できません。
       </p>
       <Button
         label="全員への共有を停止して鍵を更新"
-        isLoading={busy}
-        isDisabled={!connected}
+        variant="destructive"
+        busy={busy}
+        disabled={!connected}
         onClick={revoke}
       />
     </>

@@ -40,7 +40,7 @@ async function resetToFreshSetup() {
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
+  useVault.reset({ phase: "setup" });
 }
 
 async function prepareInterruptTarget(
@@ -162,7 +162,7 @@ it.each(["history", "conflicts"] as const)(
     }
     expect(await result).toBeInstanceOf(Error);
     await openVault(initial.recoveryKey);
-    expect((await history(item.id))[0].item).toEqual(item);
+    expect((await history(item.id)).items[0].item).toEqual(item);
   },
 );
 it("keeps a new unlock open when an interrupted unlock finishes later", async () => {
@@ -197,7 +197,7 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   }
   expect(await result).toBeInstanceOf(Error);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
-  expect((await history(item.id))[0].item).toEqual(item);
+  expect((await history(item.id)).items[0].item).toEqual(item);
 });
 it("revokes decrypted attachment URLs when locking", async () => {
   const item = createItem();
@@ -283,7 +283,7 @@ it("does not retain shared keys when locking during a background key import", as
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
   await expect(history(item.id)).rejects.toThrow("鍵の更新");
   await openVault(initial.recoveryKey);
-  expect((await history(item.id))[0].item).toEqual(item);
+  expect((await history(item.id)).items[0].item).toEqual(item);
 });
 it("joins overlapping syncs and waits for changes requested during the first pass", async () => {
   let release!: () => void;

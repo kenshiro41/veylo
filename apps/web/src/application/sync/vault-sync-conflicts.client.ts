@@ -49,15 +49,16 @@ export class VaultSyncConflicts {
   ) {
     await store.transaction(
       "rw",
-      [store.items, store.queue, store.conflicts, store.revisions],
+      [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
-        await store.items.put({ id: rowId, item: conflict.remote, version: conflict.version });
-        await store.revisions.put({
-          id: conflict.remote.revisionId,
-          itemId: rowId,
+        const current = await store.items.get(rowId);
+        await store.items.put({
+          id: rowId,
           item: conflict.remote,
           version: conflict.version,
+          localOrder: current?.localOrder ?? 0,
         });
+        await store.confirmRevision(conflict.remote, conflict.version);
         await store.save(encrypted);
         await store.conflicts.delete(rowId);
       },

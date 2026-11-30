@@ -1,5 +1,6 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
+import { grantUpdateConditions, keyUpdateSet } from "./account-keys";
 import { type RegisterInput, registerAccount } from "./account-registration";
 import { sessionIdsCondition } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
@@ -18,48 +19,6 @@ function canChangeDevice(status: string, action: "approve" | "revoke") {
     status !== "revoked" && status !== "rejected" && (action !== "approve" || status === "pending")
   );
 }
-function keyUpdateSet(
-  bundle: KeyBundle,
-  baseVersion: number,
-  options?: { recoveryPublicKey?: string; nextAccessKeyVersion?: number },
-) {
-  return {
-    bundle,
-    bundleVersion: baseVersion + 1,
-    ...(options?.recoveryPublicKey ? { recoveryPublicKey: options.recoveryPublicKey } : {}),
-    ...(options?.nextAccessKeyVersion !== undefined
-      ? { accessKeyVersion: options.nextAccessKeyVersion }
-      : {}),
-  };
-}
-function grantUpdateConditions(
-  userId: string,
-  options?: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
-) {
-  const conditions = [];
-  if (options?.nextAccessKeyVersion !== undefined)
-    conditions.push(eq(users.accessKeyVersion, options.nextAccessKeyVersion - 1));
-  if (!options?.grants) return conditions;
-  const targetIds = JSON.stringify(options.grants.map((g) => g.targetDeviceId));
-  conditions.push(
-    sql`not exists (
-      select 1 from json_each(${targetIds}) as entry
-      where not exists (select 1 from devices d
-        where d.id = entry.value and d.user_id = ${userId} and d.status = 'approved')
-    )`,
-  );
-  if (options.nextAccessKeyVersion !== undefined)
-    conditions.push(
-      sql`not exists (
-        select 1 from devices d
-        where d.user_id = ${userId} and d.status = 'approved'
-          and d.sign_public_key is not null and d.encrypt_public_key is not null
-          and not exists (select 1 from json_each(${targetIds}) as entry where entry.value = d.id)
-      )`,
-    );
-  return conditions;
-}
-
 export class D1AccountRepository extends D1PasskeyRepository {
   session(hash: string) {
     return this.db
@@ -275,6 +234,24 @@ export class D1AccountRepository extends D1PasskeyRepository {
       return result;
     }
     return this.updateKeysWithGrants(userId, setValues, whereClause, options);
+  }
+  async fenceKeyVersion(userId: string, baseVersion: number) {
+    const where = and(
+      eq(users.id, userId),
+      eq(users.bundleVersion, baseVersion),
+      this.authorized(userId),
+    );
+    const updated = (
+      await this.db
+        .update(users)
+        .set({ bundleVersion: baseVersion + 1 })
+        .where(where)
+        .returning()
+        .all()
+    ).at(0);
+    if (updated) return updated;
+    await this.assertAuthorized(userId);
+    return this.account(userId);
   }
   private async updateKeysWithGrants(
     userId: string,

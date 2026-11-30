@@ -2,7 +2,15 @@ import { test, expect, type Browser, type BrowserContext, type Page } from "@pla
 import * as v from "valibot";
 import { recordSchema } from "../../packages/shared/src/index";
 import { humanCookie } from "../fixtures/human";
-import { api, createVault, passkey, register, registerFixtureHooks } from "./veylo.fixture";
+import {
+  api,
+  createVault,
+  newClientContext,
+  passkey,
+  register,
+  registerFixtureHooks,
+  runSyncStatusAction,
+} from "./veylo.fixture";
 
 registerFixtureHooks();
 
@@ -28,7 +36,7 @@ async function createWorkspace(page: Page, name: string) {
   );
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
   expect((await created).status()).toBe(201);
-  await expect(page.locator(".workspace-select button")).toHaveText(name);
+  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(name);
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
 }
 
@@ -84,10 +92,50 @@ test("another open tab can create a workspace after passkey login and sees logou
   await createWorkspace(second, "パスキーで接続したワークスペース");
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
-  await expect(second.getByText("この端末に保存", { exact: true }).first()).toBeVisible();
+  await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("この端末に保存");
   expect((await api(second, "/me")).status).toBe(401);
   await second.close();
 });
+
+for (const width of [390, 1024]) {
+  test(`returns focus to current navigation after workspace creation at ${width}px`, async ({
+    page,
+  }) => {
+    const recovery = await createVault(page);
+    await passkey(page);
+    await verifyHumanForLocalTest(page);
+    await register(page, recovery);
+    await page.setViewportSize({ width, height: 844 });
+    const menu = page.getByRole("button", { name: "メニュー", exact: true });
+    if (width <= 960) await menu.click();
+    await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
+    await expect(settings).toBeVisible();
+    await settings.getByLabel("新しいワークスペース名").fill("Focus handoff");
+    await settings.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+    const picker = page.locator('button[aria-label^="ワークスペースを切り替え"]');
+    await expect(picker).toHaveText("Focus handoff");
+    await expect(settings.getByLabel("ワークスペース名", { exact: true })).toHaveValue(
+      "Focus handoff",
+    );
+    await expect(settings.or(settings.locator(":focus")).and(page.locator(":focus"))).toHaveCount(
+      1,
+    );
+    await settings.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(settings).toBeHidden();
+    if (width <= 960) {
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await menu.press("Enter");
+      await expect(page.getByRole("dialog", { name: "サイドバー" })).toBeVisible();
+    } else {
+      await expect(
+        page.getByRole("button", { name: "設定とセキュリティ", exact: true }),
+      ).toBeFocused();
+    }
+    await expect(picker).toBeVisible();
+  });
+}
 
 test("requires a valid authenticator assertion and can log in with a spare passkey", async ({
   page,
@@ -153,16 +201,16 @@ test("enforces multi-tab editor lock handoff and preserves sync continuity acros
   await verifyHumanForLocalTest(page);
   await register(page, recovery);
   await page.getByLabel("ページタイトル").fill("Tab1 synced note");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
   await verifyMultiTabLockHandoff(page, context, authA);
 
   const { ctxB, pageB, credB } = await createAccountB(browser);
   await rejectAccountBCredentialOnAccountA(page, authA, credB);
   await page.getByLabel("ページタイトル").fill("Account A after B");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
-  await pageB.locator(".sync-button").click();
+  await runSyncStatusAction(pageB);
   await expect(pageB.getByLabel("ページタイトル")).toHaveValue("Account B private");
   await ctxB.close();
 });
@@ -185,7 +233,7 @@ async function verifyMultiTabLockHandoff(
   await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await expect(tab2.getByLabel("ページタイトル")).toHaveValue("Tab1 synced note");
   await tab2.getByLabel("ページタイトル").fill("Tab2 continuation");
-  await expect(tab2.locator(".sync-button")).toHaveText("同期済み");
+  await expect(tab2.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await copyPasskey(tab2Auth, authA);
   await tab2.close();
 
@@ -194,22 +242,16 @@ async function verifyMultiTabLockHandoff(
 }
 
 async function createAccountB(browser: Browser) {
-  const ctxB = await browser.newContext();
-  await ctxB.route("**/api/**", (route) =>
-    route.continue({
-      headers: {
-        ...route.request().headers(),
-        "CF-Connecting-IP": `acct-b-${crypto.randomUUID()}`,
-      },
-    }),
-  );
+  const ctxB = await newClientContext(browser, undefined, `acct-b-${crypto.randomUUID()}`);
   const pageB = await ctxB.newPage();
   const recoveryB = await createVault(pageB);
   await pageB.getByLabel("ページタイトル").fill("Account B private");
   const authB = await passkey(pageB);
   await verifyHumanForLocalTest(pageB);
   await register(pageB, recoveryB);
-  await expect(pageB.locator(".sync-button")).toHaveText("同期済み");
+  await expect(pageB.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "同期済み",
+  );
   const {
     credentials: [credB],
   } = await authB.cdp.send("WebAuthn.getCredentials", { authenticatorId: authB.authenticatorId });

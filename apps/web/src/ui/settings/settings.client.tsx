@@ -1,4 +1,4 @@
-import { Button } from "@astryxdesign/core/Button";
+import { Tab, TabList, TabPanel, TabProvider, useStoreState, useTabStore } from "@ariakit/react";
 import { type SubmitEvent, type ComponentProps, useEffect, useState } from "react";
 import { BACKUP_LIMIT_MIB } from "@/application/backup/backup.client";
 import {
@@ -13,15 +13,23 @@ import {
   estimateLocalBackupSize,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
-import { Modal, Field } from "@/ui/components.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
-import { Icon } from "@/ui/icon";
-import { type Panel } from "@/ui/panel";
+import { type Panel, type PanelFocus } from "@/ui/panel";
+import { Banner } from "@/ui/primitives/banner.client";
+import { Button } from "@/ui/primitives/button.client";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Icon } from "@/ui/primitives/icon";
+import { Notice } from "@/ui/primitives/notice.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
+import { Modal } from "@/ui/vault-dialog.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { version as appVersion } from "../../../../../package.json";
+import surface from "@/ui/primitives/surface.module.css";
+import styles from "@/ui/settings/settings.module.css";
 const settingsSections = [
   ["devices", "アカウントと端末"],
   ["security", "セキュリティと復旧"],
@@ -29,104 +37,64 @@ const settingsSections = [
   ["workspaces", "ワークスペース"],
 ] as const;
 
-function useSettingsPanelModel({
-  initialSection,
-  close,
-  open,
-}: {
-  initialSection: string;
-  close: () => void;
-  open: (panel: Panel) => void;
-}) {
-  const [section, setSection] = useState(initialSection);
-  const activeSection = settingsSections.some(([id]) => id === section) ? section : "security";
-  const openDevices = () => setSection("devices");
-  const reviewRotation = () => open("rotation");
-  const rows = settingsSections.map(([id, label], index) => {
-    const handleClick = () => setSection(id);
-    const handleKeyDown: ComponentProps<"button">["onKeyDown"] = (event) => {
-      const nextIndex =
-        event.key === "ArrowRight"
-          ? (index + 1) % settingsSections.length
-          : event.key === "ArrowLeft"
-            ? (index - 1 + settingsSections.length) % settingsSections.length
-            : event.key === "Home"
-              ? 0
-              : event.key === "End"
-                ? settingsSections.length - 1
-                : -1;
-      if (nextIndex < 0) return;
-      event.preventDefault();
-      setSection(settingsSections[nextIndex][0]);
-      event.currentTarget.parentElement
-        ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-        .item(nextIndex)
-        .focus();
-    };
-    return { id, handleClick, handleKeyDown, label };
+function useSettingsPanelModel(initialSection: string, open: (panel: Panel) => void) {
+  const section = settingsSections.some(([id]) => id === initialSection)
+    ? initialSection
+    : "security";
+  const tabs = useTabStore({
+    defaultSelectedId: `settings-tab-${section}`,
+    focusLoop: true,
+    selectOnMove: true,
   });
-  return { close, setSection, section: activeSection, openDevices, open, reviewRotation, rows };
+  const selectedId = useStoreState(tabs, "selectedId");
+  const openDevices = () => tabs.select("settings-tab-devices");
+  const reviewRotation = () => open("rotation");
+  return { tabs, selectedId, openDevices, reviewRotation };
 }
+
 export default function SettingsPanel({
   initialSection,
   close,
   open,
+  finalFocus,
 }: {
   initialSection: string;
   close: () => void;
   open: (panel: Panel) => void;
+  finalFocus?: PanelFocus;
 }) {
-  const { section, openDevices, reviewRotation, rows } = useSettingsPanelModel({
+  const { tabs, selectedId, openDevices, reviewRotation } = useSettingsPanelModel(
     initialSection,
-    close,
     open,
-  });
+  );
   return (
-    <Modal title="設定とセキュリティ" close={close}>
-      <div className="settings-tabs" role="tablist" aria-label="設定セクション">
-        {rows.map(({ id, handleClick, handleKeyDown, label }) => {
-          const selected = section === id;
-          return (
-            <button
-              type="button"
-              role="tab"
-              id={`settings-tab-${id}`}
-              aria-selected={selected}
-              aria-controls={`settings-panel-${id}`}
-              tabIndex={selected ? 0 : -1}
-              key={id}
-              className={selected ? "selected" : ""}
-              onClick={handleClick}
-              onKeyDown={handleKeyDown}
-            >
+    <Modal title="設定とセキュリティ" close={close} finalFocus={finalFocus}>
+      <TabProvider store={tabs}>
+        <TabList className={styles.tabs} aria-label="設定セクション">
+          {settingsSections.map(([id, label]) => (
+            <Tab key={id} id={`settings-tab-${id}`} className={styles.tab}>
               {label}
-            </button>
-          );
-        })}
-      </div>
-      {rows.map(({ id }) => (
-        <div
-          key={id}
-          role="tabpanel"
-          id={`settings-panel-${id}`}
-          aria-labelledby={`settings-tab-${id}`}
-          hidden={section !== id}
-        >
-          {section === id &&
-            (id === "workspaces" ? (
-              <WorkspaceSettings devices={openDevices} />
-            ) : id === "devices" ? (
-              <>
-                <RevocationRotationNotice onReview={reviewRotation} />
-                <DeviceSettings close={close} />
-              </>
-            ) : id === "general" ? (
-              <GeneralSettings open={open} close={close} />
-            ) : (
-              <SecuritySettings />
-            ))}
-        </div>
-      ))}
+            </Tab>
+          ))}
+        </TabList>
+        {settingsSections.map(([id]) => (
+          <TabPanel key={id} id={`settings-panel-${id}`} tabId={`settings-tab-${id}`}>
+            {selectedId === `settings-tab-${id}` &&
+              (id === "workspaces" ? (
+                <WorkspaceSettings devices={openDevices} />
+              ) : id === "devices" ? (
+                <>
+                  <RevocationRotationNotice onReview={reviewRotation} />
+                  <DeviceSettings close={close} />
+                </>
+              ) : id === "general" ? (
+                <GeneralSettings open={open} close={close} />
+              ) : (
+                <SecuritySettings />
+              ))}
+          </TabPanel>
+        ))}
+      </TabProvider>
     </Modal>
   );
 }
@@ -141,7 +109,7 @@ function useGeneralSettingsModel({
   const [recoveryKey, setRecoveryKey] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { busy, message, perform } = useAsyncAction();
-  const handleClick2 = () => open("import");
+  const openImport = () => open("import");
   const restoreBackup = () => open("restore");
   const startDelete = () => setConfirmDelete(true);
   const cancelDelete = () => setConfirmDelete(false);
@@ -165,7 +133,7 @@ function useGeneralSettingsModel({
   const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setRecoveryKey(e.target.value);
   return {
-    handleClick2,
+    openImport,
     handleSubmit,
     recoveryKey,
     restoreBackup,
@@ -180,7 +148,7 @@ function useGeneralSettingsModel({
 }
 function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close: () => void }) {
   const {
-    handleClick2,
+    openImport,
     handleSubmit,
     recoveryKey,
     handleChange,
@@ -195,9 +163,9 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
     <>
-      <h3 className="settings-heading">インポート</h3>
-      <Button label="Notionからインポート" isDisabled={readOnly} onClick={handleClick2} />
-      <h3 className="settings-heading">暗号化バックアップ</h3>
+      <SectionHeading first>インポート</SectionHeading>
+      <Button label="Notionからインポート" disabled={readOnly} onClick={openImport} />
+      <SectionHeading>暗号化バックアップ</SectionHeading>
       <Button label="バックアップから復元" onClick={restoreBackup} />
       <BackupSizeEstimate />
       <form onSubmit={handleSubmit}>
@@ -215,25 +183,25 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
           label="バックアップを書き出す"
           icon={<Icon name="download" />}
           type="submit"
-          isLoading={busy}
+          busy={busy}
         />
       </form>
-      <h3 className="settings-heading">この端末のデータ</h3>
+      <SectionHeading>この端末のデータ</SectionHeading>
       {!confirmDelete ? (
-        <Button label="この端末のデータを削除" isDisabled={busy} onClick={startDelete} />
+        <Button label="この端末のデータを削除" disabled={busy} onClick={startDelete} />
       ) : (
-        <div className="modal-actions">
+        <div className={surface.actions}>
           <Button
             label="削除を確定"
-            variant="primary"
-            isLoading={busy}
+            variant="destructive"
+            busy={busy}
             onClick={confirmDeleteLocal}
           />
-          <Button label="キャンセル" isDisabled={busy} onClick={cancelDelete} />
+          <Button label="キャンセル" disabled={busy} onClick={cancelDelete} />
         </div>
       )}
-      {message && <output className="success">{message}</output>}
-      <p>Veylo {appVersion}</p>
+      {message && <Notice variant="success">{message}</Notice>}
+      <div className={styles.version}>Veylo {appVersion}</div>
     </>
   );
 }
@@ -253,14 +221,14 @@ function BackupSizeEstimate() {
     };
   }, []);
   return (
-    <p>
+    <div className={styles.estimate}>
       <output>
         {backupMiB === null && "容量を見積もれませんでした · "}
         {typeof backupMiB === "number" && `端末内の暗号文 約 ${backupMiB.toFixed(1)} MiB · `}
         書き出し上限 {BACKUP_LIMIT_MIB} MiB
         {typeof backupMiB === "number" && backupMiB > BACKUP_LIMIT_MIB && "（概算で上限超過）"}
       </output>
-    </p>
+    </div>
   );
 }
 const changeAutoLock: NonNullable<ComponentProps<"select">["onChange"]> = (event) => {
@@ -275,27 +243,22 @@ function SecuritySettings() {
   const { action, autoLockMinutes } = useSecuritySettingsModel();
   return (
     <>
-      <div className="settings-banner">
-        <Icon name="shield" size={28} />
-        <div>
-          <h3>自動ロック</h3>
-          <Field label="自動ロックまでの時間">
-            <select value={autoLockMinutes} onChange={changeAutoLock}>
-              {AUTO_LOCK_MINUTES.map((minutes) => (
-                <option key={minutes} value={minutes}>
-                  {minutes}分
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-      </div>
+      <Banner title="自動ロック" icon={<Icon name="shield" size={24} />}>
+        <Field label="自動ロックまでの時間">
+          <select value={autoLockMinutes} onChange={changeAutoLock}>
+            {AUTO_LOCK_MINUTES.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes}分
+              </option>
+            ))}
+          </select>
+        </Field>
+      </Banner>
       <p>復旧キーと、暗号化バックアップを安全な場所に保管してください。</p>
-      <details className="gate-options">
-        <summary>詳細設定</summary>
+      <Disclosure summary="詳細設定">
         <RotationSettings {...action} />
-      </details>
-      {action.message && <output className="success">{action.message}</output>}
+      </Disclosure>
+      {action.message && <Notice variant="success">{action.message}</Notice>}
     </>
   );
 }

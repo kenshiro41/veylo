@@ -93,6 +93,7 @@ function buildAccountGroup(
     saveKeyBundle: account.saveKeyBundle,
     pendingKeys: account.pendingKeys,
     connectKeys: account.connectKeys,
+    handleRemoteKeysUpdated: account.handleRemoteKeysUpdated,
     checkApproval: account.checkApproval,
     handlePendingApprovalOutcome: account.handlePendingApprovalOutcome,
     verifyMaster: account.verifyMaster,
@@ -187,7 +188,11 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     watchVault: core.watchVault,
     watchDevices: core.watchDevices,
     clearPages: core.clearPages,
+    runLifecycleTransition: core.runLifecycleTransition,
+    runTeardown: core.runTeardown,
     acquireEditor: core.acquireEditor,
+    holdsEditorLock: core.holdsEditorLock,
+    retainEditor: core.retainEditor,
     releaseEditor: core.releaseEditor,
     personalVault: core.personalVault,
     notesVault: core.notesVault,
@@ -217,7 +222,7 @@ function buildIsolatedActions() {
   return { runtime, actions, workspaces, cleanup };
 }
 
-it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext on lock", async () => {
+it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plaintext on lock", async () => {
   await lockVault();
   const recovery = initial.recoveryKey;
   const synced = await setupSyncedVault(recovery);

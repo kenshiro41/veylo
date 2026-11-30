@@ -1,4 +1,3 @@
-import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { components } from "@blocknote/ariakit";
 import { createExtension } from "@blocknote/core";
 import { SuggestionMenu } from "@blocknote/core/extensions";
@@ -29,9 +28,11 @@ import {
   useVault,
   markPageDirty,
 } from "@/application/vault.client";
-import { Icon } from "@/ui/icon";
+import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import { useMediaQuery } from "@/ui/hooks/use-media-query";
+import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
-import editorStyles from "@/ui/editor/editor.css?url";
+import styles from "@/ui/editor/editor.module.css";
 
 function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
   const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
@@ -43,6 +44,7 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
         fragment: page.doc.getXmlFragment("body"),
         user: { name: "この端末", color: "#2563eb" },
       },
+      schema: editorSchema,
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
       extensions: [keepColorsOnEnter],
@@ -154,26 +156,23 @@ export default function Editor({
   const editor = useEditorModel(item, readOnly);
   const compact = useMediaQuery("(max-width: 960px)");
   return (
-    <>
-      <link rel="stylesheet" href={editorStyles} />
-      <ComponentsContext.Provider value={editorComponents}>
-        <BlockNoteViewRaw
-          className="bn-ariakit veylo-editor"
-          editor={editor}
-          editable={!readOnly}
-          theme={dark ? "dark" : "light"}
-          sideMenu={false}
-          formattingToolbar={!readOnly && !compact}
-        >
-          {!readOnly &&
-            (compact ? (
-              <CompactFormattingToolbarController />
-            ) : (
-              <SideMenuController floatingUIOptions={floatingUIOptions} />
-            ))}
-        </BlockNoteViewRaw>
-      </ComponentsContext.Provider>
-    </>
+    <ComponentsContext.Provider value={editorComponents}>
+      <BlockNoteViewRaw
+        className={`veylo-editor ${styles.root}`}
+        editor={editor}
+        editable={!readOnly}
+        theme={dark ? "dark" : "light"}
+        sideMenu={false}
+        formattingToolbar={!readOnly && !compact}
+      >
+        {!readOnly &&
+          (compact ? (
+            <CompactFormattingToolbarController />
+          ) : (
+            <SideMenuController floatingUIOptions={floatingUIOptions} />
+          ))}
+      </BlockNoteViewRaw>
+    </ComponentsContext.Provider>
   );
 }
 
@@ -231,7 +230,7 @@ function selectAttachmentFile(onChange: AttachmentInputProps["onChange"]) {
 function AttachmentInput({ accept, placeholder, onChange }: AttachmentInputProps) {
   const selectFile = selectAttachmentFile(onChange);
   return (
-    <label className="editor-attachment-picker">
+    <label className={styles.attachmentPicker}>
       <input className="bn-visually-hidden" type="file" accept={accept} onChange={selectFile} />
       <Icon name="upload" size={16} />
       {placeholder}

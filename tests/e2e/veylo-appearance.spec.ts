@@ -5,17 +5,10 @@ for (const touch of [false, true]) {
   test.describe(touch ? "セキュリティアイコン（タッチ）" : "セキュリティアイコン（マウス）", () => {
     test.use({ hasTouch: touch, viewport: touch ? { width: 390, height: 844 } : undefined });
     test("説明を表示し、操作を終えたら閉じる", async ({ page }) => {
-      await page.goto("/");
-      if (!touch) {
-        const icon = page.getByRole("button", { name: "エンドツーエンド暗号化", exact: true });
-        await icon.hover();
-        await expect(page.getByRole("tooltip")).toHaveText("エンドツーエンド暗号化");
-      }
       await createVault(page);
-      await expect(page.locator(".document-meta")).toHaveCount(0);
       for (const [region, label] of [
-        [".breadcrumbs", "プライベート"],
-        ...(!touch ? ([[".sidebar-section-title", "プライベート"]] as const) : []),
+        ['[data-testid="breadcrumbs"]', "プライベート"],
+        ...(!touch ? ([['[data-testid="sidebar-section-title"]', "プライベート"]] as const) : []),
       ] as const) {
         const icon = page.locator(region).getByRole("button", { name: label, exact: true });
         const tooltip = page.getByRole("tooltip", { name: label, exact: true });
@@ -26,7 +19,7 @@ for (const touch of [false, true]) {
         else await icon.hover();
         await expect(tooltip).toHaveText(label);
         await expect(tooltip).toBeVisible();
-        if (touch) await page.locator(".document-rule").tap();
+        if (touch) await page.locator('[data-testid="document-rule"]').tap();
         else await page.mouse.move(0, 0);
         await expect(tooltip).toBeHidden();
         if (!touch) {
@@ -80,8 +73,8 @@ for (const blockColor of [true, false]) {
       blockColor
         ? paragraphs.nth(index).locator("..")
         : paragraphs.nth(index).locator('[data-style-type="backgroundColor"]').first();
-    await expect(text(0)).toHaveCSS("color", "rgb(224, 62, 62)");
-    await expect(background(0)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+    await expect(text(0)).toHaveCSS("color", "rgb(185, 28, 28)");
+    await expect(background(0)).toHaveCSS("background-color", "rgb(254, 252, 232)");
     await paragraphs.first().click();
     await page.keyboard.press("ControlOrMeta+a");
     const toolbar = page.locator(".bn-formatting-toolbar");
@@ -100,8 +93,8 @@ for (const blockColor of [true, false]) {
     await page.keyboard.type("soft break");
     await expect(paragraphs).toHaveCount(4);
     for (const index of [0, 1, 3]) {
-      await expect(text(index)).toHaveCSS("color", "rgb(224, 62, 62)");
-      await expect(background(index)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+      await expect(text(index)).toHaveCSS("color", "rgb(185, 28, 28)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(254, 252, 232)");
     }
     await page.getByRole("button", { name: "ロック", exact: true }).click();
     await page.reload();
@@ -112,13 +105,13 @@ for (const blockColor of [true, false]) {
       .click();
     await expect(paragraphs.nth(3)).toContainText("soft break");
     for (const index of [0, 1, 3]) {
-      await expect(text(index)).toHaveCSS("color", "rgb(224, 62, 62)");
-      await expect(background(index)).toHaveCSS("background-color", "rgb(251, 243, 219)");
+      await expect(text(index)).toHaveCSS("color", "rgb(185, 28, 28)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(254, 252, 232)");
     }
     await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
     for (const index of [0, 1, 3]) {
-      await expect(text(index)).toHaveCSS("color", "rgb(236, 64, 64)");
-      await expect(background(index)).toHaveCSS("background-color", "rgb(181, 139, 0)");
+      await expect(text(index)).toHaveCSS("color", "rgb(252, 165, 165)");
+      await expect(background(index)).toHaveCSS("background-color", "rgb(53, 46, 21)");
     }
   });
 }

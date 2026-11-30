@@ -4,7 +4,7 @@ import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type Item, assertParent, itemSchema } from "@veylo/core";
 import { encryptAttachment } from "@veylo/crypto";
 import { type Attachment, type EncryptedItem } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore, withHistoryOrder } from "@veylo/storage";
 export async function persistNotionImport(
   db: LocalStore,
   data: NotionImport,
@@ -68,12 +68,14 @@ export async function persistNotionImport(
   assertOpen(); // 暗号化・検証を終えてから一括保存し、失敗時の半端な取り込みを防ぐ。
   await db.transaction("rw", [db.items, db.queue, db.revisions, db.attachments], async () => {
     assertOpen();
-    await db.items.bulkAdd(encrypted.map((item) => ({ id: item.id, item, version: 0 })));
+    await db.items.bulkAdd(
+      encrypted.map((item) => ({ id: item.id, item, version: 0, localOrder: 0 })),
+    );
     await db.queue.bulkAdd(
       encrypted.map((item) => ({ id: item.revisionId, baseVersion: 0, item })),
     );
     await db.revisions.bulkAdd(
-      encrypted.map((item) => ({ id: item.revisionId, itemId: item.id, item })),
+      encrypted.map((item) => withHistoryOrder({ id: item.revisionId, itemId: item.id, item })),
     );
     await db.attachments.bulkAdd(attachments);
   });

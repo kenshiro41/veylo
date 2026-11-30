@@ -1,10 +1,10 @@
 import { type QueryClient, QueryObserver } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
-  listDevicesAndRememberRevocations,
-  useVault,
-  watchDevices,
-} from "@/application/vault.client";
+  deviceConnectionScope,
+  subscribeDeviceEvents,
+} from "@/application/lifecycle/device-connection.client";
+import { listDevicesAndRememberRevocations, useVault } from "@/application/vault.client";
 import { queryKeys } from "@/ui/query-client";
 import { type Device } from "@veylo/shared";
 
@@ -58,17 +58,16 @@ export function useDeviceNotifications(queryClient: QueryClient) {
   const deviceId = useVault((state) => state.session?.deviceId);
   const approved = useVault((state) => state.session?.approved);
   const isApprovedOpen = phase === "open" && approved === true;
-  const role = isApprovedOpen ? "approved" : approved === false ? "pending" : null;
-  const scope = role && userId && deviceId ? `${role}:${userId}:${deviceId}` : null;
+  const scope = useVault(deviceConnectionScope);
   const [fetchScope, setFetchScope] = useState<string | null>(null);
   // Consecutive socket events can arrive before React commits the new scope.
   const fetchScopeRef = useRef<string | null>(null);
   const [modalScope, setModalScope] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!scope || !userId || !deviceId) return;
-    return watchDevices((event) => {
-      if (!isApprovedOpen) return;
+    if (!isApprovedOpen || !scope || !userId || !deviceId) return;
+    return subscribeDeviceEvents((eventScope, event) => {
+      if (eventScope !== scope) return;
       const queryKey = queryKeys.devices(userId, deviceId);
       const currentScope = fetchScopeRef.current;
       if (event.hasPending || currentScope === scope) {

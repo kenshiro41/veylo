@@ -38,6 +38,7 @@ export const { accounts, items, webauthn } = {
     removeExpiredAuthData: vi.fn(),
     startPasskeySession: vi.fn(),
     updateKeys: vi.fn(),
+    fenceKeyVersion: vi.fn(),
     listDevices: vi.fn(),
     changeDevice: vi.fn(),
     listSessions: vi.fn(),

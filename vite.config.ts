@@ -5,6 +5,11 @@ import oxlintConfig from "./.oxlintrc.json";
 import { mutatorBrowserSetupPlugin } from "./scripts/mutator/browser-setup-plugin";
 
 const webAlias = fileURLToPath(new URL("./apps/web/src", import.meta.url));
+const nodeTestPatterns = [
+  "apps/web/src/**/*.node.test.ts",
+  "packages/{crypto,storage,sync}/src/**/*.node.test.ts",
+  "tests/**/*.node.test.ts",
+];
 
 export default defineConfig({
   fmt: {
@@ -69,10 +74,10 @@ export default defineConfig({
           include: [
             "apps/api/src/**/*.test.ts",
             "apps/web/src/server.test.ts",
+            ...nodeTestPatterns,
             "scripts/css-modules.test.ts",
             "scripts/css-modules-build.test.ts",
-            "packages/api-client/src/api-v1.test.ts",
-            "packages/{auth,core,db,shared}/src/**/*.test.ts",
+            "packages/{api-client,auth,core,db,shared}/src/**/*.test.ts",
           ],
         },
       },
@@ -90,10 +95,10 @@ export default defineConfig({
           testTimeout: 30000,
           include: [
             "apps/web/src/{application,ui}/**/*.test.ts",
-            "packages/api-client/src/api-client.test.ts",
             "packages/{crypto,storage,sync}/src/**/*.test.ts",
             "tests/**/*.test.ts",
           ],
+          exclude: nodeTestPatterns,
           browser: {
             enabled: true,
             headless: true,

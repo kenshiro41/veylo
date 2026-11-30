@@ -6,13 +6,14 @@ import {
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import { ApiError, api } from "@veylo/api-client";
+import { ApiError, api, isTurnstileFailure } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
   type DeviceKeyGrant,
   type KeyBundle,
   type KeyVersion,
   type PasskeyResponse,
+  type Session,
   idSchema,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -20,7 +21,7 @@ import { type LocalStore } from "@veylo/storage";
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 type Registration = Awaited<ReturnType<typeof startRegistration>>;
 export type PasskeyKey = { id: string; key: CryptoKey };
-export const missingPRF =
+const missingPRF =
   "このパスキーでは解除用の応答を取得できません。別のパスキーか復旧キーを使ってください";
 export const prf = { eval: { first: new TextEncoder().encode("veylo:vault-unlock:1") } };
 
@@ -127,38 +128,134 @@ export async function loginWithPasskey(options?: {
   }
 }
 
-export async function registerPasskey(
-  bundle: KeyBundle | undefined,
-  prepare: (
-    key: PasskeyKey | undefined,
-    devicePair: DeviceKeyPair,
-  ) => Promise<{
-    bundle: KeyBundle;
-    recoveryPublicKey: string;
-    deviceGrant: DeviceKeyGrant;
-  }>,
-  passkeyName?: string,
-  store?: LocalStore,
+export class RegistrationIncompleteError extends Error {
+  constructor(public outcome: "unregistered" | "unknown" | "registered" = "unknown") {
+    super(
+      outcome === "unregistered"
+        ? "パスキーはサーバーに登録されませんでした"
+        : "パスキーの登録処理が完了しませんでした",
+    );
+  }
+}
+
+type PreparedRegistration = Parameters<typeof api.v1.auth.register.verify>[0];
+export type RegistrationStage = "ceremony" | "credential";
+export type RegistrationControl = {
+  signal?: AbortSignal;
+  onStage?: (stage: RegistrationStage) => void;
+};
+type RegistrationPolicy =
+  | ({ kind: "new-vault" } & RegistrationControl)
+  | { kind: "existing-vault"; store: LocalStore };
+type PrepareRegistration = (
+  key: PasskeyKey | undefined,
+  devicePair: DeviceKeyPair,
+) => Promise<{
+  bundle: KeyBundle;
+  recoveryPublicKey: string;
+  deviceGrant: DeviceKeyGrant;
+}>;
+
+function registrationRejected(error: unknown) {
+  if (isTurnstileFailure(error)) return true;
+  if (!(error instanceof ApiError) || !error.data || typeof error.data !== "object") return false;
+  const code = "error" in error.data ? error.data.error : undefined;
+  return error.status === 400 && (code === "CHALLENGE_MISSING" || code === "CHALLENGE_EXPIRED");
+}
+
+function matchesRegistration(
+  session: Session | null,
+  body: PreparedRegistration,
+): session is Session {
+  return (
+    session !== null &&
+    session.userId === body.bundle.id &&
+    session.deviceId === body.deviceProof.deviceId &&
+    session.approved
+  );
+}
+
+async function verifyNewRegistration(
+  body: PreparedRegistration,
+  retryDeadline: number,
+  signal?: AbortSignal,
 ) {
-  if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
-  const options = await api.v1.auth.register.options({ bundleId: bundle.id });
-  const response = await startRegistration({
-    optionsJSON: { ...options, extensions: { prf: {} } },
-  });
+  if (signal?.aborted || retryDeadline <= performance.now())
+    throw new RegistrationIncompleteError("unregistered");
+  try {
+    const session = await api.v1.auth.register.verify(body, { signal, retryDeadline });
+    if (matchesRegistration(session, body)) return session;
+  } catch (error) {
+    if (registrationRejected(error)) throw new RegistrationIncompleteError("unregistered");
+  }
+  // A failed or mismatched response is not evidence that the server transaction failed.
+  const session = await api.v1.me().catch(() => null);
+  if (matchesRegistration(session, body)) return session;
+  throw new RegistrationIncompleteError();
+}
+
+type RegistrationContext = {
+  response: Registration;
+  options: Awaited<ReturnType<typeof api.v1.auth.register.options>>;
+  retryDeadline: number;
+  prepare: PrepareRegistration;
+  passkeyName?: string;
+};
+
+async function completeRegistration(context: RegistrationContext, policy: RegistrationPolicy) {
+  const { response, options, retryDeadline, prepare, passkeyName } = context;
+  const store = policy.kind === "existing-vault" ? policy.store : undefined;
   const pair = await prepareDeviceIdentity(store, options.deviceId);
   const credential = await optionalRegistrationPrf(response, options.rp.id);
   const prepared = await prepare(credential, pair);
   const deviceProof = await buildDeviceProof(pair, "register", options.challenge);
-  const session = await api.v1.auth.register.verify({
+  const body = {
     response: serverResponse(response),
     bundle: prepared.bundle,
     deviceProof,
     recoveryPublicKey: prepared.recoveryPublicKey,
     ...(passkeyName ? { passkeyName } : {}),
     deviceGrant: prepared.deviceGrant,
-  });
+  };
+  const session =
+    policy.kind === "new-vault"
+      ? await verifyNewRegistration(body, retryDeadline, policy.signal)
+      : await api.v1.auth.register.verify(body);
   if (store) await commitDeviceIdentity(store, pair);
   return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
+}
+
+async function beginRegistration(bundleId: string, control?: RegistrationControl) {
+  const options = await api.v1.auth.register.options({ bundleId }, control?.signal);
+  control?.signal?.throwIfAborted();
+  const { expiresInMs, ...optionsJSON } = options;
+  const retryDeadline = performance.now() + expiresInMs;
+  if (expiresInMs === 0 && control) throw new Error("登録の有効期限が切れました");
+  control?.onStage?.("ceremony");
+  const response = await startRegistration({
+    optionsJSON: { ...optionsJSON, extensions: { prf: {} } },
+  });
+  return { response, options, retryDeadline };
+}
+
+export async function registerPasskey(
+  bundle: KeyBundle | undefined,
+  prepare: PrepareRegistration,
+  passkeyName: string | undefined,
+  policy: RegistrationPolicy,
+) {
+  if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
+  const control = policy.kind === "new-vault" ? policy : undefined;
+  const registration = await beginRegistration(bundle.id, control);
+  try {
+    control?.onStage?.("credential");
+    control?.signal?.throwIfAborted();
+    return await completeRegistration({ ...registration, prepare, passkeyName }, policy);
+  } catch (error) {
+    if (policy.kind === "new-vault" && !(error instanceof RegistrationIncompleteError))
+      throw new RegistrationIncompleteError("unregistered");
+    throw error;
+  }
 }
 
 async function optionalRegistrationPrf(
@@ -186,9 +283,10 @@ async function optionalRegistrationPrf(
   }
 }
 
-export function withSessionChange<T>(action: () => Promise<T>) {
+export async function withSessionChange<T>(action: () => Promise<T>, signal?: AbortSignal) {
   const browser: Partial<Pick<Navigator, "locks">> = navigator;
-  return browser.locks ? browser.locks.request("veylo-session", action) : action();
+  signal?.throwIfAborted();
+  return browser.locks ? browser.locks.request("veylo-session", { signal }, action) : action();
 }
 
 export function reauthenticate(store?: LocalStore | null) {

@@ -155,11 +155,7 @@ export class VaultLocalAccounts {
     await this.runtime.initializing;
     if (useVault.getState().phase === "open") {
       window.dispatchEvent(new Event("veylo:flush"));
-      let pendingWrites: Promise<void>;
-      do {
-        pendingWrites = this.runtime.writes;
-        await pendingWrites.catch(() => {});
-      } while (pendingWrites !== this.runtime.writes);
+      await this.runtime.drainStorageWork();
       if (this.runtime.dirtyPages.size > 0 || useVault.getState().saveFailed)
         throw new Error(
           "この端末に保存できていない変更があります。保存を再試行してから閉じてください",

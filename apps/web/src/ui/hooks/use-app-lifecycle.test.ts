@@ -12,9 +12,9 @@ import {
   readAutoLockMinutes,
   writeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
+import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
-import { requireValue } from "../../../../../tests/fixtures/required";
 const vault = vi.hoisted(() => ({
   state: {
     phase: "open",
@@ -27,11 +27,10 @@ const vault = vi.hoisted(() => ({
   poll: vi.fn(),
   resume: vi.fn(),
   watch: vi.fn(),
+  watchDevices: vi.fn(),
   report: vi.fn(),
-  subscribe:
-    vi.fn<
-      (listener: (state: { phase: string }, previous: { phase: string }) => void) => () => void
-    >(),
+  listeners: new Set<(state: { phase: string }) => void>(),
+  subscribe: vi.fn<(listener: (state: { phase: string }) => void) => () => void>(),
 }));
 vi.mock("@/application/vault.client", () => ({
   initialize: vault.initialize,
@@ -39,12 +38,16 @@ vi.mock("@/application/vault.client", () => ({
   pollSync: vault.poll,
   resumeSync: vault.resume,
   watchVault: vault.watch,
+  watchDevices: vault.watchDevices,
   report: vault.report,
   useVault: {
     getState: () => ({
       ...vault.state,
       bundle: vault.state.hasBundle ? legacy.bundle : undefined,
-      session: vault.state.approved === undefined ? null : { approved: vault.state.approved },
+      session:
+        vault.state.approved === undefined
+          ? null
+          : { approved: vault.state.approved, userId: "user", deviceId: "device" },
     }),
     subscribe: vault.subscribe,
   },
@@ -65,13 +68,20 @@ beforeEach(() => {
   vault.state.hasBundle = false;
   vault.state.approved = undefined;
   vault.initialize.mockReset().mockImplementation(async () => {});
+  vault.listeners.clear();
   vault.lock.mockReset().mockImplementation(async () => {
     vault.state.phase = "locked";
+    for (const listener of vault.listeners) listener({ phase: "locked" });
   });
   vault.poll.mockReset();
   vault.resume.mockReset();
   vault.report.mockReset();
-  vault.subscribe.mockReset().mockReturnValue(() => {});
+  vault.subscribe.mockReset().mockImplementation((listener) => {
+    vault.listeners.add(listener);
+    return () => {
+      vault.listeners.delete(listener);
+    };
+  });
   locked.mockReset();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -84,7 +94,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 const mount = () =>
-  flushSync(() => root.render(createElement(StrictMode, null, createElement(Lifecycle))));
+  flushSync(() =>
+    root.render(
+      createElement(
+        StrictMode,
+        null,
+        createElement(BrowserRuntimeOwner, null, createElement(Lifecycle)),
+      ),
+    ),
+  );
 it("keeps one periodic sync after Strict Mode remounting and handles reconnection", async () => {
   mount();
   await vi.advanceTimersByTimeAsync(30000);
@@ -196,6 +214,12 @@ it.each(["pagehide", "pageshow"])(
     listeners.mockRestore();
   },
 );
+it("locks only the current tab on document freeze without broadcasting", async () => {
+  mount();
+  document.dispatchEvent(new Event("freeze"));
+  await Promise.resolve();
+  expect(vault.lock).toHaveBeenCalledExactlyOnceWith(false, false);
+});
 it("respects configurable idle lock minutes, falls back safely on invalid storage, and reacts to cross-tab changes", async () => {
   localStorage.setItem(AUTO_LOCK_STORAGE_KEY, "999");
   expect(readAutoLockMinutes()).toBe(5);
@@ -207,8 +231,7 @@ it("respects configurable idle lock minutes, falls back safely on invalid storag
   expect(vault.lock).toHaveBeenCalledTimes(1);
 
   vault.state.phase = "open";
-  const [subscriber] = requireValue(vault.subscribe.mock.calls.at(-1));
-  subscriber({ phase: "open" }, { phase: "locked" });
+  for (const listener of vault.listeners) listener({ phase: "open" });
   writeAutoLockMinutes(30);
   await vi.advanceTimersByTimeAsync(600000);
   expect(vault.lock).toHaveBeenCalledTimes(1);
@@ -218,10 +241,11 @@ it("respects configurable idle lock minutes, falls back safely on invalid storag
   expect(vault.lock).toHaveBeenCalledTimes(2);
 });
 it("starts a fresh idle deadline after an explicit unlock", async () => {
+  vault.state.phase = "locked";
   mount();
   vi.setSystemTime(Date.now() + 300001);
-  const [subscriber] = requireValue(vault.subscribe.mock.calls.at(-1));
-  subscriber({ phase: "open" }, { phase: "locked" });
+  vault.state.phase = "open";
+  for (const listener of vault.listeners) listener({ phase: "open" });
   window.dispatchEvent(new Event("focus"));
   await Promise.resolve();
   expect(vault.lock).not.toHaveBeenCalled();
@@ -238,4 +262,25 @@ it("does not poll pending devices periodically and uses resumeSync on visibility
   window.dispatchEvent(new Event("online"));
   document.dispatchEvent(new Event("visibilitychange"));
   expect(vault.resume).toHaveBeenCalledTimes(2);
+});
+
+const renderScreen = (show: boolean) =>
+  flushSync(() =>
+    root.render(createElement(BrowserRuntimeOwner, null, show ? createElement(Lifecycle) : null)),
+  );
+
+it("keeps lifecycle subscriptions and the original idle deadline while screens change", async () => {
+  renderScreen(false);
+  expect(vault.initialize).not.toHaveBeenCalled();
+  renderScreen(true);
+  await vi.advanceTimersByTimeAsync(240000);
+  renderScreen(false);
+  vault.state.unsaved = 1;
+  expect(leave()).toBe(true);
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(vault.poll).toHaveBeenCalled();
+  renderScreen(true);
+  expect(vault.initialize).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(vault.lock).toHaveBeenCalledOnce();
 });

@@ -3,17 +3,12 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { registerServiceWorker } from "@/application/lifecycle/browser-lifecycle.client";
+import { sanitizePostHogEvent } from "@/application/observability/error-tracking-sanitize.client";
 import {
   captureFrontendException,
-  classifyFrontendError,
   getPostHogConfig,
   initPostHogErrorTracking,
-  parseStackLine,
   resetPostHogErrorTracking,
-  sanitizeFilename,
-  sanitizeFunctionName,
-  sanitizePostHogEvent,
-  sanitizeStackFrames,
 } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault-state.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
@@ -428,62 +423,25 @@ it("enforces sampling, deduplication, rate limits, and network failure isolation
   ).resolves.toMatchObject({ event: "$exception" });
 });
 
-it("validates stack parser, filename sanitizer, and before_send allowlist directly", () => {
-  expect(sanitizeFilename("https://veylo.ken41.com/assets/index-123.js?foo=bar#baz")).toBe(
-    "/assets/index-123.js",
-  );
-  expect(sanitizeFilename("chrome-extension://abc/content.js")).toBeNull();
-  expect(sanitizeFilename("blob:https://veylo.ken41.com/123")).toBeNull();
-  expect(
-    sanitizeFilename("https://veylo.ken41.com/11111111-2222-4333-8444-555555555555.js"),
-  ).toBeNull();
-  expect(sanitizeFunctionName("async Object.pullChanges")).toBe("pullChanges");
-  expect(sanitizeFunctionName("fn with spaces")).toBe("anonymous");
-  expect(parseStackLine("pullChanges@https://veylo.ken41.com/assets/sync.js:12:34")).toEqual({
-    platform: "web:javascript",
-    filename: "/assets/sync.js",
-    function: "pullChanges",
-    lineno: 12,
-    colno: 34,
-    in_app: true,
-  });
-  expect(sanitizeStackFrames(null)).toEqual({ frames: [], fromExtension: false });
-  expect(classifyFrontendError(new ApiError(403, { error: "DEVICE_KEY_MISMATCH" }))).toMatchObject({
-    category: "crypto",
-    errorCode: "CRYPTO_KEY_TAMPER_DETECTED",
-  });
-  expect(classifyFrontendError(new ApiError(409, {}))).toMatchObject({
-    category: "sync",
-    errorCode: "SYNC_CONFLICT",
-  });
-});
-
-it("classifies non-JSON or empty 502/503 ApiError as SYNC_HTTP_5XX and ignores 401", async () => {
+it("reports empty-body 502/503 API failures with their HTTP status and ignores 401", async () => {
   cleanup = initPostHogErrorTracking({
     production: true,
     apiKey: "phc_valid_project_key_12345",
     dedupeWindowMs: 0,
   });
 
-  expect(classifyFrontendError(new ApiError(401, null))).toBeNull();
-  expect(classifyFrontendError(new ApiError(502, null))).toMatchObject({
-    category: "sync",
-    operation: "sync_pull",
-    errorCode: "SYNC_HTTP_5XX",
-    httpStatus: 502,
-  });
-  expect(classifyFrontendError(new ApiError(503, null))).toMatchObject({
-    category: "sync",
-    operation: "sync_pull",
-    errorCode: "SYNC_HTTP_5XX",
-    httpStatus: 503,
-  });
-
   expect(await captureFrontendException(new ApiError(401, null))).toBeNull();
   await captureFrontendException(new ApiError(502, null));
   await captureFrontendException(new ApiError(503, null));
-  expect(sentCodes()).toEqual([
-    ["sync", "sync_pull", "SYNC_HTTP_5XX"],
-    ["sync", "sync_pull", "SYNC_HTTP_5XX"],
-  ]);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  for (const [index, status] of [502, 503].entries()) {
+    expect(sentJson(index)).toMatchObject({
+      properties: {
+        category: "sync",
+        operation: "sync_pull",
+        error_code: "SYNC_HTTP_5XX",
+        http_status: status,
+      },
+    });
+  }
 });

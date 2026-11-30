@@ -4,12 +4,18 @@ import {
   saveAccountLabel,
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
-import { registerPasskey, withSessionChange } from "@/application/account/passkeys.client";
+import {
+  type RegistrationControl,
+  RegistrationIncompleteError,
+  registerPasskey,
+  withSessionChange,
+} from "@/application/account/passkeys.client";
 import {
   commitDeviceIdentity,
   createSelfDeviceGrant,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
+import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -30,6 +36,7 @@ import {
 } from "@veylo/shared";
 import {
   type LocalStore,
+  accountStoreExists,
   deleteAccountStore,
   readAccountRegistry,
   registerAccount,
@@ -52,11 +59,34 @@ export class VaultCreation {
     this.runtime.lockChannel?.postMessage("session");
   };
 
-  createSyncedVault = async (recoveryKey: string, passkeyName?: string, accountLabel?: string) => {
+  createSyncedVault = async (
+    recoveryKey: string,
+    passkeyName?: string,
+    accountLabel?: string,
+    control?: RegistrationControl,
+  ) => {
     if (!navigator.onLine) throw new Error("同期を設定するにはインターネット接続が必要です");
-    await withSessionChange(() =>
-      this.createInitialVault(() => this.registerNewVault(recoveryKey, passkeyName, accountLabel)),
-    );
+    const progress = { registered: false };
+    try {
+      await withSessionChange(
+        () =>
+          this.createInitialVault(async () => {
+            control?.signal?.throwIfAborted();
+            const result = await this.registerNewVault(
+              recoveryKey,
+              passkeyName,
+              accountLabel,
+              control,
+            );
+            progress.registered = true;
+            return result;
+          }),
+        control?.signal,
+      );
+    } catch (error) {
+      if (progress.registered) throw new RegistrationIncompleteError("registered");
+      throw error;
+    }
     this.runtime.lockChannel?.postMessage("session");
     this.actions().syncInBackground();
   };
@@ -95,8 +125,14 @@ export class VaultCreation {
     }
   }
 
-  private async registerNewVault(recoveryKey: string, passkeyName?: string, accountLabel?: string) {
+  private async registerNewVault(
+    recoveryKey: string,
+    passkeyName?: string,
+    accountLabel?: string,
+    control?: RegistrationControl,
+  ) {
     const initial = await setupVault(recoveryKey);
+    let registered = false;
     try {
       const sealedVak = await sealRuntimeVak(initial.vakBytes, 1);
       const prfState = { enabled: false };
@@ -125,7 +161,9 @@ export class VaultCreation {
           };
         },
         passkeyName,
+        { kind: "new-vault", ...control },
       );
+      registered = true;
       if (session.userId !== initial.bundle.id || !session.approved)
         throw new Error("登録したアカウントを確認できませんでした");
       const localPasskey = prfState.enabled
@@ -143,6 +181,7 @@ export class VaultCreation {
       };
     } catch (error) {
       initial.keys.clear();
+      if (registered) throw new RegistrationIncompleteError("registered");
       throw error;
     } finally {
       initial.vakBytes.fill(0);
@@ -240,6 +279,37 @@ export class VaultCreation {
     return result.recoveryKey;
   }
 
+  private async openCreationStore(accountId: string) {
+    if (this.runtime.store) return { store: this.runtime.store };
+    const existedBefore = await accountStoreExists(accountId);
+    const store = await this.runtime.openStore(accountId);
+    return {
+      store,
+      openedNewStore: store,
+      createdNewDbId: existedBefore ? undefined : accountId,
+    };
+  }
+
+  private async cleanupFailedCreation(
+    epoch: number,
+    lockLease: EditorLockLease | null,
+    state: {
+      createdKeys?: Unlocked;
+      page?: PageDocument;
+      openedNewStore?: LocalStore;
+      createdNewDbId?: string;
+    },
+  ) {
+    state.createdKeys?.clear();
+    state.page?.doc.destroy();
+    if (state.openedNewStore && this.runtime.store === state.openedNewStore)
+      this.runtime.closeStore();
+    if (state.createdNewDbId && this.actions().holdsEditorLock(lockLease))
+      await deleteAccountStore(state.createdNewDbId).catch(() => {});
+    if (epoch === this.runtime.lockGeneration && lockLease)
+      await this.actions().releaseEditor(lockLease.owner);
+  }
+
   private async createInitialVault(
     prepare: () => Promise<{
       bundle: KeyBundle;
@@ -254,56 +324,57 @@ export class VaultCreation {
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
-    await this.actions().acquireEditor(epoch);
-    let createdKeys: Unlocked | undefined;
-    let page: PageDocument | undefined;
-    let openedNewId: string | undefined;
-    try {
-      await this.ensureNoExistingVault(epoch);
-      const result = await prepare();
-      createdKeys = result.keys;
-      this.actions().assertNotLocked(epoch);
-      const hadStore = Boolean(this.runtime.store);
-      const store = this.runtime.store ?? (await this.runtime.openStore(result.bundle.id));
-      if (!hadStore) openedNewId = result.bundle.id;
-      this.runtime.crdt = await import("@/application/pages/page-crdt.client");
-      const workspaces = await this.actions().workspaceState(
-        result.bundle,
-        result.keys,
-        await this.actions().cachedWorkspaces(store),
-        { store },
-      );
-      const welcome = createWelcomePage();
-      const crdt = requireValue(this.runtime.crdt);
-      page = crdt.loadPage(welcome, welcome.id);
-      const vault = result.bundle.vaults[0];
-      const encrypted = await encryptPage(
-        requireValue(result.keys.get(vault.id)),
-        { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
-        crdt.snapshotPage(page),
-      );
-      this.actions().assertNotLocked(epoch);
-      await this.persistCreatedVault({
-        store,
-        bundle: result.bundle,
-        encrypted,
-        session: result.session,
-        devicePair: result.devicePair,
-        localPasskey: result.localPasskey,
-        accountLabel: result.accountLabel,
-      });
-      this.actions().assertNotLocked(epoch);
-      return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
-    } catch (error) {
-      createdKeys?.clear();
-      page?.doc.destroy();
-      if (openedNewId) {
-        this.runtime.closeStore();
-        await deleteAccountStore(openedNewId).catch(() => {});
+    return this.actions().runLifecycleTransition(epoch, async () => {
+      const lockLease = await this.actions().acquireEditor(epoch);
+      const state: {
+        createdKeys?: Unlocked;
+        page?: PageDocument;
+        openedNewStore?: LocalStore;
+        createdNewDbId?: string;
+      } = {};
+      let enteredStorage = false;
+      try {
+        await this.ensureNoExistingVault(epoch);
+        const result = await prepare();
+        state.createdKeys = result.keys;
+        this.actions().assertNotLocked(epoch);
+        enteredStorage = true;
+        return await this.runtime.trackStorageWork(async () => {
+          try {
+            const target = await this.openCreationStore(result.bundle.id);
+            state.openedNewStore = target.openedNewStore;
+            state.createdNewDbId = target.createdNewDbId;
+            this.runtime.crdt = await import("@/application/pages/page-crdt.client");
+            const workspaces = await this.actions().workspaceState(
+              result.bundle,
+              result.keys,
+              await this.actions().cachedWorkspaces(target.store),
+              { store: target.store },
+            );
+            const welcome = createWelcomePage();
+            const crdt = requireValue(this.runtime.crdt);
+            const page = crdt.loadPage(welcome, welcome.id);
+            state.page = page;
+            const vault = result.bundle.vaults[0];
+            const encrypted = await encryptPage(
+              requireValue(result.keys.get(vault.id)),
+              { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
+              crdt.snapshotPage(page),
+            );
+            this.actions().assertNotLocked(epoch);
+            await this.persistCreatedVault({ store: target.store, encrypted, ...result });
+            this.actions().assertNotLocked(epoch);
+            return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
+          } catch (error) {
+            await this.cleanupFailedCreation(epoch, lockLease, state);
+            throw error;
+          }
+        });
+      } catch (error) {
+        if (!enteredStorage) await this.cleanupFailedCreation(epoch, lockLease, state);
+        throw error;
       }
-      if (epoch === this.runtime.lockGeneration) this.actions().releaseEditor();
-      throw error;
-    }
+    });
   }
 }
 

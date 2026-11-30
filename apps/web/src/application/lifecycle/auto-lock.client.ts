@@ -1,5 +1,5 @@
 export const AUTO_LOCK_STORAGE_KEY = "veylo-auto-lock-minutes";
-export const AUTO_LOCK_EVENT = "veylo:auto-lock-changed";
+const AUTO_LOCK_EVENT = "veylo:auto-lock-changed";
 export const AUTO_LOCK_MINUTES = [5, 15, 30] as const;
 export type AutoLockMinutes = (typeof AUTO_LOCK_MINUTES)[number];
 export const DEFAULT_AUTO_LOCK_MINUTES: AutoLockMinutes = 5;

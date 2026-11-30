@@ -1,9 +1,11 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type SubmitEvent, type ComponentProps, useState } from "react";
 import { assertBackupSize } from "@/application/backup/backup.client";
 import { restore } from "@/application/vault.client";
-import { Field, Modal } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { type PanelFocus } from "@/ui/panel";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Modal } from "@/ui/vault-dialog.client";
 function useRestoreDialogModel({ close }: { close: () => void }) {
   const { busy, perform } = useAsyncAction();
   const [recoveryKey, setRecoveryKey] = useState("");
@@ -33,12 +35,18 @@ function useRestoreDialogModel({ close }: { close: () => void }) {
     busy,
   };
 }
-export default function RestoreDialog({ close }: { close: () => void }) {
+export default function RestoreDialog({
+  close,
+  finalFocus,
+}: {
+  close: () => void;
+  finalFocus?: PanelFocus;
+}) {
   const { handleSubmit, handleChange, recoveryKey, handleChange2, busy } = useRestoreDialogModel({
     close,
   });
   return (
-    <Modal title="暗号化バックアップから復元" close={close}>
+    <Modal title="暗号化バックアップから復元" close={close} finalFocus={finalFocus}>
       <p>
         バックアップを検証し、まだ存在しないアイテムを追加します。現在の編集内容は保持されます。
       </p>
@@ -56,7 +64,7 @@ export default function RestoreDialog({ close }: { close: () => void }) {
             disabled={busy}
           />
         </Field>
-        <Button label="検証して復元" type="submit" variant="primary" isLoading={busy} />
+        <Button label="検証して復元" type="submit" variant="primary" busy={busy} />
       </form>
     </Modal>
   );

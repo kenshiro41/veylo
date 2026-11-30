@@ -1,0 +1,53 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  background: #0f172a50;
+  backdrop-filter: blur(3px);
+}
+
+.dialog {
+  position: fixed;
+  z-index: calc(var(--layer-modal) + 1);
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(92vw, 560px);
+  max-height: calc(100dvh - 32px);
+  padding: clamp(20px, 3vw, 32px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 20px 80px #0002;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+:where(.dialog h2) {
+  font-size: 18px;
+  font-weight: 500;
+  margin: 0;
+}
+
+:where(.dialog h3) {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+:where(.dialog p, .dialog output) {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.9;
+  color: var(--muted);
+  margin: 0 0 var(--space-4);
+}

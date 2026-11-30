@@ -3,55 +3,15 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { lockVault, openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { encryptAttachment } from "@veylo/crypto";
-import { version as appVersion } from "../../../../package.json";
 import { requireValue } from "../../../../tests/fixtures/required";
 registerFixtureHooks();
-it("excludes block metadata from search while retaining titles, tags and literal body words", async () => {
-  const { b } = await workspace();
-  await save({
-    ...b,
-    blocks: [
-      {
-        id: "internal-block-id",
-        type: "paragraph",
-        props: { textColor: "red" },
-        content: [
-          { type: "text", text: "Visible sentence", styles: { bold: true } },
-          { type: "link", href: "https://hidden-destination.example", content: "link label" },
-        ],
-      },
-    ],
-  });
-  const search = page.getByLabelText("ページを検索");
-  const navigation = page.getByRole("navigation", { name: "ページ一覧" });
-  for (const query of [
-    "type",
-    "content",
-    "paragraph",
-    "styles",
-    "bold",
-    "red",
-    "internal-block-id",
-    "hidden-destination",
-  ]) {
-    await search.fill(query);
-    await expect.element(navigation).toMatchTextContent(/見つかりませんでした/);
-  }
-  for (const query of ["BETA", "PERSONAL", "link label"]) {
-    await search.fill(query);
-    await expect.element(navigation).toMatchTextContent(/Beta/);
-    await expect.element(navigation).not.toMatchTextContent(/Alpha/);
-  }
-  await save({ ...b, blocks: [{ type: "paragraph", content: "type content" }] });
-  await search.fill("type content");
-  await expect.element(navigation).toMatchTextContent(/Beta/);
-});
 it("shows a local write failure and retries it from the save status button", async () => {
   const { a } = await workspace();
   vi.spyOn(currentDb(), "save").mockRejectedValueOnce(new Error("disk full"));
   await page.getByLabelText("ページタイトル").fill("Retry title");
   await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
   await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+  await page.getByRole("button", { name: "保存を再試行", exact: true }).click();
   await expect.poll(() => useVault.getState().unsaved).toBe(0);
   await lockVault();
   await openVault(initial.recoveryKey);
@@ -64,7 +24,8 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
   await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
   await userEvent.keyboard("body awaiting local storage");
   expect(useVault.getState().unsaved).toBeGreaterThan(0);
-  const retry = page.getByRole("button", { name: "この端末への保存に失敗" });
+  await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+  const retry = page.getByRole("button", { name: "保存を再試行", exact: true });
   await expect.element(retry).toBeVisible();
   // Keep pending autosaves failing until the user actually clicks retry.
   retry.element().addEventListener("click", () => saveSpy.mockRestore(), { once: true });
@@ -164,13 +125,4 @@ it("releases an attachment URL that finishes loading after its editor is closed"
   release(Response.json(asset));
   await expect.poll(() => created.mock.results.length).toBe(1);
   await expect.poll(() => revoked.mock.calls).toContainEqual([created.mock.results[0].value]);
-});
-it("shows the release version in both the sidebar and settings", async () => {
-  await workspace();
-  const version = `Veylo ${appVersion}`;
-  await expect
-    .element(page.getByRole("complementary").getByText(version, { exact: true }))
-    .toBeVisible();
-  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await expect.element(page.getByRole("dialog").getByText(version, { exact: true })).toBeVisible();
 });

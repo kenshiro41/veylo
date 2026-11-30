@@ -3,18 +3,19 @@ import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   formatApprovalRequest,
   prepareApprovalRequest,
 } from "@/application/devices/device-trust.client";
 import { closeAccountStore, openAccountStore, useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
-import DeviceSettings, {
+import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-} from "@/ui/devices/devices.client";
+} from "@/ui/devices/device-approval.client";
+import DeviceSettings from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import {
@@ -44,7 +45,7 @@ const fetch = vi.fn<typeof globalThis.fetch>();
 
 beforeEach(async () => {
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   queryClient = createQueryClient();
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
@@ -58,7 +59,7 @@ afterEach(async () => {
   queryClient.clear();
   container.remove();
   closeAccountStore();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await deleteAllAccountStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -295,7 +296,55 @@ it("renders the in-app approval banner and clears the request when the selected 
     }),
   );
   await expect.element(approveButton).toBeEnabled();
-  await page.getByRole("button", { name: /Linux · Firefox/ }).click();
+
+  const picker = page.getByRole("group", { name: "承認待ちの端末" });
+  const first = picker.getByRole("radio", { name: /macOS · Safari/ });
+  const second = picker.getByRole("radio", { name: /Linux · Firefox/ });
+  await expect.element(first).toBeChecked();
+  await expect.element(second).not.toBeChecked();
+  await first.click();
+  await expect.element(request).not.toHaveValue("");
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(second).toHaveFocus();
+  await expect.element(second).toBeChecked();
+  await expect.element(first).not.toBeChecked();
+  await expect.element(request).toHaveValue("");
+  await expect.element(approveButton).toBeDisabled();
+
+  await first.click();
+  await second.click();
+  await expect.element(second).toBeChecked();
+  expect(fetch).not.toHaveBeenCalled();
+
+  await request.fill(
+    formatApprovalRequest({
+      userId: synced.bundle.id,
+      deviceId: pending1Id,
+      fingerprint: pending1Pair.fingerprint,
+      nonce: "B".repeat(43),
+    }),
+  );
+  await approveButton.click();
+  await expect
+    .element(page.getByText("承認リクエストがこのアカウントまたは端末と一致しません").first())
+    .toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+
+  const rotatedPair = await generateDeviceKeyPair(pending2Id);
+  const rotated = {
+    ...pending2,
+    signPublicKey: rotatedPair.signPublicKey,
+    encryptPublicKey: rotatedPair.encryptPublicKey,
+    keyFingerprint: rotatedPair.fingerprint,
+  };
+  renderWithQuery(
+    createElement(PendingApprovalModal, {
+      pendingDevices: [pending1, rotated],
+      isLoading: false,
+      close: vi.fn(),
+    }),
+  );
+  await expect.element(second).toBeChecked();
   await expect.element(request).toHaveValue("");
   await expect.element(approveButton).toBeDisabled();
 
@@ -310,6 +359,28 @@ it("renders the in-app approval banner and clears the request when the selected 
   await page.getByRole("button", { name: "拒否", exact: true }).click();
   await expect.element(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
   expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pending2Id}/reject`)).toBe(true);
+  expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pending1Id}/reject`)).toBe(false);
+
+  renderWithQuery(
+    createElement(PendingApprovalModal, {
+      pendingDevices: [pending1],
+      isLoading: false,
+      close: vi.fn(),
+    }),
+  );
+  await expect.element(picker).not.toBeInTheDocument();
+  await expect.element(page.getByText(pending1.name, { exact: true })).toBeVisible();
+  await expect.element(request).toHaveValue("");
+
+  renderWithQuery(
+    createElement(PendingApprovalModal, {
+      pendingDevices: [],
+      isLoading: false,
+      close: vi.fn(),
+    }),
+  );
+  await expect.element(page.getByText("承認待ちの端末はありません。")).toBeVisible();
+  await expect.element(approveButton).not.toBeInTheDocument();
 });
 
 it("keeps pending device unchanged when Passkey reauthentication is cancelled", async () => {

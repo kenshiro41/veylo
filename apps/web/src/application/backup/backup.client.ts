@@ -1,8 +1,13 @@
 import * as v from "valibot";
+import { assertNoUnappliedKeyState } from "@/application/account/key-state.client";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
+import {
+  PENDING_ROTATION_KEY,
+  parsePendingRotation,
+} from "@/application/lifecycle/pending-rotation.client";
 import { itemSchema } from "@veylo/core";
 import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
 import {
@@ -13,7 +18,12 @@ import {
   workspaceSchema,
   navigationEventSchema,
 } from "@veylo/shared";
-import { type LocalStore, type LocalItem, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
+import {
+  type LocalStore,
+  type LocalItem,
+  QUARANTINED_ATTACHMENT_PREFIX,
+  withHistoryOrder,
+} from "@veylo/storage";
 
 export const BACKUP_LIMIT_MIB = 64;
 
@@ -198,26 +208,33 @@ async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"
     value: [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))],
   });
 }
+async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
+  const existing = await db.bundle();
+  assertNoUnappliedKeyState({
+    pendingKeys: (await db.meta.get("pendingKeys"))?.value,
+    pendingRotation: parsePendingRotation((await db.meta.get(PENDING_ROTATION_KEY))?.value),
+  });
+  const userId = (await db.meta.get("userId"))?.value;
+  if (userId && userId !== bundle.id)
+    throw new Error(
+      "このバックアップは別のアカウントのものです。新しいブラウザプロファイルで復元してください",
+    );
+  assertCompatible(existing, bundle);
+  if (!existing) await db.meta.put({ key: "bundle", value: bundle });
+}
 export async function restoreMissing(db: LocalStore, data: Backup) {
   await db.transaction(
     "rw",
     [db.meta, db.items, db.queue, db.revisions, db.attachments],
     async () => {
-      const existing = await db.bundle();
-      const userId = (await db.meta.get("userId"))?.value;
-      if (userId && userId !== data.bundle.id)
-        throw new Error(
-          "このバックアップは別のアカウントのものです。新しいブラウザプロファイルで復元してください",
-        );
-      assertCompatible(existing, data.bundle);
-      if (!existing) await db.meta.put({ key: "bundle", value: data.bundle });
+      await assertRestoreTargetMeta(db, data.bundle);
       await restoreWorkspaces(db, data.workspaces);
       for (const item of data.items)
         if (!(await db.items.get(item.id))) {
-          await db.items.put({ id: item.id, item, version: 0 });
+          await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
           if (isBackupPage(data, item.vaultId))
             await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
-          await db.revisions.put({ id: item.revisionId, itemId: item.id, item });
+          await db.revisions.put(withHistoryOrder({ id: item.revisionId, itemId: item.id, item }));
         }
       for (const asset of data.attachments)
         if (!(await db.attachments.get(asset.id))) {

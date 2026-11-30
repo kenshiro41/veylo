@@ -1,7 +1,6 @@
 import {
   type Request as WorkerRequest,
   type Response as WorkerResponse,
-  type WebSocket,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
 import * as v from "valibot";
@@ -35,14 +34,14 @@ const deviceConnectionSchema = checkedObject({
 
 export type DeviceConnection = v.InferOutput<typeof deviceConnectionSchema>;
 
-export const deviceRoomNotificationSchema = checkedObject({
+const deviceRoomNotificationSchema = checkedObject({
   userId: idSchema,
   event: v.picklist(["pending", "approved", "rejected", "revoked", "recovered"]),
   targetDeviceId: v.optional(idSchema),
   revokeOtherDevices: v.optional(v.boolean()),
 });
 
-export type DeviceRoomNotification = v.InferOutput<typeof deviceRoomNotificationSchema>;
+type DeviceRoomNotification = v.InferOutput<typeof deviceRoomNotificationSchema>;
 
 export function isDeviceRoomRequest(request: { url: string }): boolean {
   return new URL(request.url).pathname === deviceRoomPath;
@@ -342,7 +341,7 @@ export async function handleDeviceRoomMessage(
 const DEVICE_NOTIFY_MAX_ATTEMPTS = 3;
 const DEVICE_NOTIFY_BASE_DELAY_MS = 150;
 
-export type NotifyDeviceRoomOptions = {
+type NotifyDeviceRoomOptions = {
   maxAttempts?: number;
   delay?: (ms: number) => Promise<void>;
 };
@@ -395,5 +394,3 @@ export async function notifyDeviceRoom(
   }
   return false;
 }
-
-export type { WebSocket };

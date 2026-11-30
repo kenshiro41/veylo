@@ -21,14 +21,18 @@ function accessiblePage(requested: string, workspaceId: string, workspaces: { id
     workspaces.some((workspace) => workspace.id === workspaceId)
   );
 }
-function locationTarget(location: { pathname: string; hash: string }, fallback: string) {
+function locationTarget(location: { pathname: string; hash: string }) {
   const { pathname, hash } = location;
   const match = /^\/([^/]+)\/pages\/([^/]+)\/?$/.exec(pathname);
-  return {
-    pathname,
-    workspaceId: match?.[1] ?? fallback,
-    requested: pathname === "/" ? new URLSearchParams(hash.slice(1)).get("page") : match?.[2],
-  };
+  if (pathname === "/") {
+    return {
+      pathname,
+      workspaceId: null,
+      requested: new URLSearchParams(hash.slice(1)).get("page"),
+    };
+  }
+  if (match) return { pathname, workspaceId: match[1], requested: match[2] };
+  return null;
 }
 export function usePageNavigation() {
   const router = useRouter();
@@ -81,11 +85,11 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const followCurrentLocation = () => {
     const state = useVault.getState();
     if (state.phase !== "open" || !state.workspaceId) return;
-    const { pathname, workspaceId, requested } = locationTarget(
-      router.history.location,
-      state.workspaceId,
-    );
+    const target = locationTarget(router.history.location);
     window.dispatchEvent(new Event("veylo:flush"));
+    if (!target) return;
+    const { pathname, requested } = target;
+    const workspaceId = target.workspaceId ?? state.workspaceId;
     if (!requested) {
       selectDefaultPage(state, workspaceId, router.history);
       return;
@@ -112,6 +116,7 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const followLocation = async () => {
     if (following) {
       again = true;
+      window.dispatchEvent(new Event("veylo:flush"));
       return;
     }
     following = true;
@@ -130,7 +135,11 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const unlisten = router.history.subscribe(() => {
     followLocation().catch(report);
   });
-  const unsubscribe = useVault.subscribe((state, previous) => {
+  let last = useVault.getState();
+  const unsubscribe = useVault.subscribe((state) => {
+    const previous = last;
+    last = state;
+    if (!locationTarget(router.history.location)) return;
     handleVaultNavigationChange({
       history: router.history,
       state,
@@ -138,6 +147,7 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
       following,
       followLocation,
     });
+    last = useVault.getState();
   });
   followLocation().catch(report);
   return () => {

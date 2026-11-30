@@ -27,15 +27,11 @@ const beforeEachFixture2 = async () => {
   await deleteAllAccountStores();
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);
-  useVault.setState(
-    {
-      ...useVault.getInitialState(),
-      phase: "setup",
-      accountId: initial.bundle.id,
-      hasLocalVault: true,
-    },
-    true,
-  );
+  useVault.reset({
+    phase: "setup",
+    accountId: initial.bundle.id,
+    hasLocalVault: true,
+  });
   await store.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(initial.recoveryKey);
 };
@@ -47,7 +43,7 @@ const afterEachFixture3 = async () => {
   } finally {
     closeAccountStore();
     await deleteAllAccountStores();
-    useVault.setState(useVault.getInitialState(), true);
+    useVault.reset();
   }
 };
 export function mockApi(
