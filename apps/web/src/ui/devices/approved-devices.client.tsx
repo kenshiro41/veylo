@@ -83,6 +83,28 @@ function useDeviceSettingsQueries(userId?: string, currentDeviceId?: string) {
   return { settingsQuery, approveMutation, rejectMutation, revokeMutation };
 }
 
+function pendingResolutionActions(
+  data: Awaited<ReturnType<typeof loadDeviceSettings>>,
+  perform: ReturnType<typeof useAsyncAction>["perform"],
+  reload: () => Promise<unknown>,
+) {
+  const unresolved = data.pendingPins.filter(
+    ({ id }) =>
+      !data.devices.some(
+        (device) =>
+          device.id === id && (device.status === "approved" || device.status === "pending"),
+      ),
+  );
+  return unresolved.map(({ id }) => ({
+    id,
+    reject: () =>
+      perform(async () => {
+        await rejectDevice(id, true);
+        await reload();
+      }, "未確定の端末承認を取り消しました。鍵を更新してください"),
+  }));
+}
+
 function useApprovedDevicesModel({
   close,
   perform,
@@ -109,6 +131,10 @@ function useApprovedDevicesModel({
   const changeApprovalInput = (event: ChangeEvent<HTMLTextAreaElement>) =>
     setApprovalInput(event.target.value);
   const clearApprovalInput = () => setApprovalInput("");
+  const refreshDevices = async () => {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot, refetchType: "none" });
+    await settingsQuery.refetch({ throwOnError: true });
+  };
   const rows = data.devices.map((device) => {
     const canApprove =
       request &&
@@ -128,11 +154,7 @@ function useApprovedDevicesModel({
               close();
               return;
             }
-            await queryClient.invalidateQueries({
-              queryKey: queryKeys.devicesRoot,
-              refetchType: "none",
-            });
-            await settingsQuery.refetch({ throwOnError: true });
+            await refreshDevices();
           },
           "端末を更新しました",
           clearApprovalInput,
@@ -141,32 +163,14 @@ function useApprovedDevicesModel({
         perform(
           async () => {
             await rejectMutation.mutateAsync(device.id);
-            await queryClient.invalidateQueries({
-              queryKey: queryKeys.devicesRoot,
-              refetchType: "none",
-            });
-            await settingsQuery.refetch({ throwOnError: true });
+            await refreshDevices();
           },
           "端末の承認を拒否しました",
           clearApprovalInput,
         ),
     };
   });
-  const unresolved = data.pendingPins.filter(
-    ({ id }) =>
-      !data.devices.some(
-        (device) =>
-          device.id === id && (device.status === "approved" || device.status === "pending"),
-      ),
-  );
-  const localReject = unresolved.map(({ id }) => ({
-    id,
-    reject: () =>
-      perform(async () => {
-        await rejectDevice(id, true);
-        await settingsQuery.refetch({ throwOnError: true });
-      }, "未確定の端末承認を取り消しました。鍵を更新してください"),
-  }));
+  const localReject = pendingResolutionActions(data, perform, refreshDevices);
   return {
     localReject,
     currentDeviceId,
@@ -223,6 +227,38 @@ function DeviceRow({
   );
 }
 
+function hasOtherActiveDevice(devices: Device[], currentDeviceId?: string) {
+  return devices.some(
+    (device) =>
+      device.id !== currentDeviceId &&
+      (device.status === "pending" || device.status === "approved"),
+  );
+}
+
+function UncertainApprovals({
+  hasPending,
+  actions: localReject,
+}: {
+  hasPending: boolean;
+  actions: ReturnType<typeof pendingResolutionActions>;
+}) {
+  return (
+    <>
+      {hasPending && (
+        <p>
+          未確定の端末承認があります。承認済み端末は公開鍵を直接照合して確定し、不要な端末は拒否・失効して鍵を更新してください。
+        </p>
+      )}
+      {localReject.map(({ id, reject }) => (
+        <div key={id} className={styles.actionsCompact}>
+          <span>{id.slice(0, 8)} · 未確定の端末承認</span>
+          <Button label="未確定の承認を取り消す" onClick={reject} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function ApprovedDevices({
   close,
   busy,
@@ -274,23 +310,9 @@ export function ApprovedDevices({
       <PasskeySettings registerSpare={registerSpare} busy={busy} />
       <SectionHeading meta={`有効なセッション ${data.sessionCount}件`}>登録端末</SectionHeading>
       <ApprovalCamera />
-      {data.pendingPins.length > 0 && (
-        <p>
-          未確定の端末承認があります。承認済み端末は公開鍵を直接照合して確定し、不要な端末は拒否・失効して鍵を更新してください。
-        </p>
-      )}
-      {localReject.map(({ id, reject }) => (
-        <div key={id} className={styles.actionsCompact}>
-          <span>{id.slice(0, 8)} · 未確定の端末承認</span>
-          <Button label="未確定の承認を取り消す" onClick={reject} />
-        </div>
-      ))}
+      <UncertainApprovals hasPending={data.pendingPins.length > 0} actions={localReject} />
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
-      {data.devices.some(
-        (device) =>
-          device.id !== currentDeviceId &&
-          (device.status === "pending" || device.status === "approved"),
-      ) && (
+      {hasOtherActiveDevice(data.devices, currentDeviceId) && (
         <Field label="承認リクエスト">
           <textarea
             value={approvalInput}

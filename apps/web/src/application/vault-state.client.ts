@@ -1,6 +1,9 @@
 import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
-import { ApprovalSecretOwner, incomingApproval } from "@/application/devices/approval-secret.client";
+import {
+  ApprovalSecretOwner,
+  incomingApproval,
+} from "@/application/devices/approval-secret.client";
 import { type ActiveOobApproval } from "@/application/devices/device-oob.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";

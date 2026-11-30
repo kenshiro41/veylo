@@ -18,7 +18,6 @@ import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
 
 function usePendingDeviceApproval() {
-  const session = useVault((state) => state.session);
   const request = useVault((state) => state.approvalRequest);
   const [confirmation, setConfirmation] = useState("");
   const { busy, message, perform } = useAsyncAction();
@@ -35,15 +34,14 @@ function usePendingDeviceApproval() {
   };
   const changeConfirmation = (event: ChangeEvent<HTMLTextAreaElement>) =>
     setConfirmation(event.target.value);
-  return { session, confirmation, changeConfirmation, token, busy, message, copy, renew, submit };
+  return { confirmation, changeConfirmation, token, busy, message, copy, renew, submit };
 }
 
-export function PendingDeviceApproval() {
-  const { session, confirmation, changeConfirmation, token, busy, message, copy, renew, submit } =
+function ManualDeviceApproval() {
+  const { confirmation, changeConfirmation, token, busy, message, copy, renew, submit } =
     usePendingDeviceApproval();
   return (
     <>
-      <OobApprovalRequest />
       <p>承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。</p>
       <Button label="承認リンクをコピー" onClick={copy} busy={busy} disabled={!token} />
       {message && <Notice variant="success">{message}</Notice>}
@@ -75,6 +73,17 @@ export function PendingDeviceApproval() {
           <Button label="承認リンクを作り直す" onClick={renew} busy={busy} disabled={!token} />
         </div>
       </form>
+    </>
+  );
+}
+
+export function PendingDeviceApproval() {
+  const session = useVault((state) => state.session);
+  const request = useVault((state) => state.approvalRequest);
+  return (
+    <>
+      <OobApprovalRequest />
+      {request?.method !== "oob" && <ManualDeviceApproval />}
       {session?.hasRecoveryKey && !session.approved && <PendingDeviceRecovery />}
     </>
   );

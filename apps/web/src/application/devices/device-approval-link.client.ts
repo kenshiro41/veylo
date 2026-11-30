@@ -69,9 +69,14 @@ export function subscribeReceivedApprovalLink(next: LinkReceiver) {
 }
 
 function publish(payload: OobApprovalPayload) {
-  const requestId = receiveApprovalPayload(payload);
-  if (receiver) receiver(requestId);
-  else pendingId = requestId;
+  try {
+    const requestId = receiveApprovalPayload(payload);
+    if (receiver) receiver(requestId);
+    else pendingId = requestId;
+  } catch {
+    incomingApproval.clear();
+    pendingId = undefined;
+  }
 }
 
 export function installApprovalLinkBoundary(onBlocked: () => void) {
@@ -87,12 +92,16 @@ export function installApprovalLinkBoundary(onBlocked: () => void) {
       blocked = true;
       event?.stopImmediatePropagation();
       clearReceivedApprovalLink();
+      incomingApproval.clear();
       onBlocked();
     }
   };
   receive();
   window.addEventListener("popstate", receive, true);
   window.addEventListener("hashchange", receive, true);
-  window.addEventListener("pagehide", clearReceivedApprovalLink);
+  window.addEventListener("pagehide", () => {
+    clearReceivedApprovalLink();
+    incomingApproval.clear();
+  });
   return () => blocked;
 }

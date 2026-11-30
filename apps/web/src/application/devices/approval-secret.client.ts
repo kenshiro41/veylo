@@ -44,6 +44,14 @@ export class ApprovalSecretOwner<T extends ApprovalSecret> {
 export const incomingApproval = new ApprovalSecretOwner<ApprovalSecret>();
 
 export function receiveApprovalPayload(payload: OobApprovalPayload) {
+  const active = incomingApproval.current();
+  if (active?.payload.requestId === payload.requestId) {
+    if (active.payload.secret !== payload.secret) {
+      incomingApproval.clear(payload.requestId);
+      throw new Error("承認情報が一致しません");
+    }
+    return payload.requestId;
+  }
   incomingApproval.publish({ payload, deadline: performance.now() + approvalLifetimeMs });
   return payload.requestId;
 }

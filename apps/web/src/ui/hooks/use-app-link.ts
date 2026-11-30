@@ -15,7 +15,7 @@ export function useAppLink() {
     let prior = useVault.getState().session;
     const unsubscribeAccount = useVault.subscribe((state) => {
       const current = state.session;
-      if (prior && (prior.userId !== current?.userId || prior.deviceId !== current?.deviceId)) {
+      if (prior && (prior.userId !== current?.userId || prior.deviceId !== current.deviceId)) {
         incomingApproval.clear();
         setLink((currentLink) => currentLink?.kind === "oob-approval" ? null : currentLink);
       }

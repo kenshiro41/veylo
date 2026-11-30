@@ -20,6 +20,7 @@ import {
   loadDeviceTrust,
   rememberRevokedDevices,
   saveDevicePin,
+  stageDeviceApprovalPin,
 } from "@/application/devices/device-trust.client";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
@@ -1819,3 +1820,34 @@ it.each([false, true])(
     await expect(confirmDeviceApproval(confirmation)).rejects.toThrow("確認済み");
   },
 );
+
+it("rotates after direct pairing resolves an uncertain approval while retaining the peer as a recipient", async () => {
+  const dev1 = crypto.randomUUID();
+  const dev2 = crypto.randomUUID();
+  const peer = await generateDeviceKeyPair(dev2);
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(dev1);
+  vi.stubGlobal("fetch", createCloudStub(state));
+  passkey.authentication.mockResolvedValue((await prfPasskey("registration-response")).assertion);
+  await createSyncedVault(recovery);
+  const self = deviceRow(
+    dev1,
+    "Dev1",
+    "approved",
+    requireValue(await loadDeviceIdentity(currentDb())),
+  );
+  const other = deviceRow(dev2, "Dev2", "approved", peer);
+  state.devices = [self, other];
+  await stageDeviceApprovalPin(currentDb(), state.bundle.id, devicePin(peer));
+  await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
+  await pinPeerDevice([state.bundle.id, dev2, peer.signPublicKey, peer.encryptPublicKey].join("."));
+  const recipients = await rotationRecipients();
+  expect(recipients.recipients.map(({ id }) => id)).toContain(dev2);
+  state.devices = [self];
+  await expect(rotate(state.bundle.vaults[0].id, recovery, recipients)).rejects.toThrow(
+    "配布先が一致しません",
+  );
+  state.devices = [self, other];
+  await rotate(state.bundle.vaults[0].id, recovery, await rotationRecipients());
+  expect(state.grants.get(dev2)?.accessKeyVersion).toBe(2);
+});

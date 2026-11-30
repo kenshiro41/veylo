@@ -23,7 +23,7 @@ function qrImage(payload: OobApprovalPayload) {
 function useOobRequest() {
   const payload = useSelector(runtime.oobApprovalOwner.store, (value) => value?.payload);
   const request = useVault((state) => state.approvalRequest);
-  const { busy, perform } = useAsyncAction();
+  const { busy, message, perform } = useAsyncAction();
   const active =
     payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
   const start = () => perform(startOobApproval);
@@ -35,11 +35,11 @@ function useOobRequest() {
       throw new Error("承認リクエストの有効期限が切れました");
     await navigator.clipboard.writeText(formatOobApprovalPayload(location.origin, current.payload));
   }, "承認リンクをコピーしました");
-  return { active, busy, start, confirm, cancel, copyLink };
+  return { active, busy, message, start, confirm, cancel, copyLink };
 }
 
 export function OobApprovalRequest() {
-  const { active, busy, start, confirm, cancel, copyLink } = useOobRequest();
+  const { active, busy, message, start, confirm, cancel, copyLink } = useOobRequest();
   return (
     <>
       {active ? (
@@ -52,6 +52,7 @@ export function OobApprovalRequest() {
       ) : (
         <Notice>承認済み端末でQRコードを読み取ってこの端末を承認できます。</Notice>
       )}
+      {message && <Notice variant="success">{message}</Notice>}
       <Button
         label={active ? "QRコードを作り直す" : "承認QRコードを表示"}
         busy={busy}
