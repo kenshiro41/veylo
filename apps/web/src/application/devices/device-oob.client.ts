@@ -109,7 +109,6 @@ export function startOobApproval(runtime: VaultRuntime) {
     assertCurrent();
     assertApprovalFresh(request, deadline);
     runtime.setOobApproval({ payload, request, deadline });
-    return payload;
   });
 }
 

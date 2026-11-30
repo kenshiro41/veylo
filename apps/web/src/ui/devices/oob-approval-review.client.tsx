@@ -25,15 +25,17 @@ function useApprovalTarget(requestId: string, userId: string | undefined) {
       const active = incomingApproval.current();
       if (
         active?.payload.requestId !== requestId ||
+        request.requestId !== requestId ||
         !(await verifyApprovalRequestMac(active.payload.secret, request, requestMac))
       )
         throw new Error("承認情報を照合できません");
-      if (owner.signal.aborted || incomingApproval.current() !== active) return;
+      owner.signal.throwIfAborted();
+      if (incomingApproval.current() !== active) return;
       incomingApproval.limit(
         requestId,
         performance.now() + Math.max(0, request.expiresAt - Date.now()),
       );
-      if (request.userId !== userId) throw new Error("別のアカウントの承認リクエストです");
+      if (request.issuedAt > Date.now() || request.userId !== userId) throw new Error("別のアカウントの承認リクエストです");
       const devices = await listDevicesAndRememberRevocations(userId, owner.signal);
       const device = devices.find(
         (row) =>
@@ -43,7 +45,10 @@ function useApprovalTarget(requestId: string, userId: string | undefined) {
       if (!owner.signal.aborted) setTarget(device ?? null);
     };
     load().catch(() => {
-      if (!owner.signal.aborted) setTarget(null);
+      if (!owner.signal.aborted) {
+        incomingApproval.clear(requestId);
+        setTarget(null);
+      }
     });
     return () => owner.abort();
   }, [requestId, userId]);

@@ -15,23 +15,26 @@ function useApprovalCamera() {
   const owner = useRef<AbortController | null>(null);
   const [scanning, setScanning] = useState(false);
   const requestId = useRef<string | undefined>(undefined);
+  const [selectedId, setSelectedId] = useState<string>();
   const received = useSelector(incomingApproval.store, (value) => value?.payload.requestId);
-  const active = received && received === requestId.current ? received : undefined;
+  const active = received && received === selectedId ? received : undefined;
   const [error, setError] = useState("");
   const stop = () => {
     owner.current?.abort();
     owner.current = null;
     setScanning(false);
-    incomingApproval.clear(requestId.current);
+    if (requestId.current) incomingApproval.clear(requestId.current);
     requestId.current = undefined;
+    setSelectedId(undefined);
   };
   useEffect(() => {
     const onLock = () => {
       owner.current?.abort();
       owner.current = null;
       setScanning(false);
-      incomingApproval.clear(requestId.current);
+      if (requestId.current) incomingApproval.clear(requestId.current);
       requestId.current = undefined;
+      setSelectedId(undefined);
     };
     window.addEventListener("veylo:locked", onLock);
     return () => {
@@ -51,6 +54,7 @@ function useApprovalCamera() {
       if (owner.current === operation && !operation.signal.aborted) {
         requestId.current = result.requestId;
         receiveApprovalPayload(result);
+        setSelectedId(result.requestId);
       }
     } catch {
       if (!operation.signal.aborted)

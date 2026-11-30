@@ -6,6 +6,7 @@ import {
 } from "@/application/account/passkeys.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { VaultAccountLogout } from "@/application/account/vault-account-logout.client";
+import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
   type ApprovalRequest,
@@ -62,6 +63,7 @@ export class VaultAccountSession {
       previous &&
       (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
     ) {
+      incomingApproval.clear();
       this.actions().resetSyncQueue();
     }
     set({
@@ -360,6 +362,7 @@ export class VaultAccountSession {
   };
 
   clearCloudSession = (approvalNotice?: string) => {
+    incomingApproval.clear();
     this.runtime.sessionGeneration++;
     this.runtime.clearOobApproval();
     this.runtime.approvalCheck = undefined;

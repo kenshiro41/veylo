@@ -17,7 +17,7 @@ export class ApprovalSecretOwner<T extends ApprovalSecret> {
     if (expected && this.store.state?.payload.requestId !== expected) return;
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.store.state) this.store.setState(() => undefined);
+    if (this.store.state) this.store.setState(() => {});
   }
 
   publish(value: T) {
@@ -30,7 +30,14 @@ export class ApprovalSecretOwner<T extends ApprovalSecret> {
   limit(requestId: string, deadline: number) {
     const current = this.current();
     if (current?.payload.requestId !== requestId) return;
-    if (deadline < current.deadline) this.publish({ ...current, deadline });
+    if (deadline >= current.deadline) return;
+    clearTimeout(this.timer);
+    if (deadline <= performance.now()) {
+      this.clear(requestId);
+      return;
+    }
+    this.store.setState(() => ({ ...current, deadline }));
+    this.timer = setTimeout(() => this.clear(requestId), Math.max(0, deadline - performance.now()));
   }
 }
 
