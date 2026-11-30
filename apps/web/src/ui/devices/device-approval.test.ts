@@ -10,11 +10,12 @@ import {
 } from "@/application/devices/device-trust.client";
 import { closeAccountStore, openAccountStore, useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
-import DeviceSettings, {
+import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-} from "@/ui/devices/devices.client";
+} from "@/ui/devices/device-approval.client";
+import DeviceSettings from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import {
