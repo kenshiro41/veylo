@@ -33,6 +33,12 @@ export class VaultPages {
       return;
     this.actions().failedSave(error);
   }
+  private rejectBeforeWrite(id: string, error: unknown) {
+    // Editor edits are dirty before submission; preflight failures must be visible too.
+    if (this.runtime.dirtyPages.has(id))
+      this.handleWriteFailure(this.runtime.generation, this.runtime.accountGeneration, error);
+    return Promise.reject(error);
+  }
   private ensureNewPageDocument(item: Item, previous: Item | undefined, deleted: boolean) {
     if (previous || deleted || this.runtime.pageDocuments.has(item.id)) return false;
     const page = requireValue(this.runtime.crdt).loadPage(item, item.id);
@@ -45,11 +51,15 @@ export class VaultPages {
     currentItem = structuredClone(currentItem);
     const state = useVault.getState();
     if (state.uncachedPages.has(currentItem.id))
-      throw new Error("ページ本文を読み込んでから編集してください");
+      return this.rejectBeforeWrite(
+        currentItem.id,
+        new Error("ページ本文を読み込んでから編集してください"),
+      );
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
-    if (!key || state.phase !== "open") throw new Error("保管庫はロックされています");
+    if (!key || state.phase !== "open")
+      return this.rejectBeforeWrite(currentItem.id, new Error("保管庫はロックされています"));
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const parsed = v.safeParse(itemSchema, currentItem);
@@ -107,10 +117,8 @@ export class VaultPages {
     write.catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
     return write;
   };
-  save = async (item: Item, deleted = false) => this.saveItem(item, deleted, false);
+  save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
-    const epoch = this.runtime.generation;
-    const accountEpoch = this.runtime.accountGeneration;
     try {
       const state = useVault.getState();
       if (state.phase !== "open") throw new Error("保管庫はロックされています");
@@ -122,9 +130,7 @@ export class VaultPages {
         false,
       );
     } catch (error) {
-      // Editor edits are dirty before submission; preflight failures must be visible too.
-      if (this.runtime.dirtyPages.has(id)) this.handleWriteFailure(epoch, accountEpoch, error);
-      return Promise.reject(error);
+      return this.rejectBeforeWrite(id, error);
     }
   };
   retryLocalSaves = async () => {
