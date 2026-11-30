@@ -12,6 +12,7 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
+import { ApprovalCamera } from "@/ui/devices/approval-camera.client";
 import { DeviceApprovalConfirmation, DevicePairing } from "@/ui/devices/device-approval.client";
 import { PasskeyMigration, PasskeySettings } from "@/ui/devices/passkeys-section.client";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -251,6 +252,7 @@ export function ApprovedDevices({
       <PasskeyMigration />
       <PasskeySettings registerSpare={registerSpare} busy={busy} />
       <SectionHeading meta={`${data.sessionCount}個の有効なセッション`}>登録端末</SectionHeading>
+      <ApprovalCamera />
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
       {data.devices.some(
         (device) =>

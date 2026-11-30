@@ -1,5 +1,6 @@
 import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
+import { type ActiveOobApproval } from "@/application/devices/device-oob.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
@@ -217,6 +218,8 @@ export class VaultRuntime {
   stopWatching?: () => void;
   deviceSocket: DeviceSocket | undefined;
   stopWatchingDevices?: () => void;
+  oobApproval?: ActiveOobApproval;
+  private oobApprovalTimer?: ReturnType<typeof setTimeout>;
   approvalCheck?: { epoch: number; promise: Promise<ApprovalCheckOutcome> };
   revokingLock?: Promise<void>;
   ignoringDeviceExpiry = false;
@@ -299,7 +302,28 @@ export class VaultRuntime {
     return store;
   }
 
+  clearOobApproval() {
+    clearTimeout(this.oobApprovalTimer);
+    this.oobApprovalTimer = undefined;
+    this.oobApproval = undefined;
+  }
+
+  setOobApproval(active: ActiveOobApproval) {
+    this.clearOobApproval();
+    this.oobApproval = active;
+    this.oobApprovalTimer = setTimeout(
+      () => this.clearOobApproval(),
+      Math.max(0, active.deadline - performance.now()),
+    );
+  }
+
+  advanceLockGeneration() {
+    this.lockGeneration++;
+    this.clearOobApproval();
+  }
+
   closeStore = (): void => {
+    this.clearOobApproval();
     this.accountGeneration++;
     this.store?.close();
     this.store = null;

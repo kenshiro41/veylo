@@ -10,6 +10,7 @@ import {
   rejectDevice,
   useVault,
 } from "@/application/vault.client";
+import { ApprovalCamera } from "@/ui/devices/approval-camera.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
@@ -323,6 +324,7 @@ export function PendingApprovalModal({
 
   return (
     <Modal title="新しい端末の承認" close={close} finalFocus={finalFocus}>
+      <ApprovalCamera />
       {rejected && !confirmation && <Notice variant="success">端末の承認を拒否しました</Notice>}
       {confirmation ? (
         <DeviceApprovalConfirmation confirmation={confirmation} />

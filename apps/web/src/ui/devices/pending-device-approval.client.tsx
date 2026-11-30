@@ -7,6 +7,7 @@ import {
   renewDeviceApproval,
   useVault,
 } from "@/application/vault.client";
+import { OobApprovalRequest } from "@/ui/devices/oob-approval-request.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -21,7 +22,7 @@ function usePendingDeviceApproval() {
   const request = useVault((state) => state.approvalRequest);
   const [confirmation, setConfirmation] = useState("");
   const { busy, message, perform } = useAsyncAction();
-  const token = request ? formatApprovalRequest(request) : "";
+  const token = request && request.method !== "oob" ? formatApprovalRequest(request) : "";
   const copy = () =>
     perform(
       () => navigator.clipboard.writeText(`${location.origin}/${deviceApprovalHashPrefix}${token}`),
@@ -42,6 +43,7 @@ export function PendingDeviceApproval() {
     usePendingDeviceApproval();
   return (
     <>
+      <OobApprovalRequest />
       <p>承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。</p>
       <Button label="承認リンクをコピー" onClick={copy} busy={busy} disabled={!token} />
       {message && <Notice variant="success">{message}</Notice>}

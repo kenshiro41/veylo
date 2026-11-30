@@ -13,7 +13,8 @@ export default {
     const path = new URL(request.url).pathname; // Start/Hono use DOM Fetch types; workerd provides the same objects with Worker extensions.
     if (path === "/api" || path.startsWith("/api/")) return api.fetch(request, env, ctx);
     const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))));
-    const response = await handler.fetch(request, { context: { nonce } });
+    const renderRequest = path === "/device-approval" ? new Request(new URL("/", request.url), request) : request;
+    const response = await handler.fetch(renderRequest, { context: { nonce } });
     const headers = new Headers(response.headers);
     const development =
       new URL(env.APP_ORIGIN).hostname === "localhost" ||
@@ -29,7 +30,7 @@ export default {
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Referrer-Policy", "no-referrer");
     headers.set("X-Frame-Options", "DENY");
-    headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
     if (!development)
       headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     if (headers.get("Content-Type")?.includes("text/html"))

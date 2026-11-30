@@ -15,6 +15,7 @@ export type ApprovalRequest = {
   deviceId: string;
   fingerprint: string;
   nonce: string;
+  method?: "oob";
 };
 
 export type DeviceTrust = { pins: DevicePin[]; pendingPins?: DevicePin[]; revoked: string[] };
@@ -126,8 +127,7 @@ export function rememberRevokedDevices(store: LocalStore, userId: string, device
   return store.transaction("rw", store.meta, async () => {
     const trust = await loadDeviceTrust(store, userId);
     const next = revokedTrust(trust, deviceIds);
-    if (next.revoked.length !== trust.revoked.length)
-      await writeDeviceTrust(store, userId, next);
+    if (next.revoked.length !== trust.revoked.length) await writeDeviceTrust(store, userId, next);
   });
 }
 
@@ -182,10 +182,30 @@ export async function consumeApprovalRequest(
 ) {
   const key = requestKey(request);
   const active = v.parse(v.optional(approvalRequestSchema), (await store.meta.get(key))?.value);
-  if (!active || formatApprovalRequest(active) !== formatApprovalRequest(request))
+  if (
+    !active ||
+    active.method !== request.method ||
+    formatApprovalRequest(active) !== formatApprovalRequest(request)
+  )
     throw new Error("端末の承認リクエストが変更されました。もう一度確認してください");
   const { revoked } = await loadDeviceTrust(store, request.userId);
   if (revoked.includes(request.deviceId)) throw new Error("この端末は失効済みです");
   if (pin) await saveDevicePin(store, request.userId, pin);
   await store.meta.delete(key);
+}
+
+export async function persistOobApprovalRequest(
+  store: LocalStore,
+  session: Session,
+  request: ApprovalRequest,
+) {
+  await store.transaction("rw", store.meta, async () => {
+    if (
+      !(await loadApprovalRequest(store, session)) ||
+      session.userId !== request.userId ||
+      session.deviceId !== request.deviceId
+    )
+      throw new Error("端末の承認リクエストが変更されました");
+    await store.meta.put({ key: requestKey(request), value: request });
+  });
 }

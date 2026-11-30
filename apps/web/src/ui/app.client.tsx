@@ -17,6 +17,7 @@ import {
   DeviceApprovalDialog,
   PendingApprovalModal,
 } from "@/ui/devices/device-approval.client";
+import { OobApprovalLinkDialog } from "@/ui/devices/oob-approval-review.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
@@ -37,6 +38,7 @@ import loadingStyles from "@/ui/loading.module.css";
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
   "device-approval": "保管庫を開くと承認する端末を確認できます。",
+  "oob-approval": "保管庫を開くと承認する端末を確認できます。",
 };
 export function RoutedApp() {
   usePageNavigation();
@@ -385,6 +387,8 @@ function AppLinkDialog({
 }) {
   if (link.kind === "workspace-invitation")
     return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
+  if (link.kind === "oob-approval")
+    return <OobApprovalLinkDialog key={link.payload.requestId} payload={link.payload} close={close} />;
   return (
     <DeviceApprovalDialog
       key={link.request ?? link.deviceId}

@@ -77,6 +77,7 @@ function buildAccountGroup(
     approveDevice: devices.approveDevice,
     confirmDeviceApproval: account.confirmDeviceApproval,
     renewDeviceApproval: account.renewDeviceApproval,
+    startOobApproval: account.startOobApproval,
     devicePairingCode: devices.devicePairingCode,
     pinPeerDevice: devices.pinPeerDevice,
     rejectDevice: devices.rejectDevice,

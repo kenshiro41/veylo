@@ -1,11 +1,19 @@
 import { useLayoutEffect, useState } from "react";
 import { type AppLink, deviceApprovalHashPrefix, readAppLink } from "@/application/app-link.client";
-import { report } from "@/application/vault.client";
+import { clearReceivedApprovalLink, subscribeReceivedApprovalLink } from "@/application/devices/device-approval-link.client";
+import { report, useVault } from "@/application/vault.client";
 import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
 
 export function useAppLink() {
   const [link, setLink] = useState<AppLink | null>(null);
   useLayoutEffect(() => {
+    const unsubscribe = subscribeReceivedApprovalLink((payload) => setLink({ kind: "oob-approval", payload }));
+    let prior = useVault.getState().session?.userId;
+    const unsubscribeAccount = useVault.subscribe((state) => {
+      const current = state.session?.userId;
+      if (prior && prior !== current) setLink((link) => link?.kind === "oob-approval" ? null : link);
+      prior = current;
+    });
     const receive = () => {
       if (location.pathname !== "/") return;
       const invitation = location.hash.startsWith(invitationHashPrefix);
@@ -23,11 +31,21 @@ export function useAppLink() {
     window.addEventListener("popstate", receive, true);
     window.addEventListener("hashchange", receive);
     return () => {
+      unsubscribe();
+      unsubscribeAccount();
       window.removeEventListener("popstate", receive, true);
       window.removeEventListener("hashchange", receive);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (link?.kind !== "oob-approval") return;
+    const timer = setTimeout(() => setLink((current) => current === link ? null : current), 300_000);
+    return () => clearTimeout(timer);
+  }, [link]);
   const dismiss = () => setLink((current) => (current === link ? null : current));
-  const clear = () => setLink(null);
+  const clear = () => {
+    clearReceivedApprovalLink();
+    setLink(null);
+  };
   return { link, dismiss, clear };
 }

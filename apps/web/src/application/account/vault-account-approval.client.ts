@@ -10,9 +10,13 @@ import { maybeUploadSelfGrant } from "@/application/account/vault-passkey-grants
 import { verifyApprovalConfirmation } from "@/application/devices/device-approval.client";
 import { claimDeviceGrant, loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
+  startOobApproval,
+  switchToManualApproval,
+  verifyOobConfirmation,
+} from "@/application/devices/device-oob.client";
+import {
   type ApprovalRequest,
   loadApprovalRequest,
-  prepareApprovalRequest,
 } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError } from "@/application/vault-core.client";
@@ -47,19 +51,12 @@ export class VaultAccountApproval {
     },
   ) {}
 
-  renewDeviceApproval = async () => {
-    const store = this.runtime.requireStore();
-    const { session } = useVault.getState();
-    const identity = await loadDeviceIdentity(store);
-    if (!session || !identity || !(await loadApprovalRequest(store, session)))
-      throw new Error("端末の承認を開始するにはログインしてください");
-    const approvalRequest = await prepareApprovalRequest(store, session, identity, "renew");
-    if (useVault.getState().session === session)
-      set({ approvalRequest, approvalNotice: undefined });
-  };
+  renewDeviceApproval = () => switchToManualApproval(this.runtime);
+  startOobApproval = () => startOobApproval(this.runtime);
 
   confirmDeviceApproval = async (confirmation: string) => {
-    if (!confirmation.trim()) throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    if (!confirmation.trim() && !this.runtime.oobApproval)
+      throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
     await this.related().session.refreshSession();
     const { session } = useVault.getState();
     if (!session?.approved) throw new Error("承認済みの端末でこの端末を承認してください");
@@ -84,13 +81,19 @@ export class VaultAccountApproval {
     const { keys, identity } = await this.confirmationTarget(store, session, request);
     const keyVersion = requireValue(keys.bundle.passkeyAccess).keyVersion ?? 1;
     const claimed = await claimDeviceGrant(identity, keyVersion);
-    const pin = await verifyApprovalConfirmation({
-      store,
-      request,
-      confirmation,
-      claimed,
-      keys,
-    });
+    const active = this.runtime.oobApproval;
+    const pin =
+      request.method === "oob"
+        ? await verifyOobConfirmation({
+            store,
+            marker: request,
+            active: requireValue(active),
+            claimed,
+            keys,
+          })
+        : await verifyApprovalConfirmation({ store, request, confirmation, claimed, keys });
+    if (request.method === "oob" && this.runtime.oobApproval !== active)
+      throw new Error("端末の承認リクエストが変更されました");
     const vakBytes = await unwrapVaultAccessKeyForDevice({
       grant: claimed.grant,
       userId: request.userId,
@@ -102,6 +105,7 @@ export class VaultAccountApproval {
       if (credential) await this.verifyApprovalPrf(keys.bundle, credential, vakBytes);
       this.actions().assertNotLocked(epoch);
       await this.actions().openWithAccessKey(vakBytes, epoch, keys, { request, pin });
+      if (this.runtime.oobApproval === active) this.runtime.clearOobApproval();
       await maybeUploadSelfGrant(store, session, vakBytes, {
         accessKeyVersion: claimed.grant.accessKeyVersion,
         replace: true,
