@@ -35,7 +35,8 @@ function useApprovalTarget(requestId: string, userId: string | undefined) {
         requestId,
         performance.now() + Math.max(0, request.expiresAt - Date.now()),
       );
-      if (request.issuedAt > Date.now() || request.userId !== userId) throw new Error("別のアカウントの承認リクエストです");
+      if (request.issuedAt > Date.now() || request.userId !== userId)
+        throw new Error("別のアカウントの承認リクエストです");
       const devices = await listDevicesAndRememberRevocations(userId, owner.signal);
       const device = devices.find(
         (row) =>
