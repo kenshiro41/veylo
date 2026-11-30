@@ -29,6 +29,7 @@
   --muted: #536176;
   --faint: #5c6b7f;
   --line: #e2e8f0;
+  --control-line: var(--line);
   --accent: #2563eb;
   --on-accent: #fff;
   --danger: #b91c1c;
@@ -47,6 +48,7 @@
   --muted: #a3a3a3;
   --faint: #929292;
   --line: #292929;
+  --control-line: #707070;
   --accent: #a5b4fc;
   --wash: #252525;
   --hover: #1c1c1c;

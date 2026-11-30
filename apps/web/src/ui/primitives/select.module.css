@@ -6,7 +6,7 @@
   width: 100%;
   min-height: 32px;
   padding: 5px var(--space-2);
-  border: var(--border-width) solid var(--line);
+  border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-md);
   background: var(--paper);
   color: var(--ink);
@@ -51,7 +51,7 @@
   width: 100%;
   min-height: 36px;
   padding: var(--space-2);
-  border: var(--border-width) solid var(--line);
+  border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-sm);
   background: var(--canvas);
   color: var(--ink);
