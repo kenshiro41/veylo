@@ -104,12 +104,14 @@ it("never rewinds a newer item version or rebased queue entry on a delayed ACK",
   await synchronize(db, {
     async push(mutation) {
       const event = await transport.push(mutation);
-      await db.items.update(item.id, { item: later, version: 3 });
-      await db.queue.put({ id: later.revisionId, baseVersion: 3, item: later });
+      await db.save(later);
+      await db.quarantine(encrypted(item.id), 3);
       return event;
     },
   });
 
   expect((await db.items.get(item.id))?.version).toBe(3);
   expect((await db.queue.get(later.revisionId))?.baseVersion).toBe(3);
+  expect((await db.revisions.get(later.revisionId))?.baseVersion).toBe(3);
+  expect((await db.revisions.get(later.revisionId))?.historyOrder[1]).toBe(3);
 });

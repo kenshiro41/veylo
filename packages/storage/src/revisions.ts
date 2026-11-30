@@ -123,6 +123,26 @@ export async function confirmRevisionRecord(
   await writeConfirmedRevisionRecord(tables, known, item, version);
 }
 
+export async function rebasePendingRevisionRecords(
+  tables: {
+    revisions: EntityTable<LocalRevision, "id">;
+    meta: EntityTable<{ key: string; value: unknown }, "key">;
+  },
+  target: { itemId: string; revisionIds: string[]; version: number },
+): Promise<void> {
+  const { itemId, revisionIds, version } = target;
+  if (!revisionIds.length) return;
+  const changed = await tables.revisions
+    .where("id")
+    .anyOf(revisionIds)
+    .filter((r) => r.version === undefined && (r.baseVersion ?? 0) < version)
+    .modify((r) => {
+      r.baseVersion = version;
+      r.historyOrder = computeHistoryOrder(r);
+    });
+  if (changed) await bumpHistoryEpochInMeta(tables.meta, itemId);
+}
+
 export async function acknowledgeRevisionRecords(
   revisionsTable: EntityTable<LocalRevision, "id">,
   metaTable: EntityTable<{ key: string; value: unknown }, "key">,
@@ -134,7 +154,12 @@ export async function acknowledgeRevisionRecords(
   await revisionsTable
     .where("itemId")
     .equals(itemId)
-    .filter((r) => r.version === undefined && (r.localOrder ?? 0) > localOrder)
+    .filter(
+      (r) =>
+        r.version === undefined &&
+        (r.localOrder ?? 0) > localOrder &&
+        (r.baseVersion ?? 0) < version,
+    )
     .modify((r) => {
       r.baseVersion = version;
       r.historyOrder = computeHistoryOrder(r);

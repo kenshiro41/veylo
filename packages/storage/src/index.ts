@@ -17,6 +17,7 @@ import {
   confirmRevisionRecord,
   nextAppliedLocalOrder,
   queryRevisionsPage,
+  rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
   withHistoryOrder,
   writeConfirmedRevisionRecord,
@@ -218,22 +219,38 @@ export class LocalStore extends Dexie {
     });
   }
   async quarantine(item: EncryptedItem, version: number, cursor?: number) {
-    await this.transaction("rw", [this.items, this.queue, this.conflicts, this.meta], async () => {
-      const key = `quarantine:${item.vaultId}:${item.id}`;
-      const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
-      const current = await this.items.get(item.id);
-      if (current && current.item.vaultId !== item.vaultId)
-        throw new Error("アイテムの保管庫が一致しません");
-      const conflict = await this.conflicts.get(item.id);
-      if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
-      if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
-      await this.meta.put({ key, value: { item, version } });
-      if (current) {
-        await this.items.update(item.id, { version });
-        await this.queue.where("item.id").equals(item.id).modify({ baseVersion: version });
-        await this.conflicts.delete(item.id);
-      }
-    });
+    await this.transaction(
+      "rw",
+      [this.items, this.queue, this.conflicts, this.revisions, this.meta],
+      async () => {
+        const key = `quarantine:${item.vaultId}:${item.id}`;
+        const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
+        const current = await this.items.get(item.id);
+        if (current && current.item.vaultId !== item.vaultId)
+          throw new Error("アイテムの保管庫が一致しません");
+        const conflict = await this.conflicts.get(item.id);
+        if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
+        if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
+        await this.meta.put({ key, value: { item, version } });
+        if (current) {
+          await this.items.update(item.id, { version });
+          const rebasedIds: string[] = [];
+          await this.queue
+            .where("item.id")
+            .equals(item.id)
+            .filter((mutation) => mutation.baseVersion < version)
+            .modify((mutation) => {
+              mutation.baseVersion = version;
+              rebasedIds.push(mutation.id);
+            });
+          await rebasePendingRevisionRecords(
+            { revisions: this.revisions, meta: this.meta },
+            { itemId: item.id, revisionIds: rebasedIds, version },
+          );
+          await this.conflicts.delete(item.id);
+        }
+      },
+    );
   }
   private async rememberHead(vaultId: string, cursor: number) {
     const key = `sync-head:${vaultId}`;

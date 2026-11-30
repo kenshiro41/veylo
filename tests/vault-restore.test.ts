@@ -523,9 +523,13 @@ it("preserves unsent attachments through viewer downgrade, backup, restore, and 
   }
 });
 
-it.each(["viewer", "revoked"] as const)(
-  "preserves offline page edits through %s backup restoration, pull and renewed write access",
-  async (downgrade) => {
+it.each([
+  { downgrade: "viewer", concurrent: false, expectedBase: 3 },
+  { downgrade: "viewer", concurrent: true, expectedBase: 4 },
+  { downgrade: "revoked", concurrent: true, expectedBase: 4 },
+])(
+  "preserves offline page edits through $downgrade restoration and quarantine (concurrent=$concurrent)",
+  async ({ downgrade, concurrent, expectedBase }) => {
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const shared = {
       ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
@@ -536,13 +540,15 @@ it.each(["viewer", "revoked"] as const)(
     const key = requireValue(keys.get(shared.id));
     const page = { ...createItem(), title: "Confirmed" };
     const confirmed = await encryptItem(key, shared.id, 1, page.id, page);
-    const event = syncEvent(confirmed);
+    const event = syncEvent(confirmed, 3);
+    const rejected = await encryptItem(key, shared.id, 1, page.id, { invalid: true });
+    const rejectedEvent = syncEvent(rejected, 2);
     await currentDb().meta.put({ key: "workspaces", value: [shared] });
     await currentDb().apply(event);
     await switchWorkspace(shared.id);
     await updatePage(page.id, { title: "Offline edit" });
     const queued = requireValue((await currentDb().queue.toArray())[0]);
-    expect(queued.baseVersion).toBe(1);
+    expect(queued.baseVersion).toBe(3);
     const viewer = { ...shared, role: "viewer" as const };
     const downgraded = downgrade === "revoked" ? { ...shared, revoked: true } : viewer;
     await currentDb().meta.put({ key: "workspaces", value: [downgraded] });
@@ -562,8 +568,8 @@ it.each(["viewer", "revoked"] as const)(
       metadata: null,
     };
     let remoteWorkspaces: Workspace[] = downgrade === "revoked" ? [personal] : [personal, viewer];
-    const uploaded: (typeof confirmed)[] = [];
-    const events = [event];
+    const uploaded: Mutation[] = [];
+    const events = [rejectedEvent];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
@@ -571,8 +577,11 @@ it.each(["viewer", "revoked"] as const)(
         if (path === "/api/workspaces") return Response.json(remoteWorkspaces);
         if (path === "/api/sync" && init?.method === "POST") {
           const mutation = parse(mutationSchema, jsonBody(init));
-          uploaded.push(mutation.item);
-          const ack = syncEvent(mutation.item, mutation.baseVersion + 1);
+          uploaded.push(mutation);
+          const current = requireValue(events.at(-1));
+          if (mutation.baseVersion !== current.version)
+            return Response.json({ item: current.item, version: current.version }, { status: 409 });
+          const ack = syncEvent(mutation.item, current.version + 1);
           events.push(ack);
           return Response.json(ack);
         }
@@ -588,8 +597,18 @@ it.each(["viewer", "revoked"] as const)(
 
     remoteWorkspaces = [personal, viewer];
     await syncNow();
+    const quarantineKey = `quarantine:${shared.id}:${page.id}`;
+    expect((await currentDb().meta.get(quarantineKey))?.value).toEqual({
+      item: rejected,
+      version: 2,
+    });
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+
+    events.push(event);
+    await syncNow();
+    expect(await currentDb().meta.get(quarantineKey)).toBeUndefined();
     expect(await currentDb().conflicts.get(page.id)).toBeUndefined();
-    expect((await currentDb().items.get(page.id))?.version).toBe(1);
+    expect((await currentDb().items.get(page.id))?.version).toBe(3);
     expect((await currentDb().revisionsPage(page.id)).revisions.map(({ id }) => id)).toEqual([
       queued.id,
       confirmed.revisionId,
@@ -600,24 +619,27 @@ it.each(["viewer", "revoked"] as const)(
     expect(await currentDb().queue.toArray()).toEqual([queued]);
     expect(uploaded).toEqual([]);
 
-    const latestPage = { ...page, title: "Concurrent edit" };
-    const latest = await encryptItem(key, shared.id, 1, page.id, latestPage);
-    events.push(syncEvent(latest, 2));
     onlineSpy.mockReturnValue(true);
-    await syncNow();
-    expect(useVault.getState().items).toEqual([latestPage]);
-    expect(await currentDb().conflicts.get(page.id)).toMatchObject({
-      local: queued.item,
-      remote: latest,
-      version: 2,
-    });
-    expect(await currentDb().queue.toArray()).toEqual([queued]);
-    expect(uploaded).toEqual([]);
+    if (concurrent) {
+      const latestPage = { ...page, title: "Concurrent edit" };
+      const latest = await encryptItem(key, shared.id, 1, page.id, latestPage);
+      events.push(syncEvent(latest, 4));
+      await syncNow();
+      expect(useVault.getState().items).toEqual([latestPage]);
+      expect(await currentDb().conflicts.get(page.id)).toMatchObject({
+        local: queued.item,
+        remote: latest,
+        version: 4,
+      });
+      expect(await currentDb().queue.toArray()).toEqual([queued]);
+      expect(uploaded).toEqual([]);
+    }
 
     remoteWorkspaces = [personal, shared];
     await syncNow();
-    await resolve(page.id, "local");
+    if (concurrent) await resolve(page.id, "local");
     expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]?.baseVersion).toBe(expectedBase);
     expect(await currentDb().queue.count()).toBe(0);
     expect(await currentDb().conflicts.get(page.id)).toBeUndefined();
     expect(useVault.getState().items[0]?.title).toBe("Offline edit");
