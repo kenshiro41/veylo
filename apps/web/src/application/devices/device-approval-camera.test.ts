@@ -3,8 +3,10 @@ import { openApprovalCamera } from "./device-approval-camera.client";
 
 it("stops every camera track when permission resolves after ownership was lost", async () => {
   const original = navigator.mediaDevices;
-  const first = vi.fn();
-  const second = vi.fn();
+  const canvas = document.createElement("canvas");
+  const first = canvas.captureStream().getVideoTracks()[0];
+  const second = canvas.captureStream().getVideoTracks()[0];
+  const stream = new MediaStream([first, second]);
   let resolve!: (stream: MediaStream) => void;
   const pending = new Promise<MediaStream>((done) => {
     resolve = done;
@@ -15,11 +17,13 @@ it("stops every camera track when permission resolves after ownership was lost",
     const owner = new AbortController();
     const result = openApprovalCamera(owner.signal);
     owner.abort();
-    resolve({ getTracks: () => [{ stop: first }, { stop: second }] } as unknown as MediaStream);
+    resolve(stream);
     await expect(result).rejects.toMatchObject({ name: "AbortError" });
-    expect(first).toHaveBeenCalledOnce();
-    expect(second).toHaveBeenCalledOnce();
+    expect(first.readyState).toBe("ended");
+    expect(second.readyState).toBe("ended");
   } finally {
+    first.stop();
+    second.stop();
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: original });
   }
 });

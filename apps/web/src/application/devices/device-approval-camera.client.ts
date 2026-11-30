@@ -43,6 +43,12 @@ function decodeFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
   return jsQR(frame.data, frame.width, frame.height)?.data;
 }
 
+function requireApprovalPayload(text: string) {
+  const payload = parseOobApprovalPayload(location.origin, text);
+  if (!payload) throw new Error("Veyloの承認QRコードを読み取ってください");
+  return payload;
+}
+
 export async function scanApprovalCamera(video: HTMLVideoElement, signal: AbortSignal) {
   const stream = await openApprovalCamera(signal);
   const stop = () => {
@@ -60,11 +66,7 @@ export async function scanApprovalCamera(video: HTMLVideoElement, signal: AbortS
       signal.throwIfAborted();
       const text = decodeFrame(video, canvas);
       signal.throwIfAborted();
-      if (text) {
-        const payload = parseOobApprovalPayload(location.origin, text);
-        if (!payload) throw new Error("Veyloの承認QRコードを読み取ってください");
-        return payload;
-      }
+      if (text) return requireApprovalPayload(text);
     }
     signal.throwIfAborted();
     throw new Error("カメラを停止しました");
