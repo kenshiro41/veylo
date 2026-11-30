@@ -6,7 +6,9 @@ it("stops every camera track when permission resolves after ownership was lost",
   const first = vi.fn();
   const second = vi.fn();
   let resolve!: (stream: MediaStream) => void;
-  const pending = new Promise<MediaStream>((done) => { resolve = done; });
+  const pending = new Promise<MediaStream>((done) => {
+    resolve = done;
+  });
   const getUserMedia = vi.fn(() => pending);
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
   try {

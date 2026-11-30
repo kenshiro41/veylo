@@ -35,7 +35,8 @@ function useApprovalCamera() {
       const result = await scanApprovalCamera(video.current, operation.signal);
       if (owner.current === operation && !operation.signal.aborted) setPayload(result);
     } catch {
-      if (!operation.signal.aborted) setError("カメラで読み取れませんでした。承認リンクを使用できます。");
+      if (!operation.signal.aborted)
+        setError("カメラで読み取れませんでした。承認リンクを使用できます。");
     } finally {
       if (owner.current === operation) {
         owner.current = null;
@@ -51,9 +52,19 @@ function ApprovalCameraContent() {
   if (payload) return <OobApprovalReview payload={payload} close={stop} />;
   return (
     <>
-      <video ref={video} autoPlay muted playsInline hidden={!scanning} aria-label="承認QRコードの読み取り" />
-      {scanning ? <Button label="読み取りを停止" onClick={stop} />
-        : <Button label="承認QRコードを読み取る" onClick={start} />}
+      <video
+        ref={video}
+        autoPlay
+        muted
+        playsInline
+        hidden={!scanning}
+        aria-label="承認QRコードの読み取り"
+      />
+      {scanning ? (
+        <Button label="読み取りを停止" onClick={stop} />
+      ) : (
+        <Button label="承認QRコードを読み取る" onClick={start} />
+      )}
       {error && <Notice variant="error">{error}</Notice>}
     </>
   );
