@@ -109,6 +109,35 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(menu).toHaveAttribute("aria-expanded", "false");
     });
 
+    for (const action of [
+      { name: "ワークスペースの設定", title: "設定とセキュリティ" },
+      { name: "Notionからインポート", title: "Notionからインポート" },
+    ]) {
+      test(`${action.name} はPCの起点を優先し、非表示時はメニューに復帰する`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: 1024, height: 844 });
+        await createVault(page);
+        const trigger = page.getByRole("button", { name: action.name, exact: true });
+        const dialog = page.getByRole("dialog", { name: action.title, exact: true });
+        await trigger.press("Enter");
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(trigger).toBeFocused();
+
+        await trigger.press("Enter");
+        await expect(dialog).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        const menu = page.getByRole("button", { name: "メニュー", exact: true });
+        await expect(menu).toBeFocused();
+        await expect(menu).toHaveAttribute("aria-expanded", "false");
+      });
+    }
+
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await checkAccessibility(page, info, "editor", colorScheme);
