@@ -4,7 +4,6 @@ import {
   reauthenticate,
   withSessionChange,
 } from "@/application/account/passkeys.client";
-import { assertApprovalFresh, verifyOobTarget } from "@/application/devices/device-oob.client";
 import { formatApprovalConfirmation } from "@/application/devices/device-approval.client";
 import {
   buildDeviceProof,
@@ -15,6 +14,7 @@ import {
   registerVerifiedRecoveryPublicKey,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
+import { assertApprovalFresh, verifyOobTarget } from "@/application/devices/device-oob.client";
 import {
   type ApprovalRequest,
   type DevicePin,
@@ -74,7 +74,14 @@ export class VaultDevices {
     });
     if (pin.id === session.deviceId) throw new Error("この端末は既に承認されています");
     await reauthenticate(store);
-    return this.sendSignedApproval({ store, session, status: target.status, request, target: pin, oob });
+    return this.sendSignedApproval({
+      store,
+      session,
+      status: target.status,
+      request,
+      target: pin,
+      oob,
+    });
   };
 
   private async verifiedApprovalTarget(params: {
@@ -101,7 +108,11 @@ export class VaultDevices {
       throw new Error("承認対象端末の公開鍵と確認コードが一致しません");
     if (typeof input !== "string") {
       const oob = await verifyOobTarget({ store, userId, pin, payload: input });
-      return { request: { userId, deviceId: pin.id, fingerprint: computed, nonce: oob.request.requestId }, pin, oob };
+      return {
+        request: { userId, deviceId: pin.id, fingerprint: computed, nonce: oob.request.requestId },
+        pin,
+        oob,
+      };
     }
     const request = parseApprovalRequest(input);
     if (!request || request.userId !== userId || request.deviceId !== target.id)
@@ -162,12 +173,19 @@ export class VaultDevices {
       });
       const pin = devicePin(approver);
       const confirmation = oob ? "" : await formatApprovalConfirmation(request, pin, grant, keys);
-      const receipt = oob ? {
-        requestId: oob.request.requestId,
-        confirmationMac: await signApprovalConfirmation(oob.secret, { request: oob.request, approver: pin, grant, keys }),
-        approverEncryptPublicKey: pin.encryptPublicKey,
-        bundleVersion: keys.version,
-      } : undefined;
+      const receipt = oob
+        ? {
+            requestId: oob.request.requestId,
+            confirmationMac: await signApprovalConfirmation(oob.secret, {
+              request: oob.request,
+              approver: pin,
+              grant,
+              keys,
+            }),
+            approverEncryptPublicKey: pin.encryptPublicKey,
+            bundleVersion: keys.version,
+          }
+        : undefined;
       if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session)
         throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
       // Persist the directly authenticated target before publishing its signed grant.
@@ -179,7 +197,8 @@ export class VaultDevices {
         throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
       if (oob) {
         assertApprovalFresh(oob.request);
-        if (performance.now() >= oob.deadline) throw new Error("承認リクエストの有効期限が切れました");
+        if (performance.now() >= oob.deadline)
+          throw new Error("承認リクエストの有効期限が切れました");
       }
       await api.v1.devices.approve(target.id, {
         targetKeyFingerprint: target.keyFingerprint,
