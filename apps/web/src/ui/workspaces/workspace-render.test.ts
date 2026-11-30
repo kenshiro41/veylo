@@ -505,7 +505,7 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
   await expect
     .element(nav.getByRole("group", { name: "選択ページの並べ替え" }))
     .not.toBeInTheDocument();
-  const current = nav.getByRole("button", { name: /Page 3/ });
+  const current = nav.getByRole("button", { name: /Page 3$/ });
   await expect.element(current).toHaveAttribute("draggable", "false");
   current.element().focus();
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
