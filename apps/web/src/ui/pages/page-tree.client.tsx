@@ -3,6 +3,7 @@ import { matchesPageSearch } from "@/application/pages/page-search.client";
 import { useVault, movePage } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameTreeItems, useVaultSelector } from "@/ui/hooks/use-vault-selector";
+import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import { orderedPages, type Item } from "@veylo/core";
 import styles from "@/ui/pages/page-tree.module.css";
@@ -70,6 +71,43 @@ function usePageDrag(pageById: Map<string, Item>) {
   };
   return { dragged, drop, start, over, leave, finish, clear };
 }
+function siblingTarget(pages: readonly Item[], id: string, direction: number) {
+  const item = pages.find((page) => page.id === id);
+  if (!item) return;
+  const siblings = pages.filter((page) => page.parentId === item.parentId);
+  const index = siblings.findIndex((page) => page.id === id) + direction;
+  return index < 0 ? undefined : siblings[index];
+}
+
+function moveSibling(id: string, direction: number) {
+  const target = siblingTarget(orderedPages(useVault.getState().items), id, direction);
+  if (target) {
+    window.dispatchEvent(new Event("veylo:flush"));
+    run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
+  }
+}
+
+function PageOrderControls({ item, pages }: { item: Item; pages: readonly Item[] }) {
+  const up = () => moveSibling(item.id, -1);
+  const down = () => moveSibling(item.id, 1);
+  return (
+    <div className={styles.orderControls} role="group" aria-label="選択ページの並べ替え">
+      <Button
+        size="sm"
+        label="上へ移動"
+        aria-disabled={!siblingTarget(pages, item.id, -1)}
+        onClick={up}
+      />
+      <Button
+        size="sm"
+        label="下へ移動"
+        aria-disabled={!siblingTarget(pages, item.id, 1)}
+        onClick={down}
+      />
+    </div>
+  );
+}
+
 function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const selected = useVault((state) => state.selected);
   const treeItems = useVaultSelector(
@@ -104,14 +142,7 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const move: ButtonEvents["onKeyDown"] = (event) => {
     if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault();
-    const id = event.currentTarget.value;
-    const item = pageById.get(id);
-    if (!item) return;
-    const siblings = pages.filter((page) => page.parentId === item.parentId);
-    const direction = event.key === "ArrowUp" ? -1 : 1;
-    const index = siblings.findIndex((page) => page.id === id) + direction;
-    const target = index < 0 ? undefined : siblings.at(index);
-    if (target) run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
+    moveSibling(event.currentTarget.value, event.key === "ArrowUp" ? -1 : 1);
   };
   const visible = pages.flatMap((item) => {
     if (
@@ -148,12 +179,14 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
       return next;
     });
   };
-  return { rows, drag, navigate, move, toggle };
+  return { rows, pages, drag, navigate, move, toggle };
 }
 export function PageTree(props: PageTreeProps) {
-  const { rows, drag, navigate, move, toggle } = usePageTree(props);
+  const { rows, pages, drag, navigate, move, toggle } = usePageTree(props);
+  const currentItem = rows.find((row) => row.current)?.item;
   return (
     <nav className={styles.tree} aria-label="ページ一覧">
+      {!props.readOnly && currentItem && <PageOrderControls item={currentItem} pages={pages} />}
       {rows.map(({ item, style, title, expanded, hasChildren, current, dragging, placement }) => {
         return (
           <div className={styles.entry} key={item.id} style={style}>
