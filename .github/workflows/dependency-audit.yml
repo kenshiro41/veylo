@@ -8,6 +8,7 @@ on:
       - "bunfig.toml"
       - "**/package.json"
       - ".github/workflows/dependency-audit.yml"
+      - ".github/actions/install-bun-dependencies/action.yml"
   schedule:
     - cron: "23 20 * * 0"
   workflow_dispatch:
@@ -27,6 +28,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun audit
+      - name: Warm the default branch dependency cache
+        if: github.event_name == 'push'
+        uses: ./.github/actions/install-bun-dependencies
 
   static-checks:
     if: github.event_name != 'push' && github.ref == 'refs/heads/main'
@@ -39,7 +43,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-bun-dependencies
       - run: bun run check:static
 
   code-analysis:
@@ -53,7 +57,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-bun-dependencies
         id: install
       - run: bun run check:unused
       - run: bun run check:duplicates

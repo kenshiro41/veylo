@@ -1,0 +1,26 @@
+name: Install Bun dependencies
+description: Restore the Bun package cache and install locked dependencies.
+runs:
+  using: composite
+  steps:
+    - name: Get Bun version
+      id: bun
+      shell: bash
+      run: echo "version=$(bun --version)" >> "$GITHUB_OUTPUT"
+    - name: Restore Bun package cache
+      id: cache
+      uses: actions/cache/restore@v5
+      with:
+        path: ~/.bun/install/cache
+        key: bun-packages-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock', '**/package.json', 'bunfig.toml') }}
+        restore-keys: |
+          bun-packages-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.bun.outputs.version }}-
+    - name: Install locked dependencies
+      shell: bash
+      run: bun install --frozen-lockfile
+    - name: Save Bun package cache
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ~/.bun/install/cache
+        key: ${{ steps.cache.outputs.cache-primary-key }}

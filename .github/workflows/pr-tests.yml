@@ -97,7 +97,7 @@ jobs:
         id: bun
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-bun-dependencies
         id: install
       - run: bun run check:structure
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
@@ -173,7 +173,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/install-bun-dependencies
       - name: Verify clean checkout
         run: test -z "$(git status --porcelain)"
       - run: bun run format
