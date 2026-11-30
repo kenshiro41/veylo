@@ -12,7 +12,6 @@ import {
   closeAccountStore,
   lockVault,
   openAccountStore,
-  syncNow,
   useVault,
 } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
@@ -33,7 +32,23 @@ import {
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { testSession } from "../../../../../tests/fixtures/session";
 
-const recoveryAction = vi.hoisted(() => ({ task: undefined as Promise<void> | undefined }));
+const recoveryAction = vi.hoisted(() => ({
+  task: undefined as Promise<void> | undefined,
+  runtime: undefined as { syncDone: Promise<void> | undefined } | undefined,
+}));
+
+vi.mock(import("@/application/vault-state.client"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    VaultRuntime: class extends actual.VaultRuntime {
+      constructor() {
+        super();
+        recoveryAction.runtime = this;
+      }
+    },
+  };
+});
 
 vi.mock(import("@/application/vault.client"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -80,9 +95,10 @@ afterEach(async () => {
     flushSync(() => root.unmount());
     queryClient.clear();
     try {
-      if (recoveryAction.task) {
+      try {
         await recoveryAction.task;
-        await syncNow();
+      } finally {
+        await recoveryAction.runtime?.syncDone;
       }
     } finally {
       await lockVault(false, false);
@@ -175,6 +191,7 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
   await page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
   expect(recoveryAction.task).toBeDefined();
   await recoveryAction.task;
+  await recoveryAction.runtime?.syncDone;
   expect(useVault.getState().session?.approved).toBe(true);
   expect(useVault.getState().phase).toBe("open");
 });

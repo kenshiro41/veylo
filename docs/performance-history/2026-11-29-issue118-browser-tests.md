@@ -2,7 +2,7 @@
 
 ## 調査時点と参考計測
 
-- 現在の比較元: `e9bc77c673e3ea3fb37c27f76281bb4e4ec062dc` (2026-11-30 JST の main)。以下の初回測定・棚卸しは旧比較元 `7b85c9936f09c319a2f4654d54e486cef2ce65c7` (#116 / #127 マージ直後) の参考記録。新比較元での再計測は未実施。
+- 現在の比較元: `7066287befd051f385830cf6ca5132648c90eaf3` (2026-11-30 JST の main)。以下の初回測定・棚卸しは旧比較元 `7b85c9936f09c319a2f4654d54e486cef2ce65c7` (#116 / #127 マージ直後) の参考記録。新比較元での再計測は未実施。
 - [#127 の CI ログ](https://github.com/kenshiro41/veylo/actions/runs/46181381513/job/141091486708): Browser Mode 72 ファイル・653 テスト成功。Vitest 全体の Duration は 93.58 秒（tests 90%、import 6%、worker 4%）。ブラウザのファイル別 Duration 合計は 79.397 秒。合計は wall time ではない。
 - 同 CI は Node forks の `child.channel?.unref is not a function` で失敗した。単一試行の参考値であり、成功した全体実行や同条件の cold/warm 比較ではない。
 - 72 ファイルのソースを取得し、import、hook、テスト名、待機箇所とプロパティテストを静的に棚卸しした。fixture と長時間ケースは関連する実装も参照した。
@@ -22,6 +22,8 @@
 最新 main 取り込み後の [CI](https://github.com/kenshiro41/veylo/actions/runs/46357444370/job/141644733594) は 113 ファイル・1142 テスト成功、95.75 秒。Backup/Sync の blocked は観測されなかったが、Storage の v2 移行ケース 1 件と UI settings 2 件、workspace settings の別接続警告が残った。移行ケースも共通 cleanup を使用し、barrier 失敗時も削除を試み、複数所有 DB の失敗を集約する。設定画面の容量見積もりは既存の runtime storage work に登録し、ロック時に完了を待つ。workspace settings の独立 fixture は承認確認で開いた runtime の DB を close せず削除していたため、unmount・lock・close・delete の順序を統一する。UI の警告の解消は未実証。Backup 50 MiB ケースは 12.132 秒、ファイル全体 13.076 秒。暗号化・base64url・DB の内訳および同一 main 条件での比較は未取得。
 
 次の [CI](https://github.com/kenshiro41/veylo/actions/runs/46358524519/job/141648167680) は 114 ファイル・1144 テスト成功、92.53 秒。前回の Storage 移行・UI settings・workspace settings の警告は観測されず、別の device approval と account DB 検証で blocked が各 1 件残った。端末復旧テストは session.approved が先に更新されるため、実復旧 action の完了とその後の同期を待ち、lock/close/delete の順序で終了する。account DB の検証は共通の接続終了処理を使用し、公開 deleteAccountStore と削除後の存在確認を維持する。Backup 50 MiB は 9.100 秒（ファイル全体 9.992 秒）。前回の 12.132 秒・旧参考の 8.070 秒と変動があり、同条件の計測なしでは性能劣化を確定できない。これらの対策後の反復検証は未実施。
+
+次の [CI](https://github.com/kenshiro41/veylo/actions/runs/46359847388/job/141652309439) は 114 ファイル・1144 テスト成功、110.94 秒。前回の device approval / account foreign bundle の blocked は観測されなかったが、自端末失効と空 legacy DB 移行で各 1 件観測された。端末復旧後は新規同期要求ではなく所有 runtime の既存 syncDone を待つ。自端末失効のテストは session 消失ではなく revoke mutation の完了後に呼ばれる close を待つ。legacy snapshot は単一の readonly transaction で全対象テーブルを読み、整合した snapshot と transaction 完了の両方を保証する。今回の変更後の検証は未実施。Backup は 12.134 秒、50 MiB ケース 10.787 秒。比較元の再計測と個別プロファイルは引き続き未取得。
 
 ## 全ファイル棚卸し
 

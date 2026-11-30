@@ -325,15 +325,21 @@ export async function deleteAccountStore(accountId: string): Promise<void> {
 }
 
 async function readLegacySnapshot(legacy: LocalStore) {
-  const [items, queue, conflicts, revisions, meta, attachments] = await Promise.all([
-    legacy.items.toArray(),
-    legacy.queue.toArray(),
-    legacy.conflicts.toArray(),
-    legacy.revisions.toArray(),
-    legacy.meta.toArray(),
-    legacy.attachments.toArray(),
-  ]);
-  return { items, queue, conflicts, revisions, meta, attachments };
+  return legacy.transaction(
+    "r",
+    [legacy.items, legacy.queue, legacy.conflicts, legacy.revisions, legacy.meta, legacy.attachments],
+    async () => {
+      const [items, queue, conflicts, revisions, meta, attachments] = await Promise.all([
+        legacy.items.toArray(),
+        legacy.queue.toArray(),
+        legacy.conflicts.toArray(),
+        legacy.revisions.toArray(),
+        legacy.meta.toArray(),
+        legacy.attachments.toArray(),
+      ]);
+      return { items, queue, conflicts, revisions, meta, attachments };
+    },
+  );
 }
 
 async function copyLegacySnapshot(
