@@ -57,9 +57,8 @@ test.describe("スマートフォンのブロック追加", () => {
     await menu.getByRole("option", { name: /^画像/ }).tap();
     const panel = page.locator(".bn-panel");
     await expect(panel).toBeVisible();
-    const editorBackground = await page
-      .locator(".bn-editor")
-      .evaluate((editor) => getComputedStyle(editor).backgroundColor);
+    const editorBackground = "rgb(0, 0, 0)";
+    await expect(page.locator(".bn-editor")).toHaveCSS("background-color", editorBackground);
     await expect(panel).toHaveCSS("background-color", editorBackground);
     expect(
       await panel.evaluate((element) => {
@@ -172,7 +171,9 @@ test("ツールバーと色メニューに不要なスクロールバーを出�
       };
     });
     expect(surface.foreground).toBe(true);
-    expect(surface.background).toBe(surface.editorBackground);
+    const expectedBackground = dark ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)";
+    expect(surface.editorBackground).toBe(expectedBackground);
+    expect(surface.background).toBe(expectedBackground);
     expect(surface.background).not.toBe(surface.color);
     await page.keyboard.press("Escape");
   }
