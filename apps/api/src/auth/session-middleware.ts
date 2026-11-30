@@ -11,6 +11,9 @@ const pendingAllowedPaths = new Set([
   "/api/me",
   "/api/logout",
   "/api/devices/socket",
+  "/api/devices/approval/options",
+  "/api/devices/approval/register",
+  "/api/devices/approval/cancel",
   "/api/devices/recover/options",
   "/api/devices/recover/verify",
 ]);
