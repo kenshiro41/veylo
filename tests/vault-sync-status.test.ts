@@ -1,6 +1,14 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
-import { save, switchWorkspace, syncNow, useVault, watchVault } from "@/application/vault.client";
+import { runtime } from "@/application/vault-runtime.client";
+import {
+  save,
+  switchWorkspace,
+  syncNow,
+  syncStatus,
+  useVault,
+  watchVault,
+} from "@/application/vault.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
 import {
   encryptAttachment,
@@ -14,6 +22,7 @@ import {
   navigationEvent,
   streamRequestSchema,
   syncFingerprint,
+  syncStatusSchema,
   workspaceFingerprint,
   type Workspace,
 } from "../packages/shared/src/index";
@@ -314,8 +323,11 @@ it.each([false, true])(
     const { send, stop } = watch();
     try {
       const unchanged = await status(0, [personalWorkspace(), viewer, revoked]);
-      send(selective ? { ...unchanged, selective: true } : unchanged);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await syncStatus(
+        v.parse(syncStatusSchema, selective ? { ...unchanged, selective: true } : unchanged),
+        personalWorkspace().id,
+      );
+      expect(runtime.syncDone).toBeUndefined();
       expect(fetch).not.toHaveBeenCalled();
       expect((await currentDb().attachments.get(viewerAsset.id))?.uploaded).toBe(0);
 

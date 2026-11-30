@@ -310,6 +310,17 @@ export const backupSchema = checkedObject({
   items: v.pipe(v.array(encryptedItemSchema), v.maxLength(10000)),
   attachments: v.array(attachmentSchema),
   workspaces: v.optional(v.pipe(v.array(workspaceSchema), v.maxLength(1000))),
+  pendingPages: v.optional(
+    v.pipe(
+      v.array(
+        checkedObject({
+          id: idSchema,
+          baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+        }),
+      ),
+      v.maxLength(10000),
+    ),
+  ),
   manifest: envelopeSchema,
 });
 export type Backup = v.InferOutput<typeof backupSchema>;

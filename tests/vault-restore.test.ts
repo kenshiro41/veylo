@@ -1,6 +1,7 @@
 const fail = () => {
   throw new Error("disk full during conflict resolution");
 };
+import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   attachmentUrl,
@@ -37,7 +38,9 @@ import {
   newWorkspace,
   unlockWorkspaces,
 } from "../packages/crypto/src/index";
+import { mutationSchema, type Workspace } from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
@@ -517,3 +520,84 @@ it("preserves unsent attachments through viewer downgrade, backup, restore, and 
     onlineSpy.mockRestore();
   }
 });
+
+it.each(["viewer", "revoked"] as const)(
+  "preserves offline page edits through %s backup restoration, pull and renewed write access",
+  async (downgrade) => {
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const shared = {
+      ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
+      role: "editor" as const,
+    };
+    const keys = new Map(initial.keys);
+    await unlockWorkspaces(keys, initial.bundle, [shared]);
+    const key = requireValue(keys.get(shared.id));
+    const page = { ...createItem(), title: "Confirmed" };
+    const confirmed = await encryptItem(key, shared.id, 1, page.id, page);
+    const event = syncEvent(confirmed);
+    await currentDb().meta.put({ key: "workspaces", value: [shared] });
+    await currentDb().apply(event);
+    await switchWorkspace(shared.id);
+    await updatePage(page.id, { title: "Offline edit" });
+    const queued = requireValue((await currentDb().queue.toArray())[0]);
+    expect(queued.baseVersion).toBe(1);
+    const viewer = { ...shared, role: "viewer" as const };
+    const downgraded = downgrade === "revoked" ? { ...shared, revoked: true } : viewer;
+    await currentDb().meta.put({ key: "workspaces", value: [downgraded] });
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const { text } = await backup(initial.recoveryKey);
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+
+    const personal = { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null };
+    let remoteWorkspaces: Workspace[] =
+      downgrade === "revoked" ? [personal] : [personal, viewer];
+    const uploaded: (typeof confirmed)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json(remoteWorkspaces);
+        if (path === "/api/sync" && init?.method === "POST") {
+          const mutation = v.parse(mutationSchema, JSON.parse(String(init.body)));
+          uploaded.push(mutation.item);
+          return Response.json(syncEvent(mutation.item, mutation.baseVersion + 1));
+        }
+        const workspace = new URL(path, location.origin).searchParams.get("workspace");
+        return syncPullResponse(path, workspace === shared.id ? [event] : []);
+      }),
+    );
+    onlineSpy.mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect(uploaded).toEqual([]);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+
+    remoteWorkspaces = [personal, viewer];
+    await syncNow();
+    expect(await currentDb().conflicts.get(page.id)).toMatchObject({
+      local: queued.item,
+      remote: confirmed,
+      version: 1,
+    });
+    onlineSpy.mockReturnValue(false);
+    await switchWorkspace(shared.id);
+    expect(useVault.getState().items).toEqual([page]);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+    expect(uploaded).toEqual([]);
+
+    remoteWorkspaces = [personal, shared];
+    onlineSpy.mockReturnValue(true);
+    await syncNow();
+    await resolve(page.id, "local");
+    expect(uploaded).toHaveLength(1);
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await currentDb().conflicts.get(page.id)).toBeUndefined();
+    expect(useVault.getState().items[0]?.title).toBe("Offline edit");
+  },
+);

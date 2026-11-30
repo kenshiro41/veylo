@@ -167,17 +167,32 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
   const skippedAttachments = await collectReferencedBackupAttachments(context, assets, collected);
   return { assets, skippedAttachments };
 }
+async function readBackupSnapshot(db: LocalStore) {
+  return db.transaction("r", [db.items, db.queue, db.meta], async () => {
+    const [rows, queue, cachedWorkspaces] = await Promise.all([
+      db.items.toArray(),
+      db.queue.toArray(),
+      db.meta.get("workspaces"),
+    ]);
+    const workspaces = v.parse(v.array(workspaceSchema), cachedWorkspaces?.value ?? []);
+    const itemsById = new Map(rows.map(({ id, item }) => [id, item]));
+    const pendingPages = queue.map(({ id, baseVersion, item }) => {
+      const current = itemsById.get(item.id);
+      if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item))
+        throw new Error("未送信ページと保存済みページが一致しません");
+      return { id, baseVersion };
+    });
+    return { rows, workspaces, pendingPages };
+  });
+}
+
 export async function writeBackup(
   db: LocalStore,
   bundle: KeyBundle,
   keys: Unlocked,
   loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>,
 ) {
-  const rows = await db.items.toArray();
-  const workspaces = v.parse(
-    v.array(workspaceSchema),
-    (await db.meta.get("workspaces"))?.value ?? [],
-  );
+  const { rows, workspaces, pendingPages } = await readBackupSnapshot(db);
   const activeVaultIds = new Set([
     ...bundle.vaults.map(({ id }) => id),
     ...workspaces.filter(({ revoked }) => !revoked).map(({ id }) => id),
@@ -199,7 +214,11 @@ export async function writeBackup(
   // Base64url payloads alone can exceed the cap before manifest hashing or JSON serialization.
   const itemBytes = items.reduce((sum, item) => sum + ciphertextBytes(item), 0);
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
-  const text = JSON.stringify(await createBackup(bundle, keys, items, assets, workspaces), null, 2);
+  const text = JSON.stringify(
+    await createBackup(bundle, keys, items, assets, workspaces, pendingPages),
+    null,
+    2,
+  );
   assertBackupSize(new TextEncoder().encode(text).length);
   return { text, skippedAttachments };
 }
@@ -263,6 +282,18 @@ async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   assertCompatible(existing, bundle);
   if (!existing) await db.meta.put({ key: "bundle", value: bundle });
 }
+async function restoreMissingPages(db: LocalStore, data: Backup, workspaces: Workspace[]) {
+  const pending = new Map(data.pendingPages?.map(({ id, baseVersion }) => [id, baseVersion]));
+  for (const item of data.items) {
+    if (await db.items.get(item.id)) continue;
+    await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
+    const baseVersion = pending.get(item.revisionId);
+    if (baseVersion !== undefined || isWritableBackupVault(data, workspaces, item.vaultId))
+      await db.queue.put({ id: item.revisionId, baseVersion: baseVersion ?? 0, item });
+    await db.revisions.put(withHistoryOrder({ id: item.revisionId, itemId: item.id, item }));
+  }
+}
+
 export async function restoreMissing(db: LocalStore, data: Backup) {
   await db.transaction(
     "rw",
@@ -270,13 +301,7 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
     async () => {
       await assertRestoreTargetMeta(db, data.bundle);
       const workspaces = await restoreWorkspaces(db, data.workspaces);
-      for (const item of data.items)
-        if (!(await db.items.get(item.id))) {
-          await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
-          if (isWritableBackupVault(data, workspaces, item.vaultId))
-            await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
-          await db.revisions.put(withHistoryOrder({ id: item.revisionId, itemId: item.id, item }));
-        }
+      await restoreMissingPages(db, data, workspaces);
       for (const asset of data.attachments)
         if (!(await db.attachments.get(asset.id))) {
           await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
