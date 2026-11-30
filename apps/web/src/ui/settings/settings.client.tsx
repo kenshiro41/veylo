@@ -109,7 +109,7 @@ function useGeneralSettingsModel({
   const [recoveryKey, setRecoveryKey] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { busy, message, perform } = useAsyncAction();
-  const handleClick2 = () => open("import");
+  const openImport = () => open("import");
   const restoreBackup = () => open("restore");
   const startDelete = () => setConfirmDelete(true);
   const cancelDelete = () => setConfirmDelete(false);
@@ -133,7 +133,7 @@ function useGeneralSettingsModel({
   const handleChange: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setRecoveryKey(e.target.value);
   return {
-    handleClick2,
+    openImport,
     handleSubmit,
     recoveryKey,
     restoreBackup,
@@ -148,7 +148,7 @@ function useGeneralSettingsModel({
 }
 function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close: () => void }) {
   const {
-    handleClick2,
+    openImport,
     handleSubmit,
     recoveryKey,
     handleChange,
@@ -164,7 +164,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
   return (
     <>
       <SectionHeading first>インポート</SectionHeading>
-      <Button label="Notionからインポート" disabled={readOnly} onClick={handleClick2} />
+      <Button label="Notionからインポート" disabled={readOnly} onClick={openImport} />
       <SectionHeading>暗号化バックアップ</SectionHeading>
       <Button label="バックアップから復元" onClick={restoreBackup} />
       <BackupSizeEstimate />
