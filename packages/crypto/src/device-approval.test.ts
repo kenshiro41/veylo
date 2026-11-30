@@ -99,3 +99,64 @@ it("rejects invalid request lifetime and noncanonical base64url", async () => {
   ).rejects.toThrow();
   await expect(signApprovalRequest(`${secret.slice(0, -1)}9`, request)).rejects.toThrow();
 });
+
+it("normalizes nested histories, credentials, and omitted optional/default fields", async () => {
+  const previousEnvelope = { data: "B".repeat(64), iv: "B".repeat(16), v: 1 as const };
+  const notes = keys.bundle.vaults[0];
+  const nestedKeys: KeyResponse = {
+    version: 2,
+    bundle: {
+      passkeyAccess: {
+        credentials: [{ key: previousEnvelope, id: "credential" }],
+        recovery: envelope,
+        v: 1,
+      },
+      vaults: [
+        {
+          ...notes,
+          previous: [{ recovery: previousEnvelope, master: previousEnvelope, keyVersion: 1 }],
+          keyVersion: 2,
+        },
+        {
+          kind: "passwords",
+          id: "66666666-6666-4666-8666-666666666666",
+          recovery: envelope,
+          master: envelope,
+          keyVersion: 1,
+          previous: [],
+        },
+      ],
+      kdf: null,
+      id: request.userId,
+      v: 1,
+    },
+  };
+  const input = { request, approver, grant, keys: nestedKeys };
+  const mac = "yzmNyfTPtVi1k4p9oKFt42e2nk2aYaQeIPAGw7FUWrs";
+  expect(await signApprovalConfirmation(secret, input)).toBe(mac);
+  const normalized = {
+    ...nestedKeys,
+    bundle: {
+      ...nestedKeys.bundle,
+      vaults: nestedKeys.bundle.vaults.map((vault) => ({
+        keyVersion: vault.keyVersion,
+        master: vault.master,
+        recovery: vault.recovery,
+        id: vault.id,
+        kind: vault.kind,
+        previous: vault.previous,
+      })),
+    },
+  };
+  expect(await signApprovalConfirmation(secret, { ...input, keys: normalized })).toBe(mac);
+  const changedKeys = {
+    ...nestedKeys,
+    bundle: {
+      ...nestedKeys.bundle,
+      vaults: [{ ...nestedKeys.bundle.vaults[0], previous: [] }, nestedKeys.bundle.vaults[1]],
+    },
+  };
+  expect(await verifyApprovalConfirmationMac(secret, { ...input, keys: changedKeys }, mac)).toBe(
+    false,
+  );
+});

@@ -106,8 +106,8 @@ export default function TurnstileChallenge({ children }: { children?: ReactNode 
   );
   return (
     <InlineTargetContext.Provider value={setTarget}>
-      {presentation}
       {children}
+      {presentation}
     </InlineTargetContext.Provider>
   );
 }

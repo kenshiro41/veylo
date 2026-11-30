@@ -209,6 +209,8 @@ it("approves a new pending device with verification code + ECDH grant and reject
   const newDeviceId = crypto.randomUUID();
   const newPair = await generateDeviceKeyPair(newDeviceId);
   let approvedBody: Record<string, unknown> | undefined;
+  let loseResponse = true;
+  let approveCalls = 0;
 
   vi.stubGlobal(
     "fetch",
@@ -220,7 +222,11 @@ it("approves a new pending device with verification code + ECDH grant and reject
       }
       if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
       if (path === `/api/devices/${newDeviceId}/approve`) {
+        approveCalls++;
+        const userId = requireValue(useVault.getState().bundle).id;
+        expect((await loadDeviceTrust(currentDb(), userId)).pins).toEqual([devicePin(newPair)]);
         approvedBody = jsonBody(init);
+        if (loseResponse) throw new Error("approval response lost");
         return Response.json({ ok: true });
       }
       if (path === "/api/workspaces") return Response.json([]);
@@ -243,7 +249,24 @@ it("approves a new pending device with verification code + ECDH grant and reject
   await expect(approveDevice(pendingTarget, "AAAA-BBBB-CCCC-DDDD")).rejects.toThrow(
     "承認リクエストがこのアカウントまたは端末と一致しません",
   );
+  const store = currentDb();
+  const userId = requireValue(useVault.getState().bundle).id;
+  const failPin = (key: string) => {
+    if (key === `deviceTrust:${userId}`) throw new Error("pin storage failed");
+  };
+  store.meta.hook("creating", failPin);
+  try {
+    await expect(approveDevice(pendingTarget, request)).rejects.toThrow("pin storage failed");
+    expect(approveCalls).toBe(0);
+  } finally {
+    store.meta.hook("creating").unsubscribe(failPin);
+  }
+  await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
+  expect(approveCalls).toBe(1);
+  expect((await loadDeviceTrust(store, userId)).pins).toEqual([devicePin(newPair)]);
+  loseResponse = false;
   await expect(approveDevice(pendingTarget, request)).resolves.toEqual(expect.any(String));
+  expect(approveCalls).toBe(2);
   expect(
     (await loadDeviceTrust(currentDb(), requireValue(useVault.getState().bundle).id)).pins,
   ).toEqual([devicePin(newPair)]);
@@ -263,6 +286,9 @@ it("approves a new pending device with verification code + ECDH grant and reject
       targetEncryptPublicKey: newPair.encryptPublicKey,
     }),
   ).toBe(true);
+  await rememberRevokedDevices(store, userId, [newDeviceId]);
+  await expect(approveDevice(pendingTarget, request)).rejects.toThrow("失効");
+  expect(approveCalls).toBe(2);
 });
 
 it("recovers a pending device after losing all devices and keeps independent passkey sessions on revoke", async () => {

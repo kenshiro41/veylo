@@ -154,15 +154,19 @@ export class VaultDevices {
       );
       if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session)
         throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
+      // Persist the directly authenticated target before publishing its signed grant.
+      // A committed approval can outlive a lost HTTP response or this browser.
+      await saveDevicePin(store, session.userId, target);
       const { revoked } = await checkDevicePin(store, session.userId, target);
       if (revoked.includes(approver.deviceId)) throw new Error("この端末は失効済みです");
+      if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session)
+        throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
       await api.v1.devices.approve(target.id, {
         targetKeyFingerprint: target.keyFingerprint,
         expectedAccessKeyVersion: accessKeyVersion,
         ...(status === "approved" ? { renewApproval: true } : {}),
         grant,
       });
-      await saveDevicePin(store, session.userId, target);
       return confirmation;
     } finally {
       vakBytes.fill(0);

@@ -236,6 +236,14 @@ it.each([
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const spinningAnimation = getComputedStyle(svg).animationName;
   expect(spinningAnimation === "none").toBe(reducedMotion);
+  if (!reducedMotion) {
+    const animation = svg.getAnimations().at(0);
+    if (!animation) throw new Error("Missing sync animation");
+    animation.pause();
+    animation.currentTime = 250;
+    expect(new DOMMatrixReadOnly(getComputedStyle(svg).transform).b).toBeLessThan(0);
+    animation.play();
+  }
   expect(syncing.textContent).toBe("");
   expect(syncing.getAttribute("title")).toBe(status.activeLabel);
   await expect.element(trigger).toHaveAccessibleName(status.activeLabel);
