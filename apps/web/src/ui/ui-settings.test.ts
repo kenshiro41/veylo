@@ -68,8 +68,8 @@ it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navi
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(workspacesTab).toHaveFocus();
   await expect.element(workspacesTab).toHaveAttribute("aria-selected", "true");
-  await expect.element(workspacesTab).toHaveAttribute("tabindex", "0");
-  await expect.element(generalTab).toHaveAttribute("tabindex", "-1");
+  await expect.poll(() => workspacesTab.element()).toHaveProperty("tabIndex", 0);
+  await expect.poll(() => generalTab.element()).toHaveProperty("tabIndex", -1);
   await expect.element(page.getByRole("tabpanel", { name: "ワークスペース" })).toBeVisible();
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(devicesTab).toHaveFocus();
@@ -95,8 +95,8 @@ it("moves selection and focus to device settings from the workspace panel", asyn
   await page.getByRole("button", { name: "端末管理を開く", exact: true }).click();
   await expect.element(devicesTab).toHaveFocus();
   await expect.element(devicesTab).toHaveAttribute("aria-selected", "true");
-  await expect.element(devicesTab).toHaveAttribute("tabindex", "0");
-  await expect.element(workspacesTab).toHaveAttribute("tabindex", "-1");
+  await expect.poll(() => devicesTab.element()).toHaveProperty("tabIndex", 0);
+  await expect.poll(() => workspacesTab.element()).toHaveProperty("tabIndex", -1);
   await expect.element(page.getByRole("tabpanel", { name: "アカウントと端末" })).toBeVisible();
   await expect
     .element(page.getByRole("heading", { name: "現在のワークスペース" }))
