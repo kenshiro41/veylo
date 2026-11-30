@@ -6,6 +6,7 @@ import {
   recoveryPublicKeySchema,
   signatureSchema,
 } from "./device-auth";
+import { oobApprovalCommitSchema } from "./device-approval";
 import {
   type KeyBundle,
   keyBundleSchema,
@@ -144,6 +145,7 @@ export const approveBodySchema = checkedObject({
   expectedAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   renewApproval: v.optional(v.boolean(), false),
   grant: deviceKeyGrantSchema,
+  oob: v.optional(oobApprovalCommitSchema),
 });
 export type ApproveBody = v.InferInput<typeof approveBodySchema>;
 

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { devicePublicKeySchema } from "./device-auth";
+import { deviceProofSchema, devicePublicKeySchema } from "./device-auth";
 import { idSchema } from "./primitives";
 import { checkedStrictObject } from "./validation";
 
@@ -35,3 +35,59 @@ export const oobApprovalPayloadSchema = checkedStrictObject({
   secret: approvalBytesSchema,
 });
 export type OobApprovalPayload = v.InferOutput<typeof oobApprovalPayloadSchema>;
+
+export const oobApprovalOptionsSchema = checkedStrictObject({
+  challenge: v.pipe(v.string(), v.minLength(1)),
+  deviceId: idSchema,
+  previousRequestId: v.nullable(approvalBytesSchema),
+});
+
+export const oobApprovalRegistrationSchema = checkedStrictObject({
+  previousRequestId: v.nullable(approvalBytesSchema),
+  request: oobApprovalRequestSchema,
+  requestMac: approvalBytesSchema,
+  deviceProof: deviceProofSchema,
+});
+export type OobApprovalRegistration = v.InferOutput<typeof oobApprovalRegistrationSchema>;
+
+export const oobApprovalRecordSchema = checkedStrictObject({
+  request: oobApprovalRequestSchema,
+  requestMac: approvalBytesSchema,
+  approved: v.boolean(),
+});
+
+export const oobApprovalCancellationSchema = checkedStrictObject({
+  requestId: approvalBytesSchema,
+  deviceProof: deviceProofSchema,
+});
+
+export const oobApprovalCommitSchema = checkedStrictObject({
+  requestId: approvalBytesSchema,
+  confirmationMac: approvalBytesSchema,
+  approverEncryptPublicKey: devicePublicKeySchema,
+  bundleVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+export type OobApprovalCommit = v.InferOutput<typeof oobApprovalCommitSchema>;
+
+export const oobApprovalReceiptSchema = checkedStrictObject({
+  ...oobApprovalCommitSchema.pipe[1].entries,
+  grantId: idSchema,
+});
+export type OobApprovalReceipt = v.InferOutput<typeof oobApprovalReceiptSchema>;
+
+export function approvalRegistrationChallenge(
+  challenge: string,
+  input: Omit<OobApprovalRegistration, "deviceProof">,
+) {
+  return JSON.stringify([
+    "veylo:device-approval-registration:2",
+    challenge,
+    input.previousRequestId,
+    v.parse(oobApprovalRequestSchema, input.request),
+    input.requestMac,
+  ]);
+}
+
+export function approvalCancellationChallenge(challenge: string, requestId: string) {
+  return JSON.stringify(["veylo:device-approval-cancellation:2", challenge, requestId]);
+}
