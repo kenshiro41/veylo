@@ -4,6 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useVault } from "@/application/vault.client";
+import type * as VaultModule from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
@@ -14,7 +15,7 @@ import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
 const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
 vi.mock("@/application/vault.client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/application/vault.client")>()),
+  ...(await importOriginal<typeof VaultModule>()),
   syncNow: syncRequest,
 }));
 const counters = vi.hoisted(() => ({
@@ -555,7 +556,7 @@ it("announces repeated raw sync warnings even when pending items mask the indica
   await expect.element(warning).toHaveTextContent("");
 });
 
-it("announces only a completed manual sync, not later automatic sync after failure", async () => {
+it("announces manual sync completion and avoids stale success after failure", async () => {
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   try {
     mountWorkspace();
