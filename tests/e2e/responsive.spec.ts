@@ -21,9 +21,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       await expectContentFits(page.locator("html"));
       await passkey(page, true);
       await chooseLocalVault(page);
-      await expect(page.getByLabel("パスキーの表示名（任意）")).toHaveCSS("font-size", "16px");
+      await expect(page.getByLabel("アカウント表示名（任意）")).toHaveCSS("font-size", "16px");
       expect(
-        requireValue(await page.getByLabel("パスキーの表示名（任意）").boundingBox()).height,
+        requireValue(await page.getByLabel("アカウント表示名（任意）").boundingBox()).height,
       ).toBeGreaterThanOrEqual(44);
       await expectContentFits(page.getByRole("dialog"));
       await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();

@@ -107,11 +107,11 @@ export function GateSetupDialog({
       <code className={styles.recoveryKey} data-testid="recovery-key">
         {setup.recoveryKey}
       </code>
-      <Field label="パスキーの表示名（任意）">
+      <Field label="アカウント表示名（任意）">
         <input
           value={passkeyLabel}
           onChange={changePasskeyLabel}
-          placeholder="例: 仕事用メモ / 自宅PC"
+          placeholder="例: 仕事用"
           maxLength={MAX_ACCOUNT_DISPLAY_NAME_LENGTH}
           disabled={action.busy}
         />

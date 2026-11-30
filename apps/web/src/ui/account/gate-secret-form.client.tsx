@@ -83,7 +83,7 @@ export function SecretForm({
           disabled={busy}
         />
         {migrating && (
-          <Field label="パスキーの表示名（任意）">
+          <Field label="アカウント表示名（任意）">
             <input
               value={passkeyName}
               onChange={changePasskeyName}

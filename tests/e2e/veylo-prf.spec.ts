@@ -119,7 +119,7 @@ for (const phase of ["options", "verify"] as const) {
     await expect(confirm).toBeVisible();
     await expect(submit).toBeDisabled();
     const key = await dialog.getByTestId("recovery-key").innerText();
-    const label = dialog.getByLabel("パスキーの表示名（任意）");
+    const label = dialog.getByLabel("アカウント表示名（任意）");
     await label.fill("テストPC");
     await confirm.click();
     await expect(submit).toBeEnabled();
