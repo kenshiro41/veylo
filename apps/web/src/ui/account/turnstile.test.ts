@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 import { api } from "@veylo/api-client";
@@ -71,20 +71,22 @@ it("allows cancelling the verification without retrying the protected request", 
 });
 it("allows interacting with a safety challenge over an existing dialog and returns to it", async () => {
   const action = vi.fn();
+  const close = vi.fn();
   flushSync(() =>
     root.render(
       createElement(
         TurnstileChallenge,
         null,
-        createElement(Dialog, {
-          title: "設定",
-          close: vi.fn(),
-          children: createElement("button", { onClick: action }, "設定を変更"),
-        }),
+        createElement(
+          Dialog,
+          { title: "設定", close },
+          createElement("button", { onClick: action }, "設定を変更"),
+        ),
       ),
     ),
   );
-  await page.getByRole("button", { name: "設定を変更" }).click();
+  const trigger = page.getByRole("button", { name: "設定を変更" });
+  await trigger.click();
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
@@ -94,10 +96,18 @@ it("allows interacting with a safety challenge over an existing dialog and retur
   const rejected = expect(api.v1.turnstile.status()).rejects.toThrow("中止");
   const challenge = page.getByRole("dialog", { name: "安全確認" });
   await expect.element(challenge).toBeVisible();
-  await challenge.getByRole("button", { name: "安全確認を中止", exact: true }).click();
+  const cancel = challenge.getByRole("button", { name: "安全確認を中止", exact: true });
+  await expect.element(cancel).toBeVisible();
+  await userEvent.keyboard("{Tab}");
+  expect(challenge.element().contains(document.activeElement)).toBe(true);
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(challenge.element().contains(document.activeElement)).toBe(true);
+  await userEvent.keyboard("{Escape}");
   await rejected;
   await expect.element(challenge).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "設定を変更" }).click();
+  expect(close).not.toHaveBeenCalled();
+  await expect.element(trigger).toHaveFocus();
+  await trigger.click();
   expect(action).toHaveBeenCalledTimes(2);
 });
 it("rejects a widget initialization failure without running the protected operation", async () => {
