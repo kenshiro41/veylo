@@ -196,26 +196,30 @@ function deriveOverlayVisibility({
 }
 
 function usePanelRequest() {
-  const [request, setRequest] = useState<{ panel: Panel; returnTo?: PanelReturn }>({
+  const navigationFocus = useRef<HTMLButtonElement>(null);
+  const [request, setRequest] = useState<{ panel: Panel; finalFocus?: PanelFocus }>({
     panel: null,
   });
   const setPanel: Dispatch<SetStateAction<Panel>> = (update) => {
     setRequest((current) => {
       const panel = typeof update === "function" ? update(current.panel) : update;
       if (panel === current.panel) return current;
-      return { panel, returnTo: panel ? current.returnTo : undefined };
+      return { panel, finalFocus: panel ? current.finalFocus : undefined };
     });
   };
   const openPanel: OpenPanel = (panel, returnTo) => {
-    setRequest({ panel, returnTo: panel ? returnTo : undefined });
+    setRequest({
+      panel,
+      finalFocus: panel ? resolvePanelFocus(returnTo, navigationFocus) : undefined,
+    });
   };
-  return { ...request, setPanel, openPanel };
+  return { ...request, setPanel, openPanel, navigationFocus };
 }
 
 function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  const { panel, returnTo, setPanel, openPanel } = usePanelRequest();
+  const { panel, finalFocus, setPanel, openPanel, navigationFocus } = usePanelRequest();
   const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
@@ -245,7 +249,8 @@ function useAppModel(queryClient: QueryClient) {
     toggleDark,
     setPanel,
     openPanel,
-    returnTo,
+    finalFocus,
+    navigationFocus,
     phase,
     panel: currentPanel,
     panelKey:
@@ -286,13 +291,13 @@ function resolvePanelFocus(
 }
 function AppShell() {
   const queryClient = useQueryClient();
-  const navigationFocus = useRef<HTMLButtonElement>(null);
   const {
     dark,
     toggleDark,
     setPanel,
     openPanel,
-    returnTo,
+    finalFocus,
+    navigationFocus,
     phase,
     panel,
     panelKey,
@@ -307,7 +312,6 @@ function AppShell() {
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
-  const finalFocus = resolvePanelFocus(returnTo, navigationFocus);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
       <TurnstileChallenge>
