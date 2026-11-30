@@ -147,7 +147,11 @@ function useSyncStatusModel(panel: (panel: Panel) => void) {
     saveFailed: state.saveFailed,
     saving: Boolean(state.unsaved),
   });
-  const recovery = useRecoveryAnnouncement(state.syncStatus, Boolean(state.canSync));
+  const recoveringStatus =
+    state.syncStatus === "同期済み" && (state.pending || state.unsaved)
+      ? "同期しています…"
+      : state.syncStatus;
+  const recovery = useRecoveryAnnouncement(recoveringStatus, Boolean(state.canSync));
   const action = useSyncAction(state.unsaved, state.syncStatus);
   const openConflicts = () => panel("conflicts");
   const syncing = indicator.label === "同期しています…";
