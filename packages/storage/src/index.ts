@@ -327,7 +327,14 @@ export async function deleteAccountStore(accountId: string): Promise<void> {
 async function readLegacySnapshot(legacy: LocalStore) {
   return legacy.transaction(
     "r",
-    [legacy.items, legacy.queue, legacy.conflicts, legacy.revisions, legacy.meta, legacy.attachments],
+    [
+      legacy.items,
+      legacy.queue,
+      legacy.conflicts,
+      legacy.revisions,
+      legacy.meta,
+      legacy.attachments,
+    ],
     async () => {
       const [items, queue, conflicts, revisions, meta, attachments] = await Promise.all([
         legacy.items.toArray(),
