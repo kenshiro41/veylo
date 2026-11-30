@@ -15,12 +15,7 @@ function syncHint(pageId: string, cursor: number) {
   return { type: "sync" as const, pageId, cursor };
 }
 
-export async function authorizeBroadcast(
-  env: Env,
-  source: Connection,
-  ids: string[],
-  fromHttp: boolean,
-) {
+async function authorizeBroadcast(env: Env, source: Connection, ids: string[], fromHttp: boolean) {
   return new Set(
     (
       await new D1AccountRepository(env.DB).approvedRoomRecipients(
@@ -32,7 +27,7 @@ export async function authorizeBroadcast(
   );
 }
 
-export function canDeliver(
+function canDeliver(
   socket: RoomSocket,
   connection: Connection,
   source: Connection,
@@ -52,7 +47,7 @@ export function canDeliver(
   }
   return true;
 }
-export function deliveries(
+function deliveries(
   source: Connection,
   {
     event,
@@ -74,12 +69,7 @@ export function deliveries(
     return connection.subscribedPage === pageId ? body : navigation;
   };
 }
-export function sendBroadcast(
-  socket: RoomSocket,
-  connection: Connection,
-  type: string,
-  payload: string,
-) {
+function sendBroadcast(socket: RoomSocket, connection: Connection, type: string, payload: string) {
   if (type === "sync" && connection.pageId !== scopeRoom && !connection.cursorNotifications) {
     // Older clients pull on reconnect and cannot parse a cursor notification.
     socket.close(1012, "SYNC_REQUIRED");

@@ -1,7 +1,4 @@
-import type {
-  startAuthentication,
-  startRegistration,
-} from "../../apps/web/node_modules/@simplewebauthn/browser";
+import type { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { encode, decode } from "../../packages/crypto/src/index";
 
 type RegistrationOptions = Parameters<typeof startRegistration>[0]["optionsJSON"];
@@ -11,7 +8,7 @@ type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 
 const encoder = new TextEncoder();
 
-export interface VirtualAuthenticatorOptions {
+interface VirtualAuthenticatorOptions {
   origin?: string;
   rpId?: string;
   userVerified?: boolean;
@@ -20,7 +17,7 @@ export interface VirtualAuthenticatorOptions {
   withPrf?: boolean;
 }
 
-export interface VirtualPasskeyEntry {
+interface VirtualPasskeyEntry {
   id: string;
   userId: string;
   keyPair: CryptoKeyPair;

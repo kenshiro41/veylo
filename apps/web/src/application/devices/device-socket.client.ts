@@ -2,11 +2,11 @@ import * as v from "valibot";
 import { api, ApiError } from "@veylo/api-client";
 import { type DeviceSocketMessage, deviceSocketMessageSchema, isRecord } from "@veylo/shared";
 
-export type DeviceSocketRole = "approved" | "pending";
-export type DeviceApprovalOutcome = "approved" | "rejected" | "revoked";
+type DeviceSocketRole = "approved" | "pending";
+type DeviceApprovalOutcome = "approved" | "rejected" | "revoked";
 export type DeviceApprovalConfirmation = "confirmed" | "pending" | "expired";
 
-export type DeviceSocketCallbacks = {
+type DeviceSocketCallbacks = {
   onDevicesChanged?: (event: { hasPending: boolean; live: boolean }) => void;
   onApprovalOutcome?: (
     status: DeviceApprovalOutcome,

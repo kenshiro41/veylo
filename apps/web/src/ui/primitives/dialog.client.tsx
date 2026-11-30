@@ -17,25 +17,28 @@ export function Dialog({
   children,
   close,
   dismissible = true,
+  finalFocus,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   dismissible?: boolean;
+  finalFocus?: ComponentProps<typeof AriakitDialog>["finalFocus"];
 }) {
   return (
     <AriakitDialog
       open
       modal
       portal={false}
+      finalFocus={finalFocus}
       onClose={dismissible ? close : undefined}
       hideOnEscape={dismissible ? undefined : false}
       hideOnInteractOutside={dismissible ? undefined : false}
       backdrop={<div className={styles.backdrop} />}
-      className={`modal ${styles.dialog}`}
+      className={styles.dialog}
     >
       <FocusTrapRegion enabled>
-        <div className={`modal-head ${styles.heading}`}>
+        <div className={styles.heading}>
           <DialogHeading render={<Heading />}>{title}</DialogHeading>
           <DialogDismiss
             disabled={!dismissible}

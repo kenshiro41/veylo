@@ -13,7 +13,7 @@ export function IconButton({ name, label, active = false, className, ...props }:
     <button
       {...props}
       type="button"
-      className={["icon-button", styles.iconButton, active ? "active" : "", className]
+      className={[styles.iconButton, active ? styles.active : "", className]
         .filter(Boolean)
         .join(" ")}
       aria-label={label}

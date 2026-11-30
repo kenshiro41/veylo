@@ -28,6 +28,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.addInitScript((theme) => localStorage.setItem("veylo-theme", theme), colorScheme);
     });
 
+    test("404画面を検査する", async ({ page }, info) => {
+      await page.goto("/missing-route");
+      await expect(page.getByRole("heading", { name: "ページが見つかりません" })).toBeVisible();
+      await checkAccessibility(page, info, "not-found", colorScheme);
+    });
+
     test("初期画面・入力エラーを検査する", async ({ page }, info) => {
       await page.goto("/");
       await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
@@ -50,9 +56,113 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
     });
 
+    test("モバイルサイドバーから設定へ遷移し、メニューへフォーカスを戻す", async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await createVault(page);
+      const menu = page.getByRole("button", { name: "メニュー", exact: true });
+      const sidebar = page.getByTestId("sidebar");
+      await menu.press("Enter");
+      const drawer = page.getByRole("dialog", { name: "サイドバー" });
+      await expect(drawer).toBeVisible();
+      await checkAccessibility(page, info, "mobile-sidebar", colorScheme);
+      await drawer.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+      const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
+      await expect(settings).toBeVisible();
+      await expect(sidebar).toBeHidden();
+      const focused = page.locator(":focus");
+      await expect(settings.or(settings.locator(":focus")).and(focused)).toHaveCount(1);
+      await checkAccessibility(page, info, "mobile-settings", colorScheme);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByLabel("ページタイトル")).toBeEditable();
+      await menu.click();
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+      await expect(menu).toBeFocused();
+    });
+
+    test("設定ダイアログを開いたまま画面幅を変更しても現在の操作へ復帰する", async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await createVault(page);
+      const menu = page.getByRole("button", { name: "メニュー", exact: true });
+      const settingsTrigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+      const settings = await openSettings(page);
+      await page.setViewportSize({ width: 961, height: 844 });
+      await expect(settings).toBeVisible();
+      await checkAccessibility(page, info, "resized-desktop-settings", colorScheme);
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(settingsTrigger).toBeFocused();
+      await settingsTrigger.press("Enter");
+      await expect(settings).toBeVisible();
+      await page.setViewportSize({ width: 960, height: 844 });
+      await expect(settings).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+    });
+
+    for (const action of [
+      { name: "ワークスペースの設定", title: "設定とセキュリティ" },
+      { name: "Notionからインポート", title: "Notionからインポート" },
+    ]) {
+      test(`${action.name} はPCの起点を優先し、非表示時はメニューに復帰する`, async ({ page }) => {
+        await page.setViewportSize({ width: 1024, height: 844 });
+        await createVault(page);
+        const trigger = page.getByRole("button", { name: action.name, exact: true });
+        const dialog = page.getByRole("dialog", { name: action.title, exact: true });
+        await trigger.press("Enter");
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(trigger).toBeFocused();
+
+        await trigger.press("Enter");
+        await expect(dialog).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        const menu = page.getByRole("button", { name: "メニュー", exact: true });
+        await expect(menu).toBeFocused();
+        await expect(menu).toHaveAttribute("aria-expanded", "false");
+      });
+    }
+
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await checkAccessibility(page, info, "editor", colorScheme);
+      const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+      const parent = page.getByRole("button", { name: /^親ページ / });
+      await parent.focus();
+      const unfocusedColor = await editor.evaluate(
+        (element) => getComputedStyle(element).borderInlineStartColor,
+      );
+      await page.keyboard.press("Tab");
+      await expect(editor).toBeFocused();
+      await expect(editor).not.toHaveCSS("border-inline-start-color", unfocusedColor);
+      await expect
+        .poll(() =>
+          editor.evaluate((element) => {
+            const style = getComputedStyle(element);
+            const selection = document.getSelection();
+            return (
+              parseFloat(style.borderInlineStartWidth) > 0 &&
+              style.borderInlineStartStyle === "solid" &&
+              style.caretColor === style.color &&
+              selection?.isCollapsed === true &&
+              element.contains(selection.anchorNode)
+            );
+          }),
+        )
+        .toBe(true);
       const dialog = await openSettings(page);
       await checkAccessibility(page, info, "settings", colorScheme);
       await dialog.getByRole("button", { name: "閉じる", exact: true }).click();

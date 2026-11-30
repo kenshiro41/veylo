@@ -14,6 +14,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import App from "@/ui/app.client";
+import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import { createItem } from "@veylo/core";
 import { generateRecoveryKey, setupVault } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
@@ -66,7 +67,8 @@ const afterEachFixture3 = async () => {
     }
   }
 };
-export const mount = () => flushSync(() => root.render(createElement(App)));
+export const mount = () =>
+  flushSync(() => root.render(createElement(BrowserRuntimeOwner, null, createElement(App))));
 export async function workspace() {
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);

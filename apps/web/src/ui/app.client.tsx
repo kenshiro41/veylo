@@ -1,7 +1,13 @@
 import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { type AppLink } from "@/application/app-link.client";
-import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
@@ -10,23 +16,23 @@ import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-} from "@/ui/devices/devices.client";
+} from "@/ui/devices/device-approval.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
-import { useAppLifecycle, useTheme } from "@/ui/hooks/use-app-lifecycle";
+import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
-import { type Panel } from "@/ui/panel";
+import { useTheme } from "@/ui/hooks/use-theme";
+import { type OpenPanel, type Panel, type PanelFocus, type PanelReturn } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
-import { Icon } from "@/ui/primitives/icon";
+import { IconButton } from "@/ui/primitives/icon-button.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
 import gateStyles from "@/ui/account/gate.module.css";
 import loadingStyles from "@/ui/loading.module.css";
-import iconStyles from "@/ui/primitives/icon-button.module.css";
 
 const linkNotices = {
   "workspace-invitation": "保管庫を開くとワークスペースへの参加を確認できます。",
@@ -35,9 +41,6 @@ const linkNotices = {
 export function RoutedApp() {
   usePageNavigation();
   return <App />;
-}
-function useOpenRestore(panel: (panel: Panel) => void) {
-  return () => panel("restore");
 }
 type VaultSnapshot = ReturnType<typeof useVault.getState>;
 function sessionInvalidated(previous: Session | null, next: Session | null) {
@@ -97,18 +100,21 @@ function VaultScreen({
   dark,
   toggleDark,
   panel,
+  onRestore,
   linkNotice,
   showError,
   focusGateHeading,
+  navigationFocus,
 }: {
   dark: boolean;
   toggleDark: () => void;
-  panel: (panel: Panel) => void;
+  panel: OpenPanel;
+  onRestore: () => void;
   linkNotice?: string;
   showError: boolean;
   focusGateHeading: boolean;
+  navigationFocus: RefObject<HTMLButtonElement | null>;
 }) {
-  const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   if (phase === "loading")
@@ -122,7 +128,7 @@ function VaultScreen({
   if (phase !== "open")
     return (
       <Gate
-        onRestore={handleRestore}
+        onRestore={onRestore}
         linkNotice={linkNotice}
         showError={showError}
         focusInitialHeading={focusGateHeading}
@@ -130,21 +136,15 @@ function VaultScreen({
     );
   return (
     <>
-      <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />
+      <Workspace
+        key={workspaceId}
+        dark={dark}
+        toggleDark={toggleDark}
+        panel={panel}
+        navigationFocus={navigationFocus}
+      />
       {showError && <ErrorNotice />}
     </>
-  );
-}
-function GateThemeSwitch({ dark, toggleDark }: { dark: boolean; toggleDark: () => void }) {
-  return (
-    <button
-      type="button"
-      className={`${gateStyles.themeSwitch} ${iconStyles.iconButton}`}
-      aria-label="テーマ切り替え"
-      onClick={toggleDark}
-    >
-      <Icon name={dark ? "sun" : "moon"} />
-    </button>
   );
 }
 function deriveOverlayVisibility({
@@ -180,10 +180,31 @@ function deriveOverlayVisibility({
   };
 }
 
+function usePanelRequest() {
+  const navigationFocus = useRef<HTMLButtonElement>(null);
+  const [request, setRequest] = useState<{ panel: Panel; finalFocus?: PanelFocus }>({
+    panel: null,
+  });
+  const setPanel: Dispatch<SetStateAction<Panel>> = (update) => {
+    setRequest((current) => {
+      const panel = typeof update === "function" ? update(current.panel) : update;
+      if (panel === current.panel) return current;
+      return { panel, finalFocus: panel ? current.finalFocus : undefined };
+    });
+  };
+  const openPanel: OpenPanel = (panel, returnTo) => {
+    setRequest({
+      panel,
+      finalFocus: panel ? resolvePanelFocus(returnTo, navigationFocus) : undefined,
+    });
+  };
+  return { ...request, setPanel, openPanel, navigationFocus };
+}
+
 function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  const [panel, setPanel] = useState<Panel>(null);
+  const { panel, finalFocus, setPanel, openPanel, navigationFocus } = usePanelRequest();
   const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
@@ -207,27 +228,52 @@ function useAppModel(queryClient: QueryClient) {
     });
   const linkNotice = link ? linkNotices[link.kind] : undefined;
   const openDevices = () => setPanel("devices");
-  const close2 = () => setPanel(null);
+  const openRestore = () => openPanel("restore");
+  const closePanel = () => setPanel(null);
   return {
     dark,
     toggleDark,
     setPanel,
+    openPanel,
+    finalFocus,
+    navigationFocus,
     phase,
     panel: currentPanel,
     panelKey:
       currentPanel === "restore" || currentPanel === "rotation"
         ? currentPanel
         : `${currentPanel}:${workspaceId}`,
-    closeDialog2: close2,
+    closePanel,
     linkNotice,
     activeLink,
     dismissLink: dismiss,
     showError,
     focusGateHeading,
     openDevices,
+    openRestore,
     notifications,
     showApprovalBanner,
     showApprovalModal,
+  };
+}
+function resolvePanelFocus(
+  returnTo: PanelReturn | undefined,
+  navigationFocus: RefObject<HTMLButtonElement | null>,
+): PanelFocus | undefined {
+  if (!returnTo) return undefined;
+  const { origin } = returnTo;
+  return {
+    get current() {
+      if (
+        origin.isConnected &&
+        !origin.disabled &&
+        origin.getClientRects().length > 0 &&
+        getComputedStyle(origin).visibility === "visible"
+      ) {
+        return origin;
+      }
+      return navigationFocus.current;
+    },
   };
 }
 function AppShell() {
@@ -236,16 +282,20 @@ function AppShell() {
     dark,
     toggleDark,
     setPanel,
+    openPanel,
+    finalFocus,
+    navigationFocus,
     phase,
     panel,
     panelKey,
-    closeDialog2,
+    closePanel,
     linkNotice,
     activeLink,
     dismissLink,
     showError,
     focusGateHeading,
     openDevices,
+    openRestore,
     notifications,
     showApprovalBanner,
     showApprovalModal,
@@ -256,13 +306,30 @@ function AppShell() {
         <VaultScreen
           dark={dark}
           toggleDark={toggleDark}
-          panel={setPanel}
+          panel={openPanel}
+          onRestore={openRestore}
           linkNotice={linkNotice}
           showError={showError}
           focusGateHeading={focusGateHeading}
+          navigationFocus={navigationFocus}
         />
-        {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
+        {phase !== "open" && (
+          <IconButton
+            name={dark ? "sun" : "moon"}
+            label="テーマ切り替え"
+            className={gateStyles.themeSwitch}
+            onClick={toggleDark}
+          />
+        )}
+        {panel && (
+          <Panels
+            key={panelKey}
+            panel={panel}
+            close={closePanel}
+            open={setPanel}
+            finalFocus={finalFocus}
+          />
+        )}
         {activeLink && (
           <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
         )}
@@ -285,7 +352,6 @@ function AppShell() {
 }
 export default function App() {
   const [queryClient] = useState(createQueryClient);
-  useEffect(() => initPostHogErrorTracking(), []);
   useEffect(() => () => queryClient.clear(), [queryClient]);
   return (
     <AppErrorBoundary>

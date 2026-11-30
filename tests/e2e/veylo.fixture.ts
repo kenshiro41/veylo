@@ -1,5 +1,7 @@
 import {
+  type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   type CDPSession,
   type TestInfo,
   type Page,
@@ -10,11 +12,38 @@ import { humanCookie } from "../fixtures/human";
 
 const authenticators = new WeakMap<Page, { cdp: CDPSession; authenticatorId: string }>();
 
+function clientIpForTest(suffix?: string) {
+  const base = `test-${test.info().testId}`;
+  return suffix ? `${base}-${suffix}` : base;
+}
+
+export function apiHeaders(headers: Record<string, string> = {}, clientIp = clientIpForTest()) {
+  return { ...headers, "CF-Connecting-IP": clientIp };
+}
+
+export async function newClientContext(
+  browser: Browser,
+  options?: BrowserContextOptions,
+  clientIp = clientIpForTest(crypto.randomUUID()),
+) {
+  const info = test.info();
+  const context = await browser.newContext({
+    baseURL: info.project.use.baseURL,
+    ...options,
+  });
+  await context.route("**/api/**", (route) =>
+    route.continue({
+      headers: { ...route.request().headers(), "CF-Connecting-IP": clientIp },
+    }),
+  );
+  return context;
+}
+
 const beforeEachFixture1 = async ({ context }: { context: BrowserContext }, info: TestInfo) => {
   // Each scenario represents a different client, so its auth attempts have an independent limit.
   await context.route(`${info.project.use.baseURL}/api/**`, (route) =>
     route.continue({
-      headers: { ...route.request().headers(), "CF-Connecting-IP": `test-${info.testId}` },
+      headers: { ...route.request().headers(), "CF-Connecting-IP": clientIpForTest() },
     }),
   );
 };
@@ -42,6 +71,14 @@ export async function createVaultOnPage(page: Page) {
   await waitForEditor(page);
   return recoveryKey;
 }
+export async function runSyncStatusAction(page: Page) {
+  await page.getByTestId("sync-status-button").click();
+  await page
+    .getByRole("dialog", { name: "同期ステータス" })
+    .getByRole("button", { name: /^(今すぐ同期|保存を再試行)$/ })
+    .click();
+}
+
 export async function unlockPasskey(page: Page) {
   await page.getByRole("button", { name: /^パスキーで解除/ }).click();
 }

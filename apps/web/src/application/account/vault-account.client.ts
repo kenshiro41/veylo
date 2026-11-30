@@ -27,6 +27,7 @@ export class VaultAccount {
   saveKeyBundle: VaultAccountKeys["saveKeyBundle"];
   pendingKeys: VaultAccountKeys["pendingKeys"];
   connectKeys: VaultAccountKeys["connectKeys"];
+  handleRemoteKeysUpdated: VaultAccountKeys["handleRemoteKeysUpdated"];
   verifyMaster: VaultAccountKeys["verifyMaster"];
   requireKeyChangeCloud: VaultAccountKeys["requireKeyChangeCloud"];
   renewDeviceApproval: VaultAccountApproval["renewDeviceApproval"];
@@ -69,6 +70,7 @@ export class VaultAccount {
     this.saveKeyBundle = keys.saveKeyBundle;
     this.pendingKeys = keys.pendingKeys;
     this.connectKeys = keys.connectKeys;
+    this.handleRemoteKeysUpdated = keys.handleRemoteKeysUpdated;
     this.verifyMaster = keys.verifyMaster;
     this.requireKeyChangeCloud = keys.requireKeyChangeCloud;
     this.renewDeviceApproval = approval.renewDeviceApproval;

@@ -15,6 +15,7 @@ import {
   copyDeviceApprovalLink,
   createVault,
   human,
+  newClientContext,
   passkey,
   registerFixtureHooks,
 } from "./veylo.fixture";
@@ -39,27 +40,36 @@ async function stubTurnstileWidget(page: Page) {
     (route) =>
       route.fulfill({
         contentType: "application/javascript",
-        body: `window.turnstile = {
-        render(container, options) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = "安全確認を完了（テスト）";
-          button.onclick = () => options.callback("test-token");
-          container.append(button);
-          const fail = document.createElement("button");
-          fail.type = "button";
-          fail.textContent = "安全確認を失敗（テスト）";
-          fail.onclick = () => options["error-callback"]();
-          container.append(fail);
-          const expire = document.createElement("button");
-          expire.type = "button";
-          expire.textContent = "安全確認を期限切れ（テスト）";
-          expire.onclick = () => options["expired-callback"]();
-          container.append(expire);
-          return "test-widget";
-        },
-        remove() {}
-      };`,
+        body: `window.turnstile = (() => {
+        let nextId = 0;
+        const widgets = new Map();
+        return {
+          render(container, options) {
+            const id = "test-widget-" + (++nextId);
+            const wrapper = document.createElement("div");
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "安全確認を完了（テスト）";
+            button.onclick = () => options.callback("test-token");
+            const fail = document.createElement("button");
+            fail.type = "button";
+            fail.textContent = "安全確認を失敗（テスト）";
+            fail.onclick = () => options["error-callback"]();
+            const expire = document.createElement("button");
+            expire.type = "button";
+            expire.textContent = "安全確認を期限切れ（テスト）";
+            expire.onclick = () => options["expired-callback"]();
+            wrapper.append(button, fail, expire);
+            container.append(wrapper);
+            widgets.set(id, wrapper);
+            return id;
+          },
+          remove(id) {
+            widgets.get(id)?.remove();
+            widgets.delete(id);
+          },
+        };
+      })();`,
       }),
   );
   await page.route("**/api/turnstile/verify", async (route) => {
@@ -243,7 +253,7 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
   await passkey(page, true);
   await syncedSetup(page);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   const originalSession = v.parse(sessionSchema, (await api(page, "/me")).body);
   expect(originalSession.approved).toBe(true);
 
@@ -264,7 +274,7 @@ test("choosing a different account's passkey keeps this browser's approval", asy
   page,
   browser,
 }) => {
-  const other = await browser.newContext();
+  const other = await newClientContext(browser);
   const otherPage = await other.newPage();
   await otherPage.goto("/");
   await human(otherPage);
@@ -415,7 +425,7 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   const { credentials } = await firstAuth.cdp.send("WebAuthn.getCredentials", {
     authenticatorId: firstAuth.authenticatorId,
   });
-  const second = await browser.newContext();
+  const second = await newClientContext(browser);
   const secondPage = await second.newPage();
   await secondPage.goto("/");
   await human(secondPage);

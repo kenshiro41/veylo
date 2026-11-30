@@ -25,7 +25,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       expect(
         requireValue(await page.getByLabel("パスキーの表示名（任意）").boundingBox()).height,
       ).toBeGreaterThanOrEqual(44);
-      await expectContentFits(page.locator(".modal"));
+      await expectContentFits(page.getByRole("dialog"));
       await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
       const editor = page.locator(".bn-editor");
       await expect(editor).toBeVisible();
@@ -68,7 +68,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         ).toBeVisible();
       } else {
         const headerY = requireValue(await page.locator('[data-testid="topbar"]').boundingBox()).y;
-        await page.locator('[data-testid="document-footer"]').scrollIntoViewIfNeeded();
+        await editor.locator(".bn-block-content").last().scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
         expect(
           requireValue(await page.locator('[data-testid="topbar"]').boundingBox()).y,
@@ -77,6 +77,43 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
           requireValue(await page.locator('[data-testid="sidebar"]').boundingBox()).y,
         ).toBeCloseTo(0, 0);
       }
+    });
+  });
+}
+
+for (const width of [390, 1440]) {
+  test.describe(`エディタの縦幅 ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 }, isMobile: width <= 600, hasTouch: width <= 600 });
+
+    test("空の本文は残りの画面を埋め、長い本文はページ全体でスクロールする", async ({ page }) => {
+      await createVault(page);
+      if (width <= 600) await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+      const close = page.getByRole("button", { name: "メニューを閉じる", exact: true });
+      if (await close.isVisible()) await close.click();
+      await expect(page.getByLabel("ページタイトル")).toHaveValue("無題のページ");
+      const editor = page.locator(".bn-editor");
+      await expect(editor).toBeVisible();
+      await expect
+        .poll(() =>
+          editor.evaluate(
+            (element) =>
+              element.getBoundingClientRect().bottom >= window.innerHeight - 1 &&
+              document.documentElement.scrollHeight <= window.innerHeight + 1,
+          ),
+        )
+        .toBe(true);
+      await editor.press("End");
+      await page.keyboard.insertText("長い本文 ".repeat(600));
+      await expect
+        .poll(() => editor.evaluate((element) => element.clientHeight > window.innerHeight))
+        .toBe(true);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect(await page.evaluate(() => document.documentElement.scrollTop)).toBeGreaterThan(0);
+      expect(await editor.evaluate((element) => element.scrollTop)).toBe(0);
+      expect(
+        await editor.evaluate((element) => element.scrollHeight - element.clientHeight),
+      ).toBeLessThanOrEqual(1);
     });
   });
 }
@@ -103,13 +140,28 @@ test.describe("スマートフォンのヘッダー", () => {
     await expect(status).toBeHidden();
     await menu.press("Enter");
     await expect(page.getByRole("button", { name: "メニューを閉じる" })).toBeFocused();
-    await expect(page.locator("main")).toHaveAttribute("inert", "");
+    const drawer = page.getByRole("dialog", { name: "サイドバー" });
+    await expect(drawer).toHaveAttribute("aria-modal", "true");
+    const titleInput = page.getByLabel("ページタイトル");
+    await titleInput.evaluate((element) => element.focus());
+    await expect(titleInput).not.toBeFocused();
+    const first = drawer.getByRole("button", { name: /^ワークスペースを切り替え/ });
+    const last = drawer.getByRole("button", { name: "テーマ切り替え", exact: true });
+    await first.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(last).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toBeFocused();
     await expect(menu).toHaveAttribute("aria-expanded", "false");
     const sidebar = page.locator('[data-testid="sidebar"]');
     await expect(sidebar).toBeHidden();
-    await expect(page.locator("main")).not.toHaveAttribute("inert", "");
+    await expect(titleInput).toBeEditable();
+    await menu.tap();
+    await expect(sidebar).toBeVisible();
+    await page.touchscreen.tap(310, 400);
+    await expect(sidebar).toBeHidden();
     await menu.tap();
     await expect(sidebar).toBeVisible();
     await page.getByRole("button", { name: "メニューを閉じる", exact: true }).tap();
@@ -124,6 +176,84 @@ test.describe("スマートフォンのヘッダー", () => {
     await title.fill("モバイルで編集できる");
     await expect(title).toHaveValue("モバイルで編集できる");
   });
+});
+
+test("画面幅とメニューの開閉を往復しても検索・フィルター・編集状態を保持する", async ({ page }) => {
+  await page.setViewportSize({ width: 961, height: 844 });
+  await createVault(page);
+  const title = page.getByLabel("ページタイトル");
+  await title.fill("保持する編集内容");
+  const sidebar = page.getByTestId("sidebar");
+  await expect(page.getByRole("complementary", { name: "サイドバー" })).toBeVisible();
+  const search = page.getByRole("textbox", { name: "ページを検索" });
+  await search.fill("保持する");
+  await page.getByRole("button", { name: "お気に入り", exact: true }).click();
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  const drawer = page.getByRole("dialog", { name: "サイドバー" });
+  await page.setViewportSize({ width: 960, height: 844 });
+  await expect(sidebar).toBeHidden();
+  await menu.click();
+  await expect(drawer).toBeVisible();
+  await expect(page.locator('button[aria-label="メニュー"]')).toHaveAttribute(
+    "aria-controls",
+    "workspace-sidebar",
+  );
+  await expect(drawer).toHaveAttribute("id", "workspace-sidebar");
+  await expect(search).toHaveValue("保持する");
+  await expect(drawer.getByRole("button", { name: "お気に入り", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.setViewportSize({ width: 961, height: 844 });
+  await expect(page.getByRole("complementary", { name: "サイドバー" })).toBeVisible();
+  await expect(search).toHaveValue("保持する");
+  const separator = page.getByRole("separator", { name: "サイドバーの幅を変更" });
+  await expect(separator).toBeVisible();
+  await expect(separator).toHaveAttribute("aria-controls", "workspace-sidebar");
+  await expect(sidebar).toHaveAttribute("id", "workspace-sidebar");
+  await page.setViewportSize({ width: 960, height: 844 });
+  await expect(sidebar).toBeHidden();
+  await menu.click();
+  await expect(search).toHaveValue("保持する");
+  await drawer.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+  await expect(menu).toBeFocused();
+  await expect(title).toHaveValue("保持する編集内容");
+  await expect(page.getByTestId("sidebar")).toHaveCount(1);
+});
+
+test("モバイルサイドバー表示中は背景の長文をスクロールできない", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createVault(page);
+  const editor = page.locator(".bn-editor");
+  await editor.press("End");
+  await page.keyboard.insertText("長い本文 ".repeat(600));
+  await expect
+    .poll(() => editor.evaluate((element) => element.clientHeight > window.innerHeight))
+    .toBe(true);
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  await menu.focus();
+  await page.evaluate(() => window.scrollTo(0, 300));
+  const scrollY = () => page.evaluate(() => window.scrollY);
+  await expect.poll(scrollY).toBe(300);
+  await menu.click();
+  const drawer = page.getByRole("dialog", { name: "サイドバー" });
+  await expect(drawer).toBeVisible();
+  await expect.poll(scrollY).toBe(300);
+  await page.mouse.move(380, 400);
+  await page.mouse.wheel(0, 500);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(await scrollY()).toBe(300);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(menu).toBeFocused();
+  expect(await scrollY()).toBe(300);
+  await page.mouse.wheel(0, 500);
+  await expect.poll(scrollY).toBeGreaterThan(300);
 });
 
 for (const hasTouch of [false, true]) {

@@ -4,6 +4,7 @@ import {
   registerFixtureHooks,
   createVault,
   api,
+  apiHeaders,
   chooseLocalVault,
   passkey,
   unlockPasskey,
@@ -18,20 +19,20 @@ test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ 
   );
   expect((await api(page, "/keys")).status).toBe(401);
   const bad = await page.request.post("/api/auth/register/options", {
-    headers: {
+    headers: apiHeaders({
       Origin: new URL(page.url()).origin,
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
-    },
+    }),
     data: "{bad json",
   });
   expect(bad.status()).toBe(400);
   const csrf = await page.request.post("/api/auth/register/options", {
-    headers: {
+    headers: apiHeaders({
       Origin: "https://evil.example",
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
-    },
+    }),
     data: {},
   });
   expect(csrf.status()).toBe(403);
@@ -132,9 +133,23 @@ test("同じブラウザの複数タブから保管庫を上書きしない", as
   const second = await context.newPage();
   await second.goto("/");
   await unlockWithRecovery(second, recovery);
-  await expect(second.getByRole("alert")).toContainText("別のタブで保管庫が開いています");
+  await expect(second.getByRole("alert")).toContainText(
+    "保管庫のロックが保持されているため解除できません",
+  );
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await second.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect(second.getByLabel("ページタイトル")).toHaveValue("使い方");
+  const third = await context.newPage();
+  await third.goto("/");
+  await unlockWithRecovery(third, recovery);
+  await expect(third.getByRole("alert")).toContainText(
+    "保管庫のロックが保持されているため解除できません",
+  );
   await second.close();
+  await third.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(third.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await third.reload();
+  await unlockWithRecovery(third, recovery);
+  await expect(third.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await third.close();
 });

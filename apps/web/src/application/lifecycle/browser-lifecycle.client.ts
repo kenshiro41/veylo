@@ -2,7 +2,11 @@ import {
   readAutoLockMinutes,
   subscribeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
-import { reportFrontendException } from "@/application/observability/error-tracking.client";
+import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
+import {
+  initPostHogErrorTracking,
+  reportFrontendException,
+} from "@/application/observability/error-tracking.client";
 import { run } from "@/application/run-action.client";
 import {
   initialize,
@@ -30,9 +34,9 @@ const leaving = (event: BeforeUnloadEvent) => {
   if (!useVault.getState().unsaved) return;
   event.preventDefault();
 };
-// Lock only this tab on pagehide/BFCache restore so reloading/closing a background tab never locks another open tab.
+// Lock only this tab on pagehide/freeze/BFCache restore so reloading, freezing, or closing a background tab never locks another open tab.
 const hide = () => run(() => lockVault(false, false));
-export function initializeBrowserApp() {
+function initializeBrowserApp() {
   run(initialize);
   if (import.meta.env.PROD) registerServiceWorker(report);
 }
@@ -97,6 +101,7 @@ export function subscribeBrowserLifecycle() {
   window.addEventListener("keydown", activity);
   window.addEventListener("focus", expired);
   document.addEventListener("visibilitychange", visibility);
+  document.addEventListener("freeze", hide);
   window.addEventListener("pagehide", hide);
   window.addEventListener("pageshow", show);
   window.addEventListener("online", resume);
@@ -110,6 +115,7 @@ export function subscribeBrowserLifecycle() {
     window.removeEventListener("keydown", activity);
     window.removeEventListener("focus", expired);
     document.removeEventListener("visibilitychange", visibility);
+    document.removeEventListener("freeze", hide);
     window.removeEventListener("pagehide", hide);
     window.removeEventListener("pageshow", show);
     window.removeEventListener("online", resume);
@@ -139,4 +145,22 @@ export function subscribeVaultConnection() {
     unsubscribe();
     close?.();
   };
+}
+
+export function startBrowserRuntime() {
+  const cleanup: (() => void)[] = [];
+  const stop = () => {
+    while (cleanup.length) cleanup.pop()?.();
+  };
+  try {
+    cleanup.push(initPostHogErrorTracking());
+    cleanup.push(subscribeBrowserLifecycle());
+    cleanup.push(subscribeVaultConnection());
+    cleanup.push(subscribeDeviceConnection());
+    initializeBrowserApp();
+    return stop;
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }

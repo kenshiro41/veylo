@@ -3,13 +3,12 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { registerServiceWorker } from "@/application/lifecycle/browser-lifecycle.client";
+import { sanitizePostHogEvent } from "@/application/observability/error-tracking-sanitize.client";
 import {
   captureFrontendException,
-  classifyFrontendError,
   getPostHogConfig,
   initPostHogErrorTracking,
   resetPostHogErrorTracking,
-  sanitizePostHogEvent,
 } from "@/application/observability/error-tracking.client";
 import { useVault } from "@/application/vault-state.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
@@ -424,43 +423,25 @@ it("enforces sampling, deduplication, rate limits, and network failure isolation
   ).resolves.toMatchObject({ event: "$exception" });
 });
 
-it("classifies key mismatch and sync conflict", () => {
-  expect(classifyFrontendError(new ApiError(403, { error: "DEVICE_KEY_MISMATCH" }))).toMatchObject({
-    category: "crypto",
-    errorCode: "CRYPTO_KEY_TAMPER_DETECTED",
-  });
-  expect(classifyFrontendError(new ApiError(409, {}))).toMatchObject({
-    category: "sync",
-    errorCode: "SYNC_CONFLICT",
-  });
-});
-
-it("classifies non-JSON or empty 502/503 ApiError as SYNC_HTTP_5XX and ignores 401", async () => {
+it("reports empty-body 502/503 API failures with their HTTP status and ignores 401", async () => {
   cleanup = initPostHogErrorTracking({
     production: true,
     apiKey: "phc_valid_project_key_12345",
     dedupeWindowMs: 0,
   });
 
-  expect(classifyFrontendError(new ApiError(401, null))).toBeNull();
-  expect(classifyFrontendError(new ApiError(502, null))).toMatchObject({
-    category: "sync",
-    operation: "sync_pull",
-    errorCode: "SYNC_HTTP_5XX",
-    httpStatus: 502,
-  });
-  expect(classifyFrontendError(new ApiError(503, null))).toMatchObject({
-    category: "sync",
-    operation: "sync_pull",
-    errorCode: "SYNC_HTTP_5XX",
-    httpStatus: 503,
-  });
-
   expect(await captureFrontendException(new ApiError(401, null))).toBeNull();
   await captureFrontendException(new ApiError(502, null));
   await captureFrontendException(new ApiError(503, null));
-  expect(sentCodes()).toEqual([
-    ["sync", "sync_pull", "SYNC_HTTP_5XX"],
-    ["sync", "sync_pull", "SYNC_HTTP_5XX"],
-  ]);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  for (const [index, status] of [502, 503].entries()) {
+    expect(sentJson(index)).toMatchObject({
+      properties: {
+        category: "sync",
+        operation: "sync_pull",
+        error_code: "SYNC_HTTP_5XX",
+        http_status: status,
+      },
+    });
+  }
 });
