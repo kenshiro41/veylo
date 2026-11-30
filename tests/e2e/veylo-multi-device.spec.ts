@@ -463,6 +463,12 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   // Approved device automatically sees the WS-driven notification banner (2 pending requests)
   const banner = page.getByRole("status").filter({ hasText: "新しい端末の承認リクエスト" });
   await expect(banner).toContainText("2件");
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
+  await expect(settings).toBeVisible();
+  await expect(page.getByText("新しい端末の承認リクエスト（2件）", { exact: true })).toHaveCount(0);
+  await settings.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(banner).toContainText("2件");
   await banner.getByRole("button", { name: "確認する", exact: true }).click();
 
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
