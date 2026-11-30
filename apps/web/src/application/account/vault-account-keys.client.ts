@@ -123,7 +123,13 @@ export class VaultAccountKeys {
     const registered = await withSessionChange(async () => {
       const credential = await assertPasskey(true, store);
       if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id))
-        return this.registerMigratedRecoveryKey({ store, bundle, recoveryKey, epoch, accountEpoch });
+        return this.registerMigratedRecoveryKey({
+          store,
+          bundle,
+          recoveryKey,
+          epoch,
+          accountEpoch,
+        });
       const { bundle: next, vakBytes } = await enableDeviceKeyAccess(
         bundle,
         recoveryKey,

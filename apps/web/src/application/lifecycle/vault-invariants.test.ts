@@ -289,7 +289,12 @@ it("keeps a normal cloud rotate open through post-commit syncNow without self-in
     await store.meta.put({ key: "keyVersion", value: 1 });
     useVault.setState({
       accountKind: "cloud",
-      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true, hasRecoveryKey: true },
+      session: {
+        userId: bundleV1.id,
+        deviceId: devicePair.deviceId,
+        approved: true,
+        hasRecoveryKey: true,
+      },
     });
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
 
@@ -562,7 +567,12 @@ it("does not resurrect sealedVak when lockVault completes while migrateToPasskey
     const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
     await commitDeviceIdentity(store, devicePair);
     useVault.setState({
-      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true, hasRecoveryKey: true },
+      session: {
+        userId: bundleV1.id,
+        deviceId: devicePair.deviceId,
+        approved: true,
+        hasRecoveryKey: true,
+      },
     });
     await authenticator.registerInput({
       optionsJSON: {
@@ -644,7 +654,12 @@ it("keeps rotate alive on same-version V2 connectKeys during delayed reencryptVa
     await store.meta.put({ key: "keyVersion", value: 1 });
     useVault.setState({
       accountKind: "cloud",
-      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true, hasRecoveryKey: true },
+      session: {
+        userId: bundleV1.id,
+        deviceId: devicePair.deviceId,
+        approved: true,
+        hasRecoveryKey: true,
+      },
     });
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
 
@@ -713,7 +728,12 @@ it("invalidates a re-unlocked V1 open session when a delayed migrateToPasskey PO
     const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
     await commitDeviceIdentity(store, devicePair);
     useVault.setState({
-      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true, hasRecoveryKey: true },
+      session: {
+        userId: bundleV1.id,
+        deviceId: devicePair.deviceId,
+        approved: true,
+        hasRecoveryKey: true,
+      },
     });
     await authenticator.registerInput({
       optionsJSON: {

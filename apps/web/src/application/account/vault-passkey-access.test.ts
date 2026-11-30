@@ -120,7 +120,8 @@ function server(initialSession: Session) {
     ],
   ]);
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/account/recovery-key/options") return Response.json({ challenge: "rec-migrate-ch", deviceId: state.deviceId });
+    if (path === "/api/account/recovery-key/options")
+      return Response.json({ challenge: "rec-migrate-ch", deviceId: state.deviceId });
     if (path === "/api/auth/reauth/options")
       return Response.json({ ...options, deviceId: state.deviceId });
     if (path.endsWith("/options")) return Response.json(options);
@@ -495,6 +496,8 @@ it("registers recovery with proof and retries a migrated bundle after verificati
     ),
   ).toBe(true);
   expect(
-    cloud.fetch.mock.calls.filter(([path, init]) => path === "/api/keys" && init?.method === "POST"),
+    cloud.fetch.mock.calls.filter(
+      ([path, init]) => path === "/api/keys" && init?.method === "POST",
+    ),
   ).toHaveLength(1);
 });
