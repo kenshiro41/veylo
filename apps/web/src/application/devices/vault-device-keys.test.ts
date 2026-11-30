@@ -211,6 +211,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   const newPair = await generateDeviceKeyPair(newDeviceId);
   let approvedBody: Record<string, unknown> | undefined;
   let loseResponse = true;
+  let targetStatus: "pending" | "approved" = "pending";
   let approveCalls = 0;
 
   vi.stubGlobal(
@@ -226,7 +227,10 @@ it("approves a new pending device with verification code + ECDH grant and reject
         approveCalls++;
         const userId = requireValue(useVault.getState().bundle).id;
         expect((await loadDeviceTrust(currentDb(), userId)).pendingPins).toEqual([devicePin(newPair)]);
-        approvedBody = jsonBody(init);
+        const body = jsonBody(init);
+        expect(Boolean(body.renewApproval)).toBe(targetStatus === "approved");
+        targetStatus = "approved";
+        approvedBody = body;
         if (loseResponse) throw new Error("approval response lost");
         return Response.json({ ok: true });
       }
@@ -264,10 +268,11 @@ it("approves a new pending device with verification code + ECDH grant and reject
   }
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
   expect(approveCalls).toBe(1);
+  expect(targetStatus).toBe("approved");
   expect(await loadDeviceTrust(store, userId)).toMatchObject({ pins: [], pendingPins: [devicePin(newPair)] });
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
   loseResponse = false;
-  await expect(approveDevice({ ...pendingTarget, status: "approved" }, request)).resolves.toEqual(expect.any(String));
+  await expect(approveDevice({ ...pendingTarget, status: targetStatus }, request)).resolves.toEqual(expect.any(String));
   expect((await loadDeviceTrust(store, userId)).pendingPins).toBeUndefined();
   expect(approveCalls).toBe(2);
   expect(
