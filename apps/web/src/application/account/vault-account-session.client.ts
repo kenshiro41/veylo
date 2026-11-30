@@ -59,10 +59,7 @@ export class VaultAccountSession {
     this.runtime.sessionGeneration++;
     this.runtime.clearOobApproval();
     this.runtime.approvalCheck = undefined;
-    if (
-      previous &&
-      (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
-    ) {
+    if (deviceScopeChanged(previous, session)) {
       incomingApproval.clear();
       this.actions().resetSyncQueue();
     }
@@ -115,10 +112,7 @@ export class VaultAccountSession {
       deviceFingerprint,
       approvalRequest: previousRequest,
     } = useVault.getState();
-    if (
-      previous &&
-      (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
-    ) {
+    if (deviceScopeChanged(previous, session)) {
       this.runtime.clearOobApproval();
       incomingApproval.clear();
       this.clearPendingPasskey();
@@ -391,6 +385,12 @@ export class VaultAccountSession {
 function sessionEnvelopeKey(session: Session) {
   const envelope = session.encryptedDisplayName;
   return envelope ? `${envelope.iv}:${envelope.data}` : "";
+}
+
+function deviceScopeChanged(previous: Session | null, next: Session) {
+  return (
+    previous !== null && (previous.userId !== next.userId || previous.deviceId !== next.deviceId)
+  );
 }
 
 function sessionChanged(previous: Session | null, next: Session) {
