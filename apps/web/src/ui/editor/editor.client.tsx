@@ -8,7 +8,7 @@ import {
   SideMenuController,
   useCreateBlockNote,
 } from "@blocknote/react";
-import { type ChangeEvent, type ComponentProps, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type ComponentProps, useEffect, useState } from "react";
 import { prepareBody } from "@/application/pages/page-crdt.client";
 import {
   updatePage,
@@ -74,36 +74,26 @@ function useEditorSave(
   itemId: string,
   readOnly: boolean,
 ) {
-  const owner = useRef<{ editor: typeof editor; itemId: string; dirty: boolean } | undefined>(
-    undefined,
-  );
   useEffect(() => {
-    const previous = owner.current;
-    const save =
-      previous?.editor === editor && previous.itemId === itemId
-        ? previous
-        : { editor, itemId, dirty: false };
-    owner.current = save;
+    let pendingEdit = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const failed = (error: unknown) => {
-      save.dirty = true;
-      report(error);
-    };
     const flush = () => {
       clearTimeout(timer);
       timer = undefined;
-      if (!save.dirty || useVault.getState().phase !== "open") return;
-      save.dirty = false;
+      if (!pendingEdit || useVault.getState().phase !== "open") return;
+      pendingEdit = false;
       try {
-        updatePage(itemId, { blocks: editor.document }).catch(failed);
+        // VaultPages owns submitted writes, failure reporting and retries.
+        updatePage(itemId, { blocks: editor.document }).catch(() => {});
       } catch (error) {
-        failed(error);
+        pendingEdit = true;
+        report(error);
       }
     };
     const unsubscribe = readOnly
       ? undefined
       : editor.onChange(() => {
-          save.dirty = true;
+          pendingEdit = true;
           markPageDirty(itemId);
           timer ??= setTimeout(flush, 450);
         }, false);

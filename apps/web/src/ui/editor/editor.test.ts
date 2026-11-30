@@ -1,6 +1,6 @@
 const render = (dark: boolean, readOnly = false) =>
   flushSync(() =>
-    root.render(createElement(StrictMode, null, createElement(Editor, { item, dark, readOnly }))),
+    root.render(createElement(StrictMode, null, createElement(Editor, { key: item.id, item, dark, readOnly }))),
   );
 import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
@@ -18,6 +18,8 @@ const lifecycle = vi.hoisted(() => {
     page: vi.fn<() => PageDocument>(),
     onChange,
     editor: { onChange, document: [] },
+    nextEditor: { onChange: vi.fn((_change: () => void, _includeRemote: boolean) => () => {}), document: [] },
+    nextDoc: undefined as Y.Doc | undefined,
     markPageDirty: vi.fn<(id: string) => void>(),
     updatePage: vi.fn<(id: string, changes: { blocks: unknown[] }) => Promise<void>>(),
     report: vi.fn<(error: unknown) => void>(),
@@ -43,10 +45,15 @@ vi.mock("@blocknote/react", () => ({
   ComponentsContext: createContext(undefined),
   FormattingToolbarController: () => null,
   SideMenuController: () => null,
-  useCreateBlockNote: (options?: { resolveFileUrl?: (value: string) => Promise<string> }) => {
+  useCreateBlockNote: (
+    options?: { resolveFileUrl?: (value: string) => Promise<string> },
+    deps?: readonly unknown[],
+  ) => {
     if (lifecycle.suspend) throw new Promise<void>(() => {});
     lifecycle.resolveFileUrl = options?.resolveFileUrl;
-    return lifecycle.editor;
+    return lifecycle.nextDoc && deps?.[0] === lifecycle.nextDoc
+      ? lifecycle.nextEditor
+      : lifecycle.editor;
   },
 }));
 vi.mock("@blocknote/ariakit", () => ({ components: { FilePanel: {} } }));
@@ -59,6 +66,8 @@ beforeEach(() => {
   lifecycle.page.mockReturnValue(page);
   lifecycle.suspend = false;
   lifecycle.onChange.mockClear();
+  lifecycle.nextEditor.onChange.mockClear();
+  lifecycle.nextDoc = undefined;
   lifecycle.markPageDirty.mockClear();
   lifecycle.updatePage.mockReset().mockResolvedValue(undefined);
   lifecycle.report.mockClear();
@@ -146,17 +155,21 @@ it("flushes before readOnly changes and does not save again without an edit", ()
   expect(lifecycle.updatePage).toHaveBeenCalledTimes(1);
 });
 
-it("keeps failed edits eligible for an explicit flush", async () => {
+it("leaves submitted failures to the vault and does not resubmit after a later successful edit", async () => {
   vi.useFakeTimers();
-  const error = new Error("save failed");
-  lifecycle.updatePage.mockRejectedValueOnce(error);
+  const pending = Promise.withResolvers<void>();
+  lifecycle.updatePage.mockReturnValueOnce(pending.promise);
   render(false);
-  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
+  change?.();
   window.dispatchEvent(new Event("veylo:flush"));
+  change?.();
+  window.dispatchEvent(new Event("veylo:flush"));
+  pending.reject(new Error("older save failed"));
   await Promise.resolve();
-  expect(lifecycle.report).toHaveBeenCalledWith(error);
   window.dispatchEvent(new Event("veylo:flush"));
   expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  expect(lifecycle.report).not.toHaveBeenCalled();
 });
 
 it("does not flush a dirty editor while the vault is locked", () => {
@@ -197,12 +210,13 @@ it("does not carry a late save failure into a different page", async () => {
   const nextPage = { doc: new Y.Doc(), id: next.id, base: next.id };
   try {
     lifecycle.page.mockReturnValue(nextPage);
+    lifecycle.nextDoc = nextPage.doc;
     flushSync(() =>
       root.render(
         createElement(
           StrictMode,
           null,
-          createElement(Editor, { item: next, dark: false, readOnly: false }),
+          createElement(Editor, { key: next.id, item: next, dark: false, readOnly: false }),
         ),
       ),
     );
@@ -211,7 +225,8 @@ it("does not carry a late save failure into a different page", async () => {
     window.dispatchEvent(new Event("veylo:flush"));
     expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
 
-    lifecycle.onChange.mock.calls.at(-1)?.[0]();
+    expect(lifecycle.report).not.toHaveBeenCalled();
+    lifecycle.nextEditor.onChange.mock.calls.at(-1)?.[0]();
     window.dispatchEvent(new Event("veylo:flush"));
     expect(lifecycle.updatePage).toHaveBeenLastCalledWith(next.id, { blocks: [] });
     expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
