@@ -10,19 +10,30 @@ import * as Y from "yjs";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import Editor from "@/ui/editor/editor.client";
 import { createItem } from "@veylo/core";
-const lifecycle = vi.hoisted(() => ({
-  page: vi.fn<() => PageDocument>(),
-  onChange: vi.fn(() => () => {}),
-  attachmentUrl: vi.fn(async (value: string) => `blob:${value}`),
-  resolveFileUrl: undefined as ((value: string) => Promise<string>) | undefined,
-  suspend: false,
-}));
+const lifecycle = vi.hoisted(() => {
+  const onChange = vi.fn((_change: () => void, _includeRemote: boolean) => () => {});
+  return {
+    page: vi.fn<() => PageDocument>(),
+    onChange,
+    editor: { onChange, document: [] },
+    markPageDirty: vi.fn<(id: string) => void>(),
+    updatePage: vi.fn<(id: string, changes: { blocks: unknown[] }) => Promise<void>>(),
+    report: vi.fn<(error: unknown) => void>(),
+    attachmentUrl: vi.fn(async (value: string) => `blob:${value}`),
+    resolveFileUrl: undefined as ((value: string) => Promise<string>) | undefined,
+    suspend: false,
+    phase: "open" as "open" | "locked",
+  };
+});
 vi.mock("@/application/vault.client", () => ({
   attachmentUrl: lifecycle.attachmentUrl,
   pageDocument: lifecycle.page,
+  markPageDirty: lifecycle.markPageDirty,
+  updatePage: lifecycle.updatePage,
+  report: lifecycle.report,
   useVault: Object.assign(
     (select: (state: { session: null }) => boolean) => select({ session: null }),
-    { getState: () => ({ phase: "open" }) },
+    { getState: () => ({ phase: lifecycle.phase }) },
   ),
 }));
 vi.mock("@blocknote/react", () => ({
@@ -34,7 +45,7 @@ vi.mock("@blocknote/react", () => ({
   useCreateBlockNote: (options?: { resolveFileUrl?: (value: string) => Promise<string> }) => {
     if (lifecycle.suspend) throw new Promise<void>(() => {});
     lifecycle.resolveFileUrl = options?.resolveFileUrl;
-    return { onChange: lifecycle.onChange };
+    return lifecycle.editor;
   },
 }));
 vi.mock("@blocknote/ariakit", () => ({ components: { FilePanel: {} } }));
@@ -47,12 +58,17 @@ beforeEach(() => {
   lifecycle.page.mockReturnValue(page);
   lifecycle.suspend = false;
   lifecycle.onChange.mockClear();
+  lifecycle.markPageDirty.mockClear();
+  lifecycle.updatePage.mockReset().mockResolvedValue(undefined);
+  lifecycle.report.mockClear();
+  lifecycle.phase = "open";
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
 });
 afterEach(() => {
   flushSync(() => root.unmount());
+  vi.useRealTimers();
   container.remove();
   page.doc.destroy();
 });
@@ -96,4 +112,74 @@ it("preserves resolved attachment blob URLs across readOnly toggles and revokes 
   flushSync(() => root.render(null));
   expect(revoke).toHaveBeenCalledWith("blob:veylo-file:asset-1");
   revoke.mockRestore();
+});
+
+it("batches local changes and flushes pending changes before leaving the editor", () => {
+  vi.useFakeTimers();
+  render(false);
+  const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
+  change?.();
+  vi.advanceTimersByTime(200);
+  change?.();
+  vi.advanceTimersByTime(249);
+  expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
+  expect(lifecycle.updatePage).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  change?.();
+  flushSync(() => root.render(null));
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(450);
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+});
+
+it("flushes before readOnly changes and does not save again without an edit", () => {
+  vi.useFakeTimers();
+  render(false);
+  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  render(false, true);
+  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  window.dispatchEvent(new Event("veylo:flush"));
+  window.dispatchEvent(new Event("pagehide"));
+  vi.advanceTimersByTime(450);
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(1);
+});
+
+it("keeps failed edits eligible for an explicit flush", async () => {
+  vi.useFakeTimers();
+  const error = new Error("save failed");
+  lifecycle.updatePage.mockRejectedValueOnce(error);
+  render(false);
+  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  window.dispatchEvent(new Event("veylo:flush"));
+  await Promise.resolve();
+  expect(lifecycle.report).toHaveBeenCalledWith(error);
+  window.dispatchEvent(new Event("veylo:flush"));
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+});
+
+it("does not flush a dirty editor while the vault is locked", () => {
+  vi.useFakeTimers();
+  render(false);
+  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  lifecycle.phase = "locked";
+  window.dispatchEvent(new Event("veylo:flush"));
+  vi.advanceTimersByTime(450);
+  expect(lifecycle.updatePage).not.toHaveBeenCalled();
+});
+
+it("revokes attachment URLs resolved after the editor has unmounted", async () => {
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  try {
+    const pending = Promise.withResolvers<string>();
+    lifecycle.attachmentUrl.mockReturnValueOnce(pending.promise);
+    render(false);
+    const url = lifecycle.resolveFileUrl?.("veylo-file:late");
+    flushSync(() => root.render(null));
+    pending.resolve("blob:late");
+    expect(await url).toBe("blob:late");
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:late");
+  } finally {
+    revoke.mockRestore();
+  }
 });
