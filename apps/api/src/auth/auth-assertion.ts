@@ -9,10 +9,9 @@ function checkAssertionOwnership(
   purpose: "login" | "reauth",
   ch: { userId: string | null; sessionId: string | null },
   credentialUserId: string,
-  sessionId?: string,
 ) {
-  if (purpose === "reauth" && (credentialUserId !== ch.userId || ch.sessionId !== sessionId))
-    throw new HTTPException(400);
+  if (purpose === "reauth" && credentialUserId !== ch.userId)
+    throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   if (purpose === "login" && ch.userId !== null && ch.userId !== credentialUserId)
     throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
 }
@@ -23,9 +22,11 @@ export async function verifyAssertion(
   ch: { challenge: string; userId: string | null; sessionId: string | null },
   response: AuthenticationResponseJSON,
 ) {
+  if (purpose === "reauth" && ch.sessionId !== c.get("session")?.id)
+    throw new HTTPException(400, { message: "SESSION_CHANGED" });
   const credential = await accounts(c).passkey(response.id);
-  if (!credential) throw new HTTPException(400);
-  checkAssertionOwnership(purpose, ch, credential.userId, c.get("session")?.id);
+  if (!credential) throw new HTTPException(400, { message: "PASSKEY_INVALID" });
+  checkAssertionOwnership(purpose, ch, credential.userId);
   let result;
   try {
     // Both ceremonies use discoverable credentials with the UTF-8 account ID as userID.
@@ -47,6 +48,6 @@ export async function verifyAssertion(
   } catch {
     throw new HTTPException(400, { message: "PASSKEY_INVALID" });
   }
-  if (!result.verified) throw new HTTPException(400);
+  if (!result.verified) throw new HTTPException(400, { message: "PASSKEY_INVALID" });
   return { credential, newCounter: result.authenticationInfo.newCounter };
 }

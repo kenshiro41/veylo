@@ -193,6 +193,9 @@ it("distinguishes unlocking a signed-in passkey vault from signing in again", as
   const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
   await expect.element(unlockHeading).toBeVisible();
   await expect.element(unlockButton).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "ログアウトして別のアカウントへ", exact: true }))
+    .toBeVisible();
   expect(document.activeElement).toBe(document.body);
   useVault.setState({ session: null });
   await expect
@@ -201,6 +204,7 @@ it("distinguishes unlocking a signed-in passkey vault from signing in again", as
   await expect
     .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
     .toBeVisible();
+  await expect.element(page.getByText(/クラウド同期は停止中です/)).toBeVisible();
 });
 it("avoids unintended initial focus on saved-vault unlock screen while preserving keyboard Tab focus and step-transition focus", async () => {
   const created = await setupSyncedVault(generateRecoveryKey());
@@ -214,6 +218,9 @@ it("avoids unintended initial focus on saved-vault unlock screen while preservin
   const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
   await expect.element(unlockHeading).toBeVisible();
   await expect.element(unlockButton).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "別のアカウントでログイン", exact: true }))
+    .toBeVisible();
   expect(document.activeElement).toBe(document.body);
   await userEvent.keyboard("{Tab}");
   await expect.element(unlockButton).toHaveFocus();

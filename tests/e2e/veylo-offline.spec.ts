@@ -163,7 +163,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   await expect(page.getByRole("alert")).toContainText("パスキーでログイン");
   await settings();
   for (let attempt = 0; attempt < 2; attempt++) {
-    await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+    await page.getByRole("button", { name: "クラウド同期に再接続", exact: true }).click();
     await expect(page.getByText("1個の有効なセッション", { exact: true })).toBeVisible();
     expect((await api(page, "/me")).body).toMatchObject({
       approved: true,
@@ -171,7 +171,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
     });
     await page
       .getByRole("button", {
-        name: attempt === 0 ? "すべてのセッションを終了" : "セッションを終了",
+        name: attempt === 0 ? "全端末の同期を停止" : "クラウド同期を停止",
         exact: true,
       })
       .click();

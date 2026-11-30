@@ -91,7 +91,7 @@ test("another open tab can create a workspace after passkey login and sees logou
   await second.getByRole("button", { name: "パスキーで解除", exact: true }).click();
   await createWorkspace(second, "パスキーで接続したワークスペース");
   await page.getByText("別の方法を使用", { exact: true }).click();
-  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
   await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("この端末に保存");
   expect((await api(second, "/me")).status).toBe(401);
   await second.close();
@@ -168,10 +168,10 @@ test("requires a valid authenticator assertion and can log in with a spare passk
   await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
   await verifyHumanForLocalTest(page);
   await openDeviceSettings(page);
-  const login = page.getByRole("button", { name: "パスキーでログイン", exact: true });
+  const login = page.getByRole("button", { name: "クラウド同期に再接続", exact: true });
   await page.route(
     "**/api/auth/login/verify",
     async (route) => {
@@ -264,7 +264,7 @@ async function rejectAccountBCredentialOnAccountA(
   credB: Awaited<ReturnType<typeof createAccountB>>["credB"],
 ) {
   await openDeviceSettings(page);
-  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await verifyHumanForLocalTest(page);
   await authA.cdp.send("WebAuthn.addCredential", {
@@ -283,7 +283,7 @@ async function rejectAccountBCredentialOnAccountA(
       });
   }, credB.credentialId);
   await openDeviceSettings(page);
-  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await page.getByRole("button", { name: "クラウド同期に再接続", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("別のアカウント");
   expect((await api(page, "/me")).status).toBe(401);
 
@@ -294,7 +294,7 @@ async function rejectAccountBCredentialOnAccountA(
   await page.evaluate(() => {
     Reflect.deleteProperty(navigator.credentials, "get");
   });
-  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await page.getByRole("button", { name: "クラウド同期に再接続", exact: true }).click();
   await expect(page.getByRole("button", { name: "今すぐ同期", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
 }

@@ -129,48 +129,50 @@ export function GateOptions({
       </div>
     );
   return (
-    <details className={styles.options}>
-      <summary>別の方法を使用</summary>
-      <div className={styles.optionList}>
-        {signIn && (
-          <button type="button" className={styles.textAction} disabled={busy} onClick={signIn}>
-            パスキーでログイン
-          </button>
-        )}
-        {openLocal && (
-          <button type="button" className={styles.textAction} disabled={busy} onClick={openLocal}>
-            この端末の保管庫を開く
-          </button>
-        )}
-        {hasBundle && (
-          <button type="button" className={styles.textAction} disabled={busy} onClick={recover}>
-            アクセスを回復する
-          </button>
-        )}
-        <button type="button" className={styles.textAction} disabled={busy} onClick={onRestore}>
-          暗号化バックアップから復元
+    <>
+      {signOut && (
+        <button type="button" className={styles.textAction} disabled={busy} onClick={signOut}>
+          ログアウトして別のアカウントへ
         </button>
-        {switchAccount && (
-          <button
-            type="button"
-            className={styles.textAction}
-            disabled={busy}
-            onClick={switchAccount}
-          >
-            別のアカウントでログイン
+      )}
+      {switchAccount && (
+        <button type="button" className={styles.textAction} disabled={busy} onClick={switchAccount}>
+          別のアカウントでログイン
+        </button>
+      )}
+      <details className={styles.options}>
+        <summary>別の方法を使用</summary>
+        <div className={styles.optionList}>
+          {signIn && (
+            <button type="button" className={styles.textAction} disabled={busy} onClick={signIn}>
+              パスキーでログイン
+            </button>
+          )}
+          {openLocal && (
+            <button type="button" className={styles.textAction} disabled={busy} onClick={openLocal}>
+              この端末の保管庫を開く
+            </button>
+          )}
+          {hasBundle && (
+            <button type="button" className={styles.textAction} disabled={busy} onClick={recover}>
+              アクセスを回復する
+            </button>
+          )}
+          <button type="button" className={styles.textAction} disabled={busy} onClick={onRestore}>
+            暗号化バックアップから復元
           </button>
-        )}
-        {endSession && (
-          <button type="button" className={styles.textAction} disabled={busy} onClick={endSession}>
-            セッションを終了
-          </button>
-        )}
-        {signOut && (
-          <button type="button" className={styles.textAction} disabled={busy} onClick={signOut}>
-            ログアウト
-          </button>
-        )}
-      </div>
-    </details>
+          {endSession && (
+            <button
+              type="button"
+              className={styles.textAction}
+              disabled={busy}
+              onClick={endSession}
+            >
+              クラウド同期を停止
+            </button>
+          )}
+        </div>
+      </details>
+    </>
   );
 }

@@ -33,6 +33,13 @@ export class D1PasskeyRepository extends D1DeviceRepository {
       .where(eq(passkeys.userId, userId))
       .all();
   }
+  passkeyCredentials(userId: string) {
+    return this.db
+      .select({ id: passkeys.id, transports: passkeys.transports })
+      .from(passkeys)
+      .where(eq(passkeys.userId, userId))
+      .all();
+  }
   async addPasskey(userId: string, credential: Credential) {
     const result = await this.db
       .insert(passkeys)
