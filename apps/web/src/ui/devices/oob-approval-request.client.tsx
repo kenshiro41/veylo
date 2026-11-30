@@ -34,7 +34,8 @@ function useOobRequest() {
       const current = runtime.oobApproval;
       if (!current || current.payload.requestId !== request?.nonce)
         throw new Error("承認リクエストの有効期限が切れました");
-      await navigator.clipboard.writeText(formatOobApprovalPayload(location.origin, current.payload));
+      const url = formatOobApprovalPayload(location.origin, current.payload);
+      await navigator.clipboard.writeText(url);
     }, "承認リンクをコピーしました");
   return { active, busy, message, start, confirm, cancel, copyLink };
 }

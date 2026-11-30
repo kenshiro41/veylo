@@ -415,10 +415,8 @@ test("network-first legacy worker serves the updated approval receipt document o
   const clientDir = resolvePath("apps/web/dist/client");
   const { previousDir } = createSyntheticPreviousGeneration(clientDir);
   const swPath = join(previousDir, "sw.js");
-  writeFileSync(
-    swPath,
-    readFileSync(swPath, "utf8").replace("  if (url.pathname === '/device-approval') return;\n", ""),
-  );
+  const approvalExclusion = "  if (url.pathname === '/device-approval') return;\n";
+  writeFileSync(swPath, readFileSync(swPath, "utf8").replace(approvalExclusion, ""));
   const server = await startSwitchableStaticServer(previousDir);
   const context = await browser.newContext();
   try {
@@ -427,13 +425,11 @@ test("network-first legacy worker serves the updated approval receipt document o
     await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
-      if (!navigator.serviceWorker.controller)
-        await new Promise<void>((resolve) =>
-          navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), { once: true }),
-        );
     });
+    await expect
+      .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+      .toBe(true);
     server.switchTo(clientDir);
-    expect(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
     const token = "A".repeat(43);
     await page.goto(`${server.origin}/device-approval#v2.${token}.${token}`);
     await expect(page).toHaveURL(`${server.origin}/`);

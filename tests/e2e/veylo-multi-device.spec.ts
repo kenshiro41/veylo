@@ -1055,9 +1055,7 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
     await page.getByText("別の端末と公開鍵を照合する", { exact: true }).click();
     await page.getByRole("textbox", { name: "相手の端末の照合情報", exact: true }).fill(code);
     await page.getByRole("button", { name: "相手の端末を照合", exact: true }).click();
-    await expect(
-      page.getByText("相手の端末の公開鍵を保存しました", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("相手の端末の公開鍵を保存しました", { exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
     await page.getByText("詳細設定", { exact: true }).click();
     await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
@@ -1065,7 +1063,10 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
     await expect(page.getByRole("listitem").filter({ hasText: peer.code })).toBeVisible();
     await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
     await expect
-      .poll(async () => v.parse(keyResponseSchema, (await api(page, "/keys")).body).bundle.passkeyAccess?.keyVersion)
+      .poll(async () => {
+        const keys = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
+        return keys.bundle.passkeyAccess?.keyVersion;
+      })
       .toBe(2);
   } finally {
     await peer.ctx.close();

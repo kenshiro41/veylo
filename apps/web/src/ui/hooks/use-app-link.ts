@@ -12,8 +12,8 @@ import { invitationHashPrefix } from "@/application/workspaces/workspace-invitat
 export function useAppLink() {
   const [storedLink, setLink] = useState<AppLink | null>(null);
   const activeId = useSelector(incomingApproval.store, (value) => value?.payload.requestId);
-  const link =
-    storedLink?.kind === "oob-approval" && storedLink.requestId !== activeId ? null : storedLink;
+  const expired = storedLink?.kind === "oob-approval" && storedLink.requestId !== activeId;
+  const link = expired ? null : storedLink;
   useLayoutEffect(() => {
     const unsubscribe = subscribeReceivedApprovalLink((requestId) =>
       setLink({ kind: "oob-approval", requestId }),
@@ -23,7 +23,7 @@ export function useAppLink() {
       const current = state.session;
       if (prior && (prior.userId !== current?.userId || prior.deviceId !== current.deviceId)) {
         incomingApproval.clear();
-        setLink((currentLink) => currentLink?.kind === "oob-approval" ? null : currentLink);
+        setLink((currentLink) => (currentLink?.kind === "oob-approval" ? null : currentLink));
       }
       prior = current;
     });

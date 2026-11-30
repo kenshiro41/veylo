@@ -124,15 +124,10 @@ export class VaultAccountSession {
       this.clearPendingPasskey();
       this.actions().resetSyncQueue();
     }
-    if (previousRequest?.nonce !== approvalRequest?.nonce)
-      this.runtime.clearOobApproval();
+    const requestChanged = previousRequest?.nonce !== approvalRequest?.nonce;
+    if (requestChanged) this.runtime.clearOobApproval();
     const updatedSession = sessionChanged(previous, session);
-    if (
-      !updatedSession &&
-      fp === deviceFingerprint &&
-      previousRequest?.nonce === approvalRequest?.nonce
-    )
-      return;
+    if (!updatedSession && fp === deviceFingerprint && !requestChanged) return;
     set({
       session: updatedSession ? session : previous,
       accountId: session.userId,
