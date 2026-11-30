@@ -86,6 +86,7 @@ function buildAccountGroup(
     migrateToPasskey: account.migrateToPasskey,
     migrateLegacyLocalVault: account.migrateLegacyLocalVault,
     addPasskey: account.addPasskey,
+    updateAccountDisplayName: account.updateAccountDisplayName,
     listLocalPasskeys: account.listLocalPasskeys,
     revokePasskey: account.revokePasskey,
     clearPendingPasskey: account.clearPendingPasskey,

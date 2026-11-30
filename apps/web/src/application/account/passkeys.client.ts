@@ -9,7 +9,9 @@ import {
 import { ApiError, api, isTurnstileFailure } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
+  accountDisplayNameSchema,
   type DeviceKeyGrant,
+  type Envelope,
   type KeyBundle,
   type KeyVersion,
   type PasskeyResponse,
@@ -21,6 +23,45 @@ import { type LocalStore } from "@veylo/storage";
 type Assertion = Awaited<ReturnType<typeof startAuthentication>>;
 type Registration = Awaited<ReturnType<typeof startRegistration>>;
 export type PasskeyKey = { id: string; key: CryptoKey };
+export type PasskeySignalResult = "updated" | "unsupported" | "failed";
+
+type SignalCurrentUserDetailsFn = (options: {
+  rpId: string;
+  userId: string;
+  name: string;
+  displayName: string;
+}) => Promise<void>;
+
+export async function signalPasskeyUserDetails(params: {
+  rpId?: string;
+  userId: string;
+  displayName: string;
+}): Promise<PasskeySignalResult> {
+  if (typeof PublicKeyCredential === "undefined") return "unsupported";
+  const signal = (
+    PublicKeyCredential as typeof PublicKeyCredential & {
+      signalCurrentUserDetails?: SignalCurrentUserDetailsFn;
+    }
+  ).signalCurrentUserDetails;
+  if (typeof signal !== "function") return "unsupported";
+  const rpId =
+    params.rpId ?? (typeof window !== "undefined" ? window.location.hostname : undefined);
+  if (!rpId) return "unsupported";
+  const parsedUserId = v.safeParse(idSchema, params.userId);
+  const parsedName = v.safeParse(accountDisplayNameSchema, params.displayName);
+  if (!parsedUserId.success || !parsedName.success) return "failed";
+  try {
+    await signal.call(PublicKeyCredential, {
+      rpId,
+      userId: encode(new TextEncoder().encode(parsedUserId.output)),
+      name: parsedName.output,
+      displayName: parsedName.output,
+    });
+    return "updated";
+  } catch {
+    return "failed";
+  }
+}
 const missingPRF =
   "このパスキーでは解除用の応答を取得できません。別のパスキーか復旧キーを使ってください";
 export const prf = { eval: { first: new TextEncoder().encode("veylo:vault-unlock:1") } };
@@ -145,8 +186,8 @@ export type RegistrationControl = {
   onStage?: (stage: RegistrationStage) => void;
 };
 type RegistrationPolicy =
-  | ({ kind: "new-vault" } & RegistrationControl)
-  | { kind: "existing-vault"; store: LocalStore };
+  | ({ kind: "new-vault"; accountDisplayName?: string } & RegistrationControl)
+  | { kind: "existing-vault"; store: LocalStore; accountDisplayName?: string };
 type PrepareRegistration = (
   key: PasskeyKey | undefined,
   devicePair: DeviceKeyPair,
@@ -154,6 +195,7 @@ type PrepareRegistration = (
   bundle: KeyBundle;
   recoveryPublicKey: string;
   deviceGrant: DeviceKeyGrant;
+  encryptedDisplayName?: Envelope;
 }>;
 
 function registrationRejected(error: unknown) {
@@ -215,6 +257,9 @@ async function completeRegistration(context: RegistrationContext, policy: Regist
     deviceProof,
     recoveryPublicKey: prepared.recoveryPublicKey,
     ...(passkeyName ? { passkeyName } : {}),
+    ...(prepared.encryptedDisplayName
+      ? { encryptedDisplayName: prepared.encryptedDisplayName }
+      : {}),
     deviceGrant: prepared.deviceGrant,
   };
   const session =
@@ -225,8 +270,22 @@ async function completeRegistration(context: RegistrationContext, policy: Regist
   return { session, bundle: prepared.bundle, devicePair: pair, registration: response };
 }
 
-async function beginRegistration(bundleId: string, control?: RegistrationControl) {
-  const options = await api.v1.auth.register.options({ bundleId }, control?.signal);
+async function beginRegistration(
+  bundleId: string,
+  control?: RegistrationControl,
+  accountDisplayName?: string,
+) {
+  const normalizedDisplayName =
+    accountDisplayName !== undefined
+      ? v.parse(accountDisplayNameSchema, accountDisplayName)
+      : undefined;
+  const options = await api.v1.auth.register.options(
+    {
+      bundleId,
+      ...(normalizedDisplayName ? { displayName: normalizedDisplayName } : {}),
+    },
+    control?.signal,
+  );
   control?.signal?.throwIfAborted();
   const { expiresInMs, ...optionsJSON } = options;
   const retryDeadline = performance.now() + expiresInMs;
@@ -246,7 +305,7 @@ export async function registerPasskey(
 ) {
   if (!bundle) throw new Error("先にこの端末で保管庫を作成してください");
   const control = policy.kind === "new-vault" ? policy : undefined;
-  const registration = await beginRegistration(bundle.id, control);
+  const registration = await beginRegistration(bundle.id, control, policy.accountDisplayName);
   try {
     control?.onStage?.("credential");
     control?.signal?.throwIfAborted();
@@ -306,15 +365,34 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
   return key;
 }
 
-export async function registerSpare(options?: {
+function buildPasskeyOptionsBody(options: {
+  displayName?: string;
+  expectedUserId: string;
+  expectedEncryptedDisplayName: Envelope | null;
+}) {
+  const displayName =
+    options.displayName !== undefined
+      ? v.parse(accountDisplayNameSchema, options.displayName)
+      : undefined;
+  return {
+    ...(displayName ? { displayName } : {}),
+    expectedUserId: options.expectedUserId,
+    expectedEncryptedDisplayName: options.expectedEncryptedDisplayName,
+  };
+}
+
+export async function registerSpare(options: {
   passkeyName?: string;
+  displayName?: string;
+  expectedUserId: string;
+  expectedEncryptedDisplayName: Envelope | null;
   prepareUnlock?: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>;
 }): Promise<(KeyVersion & { registration: Registration }) | void> {
-  const regOptions = await api.v1.auth.passkeys.options();
+  const regOptions = await api.v1.auth.passkeys.options(buildPasskeyOptionsBody(options));
   const response = await startRegistration({
     optionsJSON: { ...regOptions, extensions: { prf: {} } },
   });
-  if (options?.prepareUnlock) {
+  if (options.prepareUnlock) {
     const prfKey = await optionalRegistrationPrf(response, regOptions.rp.id);
     if (prfKey) {
       const prepared = await options.prepareUnlock(prfKey);
@@ -327,7 +405,7 @@ export async function registerSpare(options?: {
     }
   }
   await api.v1.auth.passkeys.verify(
-    options?.passkeyName
+    options.passkeyName
       ? { response: serverResponse(response), passkeyName: options.passkeyName }
       : serverResponse(response),
   );

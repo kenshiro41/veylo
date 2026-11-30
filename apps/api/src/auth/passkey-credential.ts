@@ -4,18 +4,22 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { HTTPException } from "hono/http-exception";
+import { DEFAULT_ACCOUNT_DISPLAY_NAME } from "@veylo/shared";
 import { type Env, base64 } from "../context";
 
 export function registrationOptions(
   env: Pick<Env, "RP_ID">,
   userId: string,
   excludeCredentials?: { id: string }[],
+  displayName?: string,
 ) {
+  const resolvedName = displayName ?? DEFAULT_ACCOUNT_DISPLAY_NAME;
   return generateRegistrationOptions({
     rpName: "Veylo",
     rpID: env.RP_ID,
     userID: new TextEncoder().encode(userId),
-    userName: userId,
+    userName: resolvedName,
+    userDisplayName: resolvedName,
     excludeCredentials,
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },

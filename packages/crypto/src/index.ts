@@ -30,6 +30,7 @@ export { encode, decode, seal, open, itemKey, type Unlocked } from "./primitives
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";
 export * from "./device-keys";
+export * from "./account-profile";
 export * from "./vault-access";
 
 export function generateRecoveryKey() {

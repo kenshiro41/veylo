@@ -597,7 +597,14 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
   expect(
     v.parse(
       registrationOptionsSchema,
-      (await result(await call("/auth/passkeys/options", {}))).body,
+      (
+        await result(
+          await call("/auth/passkeys/options", {
+            expectedUserId: userId,
+            expectedEncryptedDisplayName: null,
+          }),
+        )
+      ).body,
     ).challenge,
   ).toBe("add-ch");
 
@@ -1053,6 +1060,8 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
     deviceId: missingAcctPendingId,
     deviceName: "New Browser",
     approved: false,
+    rpId: "localhost",
+    encryptedDisplayName: null,
   });
 
   // Reject and revoke notify device room
@@ -1182,7 +1191,7 @@ it("registers a synced account only with a recovery public key and a valid self-
   expect(accounts.register).not.toHaveBeenCalled();
   expect(await result(await register({ deviceGrant, recoveryPublicKey }))).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: true },
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
   expect(accounts.register).toHaveBeenCalledWith(
     expect.objectContaining({ deviceGrant, recoveryPublicKey }),
@@ -1293,7 +1302,7 @@ it("reuses an enrolled login device only with a cookie for the same account", as
   accounts.deviceByTokenHash.mockResolvedValueOnce(device);
   expect(await result(await login())).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: true },
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
   expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
 });
@@ -1622,7 +1631,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
   );
   expect(await result(resReuse.clone())).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: true },
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
   expect(cookies()).toContain(`veylo_device=${tokA}.${tokB}`);
 

@@ -10,6 +10,7 @@ import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { api, isTurnstileFailure } from "@veylo/api-client";
+import { MAX_ACCOUNT_DISPLAY_NAME_LENGTH } from "@veylo/shared";
 import styles from "@/ui/account/gate.module.css";
 
 export type Setup = { kind: "local" | "sync"; recoveryKey: string };
@@ -70,7 +71,7 @@ function useSetupForm(setup: Setup, action: ReturnType<typeof useAsyncAction>, c
         registration.current = controller;
         setPhase({ kind: "preparing" });
         try {
-          await createSyncedVault(setup.recoveryKey, label, label, {
+          await createSyncedVault(setup.recoveryKey, undefined, label, {
             signal: controller.signal,
             onStage: (kind) => setPhase({ kind }),
           });
@@ -111,7 +112,7 @@ export function GateSetupDialog({
           value={passkeyLabel}
           onChange={changePasskeyLabel}
           placeholder="例: 仕事用メモ / 自宅PC"
-          maxLength={100}
+          maxLength={MAX_ACCOUNT_DISPLAY_NAME_LENGTH}
           disabled={action.busy}
         />
       </Field>

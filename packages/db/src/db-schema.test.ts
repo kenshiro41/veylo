@@ -171,6 +171,7 @@ async function assertSessionWriteRejections({
         expiresAt: Date.now() + 60000,
       }),
     () => scoped.updateKeys(user.bundle.id, user.bundle, 1),
+    () => scoped.updateDisplayName(user.bundle.id, vault.master),
     () => scoped.removeSessions(user.bundle.id),
     () => scoped.changeDevice(user.bundle.id, pending, "approve"),
     () => scoped.createWorkspace(user.bundle.id, { ...workspace, id: crypto.randomUUID() }),
@@ -215,4 +216,18 @@ it("checks the live session and keeps the latest cursor scoped to personal notes
   });
   await accounts.removeSession(sessionHash);
   expect(await accounts.roomAccount(sessionHash, bundle.id)).toBeUndefined();
+});
+
+it("stores and updates encrypted display names strictly within the authorized account boundary", async () => {
+  const first = await register();
+  const second = await register();
+  const firstScoped = new D1AccountRepository(d1, first.sessionHash);
+  const envelope = first.bundle.vaults[0].master;
+  expect((await accounts.account(first.bundle.id))?.encryptedDisplayName).toBeNull();
+  expect(await firstScoped.updateDisplayName(first.bundle.id, envelope)).toBe(true);
+  expect((await accounts.account(first.bundle.id))?.encryptedDisplayName).toEqual(envelope);
+  await expect(firstScoped.updateDisplayName(second.bundle.id, envelope)).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
+  expect((await accounts.account(second.bundle.id))?.encryptedDisplayName).toBeNull();
 });
