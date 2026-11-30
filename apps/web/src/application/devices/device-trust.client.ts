@@ -182,7 +182,11 @@ export async function consumeApprovalRequest(
 ) {
   const key = requestKey(request);
   const active = v.parse(v.optional(approvalRequestSchema), (await store.meta.get(key))?.value);
-  if (!active || active.method !== request.method || formatApprovalRequest(active) !== formatApprovalRequest(request))
+  if (
+    !active ||
+    active.method !== request.method ||
+    formatApprovalRequest(active) !== formatApprovalRequest(request)
+  )
     throw new Error("端末の承認リクエストが変更されました。もう一度確認してください");
   const { revoked } = await loadDeviceTrust(store, request.userId);
   if (revoked.includes(request.deviceId)) throw new Error("この端末は失効済みです");
@@ -196,8 +200,11 @@ export async function persistOobApprovalRequest(
   request: ApprovalRequest,
 ) {
   await store.transaction("rw", store.meta, async () => {
-    if (!(await loadApprovalRequest(store, session)) ||
-      session.userId !== request.userId || session.deviceId !== request.deviceId)
+    if (
+      !(await loadApprovalRequest(store, session)) ||
+      session.userId !== request.userId ||
+      session.deviceId !== request.deviceId
+    )
       throw new Error("端末の承認リクエストが変更されました");
     await store.meta.put({ key: requestKey(request), value: request });
   });

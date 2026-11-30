@@ -10,10 +10,14 @@ import { maybeUploadSelfGrant } from "@/application/account/vault-passkey-grants
 import { verifyApprovalConfirmation } from "@/application/devices/device-approval.client";
 import { claimDeviceGrant, loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
+  startOobApproval,
+  switchToManualApproval,
+  verifyOobConfirmation,
+} from "@/application/devices/device-oob.client";
+import {
   type ApprovalRequest,
   loadApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import { startOobApproval, switchToManualApproval, verifyOobConfirmation } from "@/application/devices/device-oob.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError } from "@/application/vault-core.client";
 import {
@@ -78,9 +82,16 @@ export class VaultAccountApproval {
     const keyVersion = requireValue(keys.bundle.passkeyAccess).keyVersion ?? 1;
     const claimed = await claimDeviceGrant(identity, keyVersion);
     const active = this.runtime.oobApproval;
-    const pin = request.method === "oob"
-      ? await verifyOobConfirmation({ store, marker: request, active: requireValue(active), claimed, keys })
-      : await verifyApprovalConfirmation({ store, request, confirmation, claimed, keys });
+    const pin =
+      request.method === "oob"
+        ? await verifyOobConfirmation({
+            store,
+            marker: request,
+            active: requireValue(active),
+            claimed,
+            keys,
+          })
+        : await verifyApprovalConfirmation({ store, request, confirmation, claimed, keys });
     if (request.method === "oob" && this.runtime.oobApproval !== active)
       throw new Error("端末の承認リクエストが変更されました");
     const vakBytes = await unwrapVaultAccessKeyForDevice({
