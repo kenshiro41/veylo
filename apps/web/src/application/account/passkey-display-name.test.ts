@@ -453,7 +453,9 @@ it("does not leak plaintext display name when locking during connect('register')
   passkey.registration.mockResolvedValueOnce(prf("cred-cloud-reg"));
   passkey.authentication.mockResolvedValue(prf("cred-cloud-reg"));
 
+  await lockVault();
   closeAccountStore();
+  useVault.reset();
   const recovery = generateRecoveryKey();
   const initial = await setupVault(recovery);
   const accountId = initial.bundle.id;
@@ -658,7 +660,9 @@ it("survives IDB cache failure after server-confirmed cloud registration", async
   mockDisplayNameServer(testSession(true));
   passkey.registration.mockResolvedValueOnce(prf("cred-reg-idb-fail"));
 
+  await lockVault();
   closeAccountStore();
+  useVault.reset();
   const recovery = generateRecoveryKey();
   const localInitial = await setupVault(recovery);
   const regStore = await openAccountStore(localInitial.bundle.id);
