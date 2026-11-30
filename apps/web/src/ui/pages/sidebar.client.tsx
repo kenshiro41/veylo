@@ -106,7 +106,15 @@ function SidebarNav({
     </nav>
   );
 }
-function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef, resizeControl }: SidebarProps) {
+function Sidebar({
+  choose,
+  panel,
+  dark,
+  toggleDark,
+  children,
+  settingsRef,
+  resizeControl,
+}: SidebarProps) {
   const {
     readOnly,
     shared,
