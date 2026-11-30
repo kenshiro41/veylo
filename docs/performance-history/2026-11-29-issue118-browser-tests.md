@@ -2,7 +2,7 @@
 
 ## 調査時点と参考計測
 
-- 比較元: `7b85c9936f09c319a2f4654d54e486cef2ce65c7` (#116 / #127 マージ直後、2026-11-29 JST)。
+- 現在の比較元: `e9bc77c673e3ea3fb37c27f76281bb4e4ec062dc` (2026-11-30 JST の main)。以下の初回測定・棚卸しは旧比較元 `7b85c9936f09c319a2f4654d54e486cef2ce65c7` (#116 / #127 マージ直後) の参考記録。新比較元での再計測は未実施。
 - [#127 の CI ログ](https://github.com/kenshiro41/veylo/actions/runs/46181381513/job/141091486708): Browser Mode 72 ファイル・653 テスト成功。Vitest 全体の Duration は 93.58 秒（tests 90%、import 6%、worker 4%）。ブラウザのファイル別 Duration 合計は 79.397 秒。合計は wall time ではない。
 - 同 CI は Node forks の `child.channel?.unref is not a function` で失敗した。単一試行の参考値であり、成功した全体実行や同条件の cold/warm 比較ではない。
 - 72 ファイルのソースを取得し、import、hook、テスト名、待機箇所とプロパティテストを静的に棚卸しした。fixture と長時間ケースは関連する実装も参照した。
@@ -14,8 +14,8 @@
 - UI workspace fixture は実 DB 保存・解除を行うが、準備中の lock と再解除を省く。ロックからの復旧キー入力・UI 解除と保存済み内容は navigation テストで明示検証する。gate setup は既存保管庫の seed を行わない。
 - device keys テストは自前の鍵と DB を用意するため、auth fixture の seed と各ケース冒頭の不要な reset を省く。ケース途中の端末切替用 reset は維持。fixture の鍵 map、DB、DOM、global stub の後始末を強化する。
 - Web Locks の競合テストは同期 package に移動し、20ms の固定待機を実 held/pending 状態と明示的な解放シグナルに置き換える。CRDT の 5ms 待機は暗号化する時点の Date.now のみ固定し、実暗号化・同期は維持する。
-- Notion import の最大ケース（19.181 秒）は 36 MiB の nested ZIP を 16 KiB ごとに処理してタイマーを待機していた。実装の yield を約 8ms の作業予算に変更する。chunk size、入力・展開容量制限、パース処理は維持。単一 chunk/page が予算を超える場合はその処理完了後に yield する。実タイマーへの制御返却を検証するテストを追加。予算値は設計上の初期値で、改善量は未計測。
-- Backup の 10×5 MiB の容量境界ケースは 8.070 秒。実暗号化の保証を維持し、ログに出ていた Dexie.delete の blocked に対して明示的に close する。base64url のバイト変換・実暗号化・DB 処理の寄与は個別計測が必要であり、暗号化の省略や未検証の codec 変更は行わない。
+- Notion import の最大ケース（19.181 秒）は 36 MiB の nested ZIP を 16 KiB ごとに処理してタイマーを待機していた。実装の yield を約 8ms の作業予算に変更する。chunk size、入力・展開容量制限、パース処理は維持。単一 chunk/page が予算を超える場合はその処理完了後に yield する。制御された時計と実タイマーで予算内の非 yield、期限到達時の yield、yield 後の予算再設定を検証する。予算値は設計上の初期値で、同条件での改善量は未計測。
+- Backup の 10×5 MiB の容量境界ケースは 8.070 秒。実暗号化の保証を維持し、変更後 CI でも Dexie.delete の blocked が Backup・Storage・Sync に残った。該当ケースでは単独の LocalStore に対する暗黙の読み取りトランザクションが末尾にあり、request の完了と transaction の完了が異なることが原因候補。所有する DB の全テーブルを対象とする明示的なトランザクションの完了を待ってから削除し、blocked が発生すればテストを失敗させる。別接続や未完了処理の有無、警告の解消は反復実行で確認する。base64url のバイト変換・実暗号化・DB 処理の寄与は個別計測が必要であり、暗号化の省略や未検証の codec 変更は行わない。
 - 既存 fake timers、fast-check 設定、実 IndexedDB・Web Locks・BroadcastChannel の契約を維持。否定アサーションの観測窓を一律に短縮しない。
 - Vite の root/browser optimizeDeps（UI TSX entries、fast-check include、server-entry exclude）、preTransformRequests: false、maxWorkers の既定値は測定前に変更しない。実ログの依存キャッシュは `node_modules/.vite/vitest/`。CI の実行範囲は維持する。
 

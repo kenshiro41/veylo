@@ -24,6 +24,7 @@ import {
 import { type Backup } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { requireValue } from "../../../../../tests/fixtures/required";
+import { deleteOwnedTestStore } from "../../../../../tests/fixtures/storage";
 let initial: Awaited<ReturnType<typeof setupVault>>;
 let data: Backup;
 let db: LocalStore;
@@ -43,8 +44,7 @@ beforeEach(async () => {
   await db.open();
 });
 afterEach(async () => {
-  db.close();
-  await db.delete();
+  await deleteOwnedTestStore(db);
 });
 it("prevents an incomplete backup while an accessible page has only its navigation cached", async () => {
   const item = data.items[0];
@@ -111,8 +111,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
     const restoredCached = requireValue(await restored.attachments.get(cached.id)).asset;
     expect(await decryptAttachment(verified.keys, restoredCached)).toEqual(new Uint8Array([1]));
   } finally {
-    restored.close();
-    await restored.delete();
+    await deleteOwnedTestStore(restored);
   }
 });
 it("estimates and rejects ten 5 MiB attachments without removing any cached records", async () => {

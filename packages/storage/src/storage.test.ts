@@ -7,6 +7,7 @@ import { keyBundleSchema } from "@veylo/shared";
 import { type Attachment } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { deleteOwnedTestStore } from "../../../tests/fixtures/storage";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "./index";
 
 function fakeAttachment(overrides: Partial<Attachment> = {}): Attachment {
@@ -24,7 +25,7 @@ beforeEach(() => {
   db = new LocalStore(`storage-test-${crypto.randomUUID()}`);
 });
 afterEach(async () => {
-  await db.delete();
+  await deleteOwnedTestStore(db);
 });
 it("loads absent and persisted bundles", async () => {
   expect(await db.bundle()).toBeUndefined();

@@ -38,27 +38,37 @@ it("restores page hierarchy, headings, lists, code, tables, attachments and page
   expect(JSON.stringify(csv.blocks)).toContain("一行目\\n二行目");
   expect(JSON.stringify(csv.blocks)).toContain('a\\"b');
 });
-it("yields to queued browser work after the import work slice expires", async () => {
+it.each([7, 8])("respects the import work budget at %d ms", async (elapsed) => {
   const archive = file(notionZip());
   const read = archive.arrayBuffer.bind(archive);
+  let now = 0;
   let yielded = false;
+  let yieldedAgain = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let nextTimer: ReturnType<typeof setTimeout> | undefined;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
   const readSpy = vi.spyOn(archive, "arrayBuffer").mockImplementation(async () => {
     const bytes = await read();
+    now = elapsed;
     timer = setTimeout(() => {
       yielded = true;
+      // Time spent in other browser work must not consume the next import slice.
+      now = 100;
+      nextTimer = setTimeout(() => {
+        yieldedAgain = true;
+      }, 0);
     }, 0);
     return bytes;
   });
-  let now = performance.now();
-  const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 8));
   try {
     const result = await prepareNotionImport(archive);
-    expect(yielded).toBe(true);
+    expect(yielded).toBe(elapsed === 8);
+    expect(yieldedAgain).toBe(false);
     expect(result.pages).toHaveLength(4);
     expect(result.attachments).toHaveLength(2);
   } finally {
     clearTimeout(timer);
+    clearTimeout(nextTimer);
     clock.mockRestore();
     readSpy.mockRestore();
   }
