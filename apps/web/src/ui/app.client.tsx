@@ -276,9 +276,17 @@ function resolvePanelFocus(
     },
   };
 }
+function useApprovalFocus(navigationFocus: RefObject<HTMLButtonElement | null>) {
+  const reviewRef = useRef<HTMLButtonElement>(null);
+  const [approvalFinalFocus] = useState<PanelFocus>(() => ({
+    get current() {
+      return reviewRef.current ?? navigationFocus.current;
+    },
+  }));
+  return { reviewRef, approvalFinalFocus };
+}
 function AppShell() {
   const queryClient = useQueryClient();
-  const reviewRef = useRef<HTMLButtonElement>(null);
   const {
     dark,
     toggleDark,
@@ -301,11 +309,7 @@ function AppShell() {
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
-  const approvalFinalFocus: PanelFocus = {
-    get current() {
-      return reviewRef.current ?? navigationFocus.current;
-    },
-  };
+  const { reviewRef, approvalFinalFocus } = useApprovalFocus(navigationFocus);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
       <TurnstileChallenge>
