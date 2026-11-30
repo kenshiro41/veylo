@@ -1,6 +1,6 @@
 import { runtime } from "@/application/vault-runtime.client";
 import { closeAccountStore, lockVault } from "@/application/vault.client";
-import { deleteAllAccountStores } from "@veylo/storage";
+import { deleteAllAccountStores } from "../../packages/storage/src/index";
 
 export async function disposeTestVault() {
   try {
