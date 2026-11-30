@@ -1,5 +1,6 @@
 import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type PasskeyKey } from "@/application/account/passkeys.client";
+import { type ActiveOobApproval } from "@/application/devices/device-oob.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
@@ -217,6 +218,7 @@ export class VaultRuntime {
   stopWatching?: () => void;
   deviceSocket: DeviceSocket | undefined;
   stopWatchingDevices?: () => void;
+  oobApproval?: ActiveOobApproval;
   approvalCheck?: { epoch: number; promise: Promise<ApprovalCheckOutcome> };
   revokingLock?: Promise<void>;
   ignoringDeviceExpiry = false;
@@ -300,6 +302,7 @@ export class VaultRuntime {
   }
 
   closeStore = (): void => {
+    this.oobApproval = undefined;
     this.accountGeneration++;
     this.store?.close();
     this.store = null;

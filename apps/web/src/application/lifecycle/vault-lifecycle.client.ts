@@ -413,6 +413,7 @@ export class VaultLifecycle {
 
   lockVault = (keepEditor = false, broadcast = true): Promise<void> => {
     this.runtime.lockGeneration++;
+    this.runtime.oobApproval = undefined;
     this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush"));
