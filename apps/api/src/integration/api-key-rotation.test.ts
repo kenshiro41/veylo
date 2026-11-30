@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
@@ -85,7 +86,10 @@ it("validates attachment ownership, path identity and stored JSON before returni
     expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(404);
   }
   expect(files.put).not.toHaveBeenCalled();
-  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+    status: 404,
+    body: { error: "ATTACHMENT_NOT_FOUND" },
+  });
   accounts.attachment.mockResolvedValue({
     vaultId: asset.vaultId,
     objectKey: `${userId}/${asset.id}`,
@@ -94,9 +98,15 @@ it("validates attachment ownership, path identity and stored JSON before returni
   expect(await result(await call(`/files/${asset.id}`))).toEqual({ status: 200, body: asset });
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
   accounts.vault.mockImplementationOnce(async () => {});
-  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+    status: 404,
+    body: { error: "ATTACHMENT_NOT_FOUND" },
+  });
   files.get.mockResolvedValueOnce(null);
-  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+    status: 502,
+    body: { error: "ATTACHMENT_STORAGE_MISSING" },
+  });
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
   files.get.mockResolvedValueOnce({ text: async () => "{" });
   expect((await call(`/files/${asset.id}`)).status).toBe(400);
@@ -107,8 +117,16 @@ it("issues single-use registration challenges with secure production cookie attr
   env.RP_ID = "vault.example.org";
   accounts.account.mockImplementationOnce(async () => {});
   webauthn.generateRegistrationOptions.mockResolvedValue({ challenge: "challenge-value" });
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  accounts.addChallenge.mockImplementationOnce(async () => {
+    clock.mockReturnValue(now + 1000);
+  });
   const response = await call("/auth/register/options", { bundleId: userId });
   expect(response.status).toBe(200);
+  expect(v.parse(v.object({ expiresInMs: v.number() }), await response.json())).toEqual({
+    expiresInMs: 299000,
+  });
   expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
   expect(
     cookies()
@@ -129,6 +147,7 @@ it("issues single-use registration challenges with secure production cookie attr
       userId,
       sessionId: null,
       challenge: "challenge-value",
+      expiresAt: now + 300000,
     }) as unknown,
   );
   expect(webauthn.generateRegistrationOptions).toHaveBeenCalledWith(
@@ -231,7 +250,7 @@ it.each([
     });
     expect(await result(response.clone())).toEqual({
       status: 200,
-      body: { userId, deviceId, approved: true },
+      body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
     });
     expect(accounts.register).toHaveBeenCalledWith(
       expect.objectContaining({

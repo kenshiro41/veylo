@@ -1,0 +1,241 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+async function checkAccessibility(page: Page) {
+  const result = await new AxeBuilder({ page })
+    .include(".story-canvas")
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(result.violations).toEqual([]);
+}
+
+async function themeColors(canvas: Locator) {
+  return canvas.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const probe = document.createElement("span");
+    probe.hidden = true;
+    element.append(probe);
+    const resolve = (token: string) => {
+      const value = style.getPropertyValue(token).trim();
+      if (!CSS.supports("color", value)) throw new Error(`Invalid color token: ${token}`);
+      probe.style.color = value;
+      return getComputedStyle(probe).color;
+    };
+    try {
+      return { paper: resolve("--paper"), ink: resolve("--ink"), canvas: resolve("--canvas") };
+    } finally {
+      probe.remove();
+    }
+  });
+}
+
+function linear(value: string | undefined) {
+  const channel = Number(value) / 255;
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+}
+
+function luminance(color: string) {
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+  if (!match) throw new Error(`Expected an opaque RGB color: ${color}`);
+  return 0.2126 * linear(match[1]) + 0.7152 * linear(match[2]) + 0.0722 * linear(match[3]);
+}
+
+async function checkControlContrast(
+  control: Locator,
+  surrounding: string,
+  edge: "borderTopColor" | "outlineColor",
+) {
+  const colors = await control.evaluate((element, property) => {
+    const style = getComputedStyle(element);
+    return { edge: style[property], background: style.backgroundColor };
+  }, edge);
+  for (const background of [colors.background, surrounding]) {
+    const a = luminance(colors.edge);
+    const b = luminance(background);
+    expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(3);
+  }
+}
+
+async function checkSelection(page: Page, theme: "light" | "dark") {
+  await page.goto(`/iframe.html?id=primitives-searchselect--default&globals=theme:${theme}`);
+  const trigger = page.getByRole("button", { name: "表示順 タイトル順" });
+  await expect(trigger).toBeVisible();
+  const canvas = page.locator(".story-canvas");
+  const colors = await themeColors(canvas);
+  await expect(canvas).toHaveCSS("background-color", colors.paper);
+  await expect(trigger).toHaveCSS("color", colors.ink);
+  if (theme === "dark") await checkControlContrast(trigger, colors.paper, "borderTopColor");
+  await checkAccessibility(page);
+  await trigger.focus();
+  if (theme === "dark") {
+    await expect(trigger).toHaveCSS("outline-style", "solid");
+    await checkControlContrast(trigger, colors.paper, "outlineColor");
+  }
+  await page.keyboard.press("Enter");
+  const search = page.getByRole("combobox", { name: "表示順を検索" });
+  await expect(search).toBeVisible();
+  await expect(page.getByRole("listbox", { name: "表示順", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: "更新順" })).toBeVisible();
+  await expect(search).toHaveCSS("background-color", colors.canvas);
+  if (theme === "dark") {
+    await checkControlContrast(search, colors.paper, "borderTopColor");
+    await search.focus();
+    await expect(search).toHaveCSS("outline-style", "solid");
+    await checkControlContrast(search, colors.paper, "outlineColor");
+  }
+  await checkAccessibility(page);
+  await search.fill("該当なしの検索");
+  const result = page.getByRole("status", { name: "検索結果" });
+  await expect(result).toHaveText("結果が見つかりません");
+  await expect(search).toBeFocused();
+  await search.fill("更新");
+  await expect(result).toHaveText("");
+  const option = page.getByRole("option", { name: "更新順" });
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(page.getByRole("button", { name: "表示順 更新順" })).toBeVisible();
+  return colors;
+}
+
+for (const viewport of [
+  { width: 1280, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`catalog applies themes and supports selection: ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const light = await checkSelection(page, "light");
+    const dark = await checkSelection(page, "dark");
+    expect(dark).not.toEqual(light);
+  });
+
+  test(`dark field and button boundaries remain visible: ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    for (const { story, role, name } of [
+      { story: "field--default", role: "textbox", name: "タイトル" },
+      { story: "button--default", role: "button", name: "保存" },
+    ] as const) {
+      await page.goto(`/iframe.html?id=primitives-${story}&globals=theme:dark`);
+      const control = page.getByRole(role, { name });
+      await expect(control).toBeVisible();
+      const { paper } = await themeColors(page.locator(".story-canvas"));
+      await checkControlContrast(control, paper, "borderTopColor");
+      await page.keyboard.press("Tab");
+      await expect(control).toBeFocused();
+      await expect(control).toHaveCSS("outline-style", "solid");
+      await checkControlContrast(control, paper, "outlineColor");
+      await checkAccessibility(page);
+    }
+  });
+}
+
+test("dialog opens and closes from the catalog", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-dialog--default");
+  const trigger = page.getByRole("button", { name: "確認を開く" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "確認" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test("tag catalog adds comma-separated tags and retains options when selection changes", async ({
+  page,
+}) => {
+  await page.goto("/iframe.html?id=primitives-tagselect--default");
+  const trigger = page.getByRole("button", { name: /^タグ /u });
+  const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
+  await trigger.click();
+  await expect(search).toBeVisible();
+  await expect(page.getByRole("listbox", { name: "タグ", exact: true })).toBeVisible();
+  await checkAccessibility(page);
+  const query = "仕事, 新規, , 調査, 新規";
+  await search.fill(query);
+  await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("");
+  await page.getByRole("option", { name: `「${query}」を追加`, exact: true }).click();
+  await expect(trigger).toHaveAccessibleName("タグ 仕事, 新規, 調査");
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
+  await trigger.click();
+  await expect(search).toBeVisible();
+  await search.fill("");
+  const added = page.getByRole("option", { name: "新規", exact: true });
+  await expect(added).toHaveAttribute("aria-selected", "true");
+  await added.click();
+  await expect(trigger).toHaveAccessibleName("タグ 仕事, 調査");
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
+  await trigger.click();
+  await expect(search).toBeVisible();
+  await search.fill("新規");
+  await expect(added).toHaveAttribute("aria-selected", "false");
+  await added.click();
+  await expect(trigger).toHaveAccessibleName("タグ 仕事, 調査, 新規");
+});
+
+test("notice variants preserve announcement semantics", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-notice--error");
+  await expect(page.getByRole("alert")).toHaveText("処理に失敗しました。");
+  await checkAccessibility(page);
+  await page.goto("/iframe.html?id=primitives-notice--success");
+  await expect(page.getByRole("status")).toHaveText("保存しました。");
+  await checkAccessibility(page);
+  await page.goto("/iframe.html?id=primitives-notice--default");
+  await expect(page.getByText("接続状態を確認してください。")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("disclosure opens and closes with the keyboard", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-disclosure--default");
+  const summary = page.getByText("詳細設定", { exact: true });
+  const content = page.getByText("詳細情報の例");
+  await expect(content).toBeHidden();
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(content).toBeVisible();
+  await expect(summary).toBeFocused();
+  await checkAccessibility(page);
+  await page.keyboard.press("Space");
+  await expect(content).toBeHidden();
+});
+
+test("search announces the committed IME result and repeated empty searches", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-searchselect--default");
+  await page.getByRole("button", { name: "表示順 タイトル順" }).click();
+  const search = page.getByRole("combobox", { name: "表示順を検索" });
+  const result = page.getByRole("status", { name: "検索結果" });
+  await search.dispatchEvent("compositionstart");
+  await search.fill("該当なし");
+  await expect(result).toHaveText("");
+  await search.dispatchEvent("compositionend", { data: "該当なし" });
+  await expect(result).toHaveText("結果が見つかりません");
+  await expect(search).toBeFocused();
+  await search.fill("");
+  await expect(result).toHaveText("");
+  await search.fill("該当なし");
+  await expect(result).toHaveText("結果が見つかりません");
+});
+
+test("empty select exposes its initial empty result", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-searchselect--empty");
+  await page.getByRole("button", { name: "表示順" }).click();
+  await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("結果が見つかりません");
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`recovery key field preserves native input contracts: ${theme}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=forms-recoverykeyfield--default&globals=theme:${theme}`);
+    const field = page.getByLabel("復旧キー", { exact: true });
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveAttribute("autocomplete", "off");
+    await expect(field).toHaveAttribute("required", "");
+    await field.fill("fake-example");
+    await expect(field).toHaveValue("fake-example");
+    await checkAccessibility(page);
+    await page.goto(`/iframe.html?id=forms-recoverykeyfield--optional&globals=theme:${theme}`);
+    const optional = page.getByLabel("復旧キー（任意）", { exact: true });
+    await expect(optional).not.toHaveAttribute("required");
+    await page.goto(`/iframe.html?id=forms-recoverykeyfield--disabled&globals=theme:${theme}`);
+    await expect(page.getByLabel("復旧キー", { exact: true })).toBeDisabled();
+  });
+}

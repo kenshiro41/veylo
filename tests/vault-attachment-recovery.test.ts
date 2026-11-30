@@ -15,14 +15,15 @@ import { createItem } from "../packages/core/src/index";
 import {
   encode,
   encryptAttachment,
+  generateRecoveryKey,
   newWorkspace,
-  rotateVault,
-  setup,
+  rotateVaultWithNewAccessKey,
+  setupVault,
   unlock,
   unlockWorkspaces,
 } from "../packages/crypto/src/index";
 import { requireValue } from "./fixtures/required";
-import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -59,10 +60,10 @@ it.each([
     expect(await currentDb().queue.toArray()).toEqual(queue);
     expect(await attachmentUrl(localRef)).toBe("blob:ok");
     expect(await attachmentUrl(`veylo-file:${remoteValid.id}`)).toBe("blob:ok");
-    await expect(backup(password)).rejects.toThrow();
+    await expect(backup(initial.recoveryKey)).rejects.toThrow();
 
     served = good;
-    const { text } = await backup(password);
+    const { text } = await backup(initial.recoveryKey);
     expect(text).toContain(good.id);
     expect(text).toContain(remoteValid.id);
     expect(await quarantinedAttachments()).toEqual([]);
@@ -109,13 +110,15 @@ it("SA-05: supports explicit quarantine recovery and discard without losing loca
   expect(await quarantinedAttachments()).toEqual([]);
   expect(await currentDb().queue.toArray()).toEqual(queue);
   expect(await currentDb().attachments.count()).toBe(1);
-  await expect(backup(password)).rejects.toThrow();
+  await expect(backup(initial.recoveryKey)).rejects.toThrow();
 });
 
 it("SA-05: preserves newer keyVersion attachments and recovers after unlocking rotated keys", async () => {
   const vault = initial.bundle.vaults[0];
-  const rotated = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
-  const rotatedKeys = await unlock(rotated, initial.recoveryKey, true);
+  const rotation = await rotateVaultWithNewAccessKey(initial.bundle, vault.id, initial.recoveryKey);
+  rotation.vakBytes.fill(0);
+  const rotated = rotation.bundle;
+  const rotatedKeys = await unlock(rotated, initial.recoveryKey);
   const v2Asset = await encryptAttachment(
     requireValue(rotatedKeys.get(vault.id)),
     vault.id,
@@ -131,7 +134,7 @@ it("SA-05: preserves newer keyVersion attachments and recovers after unlocking r
 
   await currentDb().attachments.put({ id: v2Asset.id, asset: v2Asset, uploaded: 1 });
   await expect(attachmentUrl(`veylo-file:${v2Asset.id}`)).rejects.toThrow("鍵の更新");
-  await expect(backup(password)).rejects.toThrow("鍵の更新");
+  await expect(backup(initial.recoveryKey)).rejects.toThrow("鍵の更新");
   expect(await currentDb().attachments.get(v2Asset.id)).toEqual({
     id: v2Asset.id,
     asset: v2Asset,
@@ -141,10 +144,10 @@ it("SA-05: preserves newer keyVersion attachments and recovers after unlocking r
 
   await currentDb().meta.put({ key: "bundle", value: rotated });
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:v2");
   expect(await attachmentUrl(`veylo-file:${v2Asset.id}`)).toBe("blob:v2");
-  expect((await backup(password)).text).toContain(v2Asset.id);
+  await expect(backup(initial.recoveryKey)).resolves.toMatchObject({ text: expect.stringContaining(v2Asset.id) });
 });
 
 it("SA-05: isolates attachments across workspaces and accounts without poisoning caches", async () => {
@@ -179,7 +182,8 @@ it("SA-05: isolates attachments across workspaces and accounts without poisoning
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shared");
   expect(await attachmentUrl(`veylo-file:${sharedAsset.id}`)).toBe("blob:shared");
 
-  const otherAccount = await setup("another account master password");
+  const otherAccount = await setupVault(generateRecoveryKey());
+  otherAccount.vakBytes.fill(0);
   const otherVault = otherAccount.bundle.vaults[0];
   const foreignAsset = await encryptAttachment(
     requireValue(otherAccount.keys.get(otherVault.id)),

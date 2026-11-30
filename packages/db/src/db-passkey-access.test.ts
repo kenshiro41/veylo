@@ -59,6 +59,7 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
         createdAt: Date.now(),
       },
       spare.id,
+      "approved",
     ),
   ).toBe(true);
   expect(await db.revokePasskey(bundle.id, spare.id, { bundle: next, bundleVersion: 2 })).toBe(
@@ -79,9 +80,65 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
     reauthAt: Date.now(),
     createdAt: Date.now(),
   };
-  expect(await accounts.startPasskeySession(session, spare.id)).toBe(false);
-  expect(await accounts.startPasskeySession(session, credential.id)).toBe(true);
+  expect(await accounts.startPasskeySession(session, spare.id, "approved")).toBe(false);
+  expect(await accounts.startPasskeySession(session, credential.id, "approved")).toBe(true);
 });
+
+it.each([
+  ["approved", "revoke", "revoked"],
+  ["pending", "reject", "rejected"],
+  ["pending", "approve", "approved"],
+] as const)(
+  "does not start a session for a device read as %s after %s wins the race",
+  async (expectedStatus, action, currentStatus) => {
+    const { bundle, credential, sessionHash, expiresAt } = await register();
+    const deviceId = crypto.randomUUID();
+    await accounts.addDevice({
+      id: deviceId,
+      userId: bundle.id,
+      tokenHash: crypto.randomUUID(),
+      name: "test browser",
+      status: expectedStatus,
+      createdAt: 1,
+      lastSeenAt: 1,
+    });
+    const session = {
+      id: crypto.randomUUID(),
+      userId: bundle.id,
+      deviceId,
+      expiresAt,
+      reauthAt: Date.now(),
+      createdAt: Date.now(),
+    };
+    const db = new D1AccountRepository(d1, sessionHash, 300_000);
+    const changed =
+      action === "reject"
+        ? await db.rejectDevice(bundle.id, deviceId)
+        : await db.changeDevice(bundle.id, deviceId, action);
+    expect(changed).toBe(true);
+    expect(
+      await accounts.startPasskeySession(session, credential.id, expectedStatus, sessionHash),
+    ).toBe(false);
+    expect(await accounts.session(session.id)).toBeUndefined();
+    expect(await accounts.session(sessionHash)).toBeDefined();
+    expect(await accounts.deviceById(bundle.id, deviceId)).toMatchObject({
+      status: currentStatus,
+      lastSeenAt: 1,
+    });
+
+    if (currentStatus === "approved") {
+      expect(
+        await accounts.startPasskeySession(session, credential.id, currentStatus, sessionHash),
+      ).toBe(true);
+      expect(await accounts.session(session.id)).toMatchObject({
+        session: { credentialId: credential.id },
+        device: { status: "approved" },
+      });
+      expect((await accounts.deviceById(bundle.id, deviceId))?.lastSeenAt).toBeGreaterThan(1);
+      expect(await accounts.session(sessionHash)).toBeUndefined();
+    }
+  },
+);
 
 it("allows revoking a PRF credential when a non-PRF passkey remains without revoking device approval", async () => {
   const { bundle, sessionHash, credential, deviceId } = await register();
@@ -113,6 +170,7 @@ it("can revoke a legacy spare and guards credential writes from expired sessions
         createdAt: Date.now(),
       },
       spare.id,
+      "approved",
     ),
   ).toBe(true);
   expect(await db.revokePasskey(bundle.id, spare.id, { bundle, bundleVersion: 1 })).toBe(true);
@@ -125,4 +183,42 @@ it("can revoke a legacy spare and guards credential writes from expired sessions
   await expect(
     db.revokePasskey(bundle.id, credential.id, { bundle, bundleVersion: 2 }),
   ).rejects.toThrow("SESSION_EXPIRED");
+});
+
+it("rejects addUnlockPasskey when accessKeyVersion drifts, credentials are unregistered, or a foreign vault is injected", async () => {
+  const { bundle, credential, sessionHash } = await register();
+  const otherUser = await register();
+  const db = new D1AccountRepository(d1, sessionHash, 300000);
+  const enabled = withPasskeys(bundle, credential.id);
+  expect(await db.updateKeys(bundle.id, enabled, 1)).toMatchObject({ bundleVersion: 2 });
+
+  const spare = { ...credential, id: crypto.randomUUID() };
+  const bumpedVersion = v.parse(keyBundleSchema, {
+    ...enabled,
+    passkeyAccess: {
+      v: 1,
+      keyVersion: 2,
+      recovery: { ...envelope, iv: "B".repeat(16) },
+      credentials: [
+        { id: credential.id, key: envelope },
+        { id: spare.id, key: envelope },
+      ],
+    },
+  });
+  expect(await db.addUnlockPasskey(bundle.id, spare, bumpedVersion, 2)).toBe(false);
+  expect(await db.passkey(spare.id)).toBeUndefined();
+
+  const missingNewCred = withPasskeys(bundle, credential.id);
+  expect(await db.addUnlockPasskey(bundle.id, spare, missingNewCred, 2)).toBe(false);
+
+  const unregisteredOther = withPasskeys(bundle, credential.id, spare.id, crypto.randomUUID());
+  expect(await db.addUnlockPasskey(bundle.id, spare, unregisteredOther, 2)).toBe(false);
+
+  const foreignVaultBundle = v.parse(keyBundleSchema, {
+    ...withPasskeys(bundle, credential.id, spare.id),
+    vaults: [bundle.vaults[0], { ...otherUser.bundle.vaults[0], kind: "passwords" }],
+  });
+  expect(await db.addUnlockPasskey(bundle.id, spare, foreignVaultBundle, 2)).toBe(false);
+  expect(await db.passkey(spare.id)).toBeUndefined();
+  expect(await db.account(bundle.id)).toMatchObject({ bundleVersion: 2, accessKeyVersion: 1 });
 });

@@ -38,13 +38,7 @@ async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
       .equals(queued.item.id)
       .filter((mutation) => event.version > mutation.baseVersion)
       .modify({ baseVersion: event.version });
-    const localOrder = (await db.revisions.get(event.item.revisionId))?.localOrder ?? 0; // Saves made during the push follow its version; legacy rows predate localOrder.
-    await db.revisions
-      .where("itemId")
-      .equals(event.item.id)
-      .filter((r) => r.version === undefined && (r.localOrder ?? 0) > localOrder)
-      .modify({ baseVersion: event.version });
-    await db.revisions.update(event.item.revisionId, { version: event.version });
+    await db.acknowledgeRevision(event.item.id, event.item.revisionId, event.version);
     await db.meta.delete(`quarantine:${event.item.vaultId}:${event.item.id}`);
   });
 }
@@ -108,31 +102,40 @@ async function pushQueue(
     bundle,
     vaultId,
     validate,
-  }: { bundle: KeyBundle | undefined; vaultId?: string; validate?: ValidateItem },
+    changedIds,
+  }: {
+    bundle: KeyBundle | undefined;
+    vaultId?: string;
+    validate?: ValidateItem;
+    changedIds: Set<string>;
+  },
 ) {
-  for (const mutation of await db.queue.toArray()) {
-    if (vaultId && mutation.item.vaultId !== vaultId) continue;
+  const pending = vaultId ? await db.queueByVault(vaultId) : await db.queue.toArray();
+  for (const mutation of pending) {
     const vault = bundle?.vaults.find((entry) => entry.id === mutation.item.vaultId);
     assertQueuedVault(bundle, vault, vaultId);
     if (vault && vault.kind !== "notes") continue;
     if (await db.conflicts.get(mutation.item.id)) continue;
-    await pushMutation(db, transport, mutation, validate);
+    await pushMutation(db, transport, mutation, { validate, changedIds });
   }
 }
 async function pushMutation(
   db: LocalStore,
   transport: Pick<SyncTransport, "push">,
   mutation: Mutation,
-  validate?: ValidateItem,
+  options: { validate?: ValidateItem; changedIds: Set<string> },
 ) {
+  const { validate, changedIds } = options;
   try {
     const queued = await db.queue.get(mutation.id);
     if (!queued) return;
     const event = await transport.push(queued);
     assertAcknowledgement(queued, event);
     await acknowledge(db, queued, event);
+    changedIds.add(queued.item.id);
   } catch (error) {
     await recordConflict(db, mutation, error, validate);
+    changedIds.add(mutation.item.id);
   }
 }
 function inScope(bundle: KeyBundle | undefined, vaultId: string | undefined, id: string) {
@@ -166,7 +169,13 @@ async function pullChanges(
     bundle,
     vaultId,
     validate,
-  }: { bundle: KeyBundle | undefined; vaultId?: string; validate?: ValidateItem },
+    changedIds,
+  }: {
+    bundle: KeyBundle | undefined;
+    vaultId?: string;
+    validate?: ValidateItem;
+    changedIds: Set<string>;
+  },
 ) {
   const personalScope = !vaultId || bundle?.vaults.some((vault) => vault.id === vaultId);
   const sharedVaultId = personalScope ? undefined : vaultId;
@@ -182,6 +191,7 @@ async function pullChanges(
       bundle: currentBundle,
       sharedVaultId,
       validate,
+      changedIds,
     });
     more = page.more;
     if (!more) await assertHistoryHead(db, currentBundle, sharedVaultId, cursor);
@@ -196,11 +206,13 @@ async function applyEvents(
     bundle,
     sharedVaultId,
     validate,
+    changedIds,
   }: {
     cursor: number;
     bundle: KeyBundle | undefined;
     sharedVaultId: string | undefined;
     validate?: ValidateItem;
+    changedIds: Set<string>;
   },
 ) {
   let currentCursor = cursor;
@@ -214,6 +226,7 @@ async function applyEvents(
         throw new Error("不正な同期イベント");
       const validation = await validate?.(event.item);
       pending.set(event.item.id, { event, validation });
+      changedIds.add(event.item.id);
     } catch (error) {
       // Keep the verified prefix without advancing the page checkpoint.
       await applyValidatedEvents(db, pending);
@@ -230,8 +243,9 @@ async function applyValidatedEvents(db: LocalStore, pending: Map<string, Validat
     "rw",
     [db.items, db.queue, db.conflicts, db.revisions, db.meta],
     async () => {
-      for (const { event, validation } of pending.values())
+      for (const { event, validation } of pending.values()) {
         await storeValidatedEvent(db, event, validation);
+      }
     },
   );
   pending.clear();
@@ -285,12 +299,15 @@ export async function synchronize(
   transport: Partial<SyncTransport> = api.v1.sync,
   vaultId?: string,
   validate?: ValidateItem,
-) {
+): Promise<{ changedIds: string[] }> {
   const run = async () => {
     const bundle = await db.bundle();
+    const changedIds = new Set<string>();
     if (transport.push)
-      await pushQueue(db, { push: transport.push }, { bundle, vaultId, validate });
-    if (transport.pull) await pullChanges(db, transport.pull, { bundle, vaultId, validate });
+      await pushQueue(db, { push: transport.push }, { bundle, vaultId, validate, changedIds });
+    if (transport.pull)
+      await pullChanges(db, transport.pull, { bundle, vaultId, validate, changedIds });
+    return { changedIds: [...changedIds] };
   }; // A browser-wide lock also serializes sync across open tabs.
   return withSyncLock(run);
 }

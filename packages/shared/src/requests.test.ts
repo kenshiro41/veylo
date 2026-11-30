@@ -1,7 +1,14 @@
 import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
-import { backupSchema, type PasskeyResponse } from "./index";
+import {
+  accountDisplayNameEnvelopeSchema,
+  accountDisplayNameSchema,
+  backupSchema,
+  MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH,
+  type PasskeyResponse,
+  sessionSchema,
+} from "./index";
 import {
   approveBodySchema,
   authVerifyBodySchema,
@@ -9,7 +16,9 @@ import {
   invitationTokenSchema,
   keysUpdateSchema,
   loginOptionsBodySchema,
+  accountDisplayNameUpdateSchema,
   passkeyAddBodySchema,
+  passkeyOptionsBodySchema,
   passkeyUnlockBodySchema,
   passkeyVerifyBodySchema,
   recoverVerifySchema,
@@ -17,7 +26,6 @@ import {
   registerRecoveryVerifySchema,
   registerVerifySchema,
   selfGrantSchema,
-  syncCursorSchema,
   syncStreamSchema,
   syncWorkspaceSchema,
   turnstileVerifySchema,
@@ -69,6 +77,103 @@ it("preserves optional and explicitly null login device IDs", () => {
   expect(v.safeParse(loginOptionsBodySchema, { expectedUserId: null }).success).toBe(false);
   expect(v.safeParse(loginOptionsBodySchema, { knownDeviceId: "invalid" }).success).toBe(false);
   expect(v.parse(registerOptionsSchema, { bundleId: id })).toEqual({ bundleId: id });
+  expect(v.parse(registerOptionsSchema, { bundleId: id, displayName: "  仕事用  " })).toEqual({
+    bundleId: id,
+    displayName: "仕事用",
+  });
+  expect(() => v.parse(passkeyOptionsBodySchema, {})).toThrow();
+  expect(() => v.parse(passkeyOptionsBodySchema, { expectedUserId: id })).toThrow();
+  expect(() => v.parse(passkeyOptionsBodySchema, { expectedEncryptedDisplayName: null })).toThrow();
+  expect(
+    v.parse(passkeyOptionsBodySchema, {
+      expectedUserId: id,
+      expectedEncryptedDisplayName: null,
+    }),
+  ).toEqual({ expectedUserId: id, expectedEncryptedDisplayName: null });
+  expect(
+    v.parse(passkeyOptionsBodySchema, {
+      displayName: "個人用",
+      expectedUserId: id,
+      expectedEncryptedDisplayName: null,
+    }),
+  ).toEqual({
+    displayName: "個人用",
+    expectedUserId: id,
+    expectedEncryptedDisplayName: null,
+  });
+  const displayNameEnvelope = { ...manifest, data: "A".repeat(40) };
+  const oversizedDisplayName = {
+    ...manifest,
+    data: "A".repeat(MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH + 1),
+  };
+  expect(
+    v.parse(accountDisplayNameUpdateSchema, {
+      expectedUserId: id,
+      encryptedDisplayName: displayNameEnvelope,
+    }),
+  ).toEqual({
+    expectedUserId: id,
+    encryptedDisplayName: displayNameEnvelope,
+  });
+  expect(
+    v.safeParse(accountDisplayNameUpdateSchema, { encryptedDisplayName: displayNameEnvelope })
+      .success,
+  ).toBe(false);
+  expect(
+    v.safeParse(accountDisplayNameUpdateSchema, {
+      expectedUserId: id,
+      encryptedDisplayName: oversizedDisplayName,
+    }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(passkeyOptionsBodySchema, {
+      expectedUserId: id,
+      expectedEncryptedDisplayName: displayNameEnvelope,
+    }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(passkeyOptionsBodySchema, {
+      expectedUserId: id,
+      expectedEncryptedDisplayName: oversizedDisplayName,
+    }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(accountDisplayNameEnvelopeSchema, { ...manifest, data: "A".repeat(22) }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(sessionSchema, {
+      approved: true,
+      userId: id,
+      deviceId: id,
+      encryptedDisplayName: oversizedDisplayName,
+    }).success,
+  ).toBe(false);
+  expect(v.safeParse(accountDisplayNameSchema, "a".repeat(64)).success).toBe(true);
+  for (const invalid of [
+    "",
+    "   ",
+    "\u3000",
+    "a".repeat(65),
+    "alice\nbob",
+    "alice\tbob",
+    "alice\rbob",
+    "alice\u0000bob",
+    "alice\u007fbob",
+    "alice\u202ebob",
+    "alice\u2028bob",
+  ]) {
+    expect(v.safeParse(accountDisplayNameSchema, invalid).success).toBe(false);
+    expect(v.safeParse(registerOptionsSchema, { bundleId: id, displayName: invalid }).success).toBe(
+      false,
+    );
+    expect(
+      v.safeParse(passkeyOptionsBodySchema, {
+        displayName: invalid,
+        expectedUserId: id,
+        expectedEncryptedDisplayName: null,
+      }).success,
+    ).toBe(false);
+  }
   expect(v.safeParse(registerOptionsSchema, { bundleId: null }).success).toBe(false);
 });
 
@@ -104,6 +209,21 @@ it("preserves the registration bundle refinement and trimmed passkey name", () =
   expect(v.safeParse(schema, { ...input, bundle }).success).toBe(false);
   expect(v.safeParse(schema, { ...input, passkeyName: null }).success).toBe(false);
   expect(v.safeParse(schema, { ...input, passkeyName: "x".repeat(101) }).success).toBe(false);
+  expect(
+    v.safeParse(schema, {
+      ...input,
+      encryptedDisplayName: { ...manifest, data: "A".repeat(40) },
+    }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(schema, {
+      ...input,
+      encryptedDisplayName: {
+        ...manifest,
+        data: "A".repeat(MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH + 1),
+      },
+    }).success,
+  ).toBe(false);
 });
 
 it("preserves raw and wrapped passkey requests and validates unlock inputs", () => {
@@ -133,6 +253,9 @@ it("keeps grant limits and optional/default device fields", () => {
       ...keyUpdate,
       grants: Array.from({ length: 65 }, () => ({ ...grant })),
     }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(keysUpdateSchema, { ...keyUpdate, recoveryPublicKey: fingerprint }).success,
   ).toBe(false);
   const approval = { targetKeyFingerprint: fingerprint, grant };
   expect(v.parse(approveBodySchema, approval)).toEqual({ ...approval, renewApproval: false });
@@ -190,14 +313,10 @@ it("preserves stricter workspace requests and invitation defaults", () => {
   );
 });
 
-it("preserves Turnstile limits and sync query coercion", () => {
+it("preserves Turnstile limits and sync query scopes", () => {
   expect(v.parse(turnstileVerifySchema, { token: "x" })).toEqual({ token: "x" });
   expect(v.safeParse(turnstileVerifySchema, { token: "" }).success).toBe(false);
   expect(v.safeParse(turnstileVerifySchema, { token: "x".repeat(2049) }).success).toBe(false);
-  expect(v.parse(syncCursorSchema, "0")).toBe(0);
-  expect(v.parse(syncCursorSchema, "12")).toBe(12);
-  expect(v.safeParse(syncCursorSchema, "-1").success).toBe(false);
-  expect(v.safeParse(syncCursorSchema, "1.5").success).toBe(false);
   expect(v.parse(syncStreamSchema, undefined)).toBeUndefined();
   expect(v.parse(syncStreamSchema, "navigation")).toBe("navigation");
   expect(v.parse(syncStreamSchema, id)).toBe(id);

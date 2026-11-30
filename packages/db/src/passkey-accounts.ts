@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import * as v from "valibot";
-import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
+import { type Envelope, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { D1DeviceRepository } from "./device-accounts";
 import { users, sessions, passkeys } from "./schema";
 
@@ -14,12 +14,28 @@ export type Credential = Pick<
 };
 
 export class D1PasskeyRepository extends D1DeviceRepository {
+  async updateDisplayName(userId: string, encryptedDisplayName: Envelope) {
+    const result = await this.db
+      .update(users)
+      .set({ encryptedDisplayName })
+      .where(and(eq(users.id, userId), this.authorized(userId)))
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
+    return result.meta.changes === 1;
+  }
   passkey(id: string) {
     return this.db.select().from(passkeys).where(eq(passkeys.id, id)).get();
   }
   passkeyIds(userId: string) {
     return this.db
       .select({ id: passkeys.id })
+      .from(passkeys)
+      .where(eq(passkeys.userId, userId))
+      .all();
+  }
+  passkeyCredentials(userId: string) {
+    return this.db
+      .select({ id: passkeys.id, transports: passkeys.transports })
       .from(passkeys)
       .where(eq(passkeys.userId, userId))
       .all();
@@ -43,6 +59,8 @@ export class D1PasskeyRepository extends D1DeviceRepository {
     bundle: KeyBundle,
     baseVersion: number,
   ) {
+    const access = bundle.passkeyAccess;
+    const credentialsJson = JSON.stringify(access?.credentials ?? []);
     // Only the credential insert reports a single change. Updating users also runs the vault key trigger.
     const [, inserted] = await this.db.batch([
       this.db
@@ -53,7 +71,26 @@ export class D1PasskeyRepository extends D1DeviceRepository {
             eq(users.id, userId),
             eq(users.bundleVersion, baseVersion),
             this.authorized(userId),
+            sql`${access ? 1 : 0} = 1`,
+            eq(users.accessKeyVersion, access?.keyVersion ?? 1),
             sql`not exists (select 1 from passkeys where id = ${credential.id})`,
+            sql`exists (
+              select 1 from json_each(${credentialsJson}) as entry
+              where json_extract(entry.value, '$.id') = ${credential.id}
+            )`,
+            sql`not exists (
+              select 1 from json_each(${credentialsJson}) as entry
+              where json_extract(entry.value, '$.id') <> ${credential.id}
+                and not exists (select 1 from passkeys
+                  where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
+            )`,
+            sql`not exists (
+              select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
+              where not exists (select 1 from vaults
+                where id = json_extract(entry.value, '$.id')
+                  and user_id = ${userId}
+                  and kind <> 'workspace')
+            )`,
           ),
         ),
       this.db.insert(passkeys)

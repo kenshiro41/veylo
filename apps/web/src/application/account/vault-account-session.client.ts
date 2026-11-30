@@ -1,3 +1,4 @@
+import { reconcileSessionDisplayName } from "@/application/account/account-display-name.client";
 import {
   reauthenticate,
   withSessionChange,
@@ -65,6 +66,8 @@ export class VaultAccountSession {
     set({
       session,
       accountId: session.userId,
+      accountKind: "cloud",
+      deviceRevoked: false,
       pendingLogout: false,
       ...(deviceFingerprint ? { deviceFingerprint } : {}),
       approvalRequest,
@@ -170,6 +173,7 @@ export class VaultAccountSession {
         bundle,
         pendingKeys,
         accountId: session.userId,
+        accountKind: "cloud",
         hasLocalVault: readAccountRegistry().accounts.some((entry) => entry.kind === "local"),
         phase: bundle || pendingKeys ? "locked" : "setup",
       });
@@ -237,7 +241,9 @@ export class VaultAccountSession {
       })
     )
       return { status: "stale" };
+    const previousSession = useVault.getState().session;
     this.syncSessionState(session, fingerprint, request);
+    await reconcileSessionDisplayName(this.runtime, accepted.store, session, previousSession);
     return { status: session.approved ? "approved" : "pending", session };
   }
 
@@ -302,7 +308,10 @@ export class VaultAccountSession {
     if (!store) return;
     const account = session?.userId ?? accountId;
     const identity = session ?? (await loadDeviceIdentity(store));
-    if (account && identity) await rememberRevokedDevices(store, account, [identity.deviceId]);
+    if (account && identity) {
+      await rememberRevokedDevices(store, account, [identity.deviceId]);
+      set({ deviceRevoked: true });
+    }
   }
 
   private async performRevokedDeviceLock(broadcast: boolean, remember: boolean) {
@@ -375,15 +384,25 @@ export class VaultAccountSession {
   };
 }
 
+function sessionEnvelopeKey(session: Session) {
+  const envelope = session.encryptedDisplayName;
+  return envelope ? `${envelope.iv}:${envelope.data}` : "";
+}
+
 function sessionChanged(previous: Session | null, next: Session) {
   if (!previous) return true;
+  const fields: (keyof Session)[] = [
+    "userId",
+    "deviceId",
+    "approved",
+    "deviceKeyEnrolled",
+    "hasGrant",
+    "hasRecoveryKey",
+    "keyFingerprint",
+    "rpId",
+  ];
   return (
-    previous.userId !== next.userId ||
-    previous.deviceId !== next.deviceId ||
-    previous.approved !== next.approved ||
-    previous.deviceKeyEnrolled !== next.deviceKeyEnrolled ||
-    previous.hasGrant !== next.hasGrant ||
-    previous.hasRecoveryKey !== next.hasRecoveryKey ||
-    previous.keyFingerprint !== next.keyFingerprint
+    fields.some((field) => previous[field] !== next[field]) ||
+    sessionEnvelopeKey(previous) !== sessionEnvelopeKey(next)
   );
 }

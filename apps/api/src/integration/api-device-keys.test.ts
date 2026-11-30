@@ -597,7 +597,14 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
   expect(
     v.parse(
       registrationOptionsSchema,
-      (await result(await call("/auth/passkeys/options", {}))).body,
+      (
+        await result(
+          await call("/auth/passkeys/options", {
+            expectedUserId: userId,
+            expectedEncryptedDisplayName: null,
+          }),
+        )
+      ).body,
     ).challenge,
   ).toBe("add-ch");
 
@@ -1053,6 +1060,8 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
     deviceId: missingAcctPendingId,
     deviceName: "New Browser",
     approved: false,
+    rpId: "localhost",
+    encryptedDisplayName: null,
   });
 
   // Reject and revoke notify device room
@@ -1075,8 +1084,17 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   });
 });
 
-it("keeps the registered recovery key on bundle updates", async () => {
+it("rejects unverified recoveryPublicKey, extra injected vaults, and invalid previous keyVersions on /keys and registration", async () => {
   const recoveryPublicKey = "R".repeat(43);
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle,
+    bundleVersion: 1,
+    recoveryPublicKey: null,
+    accessKeyVersion: 1,
+  });
+  // Rejects recoveryPublicKey on POST /api/keys whether recoveryPublicKey is unset or already set
+  expect((await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey })).status).toBe(400);
   accounts.account.mockResolvedValue({
     id: userId,
     bundle,
@@ -1085,22 +1103,105 @@ it("keeps the registered recovery key on bundle updates", async () => {
     accessKeyVersion: 1,
   });
   expect(
-    await result(
-      await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey: "S".repeat(43) }),
-    ),
-  ).toEqual({ status: 409, body: { error: "KEY_CONFLICT" } });
+    (await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey: "S".repeat(43) })).status,
+  ).toBe(400);
+  expect((await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey })).status).toBe(400);
+
+  // Rejects extra injected vault ID on POST /api/keys
+  const injectedVaultBundle = {
+    ...bundle,
+    vaults: [
+      bundle.vaults[0],
+      { ...bundle.vaults[0], id: crypto.randomUUID(), kind: "passwords" as const },
+    ],
+  };
+  expect(
+    await result(await call("/keys", { bundle: injectedVaultBundle, baseVersion: 1 })),
+  ).toEqual({
+    status: 400,
+    body: { error: "VAULT_IDENTITY_MISMATCH" },
+  });
+
+  // Rejects duplicate or out-of-range previous keyVersion on POST /api/keys
+  const sameVersionPreviousBundle = {
+    ...bundle,
+    vaults: [
+      {
+        ...bundle.vaults[0],
+        previous: [
+          {
+            keyVersion: bundle.vaults[0].keyVersion,
+            master: bundle.vaults[0].master,
+            recovery: bundle.vaults[0].recovery,
+          },
+        ],
+      },
+    ],
+  };
+  expect((await call("/keys", { bundle: sameVersionPreviousBundle, baseVersion: 1 })).status).toBe(
+    400,
+  );
+  const duplicatePreviousBundle = {
+    ...bundle,
+    vaults: [
+      {
+        ...bundle.vaults[0],
+        keyVersion: 2,
+        previous: [
+          {
+            keyVersion: 1,
+            master: bundle.vaults[0].master,
+            recovery: bundle.vaults[0].recovery,
+          },
+          {
+            keyVersion: 1,
+            master: bundle.vaults[0].master,
+            recovery: bundle.vaults[0].recovery,
+          },
+        ],
+      },
+    ],
+  };
+  expect((await call("/keys", { bundle: duplicatePreviousBundle, baseVersion: 1 })).status).toBe(
+    400,
+  );
   expect(accounts.updateKeys).not.toHaveBeenCalled();
+
+  // Normal update without recoveryPublicKey succeeds
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(await result(await call("/keys", { bundle, baseVersion: 1, recoveryPublicKey }))).toEqual({
+  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toEqual({
     status: 200,
     body: { version: 2 },
   });
-  expect(accounts.updateKeys).toHaveBeenCalledWith(
-    userId,
-    bundle,
-    1,
-    expect.objectContaining({ recoveryPublicKey: undefined }),
-  );
+
+  // Rejects invalid previous keyVersion during registration
+  const { pair, deviceProof } = await makeDeviceProof("register", "reg-prev-ch");
+  const deviceGrant = await signedSelfGrant(pair);
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    challenge: "reg-prev-ch",
+    purpose: "register",
+    userId: null,
+    sessionId: null,
+    deviceId,
+    expiresAt: Date.now() + 60_000,
+  });
+  const invalidRegBundle = {
+    ...sameVersionPreviousBundle,
+    kdf: null,
+    passkeyAccess: { v: 1 as const, recovery: bundle.vaults[0].recovery, credentials: [] },
+  };
+  expect(
+    (
+      await call("/auth/register/verify", {
+        response: {},
+        bundle: invalidRegBundle,
+        deviceProof,
+        recoveryPublicKey,
+        deviceGrant,
+      })
+    ).status,
+  ).toBe(400);
+  expect(accounts.register).not.toHaveBeenCalled();
 });
 
 it("accepts same-version device grants on a VAK bundle with an implicit version of 1", async () => {
@@ -1182,7 +1283,7 @@ it("registers a synced account only with a recovery public key and a valid self-
   expect(accounts.register).not.toHaveBeenCalled();
   expect(await result(await register({ deviceGrant, recoveryPublicKey }))).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: true },
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
   expect(accounts.register).toHaveBeenCalledWith(
     expect.objectContaining({ deviceGrant, recoveryPublicKey }),
@@ -1293,7 +1394,7 @@ it("reuses an enrolled login device only with a cookie for the same account", as
   accounts.deviceByTokenHash.mockResolvedValueOnce(device);
   expect(await result(await login())).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: true },
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
   expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
 });
@@ -1622,7 +1723,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
   );
   expect(await result(resReuse.clone())).toEqual({
     status: 200,
-    body: { userId, deviceId, approved: true },
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
   expect(cookies()).toContain(`veylo_device=${tokA}.${tokB}`);
 

@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
+import { subscribeVaultConnection } from "@/application/lifecycle/browser-lifecycle.client";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
   lockVault,
@@ -25,16 +26,13 @@ import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import {
-  FakeSocket,
-  mountScopeWatcher,
-  parseWsFrame,
-  personalWorkspace,
-  statusFrame,
-} from "./fixtures/socket";
+import { FakeSocket, parseWsFrame, personalWorkspace, statusFrame } from "./fixtures/socket";
 import { currentDb, registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
+
+const syncSockets = () =>
+  FakeSocket.instances.filter((socket) => socket.url.pathname === "/api/sync/socket");
 
 function stubSelectiveSocket(
   workspaces: Workspace[],
@@ -112,12 +110,12 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
   await save(item);
   const firstMutationId = (await currentDb().queue.toArray())[0].id;
   useVault.setState({ session: testSession(), selected: item.id });
-  const stop = mountScopeWatcher();
+  const stop = subscribeVaultConnection();
   try {
     await expect.poll(() => useVault.getState().pending).toBe(0);
     expect(events[0].mutationId).toBe(firstMutationId);
 
-    const conflictsSpy = vi.spyOn(currentDb().conflicts, "toArray");
+    const conflictsSpy = vi.spyOn(currentDb(), "conflictsByVault");
     httpPaths.length = 0;
     await updatePage(item.id, { title: "Edited once" });
     await expect.poll(() => useVault.getState().pending).toBe(0);
@@ -165,8 +163,9 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     }),
   );
   const latestSocket = stubSelectiveSocket(workspaces, [], { asyncOpen: true });
-  useVault.setState({ session: testSession(), workspaceId: w1.id });
-  const stop = mountScopeWatcher();
+  const session = testSession();
+  useVault.setState({ session, workspaceId: w1.id });
+  const stop = subscribeVaultConnection();
   try {
     await expect.poll(() => latestSocket().readyState).toBe(1);
     httpPaths.length = 0;
@@ -181,6 +180,32 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
       .sent.slice(sentBefore)
       .filter((frame) => frame.includes('"type":"read"'));
     expect(reads).toEqual([]);
+
+    const beforeApproval = requireValue(syncSockets().at(-1));
+    const countBeforeApproval = syncSockets().length;
+    useVault.setState({
+      approvalRequest: {
+        userId: initial.bundle.id,
+        deviceId: crypto.randomUUID(),
+        fingerprint: "fp-1",
+        nonce: "nonce-1",
+      },
+    });
+    expect(beforeApproval.readyState).toBe(3);
+    expect(syncSockets()).toHaveLength(countBeforeApproval);
+    useVault.setState({ approvalRequest: undefined });
+    await expect.poll(() => syncSockets().length).toBe(countBeforeApproval + 1);
+    await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
+
+    const beforeLock = requireValue(syncSockets().at(-1));
+    const countBeforeLock = syncSockets().length;
+    await lockVault();
+    expect(beforeLock.readyState).toBe(3);
+    expect(syncSockets()).toHaveLength(countBeforeLock);
+    await openVault(initial.recoveryKey);
+    useVault.setState({ session });
+    await expect.poll(() => syncSockets().length).toBe(countBeforeLock + 1);
+    await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
   } finally {
     stop();
   }
@@ -231,7 +256,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
     },
   });
   useVault.setState({ session: testSession() });
-  const stop = mountScopeWatcher();
+  const stop = subscribeVaultConnection();
   const sock = getSocket();
   sock.open();
   try {
@@ -388,7 +413,7 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
       }
     },
   );
-  const stop = mountScopeWatcher();
+  const stop = subscribeVaultConnection();
   const sock = requireValue(FakeSocket.instances.at(0));
   sock.open();
   try {
@@ -409,7 +434,7 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     await syncNow();
     expect((await currentDb().queue.toArray())[0].id).toBe(savedQueue[0].id);
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     expect(await currentDb().queue.count()).toBe(1);
   } finally {
     stop();

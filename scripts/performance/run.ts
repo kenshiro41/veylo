@@ -229,14 +229,19 @@ async function loadAndEdit(
   assertPulled("initialSync", pulledCursors.size, config.items + config.history - 1);
   results.push(initialSync);
   await fixture.insert(100, "delta");
+  await page.getByTestId("sync-status-button").click();
+  const syncAction = page
+    .getByRole("dialog", { name: "同期ステータス" })
+    .getByRole("button", { name: "今すぐ同期", exact: true });
+  await expect(syncAction).toBeVisible();
   const delta = await measure("deltaSync100", [page], () =>
-    afterPull(page, pulledCursors, () => page.locator(".sync-button").click()),
+    afterPull(page, pulledCursors, () => syncAction.click()),
   );
   assertPulled("deltaSync100", pulledCursors.size, 100);
   results.push(delta);
   results.push(
     await measure("memoList", [page], async () => {
-      const search = page.locator(".sidebar-header").getByLabel("ページを検索");
+      const search = page.getByTestId("sidebar-header").getByLabel("ページを検索", { exact: true });
       await search.fill("Performance note 2");
       await expect(menu(page).getByText("Performance note", { exact: true })).toHaveCount(0);
       await search.fill("");
@@ -337,7 +342,7 @@ async function realtime(
       await measure("offlineRecovery", [page], async () => {
         await page.context().setOffline(true);
         await edit(page, "offline memo");
-        await expect(page.locator(".sync-button")).toHaveText("オフライン");
+        await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("オフライン");
         await afterSave(page, fixture, () => page.context().setOffline(false));
         await expect(page.locator(".bn-editor")).toContainText("offline memo");
       }),

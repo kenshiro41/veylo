@@ -18,7 +18,6 @@ export async function updateAccountKeys(
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
   await validateKeyUpdateOptions(db, { userId, deviceId, current, input });
   const result = await db.updateKeys(userId, input.bundle, input.baseVersion, {
-    recoveryPublicKey: current.recoveryPublicKey ? undefined : input.recoveryPublicKey,
     nextAccessKeyVersion: input.nextAccessKeyVersion,
     grants: input.grants,
   });

@@ -1,11 +1,12 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, expect, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   activeStore,
   closeAccountStore,
+  initialize,
   lockVault,
   openAccountStore,
   openVault,
@@ -13,8 +14,9 @@ import {
   useVault,
 } from "@/application/vault.client";
 import App from "@/ui/app.client";
+import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import { createItem } from "@veylo/core";
-import { setup } from "@veylo/crypto";
+import { generateRecoveryKey, setupVault } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import css from "@/styles.css?inline";
@@ -22,10 +24,11 @@ let stylesheet: HTMLStyleElement;
 let root: Root;
 export let container: HTMLDivElement;
 let viewport: HTMLMetaElement;
-export let initial: Awaited<ReturnType<typeof setup>>;
+export let initial: Awaited<ReturnType<typeof setupVault>>;
 export const currentDb = () => requireValue(activeStore());
 const beforeAllFixture1 = async () => {
-  initial = await setup("component test master password");
+  initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
 };
 const beforeEachFixture2 = async () => {
   stylesheet = document.createElement("style");
@@ -33,7 +36,7 @@ const beforeEachFixture2 = async () => {
   document.head.append(stylesheet);
   localStorage.clear();
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(Response.json({ error: "AUTH_REQUIRED" }, { status: 401 })),
@@ -47,24 +50,31 @@ const beforeEachFixture2 = async () => {
   root = createRoot(container);
 };
 const afterEachFixture3 = async () => {
-  flushSync(() => root.unmount());
-  await lockVault();
-  closeAccountStore();
-  await deleteAllAccountStores();
-  container.remove();
-  viewport.remove();
-  stylesheet.remove();
-  useVault.setState(useVault.getInitialState(), true);
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  try {
+    flushSync(() => root.unmount());
+    await lockVault();
+  } finally {
+    closeAccountStore();
+    try {
+      await deleteAllAccountStores();
+    } finally {
+      container.remove();
+      viewport.remove();
+      stylesheet.remove();
+      useVault.reset();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  }
 };
-export const mount = () => flushSync(() => root.render(createElement(App)));
+export const mount = () =>
+  flushSync(() => root.render(createElement(BrowserRuntimeOwner, null, createElement(App))));
 export async function workspace() {
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);
   useVault.setState({ accountId: initial.bundle.id, hasLocalVault: true });
   await store.meta.put({ key: "bundle", value: initial.bundle });
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   const a = {
     ...createItem(),
     id: "00000000-0000-4000-8000-000000000001",
@@ -80,20 +90,17 @@ export async function workspace() {
   };
   await save(a);
   await save(b);
-  await lockVault();
+  useVault.setState({ selected: a.id });
   mount();
-  await expect
-    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
-    .toBeVisible();
-  await page.getByText("別の方法を使用", { exact: true }).click();
-  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
-  await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
-  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await initialize();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Alpha");
   return { a, b };
 }
-export function registerFixtureHooks() {
-  beforeAll(beforeAllFixture1);
+export function registerFixtureHooks(options: { seedVault: boolean } = { seedVault: true }) {
+  if (options.seedVault) {
+    beforeAll(beforeAllFixture1);
+    afterAll(() => initial.keys.clear());
+  }
   beforeEach(beforeEachFixture2);
   afterEach(afterEachFixture3);
 }

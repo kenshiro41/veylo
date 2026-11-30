@@ -13,7 +13,8 @@ import {
   useVault,
 } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
-import DeviceSettings, { DeviceApprovalDialog } from "@/ui/devices/devices.client";
+import { DeviceApprovalDialog } from "@/ui/devices/device-approval.client";
+import DeviceSettings from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
@@ -35,7 +36,7 @@ let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
 beforeEach(async () => {
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   queryClient = createQueryClient();
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
@@ -49,7 +50,7 @@ afterEach(async () => {
   container.remove();
   await lockVault();
   closeAccountStore();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   await deleteAllAccountStores();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -92,7 +93,7 @@ async function openSyncedApprover(approverId: string) {
   await store.meta.put({ key: "userId", value: synced.bundle.id });
   await store.meta.put({ key: "deviceIdentity", value: approverPair });
   await store.meta.put({ key: "keyVersion", value: 1 });
-  await openVault(recovery, true);
+  await openVault(recovery);
   const session = { ...testSession(true), userId: synced.bundle.id, deviceId: approverId };
   flushSync(() => useVault.setState({ session }));
   return session;
@@ -128,7 +129,7 @@ it.each(["gate", "settings"])(
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     renderWithQuery(
       screen === "gate"
-        ? createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true })
+        ? createElement(Gate, { onRestore: vi.fn(), showError: true })
         : createElement(DeviceSettings, { close: vi.fn() }),
     );
     await page.getByText("リンクを開けない場合", { exact: true }).click();
@@ -345,13 +346,17 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
 });
 
-it("lets a pending device leave its session and return to the login choices", async () => {
-  useVault.setState({ session: testSession(false) });
+it("lets a pending device stop cloud sync and return to reconnect or account switch choices", async () => {
+  const session = testSession(false);
+  useVault.setState({ session, accountKind: "cloud" });
   fetch.mockResolvedValue(Response.json({ ok: true }));
   mount();
-  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
   await expect
-    .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
+    .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "ログアウト（別アカウントへ切替）", exact: true }))
     .toBeVisible();
   expect(useVault.getState()).toMatchObject({ session: null });
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/logout"]);
@@ -361,18 +366,21 @@ it("ends the current browser's revoked session without refetching protected data
   const current = device("approved");
   const session = testSession(true, current.id);
   await openAccountStore(session.userId);
-  useVault.setState({ session });
+  registerAccount(session.userId, "cloud", true);
+  useVault.setState({ session, accountKind: "cloud" });
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, device("approved")]);
     if (url === "/api/sessions") return Response.json([{}]);
     return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
   });
-  mount();
+  const close = vi.fn();
+  renderWithQuery(createElement(DeviceSettings, { close }));
   await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
   await page.getByRole("button", { name: "失効", exact: true }).nth(0).click();
   await expect
-    .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
+    .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
     .toBeVisible();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(useVault.getState()).toMatchObject({
     session: null,
     error: "",
@@ -516,4 +524,50 @@ it("locks an open vault and clears plaintext UI when revoking the current device
   expect(useVault.getState().approvalNotice).toContain(
     "この端末は失効されたため保管庫をロックしました",
   );
+});
+
+it("distinguishes sync stop, all-device stop, and account-switching logout while showing preserved unsynced changes", async () => {
+  const current = device("approved");
+  const session = testSession(true, current.id);
+  await openAccountStore(session.userId);
+  registerAccount(session.userId, "cloud", true);
+  useVault.setState({ session, accountKind: "cloud", pending: 2 });
+  fetch.mockResolvedValueOnce(Response.json([current])).mockResolvedValueOnce(Response.json([{}]));
+  mount();
+  await expect
+    .element(page.getByText(/未同期の変更 2件はこの端末に保持されています/))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "クラウド同期を停止", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "全端末の同期を停止", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "ログアウト（別アカウントへ切替）", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(/暗号化データ・未同期の変更・端末の承認はアカウント別に保持/))
+    .toBeVisible();
+});
+
+it("offers local-account switching instead of cloud login when viewing local-only device settings", async () => {
+  const created = await setupSyncedVault(generateRecoveryKey());
+  created.vakBytes.fill(0);
+  created.keys.clear();
+  const store = await openAccountStore(created.bundle.id);
+  registerAccount(created.bundle.id, "local", true);
+  await store.meta.put({ key: "bundle", value: created.bundle });
+  useVault.setState({ accountId: created.bundle.id, accountKind: "local", bundle: created.bundle });
+  const close = vi.fn();
+  renderWithQuery(createElement(DeviceSettings, { close }));
+  await expect
+    .element(page.getByRole("button", { name: "別のアカウントでログイン", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "別のアカウントでログイン", exact: true }).click();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(useVault.getState()).toMatchObject({ phase: "setup", accountId: undefined });
 });

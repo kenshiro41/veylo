@@ -37,7 +37,7 @@ import { registerAccount } from "../packages/storage/src/index";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { currentDb, initial, password, registerFixtureHooks } from "./vault.fixture";
+import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -53,7 +53,7 @@ function buildAccountGroup(
     initialize: lifecycle.initialize,
     isOfflineOrUnauthenticated: lifecycle.isOfflineOrUnauthenticated,
     initializeVault: lifecycle.initializeVault,
-    createVault: lifecycle.createVault,
+    createLocalVault: lifecycle.createLocalVault,
     createSyncedVault: lifecycle.createSyncedVault,
     openVault: lifecycle.openVault,
     openWithAccessKey: lifecycle.openWithAccessKey,
@@ -84,18 +84,21 @@ function buildAccountGroup(
     recoverDevice: devices.recoverDevice,
     registerRecoveryKey: devices.registerRecoveryKey,
     migrateToPasskey: account.migrateToPasskey,
+    migrateLegacyLocalVault: account.migrateLegacyLocalVault,
     addPasskey: account.addPasskey,
+    updateAccountDisplayName: account.updateAccountDisplayName,
+    listLocalPasskeys: account.listLocalPasskeys,
     revokePasskey: account.revokePasskey,
     clearPendingPasskey: account.clearPendingPasskey,
     refreshSession: account.refreshSession,
     saveKeyBundle: account.saveKeyBundle,
     pendingKeys: account.pendingKeys,
     connectKeys: account.connectKeys,
+    handleRemoteKeysUpdated: account.handleRemoteKeysUpdated,
     checkApproval: account.checkApproval,
     handlePendingApprovalOutcome: account.handlePendingApprovalOutcome,
     verifyMaster: account.verifyMaster,
     requireKeyChangeCloud: account.requireKeyChangeCloud,
-    updatePassword: account.updatePassword,
     backup: account.backup,
     restore: account.restore,
     unlockWithPasskey: account.unlockWithPasskey,
@@ -122,8 +125,15 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     assertPageIdentity: reading.assertPageIdentity,
     validateCandidatePage: reading.validateCandidatePage,
     validateIncomingItem: reading.validateIncomingItem,
+    assertKnownVaultId: reading.assertKnownVaultId,
     assertKnownVault: reading.assertKnownVault,
     refreshPage: reading.refreshPage,
+    evictIdlePageDocuments: reading.evictIdlePageDocuments,
+    ensurePageDocument: reading.ensurePageDocument,
+    recordLocalSave: reading.recordLocalSave,
+    recordLoadedVault: reading.recordLoadedVault,
+    recordImportedPages: reading.recordImportedPages,
+    cacheVerifiedNavigation: reading.cacheVerifiedNavigation,
     refresh: reading.refresh,
     save: pages.save,
     updatePage: pages.updatePage,
@@ -174,11 +184,16 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     savedPage: core.savedPage,
     failedSave: core.failedSave,
     assertSaved: core.assertSaved,
+    hasPageDocument: core.hasPageDocument,
     pageDocument: core.pageDocument,
     watchVault: core.watchVault,
     watchDevices: core.watchDevices,
     clearPages: core.clearPages,
+    runLifecycleTransition: core.runLifecycleTransition,
+    runTeardown: core.runTeardown,
     acquireEditor: core.acquireEditor,
+    holdsEditorLock: core.holdsEditorLock,
+    retainEditor: core.retainEditor,
     releaseEditor: core.releaseEditor,
     personalVault: core.personalVault,
     notesVault: core.notesVault,
@@ -208,7 +223,7 @@ function buildIsolatedActions() {
   return { runtime, actions, workspaces, cleanup };
 }
 
-it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and Zustand plaintext on lock", async () => {
+it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plaintext on lock", async () => {
   await lockVault();
   const recovery = initial.recoveryKey;
   const synced = await setupSyncedVault(recovery);
@@ -289,22 +304,22 @@ it("clears sealedVak on failed restore and clears uncommitted keys on interrupte
     const store = await runtime.openStore(initial.bundle.id);
     registerAccount(initial.bundle.id, "local", true);
     await store.meta.put({ key: "bundle", value: initial.bundle });
-    await actions.openVault(initial.recoveryKey, true);
+    await actions.openVault(initial.recoveryKey);
     const item = createItem();
     await actions.save(item);
-    const { text } = await actions.backup(password);
+    const { text } = await actions.backup(initial.recoveryKey);
     const synced = await setupSyncedVault(initial.recoveryKey);
     await actions.lockVault();
     runtime.sealedVak = await sealRuntimeVak(synced.vakBytes, 1);
     synced.vakBytes.fill(0);
     vi.spyOn(actions, "loadWorkspaces").mockRejectedValueOnce(new Error("boom"));
-    await expect(actions.restore(text, password)).rejects.toThrow("boom");
+    await expect(actions.restore(text, initial.recoveryKey)).rejects.toThrow("boom");
     expect(runtime.keys.size).toBe(0);
     expect(runtime.sealedVak).toBeUndefined();
 
     const shared = await newWorkspace(initial.bundle, initial.keys, "Shared");
     await store.meta.put({ key: "workspaces", value: [shared] });
-    await actions.openVault(initial.recoveryKey, true);
+    await actions.openVault(initial.recoveryKey);
     const clearSpy = vi.spyOn(Map.prototype, "clear");
     vi.spyOn(workspaces, "workspaceState").mockImplementationOnce(async (_b, currentKeys) => {
       currentKeys.set("temp", requireValue(initial.keys.get(initial.bundle.vaults[0].id)));
@@ -390,7 +405,7 @@ it("keeps Account A local data and outbox intact when a foreign account is rejec
   expect(useVault.getState().session).toBeNull();
   expect(await currentDb().queue.count()).toBe(1);
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items).toEqual([itemA]);
 });
 
@@ -400,7 +415,7 @@ it("persists offline edits across lock and offline unlock", async () => {
   await save(item);
   await updatePage(item.id, { blocks: [{ type: "paragraph", content: "Offline draft" }] });
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items[0]).toMatchObject({
     title: "Offline Note",
     blocks: [{ content: "Offline draft" }],
@@ -429,7 +444,7 @@ it("selects a newly added page immediately so rapid edits do not overwrite the p
   );
 
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((entry) => entry.id === first.id)?.title).toBe(
     "First Page",
   );
@@ -524,7 +539,7 @@ it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves
     });
 
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    await actions.openVault(recovery, true);
+    await actions.openVault(recovery);
     expect(useVault.getState().phase).toBe("open");
     expect(useVault.getState().items[0]?.title).toBe("Revoked Secret Page");
   } finally {
@@ -546,7 +561,7 @@ it("handles revocation races during in-flight save, sync, unlock, and recovery-k
     expect(await store.queue.count()).toBe(1);
 
     // 2. Stale 401 DEVICE_REVOKED after local recovery-key open (session === null) does not re-lock.
-    await actions.openVault(recovery, true);
+    await actions.openVault(recovery);
     expect(useVault.getState().phase).toBe("open");
     expect(useVault.getState().items.some((i) => i.title === "Saved Across Revocation")).toBe(true);
     actions.report(new ApiError(401, { error: "DEVICE_REVOKED" }));
@@ -572,7 +587,7 @@ it("handles revocation races during in-flight save, sync, unlock, and recovery-k
       await actions.lockRevokedDevice(true);
       return { workspaces: [], workspaceId: bundle.vaults[0].id };
     });
-    await expect(actions.openVault(recovery, true)).rejects.toThrow("ロック");
+    await expect(actions.openVault(recovery)).rejects.toThrow("ロック");
     expect(useVault.getState().phase).toBe("locked");
     expect(runtime.keys.size).toBe(0);
   } finally {
@@ -598,7 +613,7 @@ it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles Broadcas
       approvalNotice: DEVICE_REVOKED_NOTICE,
     });
 
-    await actions.openVault(initial.recoveryKey, true);
+    await actions.openVault(initial.recoveryKey);
     useVault.setState({ session: { ...testSession(true), userId: bundle.id } });
     await actions.lockRevokedDevice(true);
     expect(postSpy).toHaveBeenCalledWith("device-revoked");
@@ -607,7 +622,7 @@ it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles Broadcas
   }
 
   // Verify the global vault.client.ts BroadcastChannel listener locks on "device-revoked"
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().phase).toBe("open");
   const siblingChannel = new BroadcastChannel("veylo-vault");
   const tellPeer = siblingChannel.postMessage.bind(siblingChannel);

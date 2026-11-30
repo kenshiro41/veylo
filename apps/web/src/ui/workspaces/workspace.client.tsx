@@ -1,144 +1,144 @@
-import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { Popover } from "@astryxdesign/core/Popover";
-import { ResizeHandle, useResizable, percent } from "@astryxdesign/core/Resizable";
-import { pixel } from "@astryxdesign/core/Resizable/utils";
+import {
+  Dialog,
+  DialogDisclosure,
+  DialogDismiss,
+  FocusTrapRegion,
+  useDialogStore,
+} from "@ariakit/react";
+import { shallow } from "@tanstack/react-store";
 import {
   type CSSProperties,
   type ReactNode,
+  type RefObject,
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
-import { useShallow } from "zustand/react/shallow";
-import {
-  useVault,
-  syncNow,
-  retryLocalSaves,
-  isWorkspaceReadOnly,
-} from "@/application/vault.client";
-import { SecurityIcon } from "@/ui/components.client";
+import { useVault } from "@/application/vault.client";
 import Document from "@/ui/editor/document.client";
-import { run } from "@/ui/hooks/use-async-action";
+import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
-import { Icon } from "@/ui/icon";
 import Sidebar from "@/ui/pages/sidebar.client";
-import { type Panel } from "@/ui/panel";
+import { type OpenPanel, type SidebarPanel } from "@/ui/panel";
+import { IconButton } from "@/ui/primitives/icon-button.client";
+import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
+import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
+import {
+  SidebarResize,
+  SidebarWidthControl,
+  useSidebarWidth,
+} from "@/ui/workspaces/sidebar-resize.client";
+import { SyncStatus } from "@/ui/workspaces/sync-status.client";
 import { type Item } from "@veylo/core";
+import styles from "@/ui/workspaces/workspace.module.css";
 
 type WorkspaceProps = {
   dark: boolean;
   toggleDark: () => void;
-  panel: (panel: Panel) => void;
+  panel: OpenPanel;
+  navigationFocus?: RefObject<HTMLButtonElement | null>;
 };
 
+const compactQuery = "(max-width: 960px)";
+
 function useSidebarMenu() {
-  const compact = useMediaQuery("(max-width: 960px)");
+  const compact = useMediaQuery(compactQuery);
   const [open, setOpen] = useState(false);
   const menuOpen = compact && open;
-  const menuButton = useRef<HTMLButtonElement>(null);
+  const store = useDialogStore({ open: menuOpen, setOpen });
   const closeButton = useRef<HTMLButtonElement>(null);
-  const closeMenu = () => setOpen(false);
-  const openMenu = () => setOpen(true);
   useEffect(() => {
-    if (!menuOpen) return;
-    const trigger = menuButton.current;
-    closeButton.current?.focus();
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setOpen(false);
-    };
-    window.addEventListener("keydown", dismiss);
-    return () => {
-      window.removeEventListener("keydown", dismiss);
-      if (document.activeElement === document.body) trigger?.focus({ preventScroll: true });
-    };
-  }, [menuOpen]);
-  return { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu };
+    const media = window.matchMedia(compactQuery);
+    const reset = () => setOpen(false);
+    media.addEventListener("change", reset);
+    return () => media.removeEventListener("change", reset);
+  }, []);
+  return { compact, menuOpen, store, closeButton };
 }
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
   const menu = useSidebarMenu();
-  const sidebar = useResizable({
-    defaultSize: 272,
-    minSize: 200,
-    maxSize: percent(45, { min: pixel(200) }),
-    autoSaveId: "veylo-sidebar",
-  });
+  const sidebar = useSidebarWidth();
   const choose = (item: Item) => {
     window.dispatchEvent(new Event("veylo:flush"));
     useVault.setState({ selected: item.id });
-    menu.closeMenu();
+    menu.store.hide();
   };
-  const openPanel = (next: Panel) => {
-    menu.closeMenu();
-    panel(next);
+  const openPanel: SidebarPanel = (next, origin) => {
+    menu.store.hide();
+    panel(next, { origin });
   };
   const followLink = usePageLinks(choose);
   const reviewRotation = () => panel("rotation");
   const style: CSSProperties & { "--sidebar-width": string } = {
-    "--sidebar-width": `${sidebar.size}px`,
+    "--sidebar-width": `${sidebar.width}px`,
   };
   return { sidebar, menu, choose, openPanel, followLink, reviewRotation, style };
 }
-export default function Workspace({ dark, toggleDark, panel }: WorkspaceProps) {
+export default function Workspace({ dark, toggleDark, panel, navigationFocus }: WorkspaceProps) {
   const { sidebar, menu, choose, openPanel, followLink, reviewRotation, style } =
     useWorkspaceLayout(panel);
-  const { compact, menuOpen, menuButton, closeButton, openMenu, closeMenu } = menu;
+  const { compact, menuOpen, store, closeButton } = menu;
   const menuTrigger = compact && (
-    <button
-      ref={menuButton}
-      type="button"
-      className="icon-button"
-      aria-label="メニュー"
-      aria-controls="workspace-sidebar"
-      aria-expanded={menuOpen}
-      onClick={openMenu}
-    >
-      <Icon name="menu" />
-    </button>
+    <DialogDisclosure
+      store={store}
+      ref={navigationFocus}
+      render={<IconButton name="menu" label="メニュー" />}
+    />
   );
   return (
-    <div className="workspace" style={style}>
-      <aside id="workspace-sidebar" className={`sidebar ${menuOpen ? "shown" : ""}`}>
-        <Sidebar choose={choose} panel={openPanel} dark={dark} toggleDark={toggleDark}>
-          {menuOpen ? (
-            <button
-              ref={closeButton}
-              type="button"
-              className="icon-button"
-              aria-label="メニューを閉じる"
-              onClick={closeMenu}
+    <div className={styles.workspace} data-testid="workspace" style={style}>
+      <aside
+        className={styles.sidebarShell}
+        role={compact ? "presentation" : undefined}
+        aria-label={compact ? undefined : "サイドバー"}
+      >
+        <Dialog
+          store={store}
+          id="workspace-sidebar"
+          role={compact ? "dialog" : "presentation"}
+          aria-label={compact ? "サイドバー" : undefined}
+          data-testid="sidebar"
+          className={styles.sidebar}
+          modal={compact}
+          portal={false}
+          alwaysVisible={!compact}
+          unmountOnHide={false}
+          focusable={compact}
+          autoFocusOnShow={compact}
+          autoFocusOnHide={compact}
+          initialFocus={closeButton}
+          backdrop={compact && <div className={styles.sidebarBackdrop} />}
+        >
+          <FocusTrapRegion enabled={menuOpen} className={styles.sidebarContent}>
+            <Sidebar
+              choose={choose}
+              panel={openPanel}
+              dark={dark}
+              toggleDark={toggleDark}
+              settingsRef={compact ? undefined : navigationFocus}
+              resizeControl={<SidebarWidthControl {...sidebar} compact={compact} />}
             >
-              <Icon name="close" />
-            </button>
-          ) : null}
-        </Sidebar>
+              {compact && (
+                <DialogDismiss
+                  ref={closeButton}
+                  render={<IconButton name="close" label="メニューを閉じる" />}
+                />
+              )}
+            </Sidebar>
+          </FocusTrapRegion>
+        </Dialog>
       </aside>
-      <ResizeHandle
-        position="overlay"
-        pillPlacement="end"
-        resizable={sidebar}
-        className="sidebar-resize"
-        label="サイドバーの幅を変更"
-        isAlwaysVisible={false}
-      />
-      {menuOpen && (
-        <button
-          type="button"
-          className="sidebar-backdrop"
-          aria-hidden="true"
-          tabIndex={-1}
-          onClick={closeMenu}
-        />
-      )}
-      <main className="main" inert={menuOpen} onClickCapture={followLink}>
+      {!compact && <SidebarResize {...sidebar} />}
+      <main className={styles.main} onClickCapture={followLink}>
         <WorkspaceDocument
           compact={compact}
           menuTrigger={menuTrigger}
           panel={panel}
           dark={dark}
           reviewRotation={reviewRotation}
+          choose={choose}
         />
       </main>
     </div>
@@ -156,146 +156,33 @@ function WorkspaceDocument({
   panel,
   dark,
   reviewRotation,
-}: Omit<WorkspaceProps, "toggleDark"> & {
+  choose,
+}: Omit<WorkspaceProps, "toggleDark" | "navigationFocus"> & {
   compact: boolean;
   menuTrigger: ReactNode;
   reviewRotation: () => void;
+  choose: (item: Item) => void;
 }) {
   const selectedId = useVault((state) => state.selected);
-  const selected = useVault(useShallow(selectDocumentItem));
+  const selected = useVault(selectDocumentItem, { compare: shallow });
   const shared = useVault((state) =>
     Boolean(state.workspaces.find((workspace) => workspace.id === state.workspaceId)?.access),
   );
   return (
     <>
-      <header className="topbar">
-        <div className="breadcrumbs">
+      <header className={styles.topbar} data-testid="topbar">
+        <div className={styles.breadcrumbs} data-testid="breadcrumbs">
           {menuTrigger}
-          <SecurityIcon
+          <IconTooltip
             name="lock"
             label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
           />
-          <Icon name="chevron" size={13} />
-          <span className="breadcrumb-current">{selected?.title || "ワークスペース"}</span>
+          <PageBreadcrumbs choose={choose} />
         </div>
         <SyncStatus panel={panel} compact={compact} />
       </header>
       <RevocationRotationNotice onReview={reviewRotation} />
       <Document item={selected} missing={selectedId !== null} dark={dark} panel={panel} />
     </>
-  );
-}
-
-function subscribeToOnlineStatus(onChange: () => void) {
-  window.addEventListener("online", onChange);
-  window.addEventListener("offline", onChange);
-  return () => {
-    window.removeEventListener("online", onChange);
-    window.removeEventListener("offline", onChange);
-  };
-}
-
-function syncIndicator(
-  {
-    unsaved,
-    saveFailed,
-    pending,
-    syncStatus,
-  }: Pick<
-    ReturnType<typeof useVault.getState>,
-    "unsaved" | "saveFailed" | "pending" | "syncStatus"
-  >,
-  online: boolean,
-) {
-  if (unsaved)
-    return saveFailed
-      ? { label: "この端末への保存に失敗", icon: "alert" }
-      : { label: "この端末に保存しています…", icon: "sync" };
-  if (!online) return { label: "オフライン", icon: "alert" };
-  if (pending) return { label: `${pending}件の未同期`, icon: "sync" };
-  const icon = syncIcons[syncStatus] ?? "alert";
-  return { label: syncStatus, icon };
-}
-
-const syncIcons: Record<string, string> = {
-  同期済み: "check",
-  この端末に保存: "note",
-  "同期しています…": "sync",
-};
-
-function useSyncStatusModel(panel: WorkspaceProps["panel"]) {
-  const state = useVault(
-    useShallow((candidateState) => ({
-      canSync: candidateState.session?.approved && !candidateState.pendingKeys,
-      pending: candidateState.pending,
-      unsaved: candidateState.unsaved,
-      saveFailed: candidateState.saveFailed,
-      conflicts: isWorkspaceReadOnly(candidateState) ? 0 : candidateState.conflicts,
-      syncStatus: candidateState.syncStatus,
-    })),
-  );
-  const online = useSyncExternalStore(
-    subscribeToOnlineStatus,
-    () => navigator.onLine,
-    () => true,
-  );
-  const syncOrRetry = () => run(state.unsaved ? retryLocalSaves : syncNow);
-  const openConflicts = () => panel("conflicts");
-  return {
-    ...syncIndicator(state, online),
-    canRetry: state.unsaved || (state.canSync && online),
-    unsaved: state.unsaved,
-    conflicts: state.conflicts,
-    syncOrRetry,
-    openConflicts,
-  };
-}
-function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact: boolean }) {
-  const status = useSyncStatusModel(panel);
-  const conflicts = status.conflicts > 0 && (
-    <button type="button" className="conflict-chip" onClick={status.openConflicts}>
-      {status.conflicts}件の競合
-    </button>
-  );
-  if (compact)
-    return (
-      <Popover
-        label="同期ステータス"
-        closeButtonLabel="同期ステータスを閉じる"
-        alignment="end"
-        content={
-          <div className="sync-status-details">
-            <output>{status.label}</output>
-            {conflicts}
-            {status.canRetry && (
-              <button type="button" className="text-button" onClick={status.syncOrRetry}>
-                {status.unsaved ? "保存を再試行" : "今すぐ同期"}
-              </button>
-            )}
-          </div>
-        }
-      >
-        <button
-          type="button"
-          className="icon-button sync-status-trigger"
-          aria-label={`同期ステータス（${status.label}）`}
-        >
-          <Icon name={status.conflicts ? "alert" : status.icon} />
-        </button>
-      </Popover>
-    );
-  return (
-    <div className="desktop-sync-status">
-      <button
-        type="button"
-        className="sync-button"
-        disabled={!status.canRetry}
-        onClick={status.syncOrRetry}
-      >
-        <Icon name={status.icon} size={14} />
-        <span>{status.label}</span>
-      </button>
-      {conflicts}
-    </div>
   );
 }

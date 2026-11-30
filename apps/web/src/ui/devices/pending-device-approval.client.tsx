@@ -1,4 +1,3 @@
-import { Button } from "@astryxdesign/core/Button";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { deviceApprovalHashPrefix } from "@/application/app-link.client";
 import { formatApprovalRequest } from "@/application/devices/device-trust.client";
@@ -8,8 +7,14 @@ import {
   renewDeviceApproval,
   useVault,
 } from "@/application/vault.client";
-import { Field } from "@/ui/components.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Disclosure } from "@/ui/primitives/disclosure.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Notice } from "@/ui/primitives/notice.client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
+import deviceStyles from "@/ui/devices/devices.module.css";
+import styles from "@/ui/primitives/surface.module.css";
 
 function usePendingDeviceApproval() {
   const session = useVault((state) => state.session);
@@ -38,14 +43,13 @@ export function PendingDeviceApproval() {
   return (
     <>
       <p>承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。</p>
-      <Button label="承認リンクをコピー" onClick={copy} isLoading={busy} isDisabled={!token} />
-      {message && <output className="success">{message}</output>}
-      <details className="gate-options">
-        <summary>リンクを開けない場合</summary>
+      <Button label="承認リンクをコピー" onClick={copy} busy={busy} disabled={!token} />
+      {message && <Notice variant="success">{message}</Notice>}
+      <Disclosure summary="リンクを開けない場合">
         <Field label="承認リクエスト">
           <textarea readOnly value={token} rows={3} />
         </Field>
-      </details>
+      </Disclosure>
       <form onSubmit={submit}>
         <Field label="承認確認情報">
           <textarea
@@ -58,20 +62,15 @@ export function PendingDeviceApproval() {
             onChange={changeConfirmation}
           />
         </Field>
-        <div className="modal-actions">
+        <div className={styles.actions}>
           <Button
             label="確認して解除"
             type="submit"
             variant="primary"
-            isLoading={busy}
-            isDisabled={!token}
+            busy={busy}
+            disabled={!token}
           />
-          <Button
-            label="承認リンクを作り直す"
-            onClick={renew}
-            isLoading={busy}
-            isDisabled={!token}
-          />
+          <Button label="承認リンクを作り直す" onClick={renew} busy={busy} disabled={!token} />
         </div>
       </form>
       {session?.hasRecoveryKey && !session.approved && <PendingDeviceRecovery />}
@@ -102,20 +101,15 @@ function PendingDeviceRecovery() {
   const { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, submit } =
     usePendingDeviceRecovery();
   return (
-    <details className="gate-options">
-      <summary>承認済み端末が使えない場合</summary>
+    <Disclosure summary="承認済み端末が使えない場合">
       <form onSubmit={submit}>
-        <Field label="復旧キー">
-          <input
-            type="password"
-            autoComplete="off"
-            required
-            value={recoveryKey}
-            onChange={changeRecoveryKey}
-            disabled={busy}
-          />
-        </Field>
-        <label className="checkbox">
+        <RecoveryKeyField
+          required
+          value={recoveryKey}
+          onChange={changeRecoveryKey}
+          disabled={busy}
+        />
+        <label className={deviceStyles.checkbox}>
           <input
             type="checkbox"
             checked={revokeOthers}
@@ -124,8 +118,8 @@ function PendingDeviceRecovery() {
           />
           他の端末をすべて失効させる
         </label>
-        <Button label="復旧キーでこの端末を承認" type="submit" variant="primary" isLoading={busy} />
+        <Button label="復旧キーでこの端末を承認" type="submit" variant="primary" busy={busy} />
       </form>
-    </details>
+    </Disclosure>
   );
 }

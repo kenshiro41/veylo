@@ -81,6 +81,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   expect(
     await db.addPendingChallenge({
@@ -165,6 +166,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   await database(d1)
     .insert(schema.deviceKeyGrants)
@@ -211,6 +213,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
 
   expect(
@@ -415,6 +418,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   const staleRecGrant: DeviceKeyGrant = {
     ...makeGrant(recDev, recDev, 99),
@@ -520,6 +524,7 @@ async function addApprovedDevice(
       createdAt: Date.now(),
     },
     (await db.listPasskeys(userId))[0].id,
+    "pending",
   );
   expect(
     await db.approveDevice(userId, deviceId, {
@@ -736,6 +741,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
       createdAt: Date.now(),
     },
     user.credential.id,
+    "pending",
   );
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
@@ -756,10 +762,9 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
 
   expect(
     await db.updateKeys(user.bundle.id, user.bundle, 1, {
-      recoveryPublicKey: fp,
       grants: [makeGrant(user.deviceId, user.deviceId, 1)],
     }),
-  ).toMatchObject({ bundleVersion: 2, recoveryPublicKey: fp });
+  ).toMatchObject({ bundleVersion: 2, recoveryPublicKey: null });
 });
 
 async function createPendingDeviceWithSession(
@@ -791,6 +796,7 @@ async function createPendingDeviceWithSession(
       createdAt: Date.now(),
     },
     credentialId,
+    "pending",
   );
   return { devId, sessId };
 }
@@ -946,4 +952,237 @@ it("withholds device grants when session reauthentication has expired and restor
 
   await db.reauthenticate(user.sessionHash);
   expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
+});
+
+it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPublicKey overwrite, and previous keyVersion overwrite", async () => {
+  const userA = await register();
+  const userB = await register();
+  const dbA = new D1AccountRepository(d1, userA.sessionHash, 300_000);
+  const vaultA = userA.bundle.vaults[0];
+  const vaultB = userB.bundle.vaults[0];
+
+  const [beforeB] = await database(d1)
+    .select()
+    .from(schema.vaultKeys)
+    .where(eq(schema.vaultKeys.vaultId, vaultB.id))
+    .all();
+  expect(beforeB).toBeDefined();
+
+  // Injecting another tenant's vault ID or a nonexistent UUID returns undefined identically (no overwrite, no 500 oracle)
+  const tamperedEnvelope = { v: 1 as const, iv: "Z".repeat(16), data: "Z".repeat(64) };
+  const foreignBundle = {
+    ...userA.bundle,
+    vaults: [
+      vaultA,
+      {
+        ...vaultB,
+        kind: "passwords" as const,
+        master: tamperedEnvelope,
+        recovery: tamperedEnvelope,
+      },
+    ],
+  };
+  expect(await dbA.updateKeys(userA.bundle.id, foreignBundle, 1)).toBeUndefined();
+
+  const missingBundle = {
+    ...userA.bundle,
+    vaults: [vaultA, { ...vaultA, id: crypto.randomUUID(), kind: "passwords" as const }],
+  };
+  expect(await dbA.updateKeys(userA.bundle.id, missingBundle, 1)).toBeUndefined();
+
+  // Raw SQL trigger guard aborts both foreign and nonexistent vault IDs identically
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ? WHERE id = ?")
+      .bind(JSON.stringify(foreignBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("VAULT_OWNERSHIP_MISMATCH");
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ? WHERE id = ?")
+      .bind(JSON.stringify(missingBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("VAULT_OWNERSHIP_MISMATCH");
+
+  const [afterB] = await database(d1)
+    .select()
+    .from(schema.vaultKeys)
+    .where(eq(schema.vaultKeys.vaultId, vaultB.id))
+    .all();
+  expect(afterB).toEqual(beforeB);
+
+  // Raw SQL trigger guard aborts out-of-range or duplicate previous keyVersions without mutating bundle or vault_keys
+  const beforeUserA = await dbA.account(userA.bundle.id);
+  const prevSameVersionBundle = {
+    ...userA.bundle,
+    vaults: [
+      {
+        ...vaultA,
+        previous: [
+          {
+            keyVersion: vaultA.keyVersion,
+            master: tamperedEnvelope,
+            recovery: tamperedEnvelope,
+          },
+        ],
+      },
+    ],
+  };
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ?, bundle_version = bundle_version + 1 WHERE id = ?")
+      .bind(JSON.stringify(prevSameVersionBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("INVALID_KEY_VERSION_HISTORY");
+
+  const prevDuplicateBundle = {
+    ...userA.bundle,
+    vaults: [
+      {
+        ...vaultA,
+        keyVersion: 2,
+        previous: [
+          { keyVersion: 1, master: vaultA.master, recovery: vaultA.recovery },
+          { keyVersion: 1, master: tamperedEnvelope, recovery: tamperedEnvelope },
+        ],
+      },
+    ],
+  };
+  await expect(
+    d1
+      .prepare("UPDATE users SET bundle = ?, bundle_version = bundle_version + 1 WHERE id = ?")
+      .bind(JSON.stringify(prevDuplicateBundle), userA.bundle.id)
+      .run(),
+  ).rejects.toThrow("INVALID_KEY_VERSION_HISTORY");
+
+  expect(await dbA.account(userA.bundle.id)).toEqual(beforeUserA);
+  const [afterA] = await database(d1)
+    .select()
+    .from(schema.vaultKeys)
+    .where(eq(schema.vaultKeys.id, `${vaultA.id}:${vaultA.keyVersion}`))
+    .all();
+  expect(afterA.master).toEqual(vaultA.master);
+  expect(afterA.recovery).toEqual(vaultA.recovery);
+
+  // Concurrent setRecoveryPublicKey + updateKeys preserves the verified recoveryPublicKey
+  expect(await dbA.setRecoveryPublicKey(userA.bundle.id, fp)).toBe(true);
+  expect(await dbA.updateKeys(userA.bundle.id, userA.bundle, 1)).toMatchObject({
+    bundleVersion: 2,
+    recoveryPublicKey: fp,
+  });
+});
+
+it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concurrent key updates", async () => {
+  // 1. Fence wins: old updateKeys/grants/cleanup must not mutate bundle, accessKeyVersion, or grants.
+  const userFence = await register();
+  const dbFence = new D1AccountRepository(d1, userFence.sessionHash, 300_000);
+  await dbFence.enrollDeviceKey(userFence.bundle.id, userFence.deviceId, {
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  const v1GrantFence = makeGrant(userFence.deviceId, userFence.deviceId, 1);
+  expect(await dbFence.upsertSelfGrant(userFence.bundle.id, userFence.deviceId, v1GrantFence)).toBe(
+    true,
+  );
+
+  const fenced = await dbFence.fenceKeyVersion(userFence.bundle.id, 1);
+  expect(fenced).toMatchObject({
+    id: userFence.bundle.id,
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+    bundle: userFence.bundle,
+  });
+
+  const nextBundleFence = v.parse(keyBundleSchema, {
+    ...userFence.bundle,
+    kdf: null,
+    passkeyAccess: { v: 1, keyVersion: 2, recovery: envelope, credentials: [] },
+  });
+  const v2GrantFence = makeGrant(userFence.deviceId, userFence.deviceId, 2);
+  expect(
+    await dbFence.updateKeys(userFence.bundle.id, nextBundleFence, 1, {
+      nextAccessKeyVersion: 2,
+      grants: [v2GrantFence],
+    }),
+  ).toBeUndefined();
+  expect(await dbFence.account(userFence.bundle.id)).toMatchObject({
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+    bundle: userFence.bundle,
+  });
+  expect((await dbFence.getDeviceGrant(userFence.bundle.id, userFence.deviceId))?.grant).toEqual(
+    v1GrantFence,
+  );
+
+  // 2. Retrying the same fence(baseVersion=1) is idempotent and does not increment bundleVersion again.
+  const retriedFence = await dbFence.fenceKeyVersion(userFence.bundle.id, 1);
+  expect(retriedFence).toMatchObject({
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+    bundle: userFence.bundle,
+  });
+
+  // 3. Rotate wins: fence(baseVersion=1) returns the latest committed V2 bundle/version without incrementing.
+  const userRotate = await register();
+  const dbRotate = new D1AccountRepository(d1, userRotate.sessionHash, 300_000);
+  await dbRotate.enrollDeviceKey(userRotate.bundle.id, userRotate.deviceId, {
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fp,
+  });
+  const v1GrantRotate = makeGrant(userRotate.deviceId, userRotate.deviceId, 1);
+  expect(
+    await dbRotate.upsertSelfGrant(userRotate.bundle.id, userRotate.deviceId, v1GrantRotate),
+  ).toBe(true);
+  const nextBundleRotate = v.parse(keyBundleSchema, {
+    ...userRotate.bundle,
+    kdf: null,
+    passkeyAccess: { v: 1, keyVersion: 2, recovery: envelope, credentials: [] },
+  });
+  const v2GrantRotate = makeGrant(userRotate.deviceId, userRotate.deviceId, 2);
+  expect(
+    await dbRotate.updateKeys(userRotate.bundle.id, nextBundleRotate, 1, {
+      nextAccessKeyVersion: 2,
+      grants: [v2GrantRotate],
+    }),
+  ).toMatchObject({ bundleVersion: 2, accessKeyVersion: 2 });
+
+  const afterRotateFence = await dbRotate.fenceKeyVersion(userRotate.bundle.id, 1);
+  expect(afterRotateFence).toMatchObject({
+    bundleVersion: 2,
+    accessKeyVersion: 2,
+    bundle: nextBundleRotate,
+  });
+  expect((await dbRotate.getDeviceGrant(userRotate.bundle.id, userRotate.deviceId))?.grant).toEqual(
+    v2GrantRotate,
+  );
+
+  // 4. Cross-account and revoked-device sessions are rejected without mutating bundleVersion.
+  await expect(dbRotate.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
+
+  const secondDev = await addApprovedDevice(
+    dbFence,
+    userFence.bundle.id,
+    userFence.deviceId,
+    "revoked-for-fence",
+  );
+  const revokedSessionId = crypto.randomUUID();
+  await accounts.startPasskeySession(
+    {
+      id: revokedSessionId,
+      userId: userFence.bundle.id,
+      deviceId: secondDev.deviceId,
+      expiresAt: Date.now() + 600_000,
+      reauthAt: Date.now(),
+      createdAt: Date.now(),
+    },
+    userFence.credential.id,
+    "approved",
+  );
+  const dbRevoked = new D1AccountRepository(d1, revokedSessionId, 300_000);
+  expect(await dbFence.changeDevice(userFence.bundle.id, secondDev.deviceId, "revoke")).toBe(true);
+  await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
 });

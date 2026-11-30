@@ -2,9 +2,10 @@ import { type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { credentialIdSchema, keyBundleSchema, requireValue } from "@veylo/shared";
+import { credentialIdSchema, type Envelope, keyBundleSchema, requireValue } from "@veylo/shared";
 import {
   passkeyAddBodySchema,
+  passkeyOptionsBodySchema,
   passkeyUnlockBodySchema,
   passkeyVerifyBodySchema,
 } from "@veylo/shared/requests";
@@ -19,10 +20,30 @@ const addPasskeySchema = passkeyAddBodySchema<RegistrationResponseJSON>();
 const unlockPasskeySchema = passkeyUnlockBodySchema<RegistrationResponseJSON>();
 const verifyPasskeySchema = passkeyVerifyBodySchema<RegistrationResponseJSON>();
 
+function sameEnvelope(a: Envelope | null | undefined, b: Envelope | null | undefined) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.iv === b.iv && a.data === b.data;
+}
+
 authPasskeyRoutes.post("/api/auth/passkeys/options", async (c) => {
   recent(c);
   const { userId, id: sessionId, deviceId } = currentSession(c);
-  const options = await registrationOptions(c.env, userId, await accounts(c).passkeyIds(userId));
+  const { displayName, expectedUserId, expectedEncryptedDisplayName } = v.parse(
+    passkeyOptionsBodySchema,
+    await c.req.json(),
+  );
+  if (expectedUserId !== userId) throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  const db = accounts(c);
+  const account = await db.account(userId);
+  if (!sameEnvelope(account?.encryptedDisplayName ?? null, expectedEncryptedDisplayName))
+    throw new HTTPException(409, { message: "DISPLAY_NAME_CONFLICT" });
+  const options = await registrationOptions(
+    c.env,
+    userId,
+    await db.passkeyIds(userId),
+    displayName,
+  );
   await issueChallenge(c, "add-passkey", options.challenge, { userId, sessionId, deviceId });
   return c.json(options);
 });
@@ -31,7 +52,8 @@ authPasskeyRoutes.post("/api/auth/passkeys/verify", async (c) => {
   recent(c);
   const { userId, id: sessionId } = currentSession(c);
   const ch = await consumeChallenge(c, "add-passkey");
-  if (ch.sessionId !== sessionId || ch.userId !== userId) throw new HTTPException(400);
+  if (ch.sessionId !== sessionId) throw new HTTPException(400, { message: "SESSION_CHANGED" });
+  if (ch.userId !== userId) throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   const body = v.parse(verifyPasskeySchema, await c.req.json());
   if ("bundle" in body && body.bundle !== undefined) {
     const input = v.parse(unlockPasskeySchema, body);

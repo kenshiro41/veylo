@@ -1,6 +1,4 @@
-import { useRef } from "react";
-import { type VaultState } from "@/application/vault-state.client";
-import { useVault } from "@/application/vault.client";
+import { type VaultState, useVault } from "@/application/vault-state.client";
 import { type Item } from "@veylo/core";
 
 export function sortedTags(items: Item[]): string[] {
@@ -11,13 +9,7 @@ export function useVaultSelector<T>(
   selector: (state: VaultState) => T,
   isEqual: (previous: T, next: T) => boolean,
 ): T {
-  const cached = useRef<{ value: T } | undefined>(undefined);
-  return useVault((state) => {
-    const next = selector(state);
-    if (cached.current && isEqual(cached.current.value, next)) return cached.current.value;
-    cached.current = { value: next };
-    return next;
-  });
+  return useVault(selector, { compare: isEqual });
 }
 
 function samePageMetadata(a: Item, b: Item) {

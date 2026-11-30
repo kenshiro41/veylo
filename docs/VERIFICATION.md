@@ -17,7 +17,9 @@ bun --bun node_modules/@playwright/test/cli.js install chromium # Linux では�
 bun run db:migrate
 ```
 
-Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../scripts/bun-compat.ts) に限定し、本番コードには含めません。
+Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../scripts/bun-compat.ts) に限定し、本番コードには含めません。Knip のルート設定では Bun 組み込みの `undici` シムと、ビジュアル環境の照合に使う OS の Fontconfig コマンド `fc-match` のみを依存・バイナリ検出の例外とします。Bun の互換処理を削除する際は `undici` の例外も削除します。
+
+Knip 6.47.0 の [Bun プラグイン](https://github.com/webpro-nl/knip/blob/knip%406.47.0/packages/knip/src/plugins/bun/index.ts) は root の `bun test` スクリプトも各 workspace で解析し、`--preload` の相対パスを workspace に帰属させます。実行時は root の `scripts/bun-compat.ts` が正しいため、root 以外の workspace でこの specifier だけを `ignoreUnresolved` とし、root の解決・他の未解決 import・export 検出は維持します。Knip 更新時は例外を外して再監査し、誤検出が解消されたら削除します。
 
 ## 変更範囲別の検証
 
@@ -49,17 +51,9 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 ## 全体検証・リリース
 
-リリース前や広範囲の変更では次のコマンドを実行します。実行できなかった項目がある場合は項目と理由を明記します。E2E / PWA 実行前には起動中の dev / preview サーバーを終了してください。
+リリース前や広範囲の変更では `bun run check:release` を実行します。実行できなかった項目がある場合は項目と理由を明記します。E2E / PWA 実行前には起動中の dev / preview サーバーを終了してください。
 
-```sh
-bun run ci
-bun run test:coverage
-bun run test:e2e
-bun run test:pwa
-bun run build
-bun run deploy:check
-bun audit
-```
+通常の E2E は dev サーバーで実行し、本番プレビュー専用の PWA・視覚比較・アセット検証は `test:release:preview` で同じビルドを用いて実行します。一括検証の最後の deploy dry-run もそのビルドを使用します。単独で実行する `test:pwa`、`test:visual`、`deploy:check` は引き続きそれぞれビルドを行います。
 
 リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は重要変異 104 件と [mutator.accepted.json](../mutator.accepted.json) の一致検査、`bun run test:mutation:runner` は一致検査と不正対象の拒否検査であり、いずれも変異の検出能力そのものを検証するものではありません。
 
@@ -82,19 +76,35 @@ bun audit
 
 ## 継続的な品質管理
 
-- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用し、PR CI はチェックのみを行います。Git フックのインストールを前提としません。
+- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用します。`check:static` と PR CI は静的チェックの失敗後も独立した検査を続け、いずれかが失敗した場合はテストを実行しません。PR CI は文書のみの変更でも整形を検査し、既存の変更判定に従って実装の検査・テストを省略します。Workflow・ローカル Action・actionlint 設定の変更時は actionlint、lockfile または Bun の依存設定の変更時は脆弱性監査も行います。manifest と lockfile の整合性は frozen install で検証します。Git フックのインストールを前提としません。
+- PR CI の actionlint は公式リリースの固定バージョン・アーキテクチャ別 SHA-256 を照合して実行します。Browser Mode は headless Chromium を使用するため、PR CI では専用のブラウザ格納先に headless shell と OS 依存を導入します。ローカルの E2E・視覚比較のセットアップは変更しません。
 - **未使用・重複検査**: `bun run check:unused`（Knip、設定: [knip.json](../knip.json)）、`bun run check:duplicates`（jscpd、設定: [.jscpd.json](../.jscpd.json)）、`bun run check:duplicates:tests`（設定: [.jscpd-tests.json](../.jscpd-tests.json)）をルートの開発依存として管理し、週次・手動実行およびリリース前に検査します。
   - TanStack の生成ルート・Worker エントリ・動的ロード・テスト/設定ファイル由来の検出結果は実際の参照関係と照合します。公開契約・暗号処理・独立したテストの意図的な重複を考慮し、機械的な削除・共通化は避けます。
   - 初回検出結果を確認するまで PR・自動デプロイの必須条件には含めず、重複率の上限も初回計測を確認してから設定します。
-- **定期監査・自動整形**: [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により、`main` の依存設定変更時・週次・手動実行で脆弱性を検査します。`main` の週次・手動実行では整形を適用し、`bun run check:static` 成功後に追跡済みファイルへ差分がある場合のみ GitHub Actions bot が `main` へコミット・push します（ブランチ保護や競合で拒否された場合は失敗とし、強制 push は行いません）。アドバイザリ検出時は影響と修正版を調査し、通常の PR で修正します。
-- **リリース候補**: ローカル検証は `bun run check:release` で一括実行できます。変異テストは独立した作業環境で別途実行し、性能関連の変更は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従って同条件で変更前後を比較します。PR CI に重い検証は追加しません。
+- **定期監査**: [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により、`main` の依存設定変更時・週次・手動実行で脆弱性を検査します。`main` の週次・手動実行では静的チェック（整形検査を含む）を行います。定期検査は読み取り専用とし、検出された問題は通常の PR で修正します。
+- **PR の自動整形**: `main` 宛ての同一リポジトリ内の PR で整形検査が失敗した場合、PR head の固定 SHA から整形し、追跡済みファイルに整形差分があれば head ブランチにのみコミット・push します。自動整形による `main` への直接 push は行いません。lockfile の変更は整形コミットに含めず、検出時は失敗とします。fork・Dependabot は検査のみとし、並行更新やブランチ保護による拒否時に強制 push は行いません。完全自動で新しい PR CI を起動するには、対象リポジトリだけに Contents: write を許可した GitHub App を設定し、Actions の変数 `FORMAT_APP_CLIENT_ID` とシークレット `FORMAT_APP_PRIVATE_KEY` を登録します。未設定時は `GITHUB_TOKEN` を使用し、新しい PR CI の承認が必要です。Workflow ファイルへの書き込みが権限で拒否された場合は手動で整形します。
+- **リリース候補**: README の Workers Builds 構成では `main` 更新後に自動公開されるため、公開前にリリース候補で `bun run check:release` と重要変異テストを完了させます。これらのローカル検証は自動デプロイの機械的なゲートではありません。検証後に候補の内容が変わった場合は改めて検証します。変異テストは独立した作業環境で別途実行し、性能関連の変更は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従って同条件で変更前後を比較します。PR CI に重い検証は追加しません。
 
 ## テスト設計と障害注入
+
+- Web、crypto、storage、sync、tests 配下の実ブラウザ固有 API に依存しないテストは `*.node.test.ts` とし、Node project で実行します。Web の application / ui、crypto、storage、sync、tests のその他の `*.test.ts` は Browser Mode で実行します。API client の fetch stub と通信制御・wire schema のテストは Node project で実行し、実ブラウザでの通信は統合テストと E2E で検証します。Node 対象は Browser Mode から除外し、実ブラウザ固有の保証をモックによって置換しません。
+
+`bun run ci` は API の実署名・認可の永続化境界を検証する `test:security-audit` と、性能レポートの集計・失敗時出力を検証する `test:performance:report` も実行します。
 
 - 純粋な変換と境界条件は対象モジュールの隣で検証します。暗号は実 Web Crypto と独立した固定ベクトル、同期は実 IndexedDB と制御された通信を使います。API ルートテストで外部境界を置き換える場合も、永続化や認可の契約は workerd の統合テストで確認します。
 - 復旧テストでは失敗の発生箇所を制御し、例外だけでなく保存済みデータ・履歴・outbox・カーソル・他利用者への副作用・再試行後の状態を確認します。
 - 生成テストでは実行回数と `seed` を明示し、暗号学的乱数自体の検証を除いて再現可能な入力を使用します。
 - E2E は実ブラウザでしか確認できない操作・端末間の動作に集中し、下位層で同じ条件を検証できる場合は下位層を優先します。失敗の隠蔽ではなく原因の解消を優先し、重い検証は変更範囲とリリース条件で選択します。
+
+## UI 回帰とアクセシビリティ
+
+- Browser Mode の `ui.fixture.ts` と E2E の `veylo.fixture.ts` を各ランナーの保管庫作成・後始末の正本とする。設定のタブ操作、入力エラー、削除・復元等は既存 Browser Mode、レスポンシブ・オフライン・エディタの操作は既存 E2E と editor-style を利用する。新規テストは実ブラウザの設定ダイアログのフォーカス循環と axe の画面監査を補う。エディタのサンプルデータは `editor-style.fixture.ts` を維持し、本番プレビューで内部モジュールをロードしない。
+- `bun run test:ui:a11y` はライト・ダークの初期画面、復旧キーの入力エラー、編集、設定、オフラインを axe-core の WCAG 2.0/2.1/2.2 A・AA タグで検査する。違反は失敗とし、一律のルール無効化は行わない。添付 JSON の incomplete は手動で確認する。
+- 手動検証: NVDA/VoiceOver の読み上げ順とライブ通知、全操作のキーボード到達性・フォーカス可視性、200% 拡大と文字サイズ変更、タッチ操作・実機ソフトキーボード、色だけに頼らない状態表現、実機 Passkey のシステム UI。axe 成功だけで WCAG 適合を宣言しない。
+- `bun run test:visual` は本番プレビューの初期画面・編集画面を PC (1280×900) / モバイル (390×844) × ライト / ダークで比較する。Chromium は lockfile の Playwright に合わせ、DPR 1、ja-JP、Asia/Tokyo、固定日時、reduce motion、カーソル非表示、架空のローカル保管庫を使用する。外部アカウントや本番データを使用せず、復旧キーの画面を撮影しない。編集画面はタイトルの反映・保存済みステータス・操作可能な状態を確認してから撮影する。
+- 視覚比較はローカルの Linux（既存基準は Ubuntu 24.04 / x64）で実行する。セットアップは lockfile に従う Bun・Playwright Chromium と fontconfig を使用する。Ubuntu では `sudo apt install fontconfig fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core` で基本フォントを導入し、基準環境と同じフォントを揃える。environment.json は OS・アーキテクチャ・Chromium・使用するフォント系統の照合結果を記録する。
+- 比較は `bun run test:visual`、同一環境での意図した UI 変更は `bun run test:visual:update`、初回または意図した環境変更は `bun run test:visual:rebaseline` を使う。再生成は一時ディレクトリに全8画像と manifest を作成し、全テスト成功後にまとめて置き換える。画像と manifest を同じ PR でレビューし、許容差は変更しない。
+- PR の標準 CI は既存の静的チェック・全 Vitest のままとする。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行する。従来の `design-baseline.spec.ts` はロードされた資産の計測と記録、視覚比較は `ui-visual.spec.ts` が担当する。
 
 ## 結果を記録する際の必須情報
 

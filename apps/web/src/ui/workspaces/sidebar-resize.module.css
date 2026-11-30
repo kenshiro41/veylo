@@ -1,0 +1,50 @@
+.handle {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: var(--sidebar-width);
+  transform: translateX(-50%);
+  width: 10px;
+  height: auto;
+  margin: 0;
+  border: 0;
+  z-index: var(--layer-sidebar);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.handle:hover,
+.handle:focus-visible {
+  background: var(--line);
+}
+
+.handle:focus-visible {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
+}
+
+@media (max-width: 960px) {
+  .handle {
+    display: none;
+  }
+}
+
+.widthPopup {
+  z-index: var(--layer-popover);
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  max-width: calc(100vw - 16px);
+}
+
+.widthControl {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.widthControl input {
+  accent-color: var(--accent);
+  min-height: 44px;
+}

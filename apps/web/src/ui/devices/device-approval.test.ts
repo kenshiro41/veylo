@@ -3,23 +3,45 @@ import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   formatApprovalRequest,
   prepareApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import { closeAccountStore, openAccountStore, useVault } from "@/application/vault.client";
+import { runtime } from "@/application/vault-runtime.client";
+import { openAccountStore, useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
-import DeviceSettings, {
+import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-} from "@/ui/devices/devices.client";
+} from "@/ui/devices/device-approval.client";
+import DeviceSettings from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
-import { generateDeviceKeyPair, generateRecoveryKey, setup, setupSyncedVault } from "@veylo/crypto";
+import {
+  generateDeviceKeyPair,
+  generateRecoveryKey,
+  setupVault,
+  setupSyncedVault,
+} from "@veylo/crypto";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { testSession } from "../../../../../tests/fixtures/session";
+import { disposeTestVault } from "../../../../../tests/fixtures/vault-runtime";
+
+const recoveryAction = vi.hoisted(() => ({ task: undefined as Promise<void> | undefined }));
+
+vi.mock(import("@/application/vault.client"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    recoverDevice: (...args: Parameters<typeof actual.recoverDevice>) => {
+      const task = actual.recoverDevice(...args);
+      recoveryAction.task = task;
+      return task;
+    },
+  };
+});
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({
@@ -38,8 +60,9 @@ let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
 
 beforeEach(async () => {
+  recoveryAction.task = undefined;
   await deleteAllAccountStores();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   queryClient = createQueryClient();
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
@@ -49,14 +72,20 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  flushSync(() => root.unmount());
-  queryClient.clear();
-  container.remove();
-  closeAccountStore();
-  useVault.setState(useVault.getInitialState(), true);
-  await deleteAllAccountStores();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  try {
+    flushSync(() => root.unmount());
+    queryClient.clear();
+    try {
+      await recoveryAction.task;
+    } finally {
+      await disposeTestVault();
+    }
+  } finally {
+    container.remove();
+    useVault.reset();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });
 
 const renderWithQuery = (element: ReactElement) =>
@@ -76,7 +105,7 @@ function DialogFromLocation() {
 }
 
 it("surfaces existing-account login cleanly at top level on new setup gate", async () => {
-  renderWithQuery(createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true }));
+  renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
   await expect
     .element(page.getByRole("button", { name: "既存アカウントでログイン", exact: true }))
     .toBeVisible();
@@ -132,7 +161,11 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
   await page.getByText("承認済み端末が使えない場合", { exact: true }).click();
   await page.getByLabelText("復旧キー", { exact: true }).fill(recovery);
   await page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
-  await expect.poll(() => useVault.getState().session?.approved).toBe(true);
+  expect(recoveryAction.task).toBeDefined();
+  await recoveryAction.task;
+  await runtime.syncDone;
+  expect(useVault.getState().session?.approved).toBe(true);
+  expect(useVault.getState().phase).toBe("open");
 });
 
 it("reads the full approval request from a link and supports rejection", async () => {
@@ -290,7 +323,55 @@ it("renders the in-app approval banner and clears the request when the selected 
     }),
   );
   await expect.element(approveButton).toBeEnabled();
-  await page.getByRole("button", { name: /Linux · Firefox/ }).click();
+
+  const picker = page.getByRole("group", { name: "承認待ちの端末" });
+  const first = picker.getByRole("radio", { name: /macOS · Safari/ });
+  const second = picker.getByRole("radio", { name: /Linux · Firefox/ });
+  await expect.element(first).toBeChecked();
+  await expect.element(second).not.toBeChecked();
+  await first.click();
+  await expect.element(request).not.toHaveValue("");
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(second).toHaveFocus();
+  await expect.element(second).toBeChecked();
+  await expect.element(first).not.toBeChecked();
+  await expect.element(request).toHaveValue("");
+  await expect.element(approveButton).toBeDisabled();
+
+  await first.click();
+  await second.click();
+  await expect.element(second).toBeChecked();
+  expect(fetch).not.toHaveBeenCalled();
+
+  await request.fill(
+    formatApprovalRequest({
+      userId: synced.bundle.id,
+      deviceId: pending1Id,
+      fingerprint: pending1Pair.fingerprint,
+      nonce: "B".repeat(43),
+    }),
+  );
+  await approveButton.click();
+  await expect
+    .element(page.getByText("承認リクエストがこのアカウントまたは端末と一致しません").first())
+    .toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+
+  const rotatedPair = await generateDeviceKeyPair(pending2Id);
+  const rotated = {
+    ...pending2,
+    signPublicKey: rotatedPair.signPublicKey,
+    encryptPublicKey: rotatedPair.encryptPublicKey,
+    keyFingerprint: rotatedPair.fingerprint,
+  };
+  renderWithQuery(
+    createElement(PendingApprovalModal, {
+      pendingDevices: [pending1, rotated],
+      isLoading: false,
+      close: vi.fn(),
+    }),
+  );
+  await expect.element(second).toBeChecked();
   await expect.element(request).toHaveValue("");
   await expect.element(approveButton).toBeDisabled();
 
@@ -305,6 +386,28 @@ it("renders the in-app approval banner and clears the request when the selected 
   await page.getByRole("button", { name: "拒否", exact: true }).click();
   await expect.element(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
   expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pending2Id}/reject`)).toBe(true);
+  expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pending1Id}/reject`)).toBe(false);
+
+  renderWithQuery(
+    createElement(PendingApprovalModal, {
+      pendingDevices: [pending1],
+      isLoading: false,
+      close: vi.fn(),
+    }),
+  );
+  await expect.element(picker).not.toBeInTheDocument();
+  await expect.element(page.getByText(pending1.name, { exact: true })).toBeVisible();
+  await expect.element(request).toHaveValue("");
+
+  renderWithQuery(
+    createElement(PendingApprovalModal, {
+      pendingDevices: [],
+      isLoading: false,
+      close: vi.fn(),
+    }),
+  );
+  await expect.element(page.getByText("承認待ちの端末はありません。")).toBeVisible();
+  await expect.element(approveButton).not.toBeInTheDocument();
 });
 
 it("keeps pending device unchanged when Passkey reauthentication is cancelled", async () => {
@@ -399,7 +502,8 @@ it("blocks approval of unkeyed pending devices and omits legacy sync registratio
     .toBeDisabled();
   await expect.element(page.getByRole("button", { name: "拒否", exact: true })).toBeEnabled();
 
-  const local = await setup("my very private master password");
+  const local = await setupVault(generateRecoveryKey());
+  local.vakBytes.fill(0);
   useVault.setState({ phase: "open", bundle: local.bundle, session: null, accountId: undefined });
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
   await expect
@@ -417,7 +521,7 @@ it("keeps pending approval screen without rejection notice on valid manual check
     .mockResolvedValueOnce(Response.json(pending))
     .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
 
-  renderWithQuery(createElement(Gate, { onCreated: vi.fn(), onRestore: vi.fn(), showError: true }));
+  renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
   await page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
   await expect.poll(() => fetch.mock.calls.length).toBe(1);
   await expect

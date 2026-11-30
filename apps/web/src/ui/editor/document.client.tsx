@@ -1,34 +1,55 @@
-import { Button } from "@astryxdesign/core/Button";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import jaJP from "@astryxdesign/core/locales/ja-JP.generated.js";
-import { MultiSelector } from "@astryxdesign/core/MultiSelector";
-import { Selector } from "@astryxdesign/core/Selector";
-import { type ComponentProps, lazy, Suspense } from "react";
-import { useShallow } from "zustand/react/shallow";
-import { add, updatePage, useVault, isWorkspaceReadOnly } from "@/application/vault.client";
-import { IconButton } from "@/ui/components.client";
+import { shallow } from "@tanstack/react-store";
+import { type ComponentProps, lazy, Suspense, useEffect, useState } from "react";
+import {
+  add,
+  ensurePageDocument,
+  hasPageDocument,
+  isWorkspaceReadOnly,
+  report,
+  updatePage,
+  useVault,
+} from "@/application/vault.client";
+import { mergeTags } from "@/ui/editor/page-tags";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
-import { Icon } from "@/ui/icon";
 import { type Panel } from "@/ui/panel";
+import { Button } from "@/ui/primitives/button.client";
+import { Icon } from "@/ui/primitives/icon";
+import { IconButton } from "@/ui/primitives/icon-button.client";
+import { SearchSelect, TagSelect } from "@/ui/primitives/select.client";
 import { orderedPages, type Item } from "@veylo/core";
+import styles from "@/ui/editor/document.module.css";
+
 const Editor = lazy(() => import("@/ui/editor/editor.client"));
-const messages = { "ja-JP": jaJP };
 const emptyTags: string[] = [];
 export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
-const overrides = {
-  "ja-JP": {
-    "@astryx.multiSelector.searchOptions": "タグを検索",
-    "@astryx.multiSelector.createOption": "「{query}」を追加",
-    "@astryx.multiSelector.optionCreated": "{label}を追加しました",
-  },
-};
 const createPage = () => run(() => add());
 function usePageTitle(item: DocumentItem | undefined): ComponentProps<"input">["onChange"] {
   return (event) => {
     if (item) run(() => updatePage(item.id, { title: event.target.value }));
   };
 }
+function usePageDocumentReady(itemId: string | undefined, loading: boolean) {
+  const [tick, setTick] = useState(0);
+  const docReady = Boolean(itemId && tick >= 0 && hasPageDocument(itemId));
+  useEffect(() => {
+    if (!itemId || loading || docReady) return;
+    let active = true;
+    ensurePageDocument(itemId)
+      .then(() => {
+        if (active) setTick((value) => value + 1);
+        return;
+      })
+      .catch((error: unknown) => {
+        if (active) report(error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [itemId, loading, docReady]);
+  return docReady;
+}
+
 export default function Document({
   item,
   missing = false,
@@ -44,13 +65,17 @@ export default function Document({
   const workspaceReadOnly = useVault(isWorkspaceReadOnly);
   const loading = useVault((state) => !!item && state.uncachedPages.has(item.id));
   const readOnly = workspaceReadOnly || loading;
+  const docReady = usePageDocumentReady(item?.id, loading);
   if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
   return (
-    <article className="document">
-      <DocumentActions item={item} panel={panel} readOnly={readOnly} />
-      <PageIcon item={item} readOnly={readOnly} />
+    <article className={styles.document} data-testid="document">
+      <div className={styles.headerRow}>
+        <PageIcon item={item} readOnly={readOnly} />
+        <DocumentActions item={item} panel={panel} readOnly={readOnly} />
+      </div>
       <input
-        className="page-title"
+        className={styles.title}
+        data-editor-title=""
         aria-label="ページタイトル"
         value={item.title}
         maxLength={300}
@@ -59,19 +84,21 @@ export default function Document({
         readOnly={readOnly}
       />
       <PageProperties item={item} readOnly={readOnly} />
-      <div className="document-rule" />
-      {loading ? (
-        <p className="muted">ページ本文の同期を待っています…</p>
-      ) : (
-        <Suspense fallback={<p className="muted">エディタを開いています…</p>}>
+      <hr className={styles.rule} data-testid="document-rule" />
+      <output className={styles.statusText}>
+        {loading ? "ページ本文の同期を待っています…" : !docReady ? "エディタを開いています…" : ""}
+      </output>
+      {!loading && docReady && (
+        <Suspense fallback={<output className={styles.statusText}>エディタを開いています…</output>}>
           <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
         </Suspense>
       )}
-      <div className="document-footer">
-        <Icon name="lock" size={12} />
-        <span>{readOnly ? "閲覧のみ" : "変更は暗号化して自動保存されます"}</span>
-        {!readOnly && <span className="footer-shortcut">/ でブロックを追加</span>}
-      </div>
+      {readOnly && (
+        <div className={styles.footer}>
+          <Icon name="lock" size={12} />
+          <span>閲覧のみ</span>
+        </div>
+      )}
     </article>
   );
 }
@@ -99,19 +126,26 @@ function DocumentActions({
 }) {
   const { favorite, history, remove } = useDocumentActionsModel({ item, panel });
   return (
-    <div className="document-topline">
-      <div>
-        {!readOnly && (
-          <IconButton
-            name="star"
-            label="お気に入りに切り替え"
-            active={item.favorite}
-            onClick={favorite}
-          />
-        )}
-        <IconButton name="history" label="変更履歴" onClick={history} />
-        {!readOnly && <IconButton name="trash" label="削除" onClick={remove} />}
-      </div>
+    <div className={styles.actions}>
+      {!readOnly && (
+        <IconButton
+          name="star"
+          label="お気に入りに切り替え"
+          active={item.favorite}
+          aria-pressed={item.favorite}
+          className={styles.actionButton}
+          onClick={favorite}
+        />
+      )}
+      <IconButton
+        name="history"
+        label="変更履歴"
+        className={styles.actionButton}
+        onClick={history}
+      />
+      {!readOnly && (
+        <IconButton name="trash" label="削除" className={styles.actionButton} onClick={remove} />
+      )}
     </div>
   );
 }
@@ -129,66 +163,54 @@ function usePageIconModel({ item }: { item: DocumentItem }) {
 function PageIcon({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
   const { changeIcon } = usePageIconModel({ item });
   return (
-    <div className="document-icon">
-      <button
-        type="button"
-        aria-label="ページアイコンを変更"
-        onClick={changeIcon}
-        disabled={readOnly}
-      >
-        {item.icon}
-      </button>
-    </div>
+    <button
+      type="button"
+      className={styles.iconButton}
+      aria-label="ページアイコンを変更"
+      onClick={changeIcon}
+      disabled={readOnly}
+    >
+      {item.icon}
+    </button>
   );
 }
 function usePageTagsModel(itemId: string) {
-  const tags = useVault(useShallow((state) => sortedTags(state.items)));
+  const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
   const selectedTags = useVault(
-    useShallow((state) => state.items.find((entry) => entry.id === itemId)?.tags ?? emptyTags),
+    (state) => state.items.find((entry) => entry.id === itemId)?.tags ?? emptyTags,
+    { compare: shallow },
   );
-  const changeTags: ComponentProps<typeof MultiSelector>["onChange"] = (values, change) => {
+  const changeTags = (values: string[]) => {
+    run(() => updatePage(itemId, { tags: values }));
+  };
+  const createTags = (query: string) => {
     run(() =>
       updatePage(itemId, (current) => ({
-        tags:
-          change?.type === "create"
-            ? Array.from(
-                new Set([
-                  ...current.tags,
-                  ...change.query
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                ]),
-              )
-            : values,
+        tags: mergeTags(current.tags, query),
       })),
     );
   };
-  return { tags, selectedTags, changeTags };
+  return { tags, selectedTags, changeTags, createTags };
 }
 function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
-  const { tags, selectedTags, changeTags } = usePageTagsModel(itemId);
+  const { tags, selectedTags, changeTags, createTags } = usePageTagsModel(itemId);
   return (
-    <div className="property-row">
-      <span className="property-label">＃ タグ</span>
-      <InternationalizationProvider locale="ja-JP" messages={messages} overrides={overrides}>
-        <MultiSelector
-          key={itemId}
-          label="タグ"
-          isLabelHidden
-          containerClassName="tags-select"
-          size="md"
-          options={tags}
-          value={selectedTags}
-          isDisabled={readOnly}
-          triggerDisplay="labels"
-          placeholder="タグを選択・追加"
-          hasSearch
-          hasCreate
-          searchPlaceholder="検索・新規追加（カンマ区切り可）"
-          onChange={changeTags}
-        />
-      </InternationalizationProvider>
+    <div className={styles.propertyRow} data-testid="property-row">
+      <span className={styles.propertyLabel} data-testid="property-label">
+        # タグ
+      </span>
+      <TagSelect
+        key={itemId}
+        label="タグ"
+        className={styles.tagsSelect}
+        options={tags}
+        value={selectedTags}
+        disabled={readOnly}
+        searchLabel="タグを検索"
+        placeholder="検索・新規追加（カンマ区切り可）"
+        onCreate={createTags}
+        onChange={changeTags}
+      />
     </div>
   );
 }
@@ -217,7 +239,7 @@ function usePageParentModel(itemId: string) {
   const items = useVaultSelector((state) => state.items, sameParentItems);
   const pages = orderedPages(items);
   const excluded = descendantIds(pages, itemId);
-  const changeParent: ComponentProps<typeof Selector>["onChange"] = (value: string) =>
+  const changeParent: ComponentProps<typeof SearchSelect>["onChange"] = (value: string) =>
     run(() => updatePage(itemId, { parentId: value || null }));
   const parents = [
     { value: "", label: "親ページなし" },
@@ -238,33 +260,27 @@ function PageParent({
 }) {
   const { parents, changeParent } = usePageParentModel(itemId);
   return (
-    <div className="property-row">
-      <span className="property-label">
+    <div className={styles.propertyRow} data-testid="property-row">
+      <span className={styles.propertyLabel} data-testid="property-label">
         <Icon name="note" size={13} />
         親ページ
       </span>
-      <InternationalizationProvider locale="ja-JP" messages={messages}>
-        <Selector
-          key={itemId}
-          label="親ページ"
-          isLabelHidden
-          containerClassName="parent-select"
-          size="md"
-          variant="ghost"
-          options={parents}
-          value={parentId ?? ""}
-          isDisabled={readOnly}
-          hasSearch
-          searchPlaceholder="親ページを検索"
-          onChange={changeParent}
-        />
-      </InternationalizationProvider>
+      <SearchSelect
+        key={itemId}
+        label="親ページ"
+        className={styles.parentSelect}
+        options={parents}
+        value={parentId ?? ""}
+        disabled={readOnly}
+        searchLabel="親ページを検索"
+        onChange={changeParent}
+      />
     </div>
   );
 }
 function PageProperties({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
   return (
-    <div className="document-properties">
+    <div className={styles.properties}>
       <PageTags itemId={item.id} readOnly={readOnly} />
       <PageParent itemId={item.id} parentId={item.parentId} readOnly={readOnly} />
     </div>
@@ -272,8 +288,10 @@ function PageProperties({ item, readOnly }: { item: DocumentItem; readOnly: bool
 }
 function EmptyDocument({ missing, readOnly }: { missing: boolean; readOnly: boolean }) {
   return (
-    <div className="empty-state">
-      <span>✳</span>
+    <div className={styles.emptyState}>
+      <div className={styles.emptyIcon} aria-hidden="true">
+        <Icon name="note" size={20} />
+      </div>
       <h1>{missing ? "ページを開けません" : "ページがありません"}</h1>
       <p>
         {missing

@@ -16,6 +16,7 @@ export function useAsyncAction() {
     action: () => Promise<T>,
     success: string | ((result: T) => string) = "",
     completed?: (result: T) => void,
+    onError?: (error: unknown) => void,
   ) => {
     if (running.current) return;
     running.current = true;
@@ -27,6 +28,12 @@ export function useAsyncAction() {
         if (!active.current) return;
         completed?.(result);
         setMessage(typeof success === "function" ? success(result) : success);
+      },
+      (error) => {
+        if (onError) {
+          report(error, { notify: false });
+          if (active.current) onError(error);
+        } else report(error);
       },
       () => {
         running.current = false;
@@ -40,12 +47,13 @@ export function useAsyncAction() {
 async function performAction<T>(
   action: () => Promise<T>,
   complete: (result: T) => void,
+  fail: (error: unknown) => void,
   finish: () => void,
 ) {
   try {
     complete(await action());
   } catch (error) {
-    report(error);
+    fail(error);
   } finally {
     finish();
   }

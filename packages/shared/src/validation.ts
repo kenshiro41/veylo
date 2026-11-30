@@ -10,6 +10,11 @@ export function checkedObject<const Entries extends v.ObjectEntries>(entries: En
   return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
 }
 
+export function checkedStrictObject<const Entries extends v.ObjectEntries>(entries: Entries) {
+  const schema = v.strictObject(entries);
+  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
+}
+
 export function checkedLooseObject<const Entries extends v.ObjectEntries>(entries: Entries) {
   const schema = v.looseObject(entries);
   return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
@@ -34,3 +39,13 @@ export const stringRecordSchema = v.pipe(
   v.custom<Record<string, unknown>>(isPlainRecord),
   v.record(v.string(), v.unknown()),
 );
+
+export function hasValidPreviousKeyVersions(vault: {
+  keyVersion: number;
+  previous: { keyVersion: number }[];
+}) {
+  return (
+    vault.previous.every((entry) => entry.keyVersion < vault.keyVersion) &&
+    new Set(vault.previous.map((entry) => entry.keyVersion)).size === vault.previous.length
+  );
+}

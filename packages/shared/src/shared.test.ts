@@ -29,6 +29,7 @@ import {
   passkeySummarySchema,
   pullSchema,
   preservesPasskeyAccess,
+  preservesRecoveryKeys,
   reauthOptionsResponseSchema,
   recoveryRegistrationTranscript,
   registerOptionsResponseSchema,
@@ -309,6 +310,7 @@ it("formats verification codes without ambiguous characters and validates device
       user: { id: "u", name: "u", displayName: "u" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }],
       deviceId,
+      expiresInMs: 300000,
     }).deviceId,
   ).toBe(deviceId);
   expect(
@@ -405,4 +407,55 @@ it("formats verification codes without ambiguous characters and validates device
 it("requires a value without rejecting falsey data", () => {
   expect(requireValue(0)).toBe(0);
   expect(() => requireValue(null)).toThrow("必要なデータがありません");
+});
+
+it("rejects duplicate or out-of-range previous keyVersions and extra injected vaults", () => {
+  const [notes, retired] = legacy.bundle.vaults;
+  const currentWrapped = { keyVersion: 2, master: notes.master, recovery: notes.recovery };
+  const prevOne = { keyVersion: 1, master: notes.master, recovery: notes.recovery };
+  const prevTwo = { keyVersion: 2, master: notes.master, recovery: notes.recovery };
+  const prevThree = { keyVersion: 3, master: notes.master, recovery: notes.recovery };
+
+  expect(
+    v.safeParse(vaultKeySchema, { ...notes, keyVersion: 2, previous: [prevOne] }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(vaultKeySchema, { ...notes, keyVersion: 1, previous: [prevOne] }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(vaultKeySchema, { ...notes, keyVersion: 2, previous: [prevTwo] }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(vaultKeySchema, { ...notes, keyVersion: 2, previous: [prevThree] }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(vaultKeySchema, { ...notes, keyVersion: 2, previous: [prevOne, prevOne] }).success,
+  ).toBe(false);
+
+  const notesOnly = v.parse(keyBundleSchema, { ...legacy.bundle, vaults: [notes] });
+  const injected = v.parse(keyBundleSchema, {
+    ...legacy.bundle,
+    vaults: [notes, { ...retired, id: crypto.randomUUID() }],
+  });
+  expect(preservesRecoveryKeys(notesOnly, injected)).toBe(false);
+
+  const validRotated = v.parse(keyBundleSchema, {
+    ...legacy.bundle,
+    vaults: [{ ...notes, ...currentWrapped, previous: [prevOne] }],
+  });
+  expect(preservesRecoveryKeys(notesOnly, validRotated)).toBe(true);
+  const rotatedVault = validRotated.vaults[0];
+  const unparsedWithInvalidPrevious = {
+    ...validRotated,
+    vaults: [
+      {
+        ...rotatedVault,
+        previous: [
+          ...rotatedVault.previous,
+          { keyVersion: 2, master: rotatedVault.master, recovery: rotatedVault.recovery },
+        ],
+      },
+    ],
+  };
+  expect(preservesRecoveryKeys(notesOnly, unparsedWithInvalidPrevious)).toBe(false);
 });

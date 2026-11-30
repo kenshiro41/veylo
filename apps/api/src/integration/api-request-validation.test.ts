@@ -149,6 +149,8 @@ it.each(["approved", "pending"])(
         hasGrant: false,
         hasRecoveryKey: false,
         keyFingerprint: null,
+        rpId: "localhost",
+        encryptedDisplayName: null,
       },
     });
     expect(accounts.updateDeviceName).toHaveBeenCalledExactlyOnceWith(
@@ -177,6 +179,8 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
       hasGrant: false,
       hasRecoveryKey: false,
       keyFingerprint: null,
+      rpId: "localhost",
+      encryptedDisplayName: null,
     },
   });
   expect(await result(await call("/devices/recover/options", {}))).toEqual({

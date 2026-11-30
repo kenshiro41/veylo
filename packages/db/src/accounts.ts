@@ -1,5 +1,6 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
+import { grantUpdateConditions, keyUpdateSet } from "./account-keys";
 import { type RegisterInput, registerAccount } from "./account-registration";
 import { sessionIdsCondition } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
@@ -18,48 +19,6 @@ function canChangeDevice(status: string, action: "approve" | "revoke") {
     status !== "revoked" && status !== "rejected" && (action !== "approve" || status === "pending")
   );
 }
-function keyUpdateSet(
-  bundle: KeyBundle,
-  baseVersion: number,
-  options?: { recoveryPublicKey?: string; nextAccessKeyVersion?: number },
-) {
-  return {
-    bundle,
-    bundleVersion: baseVersion + 1,
-    ...(options?.recoveryPublicKey ? { recoveryPublicKey: options.recoveryPublicKey } : {}),
-    ...(options?.nextAccessKeyVersion !== undefined
-      ? { accessKeyVersion: options.nextAccessKeyVersion }
-      : {}),
-  };
-}
-function grantUpdateConditions(
-  userId: string,
-  options?: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
-) {
-  const conditions = [];
-  if (options?.nextAccessKeyVersion !== undefined)
-    conditions.push(eq(users.accessKeyVersion, options.nextAccessKeyVersion - 1));
-  if (!options?.grants) return conditions;
-  const targetIds = JSON.stringify(options.grants.map((g) => g.targetDeviceId));
-  conditions.push(
-    sql`not exists (
-      select 1 from json_each(${targetIds}) as entry
-      where not exists (select 1 from devices d
-        where d.id = entry.value and d.user_id = ${userId} and d.status = 'approved')
-    )`,
-  );
-  if (options.nextAccessKeyVersion !== undefined)
-    conditions.push(
-      sql`not exists (
-        select 1 from devices d
-        where d.user_id = ${userId} and d.status = 'approved'
-          and d.sign_public_key is not null and d.encrypt_public_key is not null
-          and not exists (select 1 from json_each(${targetIds}) as entry where entry.value = d.id)
-      )`,
-    );
-  return conditions;
-}
-
 export class D1AccountRepository extends D1PasskeyRepository {
   session(hash: string) {
     return this.db
@@ -218,12 +177,30 @@ export class D1AccountRepository extends D1PasskeyRepository {
       this.db.insert(sessions).values(input),
     ]);
   }
-  async startPasskeySession(input: typeof sessions.$inferInsert, credentialId: string) {
-    const [, inserted] = await this.db.batch([
-      this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
+  async startPasskeySession(
+    input: typeof sessions.$inferInsert,
+    credentialId: string,
+    expectedStatus: "approved" | "pending",
+    previousSessionId?: string,
+  ) {
+    // Update lastSeenAt and retire the old session only when this batch inserts a replacement.
+    const [inserted] = await this.db.batch([
       this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
         ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}
-        where exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
+        from devices
+        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus}
+        and exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
+      this.db
+        .update(devices)
+        .set({ lastSeenAt: Date.now() })
+        .where(and(eq(devices.id, input.deviceId), sql`changes() = 1`)),
+      ...(previousSessionId
+        ? [
+            this.db
+              .delete(sessions)
+              .where(and(eq(sessions.id, previousSessionId), sql`changes() = 1`)),
+          ]
+        : []),
     ]);
     return inserted.meta.changes === 1;
   }
@@ -232,7 +209,6 @@ export class D1AccountRepository extends D1PasskeyRepository {
     bundle: KeyBundle,
     baseVersion: number,
     options?: {
-      recoveryPublicKey?: string;
       nextAccessKeyVersion?: number;
       grants?: DeviceKeyGrant[];
     },
@@ -248,6 +224,13 @@ export class D1AccountRepository extends D1PasskeyRepository {
         where not exists (select 1 from passkeys
           where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
       )`,
+      sql`not exists (
+        select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
+        where not exists (select 1 from vaults
+          where id = json_extract(entry.value, '$.id')
+            and user_id = ${userId}
+            and kind <> 'workspace')
+      )`,
     );
     if (!options?.grants) {
       const result = (
@@ -257,6 +240,24 @@ export class D1AccountRepository extends D1PasskeyRepository {
       return result;
     }
     return this.updateKeysWithGrants(userId, setValues, whereClause, options);
+  }
+  async fenceKeyVersion(userId: string, baseVersion: number) {
+    const where = and(
+      eq(users.id, userId),
+      eq(users.bundleVersion, baseVersion),
+      this.authorized(userId),
+    );
+    const updated = (
+      await this.db
+        .update(users)
+        .set({ bundleVersion: baseVersion + 1 })
+        .where(where)
+        .returning()
+        .all()
+    ).at(0);
+    if (updated) return updated;
+    await this.assertAuthorized(userId);
+    return this.account(userId);
   }
   private async updateKeysWithGrants(
     userId: string,

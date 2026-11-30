@@ -99,14 +99,15 @@ test.each(
     undefined,
     env,
   );
-  const accepted = ["valid", "counter-zero"].includes(kind);
+  const accepted =
+    ["valid", "counter-zero"].includes(kind) || (purpose === "reauth" && kind === "no-handle");
   expect(response.status).toBe(accepted ? 200 : 400);
   if (accepted)
     expect(await response.json()).toMatchObject(
       purpose === "login" ? { userId: user.bundle.id, approved: true } : { ok: true },
     );
   else {
-    expect(await response.json()).toEqual({ error: kind === "signature" ? "" : "PASSKEY_INVALID" });
+    expect(await response.json()).toEqual({ error: "PASSKEY_INVALID" });
     expect(response.headers.get("Set-Cookie") ?? "").not.toContain("__Host-veylo_session=");
     expect((await accounts.passkey(user.credentialId))?.counter).toBe(0);
     expect(await accounts.session(await tokenHash(user.token))).toEqual(session);

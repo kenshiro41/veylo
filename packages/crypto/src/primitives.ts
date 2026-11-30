@@ -1,10 +1,8 @@
-import { argon2id } from "hash-wasm";
 import * as v from "valibot";
-import { kdfSchema, envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
+import { envelopeSchema, type Envelope, type EncryptedItem } from "@veylo/shared";
 const AES_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
 const AES_GCM_TAG_BITS = 128;
-const KDF_SALT_BYTES = 16;
 
 export const encoder = new TextEncoder();
 export const encode = (bytes: Uint8Array) =>
@@ -69,27 +67,6 @@ export async function open(key: CryptoKey, input: unknown, aad: string) {
       decode(envelope.data),
     ),
   );
-}
-export async function derive(password: string, input: unknown) {
-  const result = v.safeParse(kdfSchema, input);
-  if (!result.success) throw new Error("KDF パラメータが不正です");
-  const kdf = result.output;
-  const salt = decode(kdf.salt);
-  if (salt.length !== KDF_SALT_BYTES) throw new Error("KDF パラメータが不正です");
-  const raw = await argon2id({
-    password,
-    salt,
-    memorySize: kdf.memory,
-    iterations: kdf.iterations,
-    parallelism: kdf.parallelism,
-    hashLength: AES_KEY_BYTES,
-    outputType: "binary",
-  });
-  try {
-    return await aes(raw);
-  } finally {
-    raw.fill(0);
-  }
 }
 export type Unlocked = Map<string, CryptoKey>;
 export function itemKey(keys: Unlocked, item: Pick<EncryptedItem, "vaultId" | "keyVersion">) {

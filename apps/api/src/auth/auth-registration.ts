@@ -28,20 +28,27 @@ function assertInitialPasskeyAccess(bundle: SyncedKeyBundle, credentialId: strin
 }
 
 export async function registerOptions(c: Ctx) {
-  const { bundleId } = v.parse(registerOptionsSchema, await c.req.json());
+  const { bundleId, displayName } = v.parse(registerOptionsSchema, await c.req.json());
   if (await accounts(c).account(bundleId))
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
-  const options = await registrationOptions(c.env, bundleId);
-  const deviceId = await issueChallenge(c, "register", options.challenge, { userId: bundleId });
-  return c.json({ ...options, deviceId });
+  const options = await registrationOptions(c.env, bundleId, undefined, displayName);
+  const { deviceId, expiresAt } = await issueChallenge(c, "register", options.challenge, {
+    userId: bundleId,
+  });
+  return c.json({ ...options, deviceId, expiresInMs: Math.max(0, expiresAt - Date.now()) });
 }
 
 export async function registerVerify(c: Ctx) {
   const ch = await consumeChallenge(c, "register");
-  const { response, bundle, deviceProof, recoveryPublicKey, passkeyName, deviceGrant } = v.parse(
-    registrationVerifySchema,
-    await c.req.json(),
-  );
+  const {
+    response,
+    bundle,
+    deviceProof,
+    recoveryPublicKey,
+    passkeyName,
+    encryptedDisplayName,
+    deviceGrant,
+  } = v.parse(registrationVerifySchema, await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
   const credential = await verifiedCredential(c.env, response, ch.challenge);
   assertInitialPasskeyAccess(bundle, credential.id);
@@ -80,8 +87,15 @@ export async function registerVerify(c: Ctx) {
     ...(previous ? { previousSessionHash: await tokenHash(previous) } : {}),
     expiresAt: now + SESSION_LIFETIME,
     credential: { ...credential, name: passkeyName ?? "" },
+    ...(encryptedDisplayName ? { encryptedDisplayName } : {}),
   });
   cookie(c, "session", sessionToken, SESSION_LIFETIME / 1000);
   upsertDeviceCookieToken(c, bundle.id, deviceToken, existingCookies);
-  return c.json({ userId: bundle.id, deviceId: ch.deviceId, approved: true });
+  return c.json({
+    userId: bundle.id,
+    deviceId: ch.deviceId,
+    approved: true,
+    rpId: c.env.RP_ID,
+    encryptedDisplayName: encryptedDisplayName ?? null,
+  });
 }

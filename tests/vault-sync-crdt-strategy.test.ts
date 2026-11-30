@@ -25,7 +25,7 @@ import {
   decryptItem,
   encryptItem,
   open,
-  rotateVault,
+  rotateVaultWithNewAccessKey,
   seal,
   unlock,
   verifyBackup,
@@ -42,7 +42,7 @@ import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
-import { currentDb, initial, mockApi, password, registerFixtureHooks } from "./vault.fixture";
+import { currentDb, initial, mockApi, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
 
@@ -225,10 +225,13 @@ it("auto-merges 409 conflicts between two devices regardless of updatedAt order"
   });
   const remoteItem = await encryptItem(key, vault.id, 1, item.id, snapshotPage(remotePage));
   remotePage.doc.destroy();
-  await new Promise((r) => setTimeout(r, 5));
-
   const events = [syncEvent(remoteItem, 1, 1)];
-  await save({ ...item, favorite: true });
+  const now = vi.spyOn(Date, "now").mockReturnValue(remoteItem.updatedAt + 1);
+  try {
+    await save({ ...item, favorite: true });
+  } finally {
+    now.mockRestore();
+  }
   const localRow = requireValue(await currentDb().items.get(item.id));
   expect(localRow.item.updatedAt).toBeGreaterThan(remoteItem.updatedAt);
 
@@ -339,8 +342,10 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   const itemLegacy = { ...createItem(), title: "legacy page" };
 
   await save(itemV2);
-  const rotatedBundle = await rotateVault(initial.bundle, vault.id, password, initial.recoveryKey);
-  const rotatedKeys = await unlock(rotatedBundle, password);
+  const rotated = await rotateVaultWithNewAccessKey(initial.bundle, vault.id, initial.recoveryKey);
+  rotated.vakBytes.fill(0);
+  const rotatedBundle = rotated.bundle;
+  const rotatedKeys = await unlock(rotatedBundle, initial.recoveryKey);
   const k2 = requireValue(rotatedKeys.get(`${vault.id}:2`));
 
   await currentDb().meta.bulkPut([
@@ -348,7 +353,7 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
     { key: "keyVersion", value: 2 },
   ]);
   await lockVault();
-  await openVault(password);
+  await openVault(initial.recoveryKey);
   const events: SyncEvent[] = [];
   installCasMock(events, { bundle: rotatedBundle, bundleVersion: 2 });
   useVault.setState({ session: testSession() });
@@ -371,18 +376,18 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
     [],
   );
   const backupJson = JSON.stringify(backupObj);
-  const verified = await verifyBackup(JSON.parse(backupJson), initial.recoveryKey, true);
+  const verified = await verifyBackup(JSON.parse(backupJson), initial.recoveryKey);
   expect(verified.backup.items).toHaveLength(3);
   verified.keys.clear();
 
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  const { backup } = await readBackup(backupJson, initial.recoveryKey, true);
+  const { backup } = await readBackup(backupJson, initial.recoveryKey);
   const store = await openAccountStore(backup.bundle.id);
   registerAccount(backup.bundle.id, "local", true);
   await restoreMissing(store, backup);
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   const titles = useVault.getState().items.map((page) => page.title);
   expect(titles).toEqual(expect.arrayContaining(["v2 page", "legacy page", "v2 rotated"]));
   rotatedKeys.clear();

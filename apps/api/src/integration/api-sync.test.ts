@@ -278,39 +278,3 @@ it.each([403, 503])("acknowledges a durable save when the room returns %s", asyn
   });
   expect(log).toHaveBeenCalledTimes(status === 403 ? 0 : 1);
 });
-
-it("distinguishes missing/unauthorized attachment references (404) from missing R2 storage objects (502)", async () => {
-  const id = crypto.randomUUID();
-  accounts.attachment.mockResolvedValueOnce(undefined);
-  expect(await result(await call(`/files/${id}`))).toEqual({
-    status: 404,
-    body: { error: "ATTACHMENT_NOT_FOUND" },
-  });
-
-  accounts.attachment.mockResolvedValueOnce({
-    id,
-    userId,
-    vaultId: bundle.vaults[0].id,
-    objectKey: `${userId}/${id}`,
-    createdAt: 1,
-  });
-  accounts.vault.mockResolvedValueOnce(undefined);
-  expect(await result(await call(`/files/${id}`))).toEqual({
-    status: 404,
-    body: { error: "ATTACHMENT_NOT_FOUND" },
-  });
-
-  accounts.attachment.mockResolvedValueOnce({
-    id,
-    userId,
-    vaultId: bundle.vaults[0].id,
-    objectKey: `${userId}/${id}`,
-    createdAt: 1,
-  });
-  accounts.vault.mockResolvedValueOnce({ ...bundle.vaults[0], userId });
-  files.get.mockResolvedValueOnce(null);
-  expect(await result(await call(`/files/${id}`))).toEqual({
-    status: 502,
-    body: { error: "ATTACHMENT_STORAGE_MISSING" },
-  });
-});

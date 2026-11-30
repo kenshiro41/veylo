@@ -103,15 +103,26 @@ export async function authorizeBrowser(
             accounts: [{ id: value.id, kind: "cloud", lastActiveAt: Date.now() }],
           }),
         );
-        const request = indexedDB.open(`veylo-account-${value.id}`, 10);
+        const request = indexedDB.open(`veylo-account-${value.id}`, 20);
         request.addEventListener("upgradeneeded", () => {
           const db = request.result;
-          if (!db.objectStoreNames.contains("items")) db.createObjectStore("items", { keyPath: "id" });
-          if (!db.objectStoreNames.contains("queue")) {
-            db.createObjectStore("queue", { keyPath: "id" }).createIndex("item.id", "item.id");
+          if (!db.objectStoreNames.contains("items")) {
+            db.createObjectStore("items", { keyPath: "id" }).createIndex(
+              "item.vaultId",
+              "item.vaultId",
+            );
           }
-          if (!db.objectStoreNames.contains("conflicts"))
-            db.createObjectStore("conflicts", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("queue")) {
+            const queue = db.createObjectStore("queue", { keyPath: "id" });
+            queue.createIndex("item.id", "item.id");
+            queue.createIndex("item.vaultId", "item.vaultId");
+          }
+          if (!db.objectStoreNames.contains("conflicts")) {
+            db.createObjectStore("conflicts", { keyPath: "id" }).createIndex(
+              "local.vaultId",
+              "local.vaultId",
+            );
+          }
           if (!db.objectStoreNames.contains("revisions")) {
             db.createObjectStore("revisions", { keyPath: "id" }).createIndex("itemId", "itemId");
           }
@@ -165,7 +176,7 @@ export async function authorizeBrowser(
 }
 
 export const synced = (page: Page, timeout = 120_000) =>
-  expect(page.locator(".sync-button")).toHaveText("同期済み", { timeout });
+  expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み", { timeout });
 
 export async function unlock(page: Page) {
   await page.getByLabel("マスターパスワード", { exact: true }).fill(password);

@@ -6,14 +6,22 @@ import {
   passkeyDeviceTypeSchema,
 } from "./device-auth";
 import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
-import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+import {
+  accountDisplayNameEnvelopeSchema,
+  b64,
+  credentialIdSchema,
+  type Envelope,
+  envelopeSchema,
+  idSchema,
+} from "./primitives";
 import {
   checkedObject,
   checkedLooseObject,
   checkedVariant,
+  hasValidPreviousKeyVersions,
   stringRecordSchema,
 } from "./validation";
-export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+export * from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = checkedObject({
   algorithm: v.literal("argon2id"),
@@ -27,12 +35,15 @@ const wrappedVaultSchema = checkedObject({
   master: envelopeSchema,
   recovery: envelopeSchema,
 });
-export const vaultKeySchema = checkedObject({
-  ...wrappedVaultSchema.pipe[1].entries,
-  id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
-  kind: v.picklist(["notes", "passwords"]),
-  previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []),
-});
+export const vaultKeySchema = v.pipe(
+  checkedObject({
+    ...wrappedVaultSchema.pipe[1].entries,
+    id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
+    kind: v.picklist(["notes", "passwords"]),
+    previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []),
+  }),
+  v.check((vault) => hasValidPreviousKeyVersions(vault)),
+);
 const keyEnvelopeSchema = checkedObject({
   ...envelopeSchema.pipe[1].entries,
   data: v.pipe(b64, v.length(64)),
@@ -82,9 +93,12 @@ export function preservesPasskeyAccess(previous: KeyBundle, next: KeyBundle) {
   );
 }
 export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
+  if (next.vaults.length !== previous.vaults.length) return false;
+  if (new Set(next.vaults.map((vault) => vault.id)).size !== next.vaults.length) return false;
   return previous.vaults.every((vault) => {
     const updated = next.vaults.find((entry) => entry.id === vault.id && entry.kind === vault.kind);
-    if (!updated || updated.keyVersion < vault.keyVersion) return false;
+    if (!updated || updated.keyVersion < vault.keyVersion || !hasValidPreviousKeyVersions(updated))
+      return false;
     const history = new Map(updated.previous.map((key) => [key.keyVersion, key.recovery]));
     const current =
       updated.keyVersion === vault.keyVersion ? updated.recovery : history.get(vault.keyVersion);
@@ -147,7 +161,7 @@ export const navigationEventSchema = checkedObject({
   }),
 });
 export type NavigationEvent = v.InferOutput<typeof navigationEventSchema>;
-export const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
+const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
 export const streamPageSchema = checkedObject({
   events: v.pipe(v.array(streamEventSchema), v.maxLength(100)),
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
@@ -207,7 +221,6 @@ export const workspaceInvitationPreviewSchema = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   encryptedKey: envelopeSchema,
 });
-export type WorkspaceInvitationPreview = v.InferOutput<typeof workspaceInvitationPreviewSchema>;
 export const syncStatusSchema = checkedObject({
   type: v.literal("status"),
   selective: v.optional(v.boolean()),
@@ -268,7 +281,6 @@ export const pullSchema = checkedObject({
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
   more: v.boolean(),
 });
-export type PullPage = v.InferOutput<typeof pullSchema>;
 export type StreamUpdate = Extract<
   v.InferOutput<typeof pageSocketMessageSchema>,
   { type: "update" }
@@ -328,6 +340,8 @@ export const sessionSchema = checkedObject({
   hasGrant: v.optional(v.boolean()),
   hasRecoveryKey: v.optional(v.boolean()),
   keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
+  encryptedDisplayName: v.optional(v.nullable(accountDisplayNameEnvelopeSchema)),
+  rpId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
 });
 export type Session = v.InferOutput<typeof sessionSchema>;
 export const keyResponseSchema = checkedObject({
@@ -367,18 +381,16 @@ export const loginOptionsResponseSchema = checkedLooseObject({
   newDevice: v.optional(v.boolean()),
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSchema>;
 export const registerOptionsResponseSchema = checkedLooseObject({
   ...registrationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
+  expiresInMs: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
-export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
 export const reauthOptionsResponseSchema = checkedLooseObject({
   ...authenticationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type ReauthOptionsResponse = v.InferOutput<typeof reauthOptionsResponseSchema>;
 export const sessionListSchema = v.array(v.unknown());
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");

@@ -3,8 +3,11 @@ import { matchesPageSearch } from "@/application/pages/page-search.client";
 import { useVault, movePage } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameTreeItems, useVaultSelector } from "@/ui/hooks/use-vault-selector";
-import { Icon } from "@/ui/icon";
+import { Button } from "@/ui/primitives/button.client";
+import { Icon } from "@/ui/primitives/icon";
 import { orderedPages, type Item } from "@veylo/core";
+import styles from "@/ui/pages/page-tree.module.css";
+
 type Drop = { id: string; placement: "before" | "after" };
 type PageTreeProps = {
   readOnly?: boolean;
@@ -68,6 +71,54 @@ function usePageDrag(pageById: Map<string, Item>) {
   };
   return { dragged, drop, start, over, leave, finish, clear };
 }
+function siblingTarget(pages: readonly Item[], id: string, direction: number) {
+  const item = pages.find((page) => page.id === id);
+  if (!item) return;
+  const siblings = pages.filter((page) => page.parentId === item.parentId);
+  const index = siblings.findIndex((page) => page.id === id) + direction;
+  return siblings[index];
+}
+
+function moveSibling(id: string, direction: number) {
+  const target = siblingTarget(orderedPages(useVault.getState().items), id, direction);
+  if (target) {
+    run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
+  }
+}
+
+function usePageOrderControls(id: string) {
+  const up = () => moveSibling(id, -1);
+  const down = () => moveSibling(id, 1);
+  return { up, down };
+}
+
+function PageOrderControls({ item, pages }: { item: Item; pages: readonly Item[] }) {
+  const { up, down } = usePageOrderControls(item.id);
+  return (
+    <fieldset className={styles.orderControls}>
+      <legend>選択ページの並べ替え</legend>
+      <Button
+        size="sm"
+        label="上へ移動"
+        aria-disabled={!siblingTarget(pages, item.id, -1)}
+        onClick={up}
+      />
+      <Button
+        size="sm"
+        label="下へ移動"
+        aria-disabled={!siblingTarget(pages, item.id, 1)}
+        onClick={down}
+      />
+    </fieldset>
+  );
+}
+
+const move: ButtonEvents["onKeyDown"] = (event) => {
+  if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  moveSibling(event.currentTarget.value, event.key === "ArrowUp" ? -1 : 1);
+};
+
 function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const selected = useVault((state) => state.selected);
   const treeItems = useVaultSelector(
@@ -81,34 +132,23 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const drag = usePageDrag(pageById);
   const filtering = Boolean(query || tag || favorites);
   const search = query.toLowerCase();
-  useEffect(
-    () =>
-      useVault.subscribe((state, previous) => {
-        if (state.selected === previous.selected || !state.selected) return;
-        const items = new Map(state.items.map((page) => [page.id, page]));
-        const reveal = ancestors(items.get(state.selected), items);
-        setCollapsed((current) => {
-          const next = new Set([...current].filter((id) => !reveal.has(id)));
-          return current.size === next.size ? current : next;
-        });
-      }),
-    [],
-  );
+  useEffect(() => {
+    let lastSelected = useVault.getState().selected;
+    return useVault.subscribe((state) => {
+      if (state.selected === lastSelected) return;
+      lastSelected = state.selected;
+      if (!state.selected) return;
+      const items = new Map(state.items.map((page) => [page.id, page]));
+      const reveal = ancestors(items.get(state.selected), items);
+      setCollapsed((current) => {
+        const next = new Set([...current].filter((id) => !reveal.has(id)));
+        return current.size === next.size ? current : next;
+      });
+    });
+  }, []);
   const navigate: ButtonEvents["onClick"] = (event) => {
     const item = pageById.get(event.currentTarget.value);
     if (item) choose(item);
-  };
-  const move: ButtonEvents["onKeyDown"] = (event) => {
-    if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-    event.preventDefault();
-    const id = event.currentTarget.value;
-    const item = pageById.get(id);
-    if (!item) return;
-    const siblings = pages.filter((page) => page.parentId === item.parentId);
-    const direction = event.key === "ArrowUp" ? -1 : 1;
-    const index = siblings.findIndex((page) => page.id === id) + direction;
-    const target = index < 0 ? undefined : siblings.at(index);
-    if (target) run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
   };
   const visible = pages.flatMap((item) => {
     if (
@@ -145,18 +185,32 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
       return next;
     });
   };
-  return { rows, drag, navigate, move, toggle };
+  return { rows, pages, drag, navigate, toggle, filtering };
 }
-export function PageTree(props: PageTreeProps) {
-  const { rows, drag, navigate, move, toggle } = usePageTree(props);
+function PageTreeEmpty({ empty, filtering }: { empty: boolean; filtering: boolean }) {
   return (
-    <nav className="page-tree" aria-label="ページ一覧">
+    <>
+      <output className={styles.empty} aria-label="ページ検索結果">
+        {empty && filtering ? "見つかりませんでした" : ""}
+      </output>
+      {empty && !filtering && <p className={styles.empty}>まだページがありません</p>}
+    </>
+  );
+}
+
+export function PageTree(props: PageTreeProps) {
+  const { rows, pages, drag, navigate, toggle, filtering } = usePageTree(props);
+  const currentItem = rows.find((row) => row.current)?.item;
+  return (
+    <nav className={styles.tree} aria-label="ページ一覧">
+      {!props.readOnly && currentItem && <PageOrderControls item={currentItem} pages={pages} />}
       {rows.map(({ item, style, title, expanded, hasChildren, current, dragging, placement }) => {
         return (
-          <div className="page-tree-entry" key={item.id} style={style}>
+          <div className={styles.entry} key={item.id} style={style}>
             <button
               type="button"
-              className={`page-link ${current ? "selected" : ""}`}
+              className={`${styles.link} ${current ? styles.linkSelected : ""}`}
+              data-testid="page-link"
               aria-current={current ? "page" : undefined}
               value={item.id}
               draggable={!props.readOnly}
@@ -171,15 +225,21 @@ export function PageTree(props: PageTreeProps) {
               onKeyDown={props.readOnly ? undefined : move}
               onClick={navigate}
             >
-              <span className="page-icon">{item.icon}</span>
-              <span>{title}</span>
-              {item.favorite && <Icon name="star" size={12} />}
+              <span className={styles.icon}>{item.icon}</span>
+              <span className={styles.title} data-testid="page-link-title">
+                {title}
+              </span>
+              {item.favorite && (
+                <span className={styles.favoriteIcon} aria-hidden="true">
+                  <Icon name="star" size={12} />
+                </span>
+              )}
             </button>
             {hasChildren && (
               <button
                 type="button"
                 value={item.id}
-                className={`page-toggle ${expanded ? "expanded" : ""}`}
+                className={`${styles.toggle} ${expanded ? styles.toggleExpanded : ""}`}
                 aria-label={`${title}の子ページを${expanded ? "折りたたむ" : "展開"}`}
                 aria-expanded={expanded}
                 onClick={toggle}
@@ -190,11 +250,7 @@ export function PageTree(props: PageTreeProps) {
           </div>
         );
       })}
-      {!rows.length && (
-        <p className="sidebar-empty">
-          {props.query ? "見つかりませんでした" : "まだページがありません"}
-        </p>
-      )}
+      <PageTreeEmpty empty={!rows.length} filtering={filtering} />
     </nav>
   );
 }
