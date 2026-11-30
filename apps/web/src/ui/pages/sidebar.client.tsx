@@ -67,6 +67,7 @@ type SidebarProps = {
   toggleDark: () => void;
   children: ReactNode;
   settingsRef?: RefObject<HTMLButtonElement | null>;
+  resizeControl?: ReactNode;
 };
 function PageCount() {
   const count = useVault((state) => state.items.length);
@@ -105,7 +106,53 @@ function SidebarNav({
     </nav>
   );
 }
-function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: SidebarProps) {
+function SidebarPageHeading({
+  favorites,
+  shared,
+  readOnly,
+  openImport,
+}: {
+  favorites: boolean;
+  shared: boolean;
+  readOnly: boolean;
+  openImport: ButtonClick;
+}) {
+  return (
+    <div className={styles.sectionHeader} data-testid="sidebar-section-title">
+      {favorites ? (
+        <span>お気に入り</span>
+      ) : (
+        <IconTooltip name="lock" label={shared ? "ワークスペースの参加者に共有" : "プライベート"} />
+      )}
+      {!readOnly && (
+        <div className={styles.sectionActions}>
+          <IconButton
+            name="download"
+            label="Notionからインポート"
+            className={styles.sectionActionButton}
+            onClick={openImport}
+          />
+          <IconButton
+            name="plus"
+            label="ページを追加"
+            className={styles.sectionActionButton}
+            onClick={createPage}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Sidebar({
+  choose,
+  panel,
+  dark,
+  toggleDark,
+  children,
+  settingsRef,
+  resizeControl,
+}: SidebarProps) {
   const {
     readOnly,
     shared,
@@ -131,32 +178,12 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
           showAll={showAllPages}
           toggleFavorites={toggleFavorites}
         />
-        <div className={styles.sectionHeader} data-testid="sidebar-section-title">
-          {favorites ? (
-            <span>お気に入り</span>
-          ) : (
-            <IconTooltip
-              name="lock"
-              label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
-            />
-          )}
-          {!readOnly && (
-            <div className={styles.sectionActions}>
-              <IconButton
-                name="download"
-                label="Notionからインポート"
-                className={styles.sectionActionButton}
-                onClick={openImport}
-              />
-              <IconButton
-                name="plus"
-                label="ページを追加"
-                className={styles.sectionActionButton}
-                onClick={createPage}
-              />
-            </div>
-          )}
-        </div>
+        <SidebarPageHeading
+          favorites={favorites}
+          shared={shared}
+          readOnly={readOnly}
+          openImport={openImport}
+        />
         <PageTree
           query={query}
           favorites={favorites}
@@ -177,6 +204,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
         dark={dark}
         toggleDark={toggleDark}
         settingsRef={settingsRef}
+        resizeControl={resizeControl}
       />
     </>
   );
@@ -296,11 +324,13 @@ function SidebarFooter({
   dark,
   toggleDark,
   settingsRef,
+  resizeControl,
 }: {
   openSettings: ButtonClick;
   dark: boolean;
   toggleDark: () => void;
   settingsRef?: RefObject<HTMLButtonElement | null>;
+  resizeControl?: ReactNode;
 }) {
   return (
     <div className={styles.bottom} data-testid="sidebar-bottom">
@@ -318,6 +348,7 @@ function SidebarFooter({
           <Icon name="lock" size={15} />
           ロック
         </button>
+        {resizeControl}
         <IconButton name={dark ? "sun" : "moon"} label="テーマ切り替え" onClick={toggleDark} />
       </div>
       <div className={styles.foot}>

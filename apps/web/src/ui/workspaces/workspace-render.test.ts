@@ -491,3 +491,23 @@ it("restores focus only when a focused breadcrumb disappears from a surviving na
     outside.remove();
   }
 });
+
+it("hides reorder alternatives and keyboard reordering in a viewer workspace", async () => {
+  const { items } = mountWorkspace();
+  const id = crypto.randomUUID();
+  flushSync(() =>
+    useVault.setState({
+      workspaceId: id,
+      workspaces: [{ id, ownerId: id, metadata: null, name: "Viewer", role: "viewer" }],
+    }),
+  );
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  await expect
+    .element(nav.getByRole("group", { name: "選択ページの並べ替え" }))
+    .not.toBeInTheDocument();
+  const current = nav.getByRole("button", { name: /Page 3$/ });
+  await expect.element(current).toHaveAttribute("draggable", "false");
+  current.element().focus();
+  await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+  expect(useVault.getState().items).toEqual(items);
+});

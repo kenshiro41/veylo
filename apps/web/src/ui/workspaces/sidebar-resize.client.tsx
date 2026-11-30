@@ -1,5 +1,6 @@
-import { Separator } from "@ariakit/react";
+import { Popover, PopoverDisclosure, PopoverProvider, Separator } from "@ariakit/react";
 import { type ComponentProps, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { IconButton } from "@/ui/primitives/icon-button.client";
 import styles from "@/ui/workspaces/sidebar-resize.module.css";
 
 const storageKey = "veylo-sidebar-width";
@@ -32,6 +33,46 @@ type ResizeProps = {
   setPreviewWidth: (width: number | null) => void;
 };
 
+function commitWidth(setWidth: ResizeProps["setWidth"], next: number) {
+  const value = clamp(next);
+  setWidth(value);
+  localStorage.setItem(storageKey, String(value));
+}
+
+function useWidthChange(setWidth: ResizeProps["setWidth"]) {
+  const change: ComponentProps<"input">["onChange"] = (event) =>
+    commitWidth(setWidth, event.currentTarget.valueAsNumber);
+  return change;
+}
+
+export function SidebarWidthControl({
+  width,
+  setWidth,
+  compact,
+}: Pick<ResizeProps, "width" | "setWidth"> & { compact: boolean }) {
+  const change = useWidthChange(setWidth);
+  if (compact) return null;
+  return (
+    <PopoverProvider placement="top-start">
+      <PopoverDisclosure render={<IconButton name="settings" label="サイドバー幅を調整" />} />
+      <Popover
+        aria-label="サイドバー幅を調整"
+        className={styles.widthPopup}
+        portal={false}
+        fixed
+        gutter={4}
+        unmountOnHide
+      >
+        <label className={styles.widthControl}>
+          サイドバーの幅
+          <input type="range" min={minimum} max={maximum()} value={width} onChange={change} />
+          <span>{width}px</span>
+        </label>
+      </Popover>
+    </PopoverProvider>
+  );
+}
+
 function useResizeEvents({ width, setWidth, setPreviewWidth }: ResizeProps) {
   const drag = useRef<{ start: number; width: number; current: number } | null>(null);
   useEffect(
@@ -40,10 +81,7 @@ function useResizeEvents({ width, setWidth, setPreviewWidth }: ResizeProps) {
     },
     [setPreviewWidth],
   );
-  const commit = (next: number) => {
-    setWidth(next);
-    localStorage.setItem(storageKey, String(next));
-  };
+  const commit = (next: number) => commitWidth(setWidth, next);
   const onPointerDown: ComponentProps<"hr">["onPointerDown"] = (event) => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.currentTarget.setPointerCapture(event.pointerId);
