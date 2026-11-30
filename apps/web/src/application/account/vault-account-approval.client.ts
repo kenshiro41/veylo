@@ -10,6 +10,7 @@ import { maybeUploadSelfGrant } from "@/application/account/vault-passkey-grants
 import { verifyApprovalConfirmation } from "@/application/devices/device-approval.client";
 import { claimDeviceGrant, loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
+  assertApprovalFresh,
   startOobApproval,
   switchToManualApproval,
   verifyOobConfirmation,
@@ -92,8 +93,7 @@ export class VaultAccountApproval {
             keys,
           })
         : await verifyApprovalConfirmation({ store, request, confirmation, claimed, keys });
-    if (request.method === "oob" && this.runtime.oobApproval !== active)
-      throw new Error("端末の承認リクエストが変更されました");
+    this.assertCurrentApproval(request, active);
     const vakBytes = await unwrapVaultAccessKeyForDevice({
       grant: claimed.grant,
       userId: request.userId,
@@ -104,6 +104,7 @@ export class VaultAccountApproval {
     try {
       if (credential) await this.verifyApprovalPrf(keys.bundle, credential, vakBytes);
       this.actions().assertNotLocked(epoch);
+      this.assertCurrentApproval(request, active);
       await this.actions().openWithAccessKey(vakBytes, epoch, keys, { request, pin });
       if (this.runtime.oobApproval === active) this.runtime.clearOobApproval();
       await maybeUploadSelfGrant(store, session, vakBytes, {
@@ -113,6 +114,13 @@ export class VaultAccountApproval {
     } finally {
       vakBytes.fill(0);
     }
+  }
+
+  private assertCurrentApproval(request: ApprovalRequest, active: VaultRuntime["oobApproval"]) {
+    if (request.method !== "oob") return;
+    if (!active || this.runtime.oobApproval !== active)
+      throw new Error("端末の承認リクエストが変更されました");
+    assertApprovalFresh(active.request, active.deadline);
   }
 
   private async approvalCredential(store: LocalStore, session: Session, epoch: number) {
