@@ -89,6 +89,24 @@ async function bumpHistoryEpochInMeta(
   return next;
 }
 
+export async function assertConfirmedRevisionIdentity(
+  revisions: EntityTable<LocalRevision, "id">,
+  target: { itemId: string; revisionId: string; version: number },
+): Promise<LocalRevision | undefined> {
+  const { itemId, revisionId, version } = target;
+  const known = await revisions.get(revisionId);
+  if (known?.version && known.version !== version)
+    throw new Error("過去の暗号文の再送を検出しました");
+  // The pending flag separates confirmed versions from drafts with the same baseVersion.
+  const confirmed = await revisions
+    .where("historyOrder")
+    .between([itemId, version, 0], [itemId, version, 1], true, false)
+    .primaryKeys();
+  if (confirmed.some((id) => id !== revisionId))
+    throw new Error("同期データの差し替えを検出しました");
+  return known;
+}
+
 export async function writeConfirmedRevisionRecord(
   tables: {
     revisions: EntityTable<LocalRevision, "id">;
@@ -119,7 +137,11 @@ export async function confirmRevisionRecord(
   item: EncryptedItem,
   version: number,
 ): Promise<void> {
-  const known = await tables.revisions.get(item.revisionId);
+  const known = await assertConfirmedRevisionIdentity(tables.revisions, {
+    itemId: item.id,
+    revisionId: item.revisionId,
+    version,
+  });
   await writeConfirmedRevisionRecord(tables, known, item, version);
 }
 
@@ -149,7 +171,7 @@ export async function acknowledgeRevisionRecords(
   target: { itemId: string; revisionId: string; version: number },
 ): Promise<void> {
   const { itemId, revisionId, version } = target;
-  const acknowledged = await revisionsTable.get(revisionId);
+  const acknowledged = await assertConfirmedRevisionIdentity(revisionsTable, target);
   const localOrder = acknowledged?.localOrder ?? 0; // Saves made during the push follow its version; legacy rows predate localOrder.
   await revisionsTable
     .where("itemId")

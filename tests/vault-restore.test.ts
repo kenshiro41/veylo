@@ -729,9 +729,18 @@ it.each([
   },
 );
 
-it.each(["local", "remote", "both", "automatic"] as const)(
-  "rejects an older server head after restore and protects the %s conflict resolution",
-  async (choice) => {
+it.each([
+  { choice: "local", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "remote", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "both", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "automatic", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "local", version: 3, received: 3, error: "差し替え" },
+  { choice: "remote", version: 3, received: 3, error: "差し替え" },
+  { choice: "both", version: 3, received: 3, error: "差し替え" },
+  { choice: "automatic", version: 3, received: 3, error: "差し替え" },
+] as const)(
+  "rejects an inconsistent server head v$version after restore and protects $choice resolution",
+  async ({ choice, version, received, error }) => {
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
@@ -750,13 +759,15 @@ it.each(["local", "remote", "both", "automatic"] as const)(
     await restore(text, initial.recoveryKey);
 
     const db = currentDb();
+    const events = received ? [syncEvent(confirmed, 3)] : [];
+    for (const event of events) await db.apply(event);
     const row = requireValue(await db.items.get(page.id));
     const queue = await db.queue.toArray();
     const revisions = await db.revisions.toArray();
-    expect(row.version).toBe(0);
+    expect(row.version).toBe(received);
     expect(queue[0]?.baseVersion).toBe(3);
-    const conflict = { id: page.id, local: row.item, remote: older, version: 2 };
-    const push = vi.fn(() => Response.json({ item: older, version: 2 }, { status: 409 }));
+    const conflict = { id: page.id, local: row.item, remote: older, version };
+    const push = vi.fn(() => Response.json({ item: older, version }, { status: 409 }));
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
@@ -764,12 +775,12 @@ it.each(["local", "remote", "both", "automatic"] as const)(
         if (path === "/api/workspaces")
           return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
         if (path === "/api/sync" && init?.method === "POST") return push();
-        return syncPullResponse(path, []);
+        return syncPullResponse(path, events);
       }),
     );
     onlineSpy.mockReturnValue(true);
     useVault.setState({ session: testSession() });
-    await expect(syncNow()).rejects.toThrow("巻き戻し");
+    await expect(syncNow()).rejects.toThrow(error);
     expect(push).toHaveBeenCalledTimes(1);
     expect(await db.conflicts.count()).toBe(0);
     expect(await db.items.get(page.id)).toEqual(row);
@@ -779,10 +790,10 @@ it.each(["local", "remote", "both", "automatic"] as const)(
     // Exercise the persistence boundary even if a stale conflict already exists locally.
     await db.conflicts.put(conflict);
     if (choice === "automatic") {
-      await expect(syncNow()).rejects.toThrow("巻き戻し");
+      await expect(syncNow()).rejects.toThrow(error);
     } else {
       onlineSpy.mockReturnValue(false);
-      await expect(resolve(page.id, choice)).rejects.toThrow("巻き戻し");
+      await expect(resolve(page.id, choice)).rejects.toThrow(error);
     }
     expect(await db.conflicts.get(page.id)).toEqual(conflict);
     expect(await db.items.get(page.id)).toEqual(row);

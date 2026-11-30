@@ -14,6 +14,7 @@ import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } f
 import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
+  assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
   nextAppliedLocalOrder,
   queryRevisionsPage,
@@ -79,9 +80,6 @@ export interface Conflict {
 interface Meta {
   key: string;
   value: unknown;
-}
-function assertRevisionVersion(known: number | undefined, incoming: number) {
-  if (known && known !== incoming) throw new Error("過去の暗号文の再送を検出しました");
 }
 function latestVersion(...records: ({ version: number } | undefined)[]) {
   return Math.max(...records.map((record) => record?.version ?? 0));
@@ -264,8 +262,11 @@ export class LocalStore extends Dexie {
       (await this.meta.get(`quarantine:${event.item.vaultId}:${event.item.id}`))?.value,
     );
     if (rejected && event.version <= rejected.version) return false;
-    const known = await this.revisions.get(event.item.revisionId);
-    assertRevisionVersion(known?.version, event.version);
+    const known = await assertConfirmedRevisionIdentity(this.revisions, {
+      itemId: event.item.id,
+      revisionId: event.item.revisionId,
+      version: event.version,
+    });
     const conflict = await this.conflicts.get(event.item.id);
     const remote = conflict && {
       id: conflict.id,

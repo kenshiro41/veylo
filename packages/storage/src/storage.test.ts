@@ -232,6 +232,22 @@ it("rejects substitution at an acknowledged version without changing stored data
   expect((await db.items.get(item.id))?.item).toEqual(item);
   expect(await db.revisions.get(forged.revisionId)).toBeUndefined();
 });
+it("rejects a substituted confirmed version while preserving a pending edit", async () => {
+  const confirmed = encryptedItem();
+  const draft = { ...confirmed, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(confirmed, 3));
+  await db.save(draft);
+  await db.apply(syncEvent(confirmed, 3));
+  const forged = { ...confirmed, revisionId: crypto.randomUUID() };
+  const before = await db.revisions.toArray();
+  await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
+  expect(await db.revisions.toArray()).toEqual(before);
+  expect((await db.items.get(confirmed.id))?.item).toEqual(draft);
+  expect(await db.queue.toArray()).toEqual([
+    { id: draft.revisionId, baseVersion: 3, item: draft },
+  ]);
+  expect(await db.conflicts.count()).toBe(0);
+});
 it("accepts exact repeated events and ignores stale events", async () => {
   const item = encryptedItem();
   await db.apply(syncEvent(item, 3));

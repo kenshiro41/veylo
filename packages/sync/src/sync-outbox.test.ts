@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
 import { synchronize } from "./index";
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
+import { syncEvent } from "../../../tests/fixtures/encrypted";
 registerFixtureHooks();
 it("does not acknowledge a failed request", async () => {
   const db = store();
@@ -147,3 +148,58 @@ it.each([
     expect((await db.queue.get(queued.id))?.baseVersion).toBe(currentBase ?? undefined);
   },
 );
+
+it.each([
+  { version: 3, sameRevision: true, accepted: true },
+  { version: 3, sameRevision: false, accepted: false },
+  { version: 4, sameRevision: false, accepted: true },
+])(
+  "validates a conflict at version $version (same revision: $sameRevision)",
+  async ({ version, sameRevision, accepted }) => {
+    const db = store();
+    const confirmed = encrypted();
+    await db.apply(syncEvent(confirmed, 3));
+    await db.save(encrypted(confirmed.id));
+    const remote = sameRevision ? confirmed : encrypted(confirmed.id);
+    const queue = await db.queue.toArray();
+    const items = await db.items.toArray();
+    const revisions = await db.revisions.toArray();
+    const sync = synchronize(db, {
+      async push() {
+        throw new ApiError(409, { item: remote, version });
+      },
+    });
+    if (accepted) {
+      await sync;
+      expect(await db.conflicts.get(confirmed.id)).toMatchObject({ remote, version });
+    } else {
+      await expect(sync).rejects.toThrow("差し替え");
+      expect(await db.conflicts.count()).toBe(0);
+    }
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.items.toArray()).toEqual(items);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+  },
+);
+
+it("rejects an ACK for a version already confirmed with a different revision", async () => {
+  const db = store();
+  const draft = encrypted();
+  await db.save(draft);
+  const remote = encrypted(draft.id);
+  await expect(
+    synchronize(db, {
+      async push(mutation) {
+        await db.apply(syncEvent(remote, 1));
+        return syncEvent(mutation.item, 1);
+      },
+    }),
+  ).rejects.toThrow("差し替え");
+  expect(await db.queue.toArray()).toEqual([
+    { id: draft.revisionId, baseVersion: 0, item: draft },
+  ]);
+  expect(await db.conflicts.get(draft.id)).toMatchObject({ remote, version: 1 });
+  expect((await db.revisions.get(remote.revisionId))?.version).toBe(1);
+  expect((await db.revisions.get(draft.revisionId))?.version).toBeUndefined();
+  expect((await db.items.get(draft.id))?.item).toEqual(draft);
+});
