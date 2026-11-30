@@ -25,6 +25,10 @@ import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
 
+const failAutomaticMerge = () => {
+  throw new Error("disk full during automatic merge");
+};
+
 it("paginates mixed confirmed, local, and legacy history in order and decrypts only the requested page", async () => {
   const item = createItem();
   const vault = initial.bundle.vaults[0];
@@ -437,14 +441,11 @@ it("keeps live CRDT and subsequent saves unchanged when automatic conflict persi
       return syncPullResponse(path, []);
     }),
   );
-  const fail = () => {
-    throw new Error("disk full during automatic merge");
-  };
-  db.queue.hook("creating", fail);
+  db.queue.hook("creating", failAutomaticMerge);
   try {
     await expect(syncNow()).rejects.toThrow("disk full");
   } finally {
-    db.queue.hook("creating").unsubscribe(fail);
+    db.queue.hook("creating").unsubscribe(failAutomaticMerge);
     online.mockReturnValue(false);
   }
   expect(await db.conflicts.get(item.id)).toEqual(conflict);

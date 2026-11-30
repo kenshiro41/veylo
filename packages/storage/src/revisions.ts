@@ -89,6 +89,18 @@ async function bumpHistoryEpochInMeta(
   return next;
 }
 
+export function latestConfirmedRevision(
+  revisions: EntityTable<LocalRevision, "id">,
+  item: { id: string; vaultId: string },
+): Promise<LocalRevision | undefined> {
+  return revisions
+    .where("historyOrder")
+    .between([item.id, 0], [item.id, Dexie.maxKey])
+    .reverse()
+    .filter((revision) => revision.version !== undefined && revision.item.vaultId === item.vaultId)
+    .first();
+}
+
 export async function assertConfirmedRevisionIdentity(
   revisions: EntityTable<LocalRevision, "id">,
   target: { itemId: string; revisionId: string; version: number },

@@ -28,6 +28,7 @@ import {
   type LocalItem,
   QUARANTINED_ATTACHMENT_PREFIX,
   withHistoryOrder,
+  latestConfirmedRevision,
 } from "@veylo/storage";
 
 export const BACKUP_LIMIT_MIB = 64;
@@ -177,12 +178,7 @@ async function backupPendingPage(
   const current = itemsById.get(item.id);
   if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item))
     throw new Error("未送信ページと保存済みページが一致しません");
-  const confirmed = await db.revisions
-    .where("historyOrder")
-    .between([item.id, 0], [item.id, Infinity])
-    .reverse()
-    .filter((revision) => revision.version !== undefined && revision.item.vaultId === item.vaultId)
-    .first();
+  const confirmed = await latestConfirmedRevision(db.revisions, item);
   return {
     id,
     baseVersion,

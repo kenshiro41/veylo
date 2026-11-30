@@ -83,6 +83,40 @@ export class VaultSyncConflicts {
     );
   }
 
+  private async persistCandidate(
+    candidate: PageDocument,
+    row: LocalItem,
+    conflict: Conflict,
+    { store, key, vault, epoch, accountEpoch }: {
+      store: LocalStore;
+      key: CryptoKey;
+      vault: { id: string; keyVersion: number };
+      epoch: number;
+      accountEpoch: number;
+    },
+  ) {
+    const crdt = requireValue(this.runtime.crdt);
+    const encrypted = await encryptPage(
+      key,
+      {
+        vaultId: vault.id,
+        keyVersion: vault.keyVersion,
+        id: row.id,
+        deleted: crdt.pageDeleted(candidate),
+      },
+      crdt.snapshotPage(candidate),
+      conflict.remote,
+    );
+    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+      return;
+    await this.saveMergedConflict(store, conflict, row, encrypted);
+    if (this.isStaleConflictScope(conflict, vault.id, epoch, accountEpoch)) return;
+    const live = this.runtime.pageDocuments.get(row.id);
+    if (live) crdt.mergePage(live, candidate);
+    this.request({ push: true });
+    this.runtime.syncAgain = true;
+  }
+
   mergeConflict = async (
     conflict: Conflict,
     {
@@ -122,28 +156,7 @@ export class VaultSyncConflicts {
       );
       candidate = this.mergeConflictPage(localValue, row, remote);
       if (!candidate) return;
-      const encrypted = await encryptPage(
-        key,
-        {
-          vaultId: vault.id,
-          keyVersion: vault.keyVersion,
-          id: row.id,
-          deleted: crdt.pageDeleted(candidate),
-        },
-        crdt.snapshotPage(candidate),
-        conflict.remote,
-      );
-      if (
-        !this.actions().isOpenGeneration(epoch) ||
-        accountEpoch !== this.runtime.accountGeneration
-      )
-        return;
-      await this.saveMergedConflict(store, conflict, row, encrypted);
-      if (this.isStaleConflictScope(conflict, vault.id, epoch, accountEpoch)) return;
-      const live = this.runtime.pageDocuments.get(row.id);
-      if (live) crdt.mergePage(live, candidate);
-      this.request({ push: true });
-      this.runtime.syncAgain = true;
+      await this.persistCandidate(candidate, row, conflict, { store, key, vault, epoch, accountEpoch });
     } finally {
       candidate?.doc.destroy();
       remote.doc.destroy();
