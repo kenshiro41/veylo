@@ -422,18 +422,37 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
             .element()
             .querySelector('[aria-current="page"]')
             ?.getBoundingClientRect();
-          const separate = syncRect.top >= navRect.bottom || syncRect.left >= navRect.right;
-          return (
-            !!currentRect &&
-            currentRect.width > 0 &&
-            currentRect.right <= navRect.right + 1 &&
-            overflowRect.right <= currentRect.left &&
-            syncRect.right <= headerRect.right &&
-            separate &&
-            document.documentElement.scrollWidth <= window.innerWidth
-          );
+          const checks = {
+            currentVisible: !!currentRect && currentRect.width > 0,
+            currentInside: !!currentRect && currentRect.right <= navRect.right + 1,
+            overflowSeparate: !!currentRect && overflowRect.right <= currentRect.left,
+            syncInside: syncRect.right <= headerRect.right,
+            separate: syncRect.top >= navRect.bottom || syncRect.left >= navRect.right,
+            noHorizontalScroll: document.documentElement.scrollWidth <= window.innerWidth,
+          };
+          const failed = Object.entries(checks).filter(([, passed]) => !passed);
+          if (!failed.length) return [];
+          return [
+            {
+              width,
+              failed,
+              header: headerRect.toJSON(),
+              nav: navRect.toJSON(),
+              overflow: overflowRect.toJSON(),
+              sync: syncRect.toJSON(),
+              current: currentRect?.toJSON(),
+              scrollWidth: document.documentElement.scrollWidth,
+              announcements: Array.from(
+                header.element().querySelectorAll("output"),
+                (element) => ({
+                  rect: element.getBoundingClientRect().toJSON(),
+                  position: getComputedStyle(element).position,
+                }),
+              ),
+            },
+          ];
         })
-        .toBe(true);
+        .toEqual([]);
       if (width > 960) await expect.element(conflict).toBeVisible();
       await overflow.click();
       const hierarchy = page.getByRole("dialog", { name: "ページ階層" });
