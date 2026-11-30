@@ -3,6 +3,7 @@ import { connect, updateAccountDisplayName, useVault } from "@/application/vault
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { MAX_ACCOUNT_DISPLAY_NAME_LENGTH } from "@veylo/shared";
 import styles from "@/ui/primitives/surface.module.css";
 
@@ -102,16 +103,7 @@ export function EnableSync({
   const { key, displayName, changeKey, changeDisplayName, submit } = useEnableSync(perform);
   return (
     <form onSubmit={submit}>
-      <Field label="復旧キー">
-        <input
-          type="password"
-          autoComplete="off"
-          required
-          value={key}
-          onChange={changeKey}
-          disabled={busy}
-        />
-      </Field>
+      <RecoveryKeyField required value={key} onChange={changeKey} disabled={busy} />
       <Field label="ユーザー名（任意）">
         <input
           value={displayName}

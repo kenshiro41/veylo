@@ -12,6 +12,7 @@ import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
 
@@ -102,16 +103,12 @@ function PendingDeviceRecovery() {
   return (
     <Disclosure summary="承認済み端末が使えない場合">
       <form onSubmit={submit}>
-        <Field label="復旧キー">
-          <input
-            type="password"
-            autoComplete="off"
-            required
-            value={recoveryKey}
-            onChange={changeRecoveryKey}
-            disabled={busy}
-          />
-        </Field>
+        <RecoveryKeyField
+          required
+          value={recoveryKey}
+          onChange={changeRecoveryKey}
+          disabled={busy}
+        />
         <label className={deviceStyles.checkbox}>
           <input
             type="checkbox"

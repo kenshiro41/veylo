@@ -11,8 +11,8 @@ import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
-import { Field } from "@/ui/primitives/field.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { formatVerificationCode } from "@veylo/shared";
 import surface from "@/ui/primitives/surface.module.css";
@@ -158,9 +158,7 @@ export function RotationSettings({
     <>
       <SectionHeading first>個人保管庫の鍵をローテーション</SectionHeading>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
-      <Field label="復旧キー">
-        <input type="password" value={recoveryKey} onChange={handleChange6} />
-      </Field>
+      <RecoveryKeyField value={recoveryKey} onChange={handleChange6} />
       {cloudAccount && !confirmation && (
         <Button label="配布先を確認" busy={busy} onClick={reviewRecipients} />
       )}

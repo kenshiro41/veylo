@@ -24,6 +24,7 @@ import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
@@ -169,16 +170,13 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
       <Button label="バックアップから復元" onClick={restoreBackup} />
       <BackupSizeEstimate />
       <form onSubmit={handleSubmit}>
-        <Field label="復旧キーで確認">
-          <input
-            type="password"
-            autoComplete="off"
-            required
-            value={recoveryKey}
-            onChange={handleChange}
-            disabled={busy}
-          />
-        </Field>
+        <RecoveryKeyField
+          label="復旧キーで確認"
+          required
+          value={recoveryKey}
+          onChange={handleChange}
+          disabled={busy}
+        />
         <Button
           label="バックアップを書き出す"
           icon={<Icon name="download" />}
