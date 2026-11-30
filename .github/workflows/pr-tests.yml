@@ -165,15 +165,29 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: source
     steps:
-      - uses: actions/checkout@v5
+      - name: Checkout workflow action
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow
+          sparse-checkout: .github/actions/install-bun-dependencies
+          persist-credentials: false
+      - name: Checkout formatting target
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          path: source
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version-file: package.json
-      - uses: ./.github/actions/install-bun-dependencies
+          bun-version-file: source/package.json
+      - uses: ./workflow/.github/actions/install-bun-dependencies
+        with:
+          working-directory: source
       - name: Verify clean checkout
         run: test -z "$(git status --porcelain)"
       - run: bun run format
