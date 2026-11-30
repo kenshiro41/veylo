@@ -88,6 +88,7 @@
 }
 
 .empty {
+  display: block;
   padding: var(--space-2);
   color: var(--muted);
 }
@@ -98,4 +99,13 @@
   .search {
     min-height: 44px;
   }
+}
+
+.empty:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }

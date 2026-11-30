@@ -37,7 +37,8 @@ const meta = {
   parameters: {
     docs: {
       description: {
-        component: "検索で絞り込み、単一の選択肢を選ぶ。矢印キーと Enter で操作する。",
+        component:
+          "検索で絞り込み、単一の選択肢を選ぶ。矢印キーと Enter で操作する。該当なしは status で通知する。",
       },
     },
   },

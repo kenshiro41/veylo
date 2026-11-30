@@ -84,7 +84,12 @@ async function checkSelection(page: Page, theme: "light" | "dark") {
     await checkControlContrast(search, colors.paper, "outlineColor");
   }
   await checkAccessibility(page);
+  await search.fill("該当なしの検索");
+  const result = page.getByRole("status", { name: "検索結果" });
+  await expect(result).toHaveText("結果が見つかりません");
+  await expect(search).toBeFocused();
   await search.fill("更新");
+  await expect(result).toHaveText("");
   const option = page.getByRole("option", { name: "更新順" });
   await expect(option).toBeVisible();
   await option.click();
@@ -146,6 +151,7 @@ test("tag catalog adds comma-separated tags and retains options when selection c
   await checkAccessibility(page);
   const query = "仕事, 新規, , 調査, 新規";
   await search.fill(query);
+  await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("");
   await page.getByRole("option", { name: `「${query}」を追加`, exact: true }).click();
   await expect(trigger).toHaveAccessibleName("タグ 仕事, 新規, 調査");
   await page.keyboard.press("Escape");
@@ -191,4 +197,27 @@ test("disclosure opens and closes with the keyboard", async ({ page }) => {
   await checkAccessibility(page);
   await page.keyboard.press("Space");
   await expect(content).toBeHidden();
+});
+
+test("search announces the committed IME result and repeated empty searches", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-searchselect--default");
+  await page.getByRole("button", { name: "表示順 タイトル順" }).click();
+  const search = page.getByRole("combobox", { name: "表示順を検索" });
+  const result = page.getByRole("status", { name: "検索結果" });
+  await search.dispatchEvent("compositionstart");
+  await search.fill("該当なし");
+  await expect(result).toHaveText("");
+  await search.dispatchEvent("compositionend", { data: "該当なし" });
+  await expect(result).toHaveText("結果が見つかりません");
+  await expect(search).toBeFocused();
+  await search.fill("");
+  await expect(result).toHaveText("");
+  await search.fill("該当なし");
+  await expect(result).toHaveText("結果が見つかりません");
+});
+
+test("empty select exposes its initial empty result", async ({ page }) => {
+  await page.goto("/iframe.html?id=primitives-searchselect--empty");
+  await page.getByRole("button", { name: "表示順" }).click();
+  await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("結果が見つかりません");
 });

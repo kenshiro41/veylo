@@ -11,11 +11,13 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .toMatchTextContent(/Beta/);
-  await page.getByLabelText("ページを検索").fill("no match");
-  await expect
-    .element(page.getByRole("navigation", { name: "ページ一覧" }))
-    .toMatchTextContent(/見つかりませんでした/);
-  await page.getByLabelText("ページを検索").fill("");
+  const search = page.getByLabelText("ページを検索");
+  await search.fill("no match");
+  const resultStatus = page.getByRole("navigation", { name: "ページ一覧" }).getByRole("status");
+  await expect.element(resultStatus).toHaveTextContent("見つかりませんでした");
+  await expect.element(search).toHaveFocus();
+  await search.fill("");
+  await expect.element(resultStatus).toHaveTextContent("");
   await page.getByRole("button", { name: "Alphaの子ページを展開", exact: true }).click();
   const allNotes = page.getByRole("button", { name: /すべてのメモ/ });
   const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
@@ -41,6 +43,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await page.getByLabelText("ページタイトル").fill("Renamed Alpha");
   await page.getByRole("button", { name: /^タグ / }).click();
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("work, , new");
+  await expect.element(page.getByRole("status", { name: "検索結果" })).toHaveTextContent("");
   await page.getByRole("option", { name: "「work, , new」を追加", exact: true }).click();
   await page.getByLabelText("ページタイトル").click();
   const favorite = page.getByRole("button", { name: "お気に入りに切り替え", exact: true });
@@ -102,6 +105,18 @@ it("reorders the selected page with click controls while preserving selection", 
   await expect.element(down).toHaveAttribute("aria-disabled", "true");
   await up.click();
   await expect.element(nav).toMatchTextContent(/Alpha.*Gamma/);
+});
+
+it("announces an empty parent search without moving focus", async () => {
+  await workspace();
+  await page.getByRole("button", { name: /^親ページ / }).click();
+  const input = page.getByRole("combobox", { name: "親ページを検索" });
+  const result = page.getByRole("status", { name: "検索結果" });
+  await input.fill("no matching parent");
+  await expect.element(result).toHaveTextContent("結果が見つかりません");
+  await expect.element(input).toHaveFocus();
+  await input.fill("");
+  await expect.element(result).toHaveTextContent("");
 });
 
 it("reorders a filtered child among its siblings and persists the hierarchy", async () => {
