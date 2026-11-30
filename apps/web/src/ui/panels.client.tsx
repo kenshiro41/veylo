@@ -10,8 +10,9 @@ import {
   report,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { type Panel } from "@/ui/panel";
+import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
+import { Notice } from "@/ui/primitives/notice.client";
 import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
@@ -23,27 +24,31 @@ export default function Panels({
   panel,
   close,
   open,
+  finalFocus,
 }: {
   panel: Exclude<Panel, null>;
   close: () => void;
   open: (panel: Panel) => void;
+  finalFocus?: PanelFocus;
 }) {
   if (panel === "import")
     return (
-      <Modal title="Notionからインポート" close={close}>
+      <Modal title="Notionからインポート" close={close} finalFocus={finalFocus}>
         <Suspense fallback={<p>読み込んでいます…</p>}>
           <NotionImportForm close={close} />
         </Suspense>
       </Modal>
     );
-  if (panel === "restore") return <RestoreDialog close={close} />;
-  if (panel === "rotation") return <RevocationRotationPanel close={close} open={open} />;
+  if (panel === "restore") return <RestoreDialog close={close} finalFocus={finalFocus} />;
+  if (panel === "rotation")
+    return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
   if (panel === "delete") return <DeleteDialog close={close} />;
   if (panel === "history") return <PageHistory close={close} />;
   if (panel === "conflicts") return <ConflictsDialog close={close} />;
   return (
     <SettingsPanel
       initialSection={panel === "settings" ? "general" : panel}
+      finalFocus={finalFocus}
       close={close}
       open={open}
     />
@@ -196,11 +201,7 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
           </div>
         ))}
         {status === "loading" && <p>履歴を読み込んでいます…</p>}
-        {status === "error" && (
-          <p role="alert" className={styles.noticeError}>
-            履歴を読み込めませんでした。
-          </p>
-        )}
+        {status === "error" && <Notice variant="error">履歴を読み込めませんでした。</Notice>}
         {status === "ready" && !rows.length && <p>変更履歴はまだありません。</p>}
         {hasMore && (
           <div className={styles.actions}>
@@ -274,11 +275,7 @@ function ConflictsDialog({ close }: { close: () => void }) {
     <Modal title="編集内容を確認" close={close}>
       <p>複数の端末で同じページが編集されました。残す内容を選択してください。</p>
       {status === "loading" && <p>競合を読み込んでいます…</p>}
-      {status === "error" && (
-        <p role="alert" className={styles.noticeError}>
-          競合を読み込めませんでした。
-        </p>
-      )}
+      {status === "error" && <Notice variant="error">競合を読み込めませんでした。</Notice>}
       {status === "ready" && !rows.length && <p>未解決の競合はありません。</p>}
       {rows.map(({ conflict: c, choices }) => (
         <div className={panelStyles.conflictCard} key={c.id}>

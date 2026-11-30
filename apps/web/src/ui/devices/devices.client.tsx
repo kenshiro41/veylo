@@ -26,9 +26,12 @@ import {
   PasskeySettings,
 } from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
+import { Notice } from "@/ui/primitives/notice.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type Device } from "@veylo/shared";
@@ -74,23 +77,17 @@ export default function DeviceSettings({ close }: { close: () => void }) {
     useDeviceSettingsModel(close);
   return (
     <>
-      <div className={styles.banner}>
-        <span className={styles.bannerIcon} aria-hidden="true">
-          <Icon name="cloud" size={24} />
-        </span>
-        <div className={styles.bannerBody}>
-          <h3>端末間同期</h3>
-          <p>
-            {cloud
-              ? approved
-                ? "この端末は承認済みです。"
-                : "この端末は承認待ちです。"
-              : registered
-                ? "同期するにはログインしてください。"
-                : "この端末に保存しています。"}
-          </p>
-        </div>
-      </div>
+      <Banner title="端末間同期" icon={<Icon name="cloud" size={24} />}>
+        <p>
+          {cloud
+            ? approved
+              ? "この端末は承認済みです。"
+              : "この端末は承認待ちです。"
+            : registered
+              ? "同期するにはログインしてください。"
+              : "この端末に保存しています。"}
+        </p>
+      </Banner>
       {!cloud ? (
         <>
           {!registered && <EnableSync busy={busy} perform={perform} />}
@@ -112,7 +109,7 @@ export default function DeviceSettings({ close }: { close: () => void }) {
       ) : (
         <ApprovedDevices close={close} busy={busy} perform={perform} />
       )}
-      {message && <output className={styles.success}>{message}</output>}
+      {message && <Notice variant="success">{message}</Notice>}
     </>
   );
 }
@@ -367,10 +364,7 @@ function ApprovedDevices({
       <p>
         セッションの終了は端末の承認を保持します。端末を失効すると、再ログイン後に再承認が必要です。
       </p>
-      <h3 className={styles.sectionHeading}>
-        <span>登録端末</span>
-        <small className={styles.sectionMeta}>{data.sessionCount}個の有効なセッション</small>
-      </h3>
+      <SectionHeading meta={`${data.sessionCount}個の有効なセッション`}>登録端末</SectionHeading>
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
       {data.devices.some(
         (device) =>

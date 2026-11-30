@@ -8,9 +8,11 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { type Panel } from "@/ui/panel";
+import { type Panel, type PanelFocus } from "@/ui/panel";
+import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { formatVerificationCode } from "@veylo/shared";
 import surface from "@/ui/primitives/surface.module.css";
@@ -48,26 +50,27 @@ export function RevocationRotationNotice({ onReview }: { onReview: () => void })
   const { needsPersonalRotation, workspaces } = useRevocationRotation();
   if (!needsPersonalRotation && !workspaces.length) return null;
   return (
-    <div className={surface.banner}>
-      <div className={surface.bannerBody}>
-        <h3>{needsPersonalRotation ? "端末を失効しました" : "個人保管庫の鍵を更新しました"}</h3>
-        <p>
-          {needsPersonalRotation
-            ? "今後のメモを保護するため、個人保管庫の鍵を更新できます。"
-            : "所有するワークスペースの鍵も更新できます。"}
-        </p>
-      </div>
-      <Button size="sm" label="鍵の更新を確認" onClick={onReview} />
-    </div>
+    <Banner
+      title={needsPersonalRotation ? "端末を失効しました" : "個人保管庫の鍵を更新しました"}
+      action={<Button size="sm" label="鍵の更新を確認" onClick={onReview} />}
+    >
+      <p>
+        {needsPersonalRotation
+          ? "今後のメモを保護するため、個人保管庫の鍵を更新できます。"
+          : "所有するワークスペースの鍵も更新できます。"}
+      </p>
+    </Banner>
   );
 }
 
 export function RevocationRotationPanel({
   close,
   open,
+  finalFocus,
 }: {
   close: () => void;
   open: (panel: Panel) => void;
+  finalFocus?: PanelFocus;
 }) {
   const action = useAsyncAction();
   const { needsPersonalRotation, workspaces } = useRevocationRotation();
@@ -78,14 +81,12 @@ export function RevocationRotationPanel({
     select: () => action.perform(() => switchWorkspace(id), "", showWorkspaceSettings),
   }));
   return (
-    <Modal title="端末失効後の鍵更新" close={close}>
+    <Modal title="端末失効後の鍵更新" close={close} finalFocus={finalFocus}>
       {needsPersonalRotation ? (
         <RotationSettings {...action} />
       ) : (
         <>
-          <h3 className={`${surface.sectionHeading} ${surface.sectionHeadingFirst}`}>
-            所有するワークスペースの鍵を更新
-          </h3>
+          <SectionHeading first>所有するワークスペースの鍵を更新</SectionHeading>
           {rows.length ? (
             <>
               <p>
@@ -155,9 +156,7 @@ export function RotationSettings({
     useRotationSettingsModel({ busy, perform });
   return (
     <>
-      <h3 className={`${surface.sectionHeading} ${surface.sectionHeadingFirst}`}>
-        個人保管庫の鍵をローテーション
-      </h3>
+      <SectionHeading first>個人保管庫の鍵をローテーション</SectionHeading>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
       <Field label="復旧キー">
         <input type="password" value={recoveryKey} onChange={handleChange6} />

@@ -17,17 +17,20 @@ export function Dialog({
   children,
   close,
   dismissible = true,
+  finalFocus,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   dismissible?: boolean;
+  finalFocus?: ComponentProps<typeof AriakitDialog>["finalFocus"];
 }) {
   return (
     <AriakitDialog
       open
       modal
       portal={false}
+      finalFocus={finalFocus}
       onClose={dismissible ? close : undefined}
       hideOnEscape={dismissible ? undefined : false}
       hideOnInteractOutside={dismissible ? undefined : false}

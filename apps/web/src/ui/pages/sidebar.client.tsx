@@ -1,5 +1,5 @@
 import { shallow } from "@tanstack/react-store";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useState } from "react";
 import {
   useVault,
   add,
@@ -10,7 +10,7 @@ import {
 import { run } from "@/ui/hooks/use-async-action";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
 import { PageTree } from "@/ui/pages/page-tree.client";
-import { type Panel } from "@/ui/panel";
+import { type SidebarPanel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { SearchSelect } from "@/ui/primitives/select.client";
@@ -19,17 +19,13 @@ import { type Item } from "@veylo/core";
 import { version as appVersion } from "../../../../../package.json";
 import styles from "@/ui/pages/sidebar.module.css";
 
+type ButtonClick = NonNullable<ComponentProps<"button">["onClick"]>;
+
 const lock = () => run(lockVault);
 const createPage = () => run(() => add());
 const changeWorkspace: ComponentProps<typeof SearchSelect>["onChange"] = (value) =>
   run(() => switchWorkspace(value));
-function useSidebarModel({
-  choose,
-  panel,
-}: {
-  choose: (item: Item) => void;
-  panel: (panel: Panel) => void;
-}) {
+function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; panel: SidebarPanel }) {
   const readOnly = useVault(isWorkspaceReadOnly);
   const shared = useVault((state) =>
     Boolean(state.workspaces.find((w) => w.id === state.workspaceId)?.access),
@@ -37,7 +33,7 @@ function useSidebarModel({
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState(false);
   const [tag, setTag] = useState("");
-  const openWorkspaces = () => panel("workspaces");
+  const openWorkspaces: ButtonClick = (event) => panel("workspaces", event.currentTarget);
   const updateQuery: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setQuery(e.target.value);
   const showAllPages = () => {
@@ -46,8 +42,8 @@ function useSidebarModel({
     setQuery("");
   };
   const toggleFavorites = () => setFavorites(!favorites);
-  const openImport = () => panel("import");
-  const openSettings = () => panel("settings");
+  const openImport: ButtonClick = (event) => panel("import", event.currentTarget);
+  const openSettings: ButtonClick = (event) => panel("settings", event.currentTarget);
   return {
     shared,
     readOnly,
@@ -66,10 +62,11 @@ function useSidebarModel({
 }
 type SidebarProps = {
   choose: (item: Item) => void;
-  panel: (panel: Panel) => void;
+  panel: SidebarPanel;
   dark: boolean;
   toggleDark: () => void;
   children: ReactNode;
+  settingsRef?: RefObject<HTMLButtonElement | null>;
 };
 function PageCount() {
   const count = useVault((state) => state.items.length);
@@ -108,7 +105,7 @@ function SidebarNav({
     </nav>
   );
 }
-function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
+function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: SidebarProps) {
   const {
     readOnly,
     shared,
@@ -175,7 +172,12 @@ function Sidebar({ choose, panel, dark, toggleDark, children }: SidebarProps) {
         )}
       </div>
       <SidebarTags tag={tag} setTag={setTag} />
-      <SidebarFooter openSettings={openSettings} dark={dark} toggleDark={toggleDark} />
+      <SidebarFooter
+        openSettings={openSettings}
+        dark={dark}
+        toggleDark={toggleDark}
+        settingsRef={settingsRef}
+      />
     </>
   );
 }
@@ -234,7 +236,7 @@ function WorkspacePicker({
   openWorkspaces,
   children,
 }: {
-  openWorkspaces: () => void;
+  openWorkspaces: ButtonClick;
   children: ReactNode;
 }) {
   const state = useVault(
@@ -269,7 +271,7 @@ function SidebarHeader({
   updateQuery,
   children,
 }: {
-  openWorkspaces: () => void;
+  openWorkspaces: ButtonClick;
   query: string;
   updateQuery: NonNullable<ComponentProps<"input">["onChange"]>;
   children: ReactNode;
@@ -293,14 +295,21 @@ function SidebarFooter({
   openSettings,
   dark,
   toggleDark,
+  settingsRef,
 }: {
-  openSettings: () => void;
+  openSettings: ButtonClick;
   dark: boolean;
   toggleDark: () => void;
+  settingsRef?: RefObject<HTMLButtonElement | null>;
 }) {
   return (
     <div className={styles.bottom} data-testid="sidebar-bottom">
-      <button type="button" className={styles.footerAction} onClick={openSettings}>
+      <button
+        ref={settingsRef}
+        type="button"
+        className={styles.footerAction}
+        onClick={openSettings}
+      >
         <Icon name="settings" size={15} />
         設定とセキュリティ
       </button>

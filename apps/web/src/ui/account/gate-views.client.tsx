@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Brand } from "@/ui/brand.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
+import { Notice } from "@/ui/primitives/notice.client";
 import styles from "@/ui/account/gate.module.css";
-import surface from "@/ui/primitives/surface.module.css";
 
 export function GateHeader() {
   return (
@@ -92,7 +92,7 @@ export function GateChoice({
         />
         <Button label="この端末だけで使う" width="100%" onClick={chooseLocal} />
       </div>
-      {!online && <p className={surface.notice}>同期の設定にはインターネット接続が必要です。</p>}
+      {!online && <Notice>同期の設定にはインターネット接続が必要です。</Notice>}
     </>
   );
 }

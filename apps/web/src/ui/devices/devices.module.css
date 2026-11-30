@@ -87,9 +87,11 @@
 }
 
 .pendingOption {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  align-items: center;
+  cursor: pointer;
   text-align: left;
   padding: var(--space-3);
   border: var(--border-width) solid var(--line);
@@ -102,18 +104,33 @@
   background: var(--hover);
 }
 
-.pendingOptionActive {
+.pendingOption:has(input:checked) {
   border-color: var(--accent);
   background: var(--wash);
 }
 
+.pendingOption input {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.pendingOption strong,
+.pendingOption small {
+  grid-column: 1;
+  overflow-wrap: anywhere;
+}
+
 .pendingOption strong {
+  grid-row: 1;
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink);
 }
 
 .pendingOption small {
+  grid-row: 2;
   font-size: var(--text-xs);
   color: var(--muted);
 }
