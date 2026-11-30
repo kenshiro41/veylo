@@ -2,11 +2,14 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
+import { Dialog } from "@/ui/primitives/dialog.client";
 import { api } from "@veylo/api-client";
 import { jsonBody } from "../../../../../tests/fixtures/http";
+import css from "@/styles.css?inline";
 let root: Root;
+let stylesheet: HTMLStyleElement;
 let container: HTMLDivElement;
 let callbacks: Parameters<NonNullable<Window["turnstile"]>["render"]>[1];
 const render = vi.fn(
@@ -17,6 +20,9 @@ const render = vi.fn(
 );
 const remove = vi.fn();
 beforeEach(() => {
+  stylesheet = document.createElement("style");
+  stylesheet.textContent = css;
+  document.head.append(stylesheet);
   render.mockClear();
   remove.mockClear();
   vi.stubGlobal("turnstile", { render, remove });
@@ -28,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
+  stylesheet.remove();
   vi.unstubAllGlobals();
 });
 it("shares one verification between concurrent cloud requests and removes the widget", async () => {
@@ -62,6 +69,51 @@ it("allows cancelling the verification without retrying the protected request", 
   await rejected;
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+it.each(["click", "Escape"] as const)(
+  "dismisses a safety challenge over an existing dialog using %s and returns focus",
+  async (dismiss) => {
+    const action = vi.fn();
+    const close = vi.fn();
+    flushSync(() =>
+      root.render(
+        createElement(
+          TurnstileChallenge,
+          null,
+          createElement(
+            Dialog,
+            { title: "設定", close },
+            createElement("button", { onClick: action }, "設定を変更"),
+          ),
+        ),
+      ),
+    );
+    const trigger = page.getByRole("button", { name: "設定を変更" });
+    await trigger.click();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
+      ),
+    );
+    const rejected = expect(api.v1.turnstile.status()).rejects.toThrow("中止");
+    const challenge = page.getByRole("dialog", { name: "安全確認" });
+    await expect.element(challenge).toBeVisible();
+    const cancel = challenge.getByRole("button", { name: "安全確認を中止", exact: true });
+    await expect.element(cancel).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    expect(challenge.element().contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(challenge.element().contains(document.activeElement)).toBe(true);
+    if (dismiss === "click") await cancel.click();
+    else await userEvent.keyboard("{Escape}");
+    await rejected;
+    await expect.element(challenge).not.toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
+    await expect.element(trigger).toHaveFocus();
+    await trigger.click();
+    expect(action).toHaveBeenCalledTimes(2);
+  },
+);
 it("rejects a widget initialization failure without running the protected operation", async () => {
   render.mockImplementationOnce(() => {
     throw new Error("widget unavailable");
