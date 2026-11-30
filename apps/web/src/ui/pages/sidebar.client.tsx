@@ -122,10 +122,7 @@ function SidebarPageHeading({
       {favorites ? (
         <span>お気に入り</span>
       ) : (
-        <IconTooltip
-          name="lock"
-          label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
-        />
+        <IconTooltip name="lock" label={shared ? "ワークスペースの参加者に共有" : "プライベート"} />
       )}
       {!readOnly && (
         <div className={styles.sectionActions}>
