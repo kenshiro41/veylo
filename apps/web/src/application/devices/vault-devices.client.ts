@@ -4,7 +4,10 @@ import {
   reauthenticate,
   withSessionChange,
 } from "@/application/account/passkeys.client";
-import { approvalConfirmation, type OobAuthorization } from "@/application/devices/device-approval.client";
+import {
+  approvalConfirmation,
+  type OobAuthorization,
+} from "@/application/devices/device-approval.client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,

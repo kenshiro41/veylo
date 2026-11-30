@@ -50,7 +50,13 @@ function useApprovalReview(payload: OobApprovalPayload) {
   return { target, busy, message, approve };
 }
 
-export function OobApprovalReview({ payload, close }: { payload: OobApprovalPayload; close: () => void }) {
+export function OobApprovalReview({
+  payload,
+  close,
+}: {
+  payload: OobApprovalPayload;
+  close: () => void;
+}) {
   const { target, busy, message, approve } = useApprovalReview(payload);
   if (message) return <Notice variant="success">{message}</Notice>;
   return (

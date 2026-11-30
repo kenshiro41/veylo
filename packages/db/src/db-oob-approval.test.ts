@@ -18,17 +18,34 @@ async function fixture() {
   const id = crypto.randomUUID();
   const approver = new D1AccountRepository(d1, user.sessionHash, 300_000);
   await approver.enrollDeviceKey(userId, user.deviceId, {
-    signPublicKey: pub, encryptPublicKey: pub, keyFingerprint: fingerprint,
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fingerprint,
   });
   await accounts.addDevice({
-    id: deviceId, userId, tokenHash: crypto.randomUUID(), name: "target",
-    status: "pending", createdAt: Date.now(), lastSeenAt: Date.now(),
-    signPublicKey: pub, encryptPublicKey: pub, keyFingerprint: fingerprint,
+    id: deviceId,
+    userId,
+    tokenHash: crypto.randomUUID(),
+    name: "target",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+    keyFingerprint: fingerprint,
   });
-  await accounts.startPasskeySession({
-    id, userId, deviceId, expiresAt: Date.now() + 600_000,
-    reauthAt: Date.now(), createdAt: Date.now(),
-  }, user.credential.id, "pending");
+  await accounts.startPasskeySession(
+    {
+      id,
+      userId,
+      deviceId,
+      expiresAt: Date.now() + 600_000,
+      reauthAt: Date.now(),
+      createdAt: Date.now(),
+    },
+    user.credential.id,
+    "pending",
+  );
   const session = { id, userId, deviceId };
   const target = new D1AccountRepository(d1, id);
   return { user, session, target, approver };
@@ -36,15 +53,26 @@ async function fixture() {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-function registration(f: Fixture, id: string, previousRequestId: string | null): OobApprovalRegistration {
+function registration(
+  f: Fixture,
+  id: string,
+  previousRequestId: string | null,
+): OobApprovalRegistration {
   const { userId, deviceId } = f.session;
   const issuedAt = Date.now();
   return {
     previousRequestId,
     request: {
-      version: 2, method: "oob", requestId: id, userId, targetDeviceId: deviceId,
-      targetSignPublicKey: pub, targetEncryptPublicKey: pub, targetFingerprint: fingerprint,
-      issuedAt, expiresAt: issuedAt + 300_000,
+      version: 2,
+      method: "oob",
+      requestId: id,
+      userId,
+      targetDeviceId: deviceId,
+      targetSignPublicKey: pub,
+      targetEncryptPublicKey: pub,
+      targetFingerprint: fingerprint,
+      issuedAt,
+      expiresAt: issuedAt + 300_000,
     },
     requestMac,
     deviceProof: { deviceId, signPublicKey: pub, encryptPublicKey: pub, signature: "C".repeat(86) },
@@ -53,15 +81,28 @@ function registration(f: Fixture, id: string, previousRequestId: string | null):
 
 function approval(f: Fixture, id: string, renewApproval = false) {
   const grant: DeviceKeyGrant = {
-    id: crypto.randomUUID(), targetDeviceId: f.session.deviceId, approverDeviceId: f.user.deviceId,
-    approverKind: "device", accessKeyVersion: 1, ephemeralPublicKey: pub,
+    id: crypto.randomUUID(),
+    targetDeviceId: f.session.deviceId,
+    approverDeviceId: f.user.deviceId,
+    approverKind: "device",
+    accessKeyVersion: 1,
+    ephemeralPublicKey: pub,
     wrappedKey: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
-    signature: "C".repeat(86), createdAt: Date.now(),
+    signature: "C".repeat(86),
+    createdAt: Date.now(),
   };
   return {
-    approverDeviceId: f.user.deviceId, targetKeyFingerprint: fingerprint,
-    expectedAccessKeyVersion: 1, renewApproval, grant,
-    oob: { requestId: id, confirmationMac: requestMac, approverEncryptPublicKey: pub, bundleVersion: 1 },
+    approverDeviceId: f.user.deviceId,
+    targetKeyFingerprint: fingerprint,
+    expectedAccessKeyVersion: 1,
+    renewApproval,
+    grant,
+    oob: {
+      requestId: id,
+      confirmationMac: requestMac,
+      approverEncryptPublicKey: pub,
+      bundleVersion: 1,
+    },
   };
 }
 
@@ -74,7 +115,12 @@ it("commits one QR/link request with a single grant and resumes receipt reads af
   expect(await target.registerApprovalRequest(session, registration(f, id, null))).toBe(true);
   expect(await approver.approvalRequest(userId, id)).toMatchObject({ approved: false });
   expect(await approver.approveDevice(userId, deviceId, { ...body, oob: undefined })).toBe(false);
-  expect(await approver.approveDevice(userId, deviceId, { ...body, oob: { ...body.oob, bundleVersion: 2 } })).toBe(false);
+  expect(
+    await approver.approveDevice(userId, deviceId, {
+      ...body,
+      oob: { ...body.oob, bundleVersion: 2 },
+    }),
+  ).toBe(false);
   const results = await Promise.all([
     approver.approveDevice(userId, deviceId, body),
     approver.approveDevice(userId, deviceId, approval(f, id)),
@@ -100,7 +146,9 @@ it("reissues an approved but unverified target and invalidates old receipts and 
   expect(await target.registerApprovalRequest(session, registration(f, second, null))).toBe(false);
   expect(await target.registerApprovalRequest(session, registration(f, second, first))).toBe(true);
   expect(await target.approvalReceipt(session, first)).toBeUndefined();
-  expect(await target.getDeviceGrant(userId, deviceId)).toMatchObject({ grant: { id: original.grant.id } });
+  expect(await target.getDeviceGrant(userId, deviceId)).toMatchObject({
+    grant: { id: original.grant.id },
+  });
   expect(await approver.approveDevice(userId, deviceId, approval(f, first, true))).toBe(false);
   expect(await approver.approveDevice(userId, deviceId, approval(f, second, true))).toBe(true);
   expect(await target.approvalReceipt(session, second)).toBeDefined();
@@ -118,7 +166,9 @@ it("rejects stale target sessions, expired requests, substituted keys and grants
   wrong.request.targetEncryptPublicKey = "Z".repeat(64);
   expect(await target.registerApprovalRequest(session, wrong)).toBe(false);
   expect(await target.registerApprovalRequest(session, registration(f, id, null))).toBe(true);
-  await database(d1).update(schema.deviceApprovalRequests).set({ expiresAt: Date.now() - 1 })
+  await database(d1)
+    .update(schema.deviceApprovalRequests)
+    .set({ expiresAt: Date.now() - 1 })
     .where(eq(schema.deviceApprovalRequests.requestId, id));
   expect(await approver.approveDevice(userId, deviceId, approval(f, id))).toBe(false);
   const next = requestId("H");
