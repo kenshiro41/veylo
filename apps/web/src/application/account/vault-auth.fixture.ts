@@ -1,11 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
 import { passkey } from "@/application/account/passkey-mock";
-import {
-  activeStore,
-  openAccountStore,
-  openVault,
-  useVault,
-} from "@/application/vault.client";
+import { activeStore, openAccountStore, openVault, useVault } from "@/application/vault.client";
 import { generateRecoveryKey, setupVault } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
