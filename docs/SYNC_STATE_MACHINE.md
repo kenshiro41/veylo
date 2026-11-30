@@ -86,14 +86,14 @@ stateDiagram-v2
   Aborted --> Idle : "resetSyncQueue()"
 ```
 
-| 状態 / 遷移元 | 条件                                                | 遷移先             | 動作・不変条件                                                                                   |
-| ------------- | --------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
-| `Idle`        | `syncNow()` / `syncInBackground()` / `request()`    | `Running`          | タブ内で単一の `syncPromise` を共有                                                              |
-| `Running`     | `changingWorkspace` 中に同期要求が到着              | `DeferredSwitch`   | 要求を破棄せず `pendingSyncVaultIds` へ保持し、ワークスペース切替完了後に再実行                  |
-| `Running`     | 反復中に Socket 更新や `request({ push })` が到着   | `Coalesced`        | `absorbSocketUpdates()` により完了済み同期を重複実行せず、未完了更新のみ次反復へ合流             |
-| `Running`     | `lockVault()` / 別アカウント切替 / `lockEpoch` 変化 | `Aborted`          | 例外（`"ロック"` 等）または未コミット中断。`publishSyncResult` は古い結果を状態・UI に反映しない |
-| `Running`     | `KEY_REFRESH_REQUIRED` / メタデータ 422             | `Running` (再試行) | 鍵リフレッシュ後に元の `SyncWork`（`hydrate` / `page` / `push` / `updates`）を保持したまま再試行 |
-| `Running`     | バックグラウンドでの一時的通信障害                  | `Retrying`         | `syncStatus: "error"` として再試行タイマーを予約。`syncNow()` からはエラーを呼び出し元へ伝播     |
+| 状態 / 遷移元 | 条件                                                | 遷移先             | 動作・不変条件                                                                                            |
+| ------------- | --------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------- |
+| `Idle`        | `syncNow()` / `syncInBackground()` / `request()`    | `Running`          | タブ内で単一の `syncPromise` を共有                                                                       |
+| `Running`     | `changingWorkspace` 中に同期要求が到着              | `DeferredSwitch`   | 要求を破棄せず `pendingSyncVaultIds` へ保持し、ワークスペース切替完了後に再実行                           |
+| `Running`     | 反復中に Socket 更新や `request({ push })` が到着   | `Coalesced`        | `absorbSocketUpdates()` により完了済み同期を重複実行せず、未完了更新のみ次反復へ合流                      |
+| `Running`     | `lockVault()` / 別アカウント切替 / `lockEpoch` 変化 | `Aborted`          | 例外（`"ロック"` 等）または未コミット中断。`publishSyncResult` は古い結果を状態・UI に反映しない          |
+| `Running`     | `KEY_REFRESH_REQUIRED` / メタデータ 422             | `Running` (再試行) | 鍵リフレッシュ後に元の `SyncWork`（`hydrate` / `page` / `push` / `updates`）を保持したまま再試行          |
+| `Running`     | バックグラウンドでの一時的通信障害                  | `Retrying`         | `syncStatus: "同期を再試行します"` として再試行タイマーを予約。`syncNow()` からはエラーを呼び出し元へ伝播 |
 
 ### 2.3 受信適用・競合復旧・鍵更新
 

@@ -129,7 +129,7 @@ function RegisteredPasskeys() {
   if (!rows)
     return (
       <div className={styles.actions}>
-        <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />
+        <Button label="登録済みパスキーを表示" onClick={load} busy={busy} />
       </div>
     );
   return <PasskeyList rows={rows} busy={busy} />;
@@ -205,7 +205,7 @@ export function PasskeySettings({
             <RecoveryConfirmation
               label="このパスキーで解除できるようにする"
               action={migrateToPasskey}
-              success="パスキーで解除できます"
+              success="パスキーで保管庫を解除できるようになりました"
             />
           </Disclosure>
         </>
@@ -224,7 +224,7 @@ export function PasskeyMigration() {
     <RecoveryConfirmation
       label="パスキーだけで開けるようにする"
       action={migrateToPasskey}
-      success="パスキーで解除できます"
+      success="パスキーで保管庫を解除できるようになりました"
     />
   );
 }
@@ -309,7 +309,7 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
           onChange={model.changeRecoveryKey}
           disabled={isBusy}
         />
-        <Button label="予備のパスキーを追加" type="submit" busy={isBusy} />
+        <Button label="予備のパスキーを登録" type="submit" busy={isBusy} />
         {model.message && <Notice variant="success">{model.message}</Notice>}
       </form>
       {!model.rows ? (

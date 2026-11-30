@@ -64,7 +64,7 @@ it("shows the release version and fetches device data only when device settings 
   await expect.element(page.getByRole("heading", { name: "現在のワークスペース" })).toBeVisible();
   expect(deviceRequests()).toEqual([]);
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
-  await expect.element(page.getByText("1個の有効なセッション")).toBeVisible();
+  await expect.element(page.getByText("有効なセッション 1件")).toBeVisible();
   expect(deviceRequests()).toEqual(["/api/devices", "/api/sessions"]);
 });
 it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navigation", async () => {

@@ -145,8 +145,8 @@ export function WorkspaceSharing({
       <Button label="メンバー一覧を更新" disabled={!connected || busy} onClick={reload} />
       <SectionHeading>共有を停止</SectionHeading>
       <p>
-        自分以外の全員と未使用の招待を失効し、今後の編集に使う鍵を更新します。
-        必要な人は新しいリンクで再招待してください。取得済みの平文や過去の鍵は回収できません。
+        自分以外の全メンバーと未使用の招待を失効し、今後の編集に使う鍵を更新します。
+        必要なメンバーは新しいリンクで再招待してください。すでに取得された内容や過去の鍵は回収できません。
       </p>
       <Button
         label="全員への共有を停止して鍵を更新"

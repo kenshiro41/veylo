@@ -10,15 +10,15 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 
 ## 暗号形式 v1
 
-| 用途          | 方式                                                                                            |
-| ------------- | ----------------------------------------------------------------------------------------------- |
-| VAK           | 保管庫単位の CSPRNG 256-bit 鍵（現行・過去 VMK をラップ。PRF HKDF / 復旧キー / Grant で保護）   |
-| Passkey / KEK | WebAuthn PRF 32 bytes から用途別 info 付きの HKDF-SHA-256 で AES-256-GCM ラップ鍵を導出         |
-| VMK           | `notes` Vault 用に CSPRNG で生成した 32 bytes                                                   |
-| Item Key      | リビジョンごとに新しく生成する 32 bytes                                                         |
-| 暗号 / ラップ | AES-256-GCM、IV 12 bytes、tag 128 bits、用途別 AAD                                              |
-| 復旧キー      | CSPRNG 32 bytes、base64url。独立した鍵で VAK（および旧データの VMK）をラップ                    |
-| 旧形式読込    | 旧 `kdf !== null` 保管庫・バックアップは 256-bit 復旧キー経由の一度きりの移行・復元でのみ読込可 |
+| 用途          | 方式                                                                                                |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| VAK           | 保管庫単位の CSPRNG 256-bit 鍵（現行・過去 VMK をラップ。PRF HKDF / 復旧キー / Grant で保護）       |
+| Passkey / KEK | WebAuthn PRF 32 bytes から用途別 info 付きの HKDF-SHA-256 で AES-256-GCM ラップ鍵を導出             |
+| VMK           | `notes` Vault 用に CSPRNG で生成した 32 bytes                                                       |
+| Item Key      | リビジョンごとに新しく生成する 32 bytes                                                             |
+| 暗号 / ラップ | AES-256-GCM、IV 12 bytes、tag 128 bits、用途別 AAD                                                  |
+| 復旧キー      | CSPRNG 32 bytes、base64url。独立した鍵で VAK（および旧データの VMK）をラップ                        |
+| 旧形式読込    | 旧 `kdf !== null` 保管庫・バックアップは 256-bit 復旧キー経由の一度きりの移行・復元でのみ読み込み可 |
 
 ### エンベロープ・AAD・圧縮・メモリ管理
 
@@ -70,7 +70,7 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 - **WebAuthn**: challenge は 256-bit 乱数相当、有効期間 5 分、用途とユーザー / セッションに束縛し、verify 前に `DELETE RETURNING` で 1 回のみ消費します。署名・RP ID・正確な Origin・User Verification・credential counter（CAS 競合検出）を SimpleWebAuthn で検証します。
 - **セッションと端末 Cookie**: 独立した 256-bit 乱数で、DB には SHA-256 ハッシュのみ保存します。HTTPS では `__Host-`、`Secure`、`HttpOnly`、`SameSite=Strict`、`Path=/` を付与します（`localhost` の HTTP 開発時のみ `Secure` / `__Host-` を外す）。セッションは 7 日間、端末認識は 1 年間有効です。`veylo_device` Cookie は最大 16 アカウント分の独立トークンを `.` 区切りで保持してアクティブアカウントを index 0 へ配置し、特定アカウントの端末失効・拒否・整理で他アカウントのトークンを巻き添え削除しません。
 - **再認証**: 重要な鍵更新・端末操作・予備パスキー登録はサーバー側で 5 分以内の Passkey 再認証を要求し、UI は操作の実行時に再認証を行います。バックアップ書き出し・復元には 256-bit 復旧キーが必要です（旧 Argon2id 形式バックアップの読み込みも復旧キーによる一度きりの移行復元のみ受け付けます。詳細は [AUTHENTICATION.md](AUTHENTICATION.md)）。
-- **マルチアカウント分離とログアウト**: ローカル永続データはアカウント / ローカル保管庫単位の IndexedDB `veylo-account-<accountId>` へ分離し、`localStorage` レジストリ `veylo-accounts-v1` には最小限の非機密メタデータのみ保持します。`logout()` は未保存編集の暗号化保存（失敗時は中止）後にサーバーセッションを終了し、メモリ上の鍵・`sealedVak`・`Y.Doc`・Blob URL・TanStack Store / QueryCache を破棄して対象 DB を閉じます（暗号化済みキャッシュ・outbox・履歴・カーソル・端末鍵は当該 IndexedDB 内に保持）。サーバーログアウト未確定時は `pendingLogoutAccountId` によるフェイルクローズで旧セッション復元や別アカウント切替を禁止します。暗号化データの消去はアクティブアカウントのみを削除する `deleteLocalData()` で行います。
+- **マルチアカウント分離とログアウト**: ローカル永続データはアカウント / ローカル保管庫単位の IndexedDB `veylo-account-<accountId>` へ分離し、`localStorage` レジストリ `veylo-accounts-v1` には最小限の非機密メタデータのみ保持します。`logout()` は未保存編集の暗号化保存（失敗時は中止）後にサーバーセッションを終了し、メモリ上の鍵・`sealedVak`・`Y.Doc`・Blob URL・TanStack Store / QueryCache を破棄して対象 DB を閉じます（暗号化済みキャッシュ・outbox・履歴・カーソル・端末鍵は当該 IndexedDB 内に保持）。サーバーログアウト未確定時は `pendingLogoutAccountId` によるフェイルクローズで旧セッション復元や別アカウントへの切り替えを禁止します。暗号化データの消去はアクティブアカウントのみを削除する `deleteLocalData()` で行います。
 - **端末承認・`deviceProof`・2 要素復旧**: 新しいブラウザは Passkey 認証後も `pending` となり、承認済み端末の承認または 2 要素復旧まで保護 API へアクセスできません。承認リンクはアカウント ID・端末 ID・公開鍵フィンガープリント・端末内 CSPRNG の 32 バイト乱数を含み、承認端末が `deviceBindingTranscript` でフィンガープリントを再計算・照合し、再認証後に一時 ECDH + HKDF-SHA-256 + AES-GCM で 256-bit VAK をラップして `deviceGrantSignTranscript` に ECDSA 署名します。D1 は端末承認状態・フィンガープリント・承認者セッション・VAK 世代の条件下で状態と Grant を原子的に更新します（再照合を明示した承認リクエストでは既承認端末の Grant 更新可）。Grant 取得には承認済み再認証セッションと対象端末の `deviceProof` が必要です。全端末喪失時の 2 要素復旧（`/api/devices/recover/verify`）では、直近 5 分以内の Passkey 再認証を伴う `pending` セッション・新端末の `deviceProof`・256-bit 復旧キーから HKDF 導出した Ed25519 秘密鍵による署名（`recoveryPublicKey` で検証）のすべてを必須とし、必要に応じた他端末・他セッション・他鍵共有の一括失効を同一トランザクションで確定します。この過程で秘密の復旧キーや VAK の平文をサーバーへ送信することはありません（手順詳細は [AUTHENTICATION.md](AUTHENTICATION.md#端末失効vak-ローテーション2-要素復旧)）。
 - **端末失効・Passkey 失効・全セッション終了**: 失効は全保護エンドポイント・WebSocket で検証し、該当端末のセッションと `device_key_grants` を即座に削除します。承認済み端末失効時は `DEVICE_REVOKED`（`1008` / `401`）で単純な `SESSION_EXPIRED` と区別し、正規クライアントが `lockVault()` でメモリ上の鍵・平文を破棄します（通常のセッション終了・全セッション終了・単純な期限切れではローカル編集継続契約に従いクラウドセッションのみ終了）。失効・拒否済み Cookie での再ログイン時は旧 Cookie を無効化して新しい `pending` 端末を発行します。最後の承認済み端末の単独失効は DB 条件で拒否し、Passkey 失効は削除前に 2 個以上あり削除後も最低 1 個が残る場合に許可し（PRF ラップが 0 個になる場合も含む）、該当 credential 作成セッション（および移行前 `credential_id IS NULL` セッション）のみ終了します。全セッション終了は承認済み端末と直近再認証を要求し、対象アカウントのセッションのみ削除します。他者の共有ワークスペース招待と自身の別端末ログインは UI と所有者検証（`ownerId === bundle.id` の拒否）で分離します。
 
@@ -105,7 +105,7 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 ### ネットワーク・ヘッダー・API 境界
 
 - **変更 API**: 正確な Origin、`X-Veylo-Request: 1`、JSON `Content-Type` を要求します。CORS は開放しません。`SameSite=Strict` に加え、ヘッダーと Origin を検証します。
-- **Workspace WebSocket**: 正確な Origin、HttpOnly セッション Cookie、承認済み端末、共有権限を照合します。履歴取得は読取認可と同一 D1 スナップショットで行い、ページ版追記は有効端末セッション・所有者または `editor`・現行鍵世代・CAS を単一 D1 文で検証します。再送も現在の書き込み認可を照合してから対応イベントを返します。配信時は購読ページで絞った宛先を再認可し、60 秒ごとの照合でもセッションと権限を確認します。Hibernation attachment にセッションハッシュ・期限（`sessionExpiresAt`）・ページ ID を保持し、期限切れ・ログアウト・失効時は `1008 SESSION_EXPIRED` で切断します。各フレームにサイズ制限とセッション単位レート制限を適用します。Turnstile は未認証の登録・ログインおよび匿名 API 要求（`/api/me` を除く）に適用し、有効な認証済みセッションの通常データ API・同期・WebSocket では再要求しません。
+- **Workspace WebSocket**: 正確な Origin、HttpOnly セッション Cookie、承認済み端末、共有権限を照合します。履歴取得は読み取り認可と同一 D1 スナップショットで行い、ページ版追記は有効端末セッション・所有者または `editor`・現行鍵世代・CAS を単一 D1 文で検証します。再送も現在の書き込み認可を照合してから対応イベントを返します。配信時は購読ページで絞った宛先を再認可し、60 秒ごとの照合でもセッションと権限を確認します。Hibernation attachment にセッションハッシュ・期限（`sessionExpiresAt`）・ページ ID を保持し、期限切れ・ログアウト・失効時は `1008 SESSION_EXPIRED` で切断します。各フレームにサイズ制限とセッション単位レート制限を適用します。Turnstile は未認証の登録・ログインおよび匿名 API 要求（`/api/me` を除く）に適用し、有効な認証済みセッションの通常データ API・同期・WebSocket では再要求しません。
 - **一覧用暗号文の検証**: 一覧用暗号文の AES-GCM AAD は Vault・ページ ID・鍵世代・削除状態を含みます。本文側では従来の CRDT 検証に加え、復号した一覧と本文の属性一致を検証します。隔離した暗号文と受領位置は、利用可能な本文や確認済みリビジョンと区別して永続化します。
 - **セキュリティヘッダー・ログ**: HSTS（HTTPS 本番）、`nosniff`、`no-referrer`、`frame-ancestors 'none'`、`object-src 'none'`、`base-uri 'none'`。API は `no-store`。API / WebSocket のエラー・同期ログおよびフロントエンドの PostHog 例外監視は、固定の許可リストコード・操作名・アプリバージョン・環境・ランダムな相関 ID・安全なバンドル内スタック位置情報のみを記録し、任意の `error.message` / 生スタック / `cause`、SQL と引数、Cookie / token / ユーザー・ページ・セッション ID / 暗号文 / 平文メモは送信・出力しません（`observability.redact_query_string: true`、Session Replay / Autocapture / Person Profile / 永続ストレージ無効。詳細は [OBSERVABILITY.md](OBSERVABILITY.md#1-セキュリティプライバシー境界ゼロ知識不変条件)）。
 - **レート制限・入力検証**: 認証系 20 件/分、その他 API 300 件/分の Cloudflare Rate Limiting（binding 欠落時は fail closed、実 IP ヘッダーをキーとする）。全入力を Valibot で検証し、Repository クエリに所有者条件を含めます。R2 は所有者名前空間に固定し、Drizzle のバインドパラメータを使用します。
@@ -151,6 +151,6 @@ Issue #9 の監査に基づき、DOM 描画経路・CSP / Trusted Types・非 ex
 
 ## 検証と旧データ互換
 
-- **自動検証**: Web Crypto / VAK・PRF HKDF ラップ / ローカル WebAuthn 署名検証 / 厳格条件付きオフライン PRF 解除 / recovery / rotation / 改ざん / backup・旧形式移行を Vitest + Chromium で検証します。実 IndexedDB を使った同期・応答消失後再試行・送信中編集・競合・カーソル / revision replay を検証し、Playwright の仮想認証器でローカル及び同期保管庫の Passkey 操作・端末承認・失効・認可・CSRF・UI・本番 PWA オフライン再読み込みを検証します。
+- **自動検証**: Web Crypto / VAK・PRF HKDF ラップ / ローカル WebAuthn 署名検証 / 厳格条件付きオフライン PRF 解除 / recovery / rotation / 改ざん / backup・旧形式移行を Vitest + Chromium で検証します。実 IndexedDB を使った同期・応答消失後再試行・送信中編集・競合・カーソル / revision replay を検証し、Playwright の仮想認証器でローカルおよび同期保管庫の Passkey 操作・端末承認・失効・認可・CSRF・UI・本番 PWA オフライン再読み込みを検証します。
 - **依存監査と公開前要件**: `bun audit` は実行日時点の既知アドバイザリ確認であり、未知脆弱性や暗号設計の安全性証明ではありません。Drizzle Kit の古い間接 `esbuild` は修正版 `0.28.2` へ統一し、マスターパスワード用の `hash-wasm` および `@zxcvbn-ts/*` は削除しています。実機 Passkey・複数ブラウザ・Cloudflare 本番設定の検証と独立レビューは公開前に別途必要です。
 - **旧パスワード管理データ互換**: 旧パスワード管理機能の鍵と暗号文は既存バックアップの復旧キー経由での読み込み・Passkey-First 移行に限って互換性を保持します。旧 Vault の削除・再解釈や旧アイテムのメモ表示は行いません（移行前に複製済みの旧暗号文・バックアップへは遡及適用しません）。

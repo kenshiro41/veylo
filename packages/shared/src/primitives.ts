@@ -14,10 +14,13 @@ const hasForbiddenDisplayNameChar = (value: string) => forbiddenDisplayNamePatte
 
 export const accountDisplayNameSchema = v.pipe(
   v.string(),
-  v.check((value) => !hasForbiddenDisplayNameChar(value), "ユーザー名に制御文字は使用できません"),
+  v.check(
+    (value) => !hasForbiddenDisplayNameChar(value),
+    "アカウント表示名に制御文字は使用できません",
+  ),
   v.trim(),
-  v.minLength(1, "ユーザー名を入力してください"),
-  v.maxLength(MAX_ACCOUNT_DISPLAY_NAME_LENGTH, "ユーザー名は64文字以内にしてください"),
+  v.minLength(1, "アカウント表示名を入力してください"),
+  v.maxLength(MAX_ACCOUNT_DISPLAY_NAME_LENGTH, "アカウント表示名は64文字以内にしてください"),
 );
 
 export const idSchema = v.pipe(

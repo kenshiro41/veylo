@@ -49,7 +49,7 @@ export default function RestoreDialog({
   return (
     <Modal title="暗号化バックアップから復元" close={close} finalFocus={finalFocus}>
       <p>
-        バックアップを検証し、まだ存在しないアイテムを追加します。現在の編集内容は保持されます。
+        バックアップを検証し、この端末にないページや添付ファイルのみを追加します。現在の編集内容はそのまま保持されます。
       </p>
       <form onSubmit={handleSubmit}>
         <Field label="バックアップファイル">

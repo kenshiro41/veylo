@@ -156,7 +156,7 @@ export function RotationSettings({
     useRotationSettingsModel({ busy, perform });
   return (
     <>
-      <SectionHeading first>個人保管庫の鍵をローテーション</SectionHeading>
+      <SectionHeading first>個人保管庫の鍵を更新</SectionHeading>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
       <RecoveryKeyField value={recoveryKey} onChange={handleChange6} />
       {cloudAccount && !confirmation && (

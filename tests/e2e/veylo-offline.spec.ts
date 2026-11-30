@@ -164,7 +164,7 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   await settings();
   for (let attempt = 0; attempt < 2; attempt++) {
     await page.getByRole("button", { name: "クラウド同期に再接続", exact: true }).click();
-    await expect(page.getByText("1個の有効なセッション", { exact: true })).toBeVisible();
+    await expect(page.getByText("有効なセッション 1件", { exact: true })).toBeVisible();
     expect((await api(page, "/me")).body).toMatchObject({
       approved: true,
       deviceId: devices[0].id,

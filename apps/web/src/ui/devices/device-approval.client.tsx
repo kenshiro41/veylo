@@ -141,7 +141,7 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
   });
   if (confirmation) return <DeviceApprovalConfirmation confirmation={confirmation} />;
   if (request && parseApprovalRequest(request)?.userId !== userId)
-    return <Notice variant="error">承認リクエストがこのアカウントと一致しません</Notice>;
+    return <Notice variant="error">この承認リクエストは現在のアカウントと一致しません</Notice>;
   if (devicesQuery.isError)
     return (
       <Notice variant="error">
@@ -153,7 +153,7 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
     return (
       <output>
         {target === null
-          ? "このアカウントに該当する端末がありません。"
+          ? "このアカウントに該当する端末が見つかりません。"
           : "承認対象の端末を確認しています…"}
       </output>
     );

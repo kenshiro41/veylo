@@ -13,4 +13,4 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 export const First: Story = { args: { first: true } };
-export const WithMeta: Story = { args: { meta: "2個の有効なセッション" } };
+export const WithMeta: Story = { args: { meta: "有効なセッション 2件" } };

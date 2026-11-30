@@ -43,7 +43,7 @@ const textEncoder = new TextEncoder();
 const activeChallenges = new Map<string, ChallengeEntry>();
 
 export const MISSING_LOCAL_PRF_MESSAGE =
-  "このパスキーはオフライン解除に必要な PRF 拡張に対応していません。別のパスキーをお試しいただくか、復旧キーをご利用ください";
+  "このパスキーはオフライン解除に必要な PRF 拡張に対応していません。別のパスキーを試すか、復旧キーを使ってください";
 
 export function clearLocalChallenges() {
   activeChallenges.clear();

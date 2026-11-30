@@ -532,7 +532,7 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
   const added = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(added.bundle.passkeyAccess?.credentials).toHaveLength(2);
-  await page.getByRole("button", { name: "パスキーの一覧を表示" }).click();
+  await page.getByRole("button", { name: "登録済みパスキーを表示" }).click();
   const row = page.getByRole("listitem").filter({ hasText: removedId?.slice(-8) });
   await row.getByRole("button", { name: "パスキーを失効" }).click();
   await expect(page.getByRole("button", { name: "パスキーでログイン", exact: true })).toBeVisible();

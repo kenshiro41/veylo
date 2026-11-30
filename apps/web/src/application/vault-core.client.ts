@@ -44,9 +44,9 @@ const apiErrorMessages = new Map<unknown, string>([
     "PASSKEY_INVALID",
     "パスキーを確認できませんでした。このアカウントのパスキーで再試行してください",
   ],
-  ["CHALLENGE_MISSING", "パスキーの確認を開始し直してください"],
-  ["CHALLENGE_EXPIRED", "パスキーの確認時間が過ぎました。もう一度操作してください"],
-  ["AUTH_RETRY", "別のパスキー操作が実行されました。もう一度操作してください"],
+  ["CHALLENGE_MISSING", "パスキーの認証を最初からやり直してください"],
+  ["CHALLENGE_EXPIRED", "パスキーの認証期限が切れました。もう一度お試しください"],
+  ["AUTH_RETRY", "別のパスキー操作と競合しました。もう一度お試しください"],
   [
     "ACCOUNT_MISMATCH",
     "別のアカウントのパスキーが選択されました。この保管庫のパスキーを選び直すか、ログアウトして別アカウントに切り替えてください",
@@ -67,7 +67,7 @@ const apiErrorMessages = new Map<unknown, string>([
   ["DEVICE_APPROVAL_CONFLICT", "この端末の承認状態が変更されました。最新の状態を確認してください"],
   [
     "RECOVERY_NOT_CONFIGURED",
-    "このアカウントは復旧用認証鍵が未登録です。承認済み端末で承認してください",
+    "このアカウントには復旧用認証鍵が登録されていません。承認済み端末でこの端末を承認してください",
   ],
   ["RECOVERY_KEY_INVALID", "復旧キーが正しくありません。43文字の復旧キーを確認してください"],
   [
@@ -83,7 +83,7 @@ const browserErrorMessages = new Map([
   ["NotAllowedError", "パスキーの確認が完了しませんでした。パスキーを選び直して再試行してください"],
   [
     "OperationError",
-    "暗号化データを開けませんでした。パスワード、復旧キー、またはバックアップファイルを確認してください",
+    "暗号化データを開けませんでした。パスキー、復旧キー、またはバックアップファイルを確認してください",
   ],
 ]);
 function browserErrorMessage(error: unknown) {

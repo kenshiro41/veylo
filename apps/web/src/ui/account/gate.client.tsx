@@ -247,7 +247,7 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
       <>
         <GateHeading focusOnMount={focusOnMount}>ログアウトを完了してください</GateHeading>
         <Notice>
-          サーバーセッションの終了がまだ完了していません。オンラインに戻ってからログアウトを再試行してください。
+          サーバー側のログアウト処理が完了していません。オンラインに戻ってからログアウトを再試行してください。
         </Notice>
         <Button
           label="ログアウトを再試行"
@@ -264,7 +264,7 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
       <>
         <GateHeading focusOnMount={focusOnMount}>この端末を承認する</GateHeading>
         <PendingDeviceApproval />
-        <Button label="端末の承認を確認する" onClick={confirmApproval} busy={busy} width="100%" />
+        <Button label="承認状態を確認" onClick={confirmApproval} busy={busy} width="100%" />
       </>
     );
   if (step === "new")

@@ -2,9 +2,9 @@
 
 ## トークン
 
-`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディターの独立したテーマ境界は BlockNote の `data-color-scheme` を利用する。共通UIとエディターは同じトークンを参照し、BlockNote の既定テーマより優先されるセレクタで色を対応付ける。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。装飾的な区切りや面の境界には `line`、入力欄やボタンなど操作部品の識別に必要な境界には `control-line` を用いる。ダークテーマでは操作部品の境界・フォーカスと隣接色のコントラスト比 3:1 以上を確保する。
+`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディターの独立したテーマ境界は BlockNote の `data-color-scheme` を利用する。共通 UI とエディターは同じトークンを参照し、BlockNote の既定テーマより優先されるセレクタで色を対応付ける。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。装飾的な区切りや面の境界には `line`、入力欄やボタンなど操作部品の識別に必要な境界には `control-line` を用いる。ダークテーマでは操作部品の境界・フォーカスと隣接色のコントラスト比 3:1 以上を確保する。
 
-テーマ設定は `useTheme` が `localStorage` の `veylo-theme` を購読し、ルートの `html[data-mode]` に反映する。通常画面や404画面は共通トークンを利用し、`.app` / `.app.dark` とエディターの独立したテーマ境界を維持する。SSR はライトテーマで描画し、ハイドレーション後に端末設定を反映する。
+テーマ設定は `useTheme` が `localStorage` の `veylo-theme` を購読し、ルートの `html[data-mode]` に反映する。通常画面や 404 画面は共通トークンを利用し、`.app` / `.app.dark` とエディターの独立したテーマ境界を維持する。SSR はライトテーマで描画し、ハイドレーション後に端末設定を反映する。
 
 ## 共通 UI
 
@@ -60,7 +60,7 @@ VEYLO_PWA_TEST=1 bun run test:e2e tests/e2e/design-baseline.spec.ts --reporter=h
 bun scripts/measure-web-assets.ts apps/web/dist/client initial.json editor.json
 ```
 
-`initial` は初期画面、`editorJourney` は新規ローカル保管庫の作成と編集画面まで、`additional` は後者で取得した資産から前者の集合を除いたものを表す。追加分は認証・作成フローを含むため、エディター単体のサイズとは区別する。各ファイルの圧縮後サイズを合計した値であり、実際の HTTP 転送量ではない。テストではサービスワーカーを無効化するため、PWA のプリキャッシュ転送と更新は別途検証する。比較では同一条件を維持する。
+`initial` は初期画面、`editorJourney` は新規ローカル保管庫の作成と編集画面まで、`additional` は後者で取得した資産から前者の集合を除いたものを表す。追加分は認証・作成フローを含むため、エディター単体のサイズとは区別する。各ファイルの圧縮後サイズを合計した値であり、実際の HTTP 転送量ではない。テストでは Service Worker を無効化するため、PWA のプリキャッシュ転送と更新は別途検証する。比較では同一条件を維持する。
 
 実際の Vite 開発変換と client/SSR 成果物は `scripts/css-modules-build.test.ts` で確認する。フルアプリの独立した本番ビルド間では、全変換環境のクラス名の記録を集約し、実際の client CSS/JS と照合する。次のコマンドは同一コミットで実施する（変更前後のサイズ比較とは別の検証）。
 
@@ -91,7 +91,7 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 | 追加取得 (`additional`)        | JS   | 2,772,964 |   990,350 (-64.3%) | 1,192,482 |   304,328 (-74.5%) |   1,048,939 |   254,417 (-75.7%) |
 | 追加取得 (`additional`)        | CSS  |    72,417 |    36,656 (-49.4%) |    12,415 |     6,603 (-46.8%) |      10,772 |     5,818 (-46.0%) |
 
-### 段階別ロード・遅延読込の実測（SW 無効、`1280px`）
+### 段階別ロード・遅延読み込みの実測（SW 無効、`1280px`）
 
 既存ローカル保管庫のロック画面から順に解除・ルート遷移・エディター初回表示・絵文字ピッカー操作・Notion インポート起動を行った際の段階別追加取得（現行版専用 `tests/e2e/design-staged-assets.spec.ts`；基準比較の共通 spec `tests/e2e/design-baseline.spec.ts` とは分離し、`tests/e2e/design-assets.fixture.ts` を共有）:
 
@@ -99,7 +99,7 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------: | ----------------------: |
 | ロック画面初期表示 (`lockedGate`)                    | `_workspace-hESx1Mhy.css`, `_workspace-zpgS_sek.js`, `app-Dae8sggX.css`, `app.client-CR0y1aG8.js`, `index-DcaRsSrW.js`, `rolldown-runtime-XKyaHtl9.js`, `src-reG95dd0.js`, `styles-DpqXrsfn.css`, `vault.client-Cl3kSj1F.js` | 1,102,044 / 346,603 / 289,873 |  29,739 / 6,596 / 5,895 |
 | 解除・ルート遷移・エディター初回表示 (`editorDelta`) | `editor-BKnLn-IF.css`, `editor.client-D-xxRoHV.js`, `page-crdt.client-BYF2pKTD.js`, `src-DksfoQmN-Cs5tnTxM.js`                                                                                                               |   990,350 / 304,328 / 254,417 |  36,656 / 6,603 / 5,818 |
-| 絵文字ピッカー起動 (`emojiDelta`)                    | `emoji-data-j2qDw6i2.js`, `ja-CsxD3kEL-CvaZrDnL.js`（他 24 ロケールは未読込）                                                                                                                                                |     143,722 / 49,042 / 40,924 |               0 / 0 / 0 |
+| 絵文字ピッカー起動 (`emojiDelta`)                    | `emoji-data-j2qDw6i2.js`, `ja-CsxD3kEL-CvaZrDnL.js`（他 24 ロケールは未読み込み）                                                                                                                                            |     143,722 / 49,042 / 40,924 |               0 / 0 / 0 |
 | Notion インポート起動 (`notionDelta`)                | `notion-import.client-D9zrO5l8.js`                                                                                                                                                                                           |        12,668 / 5,571 / 4,852 |               0 / 0 / 0 |
 
 ### 通常 PWA（SW 有効時）の precache 対象資産総量とキャッシュ更新
@@ -112,4 +112,4 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
   - JS（35 ファイル）: raw `5,278,589` / gzip `1,701,067` / Brotli `1,457,072`
   - CSS（4 ファイル）: raw `66,395` / gzip `13,199` / Brotli `11,713`
   - HTML・静的シェル（3 ファイル）: raw `3,261` / gzip `1,504` / Brotli `1,226`
-- `tests/e2e/pwa.spec.ts` では合成世代（CSS ファイル名・マーカーを変更し `renderServiceWorker` で生成）を用いて SW 更新・controller 切替・旧 `veylo-shell-*` キャッシュ削除・新 CSS 適用・オフライン解除の回帰を検証する。実リリース成果物間の互換更新確認はベースブランチと対象コミットの各本番ビルドを用いて別途検証する。
+- `tests/e2e/pwa.spec.ts` では合成世代（CSS ファイル名・マーカーを変更し `renderServiceWorker` で生成）を用いて SW 更新・controller 切り替え・旧 `veylo-shell-*` キャッシュ削除・新 CSS 適用・オフライン解除の回帰を検証する。実リリース成果物間の互換更新確認はベースブランチと対象コミットの各本番ビルドを用いて別途検証する。
