@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { scanApprovalCamera } from "@/application/devices/device-approval-camera.client";
 import { useVault } from "@/application/vault.client";
 import { Button } from "@/ui/primitives/button.client";
@@ -12,19 +12,25 @@ function useApprovalCamera() {
   const [scanning, setScanning] = useState(false);
   const [payload, setPayload] = useState<OobApprovalPayload>();
   const [error, setError] = useState("");
-  const stop = useCallback(() => {
+  const stop = () => {
     owner.current?.abort();
     owner.current = null;
     setScanning(false);
     setPayload(undefined);
-  }, []);
+  };
   useEffect(() => {
-    window.addEventListener("veylo:locked", stop);
+    const onLock = () => {
+      owner.current?.abort();
+      owner.current = null;
+      setScanning(false);
+      setPayload(undefined);
+    };
+    window.addEventListener("veylo:locked", onLock);
     return () => {
-      window.removeEventListener("veylo:locked", stop);
+      window.removeEventListener("veylo:locked", onLock);
       owner.current?.abort();
     };
-  }, [stop]);
+  }, []);
   const start = async () => {
     if (owner.current || !video.current) return;
     const operation = new AbortController();
