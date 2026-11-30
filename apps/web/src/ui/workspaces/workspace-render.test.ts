@@ -430,29 +430,26 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
             separate: syncRect.top >= navRect.bottom || syncRect.left >= navRect.right,
             noHorizontalScroll: document.documentElement.scrollWidth <= window.innerWidth,
           };
-          const failed = Object.entries(checks).filter(([, passed]) => !passed);
-          if (!failed.length) return [];
-          return [
-            {
-              width,
-              failed,
-              header: headerRect.toJSON(),
-              nav: navRect.toJSON(),
-              overflow: overflowRect.toJSON(),
-              sync: syncRect.toJSON(),
-              current: currentRect?.toJSON(),
-              scrollWidth: document.documentElement.scrollWidth,
-              announcements: Array.from(
-                header.element().querySelectorAll("output"),
-                (element) => ({
-                  rect: element.getBoundingClientRect().toJSON(),
-                  position: getComputedStyle(element).position,
-                }),
-              ),
-            },
-          ];
+          if (Object.values(checks).every(Boolean)) return "";
+          const announcements = Array.from(header.element().querySelectorAll("output")).map(
+            (element) => ({
+              rect: element.getBoundingClientRect(),
+              position: getComputedStyle(element).position,
+            }),
+          );
+          return JSON.stringify({
+            width,
+            checks,
+            headerRect,
+            navRect,
+            overflowRect,
+            syncRect,
+            currentRect,
+            scrollWidth: document.documentElement.scrollWidth,
+            announcements,
+          });
         })
-        .toEqual([]);
+        .toBe("");
       if (width > 960) await expect.element(conflict).toBeVisible();
       await overflow.click();
       const hierarchy = page.getByRole("dialog", { name: "ページ階層" });
