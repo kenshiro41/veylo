@@ -2,6 +2,12 @@ import type { MessageBatch } from "@cloudflare/workers-types";
 import handler from "@tanstack/react-start/server-entry";
 import { type Env, app as api, scheduled } from "@veylo/api";
 export { PageRoom } from "@veylo/api";
+function approvalRenderRequest(request: Request) {
+  return new URL(request.url).pathname === "/device-approval"
+    ? new Request(new URL("/", request.url), request)
+    : request;
+}
+
 export default {
   scheduled,
   queue(batch: MessageBatch) {
@@ -13,8 +19,7 @@ export default {
     const path = new URL(request.url).pathname; // Start/Hono use DOM Fetch types; workerd provides the same objects with Worker extensions.
     if (path === "/api" || path.startsWith("/api/")) return api.fetch(request, env, ctx);
     const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))));
-    const renderRequest = path === "/device-approval" ? new Request(new URL("/", request.url), request) : request;
-    const response = await handler.fetch(renderRequest, { context: { nonce } });
+    const response = await handler.fetch(approvalRenderRequest(request), { context: { nonce } });
     const headers = new Headers(response.headers);
     const development =
       new URL(env.APP_ORIGIN).hostname === "localhost" ||

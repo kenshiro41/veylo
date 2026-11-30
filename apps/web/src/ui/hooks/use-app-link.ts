@@ -11,7 +11,7 @@ export function useAppLink() {
     let prior = useVault.getState().session?.userId;
     const unsubscribeAccount = useVault.subscribe((state) => {
       const current = state.session?.userId;
-      if (prior && prior !== current) setLink((link) => link?.kind === "oob-approval" ? null : link);
+      if (prior && prior !== current) setLink((currentLink) => currentLink?.kind === "oob-approval" ? null : currentLink);
       prior = current;
     });
     const receive = () => {

@@ -1,14 +1,13 @@
 import { installApprovalLinkBoundary } from "@/application/devices/device-approval-link.client";
 
-// Deliberately import Start, router and application modules only after the URL is scrubbed.
+// Import Start and the router only after the URL is scrubbed.
 let stop: (() => void) | undefined;
 const isBlocked = installApprovalLinkBoundary(() => {
   stop?.();
-  document.body?.replaceChildren();
+  document.body.replaceChildren();
 });
 
 if (!isBlocked()) {
-  void import("./client-bootstrap.client").then(({ bootstrap }) => {
-    if (!isBlocked()) stop = bootstrap();
-  });
+  const { bootstrap } = await import("./client-bootstrap.client");
+  if (!isBlocked()) stop = bootstrap();
 }
