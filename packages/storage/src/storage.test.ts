@@ -243,9 +243,7 @@ it("rejects a substituted confirmed version while preserving a pending edit", as
   await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
   expect(await db.revisions.toArray()).toEqual(before);
   expect((await db.items.get(confirmed.id))?.item).toEqual(draft);
-  expect(await db.queue.toArray()).toEqual([
-    { id: draft.revisionId, baseVersion: 3, item: draft },
-  ]);
+  expect(await db.queue.toArray()).toEqual([{ id: draft.revisionId, baseVersion: 3, item: draft }]);
   expect(await db.conflicts.count()).toBe(0);
 });
 it("accepts exact repeated events and ignores stale events", async () => {

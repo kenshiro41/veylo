@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
+import { syncEvent } from "../../../tests/fixtures/encrypted";
 import { synchronize } from "./index";
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
-import { syncEvent } from "../../../tests/fixtures/encrypted";
 registerFixtureHooks();
 it("does not acknowledge a failed request", async () => {
   const db = store();
@@ -195,9 +195,7 @@ it("rejects an ACK for a version already confirmed with a different revision", a
       },
     }),
   ).rejects.toThrow("差し替え");
-  expect(await db.queue.toArray()).toEqual([
-    { id: draft.revisionId, baseVersion: 0, item: draft },
-  ]);
+  expect(await db.queue.toArray()).toEqual([{ id: draft.revisionId, baseVersion: 0, item: draft }]);
   expect(await db.conflicts.get(draft.id)).toMatchObject({ remote, version: 1 });
   expect((await db.revisions.get(remote.revisionId))?.version).toBe(1);
   expect((await db.revisions.get(draft.revisionId))?.version).toBeUndefined();
