@@ -67,6 +67,7 @@ type SidebarProps = {
   toggleDark: () => void;
   children: ReactNode;
   settingsRef?: RefObject<HTMLButtonElement | null>;
+  resizeControl?: ReactNode;
 };
 function PageCount() {
   const count = useVault((state) => state.items.length);
@@ -105,7 +106,7 @@ function SidebarNav({
     </nav>
   );
 }
-function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: SidebarProps) {
+function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef, resizeControl }: SidebarProps) {
   const {
     readOnly,
     shared,
@@ -177,6 +178,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
         dark={dark}
         toggleDark={toggleDark}
         settingsRef={settingsRef}
+        resizeControl={resizeControl}
       />
     </>
   );
@@ -296,11 +298,13 @@ function SidebarFooter({
   dark,
   toggleDark,
   settingsRef,
+  resizeControl,
 }: {
   openSettings: ButtonClick;
   dark: boolean;
   toggleDark: () => void;
   settingsRef?: RefObject<HTMLButtonElement | null>;
+  resizeControl?: ReactNode;
 }) {
   return (
     <div className={styles.bottom} data-testid="sidebar-bottom">
@@ -318,6 +322,7 @@ function SidebarFooter({
           <Icon name="lock" size={15} />
           ロック
         </button>
+        {resizeControl}
         <IconButton name={dark ? "sun" : "moon"} label="テーマ切り替え" onClick={toggleDark} />
       </div>
       <div className={styles.foot}>
