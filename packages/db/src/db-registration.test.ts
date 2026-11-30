@@ -13,6 +13,17 @@ it("registers a spare credential under an approved session and never replaces an
   expect(await scoped.addPasskey(userId, { ...spare, publicKey: "different" })).toBe(false);
   expect(await scoped.passkey(spare.id)).toMatchObject({ ...spare, userId });
   expect(await scoped.passkeyIds(userId)).toHaveLength(2);
+  const other = await register();
+  expect(await scoped.passkeyCredentials(userId)).toEqual(
+    expect.arrayContaining([
+      { id: input.credential.id, transports: input.credential.transports },
+      { id: spare.id, transports: spare.transports },
+    ]),
+  );
+  expect(await scoped.passkeyCredentials(userId)).toHaveLength(2);
+  expect(
+    (await scoped.passkeyCredentials(userId)).some((entry) => entry.id === other.credential.id),
+  ).toBe(false);
   await scoped.removeSession(input.sessionHash);
   await expect(scoped.addPasskey(userId, { ...spare, id: crypto.randomUUID() })).rejects.toThrow(
     "SESSION_EXPIRED",

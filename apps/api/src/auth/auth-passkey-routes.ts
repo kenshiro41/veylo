@@ -52,7 +52,8 @@ authPasskeyRoutes.post("/api/auth/passkeys/verify", async (c) => {
   recent(c);
   const { userId, id: sessionId } = currentSession(c);
   const ch = await consumeChallenge(c, "add-passkey");
-  if (ch.sessionId !== sessionId || ch.userId !== userId) throw new HTTPException(400);
+  if (ch.sessionId !== sessionId) throw new HTTPException(400, { message: "SESSION_CHANGED" });
+  if (ch.userId !== userId) throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   const body = v.parse(verifyPasskeySchema, await c.req.json());
   if ("bundle" in body && body.bundle !== undefined) {
     const input = v.parse(unlockPasskeySchema, body);

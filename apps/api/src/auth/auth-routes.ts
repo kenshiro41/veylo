@@ -3,6 +3,7 @@ import {
   type AuthenticationResponseJSON,
 } from "@simplewebauthn/server";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { authVerifyBodySchema, loginOptionsBodySchema } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
@@ -17,6 +18,26 @@ export const authRoutes = new Hono<AppEnv>();
 authRoutes.route("/", authPasskeyRoutes);
 
 const loginVerifySchema = authVerifyBodySchema<AuthenticationResponseJSON>();
+
+type AllowedTransport = NonNullable<
+  NonNullable<
+    Parameters<typeof generateAuthenticationOptions>[0]["allowCredentials"]
+  >[number]["transports"]
+>[number];
+
+const ALLOWED_TRANSPORTS: readonly AllowedTransport[] = [
+  "ble",
+  "cable",
+  "hybrid",
+  "internal",
+  "nfc",
+  "smart-card",
+  "usb",
+];
+
+function isAuthenticatorTransport(value: string): value is AllowedTransport {
+  return ALLOWED_TRANSPORTS.some((transport) => transport === value);
+}
 
 authRoutes.post("/api/auth/register/options", registerOptions);
 authRoutes.post("/api/auth/register/verify", registerVerify);
@@ -43,10 +64,23 @@ authRoutes.post("/api/auth/login/options", async (c) => {
 
 authRoutes.post("/api/auth/reauth/options", async (c) => {
   const { id, userId, deviceId } = currentSession(c);
-  const [options, device] = await Promise.all([
-    generateAuthenticationOptions({ rpID: c.env.RP_ID, userVerification: "required" }),
-    accounts(c).deviceById(userId, deviceId),
+  const db = accounts(c);
+  const [credentials, device] = await Promise.all([
+    db.passkeyCredentials(userId),
+    db.deviceById(userId, deviceId),
   ]);
+  if (credentials.length === 0) throw new HTTPException(400, { message: "PASSKEY_INVALID" });
+  const allowCredentials = credentials.map(({ id: credentialId, transports }) => {
+    const validTransports = transports.filter(isAuthenticatorTransport);
+    return validTransports.length > 0
+      ? { id: credentialId, transports: validTransports }
+      : { id: credentialId };
+  });
+  const options = await generateAuthenticationOptions({
+    rpID: c.env.RP_ID,
+    userVerification: "required",
+    allowCredentials,
+  });
   await issueChallenge(c, "reauth", options.challenge, { userId, sessionId: id, deviceId });
   return c.json({
     ...options,

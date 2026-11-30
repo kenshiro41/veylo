@@ -28,10 +28,8 @@ function isApiErrorCode(error: unknown, status: number, code: string) {
     error.data.error === code
   );
 }
-export const isDeviceRevokedError = (error: unknown) =>
-  isApiErrorCode(error, 401, "DEVICE_REVOKED");
-export const isReauthRequiredError = (error: unknown) =>
-  isApiErrorCode(error, 403, "REAUTH_REQUIRED");
+export const isDeviceRevokedError = (e: unknown) => isApiErrorCode(e, 401, "DEVICE_REVOKED");
+export const isReauthRequiredError = (e: unknown) => isApiErrorCode(e, 403, "REAUTH_REQUIRED");
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
 const apiErrorMessages = new Map<unknown, string>([
@@ -49,7 +47,11 @@ const apiErrorMessages = new Map<unknown, string>([
   ["CHALLENGE_MISSING", "パスキーの確認を開始し直してください"],
   ["CHALLENGE_EXPIRED", "パスキーの確認時間が過ぎました。もう一度操作してください"],
   ["AUTH_RETRY", "別のパスキー操作が実行されました。もう一度操作してください"],
-  ["ACCOUNT_MISMATCH", "別のアカウントのパスキーです。この保管庫のパスキーを選び直してください"],
+  [
+    "ACCOUNT_MISMATCH",
+    "別のアカウントのパスキーが選択されました。この保管庫のパスキーを選び直すか、ログアウトして別アカウントに切り替えてください",
+  ],
+  ["SESSION_CHANGED", "セッションの状態が変わりました。もう一度パスキーで認証してください"],
   ["PASSKEY_EXISTS", "登録済みのパスキーです。別の認証器を選んでください"],
   ["PASSKEY_WRAP_MISMATCH", "パスキーの登録と保管庫の鍵が一致しません。もう一度設定してください"],
   [
@@ -107,9 +109,8 @@ export class VaultCore {
   assertNotLocked = (epoch: number) => {
     if (epoch !== this.runtime.lockGeneration) throw new Error("保管庫はロックされています");
   };
-  isOpenGeneration = (epoch: number) => {
-    return epoch === this.runtime.generation && useVault.getState().phase === "open";
-  };
+  isOpenGeneration = (epoch: number) =>
+    epoch === this.runtime.generation && useVault.getState().phase === "open";
   assertOpenGeneration = (epoch: number) => {
     if (!this.isOpenGeneration(epoch)) throw new Error("保管庫はロックされています");
   };

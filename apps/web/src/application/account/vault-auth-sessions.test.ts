@@ -562,3 +562,58 @@ it("locks the open vault on device revocation without any mounted screen", async
     stop();
   }
 });
+
+it.each([
+  ["ACCOUNT_MISMATCH", /別のアカウントのパスキーが選択されました/],
+  ["SESSION_CHANGED", /セッションの状態が変わりました/],
+  ["PASSKEY_INVALID", /パスキーを確認できませんでした/],
+] as const)(
+  "maps reauth 400 %s to a clear Japanese error message and retries with a fresh challenge",
+  async (code, expectedMessage) => {
+    const { bundle, deviceId, prfRaw } = await seedPasskeyVault("prf");
+    let attempt = 0;
+    const challenges: string[] = [];
+    passkey.authentication.mockImplementation(
+      async (input: { optionsJSON?: { challenge?: string } }) => {
+        if (input.optionsJSON?.challenge) challenges.push(input.optionsJSON.challenge);
+        return {
+          id: "cred-1",
+          clientExtensionResults: { prf: { results: { first: prfRaw.slice().buffer } } },
+        };
+      },
+    );
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/auth/reauth/options") {
+        attempt++;
+        return Response.json({
+          ...authOpts,
+          challenge: `reauth-ch-${attempt}`,
+          allowCredentials: [{ id: "cred-1", type: "public-key", transports: ["internal"] }],
+          deviceId,
+        });
+      }
+      if (path === "/api/auth/reauth/verify") {
+        if (attempt === 1) return Response.json({ error: code }, { status: 400 });
+        return Response.json({ ok: true });
+      }
+      if (path === "/api/keys") return Response.json({ bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return syncPullResponse(path, []);
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await unlockWithPasskey();
+      expect.unreachable("Expected first reauth attempt to fail");
+    } catch (error) {
+      report(error);
+    }
+    expect(useVault.getState().error).toMatch(expectedMessage);
+    expect(useVault.getState().phase).toBe("locked");
+
+    await unlockWithPasskey();
+    await expect.poll(() => useVault.getState().syncStatus).toBe("同期済み");
+    expect(useVault.getState().phase).toBe("open");
+    expect(challenges).toEqual(["reauth-ch-1", "reauth-ch-2"]);
+    expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/devices/grant/options");
+  },
+);

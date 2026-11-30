@@ -257,7 +257,7 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
   const originalSession = v.parse(sessionSchema, (await api(page, "/me")).body);
   expect(originalSession.approved).toBe(true);
 
-  for (const action of ["セッションを終了", "すべてのセッションを終了"]) {
+  for (const action of ["クラウド同期を停止", "全端末の同期を停止"]) {
     await settings(page);
     await page.getByRole("button", { name: action, exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -295,7 +295,7 @@ test("choosing a different account's passkey keeps this browser's approval", asy
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   const originalSession = v.parse(sessionSchema, (await api(page, "/me")).body);
   await settings(page);
-  await page.getByRole("button", { name: "セッションを終了", exact: true }).click();
+  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.reload();
   await human(page);

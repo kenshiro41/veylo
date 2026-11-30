@@ -76,8 +76,14 @@ it("adds a spare credential only when the registration challenge belongs to this
     .mockResolvedValueOnce({ userId, sessionId: "somewhere else" })
     .mockResolvedValueOnce({ userId: crypto.randomUUID(), sessionId: session.id })
     .mockResolvedValue({ userId, sessionId: session.id, challenge: "new-credential" });
-  expect((await call(path, {}, "POST", authHeaders)).status).toBe(400);
-  expect((await call(path, {}, "POST", authHeaders)).status).toBe(400);
+  expect(await result(await call(path, {}, "POST", authHeaders))).toEqual({
+    status: 400,
+    body: { error: "SESSION_CHANGED" },
+  });
+  expect(await result(await call(path, {}, "POST", authHeaders))).toEqual({
+    status: 400,
+    body: { error: "ACCOUNT_MISMATCH" },
+  });
   expect(webauthn.verifyRegistrationResponse).not.toHaveBeenCalled();
   webauthn.verifyRegistrationResponse.mockResolvedValue({
     verified: true,
@@ -105,13 +111,34 @@ it("adds a spare credential only when the registration challenge belongs to this
   expect(accounts.register).not.toHaveBeenCalled();
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
-it("binds challenges to the current session or the expected login account when supplied", async () => {
+it("binds challenges and limits reauth allowCredentials to the current user without restricting login", async () => {
+  accounts.passkeyCredentials.mockResolvedValueOnce([
+    { id: "primary-cred", transports: ["internal", "hybrid", "invalid-transport"] },
+    { id: "spare-cred", transports: [] },
+  ]);
   webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
   expect((await call("/auth/reauth/options", {})).status).toBe(200);
+  expect(webauthn.generateAuthenticationOptions).toHaveBeenNthCalledWith(1, {
+    rpID: "localhost",
+    userVerification: "required",
+    allowCredentials: [
+      { id: "primary-cred", transports: ["internal", "hybrid"] },
+      { id: "spare-cred" },
+    ],
+  });
   expect(accounts.addChallenge).toHaveBeenCalledWith(
     expect.objectContaining({ purpose: "reauth", userId, sessionId: session.id }) as unknown,
   );
+  accounts.passkeyCredentials.mockResolvedValueOnce([]);
+  expect(await result(await call("/auth/reauth/options", {}))).toEqual({
+    status: 400,
+    body: { error: "PASSKEY_INVALID" },
+  });
   expect((await call("/auth/login/options", {})).status).toBe(200);
+  expect(webauthn.generateAuthenticationOptions).toHaveBeenNthCalledWith(2, {
+    rpID: "localhost",
+    userVerification: "required",
+  });
   expect(accounts.addChallenge).toHaveBeenLastCalledWith(
     expect.objectContaining({ purpose: "login", userId: null, sessionId: null }) as unknown,
   );
@@ -121,14 +148,14 @@ it("binds challenges to the current session or the expected login account when s
   );
 });
 it.each(["login", "reauth"] as const)(
-  "rejects invalid discoverable user handles during %s without side effects",
+  "rejects invalid user handles during %s without side effects",
   async (purpose) => {
     authentication();
     const { deviceProof } = await makeDeviceProof(purpose, "challenge");
-    for (const response of [
+    const invalidResponses = [
       undefined,
       null,
-      {},
+      ...(purpose === "login" ? [{}] : []),
       { userHandle: null },
       { userHandle: 123 },
       { userHandle: "" },
@@ -136,7 +163,8 @@ it.each(["login", "reauth"] as const)(
       { userHandle: btoa(crypto.randomUUID()) },
       { userHandle: `${btoa(userId)}=` },
       { userHandle: ` ${btoa(userId)}` },
-    ]) {
+    ];
+    for (const response of invalidResponses) {
       expect(
         await result(
           await call(
@@ -158,14 +186,135 @@ it.each(["login", "reauth"] as const)(
     expect(cookies()).not.toContain("veylo_device=");
   },
 );
+it("allows omitted userHandle on allowCredentials-bound reauth while still verifying signature and ownership", async () => {
+  authentication();
+  const { deviceProof } = await makeDeviceProof("reauth", "challenge");
+  const omittedHandleResponse = { ...authResponse, response: {} };
+  expect(
+    await result(
+      await call(
+        "/auth/reauth/verify",
+        { response: omittedHandleResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
+    ),
+  ).toEqual({ status: 200, body: { ok: true } });
+  expect(webauthn.verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
+  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+
+  // Omitted userHandle with another user's validly signed credential still fails ownership check after verification.
+  accounts.consumeChallenge.mockResolvedValueOnce({
+    userId: crypto.randomUUID(),
+    sessionId: session.id,
+    deviceId,
+    challenge: "challenge",
+  });
+  expect(
+    await result(
+      await call(
+        "/auth/reauth/verify",
+        { response: omittedHandleResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
+    ),
+  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+});
+it.each(["login", "reauth"] as const)(
+  "conceals credential existence by returning PASSKEY_INVALID before ACCOUNT_MISMATCH on unverified %s assertions",
+  async (purpose) => {
+    authentication();
+    const { deviceProof } = await makeDeviceProof(purpose, "challenge");
+    const otherUserId = crypto.randomUUID();
+
+    // 1. Unregistered credential -> PASSKEY_INVALID
+    accounts.passkey.mockResolvedValueOnce(undefined);
+    expect(
+      await result(
+        await call(
+          `/auth/${purpose}/verify`,
+          { response: authResponse, deviceProof },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+
+    // 2. Registered credential belonging to another account + invalid signature -> PASSKEY_INVALID (not ACCOUNT_MISMATCH)
+    accounts.consumeChallenge.mockResolvedValueOnce({
+      userId: otherUserId,
+      sessionId: purpose === "reauth" ? session.id : null,
+      deviceId,
+      challenge: "challenge",
+    });
+    webauthn.verifyAuthenticationResponse.mockRejectedValueOnce(new Error("bad signature"));
+    expect(
+      await result(
+        await call(
+          `/auth/${purpose}/verify`,
+          { response: authResponse, deviceProof },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+
+    // 3. Registered credential belonging to another account + verified: false -> PASSKEY_INVALID
+    accounts.consumeChallenge.mockResolvedValueOnce({
+      userId: otherUserId,
+      sessionId: purpose === "reauth" ? session.id : null,
+      deviceId,
+      challenge: "challenge",
+    });
+    webauthn.verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false });
+    expect(
+      await result(
+        await call(
+          `/auth/${purpose}/verify`,
+          { response: authResponse, deviceProof },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+
+    // 4. Registered credential belonging to another account + valid signature -> ACCOUNT_MISMATCH
+    accounts.consumeChallenge.mockResolvedValueOnce({
+      userId: otherUserId,
+      sessionId: purpose === "reauth" ? session.id : null,
+      deviceId,
+      challenge: "challenge",
+    });
+    expect(
+      await result(
+        await call(
+          `/auth/${purpose}/verify`,
+          { response: authResponse, deviceProof },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+    expect(accounts.advanceCounter).not.toHaveBeenCalled();
+    expect(accounts.reauthenticate).not.toHaveBeenCalled();
+    expect(accounts.startPasskeySession).not.toHaveBeenCalled();
+  },
+);
 it("rejects absent credentials, invalid signatures and failed counter compare-and-swap", async () => {
   authentication();
   const { deviceProof } = await makeDeviceProof("login", "challenge");
   accounts.passkey.mockImplementationOnce(async () => {});
   expect(
-    (await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders))
-      .status,
-  ).toBe(400);
+    await result(
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
+    ),
+  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   webauthn.verifyAuthenticationResponse.mockRejectedValueOnce(new Error("signature"));
   expect(
     await result(
@@ -179,9 +328,15 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
   ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   webauthn.verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false });
   expect(
-    (await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders))
-      .status,
-  ).toBe(400);
+    await result(
+      await call(
+        "/auth/login/verify",
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
+      ),
+    ),
+  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   accounts.advanceCounter.mockImplementationOnce(async () => {});
   expect(
     await result(
@@ -205,15 +360,15 @@ it("refuses reauthentication with another account or session and updates only th
     challenge: "challenge",
   });
   expect(
-    (
+    await result(
       await call(
         "/auth/reauth/verify",
         { response: authResponse, deviceProof },
         "POST",
         authHeaders,
-      )
-    ).status,
-  ).toBe(400);
+      ),
+    ),
+  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
   accounts.consumeChallenge.mockResolvedValueOnce({
     userId,
     sessionId: "other-session",
@@ -221,15 +376,15 @@ it("refuses reauthentication with another account or session and updates only th
     challenge: "challenge",
   });
   expect(
-    (
+    await result(
       await call(
         "/auth/reauth/verify",
         { response: authResponse, deviceProof },
         "POST",
         authHeaders,
-      )
-    ).status,
-  ).toBe(400);
+      ),
+    ),
+  ).toEqual({ status: 400, body: { error: "SESSION_CHANGED" } });
   expect(
     await result(
       await call(
@@ -850,4 +1005,12 @@ it("updates encrypted display name only for the authenticated approved account a
       })
     ).status,
   ).toBe(200);
+});
+
+it("falls back to safe non-empty error codes when routes throw HTTPException without a message", async () => {
+  accounts.rejectDevice.mockResolvedValueOnce(false);
+  expect(await result(await call(`/devices/${crypto.randomUUID()}/reject`, {}))).toEqual({
+    status: 404,
+    body: { error: "NOT_FOUND" },
+  });
 });

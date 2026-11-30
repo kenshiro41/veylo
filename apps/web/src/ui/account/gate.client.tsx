@@ -290,6 +290,7 @@ function passkeyGatePresentation(model: ReturnType<typeof useGateModel>) {
       localOnly,
       canOffline: true,
       heading: "保管庫のロックを解除",
+      description: "この端末専用の保管庫です。パスキーでロックを解除します。",
       label: "パスキーで解除",
       disabled: false,
       onClick: unlockPasskey,
@@ -302,6 +303,7 @@ function passkeyGatePresentation(model: ReturnType<typeof useGateModel>) {
       localOnly,
       canOffline,
       heading: "保管庫のロックを解除",
+      description: undefined,
       label: "パスキーで解除（オフライン）",
       disabled: false,
       onClick: unlockPasskey,
@@ -312,6 +314,11 @@ function passkeyGatePresentation(model: ReturnType<typeof useGateModel>) {
     localOnly,
     canOffline,
     heading: signedIn ? "保管庫のロックを解除" : "保管庫にログイン",
+    description: !online
+      ? undefined
+      : signedIn
+        ? "クラウド同期に接続中です。この保管庫のパスキーでロックを解除します。"
+        : "クラウド同期は停止中です。この保管庫のパスキーで再接続して開きます。",
     label: signedIn ? "パスキーで解除" : "パスキーでログイン",
     disabled: !online,
     onClick: signedIn ? unlockPasskey : signIn,
@@ -320,11 +327,12 @@ function passkeyGatePresentation(model: ReturnType<typeof useGateModel>) {
 
 function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
   const { keyUpdate, online, action, focusOnMount } = model;
-  const { signedIn, localOnly, canOffline, heading, label, disabled, onClick } =
+  const { signedIn, localOnly, canOffline, heading, description, label, disabled, onClick } =
     passkeyGatePresentation(model);
   return (
     <>
       <GateHeading focusOnMount={focusOnMount}>{heading}</GateHeading>
+      {description && <p className={styles.description}>{description}</p>}
       {keyUpdate && <Notice>新しい鍵で解除すると同期を再開できます。</Notice>}
       <Button
         label={label}

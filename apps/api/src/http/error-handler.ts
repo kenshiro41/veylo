@@ -3,6 +3,15 @@ import * as v from "valibot";
 import { type Ctx } from "../context";
 import { logFailure, logOperation, operationForPath } from "../observability/log-failure";
 
+const DEFAULT_HTTP_ERROR: Partial<Record<number, string>> = {
+  400: "INVALID_REQUEST",
+  401: "AUTH_REQUIRED",
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  409: "CONFLICT",
+  429: "RATE_LIMITED",
+};
+
 const ERROR_STATUS: Partial<Record<string, 400 | 401 | 403 | 404 | 409 | 422>> = {
   SESSION_EXPIRED: 401,
   DEVICE_REVOKED: 401,
@@ -27,11 +36,9 @@ export function handleError(error: Error, c: Ctx) {
     durationMs: Date.now() - c.get("startedAt"),
   };
   if (error instanceof HTTPException) {
-    logOperation(context.operation, error.message || "HTTP_EXCEPTION", {
-      ...context,
-      status: error.status,
-    });
-    return c.json({ error: error.message }, error.status);
+    const code = error.message || DEFAULT_HTTP_ERROR[error.status] || "REQUEST_FAILED";
+    logOperation(context.operation, code, { ...context, status: error.status });
+    return c.json({ error: code }, error.status);
   }
   const status = ERROR_STATUS[error.message];
   if (status) {

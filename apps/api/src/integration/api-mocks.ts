@@ -6,6 +6,7 @@ export const { accounts, items, webauthn } = {
     session: vi.fn(),
     passkey: vi.fn(),
     passkeyIds: vi.fn(),
+    passkeyCredentials: vi.fn(),
     addPasskey: vi.fn(),
     addUnlockPasskey: vi.fn(),
     revokePasskey: vi.fn(),

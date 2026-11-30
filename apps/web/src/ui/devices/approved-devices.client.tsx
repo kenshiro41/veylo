@@ -234,16 +234,22 @@ export function ApprovedDevices({
           disabled={!readyToSync}
           onClick={sync}
         />
-        <Button label="セッションを終了" onClick={endSession} />
-        <Button label="すべてのセッションを終了" busy={busy} onClick={revokeAllSessions} />
-        <Button label="ログアウト" busy={busy} onClick={signOut} />
+        <Button label="クラウド同期を停止" onClick={endSession} />
+        <Button label="全端末の同期を停止" busy={busy} onClick={revokeAllSessions} />
+      </div>
+      <p>
+        クラウド同期を停止しても、この端末で編集を続けられます（端末の承認も保持）。端末を失効すると、再ログイン後に再承認が必要です。
+      </p>
+      <SectionHeading>アカウントの切り替え</SectionHeading>
+      <p>
+        ログアウトすると保管庫を閉じて初回画面へ戻ります。この端末の暗号化データ・未同期の変更・端末の承認はアカウント別に保持されます。
+      </p>
+      <div className={styles.actions}>
+        <Button label="ログアウト（別アカウントへ切替）" busy={busy} onClick={signOut} />
       </div>
       <DevicePairing />
       <PasskeyMigration />
       <PasskeySettings registerSpare={registerSpare} busy={busy} />
-      <p>
-        セッションの終了は端末の承認を保持します。端末を失効すると、再ログイン後に再承認が必要です。
-      </p>
       <SectionHeading meta={`${data.sessionCount}個の有効なセッション`}>登録端末</SectionHeading>
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
       {data.devices.some(
