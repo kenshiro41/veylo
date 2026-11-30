@@ -264,7 +264,15 @@ function useAppModel(queryClient: QueryClient) {
     showApprovalModal,
   };
 }
-function resolvePanelFocus(
+function canFocusElement(element: HTMLButtonElement) {
+  return (
+    element.isConnected &&
+    !element.disabled &&
+    element.getClientRects().length > 0 &&
+    getComputedStyle(element).visibility === "visible"
+  );
+}
+function usePanelFocus(
   returnTo: PanelReturn | undefined,
   navigationFocus: RefObject<HTMLButtonElement | null>,
 ): PanelFocus | undefined {
@@ -272,15 +280,7 @@ function resolvePanelFocus(
   const { origin } = returnTo;
   return {
     get current() {
-      if (
-        origin.isConnected &&
-        !origin.disabled &&
-        origin.getClientRects().length > 0 &&
-        getComputedStyle(origin).visibility === "visible"
-      ) {
-        return origin;
-      }
-      return navigationFocus.current;
+      return canFocusElement(origin) ? origin : navigationFocus.current;
     },
   };
 }
@@ -307,7 +307,7 @@ function AppShell() {
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
-  const finalFocus = resolvePanelFocus(returnTo, navigationFocus);
+  const finalFocus = usePanelFocus(returnTo, navigationFocus);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
       <TurnstileChallenge>
