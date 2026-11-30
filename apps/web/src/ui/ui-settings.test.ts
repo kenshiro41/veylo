@@ -1,11 +1,34 @@
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { openVault, save, useVault } from "@/application/vault.client";
+import {
+  estimateLocalBackupSize,
+  lockVault,
+  openVault,
+  save,
+  useVault,
+} from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { version as appVersion } from "../../../../package.json";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
+it("finishes an outstanding backup size estimate before locking the vault", async () => {
+  await workspace();
+  let estimated = false;
+  const estimate = estimateLocalBackupSize().then((bytes) => {
+    estimated = true;
+    return bytes;
+  });
+  try {
+    const locking = lockVault();
+    expect(useVault.getState().phase).toBe("open");
+    await locking;
+    expect(estimated).toBe(true);
+    expect(useVault.getState().phase).toBe("locked");
+  } finally {
+    await estimate;
+  }
+});
 it("shows the release version and fetches device data only when device settings are opened", async () => {
   await workspace();
   const version = `Veylo ${appVersion}`;

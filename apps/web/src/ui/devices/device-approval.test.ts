@@ -8,7 +8,8 @@ import {
   formatApprovalRequest,
   prepareApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import { closeAccountStore, openAccountStore, useVault } from "@/application/vault.client";
+import { runtime } from "@/application/vault-runtime.client";
+import { openAccountStore, useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import {
   DeviceApprovalBanner,
@@ -26,6 +27,21 @@ import {
 } from "@veylo/crypto";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { testSession } from "../../../../../tests/fixtures/session";
+import { disposeTestVault } from "../../../../../tests/fixtures/vault-runtime";
+
+const recoveryAction = vi.hoisted(() => ({ task: undefined as Promise<void> | undefined }));
+
+vi.mock(import("@/application/vault.client"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    recoverDevice: (...args: Parameters<typeof actual.recoverDevice>) => {
+      const task = actual.recoverDevice(...args);
+      recoveryAction.task = task;
+      return task;
+    },
+  };
+});
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({
@@ -44,6 +60,7 @@ let queryClient: QueryClient;
 const fetch = vi.fn<typeof globalThis.fetch>();
 
 beforeEach(async () => {
+  recoveryAction.task = undefined;
   await deleteAllAccountStores();
   useVault.reset();
   queryClient = createQueryClient();
@@ -55,14 +72,20 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  flushSync(() => root.unmount());
-  queryClient.clear();
-  container.remove();
-  closeAccountStore();
-  useVault.reset();
-  await deleteAllAccountStores();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  try {
+    flushSync(() => root.unmount());
+    queryClient.clear();
+    try {
+      await recoveryAction.task;
+    } finally {
+      await disposeTestVault();
+    }
+  } finally {
+    container.remove();
+    useVault.reset();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });
 
 const renderWithQuery = (element: ReactElement) =>
@@ -138,7 +161,11 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
   await page.getByText("承認済み端末が使えない場合", { exact: true }).click();
   await page.getByLabelText("復旧キー", { exact: true }).fill(recovery);
   await page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
-  await expect.poll(() => useVault.getState().session?.approved).toBe(true);
+  expect(recoveryAction.task).toBeDefined();
+  await recoveryAction.task;
+  await runtime.syncDone;
+  expect(useVault.getState().session?.approved).toBe(true);
+  expect(useVault.getState().phase).toBe("open");
 });
 
 it("reads the full approval request from a link and supports rejection", async () => {

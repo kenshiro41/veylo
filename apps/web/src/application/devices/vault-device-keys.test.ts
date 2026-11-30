@@ -88,11 +88,12 @@ import {
   workspaceAccessSchema,
   workspaceSchema,
 } from "@veylo/shared";
+import { keysFenceSchema } from "@veylo/shared/requests";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 
-registerFixtureHooks();
+registerFixtureHooks({ seedVault: false });
 const nativeFetch = globalThis.fetch.bind(globalThis);
 
 const regOptions = (deviceId: string) => ({
@@ -117,7 +118,6 @@ async function resetToSetup() {
 }
 
 it("creates and reopens a synced vault completely without PRF using device grants", async () => {
-  await resetToSetup();
   const deviceId = crypto.randomUUID();
   let storedGrant: DeviceKeyGrant | undefined;
   let storedBundle!: KeyBundle;
@@ -204,7 +204,6 @@ function approvalRequestFor(fingerprint: string, deviceId: string) {
 }
 
 it("approves a new pending device with verification code + ECDH grant and rejects invalid codes", async () => {
-  await resetToSetup();
   const recovery = generateRecoveryKey();
   const approverId = crypto.randomUUID();
   const newDeviceId = crypto.randomUUID();
@@ -267,7 +266,6 @@ it("approves a new pending device with verification code + ECDH grant and reject
 });
 
 it("recovers a pending device after losing all devices and keeps independent passkey sessions on revoke", async () => {
-  await resetToSetup();
   const recovery = generateRecoveryKey();
   const synced = await setupSyncedVault(recovery);
   const pendingDeviceId = crypto.randomUUID();
@@ -325,7 +323,6 @@ it("recovers a pending device after losing all devices and keeps independent pas
 });
 
 it("rotates synced VAK with grants across remaining devices, registers legacy recovery pubkey, and rejects own workspace invite", async () => {
-  await resetToSetup();
   const recovery = generateRecoveryKey();
   const synced = await setupSyncedVault(recovery);
   const dev1 = crypto.randomUUID();
@@ -452,7 +449,6 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
 });
 
 it("rejects server-substituted target keys/fingerprints during device approval before calling /approve", async () => {
-  await resetToSetup();
   const recovery = generateRecoveryKey();
   const approverId = crypto.randomUUID();
   const pendingId = crypto.randomUUID();
@@ -516,7 +512,6 @@ it("rejects server-substituted target keys/fingerprints during device approval b
 });
 
 it("refuses approving a pending device from a non-passkeyAccess vault", async () => {
-  await resetToSetup();
   const legacyStore = await openAccountStore(legacyBackup.bundle.id);
   registerAccount(legacyBackup.bundle.id, "local", true);
   await legacyStore.meta.put({ key: "bundle", value: legacyBackup.bundle });
@@ -789,6 +784,12 @@ function stubKeysPost(state: CloudStubState, init?: RequestInit) {
   return Response.json({ version: state.version });
 }
 
+function stubKeysFence(state: CloudStubState, init?: RequestInit) {
+  const { baseVersion } = v.parse(keysFenceSchema, jsonBody(init));
+  if (state.version === baseVersion) state.version++;
+  return Response.json({ bundle: state.bundle, version: state.version });
+}
+
 function stubWorkspaces(state: CloudStubState, init?: RequestInit) {
   if (init?.method !== "POST") return Response.json(state.workspaces);
   const w = jsonBody(init);
@@ -857,14 +858,7 @@ function createCloudStub(state: CloudStubState) {
           ? stubKeysPost(state, init)
           : Response.json({ bundle: state.bundle, version: state.version }),
     ],
-    [
-      "/api/keys/fence",
-      (init) => {
-        const { baseVersion } = v.parse(v.object({ baseVersion: v.number() }), jsonBody(init));
-        if (baseVersion === state.version) state.version++;
-        return Response.json({ bundle: state.bundle, version: state.version });
-      },
-    ],
+    ["/api/keys/fence", (init) => stubKeysFence(state, init)],
     ["/api/sync", (init) => stubSyncPost(state, init)],
     ["/api/devices", () => Response.json(state.devices)],
     [
@@ -1077,7 +1071,6 @@ function failBundleSave(_changes: unknown, key: unknown) {
 }
 
 it("stops rotation before wrapping grants when the approved device list differs from the local confirmation", async () => {
-  await resetToSetup();
   const dev1 = crypto.randomUUID();
   const dev2 = crypto.randomUUID();
   const peer = await generateDeviceKeyPair(dev2);
@@ -1134,7 +1127,6 @@ it("stops rotation before wrapping grants when the approved device list differs 
 });
 
 it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and opens Device 2 via grant fallback", async () => {
-  await resetToSetup();
   const dev1 = crypto.randomUUID();
   const dev2 = crypto.randomUUID();
   const dev3Revoked = crypto.randomUUID();
@@ -1214,7 +1206,6 @@ it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and open
 });
 
 it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catches up across double rotation", async () => {
-  await resetToSetup();
   const dev1 = crypto.randomUUID();
   const dev2 = crypto.randomUUID();
   const pair2 = await generateDeviceKeyPair(dev2);
@@ -1252,12 +1243,16 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   useVault.setState({ session: { userId: state.bundle.id, deviceId: dev1, approved: true } });
 
   // 2. 409 KEY_CONFLICT during rotate leaves local bundle at v1 and unlocks retry
+  const versionBeforeConflict = state.version;
   state.nextKeysPostError = Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
   await expect(rotate(vaultId, recovery, await rotationRecipients())).rejects.toMatchObject({
     status: 409,
   });
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(1);
   await openVault(recovery);
+  expect(state.version).toBe(versionBeforeConflict + 1);
+  expect(state.bundle).toEqual(dev2V1Bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(state.version);
 
   // 3. Local saveKeyBundle failure after server commits v2 leaves local at v1, then connect("login") recovers
   currentDb().meta.hook("updating", failBundleSave);
@@ -1336,7 +1331,6 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
 });
 
 it("rejects accessKeyVersion rollback and stale-generation DeviceKeyGrant replay", async () => {
-  await resetToSetup();
   const recovery = generateRecoveryKey();
   const dev1 = crypto.randomUUID();
   const pair1 = await generateDeviceKeyPair(dev1);
@@ -1428,7 +1422,6 @@ async function makeEncryptedSyncedNote(bundle: KeyBundle, vakBytes: Uint8Array, 
 }
 
 it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls notes, and persists self-grant after interrupted recovery", async () => {
-  await resetToSetup();
   const recovery = generateRecoveryKey();
   const synced = await setupSyncedVault(recovery);
   const { item: remoteNote, encrypted } = await makeEncryptedSyncedNote(
@@ -1589,7 +1582,6 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
 });
 
 it("keeps server-approved vault locked without user-provided confirmation", async () => {
-  await resetToSetup();
   const recovery = generateRecoveryKey();
   const synced = await setupSyncedVault(recovery);
   synced.vakBytes.fill(0);
@@ -1636,7 +1628,6 @@ it("keeps server-approved vault locked without user-provided confirmation", asyn
 it.each([false, true])(
   "requires and consumes the out-of-band approval before PRF (%s) or Grant unlock",
   async (prf) => {
-    await resetToSetup();
     const target = await generateDeviceKeyPair(crypto.randomUUID());
     const approver = await generateDeviceKeyPair(crypto.randomUUID());
     const credential = prf

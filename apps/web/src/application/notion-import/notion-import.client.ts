@@ -34,7 +34,16 @@ function ignoredEntry(name: string, originalName: string) {
     name.split("/").some((part) => part === "__MACOSX" || part === ".DS_Store")
   );
 }
-async function readFiles(file: File) {
+function createImportYield() {
+  // Yield after a short work slice rather than paying the browser's timer clamp for every chunk.
+  let deadline = performance.now() + 8;
+  return async () => {
+    if (performance.now() < deadline) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    deadline = performance.now() + 8;
+  };
+}
+async function readFiles(file: File, yieldIfNeeded: () => Promise<void>) {
   if (!file.size || file.size > MAX_TOTAL) throw new Error("インポートファイルは64MBまでです");
   const files = new Map<string, Uint8Array>();
   const extracted = { files: 0, nested: 0 };
@@ -92,7 +101,7 @@ async function readFiles(file: File) {
     unzip.register(UnzipInflate);
     for (let i = 0; i < bytes.length; i += 16384) {
       unzip.push(bytes.subarray(i, i + 16384), i + 16384 >= bytes.length);
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      await yieldIfNeeded();
     }
     if (pending) throw new Error("ZIPファイルが途中で切れています");
     for (const child of nested) await extract(child.bytes, child.directory, depth + 1);
@@ -225,7 +234,8 @@ function parseImportedPage(
   }
 }
 export async function prepareNotionImport(file: File): Promise<NotionImport> {
-  const files = await readFiles(file);
+  const yieldIfNeeded = createImportYield();
+  const files = await readFiles(file, yieldIfNeeded);
   const paths = [...files.keys()].filter((p) => /\.(md|markdown|csv)$/i.test(p));
   if (!paths.length)
     throw new Error(
@@ -250,7 +260,7 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
     const rewrite = importContentRewriter(resolve);
     item.blocks = v.parse(itemSchema.pipe[1].entries.blocks, rewrite(item.blocks));
     v.parse(itemSchema, item);
-    await new Promise<void>((candidateResolve) => setTimeout(candidateResolve, 0));
+    await yieldIfNeeded();
   }
   const remaining = [...files].filter(([path]) => !pages.has(path) && !attachments.has(path));
   if (remaining.length) {

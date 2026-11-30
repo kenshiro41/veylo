@@ -368,12 +368,14 @@ it("ends the current browser's revoked session without refetching protected data
     if (url === "/api/sessions") return Response.json([{}]);
     return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
   });
-  mount();
+  const close = vi.fn();
+  renderWithQuery(createElement(DeviceSettings, { close }));
   await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
   await page.getByRole("button", { name: "失効", exact: true }).nth(0).click();
   await expect
     .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
     .toBeVisible();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(useVault.getState()).toMatchObject({
     session: null,
     error: "",

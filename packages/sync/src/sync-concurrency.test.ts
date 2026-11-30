@@ -4,7 +4,7 @@ import { type Mutation, encryptedItemSchema } from "@veylo/shared";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
 import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { requireValue } from "../../../tests/fixtures/required";
-import { synchronize } from "./index";
+import { synchronize, withSyncLock } from "./index";
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 registerFixtureHooks();
 it.each(["mismatch", "duplicate", "beyond", "unknown-vault"])(
@@ -32,6 +32,38 @@ it.each(["mismatch", "duplicate", "beyond", "unknown-vault"])(
     expect(await db.items.count()).toBe(kind === "duplicate" ? 1 : 0);
   },
 );
+it("serializes stream catch-up with synchronize using the browser-wide veylo-sync lock", async () => {
+  let active = 0;
+  let maxConcurrent = 0;
+  let started!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const runJob = () =>
+    withSyncLock(async () => {
+      active++;
+      maxConcurrent = Math.max(maxConcurrent, active);
+      started();
+      await gate;
+      active--;
+    });
+  const first = runJob();
+  await entered;
+  const jobs = [first, runJob(), runJob()];
+  try {
+    const locks = await navigator.locks.query();
+    expect(locks.held?.filter((lock) => lock.name === "veylo-sync")).toHaveLength(1);
+    expect(locks.pending?.filter((lock) => lock.name === "veylo-sync")).toHaveLength(2);
+  } finally {
+    release();
+    await Promise.all(jobs);
+  }
+  expect(maxConcurrent).toBe(1);
+});
 it("serializes simultaneous synchronizations with the actual browser lock", async () => {
   const db = store();
   const item = encrypted();

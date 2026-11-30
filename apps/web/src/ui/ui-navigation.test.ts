@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { openVault, save, useVault } from "@/application/vault.client";
+import { save, useVault } from "@/application/vault.client";
 import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 registerFixtureHooks();
 it("filters collapsed descendants, tags and favorites and persists edits through the UI", async () => {
@@ -46,7 +46,14 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await page.getByRole("button", { name: "ページアイコンを変更", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect.poll(() => useVault.getState().phase).toBe("locked");
-  await openVault(initial.recoveryKey);
+  await expect
+    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
+    .toBeVisible();
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Renamed Alpha");
   expect(useVault.getState().items.find((item) => item.id === a.id)).toMatchObject({
     title: "Renamed Alpha",
     tags: ["work", "new"],

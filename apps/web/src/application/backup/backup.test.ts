@@ -1,7 +1,7 @@
 const fail = () => {
   throw new Error("Attachment storage failed");
 };
-import { afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import {
   BACKUP_LIMIT_MIB,
   estimateBackupSize,
@@ -24,6 +24,7 @@ import {
 import { type Backup } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { requireValue } from "../../../../../tests/fixtures/required";
+import { deleteOwnedTestStore } from "../../../../../tests/fixtures/storage";
 let initial: Awaited<ReturnType<typeof setupVault>>;
 let data: Backup;
 let db: LocalStore;
@@ -37,12 +38,13 @@ beforeAll(async () => {
   const asset = await encryptAttachment(key, vault.id, 1, new Uint8Array([1]));
   data = await createBackup(initial.bundle, initial.keys, [item], [asset]);
 });
+afterAll(() => initial.keys.clear());
 beforeEach(async () => {
   db = new LocalStore(`backup-module-${crypto.randomUUID()}`);
   await db.open();
 });
 afterEach(async () => {
-  await db.delete();
+  await deleteOwnedTestStore(db);
 });
 it("prevents an incomplete backup while an accessible page has only its navigation cached", async () => {
   const item = data.items[0];
@@ -109,7 +111,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
     const restoredCached = requireValue(await restored.attachments.get(cached.id)).asset;
     expect(await decryptAttachment(verified.keys, restoredCached)).toEqual(new Uint8Array([1]));
   } finally {
-    await restored.delete();
+    await deleteOwnedTestStore(restored);
   }
 });
 it("estimates and rejects ten 5 MiB attachments without removing any cached records", async () => {

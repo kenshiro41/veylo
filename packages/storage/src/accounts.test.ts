@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { type Attachment, keyBundleSchema } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
+import { closeOwnedTestStore } from "../../../tests/fixtures/storage";
 import {
   ACCOUNT_REGISTRY_KEY,
   LEGACY_DB_NAME,
@@ -53,9 +54,13 @@ it("validates account DB names and rejects foreign bundles inside an account sto
     await store.meta.put({ key: "bundle", value: { ...baseBundle, id: accountA } });
     expect((await store.bundle())?.id).toBe(accountA);
   } finally {
-    store.close();
-    await deleteAccountStore(accountA);
+    try {
+      await closeOwnedTestStore(store);
+    } finally {
+      await deleteAccountStore(accountA);
+    }
   }
+  expect(await Dexie.exists(accountDbName(accountA))).toBe(false);
 });
 
 it("manages the common account registry safely and recovers from corrupt storage", () => {

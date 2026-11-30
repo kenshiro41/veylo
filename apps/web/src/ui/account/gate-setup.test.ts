@@ -11,7 +11,7 @@ vi.mock("@simplewebauthn/browser", async () => {
 import { mount, registerFixtureHooks } from "@/ui/ui.fixture";
 import { api } from "@veylo/api-client";
 
-registerFixtureHooks();
+registerFixtureHooks({ seedVault: false });
 
 type WidgetOptions = Parameters<NonNullable<Window["turnstile"]>["render"]>[1];
 

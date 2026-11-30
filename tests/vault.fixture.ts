@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vite-plus/test";
 import {
   activeStore,
   closeAccountStore,
@@ -42,8 +42,11 @@ const afterEachFixture3 = async () => {
     await lockVault();
   } finally {
     closeAccountStore();
-    await deleteAllAccountStores();
-    useVault.reset();
+    try {
+      await deleteAllAccountStores();
+    } finally {
+      useVault.reset();
+    }
   }
 };
 export function mockApi(
@@ -89,6 +92,7 @@ export function mockApi(
 }
 export function registerFixtureHooks() {
   beforeAll(beforeAllFixture1);
+  afterAll(() => initial.keys.clear());
   beforeEach(beforeEachFixture2);
   afterEach(afterEachFixture3);
 }

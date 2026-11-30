@@ -4,7 +4,7 @@ import {
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { VaultRuntime } from "@/application/vault-state.client";
+import { runtime } from "@/application/vault-runtime.client";
 export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
 export { reauthenticate } from "@/application/account/passkeys.client";
 export { generateRecoveryKey } from "@veylo/crypto";
@@ -18,7 +18,6 @@ import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
-const runtime = new VaultRuntime();
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
 const workspacesActions = new VaultWorkspaces(runtime, () => actions);
 const readingActions = new VaultReading(runtime, () => actions);
@@ -240,7 +239,10 @@ export const {
   closeLocalAccount,
 } = actions;
 
-export const estimateLocalBackupSize = () => estimateBackupSize(runtime.requireStore());
+export const estimateLocalBackupSize = () => {
+  const store = runtime.requireStore();
+  return runtime.trackStorageWork(async () => estimateBackupSize(store));
+};
 export const rotationRecipients = () => getRotationRecipients(runtime.requireStore());
 export const listDevicesAndRememberRevocations = (userId?: string, signal?: AbortSignal) =>
   listAccountDevices(runtime.requireStore(userId), userId, signal);
