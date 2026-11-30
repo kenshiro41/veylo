@@ -183,3 +183,35 @@ it("revokes attachment URLs resolved after the editor has unmounted", async () =
     revoke.mockRestore();
   }
 });
+
+it("does not carry a late save failure into a different page", async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<void>();
+  lifecycle.updatePage.mockReturnValueOnce(pending.promise);
+  render(false);
+  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  window.dispatchEvent(new Event("veylo:flush"));
+
+  const next = createItem();
+  const nextPage = { doc: new Y.Doc(), id: next.id, base: next.id };
+  try {
+    lifecycle.page.mockReturnValue(nextPage);
+    flushSync(() =>
+      root.render(
+        createElement(StrictMode, null, createElement(Editor, { item: next, dark: false, readOnly: false })),
+      ),
+    );
+    pending.reject(new Error("previous page save failed"));
+    await Promise.resolve();
+    window.dispatchEvent(new Event("veylo:flush"));
+    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+
+    lifecycle.onChange.mock.calls.at(-1)?.[0]();
+    window.dispatchEvent(new Event("veylo:flush"));
+    expect(lifecycle.updatePage).toHaveBeenLastCalledWith(next.id, { blocks: [] });
+    expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  } finally {
+    flushSync(() => root.render(null));
+    nextPage.doc.destroy();
+  }
+});
