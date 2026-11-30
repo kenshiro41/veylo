@@ -46,7 +46,7 @@ const apiErrorMessages = new Map<unknown, string>([
   ],
   ["CHALLENGE_MISSING", "パスキーの認証を最初からやり直してください"],
   ["CHALLENGE_EXPIRED", "パスキーの認証期限が切れました。もう一度お試しください"],
-  ["AUTH_RETRY", "別のパスキー操作と競合しました。もう一度お試しください"],
+  ["AUTH_RETRY", "パスキーの認証を完了できませんでした。もう一度お試しください"],
   [
     "ACCOUNT_MISMATCH",
     "別のアカウントのパスキーが選択されました。この保管庫のパスキーを選び直すか、ログアウトして別アカウントに切り替えてください",

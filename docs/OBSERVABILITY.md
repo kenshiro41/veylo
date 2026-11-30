@@ -92,7 +92,7 @@
   - Workers Free: **200,000 テレメトリイベント / 日**（超過時は翌日まで新規イベント収集が停止し、自動課金は発生しません）。
   - Workers Paid: **20,000,000 イベント / 月**を含み、超過分は $0.60 / 100 万イベント。
 - **保持期間**:
-  - Workers Logs は Free **3 日間**、Paid **7 日間**（2026-12-01 に Cloudflare Observability の料金体系へ移行予定）。[Workers Logs の料金と保持期間](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#pricing)
+  - Workers Logs は Free **3 日間**、Paid **7 日間**（無料枠・保持期間・料金体系は変更され得るため、運用時は公式ドキュメントの最新仕様を確認してください）。[Workers Logs の料金と保持期間](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#pricing)
 - **監視・課金管理**:
   - Cloudflare ダッシュボードの **Workers & Pages → Observability** で `error_code != null`、`operation`、`app_version`、`duration_ms` をクエリして障害と同期遅延を確認します。
   - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `wrangler.prod.jsonc` の `traces.head_sampling_rate`（現在 `0.1`）の引き下げまたは `logs.invocation_logs: false` への変更で調整します。
