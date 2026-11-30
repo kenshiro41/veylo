@@ -237,7 +237,7 @@ it.each([
   const spinningAnimation = getComputedStyle(svg).animationName;
   expect(spinningAnimation === "none").toBe(reducedMotion);
   if (!reducedMotion) {
-    const animation = svg.getAnimations()[0];
+    const animation = svg.getAnimations().at(0);
     if (!animation) throw new Error("Missing sync animation");
     animation.pause();
     animation.currentTime = 250;
