@@ -135,3 +135,15 @@
     min-height: 44px;
   }
 }
+
+.orderControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding-block: var(--space-1);
+}
+
+.orderControls button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
