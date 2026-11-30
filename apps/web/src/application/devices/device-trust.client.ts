@@ -126,8 +126,7 @@ export function rememberRevokedDevices(store: LocalStore, userId: string, device
   return store.transaction("rw", store.meta, async () => {
     const trust = await loadDeviceTrust(store, userId);
     const next = revokedTrust(trust, deviceIds);
-    if (next.revoked.length !== trust.revoked.length)
-      await writeDeviceTrust(store, userId, next);
+    if (next.revoked.length !== trust.revoked.length) await writeDeviceTrust(store, userId, next);
   });
 }
 

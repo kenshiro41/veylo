@@ -334,7 +334,9 @@ export class VaultDevices {
       await rememberRevokedDevices(
         store,
         session.userId,
-        [...pins, ...(pendingPins ?? [])].map(({ id }) => id).filter((id) => id !== recoveredDeviceId),
+        [...pins, ...(pendingPins ?? [])]
+          .map(({ id }) => id)
+          .filter((id) => id !== recoveredDeviceId),
       );
     }
     this.runtime.lockChannel?.postMessage("session");

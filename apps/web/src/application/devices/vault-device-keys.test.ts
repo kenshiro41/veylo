@@ -226,7 +226,9 @@ it("approves a new pending device with verification code + ECDH grant and reject
       if (path === `/api/devices/${newDeviceId}/approve`) {
         approveCalls++;
         const userId = requireValue(useVault.getState().bundle).id;
-        expect((await loadDeviceTrust(currentDb(), userId)).pendingPins).toEqual([devicePin(newPair)]);
+        expect((await loadDeviceTrust(currentDb(), userId)).pendingPins).toEqual([
+          devicePin(newPair),
+        ]);
         const body = jsonBody(init);
         expect(Boolean(body.renewApproval)).toBe(targetStatus === "approved");
         targetStatus = "approved";
@@ -269,10 +271,15 @@ it("approves a new pending device with verification code + ECDH grant and reject
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
   expect(approveCalls).toBe(1);
   expect(targetStatus).toBe("approved");
-  expect(await loadDeviceTrust(store, userId)).toMatchObject({ pins: [], pendingPins: [devicePin(newPair)] });
+  expect(await loadDeviceTrust(store, userId)).toMatchObject({
+    pins: [],
+    pendingPins: [devicePin(newPair)],
+  });
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
   loseResponse = false;
-  await expect(approveDevice({ ...pendingTarget, status: targetStatus }, request)).resolves.toEqual(expect.any(String));
+  await expect(approveDevice({ ...pendingTarget, status: targetStatus }, request)).resolves.toEqual(
+    expect.any(String),
+  );
   expect((await loadDeviceTrust(store, userId)).pendingPins).toBeUndefined();
   expect(approveCalls).toBe(2);
   expect(
@@ -1187,7 +1194,12 @@ it("resolves a failed approval by explicit rejection without trusting a hidden r
   const prf = await prfPasskey("registration-response");
   passkey.authentication.mockResolvedValue(prf.assertion);
   await createSyncedVault(recovery);
-  const self = deviceRow(dev1, "Dev1", "approved", requireValue(await loadDeviceIdentity(currentDb())));
+  const self = deviceRow(
+    dev1,
+    "Dev1",
+    "approved",
+    requireValue(await loadDeviceIdentity(currentDb())),
+  );
   const target = { ...deviceRow(dev2, "Dev2", "approved", peer), status: "pending" as const };
   state.devices = [self, target];
   const request = approvalRequestFor(peer.fingerprint, dev2);
