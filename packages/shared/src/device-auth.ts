@@ -70,6 +70,7 @@ const devicePinSchema = checkedObject({
 
 export const deviceTrustSchema = checkedObject({
   pins: v.array(devicePinSchema),
+  pendingPins: v.optional(v.array(devicePinSchema)),
   revoked: v.array(idSchema),
 });
 

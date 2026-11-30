@@ -18,11 +18,14 @@ import {
   type ApprovalRequest,
   type DevicePin,
   checkDevicePin,
+  commitDeviceApprovalPin,
   devicePin,
   loadDeviceTrust,
   parseApprovalRequest,
+  rejectDeviceApprovalPin,
   rememberRevokedDevices,
   saveDevicePin,
+  stageDeviceApprovalPin,
 } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -156,7 +159,7 @@ export class VaultDevices {
         throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
       // Persist the directly authenticated target before publishing its signed grant.
       // A committed approval can outlive a lost HTTP response or this browser.
-      await saveDevicePin(store, session.userId, target);
+      await stageDeviceApprovalPin(store, session.userId, target);
       const { revoked } = await checkDevicePin(store, session.userId, target);
       if (revoked.includes(approver.deviceId)) throw new Error("この端末は失効済みです");
       if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session)
@@ -167,6 +170,7 @@ export class VaultDevices {
         ...(status === "approved" ? { renewApproval: true } : {}),
         grant,
       });
+      await commitDeviceApprovalPin(store, session.userId, target);
       return confirmation;
     } finally {
       vakBytes.fill(0);
@@ -214,7 +218,18 @@ export class VaultDevices {
   };
 
   rejectDevice = async (deviceId: string) => {
-    await reauthenticate(this.runtime.store);
+    const store = this.runtime.requireStore();
+    const session = requireValue(useVault.getState().session);
+    await reauthenticate(store);
+    if (this.runtime.store !== store || useVault.getState().session !== session)
+      throw new Error("セッションが変更されました");
+    const uncertain = await rejectDeviceApprovalPin(store, session.userId, deviceId);
+    if (this.runtime.store !== store || useVault.getState().session !== session)
+      throw new Error("セッションが変更されました");
+    if (uncertain)
+      useVault.setState({
+        revocationRotation: { userId: session.userId, deviceId: session.deviceId },
+      });
     await api.v1.devices.reject(deviceId);
   };
 
@@ -315,11 +330,11 @@ export class VaultDevices {
     });
     await this.actions().refreshSession();
     if (revokeOtherDevices) {
-      const { pins } = await loadDeviceTrust(store, session.userId);
+      const { pins, pendingPins } = await loadDeviceTrust(store, session.userId);
       await rememberRevokedDevices(
         store,
         session.userId,
-        pins.map(({ id }) => id).filter((id) => id !== recoveredDeviceId),
+        [...pins, ...(pendingPins ?? [])].map(({ id }) => id).filter((id) => id !== recoveredDeviceId),
       );
     }
     this.runtime.lockChannel?.postMessage("session");

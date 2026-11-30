@@ -43,6 +43,7 @@ import {
   recoverDevice,
   renewDeviceApproval,
   registerRecoveryKey,
+  rejectDevice,
   renameWorkspace,
   revokePasskey,
   rotate,
@@ -224,7 +225,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
       if (path === `/api/devices/${newDeviceId}/approve`) {
         approveCalls++;
         const userId = requireValue(useVault.getState().bundle).id;
-        expect((await loadDeviceTrust(currentDb(), userId)).pins).toEqual([devicePin(newPair)]);
+        expect((await loadDeviceTrust(currentDb(), userId)).pendingPins).toEqual([devicePin(newPair)]);
         approvedBody = jsonBody(init);
         if (loseResponse) throw new Error("approval response lost");
         return Response.json({ ok: true });
@@ -263,9 +264,11 @@ it("approves a new pending device with verification code + ECDH grant and reject
   }
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
   expect(approveCalls).toBe(1);
-  expect((await loadDeviceTrust(store, userId)).pins).toEqual([devicePin(newPair)]);
+  expect(await loadDeviceTrust(store, userId)).toMatchObject({ pins: [], pendingPins: [devicePin(newPair)] });
+  await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
   loseResponse = false;
-  await expect(approveDevice(pendingTarget, request)).resolves.toEqual(expect.any(String));
+  await expect(approveDevice({ ...pendingTarget, status: "approved" }, request)).resolves.toEqual(expect.any(String));
+  expect((await loadDeviceTrust(store, userId)).pendingPins).toBeUndefined();
   expect(approveCalls).toBe(2);
   expect(
     (await loadDeviceTrust(currentDb(), requireValue(useVault.getState().bundle).id)).pins,
@@ -273,6 +276,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   expect(approvedBody).toMatchObject({
     targetKeyFingerprint: newPair.fingerprint,
     expectedAccessKeyVersion: 1,
+    renewApproval: true,
     grant: expect.objectContaining({ targetDeviceId: newDeviceId }) as unknown,
   });
   const storedId = v.parse(recordSchema, (await currentDb().meta.get("deviceIdentity"))?.value);
@@ -1150,6 +1154,52 @@ it("stops rotation before wrapping grants when the approved device list differs 
     await rejected();
   }
   expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toEqual([dev2]);
+});
+
+it("resolves a failed approval by explicit rejection without trusting a hidden recipient", async () => {
+  const dev1 = crypto.randomUUID();
+  const dev2 = crypto.randomUUID();
+  const peer = await generateDeviceKeyPair(dev2);
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(dev1);
+  const cloud = createCloudStub(state);
+  let rejected = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/devices/${dev2}/approve`)
+        return Response.json({ error: "DEVICE_APPROVAL_CONFLICT" }, { status: 409 });
+      if (path === `/api/devices/${dev2}/reject`) {
+        rejected = true;
+        state.devices = state.devices.map((device) =>
+          device.id === dev2 ? { ...device, status: "rejected" } : device,
+        );
+        return Response.json({ ok: true });
+      }
+      return cloud(path, init);
+    }),
+  );
+  const prf = await prfPasskey("registration-response");
+  passkey.authentication.mockResolvedValue(prf.assertion);
+  await createSyncedVault(recovery);
+  const self = deviceRow(dev1, "Dev1", "approved", requireValue(await loadDeviceIdentity(currentDb())));
+  const target = { ...deviceRow(dev2, "Dev2", "approved", peer), status: "pending" as const };
+  state.devices = [self, target];
+  const request = approvalRequestFor(peer.fingerprint, dev2);
+  await expect(approveDevice(target, request)).rejects.toThrow();
+  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toEqual([]);
+  state.devices = [self];
+  await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
+  state.devices = [self, target];
+  await rejectDevice(dev2);
+  expect(rejected).toBe(true);
+  const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
+  expect(trust.pendingPins).toBeUndefined();
+  expect(trust.revoked).toContain(dev2);
+  const vaultId = state.bundle.vaults[0].id;
+  await rotate(vaultId, recovery, await rotationRecipients());
+  expect(state.bundle.passkeyAccess?.keyVersion).toBe(2);
+  expect(state.grants.has(dev2)).toBe(false);
 });
 
 it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and opens Device 2 via grant fallback", async () => {
