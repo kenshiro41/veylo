@@ -624,9 +624,12 @@ it.each(["viewer", "revoked"] as const)(
   },
 );
 
-it.each(["edit", "rotation"] as const)(
-  "preserves a restored pending base version through %s and sends against the unchanged server",
-  async (operation) => {
+it.each([
+  { operation: "edit", keyVersion: 1, title: "Edited after restore" },
+  { operation: "rotation", keyVersion: 2, title: "Offline edit" },
+])(
+  "preserves a restored pending base version through $operation and sends against the unchanged server",
+  async ({ operation, keyVersion, title }) => {
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
@@ -672,8 +675,7 @@ it.each(["edit", "rotation"] as const)(
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
-        if (path === "/api/keys")
-          return Response.json({ bundle, version: operation === "rotation" ? 2 : 1 });
+        if (path === "/api/keys") return Response.json({ bundle, version: keyVersion });
         if (path === "/api/workspaces")
           return Response.json([{ id: vault.id, ownerId: bundle.id, metadata: null }]);
         if (path === "/api/sync" && init?.method === "POST") {
@@ -695,14 +697,12 @@ it.each(["edit", "rotation"] as const)(
     expect(sent).toHaveLength(1);
     const mutation = requireValue(sent[0]);
     expect(mutation.baseVersion).toBe(3);
-    expect(mutation.item.keyVersion).toBe(operation === "rotation" ? 2 : 1);
+    expect(mutation.item.keyVersion).toBe(keyVersion);
     expect(mutation.id).not.toBe(queued.id);
     expect(await currentDb().queue.count()).toBe(0);
     expect(await currentDb().conflicts.count()).toBe(0);
     expect((await currentDb().items.get(page.id))?.version).toBe(4);
     expect((await currentDb().revisions.get(mutation.id))?.baseVersion).toBe(3);
-    expect(useVault.getState().items[0]?.title).toBe(
-      operation === "edit" ? "Edited after restore" : "Offline edit",
-    );
+    expect(useVault.getState().items[0]?.title).toBe(title);
   },
 );
