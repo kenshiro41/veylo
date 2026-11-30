@@ -100,3 +100,27 @@ it("reorders the selected page with click controls while preserving selection", 
   await up.click();
   await expect.element(nav).toMatchTextContent(/Alpha.*Gamma/);
 });
+
+it("reorders a filtered child among its siblings and persists the hierarchy", async () => {
+  const { a, b } = await workspace();
+  const sibling = { ...createItem(a.id), title: "Hidden sibling", order: b.order + 1 };
+  await save(sibling);
+  const search = page.getByLabelText("ページを検索");
+  await search.fill("Beta");
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  await nav.getByTestId("page-link").click();
+  const down = nav.getByRole("button", { name: "下へ移動", exact: true });
+  await down.click();
+  await expect.element(down).toHaveAttribute("aria-disabled", "true");
+  await expect.element(down).toHaveFocus();
+  expect(useVault.getState().selected).toBe(b.id);
+  await search.fill("");
+  await expect.element(nav).toMatchTextContent(/Alpha.*Hidden sibling.*Beta/);
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect.element(nav).toMatchTextContent(/Alpha.*Hidden sibling.*Beta/);
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
+});

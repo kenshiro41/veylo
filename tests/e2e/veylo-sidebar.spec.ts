@@ -202,3 +202,38 @@ function measureSidebar(selector: string) {
   const restored = measure();
   return { before, after, restored, fixedBefore, fixedAfter, initialY, scrolledY, scrollOffsets };
 }
+
+test("サイドバー幅の代替操作をクリックで調整し、再読み込みとモバイル切替で保持する", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await createVault(page);
+  const trigger = page.getByRole("button", { name: "サイドバー幅を調整", exact: true });
+  const slider = page.getByRole("slider", { name: /サイドバーの幅/ });
+  const sidebar = page.getByTestId("sidebar");
+  const width = () => sidebar.evaluate((element) => element.getBoundingClientRect().width);
+  await trigger.click();
+  await slider.press("Home");
+  await expect.poll(width).toBe(200);
+  const bounds = requireValue(await slider.boundingBox());
+  await slider.click({ position: { x: Math.floor(bounds.width * 0.75), y: bounds.height / 2 } });
+  const clicked = Number(await slider.inputValue());
+  expect(clicked).toBeGreaterThan(200);
+  expect(clicked).toBeLessThan(648);
+  await expect.poll(width).toBe(clicked);
+  await slider.press("End");
+  await expect.poll(width).toBe(648);
+  await page.reload();
+  await unlockPasskey(page);
+  await expect.poll(width).toBe(648);
+  await trigger.click();
+  await expect(slider).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "メニュー", exact: true }).click();
+  await expect(trigger).toHaveCount(0);
+  await expect(slider).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(trigger).toBeVisible();
+  await expect(slider).toHaveCount(0);
+  await expect.poll(width).toBe(648);
+});

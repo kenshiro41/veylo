@@ -82,7 +82,6 @@ function siblingTarget(pages: readonly Item[], id: string, direction: number) {
 function moveSibling(id: string, direction: number) {
   const target = siblingTarget(orderedPages(useVault.getState().items), id, direction);
   if (target) {
-    window.dispatchEvent(new Event("veylo:flush"));
     run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
   }
 }
@@ -186,10 +185,10 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
       return next;
     });
   };
-  return { rows, pages, drag, navigate, move, toggle };
+  return { rows, pages, drag, navigate, toggle };
 }
 export function PageTree(props: PageTreeProps) {
-  const { rows, pages, drag, navigate, move, toggle } = usePageTree(props);
+  const { rows, pages, drag, navigate, toggle } = usePageTree(props);
   const currentItem = rows.find((row) => row.current)?.item;
   return (
     <nav className={styles.tree} aria-label="ページ一覧">
