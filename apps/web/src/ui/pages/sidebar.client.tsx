@@ -10,7 +10,7 @@ import {
 import { run } from "@/ui/hooks/use-async-action";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
 import { PageTree } from "@/ui/pages/page-tree.client";
-import { type Panel } from "@/ui/panel";
+import { type SidebarPanel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { SearchSelect } from "@/ui/primitives/select.client";
@@ -18,6 +18,8 @@ import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { type Item } from "@veylo/core";
 import { version as appVersion } from "../../../../../package.json";
 import styles from "@/ui/pages/sidebar.module.css";
+
+type ButtonClick = NonNullable<ComponentProps<"button">["onClick"]>;
 
 const lock = () => run(lockVault);
 const createPage = () => run(() => add());
@@ -28,7 +30,7 @@ function useSidebarModel({
   panel,
 }: {
   choose: (item: Item) => void;
-  panel: (panel: Panel) => void;
+  panel: SidebarPanel;
 }) {
   const readOnly = useVault(isWorkspaceReadOnly);
   const shared = useVault((state) =>
@@ -37,7 +39,7 @@ function useSidebarModel({
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState(false);
   const [tag, setTag] = useState("");
-  const openWorkspaces = () => panel("workspaces");
+  const openWorkspaces: ButtonClick = (event) => panel("workspaces", event.currentTarget);
   const updateQuery: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setQuery(e.target.value);
   const showAllPages = () => {
@@ -46,8 +48,8 @@ function useSidebarModel({
     setQuery("");
   };
   const toggleFavorites = () => setFavorites(!favorites);
-  const openImport = () => panel("import");
-  const openSettings = () => panel("settings");
+  const openImport: ButtonClick = (event) => panel("import", event.currentTarget);
+  const openSettings: ButtonClick = (event) => panel("settings", event.currentTarget);
   return {
     shared,
     readOnly,
@@ -66,7 +68,7 @@ function useSidebarModel({
 }
 type SidebarProps = {
   choose: (item: Item) => void;
-  panel: (panel: Panel) => void;
+  panel: SidebarPanel;
   dark: boolean;
   toggleDark: () => void;
   children: ReactNode;
@@ -240,7 +242,7 @@ function WorkspacePicker({
   openWorkspaces,
   children,
 }: {
-  openWorkspaces: () => void;
+  openWorkspaces: ButtonClick;
   children: ReactNode;
 }) {
   const state = useVault(
@@ -275,7 +277,7 @@ function SidebarHeader({
   updateQuery,
   children,
 }: {
-  openWorkspaces: () => void;
+  openWorkspaces: ButtonClick;
   query: string;
   updateQuery: NonNullable<ComponentProps<"input">["onChange"]>;
   children: ReactNode;
@@ -301,7 +303,7 @@ function SidebarFooter({
   toggleDark,
   settingsRef,
 }: {
-  openSettings: () => void;
+  openSettings: ButtonClick;
   dark: boolean;
   toggleDark: () => void;
   settingsRef?: RefObject<HTMLButtonElement | null>;
