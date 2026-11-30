@@ -119,7 +119,7 @@ for (const phase of ["options", "verify"] as const) {
     await expect(confirm).toBeVisible();
     await expect(submit).toBeDisabled();
     const key = await dialog.getByTestId("recovery-key").innerText();
-    const label = dialog.getByLabel("パスキーの表示名（任意）");
+    const label = dialog.getByLabel("アカウント表示名（任意）");
     await label.fill("テストPC");
     await confirm.click();
     await expect(submit).toBeEnabled();
@@ -532,7 +532,7 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
   const added = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(added.bundle.passkeyAccess?.credentials).toHaveLength(2);
-  await page.getByRole("button", { name: "パスキーの一覧を表示" }).click();
+  await page.getByRole("button", { name: "登録済みパスキーを表示" }).click();
   const row = page.getByRole("listitem").filter({ hasText: removedId?.slice(-8) });
   await row.getByRole("button", { name: "パスキーを失効" }).click();
   await expect(page.getByRole("button", { name: "パスキーでログイン", exact: true })).toBeVisible();

@@ -96,7 +96,7 @@ export async function encryptAttachment(
     id?: string,
   ]
 ): Promise<Attachment> {
-  if (bytes.length > 5 * 1024 * 1024) throw new Error("添付は5MBまでです");
+  if (bytes.length > 5 * 1024 * 1024) throw new Error("添付ファイルは5MBまでです");
   const meta = { id, vaultId, keyVersion };
   const raw = random();
   try {

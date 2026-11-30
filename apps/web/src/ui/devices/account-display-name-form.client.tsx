@@ -104,7 +104,7 @@ export function EnableSync({
   return (
     <form onSubmit={submit}>
       <RecoveryKeyField required value={key} onChange={changeKey} disabled={busy} />
-      <Field label="ユーザー名（任意）">
+      <Field label="アカウント表示名（任意）">
         <input
           value={displayName}
           onChange={changeDisplayName}

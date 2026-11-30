@@ -48,9 +48,7 @@ export default function RestoreDialog({
   });
   return (
     <Modal title="暗号化バックアップから復元" close={close} finalFocus={finalFocus}>
-      <p>
-        バックアップを検証し、まだ存在しないアイテムを追加します。現在の編集内容は保持されます。
-      </p>
+      <p>バックアップを検証し、不足しているデータを追加します。既存の編集内容は上書きしません。</p>
       <form onSubmit={handleSubmit}>
         <Field label="バックアップファイル">
           <input type="file" accept=".json,.veylo" required onChange={handleChange} />

@@ -91,7 +91,7 @@ test("ローカルパスキー管理・復旧キー解除・メモの鍵更新",
   await page.getByText("この端末のパスキーを管理", { exact: true }).click();
   await page.getByLabel("パスキー名（任意）", { exact: true }).fill("予備のパスキー");
   await page.getByLabel("復旧キー（パスキー紛失後の再登録時のみ）", { exact: true }).fill(recovery);
-  await page.getByRole("button", { name: "予備のパスキーを追加", exact: true }).click();
+  await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
   await expect(page.getByText("予備のパスキー · 保管庫を開けます", { exact: true })).toBeVisible();

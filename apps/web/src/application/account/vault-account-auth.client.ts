@@ -52,7 +52,7 @@ type ConnectedAccountResult = Omit<RegisteredCloudAccount, "bundle"> & {
 };
 
 const MISSING_GRANT_MESSAGE =
-  "この端末の鍵共有がまだありません。復旧キーで保管庫を開いてください（解除後はパスキーだけで開けます）";
+  "この端末の鍵共有データがありません。復旧キーで保管庫を解除してください（解除後はパスキーだけで開けます）";
 
 type ConnectedAccountPayload = ConnectedAccountResult & {
   store: LocalStore;

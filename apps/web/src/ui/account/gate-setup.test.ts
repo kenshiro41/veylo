@@ -60,7 +60,7 @@ function installServer(initialClearance = false, verification?: Promise<void>) {
 
 const setupButton = () => page.getByRole("button", { name: "保管したのでパスキーを設定" });
 const setupDialog = () => page.getByRole("dialog", { name: "復旧キーを保管してください" });
-const labelField = () => page.getByLabelText("パスキーの表示名（任意）");
+const labelField = () => page.getByLabelText("アカウント表示名（任意）");
 
 async function chooseSync() {
   mount();

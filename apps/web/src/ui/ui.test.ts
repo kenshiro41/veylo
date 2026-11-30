@@ -65,7 +65,7 @@ it("creates a local passkey-first vault, retries after cancel, and clears secret
   await expect.element(page.getByRole("dialog")).toMatchTextContent(/復旧キーを保管してください/);
   const key = requireValue(document.querySelector('[data-testid="recovery-key"]')).textContent;
   expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  await page.getByLabelText("パスキーの表示名（任意）").fill("テストPC");
+  await page.getByLabelText("アカウント表示名（任意）").fill("テストPC");
   await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect.element(page.getByRole("alert")).toMatchTextContent(/パスキーの確認が完了しません/);
   await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();

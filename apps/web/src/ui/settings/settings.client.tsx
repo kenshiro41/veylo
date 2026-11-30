@@ -255,7 +255,7 @@ function SecuritySettings() {
           </select>
         </Field>
       </Banner>
-      <p>復旧キーと、暗号化バックアップを安全な場所に保管してください。</p>
+      <p>復旧キーと暗号化バックアップは安全な場所に保管してください。</p>
       <Disclosure summary="詳細設定">
         <RotationSettings {...action} />
       </Disclosure>
