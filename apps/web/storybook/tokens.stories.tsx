@@ -8,6 +8,7 @@ const colors = [
   "muted",
   "faint",
   "line",
+  "control-line",
   "accent",
   "on-accent",
   "danger",

@@ -15,9 +15,9 @@ const themes = [
   },
   {
     dark: true,
-    primary: "rgb(147, 197, 253)",
+    primary: "rgb(165, 180, 252)",
     destructive: "rgb(248, 113, 113)",
-    text: "rgb(15, 23, 42)",
+    text: "rgb(9, 9, 9)",
   },
 ];
 

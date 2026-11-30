@@ -2,7 +2,7 @@
 
 ## トークン
 
-`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディターの独立したテーマ境界も維持する。共通UIとエディターは同じトークンを参照する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。
+`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディターの独立したテーマ境界も維持する。共通UIとエディターは同じトークンを参照する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。装飾的な区切りや面の境界には `line`、入力欄やボタンなど操作部品の識別に必要な境界には `control-line` を用いる。ダークテーマでは操作部品の境界・フォーカスと隣接色のコントラスト比 3:1 以上を確保する。
 
 テーマ設定は `useTheme` が `localStorage` の `veylo-theme` を購読し、ルートの `html[data-mode]` に反映する。通常画面や404画面は共通トークンを利用し、`.app` / `.app.dark` とエディターの独立したテーマ境界を維持する。SSR はライトテーマで描画し、ハイドレーション後に端末設定を反映する。
 
