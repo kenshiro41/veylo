@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { save, useVault } from "@/application/vault.client";
 import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
+import { createItem } from "@veylo/core";
 registerFixtureHooks();
 it("filters collapsed descendants, tags and favorites and persists edits through the UI", async () => {
   const { a, b } = await workspace();
@@ -82,4 +83,20 @@ it("searches edited page bodies without case sensitivity and restores the unfilt
   await expect.element(navigation).not.toMatchTextContent(/Alpha/);
   await page.getByLabelText("ページを検索").fill("");
   await expect.element(navigation).toMatchTextContent(/Alpha.*Beta/);
+});
+
+it("reorders the selected page with click controls while preserving selection", async () => {
+  const { a } = await workspace();
+  const next = { ...createItem(), title: "Gamma", order: a.order + 1 };
+  await save(next);
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  const up = nav.getByRole("button", { name: "上へ移動", exact: true });
+  const down = nav.getByRole("button", { name: "下へ移動", exact: true });
+  await expect.element(up).toHaveAttribute("aria-disabled", "true");
+  await down.click();
+  await expect.element(nav).toMatchTextContent(/Gamma.*Alpha/);
+  expect(useVault.getState().selected).toBe(a.id);
+  await expect.element(down).toHaveAttribute("aria-disabled", "true");
+  await up.click();
+  await expect.element(nav).toMatchTextContent(/Alpha.*Gamma/);
 });
