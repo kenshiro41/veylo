@@ -1,7 +1,7 @@
 const fail = () => {
   throw new Error("disk full during conflict resolution");
 };
-import * as v from "valibot";
+import { parse } from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   attachmentUrl,
@@ -41,6 +41,7 @@ import {
 import { mutationSchema, type Workspace } from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
@@ -567,7 +568,7 @@ it.each(["viewer", "revoked"] as const)(
         if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
         if (path === "/api/workspaces") return Response.json(remoteWorkspaces);
         if (path === "/api/sync" && init?.method === "POST") {
-          const mutation = v.parse(mutationSchema, JSON.parse(String(init.body)));
+          const mutation = parse(mutationSchema, jsonBody(init));
           uploaded.push(mutation.item);
           return Response.json(syncEvent(mutation.item, mutation.baseVersion + 1));
         }
