@@ -87,7 +87,13 @@ export class VaultSyncConflicts {
     candidate: PageDocument,
     row: LocalItem,
     conflict: Conflict,
-    { store, key, vault, epoch, accountEpoch }: {
+    {
+      store,
+      key,
+      vault,
+      epoch,
+      accountEpoch,
+    }: {
       store: LocalStore;
       key: CryptoKey;
       vault: { id: string; keyVersion: number };
@@ -156,7 +162,13 @@ export class VaultSyncConflicts {
       );
       candidate = this.mergeConflictPage(localValue, row, remote);
       if (!candidate) return;
-      await this.persistCandidate(candidate, row, conflict, { store, key, vault, epoch, accountEpoch });
+      await this.persistCandidate(candidate, row, conflict, {
+        store,
+        key,
+        vault,
+        epoch,
+        accountEpoch,
+      });
     } finally {
       candidate?.doc.destroy();
       remote.doc.destroy();

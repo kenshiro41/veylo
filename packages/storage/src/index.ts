@@ -28,7 +28,12 @@ import {
 } from "./revisions";
 export * from "./accounts";
 export { assertConflictVersion } from "./conflicts";
-export { latestConfirmedRevision, withHistoryOrder, type HistoryCursor, type LocalRevision } from "./revisions";
+export {
+  latestConfirmedRevision,
+  withHistoryOrder,
+  type HistoryCursor,
+  type LocalRevision,
+} from "./revisions";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 
