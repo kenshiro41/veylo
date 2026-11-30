@@ -117,19 +117,23 @@ export async function decryptAttachment(keys: Unlocked, asset: Attachment) {
     raw.fill(0);
   }
 }
+function assertBackupConfirmedPage(draft: EncryptedItem, confirmed: EncryptedItem) {
+  if (confirmed.id !== draft.id || confirmed.vaultId !== draft.vaultId)
+    throw new Error("バックアップの確定ページ情報が不正です");
+  if (
+    confirmed.revisionId === draft.revisionId &&
+    JSON.stringify(confirmed) !== JSON.stringify(draft)
+  )
+    throw new Error("バックアップの確定ページ情報が不正です");
+}
+
 function assertBackupPendingPages(backup: Pick<Backup, "items" | "pendingPages">) {
   const revisions = new Map(backup.items.map((item) => [item.revisionId, item]));
   const pending = new Set<string>();
   for (const { id, confirmed } of backup.pendingPages ?? []) {
     const draft = revisions.get(id);
     if (!draft || pending.has(id)) throw new Error("バックアップの未送信ページ情報が不正です");
-    if (confirmed && (confirmed.item.id !== draft.id || confirmed.item.vaultId !== draft.vaultId))
-      throw new Error("バックアップの確定ページ情報が不正です");
-    if (
-      confirmed?.item.revisionId === id &&
-      JSON.stringify(confirmed.item) !== JSON.stringify(draft)
-    )
-      throw new Error("バックアップの確定ページ情報が不正です");
+    if (confirmed) assertBackupConfirmedPage(draft, confirmed.item);
     pending.add(id);
   }
 }
