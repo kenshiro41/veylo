@@ -11,7 +11,7 @@ import { type AppLink } from "@/application/app-link.client";
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
-import { Brand } from "@/ui/brand.client";
+import { Brand } from "@/ui/brand";
 import {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
