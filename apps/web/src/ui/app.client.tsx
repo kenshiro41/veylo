@@ -205,6 +205,12 @@ function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   const { panel, finalFocus, setPanel, openPanel, navigationFocus } = usePanelRequest();
+  const reviewRef = useRef<HTMLButtonElement>(null);
+  const [approvalFinalFocus] = useState<PanelFocus>(() => ({
+    get current() {
+      return reviewRef.current ?? navigationFocus.current;
+    },
+  }));
   const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
@@ -237,6 +243,8 @@ function useAppModel(queryClient: QueryClient) {
     openPanel,
     finalFocus,
     navigationFocus,
+    reviewRef,
+    approvalFinalFocus,
     phase,
     panel: currentPanel,
     panelKey:
@@ -276,15 +284,6 @@ function resolvePanelFocus(
     },
   };
 }
-function useApprovalFocus(navigationFocus: RefObject<HTMLButtonElement | null>) {
-  const reviewRef = useRef<HTMLButtonElement>(null);
-  const [approvalFinalFocus] = useState<PanelFocus>(() => ({
-    get current() {
-      return reviewRef.current ?? navigationFocus.current;
-    },
-  }));
-  return { reviewRef, approvalFinalFocus };
-}
 function AppShell() {
   const queryClient = useQueryClient();
   const {
@@ -294,6 +293,8 @@ function AppShell() {
     openPanel,
     finalFocus,
     navigationFocus,
+    reviewRef,
+    approvalFinalFocus,
     phase,
     panel,
     panelKey,
@@ -309,7 +310,6 @@ function AppShell() {
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
-  const { reviewRef, approvalFinalFocus } = useApprovalFocus(navigationFocus);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
       <TurnstileChallenge>
