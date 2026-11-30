@@ -198,3 +198,12 @@
     min-height: 44px;
   }
 }
+
+.statusText:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

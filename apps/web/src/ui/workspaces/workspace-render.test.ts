@@ -12,6 +12,11 @@ import type * as Selectors from "@/ui/primitives/select.client";
 import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
+const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
+vi.mock("@/application/vault.client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/application/vault.client")>()),
+  syncNow: syncRequest,
+}));
 const counters = vi.hoisted(() => ({
   document: 0,
   pageTree: 0,
@@ -510,4 +515,81 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
   current.element().focus();
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
   expect(useVault.getState().items).toEqual(items);
+});
+
+it("announces connectivity changes and local save recovery without opening the popover", async () => {
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    mountWorkspace();
+    const region = page.getByTestId("sync-announcement");
+    await expect.element(region).toHaveTextContent("");
+    onlineSpy.mockReturnValue(false);
+    flushSync(() => window.dispatchEvent(new Event("offline")));
+    await expect.element(region).toHaveTextContent("オフラインになりました");
+    onlineSpy.mockReturnValue(true);
+    flushSync(() => window.dispatchEvent(new Event("online")));
+    await expect.element(region).toHaveTextContent("オンラインに復帰しました");
+    flushSync(() => useVault.setState({ unsaved: 1, saveFailed: true }));
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ unsaved: 0, saveFailed: false }));
+    await expect.element(region).toHaveTextContent("この端末への保存が復旧しました");
+    flushSync(() => useVault.setState({ unsaved: 1 }));
+    await expect.element(region).toHaveTextContent("");
+  } finally {
+    onlineSpy.mockRestore();
+  }
+});
+
+it("announces repeated raw sync warnings even when pending items mask the indicator", async () => {
+  mountWorkspace();
+  const warning = page.getByTestId("sync-warning");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
+    await expect.element(warning).toHaveTextContent("同期を再試行します");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(warning).toHaveTextContent("");
+  }
+  flushSync(() =>
+    useVault.setState({ syncStatus: "同期を再試行します", error: "同期エラー" }),
+  );
+  await expect.element(warning).toHaveTextContent("");
+});
+
+it("announces only a completed manual sync, not later automatic sync after failure", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    mountWorkspace();
+    flushSync(() =>
+      useVault.setState({
+        session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+        syncStatus: "同期済み",
+      }),
+    );
+    const region = page.getByTestId("manual-sync-announcement");
+    const trigger = page.getByTestId("sync-status-button");
+    const action = page.getByRole("button", { name: "今すぐ同期" });
+    const completion = Promise.withResolvers<void>();
+    syncRequest.mockImplementationOnce(() => {
+      useVault.setState({ syncStatus: "同期しています…" });
+      return completion.promise;
+    });
+    await trigger.click();
+    await action.click();
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    completion.resolve();
+    await expect.element(region).toHaveTextContent("同期済み");
+    syncRequest.mockImplementationOnce(async () => {
+      useVault.setState({ syncStatus: "同期を再試行します" });
+      throw new TypeError("network");
+    });
+    await trigger.click();
+    await action.click();
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(region).toHaveTextContent("");
+  } finally {
+    online.mockRestore();
+  }
 });
