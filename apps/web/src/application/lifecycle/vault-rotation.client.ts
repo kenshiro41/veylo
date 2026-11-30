@@ -364,7 +364,12 @@ export class VaultRotation {
   }) {
     const { store, expectedBundle, next, version, rotatedRecords } = params;
     await this.runtime.trackStorageWork(async () => {
-      await this.actions().saveKeyBundle(store, next, { version, expectedBundle });
+      await this.actions().saveKeyBundle(store, next, {
+        version,
+        expectedBundle,
+        epoch: params.epoch,
+        accountEpoch: params.accountEpoch,
+      });
       if (rotatedRecords) await saveLocalPasskeys(store, rotatedRecords);
       await this.reencryptVaultItems(params);
     });

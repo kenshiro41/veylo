@@ -16,7 +16,12 @@ import {
   type VaultState,
   useVault,
 } from "@/application/vault-state.client";
-import { type KeyBundle, type KeyResponse, keyResponseSchema } from "@veylo/shared";
+import {
+  type KeyBundle,
+  type KeyResponse,
+  keyResponseSchema,
+  preservesRecoveryKeys,
+} from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export interface KeyStateSnapshot {
@@ -68,10 +73,19 @@ export function assertNoUnappliedKeyState(snapshot: {
   if (snapshot.pendingKeys) throw new Error("クラウドの鍵で保管庫を解除してから復元してください");
 }
 
+export function assertRecoveryPaths(local: KeyBundle, remote: KeyBundle) {
+  if (local.passkeyAccess) {
+    if (!remote.passkeyAccess) throw new Error("パスキー解除から旧形式への変更を拒否しました");
+    if ((remote.passkeyAccess.keyVersion ?? 1) < (local.passkeyAccess.keyVersion ?? 1))
+      throw new Error("鍵バージョンの巻き戻しを検出しました");
+  }
+  if (!preservesRecoveryKeys(local, remote))
+    throw new Error("これまでの復旧キーで開ける鍵が同期データにありません");
+}
+
 function classifyPendingUpdate(
   existingPending: KeyResponse | undefined,
   remote: KeyResponse,
-  assertRecoveryPaths: (local: KeyBundle, remote: KeyBundle) => void,
 ): "stale" | "same" | "advance" {
   if (!existingPending) return "advance";
   if (remote.version < existingPending.version) return "stale";
@@ -151,15 +165,14 @@ export async function mergeRemoteKeys(params: {
     version: number,
     local: KeyBundle | undefined,
   ) => Promise<boolean>;
-  assertRecoveryPaths: (local: KeyBundle, remote: KeyBundle) => void;
 }): Promise<boolean> {
-  const { store, session, remote, validateRemoteBundle, assertRecoveryPaths } = params;
+  const { store, session, remote, validateRemoteBundle } = params;
   const local = await store.bundle();
   const bound = session?.userId ?? (await store.meta.get("userId"))?.value;
   assertBoundAccount(bound, remote.bundle.id);
   await assertNotRollback(store, remote.version);
   const existingPending = parsePendingKeys((await store.meta.get("pendingKeys"))?.value);
-  const state = classifyPendingUpdate(existingPending, remote, assertRecoveryPaths);
+  const state = classifyPendingUpdate(existingPending, remote);
   if (state !== "advance" && existingPending) {
     return state === "same" ? clearPendingRotationIfTerminal(store, remote.version) : false;
   }
@@ -196,6 +209,13 @@ export function shouldInvalidateForKeyState(
   return transition?.keyGuard ? guardInvalidated(snapshot, transition.keyGuard) : false;
 }
 
+function advanceTransitionKeyGuard(runtime: VaultRuntime, bundle: KeyBundle, lockEpoch?: number) {
+  const transition = runtime.transition;
+  if (!transition?.keyGuard) return;
+  if (lockEpoch !== undefined && transition.epoch !== lockEpoch) return;
+  transition.keyGuard = { mode: "committed", bundle };
+}
+
 export function publishCommittedKeyBundle(params: {
   runtime: VaultRuntime;
   store: LocalStore;
@@ -207,8 +227,11 @@ export function publishCommittedKeyBundle(params: {
 }): boolean {
   const { runtime, store, accountEpoch, bundle, lockEpoch, sealedVak, clearApproval } = params;
   if (accountEpoch !== runtime.accountGeneration || runtime.store !== store) return false;
-  if (lockEpoch !== undefined && lockEpoch !== runtime.lockGeneration) return false;
-  if (sealedVak && !runtime.sealedVak) runtime.sealedVak = sealedVak;
+  const sameLock = lockEpoch === undefined || lockEpoch === runtime.lockGeneration;
+  if (sameLock) {
+    advanceTransitionKeyGuard(runtime, bundle, lockEpoch);
+    if (sealedVak && !runtime.sealedVak) runtime.sealedVak = sealedVak;
+  }
   useVault.setState({
     bundle,
     pendingKeys: undefined,

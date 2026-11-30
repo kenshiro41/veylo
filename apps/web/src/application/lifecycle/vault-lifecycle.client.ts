@@ -310,6 +310,8 @@ export class VaultLifecycle {
           version: pending.version,
           verified: pending,
           approval,
+          epoch,
+          accountEpoch,
         });
       } else {
         const snapshot = await readKeyState(store);

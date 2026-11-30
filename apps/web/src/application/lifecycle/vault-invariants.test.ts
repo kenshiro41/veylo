@@ -20,6 +20,7 @@ import {
   createLocalVault,
   generateRecoveryKey,
   lockVault,
+  migrateToPasskey,
   openAccountStore,
   openVault,
   rotate,
@@ -214,7 +215,7 @@ function stubCloudRotateFetch(
       "POST /api/keys",
       (init) => {
         serverBundle = v.parse(keyUpdateBodySchema, parseJsonBody(init?.body)).bundle;
-        serverVersion = 2;
+        serverVersion++;
         return Response.json({ version: serverVersion });
       },
     ],
@@ -551,5 +552,156 @@ it("enforces cross-context Web Lock exclusion with an independent iframe and rec
     expect(activeStore()).toBe(store);
   } finally {
     peer.destroy();
+  }
+});
+
+it("does not resurrect sealedVak when lockVault completes while migrateToPasskey POST /api/keys is in flight", async () => {
+  const { authenticator, reset } = setupVirtualPasskey();
+  try {
+    const { recoveryKey: recovery, bundleV1, store } = await createOpenedCloudVault();
+    const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
+    await commitDeviceIdentity(store, devicePair);
+    useVault.setState({
+      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true },
+    });
+    await authenticator.registerInput({
+      optionsJSON: {
+        challenge: "c-setup",
+        rp: { name: "Veylo", id: location.hostname },
+        user: { id: bundleV1.id, name: "user", displayName: "User" },
+        pubKeyCredParams: [{ alg: -7, type: "public-key" }],
+      },
+    });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    const postStarted = createDeferred();
+    const postGate = createDeferred();
+    const originalFetch = globalThis.fetch;
+    const routes = new Map<string, () => Promise<Response> | Response>([
+      [
+        "POST /api/auth/reauth/options",
+        () => Response.json({ challenge: "c", deviceId: devicePair.deviceId }),
+      ],
+      ["POST /api/auth/reauth/verify", () => Response.json({ ok: true })],
+      [
+        "POST /api/keys",
+        async () => {
+          postStarted.resolve();
+          await postGate.promise;
+          return Response.json({ version: 2 });
+        },
+      ],
+    ]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          location.origin,
+        );
+        const handler = routes.get(`${init?.method ?? "GET"} ${url.pathname}`);
+        return handler ? handler() : originalFetch(input, init);
+      }),
+    );
+
+    const migrating = migrateToPasskey(recovery);
+    await postStarted.promise;
+
+    // Lock the vault while POST /api/keys is still in flight.
+    await lockVault(false, false);
+    expect(useVault.getState().phase).toBe("locked");
+
+    // Let POST /api/keys resolve after lock: DB persists V2, but locked runtime must NOT resurrect sealedVak.
+    postGate.resolve();
+    await migrating;
+
+    expect(useVault.getState().phase).toBe("locked");
+    expect((await readKeyState(store)).keyVersion).toBe(2);
+    // Attempting addPasskey without a recovery key proves sealedVak was NOT resurrected into the locked runtime.
+    await expect(addPasskey(undefined, "Should Need Recovery")).rejects.toThrow(
+      "復旧キーを入力してください",
+    );
+  } finally {
+    reset();
+  }
+});
+
+it("keeps rotate alive on same-version V2 connectKeys during delayed reencryptVaultItems, and invalidates on newer V3", async () => {
+  const { reset } = setupVirtualPasskey();
+  try {
+    const recovery = generateRecoveryKey();
+    await createLocalVault(recovery);
+    const store = requireValue(activeStore());
+    const bundleV1 = requireValue(useVault.getState().bundle);
+    const vaultId = bundleV1.vaults[0].id;
+    const item = createItem();
+    item.title = "reencrypted during rotate";
+    await save(item);
+
+    const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
+    await commitDeviceIdentity(store, devicePair);
+    await store.meta.put({ key: "userId", value: bundleV1.id });
+    await store.meta.put({ key: "keyVersion", value: 1 });
+    useVault.setState({
+      accountKind: "cloud",
+      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true },
+    });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    stubCloudRotateFetch(bundleV1, devicePair);
+    const recipients = await rotationRecipients();
+
+    // 1. Pause inside reencryptVaultItems (store.save after V2 commit while phase === "loading").
+    const reencryptStarted = createDeferred();
+    const reencryptGate = createDeferred();
+    const realSave = store.save.bind(store);
+    vi.spyOn(store, "save").mockImplementationOnce(async (encrypted) => {
+      reencryptStarted.resolve();
+      await reencryptGate.promise;
+      return realSave(encrypted);
+    });
+
+    const rotatingV2 = rotate(vaultId, recovery, recipients);
+    await reencryptStarted.promise;
+    expect(useVault.getState().phase).toBe("loading");
+
+    // Same-version V2 re-fetch during reencrypt must NOT self-invalidate rotate.
+    const committedV2 = requireValue((await readKeyState(store)).bundle);
+    await connectKeys({ bundle: committedV2, version: 2 });
+    reencryptGate.resolve();
+    await rotatingV2;
+
+    expect(useVault.getState().phase).toBe("open");
+    expect((await readKeyState(store)).keyVersion).toBe(2);
+
+    // 2. Now rotate V2 -> V3 and inject a newer V4 (built on committed V3) during reencryptVaultItems -> MUST invalidate.
+    const v3ReencryptStarted = createDeferred();
+    const v3ReencryptGate = createDeferred();
+    vi.spyOn(store, "save").mockImplementationOnce(async (encrypted) => {
+      v3ReencryptStarted.resolve();
+      await v3ReencryptGate.promise;
+      return realSave(encrypted);
+    });
+
+    const rotatingV3 = rotate(vaultId, recovery, recipients).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await v3ReencryptStarted.promise;
+
+    const committedV3 = requireValue((await readKeyState(store)).bundle);
+    const rotatedV4 = await rotateVaultWithNewAccessKey(committedV3, vaultId, recovery);
+    rotatedV4.vakBytes.fill(0);
+    const v4Connect = connectKeys({ bundle: rotatedV4.bundle, version: 4 });
+    await expect.poll(async () => (await readKeyState(store)).pendingKeys?.version).toBe(4);
+    v3ReencryptGate.resolve();
+    await v4Connect;
+
+    expect(await rotatingV3).toBeInstanceOf(Error);
+    expect(useVault.getState().phase).toBe("locked");
+    expect(useVault.getState().pendingKeys?.version).toBe(4);
+    expect(await isEditorLockAvailable()).toBe(true);
+  } finally {
+    reset();
   }
 });

@@ -294,6 +294,7 @@ export class VaultAccountAuth {
     const local = existingStore ? await existingStore.bundle() : undefined;
     if (!existingStore || !local) throw new Error("先にこの端末で保管庫を作成してください");
     if (!recoveryKey) throw new Error("同期を設定するには復旧キーを入力してください");
+    const accountEpoch = this.runtime.accountGeneration;
     let nextSealedVak: SealedVak | undefined;
     const prfState = { enabled: false };
     const res = await registerPasskey(
@@ -326,7 +327,8 @@ export class VaultAccountAuth {
       passkeyName,
       { kind: "existing-vault", store: existingStore },
     );
-    this.runtime.sealedVak = nextSealedVak;
+    if (epoch === this.runtime.lockGeneration && accountEpoch === this.runtime.accountGeneration)
+      this.runtime.sealedVak = nextSealedVak;
     const localRecord = prfState.enabled
       ? extractLocalPasskeyRecord(res.registration, passkeyName)
       : undefined;
