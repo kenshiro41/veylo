@@ -33,6 +33,12 @@ export class VaultPages {
       return;
     this.actions().failedSave(error);
   }
+  private rejectBeforeWrite(id: string, error: unknown) {
+    // Editor edits are dirty before submission; preflight failures must be visible too.
+    if (this.runtime.dirtyPages.has(id))
+      this.handleWriteFailure(this.runtime.generation, this.runtime.accountGeneration, error);
+    return Promise.reject(error);
+  }
   private ensureNewPageDocument(item: Item, previous: Item | undefined, deleted: boolean) {
     if (previous || deleted || this.runtime.pageDocuments.has(item.id)) return false;
     const page = requireValue(this.runtime.crdt).loadPage(item, item.id);
@@ -45,12 +51,15 @@ export class VaultPages {
     currentItem = structuredClone(currentItem);
     const state = useVault.getState();
     if (state.uncachedPages.has(currentItem.id))
-      return Promise.reject(new Error("ページ本文を読み込んでから編集してください"));
+      return this.rejectBeforeWrite(
+        currentItem.id,
+        new Error("ページ本文を読み込んでから編集してください"),
+      );
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
     if (!key || state.phase !== "open")
-      return Promise.reject(new Error("保管庫はロックされています"));
+      return this.rejectBeforeWrite(currentItem.id, new Error("保管庫はロックされています"));
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const parsed = v.safeParse(itemSchema, currentItem);
@@ -110,14 +119,19 @@ export class VaultPages {
   };
   save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
-    const state = useVault.getState();
-    if (state.phase !== "open") return Promise.reject(new Error("保管庫はロックされています"));
-    const current = state.items.find((item) => item.id === id);
-    if (!current) return Promise.reject(new Error("ページが見つかりません"));
-    return this.save({
-      ...current,
-      ...(typeof changes === "function" ? changes(current) : changes),
-    });
+    try {
+      const state = useVault.getState();
+      if (state.phase !== "open") throw new Error("保管庫はロックされています");
+      const current = state.items.find((item) => item.id === id);
+      if (!current) throw new Error("ページが見つかりません");
+      return this.saveItem(
+        { ...current, ...(typeof changes === "function" ? changes(current) : changes) },
+        false,
+        false,
+      );
+    } catch (error) {
+      return this.rejectBeforeWrite(id, error);
+    }
   };
   retryLocalSaves = async () => {
     window.dispatchEvent(new Event("veylo:flush"));

@@ -37,6 +37,42 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
     JSON.stringify(useVault.getState().items.find((item) => item.id === a.id)?.blocks),
   ).toContain("body awaiting local storage");
 });
+it("recovers a failed editor write after switching to another page", async () => {
+  const { a, b } = await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  const pending = Promise.withResolvers<void>();
+  const saveSpy = vi.spyOn(currentDb(), "save").mockReturnValueOnce(pending.promise);
+  try {
+    await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
+    await userEvent.keyboard("body from the previous page");
+    window.dispatchEvent(new Event("veylo:flush"));
+    await expect.poll(() => saveSpy.mock.calls.length).toBe(1);
+    await page
+      .getByRole("navigation", { name: "ページ一覧" })
+      .getByRole("button", { name: /Beta/ })
+      .click();
+    await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
+    pending.reject(new Error("disk full"));
+    await expect.poll(() => useVault.getState().saveFailed).toBe(true);
+    window.dispatchEvent(new Event("veylo:flush"));
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(useVault.getState().unsaved).toBe(1);
+
+    await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+    await page.getByRole("button", { name: "保存を再試行", exact: true }).click();
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const items = useVault.getState().items;
+    expect(JSON.stringify(items.find((item) => item.id === a.id)?.blocks)).toContain(
+      "body from the previous page",
+    );
+    expect(items.find((item) => item.id === b.id)?.blocks).toEqual(b.blocks);
+  } finally {
+    pending.resolve();
+  }
+});
 it("keeps the unsaved-change warning when a failed editor is unmounted by locking", async () => {
   await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();

@@ -1,23 +1,14 @@
 import { components } from "@blocknote/ariakit";
-import { createExtension } from "@blocknote/core";
-import { SuggestionMenu } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import {
   BlockNoteViewRaw,
   type Components,
   ComponentsContext,
-  DesktopFormattingToolbarController,
-  FormattingToolbar,
-  getFormattingToolbarItems,
-  MobileFormattingToolbarController,
   SideMenuController,
-  useBlockNoteEditor,
   useCreateBlockNote,
-  useExtension,
-  useVirtualKeyboard,
 } from "@blocknote/react";
-import { type ChangeEvent, type ComponentProps, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type ComponentProps, useEffect, useState } from "react";
 import { prepareBody } from "@/application/pages/page-crdt.client";
 import {
   updatePage,
@@ -29,13 +20,34 @@ import {
   markPageDirty,
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import { keepColorsOnEnter } from "@/ui/editor/editor-extensions.client";
+import { CompactFormattingToolbarController } from "@/ui/editor/editor-toolbar.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/editor.module.css";
 
-function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
-  const [resources] = useState(() => ({ urls: new Set<string>(), generation: 0 }));
+function createAttachmentUrls() {
+  const urls = new Set<string>();
+  let generation = 0;
+  const resolve = async (value: string) => {
+    if (value === "") return "";
+    const epoch = generation;
+    const url = await attachmentUrl(value);
+    if (epoch !== generation) URL.revokeObjectURL(url);
+    else urls.add(url);
+    return url;
+  };
+  const release = () => {
+    generation++;
+    for (const url of urls) URL.revokeObjectURL(url);
+    urls.clear();
+  };
+  return { resolve, release };
+}
+
+function usePageEditor(item: Pick<Item, "id">) {
+  const [attachments] = useState(createAttachmentUrls);
   const page = pageDocument(item.id);
   useEffect(() => prepareBody(page), [page]);
   const editor = useCreateBlockNote(
@@ -49,50 +61,41 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
       domAttributes: { editor: { "aria-label": "ページ本文" } },
       extensions: [keepColorsOnEnter],
       uploadFile: (file) => uploadAttachment(file, item),
-      resolveFileUrl: async (value) => {
-        if (value === "") return "";
-        const epoch = resources.generation;
-        const url = await attachmentUrl(value);
-        if (epoch !== resources.generation) {
-          URL.revokeObjectURL(url);
-        } else resources.urls.add(url);
-        return url;
-      },
+      resolveFileUrl: attachments.resolve,
     }),
     [page.doc],
   );
-  useEffect(
-    () => () => {
-      resources.generation++;
-      for (const url of resources.urls) URL.revokeObjectURL(url);
-      resources.urls.clear();
-    },
-    [resources],
-  );
-  const dirty = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => attachments.release, [attachments]);
+  return editor;
+}
+
+function useEditorSave(
+  editor: ReturnType<typeof usePageEditor>,
+  itemId: string,
+  readOnly: boolean,
+) {
   useEffect(() => {
+    let pendingEdit = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
-      clearTimeout(timer.current);
-      timer.current = undefined;
-      if (!dirty.current || useVault.getState().phase !== "open") return;
-      dirty.current = false;
+      clearTimeout(timer);
+      timer = undefined;
+      if (!pendingEdit || useVault.getState().phase !== "open") return;
+      pendingEdit = false;
       try {
-        updatePage(item.id, { blocks: editor.document }).catch((e) => {
-          dirty.current = true;
-          report(e);
-        });
-      } catch (e) {
-        dirty.current = true;
-        report(e);
+        // VaultPages owns submitted writes, failure reporting and retries.
+        updatePage(itemId, { blocks: editor.document }).catch(() => {});
+      } catch (error) {
+        pendingEdit = true;
+        report(error);
       }
     };
     const unsubscribe = readOnly
       ? undefined
       : editor.onChange(() => {
-          dirty.current = true;
-          markPageDirty(item.id);
-          timer.current ??= setTimeout(flush, 450);
+          pendingEdit = true;
+          markPageDirty(itemId);
+          timer ??= setTimeout(flush, 450);
         }, false);
     const visibility = () => {
       if (document.hidden) flush();
@@ -107,41 +110,7 @@ function useEditorModel(item: Pick<Item, "id">, readOnly: boolean) {
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [editor, item.id, readOnly]);
-  return editor;
-}
-
-function useKeepMobileCaretVisible() {
-  const editor = useBlockNoteEditor();
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    let frame = 0;
-    const revealCaret = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (!editor.domElement || !editor.isFocused()) return;
-        const view = editor.prosemirrorView;
-        const { selection } = view.state;
-        if (!selection.empty || !selection.$from.parent.isTextblock) return;
-        const toolbar = document.querySelector<HTMLElement>(".bn-mobile-formatting-toolbar");
-        if (!toolbar) return;
-        const caret = view.coordsAtPos(selection.head);
-        const toolbarTop =
-          viewport.offsetTop + viewport.height - toolbar.offsetHeight / viewport.scale;
-        const overlap = caret.bottom - toolbarTop + 8;
-        if (overlap > 0) window.scrollBy({ top: overlap, behavior: "instant" });
-      });
-    };
-    viewport.addEventListener("resize", revealCaret);
-    document.addEventListener("selectionchange", revealCaret);
-    revealCaret();
-    return () => {
-      cancelAnimationFrame(frame);
-      viewport.removeEventListener("resize", revealCaret);
-      document.removeEventListener("selectionchange", revealCaret);
-    };
-  }, [editor]);
+  }, [editor, itemId, readOnly]);
 }
 
 export default function Editor({
@@ -153,7 +122,8 @@ export default function Editor({
   dark: boolean;
   readOnly: boolean;
 }) {
-  const editor = useEditorModel(item, readOnly);
+  const editor = usePageEditor(item);
+  useEditorSave(editor, item.id, readOnly);
   const compact = useMediaQuery("(max-width: 960px)");
   return (
     <ComponentsContext.Provider value={editorComponents}>
@@ -173,51 +143,6 @@ export default function Editor({
           ))}
       </BlockNoteViewRaw>
     </ComponentsContext.Provider>
-  );
-}
-
-function CompactFormattingToolbarController() {
-  const touch = useMediaQuery("(any-pointer: coarse)");
-  const keyboardOpen = useVirtualKeyboard();
-  return touch && keyboardOpen ? (
-    <MobileFormattingToolbarController formattingToolbar={MobileCompactFormattingToolbar} />
-  ) : (
-    <DesktopFormattingToolbarController formattingToolbar={CompactFormattingToolbar} />
-  );
-}
-
-function MobileCompactFormattingToolbar() {
-  useKeepMobileCaretVisible();
-  return <CompactFormattingToolbar />;
-}
-
-function useOpenBlockMenu() {
-  const editor = useBlockNoteEditor();
-  const suggestionMenu = useExtension(SuggestionMenu);
-
-  return () => {
-    const { block } = editor.getTextCursorPosition();
-    const target =
-      Array.isArray(block.content) && block.content.length === 0
-        ? block
-        : editor.insertBlocks([{ type: "paragraph" }], block, "after")[0];
-    editor.setTextCursorPosition(target);
-    suggestionMenu.openSuggestionMenu("/");
-  };
-}
-
-function CompactFormattingToolbar() {
-  const openBlockMenu = useOpenBlockMenu();
-  return (
-    <FormattingToolbar>
-      <components.FormattingToolbar.Button
-        label={ja.side_menu.add_block_label}
-        mainTooltip={ja.side_menu.add_block_label}
-        icon={<Icon name="plus" size={16} />}
-        onClick={openBlockMenu}
-      />
-      {getFormattingToolbarItems()}
-    </FormattingToolbar>
   );
 }
 
@@ -243,43 +168,6 @@ const editorComponents: Components = {
   FilePanel: { ...components.FilePanel, FileInput: AttachmentInput },
 };
 
-const keepColorsOnEnter = createExtension({
-  key: "keepColorsOnEnter",
-  keyboardShortcuts: {
-    Enter: ({ editor: candidateEditor }) => {
-      const previous = candidateEditor.getTextCursorPosition().block;
-      const { storedMarks, selection } = candidateEditor.prosemirrorState;
-      const colors = (storedMarks ?? selection.$to.marks()).filter(
-        ({ type }) => type.name === "textColor" || type.name === "backgroundColor",
-      ); // Restore colors after BlockNote's standard Enter handler splits the block.
-      queueMicrotask(() => {
-        const current = candidateEditor.getTextCursorPosition().block;
-        if (current.id === previous.id || !Array.isArray(current.content)) return;
-        candidateEditor.transact((tr) => {
-          if (
-            typeof previous.props.textColor === "string" &&
-            "textColor" in current.props &&
-            typeof previous.props.backgroundColor === "string" &&
-            "backgroundColor" in current.props &&
-            (previous.props.textColor !== current.props.textColor ||
-              previous.props.backgroundColor !== current.props.backgroundColor)
-          ) {
-            candidateEditor.updateBlock(current, {
-              props: {
-                textColor: previous.props.textColor,
-                backgroundColor: previous.props.backgroundColor,
-              },
-            });
-          }
-          tr.removeStoredMark(tr.doc.type.schema.marks.textColor);
-          tr.removeStoredMark(tr.doc.type.schema.marks.backgroundColor);
-          for (const color of colors) tr.addStoredMark(color);
-        });
-      });
-      return false;
-    },
-  },
-});
 const floatingUIOptions: NonNullable<
   ComponentProps<typeof SideMenuController>["floatingUIOptions"]
 > = {
