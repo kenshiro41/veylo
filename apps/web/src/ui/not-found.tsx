@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Brand } from "@/ui/brand.client";
+import { Brand } from "@/ui/brand";
 import styles from "@/ui/not-found.module.css";
 import buttonStyles from "@/ui/primitives/button.module.css";
 
