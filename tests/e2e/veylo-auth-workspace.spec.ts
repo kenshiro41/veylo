@@ -118,7 +118,9 @@ for (const width of [390, 1024]) {
     await expect(settings.getByLabel("ワークスペース名", { exact: true })).toHaveValue(
       "Focus handoff",
     );
-    await expect(settings.or(settings.locator(":focus")).and(page.locator(":focus"))).toHaveCount(1);
+    await expect(settings.or(settings.locator(":focus")).and(page.locator(":focus"))).toHaveCount(
+      1,
+    );
     await settings.getByRole("button", { name: "閉じる", exact: true }).click();
     await expect(settings).toBeHidden();
     if (width <= 960) {
@@ -127,7 +129,9 @@ for (const width of [390, 1024]) {
       await menu.press("Enter");
       await expect(page.getByRole("dialog", { name: "サイドバー" })).toBeVisible();
     } else {
-      await expect(page.getByRole("button", { name: "設定とセキュリティ", exact: true })).toBeFocused();
+      await expect(
+        page.getByRole("button", { name: "設定とセキュリティ", exact: true }),
+      ).toBeFocused();
     }
     await expect(picker).toBeVisible();
   });

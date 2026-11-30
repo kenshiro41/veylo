@@ -25,13 +25,7 @@ const lock = () => run(lockVault);
 const createPage = () => run(() => add());
 const changeWorkspace: ComponentProps<typeof SearchSelect>["onChange"] = (value) =>
   run(() => switchWorkspace(value));
-function useSidebarModel({
-  choose,
-  panel,
-}: {
-  choose: (item: Item) => void;
-  panel: SidebarPanel;
-}) {
+function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; panel: SidebarPanel }) {
   const readOnly = useVault(isWorkspaceReadOnly);
   const shared = useVault((state) =>
     Boolean(state.workspaces.find((w) => w.id === state.workspaceId)?.access),

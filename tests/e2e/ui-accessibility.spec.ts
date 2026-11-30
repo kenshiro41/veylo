@@ -113,9 +113,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       { name: "ワークスペースの設定", title: "設定とセキュリティ" },
       { name: "Notionからインポート", title: "Notionからインポート" },
     ]) {
-      test(`${action.name} はPCの起点を優先し、非表示時はメニューに復帰する`, async ({
-        page,
-      }) => {
+      test(`${action.name} はPCの起点を優先し、非表示時はメニューに復帰する`, async ({ page }) => {
         await page.setViewportSize({ width: 1024, height: 844 });
         await createVault(page);
         const trigger = page.getByRole("button", { name: action.name, exact: true });
