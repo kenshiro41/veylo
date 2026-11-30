@@ -54,9 +54,7 @@ export class VaultAccountKeys {
   ) {}
 
   private broadcastKeysUpdated(accountId: string | undefined) {
-    if (accountId) {
-      this.runtime.lockChannel?.postMessage({ type: "keys-updated", accountId });
-    }
+    if (accountId) this.runtime.lockChannel?.postMessage({ type: "keys-updated", accountId });
   }
 
   private async publishMigratedPasskeyBundle(params: {
@@ -284,7 +282,7 @@ export class VaultAccountKeys {
   ) => {
     const { version, verified, approval, expectedBundle, epoch, sealedVak } = options;
     const accountEpoch = options.accountEpoch ?? this.runtime.accountGeneration;
-    await this.runtime.trackStorageWork(async () => {
+    const published = await this.runtime.trackStorageWork(async () => {
       if (accountEpoch !== this.runtime.accountGeneration || this.runtime.store !== store)
         throw new Error("保管庫はロックされています");
       await store.transaction("rw", store.meta, async () => {
@@ -304,7 +302,7 @@ export class VaultAccountKeys {
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
         await store.meta.delete("pendingKeys");
       });
-      publishCommittedKeyBundle({
+      return publishCommittedKeyBundle({
         runtime: this.runtime,
         store,
         accountEpoch,
@@ -315,6 +313,7 @@ export class VaultAccountKeys {
       });
     });
     this.broadcastKeysUpdated(store.accountId);
+    if (!published) await this.handleRemoteKeysUpdated();
   };
 
   private async assertApprovalSession(store: LocalStore, request: ApprovalRequest) {
@@ -374,10 +373,7 @@ export class VaultAccountKeys {
     );
     if (accountEpoch !== this.runtime.accountGeneration) return;
     if (changed) this.broadcastKeysUpdated(store.accountId);
-    await reconcilePublishedKeyState({
-      runtime: this.runtime,
-      lockVault: () => this.actions().lockVault(false, false),
-    });
+    await this.handleRemoteKeysUpdated();
   };
 
   handleRemoteKeysUpdated = async (accountId?: string) => {
@@ -400,8 +396,14 @@ export class VaultAccountKeys {
       store.meta.get("keyVersion"),
       loadDeviceIdentity(store),
     ]);
-    const entry = readAccountRegistry().accounts.find((item) => item.id === store.accountId);
-    return Boolean(userId?.value || keyVersion?.value || identity || entry?.kind === "cloud");
+    return Boolean(
+      userId?.value ||
+      keyVersion?.value ||
+      identity ||
+      readAccountRegistry().accounts.some(
+        (item) => item.id === store.accountId && item.kind === "cloud",
+      ),
+    );
   };
 
   requireKeyChangeCloud = async () => {

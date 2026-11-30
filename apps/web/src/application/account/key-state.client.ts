@@ -210,9 +210,9 @@ export function shouldInvalidateForKeyState(
 }
 
 function advanceTransitionKeyGuard(runtime: VaultRuntime, bundle: KeyBundle, lockEpoch?: number) {
+  if (lockEpoch === undefined) return;
   const transition = runtime.transition;
-  if (!transition?.keyGuard) return;
-  if (lockEpoch !== undefined && transition.epoch !== lockEpoch) return;
+  if (!transition?.keyGuard || transition.epoch !== lockEpoch) return;
   transition.keyGuard = { mode: "committed", bundle };
 }
 
@@ -228,6 +228,7 @@ export function publishCommittedKeyBundle(params: {
   const { runtime, store, accountEpoch, bundle, lockEpoch, sealedVak, clearApproval } = params;
   if (accountEpoch !== runtime.accountGeneration || runtime.store !== store) return false;
   const sameLock = lockEpoch === undefined || lockEpoch === runtime.lockGeneration;
+  if (!sameLock && useVault.getState().phase === "open") return false;
   if (sameLock) {
     advanceTransitionKeyGuard(runtime, bundle, lockEpoch);
     if (sealedVak && !runtime.sealedVak) runtime.sealedVak = sealedVak;

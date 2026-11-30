@@ -705,3 +705,74 @@ it("keeps rotate alive on same-version V2 connectKeys during delayed reencryptVa
     reset();
   }
 });
+
+it("invalidates a re-unlocked V1 open session when a delayed migrateToPasskey POST /api/keys commits V2 from an earlier lockGeneration", async () => {
+  const { authenticator, reset } = setupVirtualPasskey();
+  try {
+    const { recoveryKey: recovery, bundleV1, store } = await createOpenedCloudVault();
+    const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
+    await commitDeviceIdentity(store, devicePair);
+    useVault.setState({
+      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true },
+    });
+    await authenticator.registerInput({
+      optionsJSON: {
+        challenge: "c-setup-2",
+        rp: { name: "Veylo", id: location.hostname },
+        user: { id: bundleV1.id, name: "user", displayName: "User" },
+        pubKeyCredParams: [{ alg: -7, type: "public-key" }],
+      },
+    });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    const postStarted = createDeferred();
+    const postGate = createDeferred();
+    const originalFetch = globalThis.fetch;
+    const routes = new Map<string, () => Promise<Response> | Response>([
+      [
+        "POST /api/auth/reauth/options",
+        () => Response.json({ challenge: "c2", deviceId: devicePair.deviceId }),
+      ],
+      ["POST /api/auth/reauth/verify", () => Response.json({ ok: true })],
+      [
+        "POST /api/keys",
+        async () => {
+          postStarted.resolve();
+          await postGate.promise;
+          return Response.json({ version: 2 });
+        },
+      ],
+    ]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          location.origin,
+        );
+        const handler = routes.get(`${init?.method ?? "GET"} ${url.pathname}`);
+        return handler ? handler() : originalFetch(input, init);
+      }),
+    );
+
+    const migrating = migrateToPasskey(recovery);
+    await postStarted.promise;
+
+    // Lock and immediately re-unlock on V1 (newer lockGeneration) while earlier POST /api/keys is still in flight.
+    await lockVault(false, false);
+    await openVault(recovery);
+    expect(useVault.getState().phase).toBe("open");
+    expect(await isEditorLockAvailable()).toBe(false);
+
+    // Delayed V2 commit completes -> must NOT leave V1 keys open alongside V2 UI bundle; must lock cleanly with V2.
+    postGate.resolve();
+    await migrating;
+
+    expect(useVault.getState().phase).toBe("locked");
+    expect((await readKeyState(store)).keyVersion).toBe(2);
+    expect(useVault.getState().bundle?.passkeyAccess?.credentials.length).toBeGreaterThan(0);
+    expect(await isEditorLockAvailable()).toBe(true);
+  } finally {
+    reset();
+  }
+});
