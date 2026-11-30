@@ -21,16 +21,18 @@ export class VaultSyncConflicts {
   ) {}
 
   mergeConflictPage = (value: unknown, row: LocalItem, remote: PageDocument) => {
-    const local =
-      this.runtime.pageDocuments.get(row.id) ??
-      requireValue(this.runtime.crdt).loadPage(value, row.item.revisionId, row.item.deleted);
+    const crdt = requireValue(this.runtime.crdt);
+    const live = this.runtime.pageDocuments.get(row.id);
+    const candidate = live
+      ? crdt.clonePage(live)
+      : crdt.loadPage(value, row.item.revisionId, row.item.deleted);
     try {
-      if (!requireValue(this.runtime.crdt).mergePage(local, remote)) return;
-      this.runtime.pageDocuments.set(row.id, local);
-      return local;
-    } finally {
-      if (this.runtime.pageDocuments.get(row.id) !== local) local.doc.destroy();
+      if (crdt.mergePage(candidate, remote)) return candidate;
+    } catch (error) {
+      candidate.doc.destroy();
+      throw error;
     }
+    candidate.doc.destroy();
   };
 
   private isStaleConflictScope(
@@ -110,6 +112,7 @@ export class VaultSyncConflicts {
     if (!v.parse(recordSchema, localValue).crdt || !v.parse(recordSchema, remoteValue).crdt) return;
     const crdt = requireValue(this.runtime.crdt);
     const remote = crdt.loadPage(remoteValue, conflict.remote.revisionId, conflict.remote.deleted);
+    let candidate: PageDocument | undefined;
     try {
       this.actions().assertPageIdentity(
         remote,
@@ -117,17 +120,17 @@ export class VaultSyncConflicts {
         conflict.remote.deleted,
         "CRDT の識別情報が不正です",
       );
-      const local = this.mergeConflictPage(localValue, row, remote);
-      if (!local) return;
+      candidate = this.mergeConflictPage(localValue, row, remote);
+      if (!candidate) return;
       const encrypted = await encryptPage(
         key,
         {
           vaultId: vault.id,
           keyVersion: vault.keyVersion,
           id: row.id,
-          deleted: crdt.pageDeleted(local),
+          deleted: crdt.pageDeleted(candidate),
         },
-        crdt.snapshotPage(local),
+        crdt.snapshotPage(candidate),
         conflict.remote,
       );
       if (
@@ -136,9 +139,13 @@ export class VaultSyncConflicts {
       )
         return;
       await this.saveMergedConflict(store, conflict, row, encrypted);
+      if (this.isStaleConflictScope(conflict, vault.id, epoch, accountEpoch)) return;
+      const live = this.runtime.pageDocuments.get(row.id);
+      if (live) crdt.mergePage(live, candidate);
       this.request({ push: true });
       this.runtime.syncAgain = true;
     } finally {
+      candidate?.doc.destroy();
       remote.doc.destroy();
     }
   };

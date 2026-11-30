@@ -561,6 +561,10 @@ it.each([
     useVault.reset({ phase: "setup" });
     await restore(text, initial.recoveryKey);
     expect(await currentDb().queue.toArray()).toEqual([queued]);
+    expect(await currentDb().revisions.get(confirmed.revisionId)).toMatchObject({
+      item: confirmed,
+      version: 3,
+    });
 
     const personal = {
       id: initial.bundle.vaults[0].id,
@@ -801,3 +805,44 @@ it.each([
     expect(await db.revisions.toArray()).toEqual(revisions);
   },
 );
+
+it("restores a viewer's confirmed snapshot offline without displaying new unsent pages", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const shared = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
+    role: "editor" as const,
+  };
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [shared]);
+  const key = requireValue(keys.get(shared.id));
+  const page = { ...createItem(), title: "Confirmed" };
+  const confirmed = await encryptItem(key, shared.id, 1, page.id, page);
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
+  await currentDb().apply(syncEvent(confirmed, 3));
+  await switchWorkspace(shared.id);
+  await updatePage(page.id, { title: "Offline edit" });
+  await save({ ...createItem(), title: "Unsent new page" });
+  const queue = await currentDb().queue.toArray();
+  const viewer = { ...shared, role: "viewer" as const };
+  await currentDb().meta.put({ key: "workspaces", value: [viewer] });
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([page]);
+  const { text } = await backup(initial.recoveryKey);
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  const fetch = vi.fn(() => Promise.reject(new Error("offline")));
+  vi.stubGlobal("fetch", fetch);
+  await restore(text, initial.recoveryKey);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([page]);
+  expect(await currentDb().queue.toArray()).toEqual(queue);
+  expect(await currentDb().revisions.get(confirmed.revisionId)).toMatchObject({
+    item: confirmed,
+    version: 3,
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});

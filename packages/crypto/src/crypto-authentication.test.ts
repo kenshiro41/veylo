@@ -66,7 +66,10 @@ it("authenticates a complete backup including encrypted attachments", async () =
   const item = await encryptItem(key, v.id, 1, crypto.randomUUID(), "backup");
   const asset = await encryptAttachment(key, v.id, 1, new Uint8Array([1, 2, 3]));
   expect(await decryptAttachment(initial.keys, asset)).toEqual(new Uint8Array([1, 2, 3]));
-  const pendingPages = [{ id: item.revisionId, baseVersion: 3 }];
+  const confirmed = await encryptItem(key, v.id, 1, item.id, "confirmed");
+  const pendingPages = [
+    { id: item.revisionId, baseVersion: 3, confirmed: { item: confirmed, version: 3 } },
+  ];
   const backup = await createBackup(
     initial.bundle,
     initial.keys,
@@ -79,6 +82,18 @@ it("authenticates a complete backup including encrypted attachments", async () =
     verifyBackup(JSON.parse(JSON.stringify(backup)), initial.recoveryKey),
   ).resolves.toHaveProperty("keys");
   await expect(verifyBackup({ ...backup, items: [] }, initial.recoveryKey)).rejects.toThrow();
+  await expect(
+    verifyBackup(
+      { ...backup, pendingPages: [{ id: item.revisionId, baseVersion: 3 }] },
+      initial.recoveryKey,
+    ),
+  ).rejects.toThrow("改ざん");
+  await expect(
+    verifyBackup(
+      { ...backup, pendingPages: [{ ...pendingPages[0], confirmed: { item: confirmed, version: 2 } }] },
+      initial.recoveryKey,
+    ),
+  ).rejects.toThrow("改ざん");
   await expect(verifyBackup({ ...backup, pendingPages: [] }, initial.recoveryKey)).rejects.toThrow(
     "改ざん",
   );

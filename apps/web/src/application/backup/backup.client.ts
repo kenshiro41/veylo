@@ -15,6 +15,8 @@ import {
   type KeyBundle,
   type Backup,
   type Attachment,
+  type EncryptedItem,
+  type Mutation,
   type Workspace,
   isRecord,
   keyBundleSchema,
@@ -72,14 +74,14 @@ async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: S
   }
 }
 async function collectReferencedAttachments(
-  rows: LocalItem[],
+  items: EncryptedItem[],
   keys: Unlocked,
   activeVaultIds: ReadonlySet<string>,
 ) {
   const referenced = new Set<string>();
-  for (const row of rows) {
-    if (row.item.deleted || !activeVaultIds.has(row.item.vaultId)) continue;
-    const content = JSON.stringify(await decryptItem(itemKey(keys, row.item), row.item));
+  for (const item of items) {
+    if (item.deleted || !activeVaultIds.has(item.vaultId)) continue;
+    const content = JSON.stringify(await decryptItem(itemKey(keys, item), item));
     for (const match of content.matchAll(/(?:veylo-file:|#file=)([0-9a-f-]{36})/g)) {
       referenced.add(match[1]);
     }
@@ -167,8 +169,31 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
   const skippedAttachments = await collectReferencedBackupAttachments(context, assets, collected);
   return { assets, skippedAttachments };
 }
+async function backupPendingPage(
+  db: LocalStore,
+  { id, baseVersion, item }: Mutation,
+  itemsById: ReadonlyMap<string, EncryptedItem>,
+): Promise<NonNullable<Backup["pendingPages"]>[number]> {
+  const current = itemsById.get(item.id);
+  if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item))
+    throw new Error("未送信ページと保存済みページが一致しません");
+  const confirmed = await db.revisions
+    .where("historyOrder")
+    .between([item.id, 0], [item.id, Infinity])
+    .reverse()
+    .filter((revision) => revision.version !== undefined && revision.item.vaultId === item.vaultId)
+    .first();
+  return {
+    id,
+    baseVersion,
+    ...(confirmed?.version !== undefined
+      ? { confirmed: { item: confirmed.item, version: confirmed.version } }
+      : {}),
+  };
+}
+
 async function readBackupSnapshot(db: LocalStore) {
-  return db.transaction("r", [db.items, db.queue, db.meta], async () => {
+  return db.transaction("r", [db.items, db.queue, db.meta, db.revisions], async () => {
     const [rows, queue, cachedWorkspaces] = await Promise.all([
       db.items.toArray(),
       db.queue.toArray(),
@@ -176,12 +201,9 @@ async function readBackupSnapshot(db: LocalStore) {
     ]);
     const workspaces = v.parse(v.array(workspaceSchema), cachedWorkspaces?.value ?? []);
     const itemsById = new Map(rows.map(({ id, item }) => [id, item]));
-    const pendingPages = queue.map(({ id, baseVersion, item }) => {
-      const current = itemsById.get(item.id);
-      if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item))
-        throw new Error("未送信ページと保存済みページが一致しません");
-      return { id, baseVersion };
-    });
+    const pendingPages = await Promise.all(
+      queue.map((mutation) => backupPendingPage(db, mutation, itemsById)),
+    );
     return { rows, workspaces, pendingPages };
   });
 }
@@ -202,7 +224,9 @@ export async function writeBackup(
     ...workspaces.filter(({ access }) => access).map(({ id }) => id),
   ]);
   await assertBackupBodies(db, rows, activeVaultIds);
-  const referenced = await collectReferencedAttachments(rows, keys, activeVaultIds);
+  const items = rows.map(({ item }) => item);
+  const snapshots = pendingPages.flatMap(({ confirmed }) => confirmed ? [confirmed.item] : []);
+  const referenced = await collectReferencedAttachments([...items, ...snapshots], keys, activeVaultIds);
   const { assets, skippedAttachments } = await collectBackupAttachments({
     db,
     keys,
@@ -210,9 +234,8 @@ export async function writeBackup(
     referenced,
     loadAttachment,
   });
-  const items = rows.map(({ item }) => item);
   // Base64url payloads alone can exceed the cap before manifest hashing or JSON serialization.
-  const itemBytes = items.reduce((sum, item) => sum + ciphertextBytes(item), 0);
+  const itemBytes = [...items, ...snapshots].reduce((sum, item) => sum + ciphertextBytes(item), 0);
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
   const text = JSON.stringify(
     await createBackup(bundle, keys, items, assets, workspaces, pendingPages),
@@ -247,7 +270,8 @@ function isWritableBackupVault(data: Backup, workspaces: Workspace[], vaultId: s
 }
 async function validateBackupPages(data: Backup, keys: Unlocked) {
   const crdt = await import("@/application/pages/page-crdt.client");
-  for (const item of data.items) {
+  const snapshots = data.pendingPages?.flatMap(({ confirmed }) => confirmed ? [confirmed.item] : []) ?? [];
+  for (const item of [...data.items, ...snapshots]) {
     if (!isBackupPage(data, item.vaultId)) continue;
     const raw = await decryptItem(itemKey(keys, item), item);
     if (v.parse(itemSchema, raw).id !== item.id)
@@ -282,24 +306,43 @@ async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   assertCompatible(existing, bundle);
   if (!existing) await db.meta.put({ key: "bundle", value: bundle });
 }
+async function restoreConfirmedPage(
+  db: LocalStore,
+  item: EncryptedItem,
+  entry: NonNullable<Backup["pendingPages"]>[number],
+) {
+  const { confirmed, baseVersion } = entry;
+  if (!confirmed) return;
+  await db.confirmRevision(confirmed.item, confirmed.version);
+  if (confirmed.version > baseVersion && confirmed.item.revisionId !== item.revisionId)
+    await db.conflicts.put({
+      id: item.id,
+      local: item,
+      remote: confirmed.item,
+      version: confirmed.version,
+    });
+}
+
 async function restoreMissingPages(db: LocalStore, data: Backup, workspaces: Workspace[]) {
-  const pending = new Map(data.pendingPages?.map(({ id, baseVersion }) => [id, baseVersion]));
+  const pending = new Map(data.pendingPages?.map((entry) => [entry.id, entry]));
   for (const item of data.items) {
     if (await db.items.get(item.id)) continue;
     await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
-    const baseVersion = pending.get(item.revisionId);
+    const entry = pending.get(item.revisionId);
+    const baseVersion = entry?.baseVersion;
     if (baseVersion !== undefined || isWritableBackupVault(data, workspaces, item.vaultId))
       await db.queue.put({ id: item.revisionId, baseVersion: baseVersion ?? 0, item });
     await db.revisions.put(
       withHistoryOrder({ id: item.revisionId, itemId: item.id, item, baseVersion }),
     );
+    if (entry?.confirmed) await restoreConfirmedPage(db, item, entry);
   }
 }
 
 export async function restoreMissing(db: LocalStore, data: Backup) {
   await db.transaction(
     "rw",
-    [db.meta, db.items, db.queue, db.revisions, db.attachments],
+    [db.meta, db.items, db.queue, db.revisions, db.attachments, db.conflicts],
     async () => {
       await assertRestoreTargetMeta(db, data.bundle);
       const workspaces = await restoreWorkspaces(db, data.workspaces);

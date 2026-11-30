@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   history,
+  ensurePageDocument,
   lockVault,
   openVault,
   resolve,
@@ -9,9 +10,10 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
+import { editPage, readPage, snapshotPage, clonePage } from "@/application/pages/page-crdt.client";
 import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
-import { encryptItem } from "../packages/crypto/src/index";
+import { decryptItem, encryptItem } from "../packages/crypto/src/index";
 import { mutationSchema, type Mutation, type SyncEvent } from "../packages/shared/src/index";
 import { withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
@@ -401,4 +403,58 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   expect(reset3.reset).toBe(false);
   expect(reset3.hasMore).toBe(false);
   expect(reset3.items[0].item.title).toBe("draft-B");
+});
+
+it("keeps live CRDT and subsequent saves unchanged when automatic conflict persistence fails", async () => {
+  const item = createItem();
+  await save({ ...item, title: "Local" });
+  const live = await ensurePageDocument(item.id);
+  const before = snapshotPage(live);
+  const branch = clonePage(live);
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  let remote;
+  try {
+    const page = readPage(branch);
+    editPage(branch, { ...page, title: "Remote" }, page);
+    remote = await encryptItem(key, vault.id, 1, item.id, snapshotPage(branch));
+  } finally {
+    branch.doc.destroy();
+  }
+  const db = currentDb();
+  const row = requireValue(await db.items.get(item.id));
+  const queue = await db.queue.toArray();
+  const revisions = await db.revisions.toArray();
+  const conflict = { id: item.id, local: row.item, remote, version: 1 };
+  await db.conflicts.put(conflict);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  useVault.setState({ session: testSession() });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return syncPullResponse(path, []);
+    }),
+  );
+  const fail = () => { throw new Error("disk full during automatic merge"); };
+  db.queue.hook("creating", fail);
+  try {
+    await expect(syncNow()).rejects.toThrow("disk full");
+  } finally {
+    db.queue.hook("creating").unsubscribe(fail);
+    online.mockReturnValue(false);
+  }
+  expect(await db.conflicts.get(item.id)).toEqual(conflict);
+  expect(await db.items.get(item.id)).toEqual(row);
+  expect(await db.queue.toArray()).toEqual(queue);
+  expect(await db.revisions.toArray()).toEqual(revisions);
+  expect(await ensurePageDocument(item.id)).toBe(live);
+  expect(snapshotPage(live)).toEqual(before);
+
+  await save({ ...readPage(live), title: "Next local edit" });
+  const saved = requireValue((await db.queue.toArray())[0]);
+  const expected = snapshotPage(live);
+  expect(await decryptItem(key, saved.item)).toEqual(expected);
+  expect(expected.title).toBe("Next local edit");
 });

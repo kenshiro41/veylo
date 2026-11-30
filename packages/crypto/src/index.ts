@@ -118,11 +118,14 @@ export async function decryptAttachment(keys: Unlocked, asset: Attachment) {
   }
 }
 function assertBackupPendingPages(backup: Pick<Backup, "items" | "pendingPages">) {
-  const revisions = new Set(backup.items.map(({ revisionId }) => revisionId));
+  const revisions = new Map(backup.items.map((item) => [item.revisionId, item]));
   const pending = new Set<string>();
-  for (const { id } of backup.pendingPages ?? []) {
-    if (!revisions.has(id) || pending.has(id))
+  for (const { id, confirmed } of backup.pendingPages ?? []) {
+    const draft = revisions.get(id);
+    if (!draft || pending.has(id))
       throw new Error("バックアップの未送信ページ情報が不正です");
+    if (confirmed && (confirmed.item.id !== draft.id || confirmed.item.vaultId !== draft.vaultId))
+      throw new Error("バックアップの確定ページ情報が不正です");
     pending.add(id);
   }
 }
@@ -178,6 +181,8 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
     throw new Error("バックアップの改ざんを検出しました");
   assertBackupPendingPages(backup);
   for (const item of backup.items) await decryptItem(itemKey(keys, item), item);
+  for (const { confirmed } of backup.pendingPages ?? [])
+    if (confirmed) await decryptItem(itemKey(keys, confirmed.item), confirmed.item);
   for (const asset of backup.attachments) (await decryptAttachment(keys, asset)).fill(0);
   return { backup, keys };
 }
