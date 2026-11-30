@@ -163,7 +163,7 @@ it.each(["revoked", "unmatched"] as const)(
       }),
     );
     await expect
-      .element(page.getByText("このアカウントに該当する端末がありません。"))
+      .element(page.getByText("このアカウントに該当する端末が見つかりません。"))
       .toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "この端末を承認" }))
@@ -337,7 +337,7 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
   await openAccountStore(session.userId);
   useVault.setState({ session });
   mount();
-  await expect.element(page.getByText("2個の有効なセッション")).toBeVisible();
+  await expect.element(page.getByText("有効なセッション 2件")).toBeVisible();
   await expect.element(page.getByText("approved device", { exact: true })).toBeVisible();
   await expect.element(page.getByText("pending device", { exact: true })).toBeVisible();
   await expect.element(page.getByText("revoked device", { exact: true })).toBeVisible();
@@ -357,7 +357,9 @@ it("lets a pending device stop cloud sync and return to reconnect or account swi
     .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
     .toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "ログアウト（別アカウントへ切替）", exact: true }))
+    .element(
+      page.getByRole("button", { name: "ログアウト（別アカウントへ切り替え）", exact: true }),
+    )
     .toBeVisible();
   expect(useVault.getState()).toMatchObject({ session: null });
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/logout"]);
@@ -472,10 +474,10 @@ it("loads registered passkeys on demand and retries after a failure", async () =
   });
   mount();
   await page.getByText("パスキーを管理", { exact: true }).click();
-  await page.getByRole("button", { name: "パスキーの一覧を表示", exact: true }).click();
+  await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
   await vi.waitFor(() => expect(useVault.getState().error).toContain("500"));
   useVault.setState({ error: "" });
-  await page.getByRole("button", { name: "パスキーの一覧を表示", exact: true }).click();
+  await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
   await expect
     .element(page.getByText("rimary-1 · 保管庫を開けます", { exact: false }))
     .toBeVisible();
@@ -536,7 +538,7 @@ it("distinguishes sync stop, all-device stop, and account-switching logout while
   fetch.mockResolvedValueOnce(Response.json([current])).mockResolvedValueOnce(Response.json([{}]));
   mount();
   await expect
-    .element(page.getByText(/未同期の変更 2件はこの端末に保持されています/))
+    .element(page.getByText(/未同期の変更（2件）はこの端末に保存されています/))
     .toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "クラウド同期を停止", exact: true }))
@@ -545,7 +547,9 @@ it("distinguishes sync stop, all-device stop, and account-switching logout while
     .element(page.getByRole("button", { name: "全端末の同期を停止", exact: true }))
     .toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "ログアウト（別アカウントへ切替）", exact: true }))
+    .element(
+      page.getByRole("button", { name: "ログアウト（別アカウントへ切り替え）", exact: true }),
+    )
     .toBeVisible();
   await expect
     .element(page.getByText(/暗号化データ・未同期の変更・端末の承認はアカウント別に保持/))

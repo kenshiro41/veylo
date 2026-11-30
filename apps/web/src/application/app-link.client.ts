@@ -4,14 +4,14 @@ import {
   invitationHashPrefix,
   parseWorkspaceInvitation,
 } from "@/application/workspaces/workspace-invitation.client";
-import { fingerprintSchema, idSchema, type OobApprovalPayload } from "@veylo/shared";
+import { fingerprintSchema, idSchema } from "@veylo/shared";
 
 export const deviceApprovalHashPrefix = "#approve-device=";
 
 export type AppLink =
   | { kind: "workspace-invitation"; code: string }
   | { kind: "device-approval"; deviceId: string; request?: string }
-  | { kind: "oob-approval"; payload: OobApprovalPayload };
+  | { kind: "oob-approval"; requestId: string };
 
 function readDeviceApprovalLink(raw: string): AppLink | undefined {
   const request = parseApprovalRequest(raw);

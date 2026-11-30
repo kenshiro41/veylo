@@ -142,7 +142,7 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
   });
   if (confirmation) return <DeviceApprovalConfirmation confirmation={confirmation} />;
   if (request && parseApprovalRequest(request)?.userId !== userId)
-    return <Notice variant="error">承認リクエストがこのアカウントと一致しません</Notice>;
+    return <Notice variant="error">この承認リクエストは現在のアカウントと一致しません</Notice>;
   if (devicesQuery.isError)
     return (
       <Notice variant="error">
@@ -154,7 +154,7 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
     return (
       <output>
         {target === null
-          ? "このアカウントに該当する端末がありません。"
+          ? "このアカウントに該当する端末が見つかりません。"
           : "承認対象の端末を確認しています…"}
       </output>
     );
@@ -188,6 +188,7 @@ export function DeviceApprovalDialog({
 }
 
 function useDevicePairing() {
+  const queryClient = useQueryClient();
   const [peer, setPeer] = useState("");
   const [own, setOwn] = useState("");
   const { busy, message, perform } = useAsyncAction();
@@ -195,7 +196,10 @@ function useDevicePairing() {
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     return perform(
-      () => pinPeerDevice(peer),
+      async () => {
+        await pinPeerDevice(peer);
+        await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot });
+      },
       "相手の端末の公開鍵を保存しました",
       () => setPeer(""),
     );
@@ -209,7 +213,9 @@ export function DevicePairing() {
   const { peer, own, busy, message, show, submit, copy, changePeer } = useDevicePairing();
   return (
     <Disclosure summary="別の端末と公開鍵を照合する">
-      <p>同じアカウントの端末を手元に用意し、両方の端末で相手の照合情報を入力してください。</p>
+      <p>
+        同じアカウントの端末を手元に用意し、両方の端末で相手の照合情報を入力してください。応答が失われた承認も、承認済み端末との直接照合で確定できます。
+      </p>
       <Button label="この端末の照合情報を表示" onClick={show} busy={busy} />
       {own && (
         <>

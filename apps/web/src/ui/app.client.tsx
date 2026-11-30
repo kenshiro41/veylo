@@ -388,7 +388,7 @@ function AppLinkDialog({
   if (link.kind === "workspace-invitation")
     return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
   if (link.kind === "oob-approval")
-    return <OobApprovalLinkDialog key={link.payload.requestId} payload={link.payload} close={close} />;
+    return <OobApprovalLinkDialog key={link.requestId} requestId={link.requestId} close={close} />;
   return (
     <DeviceApprovalDialog
       key={link.request ?? link.deviceId}

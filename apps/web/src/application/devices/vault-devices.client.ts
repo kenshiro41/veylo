@@ -17,7 +17,7 @@ import {
   registerVerifiedRecoveryPublicKey,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
-import { assertApprovalFresh, verifyOobTarget } from "@/application/devices/device-oob.client";
+import { verifyOobTarget } from "@/application/devices/device-oob.client";
 import {
   type ApprovalRequest,
   type DevicePin,
@@ -196,7 +196,7 @@ export class VaultDevices {
       const { revoked } = await checkDevicePin(store, session.userId, target);
       if (revoked.includes(approver.deviceId)) throw new Error("この端末は失効済みです");
       assertCurrent();
-      if (oob) assertApprovalFresh(oob.request, oob.deadline);
+      oob?.assertOwned();
       await api.v1.devices.approve(target.id, {
         targetKeyFingerprint: target.keyFingerprint,
         expectedAccessKeyVersion: accessKeyVersion,
@@ -246,25 +246,38 @@ export class VaultDevices {
     )
       throw new Error("照合情報がこのアカウントの別端末と一致しません");
     const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
-    if (useVault.getState().session !== session)
+    const epoch = this.runtime.lockGeneration;
+    await reauthenticate(store);
+    this.actions().assertNotLocked(epoch);
+    if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました。もう一度照合してください");
-    await saveDevicePin(store, userId, { id, signPublicKey, encryptPublicKey, keyFingerprint });
+    await saveDevicePin(
+      store,
+      userId,
+      { id, signPublicKey, encryptPublicKey, keyFingerprint },
+      true,
+    );
   };
 
-  rejectDevice = async (deviceId: string) => {
+  rejectDevice = async (deviceId: string, locallyRejected = false) => {
     const store = this.runtime.requireStore();
     const session = requireValue(useVault.getState().session);
     await reauthenticate(store);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
-    const uncertain = await rejectDeviceApprovalPin(store, session.userId, deviceId);
+    const uncertain = await rejectDeviceApprovalPin(
+      store,
+      session.userId,
+      deviceId,
+      locallyRejected,
+    );
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
     if (uncertain)
       useVault.setState({
         revocationRotation: { userId: session.userId, deviceId: session.deviceId },
       });
-    await api.v1.devices.reject(deviceId);
+    if (!locallyRejected) await api.v1.devices.reject(deviceId);
   };
 
   revokeDevice = async (deviceId: string) => {

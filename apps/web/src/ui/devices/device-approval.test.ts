@@ -242,7 +242,7 @@ it("renders deviceType badges and lets unlocked synced users revoke any passkey 
   });
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
   await page.getByText("パスキーを管理", { exact: true }).click();
-  await page.getByRole("button", { name: "パスキーの一覧を表示", exact: true }).click();
+  await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
   await expect.element(page.getByText("MacBook · 保管庫を開けます · 同期型")).toBeVisible();
   await expect.element(page.getByText("SecurityKey · ログイン用 · 端末固有")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeEnabled();
@@ -522,14 +522,14 @@ it("keeps pending approval screen without rejection notice on valid manual check
     .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
 
   renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
-  await page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
+  await page.getByRole("button", { name: "承認状態を確認", exact: true }).click();
   await expect.poll(() => fetch.mock.calls.length).toBe(1);
   await expect
     .element(page.getByRole("heading", { name: "この端末を承認する", exact: true }))
     .toBeVisible();
   await expect.element(page.getByText(/拒否されたか、無効になりました/)).not.toBeInTheDocument();
 
-  await page.getByRole("button", { name: "端末の承認を確認する", exact: true }).click();
+  await page.getByRole("button", { name: "承認状態を確認", exact: true }).click();
   await expect
     .element(
       page.getByText(

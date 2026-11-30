@@ -1,3 +1,5 @@
+import { useSelector } from "@tanstack/react-store";
+import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { useLayoutEffect, useState } from "react";
 import { type AppLink, deviceApprovalHashPrefix, readAppLink } from "@/application/app-link.client";
 import { clearReceivedApprovalLink, subscribeReceivedApprovalLink } from "@/application/devices/device-approval-link.client";
@@ -5,13 +7,18 @@ import { report, useVault } from "@/application/vault.client";
 import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
 
 export function useAppLink() {
-  const [link, setLink] = useState<AppLink | null>(null);
+  const [storedLink, setLink] = useState<AppLink | null>(null);
+  const activeId = useSelector(incomingApproval.store, (value) => value?.payload.requestId);
+  const link = storedLink?.kind === "oob-approval" && storedLink.requestId !== activeId ? null : storedLink;
   useLayoutEffect(() => {
-    const unsubscribe = subscribeReceivedApprovalLink((payload) => setLink({ kind: "oob-approval", payload }));
-    let prior = useVault.getState().session?.userId;
+    const unsubscribe = subscribeReceivedApprovalLink((requestId) => setLink({ kind: "oob-approval", requestId }));
+    let prior = useVault.getState().session;
     const unsubscribeAccount = useVault.subscribe((state) => {
-      const current = state.session?.userId;
-      if (prior && prior !== current) setLink((currentLink) => currentLink?.kind === "oob-approval" ? null : currentLink);
+      const current = state.session;
+      if (prior && (prior.userId !== current?.userId || prior.deviceId !== current?.deviceId)) {
+        incomingApproval.clear();
+        setLink((currentLink) => currentLink?.kind === "oob-approval" ? null : currentLink);
+      }
       prior = current;
     });
     const receive = () => {
@@ -37,14 +44,13 @@ export function useAppLink() {
       window.removeEventListener("hashchange", receive);
     };
   }, []);
-  useLayoutEffect(() => {
-    if (link?.kind !== "oob-approval") return;
-    const timer = setTimeout(() => setLink((current) => current === link ? null : current), 300_000);
-    return () => clearTimeout(timer);
-  }, [link]);
-  const dismiss = () => setLink((current) => (current === link ? null : current));
+  const dismiss = () => {
+    if (link?.kind === "oob-approval") incomingApproval.clear(link.requestId);
+    setLink((current) => current === link ? null : current);
+  };
   const clear = () => {
     clearReceivedApprovalLink();
+    incomingApproval.clear();
     setLink(null);
   };
   return { link, dismiss, clear };

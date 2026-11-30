@@ -1,6 +1,7 @@
+import { useSelector } from "@tanstack/react-store";
 import qrcode from "qrcode-generator";
-import { useEffect, useState } from "react";
 import { formatOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   confirmDeviceApproval,
   renewDeviceApproval,
@@ -10,7 +11,7 @@ import {
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
-import { approvalLifetimeMs, type OobApprovalPayload } from "@veylo/shared";
+import { type OobApprovalPayload } from "@veylo/shared";
 
 function qrImage(payload: OobApprovalPayload) {
   const code = qrcode(0, "M");
@@ -20,34 +21,19 @@ function qrImage(payload: OobApprovalPayload) {
 }
 
 function useOobRequest() {
-  const [payload, setPayload] = useState<OobApprovalPayload>();
+  const payload = useSelector(runtime.oobApprovalOwner.store, (value) => value?.payload);
   const request = useVault((state) => state.approvalRequest);
   const { busy, perform } = useAsyncAction();
-  useEffect(() => {
-    if (!payload) return;
-    const clear = () => setPayload(undefined);
-    const timer = setTimeout(clear, approvalLifetimeMs);
-    window.addEventListener("veylo:locked", clear);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("veylo:locked", clear);
-    };
-  }, [payload]);
   const active =
     payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
-  const start = () =>
-    perform(
-      async () => {
-        setPayload(undefined);
-        return startOobApproval();
-      },
-      "",
-      setPayload,
-    );
+  const start = () => perform(startOobApproval);
   const confirm = () => perform(() => confirmDeviceApproval(""));
-  const cancel = () => perform(renewDeviceApproval, "", () => setPayload(undefined));
+  const cancel = () => perform(renewDeviceApproval);
   const copyLink = () => perform(async () => {
-    if (active) await navigator.clipboard.writeText(formatOobApprovalPayload(location.origin, active));
+    const current = runtime.oobApproval;
+    if (!current || current.payload.requestId !== request?.nonce)
+      throw new Error("承認リクエストの有効期限が切れました");
+    await navigator.clipboard.writeText(formatOobApprovalPayload(location.origin, current.payload));
   }, "承認リンクをコピーしました");
   return { active, busy, start, confirm, cancel, copyLink };
 }
@@ -59,7 +45,7 @@ export function OobApprovalRequest() {
       {active ? (
         <>
           <p>承認済み端末の端末管理からQRコードを読み取って承認してください。</p>
-          <Button label="カメラを使えない場合：承認リンクをコピー" onClick={copyLink} busy={busy} />
+          <Button label="承認リンクをコピー" onClick={copyLink} busy={busy} />
           <img src={qrImage(active)} alt="新しい端末の承認QRコード" width={260} height={260} />
           <Button label="承認を確認して解除" variant="primary" busy={busy} onClick={confirm} />
         </>

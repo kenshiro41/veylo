@@ -1,3 +1,4 @@
+import { incomingApproval, receiveApprovalPayload } from "@/application/devices/approval-secret.client";
 import {
   approvalLinkPath,
   parseOobApprovalPayload,
@@ -47,23 +48,20 @@ export function receiveOobApprovalLink(
   }
 }
 
-type LinkReceiver = (payload: OobApprovalPayload) => void;
-let pending: OobApprovalPayload | undefined;
+type LinkReceiver = (requestId: string) => void;
+let pendingId: string | undefined;
 let receiver: LinkReceiver | undefined;
-let expiry: ReturnType<typeof setTimeout> | undefined;
 
 export function clearReceivedApprovalLink() {
-  clearTimeout(expiry);
-  expiry = undefined;
-  pending = undefined;
+  if (pendingId) incomingApproval.clear(pendingId);
+  pendingId = undefined;
 }
 
 export function subscribeReceivedApprovalLink(next: LinkReceiver) {
   receiver = next;
-  if (pending) {
-    const payload = pending;
-    clearReceivedApprovalLink();
-    next(payload);
+  if (pendingId && incomingApproval.current()?.payload.requestId === pendingId) {
+    next(pendingId);
+    pendingId = undefined;
   }
   return () => {
     if (receiver === next) receiver = undefined;
@@ -71,12 +69,9 @@ export function subscribeReceivedApprovalLink(next: LinkReceiver) {
 }
 
 function publish(payload: OobApprovalPayload) {
-  clearReceivedApprovalLink();
-  if (receiver) receiver(payload);
-  else {
-    pending = payload;
-    expiry = setTimeout(clearReceivedApprovalLink, 300_000);
-  }
+  const requestId = receiveApprovalPayload(payload);
+  if (receiver) receiver(requestId);
+  else pendingId = requestId;
 }
 
 export function installApprovalLinkBoundary(onBlocked: () => void) {

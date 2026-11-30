@@ -31,10 +31,10 @@ flowchart LR
 
 ### レイヤー責務とディレクトリ配置
 
-- **Presentation (`apps/web/src/ui`)**: フォームと BlockNote のイベントをユースケースへ渡します。鍵や Dexie を直接操作しません。機能別サブディレクトリ（`account`・`devices`・`editor`・`pages`・`settings`・`workspaces`・`hooks`）に関連実装を配置し、アプリ全体の組み立て・共通部品（`ui/components.client`）・パネル型（`ui/panel`）・機能横断テストは直下に置きます。機能からアプリ本体への逆向き import を避けます。
+- **Presentation (`apps/web/src/ui`)**: フォームと BlockNote のイベントをユースケースへ渡します。鍵や Dexie を直接操作しません。機能別サブディレクトリ（`account`・`devices`・`editor`・`pages`・`settings`・`workspaces`・`hooks`）に関連実装を配置し、アプリ全体の組み立て・パネル型（`ui/panel`）・機能横断テストは直下に置き、共通 UI は `ui/primitives` に配置します。機能からアプリ本体への逆向き import を避けます。
 - **Application (`apps/web/src/application`, `packages/sync`)**: 機能別サブディレクトリ（`account`・`attachments`・`backup`・`devices`・`lifecycle`・`notion-import`・`observability`・`pages`・`sync`・`workspaces`）にユースケースを配置します。公開窓口の `application/vault.client.ts` と共通基盤の `vault-state`・`vault-core`・`vault-actions` は直下に維持します。
   - サーバー接続とログアウト協調: `VaultAccount`（`vault-account-logout.client`）
-  - ローカル保管庫の解除・鍵寿命・ローカルアカウント切替: `VaultLifecycle`（`vault-local-accounts.client`）
+  - ローカル保管庫の解除・鍵寿命・ローカルアカウント切り替え: `VaultLifecycle`（`vault-local-accounts.client`）
   - 受信した鍵束は候補（`pendingKeys`）として保存し、ブラウザで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。
 - **Domain (`packages/core`)**: アイテムおよびページ階層のドメイン規則を所有します。
 - **Infrastructure (`packages/crypto`, `packages/storage`, `packages/api-client`, `packages/db`, `packages/auth`)**: 暗号、IndexedDB、通信、D1 Repository、認証ヘルパーを提供します。
@@ -60,7 +60,7 @@ flowchart LR
 | `ui/editor/document.client`                                               | props から文書・プロパティを描画するステートレス表示                                      |
 | `ui/hooks/use-page-links`                                                 | ハッシュと内部リンク、添付ダウンロードと Blob URL の寿命管理                              |
 | `ui/settings/settings.client` / `ui/workspaces/workspace-settings.client` | 設定とワークスペース操作（各フォームが自身の入力を所有）                                  |
-| `ui/panels.client` / `ui/settings/restore.client`                         | ダイアログ切替と、履歴・競合・削除・復元ごとの状態・非同期取得                            |
+| `ui/panels.client` / `ui/settings/restore.client`                         | ダイアログ切り替えと、履歴・競合・削除・復元ごとの状態・非同期取得                        |
 | `application/account/passkeys.client`                                     | WebAuthn 登録・ログイン・再認証、クライアント内の PRF 鍵導出                              |
 | `application/backup/backup.client`                                        | バックアップ生成・検証・不足レコードの原子的復元                                          |
 | `application/notion-import/notion-import-storage.client`                  | 添付参照の置換、検証・暗号化、取り込みレコードの一括保存                                  |
@@ -74,7 +74,7 @@ flowchart LR
 
 - **オフラインコード依存**: Notion 保存モジュールは起動時から読み込める軽量な依存に保ち、CRDT は解除時に読み込まれた同一モジュールを利用します。機能分割によってオフライン操作に新たなコード取得を要求しません。
 - **部分更新と書き込み直列化**: ページの通常編集は `updatePage(id, changes)` に変更フィールドのみを渡し、呼び出し時の最新状態へ反映します。新規作成・履歴復元の全体保存は `save` を使います。本文保存も部分更新に統一し、遅延保存が古い描画値でタイトルやタグを上書きしないようにします。同期による再読み込みは復号中に追加された書き込みの完了を待ち、最新のページ文書から表示状態を構築します。バックアップ・削除もエディタの未保存変更を確定してから実行します。
-- **フォーム所有と非同期操作**: バックアップ・パスワード変更・鍵ローテーションの各フォームは入力を独自に所有し、タブ離脱時に破棄します（同一鍵を変更する 2 操作のみ実行状態を共有して重複を防止）。`useAsyncAction` が送信中・結果表示・重複送信抑止・画面離脱後の成功表示と完了処理の抑止を担い、開始済み操作の失敗は画面を閉じていても共有エラー通知へ届けます。ワークスペース所属ダイアログは切替時に状態を作り直し、保管庫全体の復元画面は復元完了まで維持します。同期件数と接続表示はそれぞれ小さな表示コンポーネントのみでストアを購読します。
+- **フォーム所有と非同期操作**: バックアップ・鍵更新の各フォームは入力を独自に所有し、タブ離脱時に破棄します。`useAsyncAction` が送信中・結果表示・重複送信抑止・画面離脱後の成功表示と完了処理の抑止を担い、開始済み操作の失敗は画面を閉じていても共有エラー通知へ届けます。ワークスペース所属ダイアログは切り替え時に状態を作り直し、保管庫全体の復元画面は復元完了まで維持します。同期件数と接続表示はそれぞれ小さな表示コンポーネントのみでストアを購読します。
 - **失敗伝播とロック優先**: 初期化では認証なし・ネットワーク断のみローカル利用として扱い、それ以外の異常は通知します。同期失敗は呼び出し元へ返し、定期処理・WebSocket 通知では `syncInBackground` が失敗を受けて再試行表示・必要なエラー通知へ変換します。書き込み列の回復用 `catch` は呼び出し元へ返す元の Promise を置き換えません。ロックは保存失敗で鍵の破棄が妨げられないよう継続します。
 
 ## 永続化
@@ -100,21 +100,21 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 
 `D1ItemRepository` が `core/ItemRepository` を実装し、`D1AccountRepository` がユーザー・認証・端末・鍵束・ファイルメタデータの永続化を所有します。Hono ルートは SQL / Drizzle を直接呼び出しません。暗号形式・mutation・cursor・競合の転送形式は D1 固有型を含みません（DB 移行時は Repository と SQL / マイグレーションを差し替え可能。Turso / Neon アダプターは未実装）。
 
-| テーブル                | 主な責務                                                                           |
-| ----------------------- | ---------------------------------------------------------------------------------- |
-| `users`                 | アカウント ID、ラップ済み鍵束、`bundleVersion` CAS、`accessKeyVersion`、復旧公開鍵 |
-| `devices`               | 端末トークンのハッシュ、承認/失効状態、表示名、ECDSA / ECDH 公開鍵、指紋           |
-| `passkeys`              | credential ID、公開鍵、counter、transports、表示名、種別、バックアップ状態         |
-| `sessions`              | セッショントークンのハッシュ、有効期限、再認証日時、端末 ID、credential ID         |
-| `vaults`                | 所有者、`notes` / `workspace` 種別、暗号/鍵バージョン、更新日時、削除状態          |
-| `vault_keys`            | 各世代の KEK / 復旧鍵でラップした VMK                                              |
-| `sync_events`           | 各版の暗号文、ページ版、同期カーソル、mutation ID、一覧変更フラグ                  |
-| `auth_challenges`       | 目的・ユーザー/セッションに束縛した使い捨て challenge                              |
-| `device_key_grants`     | 承認済み端末ごとの署名付き ECDH 鍵共有（VAK ラップ）                               |
-| `attachments`           | R2 オブジェクトの不透明な ID と所有者・鍵世代                                      |
-| `workspaces`            | 共有ワークスペースの所有者・暗号化メタデータ・共有鍵世代                           |
-| `workspace_members`     | ワークスペース参加者、権限（`viewer` / `editor`）、ラップ済み共有鍵                |
-| `workspace_invitations` | 招待トークンのハッシュ、有効期限、付与権限、暗号化鍵                               |
+| テーブル                | 主な責務                                                                               |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| `users`                 | アカウント ID、ラップ済み鍵束、`bundleVersion` CAS、`accessKeyVersion`、復旧公開鍵     |
+| `devices`               | 端末トークンのハッシュ、承認/失効状態、表示名、ECDSA / ECDH 公開鍵、フィンガープリント |
+| `passkeys`              | credential ID、公開鍵、counter、transports、表示名、種別、バックアップ状態             |
+| `sessions`              | セッショントークンのハッシュ、有効期限、再認証日時、端末 ID、credential ID             |
+| `vaults`                | 所有者、`notes` / `workspace` 種別、暗号/鍵バージョン、更新日時、削除状態              |
+| `vault_keys`            | 各世代の KEK / 復旧鍵でラップした VMK                                                  |
+| `sync_events`           | 各版の暗号文、ページ版、同期カーソル、mutation ID、一覧変更フラグ                      |
+| `auth_challenges`       | 目的・ユーザー/セッションに束縛した使い捨て challenge                                  |
+| `device_key_grants`     | 承認済み端末ごとの署名付き ECDH 鍵共有（VAK ラップ）                                   |
+| `attachments`           | R2 オブジェクトの不透明な ID と所有者・鍵世代                                          |
+| `workspaces`            | 共有ワークスペースの所有者・暗号化メタデータ・共有鍵世代                               |
+| `workspace_members`     | ワークスペース参加者、権限（`viewer` / `editor`）、ラップ済み共有鍵                    |
+| `workspace_invitations` | 招待トークンのハッシュ、有効期限、付与権限、暗号化鍵                                   |
 
 - ページの最新状態・履歴・同期イベントは、追記専用の `sync_events` の同一行を参照します。
 - ページ ID と版の索引で最新行を参照し、セッション・保管庫・鍵世代の認可と CAS を単一の `INSERT … SELECT … RETURNING` で確定します。
@@ -154,7 +154,7 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
   - `/api/sync/socket?notify=selective` は保管庫ごとに単一接続を使い、Hibernation attachment に接続情報・購読ページ・選択連番を保持します。本文保存は購読先に関係なく outbox 変更を送信でき、本文の受信先は該当ページを現在購読中の認可済み端末に限定します。
   - 一覧用のタイトル・アイコン・タグ・階層・順序などは別個の AES-GCM envelope にまとめ、本文のみの変更時は再利用します。D1 はページ版追記時に一覧用暗号文・削除状態・鍵世代を前版と比較して一覧変更を記録します。一覧変更は全購読端末へ配信し、該当ページ非表示の端末には一覧用 envelope のみを返します。
   - 欠落検出は一覧が直前の一覧カーソル、本文がページの CAS `version` で行います。購読変更は D1 差分取得前に確定し、その後の変更は履歴または WebSocket で受領して端末で重複除去します。保管庫名・共有権限の変更は保存後に対象接続へ認可済みの暗号化一覧を再配信します。
-  - キャッシュ済み本文は即時表示し、未取得ページは一覧情報を表示したうえで本文の検証・保存後にエディタを開きます。差分は最大 100 件かつ約 1 MB のバッチで取得します。再接続・画面復帰・60 秒ごとの照合では一覧・選択ページ末尾・鍵束・ワークスペース一覧の指紋を比較します。切断中や初回接続遅延時は HTTP へフォールバックします。旧ページ / 旧 Workspace WebSocket と旧履歴（本文・一覧一体の暗号文）は互換用に維持します。
+  - キャッシュ済み本文は即時表示し、未取得ページは一覧情報を表示したうえで本文の検証・保存後にエディタを開きます。差分は最大 100 件かつ約 1 MB のバッチで取得します。再接続・画面復帰・60 秒ごとの照合では一覧・選択ページ末尾・鍵束・ワークスペース一覧のフィンガープリントを比較します。切断中や初回接続遅延時は HTTP へフォールバックします。旧ページ / 旧 Workspace WebSocket と旧履歴（本文・一覧一体の暗号文）は互換用に維持します。
 - **自動保存**: 本文の自動保存は最初の入力から 450ms 間の変更を集約し、ページ移動・非表示・手動同期で先に確定できます。暗号化後に IndexedDB の outbox へ保存し、ACK 喪失時も同一 `mutationId` で再送します。
 
 ### CRDT スナップショット・圧縮・階層投影

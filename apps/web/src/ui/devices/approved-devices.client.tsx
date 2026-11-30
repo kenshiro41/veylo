@@ -1,6 +1,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, useState } from "react";
-import { parseApprovalRequest } from "@/application/devices/device-trust.client";
+import { loadDeviceTrust, parseApprovalRequest } from "@/application/devices/device-trust.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   addPasskey,
   approveDevice,
@@ -29,7 +30,10 @@ import styles from "@/ui/primitives/surface.module.css";
 async function loadDeviceSettings(userId?: string, signal?: AbortSignal) {
   const devices = await listDevicesAndRememberRevocations(userId, signal);
   const sessions = await api.v1.sessions.list(signal);
-  return { devices, sessionCount: sessions.length };
+  const pendingPins = userId
+    ? ((await loadDeviceTrust(runtime.requireStore(userId), userId)).pendingPins ?? [])
+    : [];
+  return { devices, sessionCount: sessions.length, pendingPins };
 }
 
 function deviceStatusLabel(status: Device["status"]) {
@@ -94,7 +98,7 @@ function useApprovedDevicesModel({
   const request = parseApprovalRequest(approvalInput);
   const { settingsQuery, approveMutation, rejectMutation, revokeMutation } =
     useDeviceSettingsQueries(userId, currentDeviceId);
-  const data = settingsQuery.data ?? { devices: [], sessionCount: 0 };
+  const data = settingsQuery.data ?? { devices: [], sessionCount: 0, pendingPins: [] };
   const sessionActions = createSessionActions({
     perform,
     close,
@@ -148,7 +152,23 @@ function useApprovedDevicesModel({
         ),
     };
   });
+  const unresolved = data.pendingPins.filter(
+    ({ id }) =>
+      !data.devices.some(
+        (device) =>
+          device.id === id && (device.status === "approved" || device.status === "pending"),
+      ),
+  );
+  const localReject = unresolved.map(({ id }) => ({
+    id,
+    reject: () =>
+      perform(async () => {
+        await rejectDevice(id, true);
+        await settingsQuery.refetch({ throwOnError: true });
+      }, "未確定の端末承認を取り消しました。鍵を更新してください"),
+  }));
   return {
+    localReject,
     currentDeviceId,
     data,
     approvalInput,
@@ -214,6 +234,7 @@ export function ApprovedDevices({
 }) {
   const readyToSync = useVault((state) => !state.pendingKeys);
   const {
+    localReject,
     currentDeviceId,
     data,
     approvalInput,
@@ -239,20 +260,31 @@ export function ApprovedDevices({
         <Button label="全端末の同期を停止" busy={busy} onClick={revokeAllSessions} />
       </div>
       <p>
-        クラウド同期を停止しても、この端末で編集を続けられます（端末の承認も保持）。端末を失効すると、再ログイン後に再承認が必要です。
+        クラウド同期を停止しても、この端末で編集を続けられます（端末の承認も維持されます）。端末を失効すると、次回ログイン時に再承認が必要です。
       </p>
       <SectionHeading>アカウントの切り替え</SectionHeading>
       <p>
         ログアウトすると保管庫を閉じて初回画面へ戻ります。この端末の暗号化データ・未同期の変更・端末の承認はアカウント別に保持されます。
       </p>
       <div className={styles.actions}>
-        <Button label="ログアウト（別アカウントへ切替）" busy={busy} onClick={signOut} />
+        <Button label="ログアウト（別アカウントへ切り替え）" busy={busy} onClick={signOut} />
       </div>
       <DevicePairing />
       <PasskeyMigration />
       <PasskeySettings registerSpare={registerSpare} busy={busy} />
-      <SectionHeading meta={`${data.sessionCount}個の有効なセッション`}>登録端末</SectionHeading>
+      <SectionHeading meta={`有効なセッション ${data.sessionCount}件`}>登録端末</SectionHeading>
       <ApprovalCamera />
+      {data.pendingPins.length > 0 && (
+        <p>
+          未確定の端末承認があります。承認済み端末は公開鍵を直接照合して確定し、不要な端末は拒否・失効して鍵を更新してください。
+        </p>
+      )}
+      {localReject.map(({ id, reject }) => (
+        <div key={id} className={styles.actionsCompact}>
+          <span>{id.slice(0, 8)} · 未確定の端末承認</span>
+          <Button label="未確定の承認を取り消す" onClick={reject} />
+        </div>
+      ))}
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
       {data.devices.some(
         (device) =>

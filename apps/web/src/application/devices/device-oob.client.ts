@@ -1,4 +1,5 @@
 import { withSessionChange } from "@/application/account/passkeys.client";
+import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { createOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
 import { buildDeviceProof, loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
@@ -108,7 +109,6 @@ export function startOobApproval(runtime: VaultRuntime) {
     assertCurrent();
     assertApprovalFresh(request, deadline);
     runtime.setOobApproval({ payload, request, deadline });
-    return payload;
   });
 }
 
@@ -146,10 +146,14 @@ export async function verifyOobTarget(input: {
   payload: OobApprovalPayload;
 }) {
   const { store, userId, pin, payload } = input;
+  const owner = incomingApproval.current();
   const record = await api.v1.devices.approval.read(payload.requestId);
   const { request } = record;
   assertApprovalFresh(request);
-  const deadline = performance.now() + Math.min(approvalLifetimeMs, request.expiresAt - Date.now());
+  const deadline = Math.min(
+    owner?.deadline ?? Infinity,
+    performance.now() + Math.min(approvalLifetimeMs, request.expiresAt - Date.now()),
+  );
   if (
     request.userId !== userId ||
     request.targetDeviceId !== pin.id ||
@@ -162,7 +166,13 @@ export async function verifyOobTarget(input: {
   if (!(await verifyApprovalRequestMac(payload.secret, request, record.requestMac)))
     throw new Error("承認リクエストを照合できません");
   await checkDevicePin(store, userId, pin);
-  return { request, secret: payload.secret, deadline };
+  const assertOwned = () => {
+    if (owner && incomingApproval.current()?.payload !== payload)
+      throw new Error("承認リクエストが変更されました");
+    assertApprovalFresh(request, deadline);
+  };
+  assertOwned();
+  return { request, secret: payload.secret, deadline, assertOwned };
 }
 
 function assertConfirmationMarker(marker: ApprovalRequest, active: ActiveOobApproval) {
