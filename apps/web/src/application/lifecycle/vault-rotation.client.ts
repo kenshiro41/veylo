@@ -279,7 +279,6 @@ export class VaultRotation {
     await this.lockVault(true);
     await this.actions().runLifecycleTransition(
       epoch,
-      { kind: "rotate", baseBundle: bundle },
       async ({ signal }) => {
         this.assertSameScope(epoch, accountEpoch);
         let lockLease: EditorLockLease | null = null;
@@ -347,6 +346,7 @@ export class VaultRotation {
           throw error;
         }
       },
+      { mode: "committed", bundle, allowPendingRotation: true },
     );
   };
 

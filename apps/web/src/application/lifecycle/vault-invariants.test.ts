@@ -1,25 +1,50 @@
+import * as v from "valibot";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { passkey } from "@/application/account/passkey-mock";
+vi.mock("@simplewebauthn/browser", async () => {
+  const mock = await import("@/application/account/passkey-mock");
+  return {
+    startRegistration: mock.passkey.registration,
+    startAuthentication: mock.passkey.authentication,
+  };
+});
 import { assertKeyCommitAllowed, readKeyState } from "@/application/account/key-state.client";
+import { commitDeviceIdentity } from "@/application/devices/device-identity.client";
 import { EDITOR_LOCK_HELD_MESSAGE } from "@/application/lifecycle/editor-lock.client";
 import {
   activeStore,
+  addPasskey,
   closeAccountStore,
+  closeLocalAccount,
   connectKeys,
+  createLocalVault,
   generateRecoveryKey,
   lockVault,
   openAccountStore,
   openVault,
+  rotate,
+  rotationRecipients,
   save,
   useVault,
 } from "@/application/vault.client";
 import { createItem } from "../../../../../packages/core/src/index";
-import { rotateVaultWithNewAccessKey, setupVault } from "../../../../../packages/crypto/src/index";
-import { requireValue } from "../../../../../packages/shared/src/index";
+import {
+  generateDeviceKeyPair,
+  rotateVaultWithNewAccessKey,
+  setupVault,
+} from "../../../../../packages/crypto/src/index";
+import {
+  type KeyBundle,
+  type KeyResponse,
+  keyBundleSchema,
+  requireValue,
+} from "../../../../../packages/shared/src/index";
 import {
   createAccountStore,
   deleteAllAccountStores,
   registerAccount,
 } from "../../../../../packages/storage/src/index";
+import { VirtualPasskeyAuthenticator } from "../../../../../tests/fixtures/local-passkey";
 
 function createDeferred() {
   let resolve!: () => void;
@@ -27,6 +52,29 @@ function createDeferred() {
     resolve = done;
   });
   return { promise, resolve };
+}
+
+function setupVirtualPasskey() {
+  const authenticator = new VirtualPasskeyAuthenticator();
+  passkey.registration.mockImplementation(
+    (input: Parameters<typeof authenticator.registerInput>[0]) =>
+      authenticator.registerInput(input),
+  );
+  passkey.authentication.mockImplementation(
+    (input: Parameters<typeof authenticator.authenticateInput>[0]) =>
+      authenticator.authenticateInput(input),
+  );
+  return {
+    authenticator,
+    reset: () => {
+      passkey.registration.mockReset();
+      passkey.authentication.mockReset();
+    },
+  };
+}
+
+function parseJsonBody(body: RequestInit["body"]): unknown {
+  return JSON.parse(typeof body === "string" ? body : "{}");
 }
 
 async function isEditorLockAvailable() {
@@ -37,21 +85,62 @@ async function isEditorLockAvailable() {
   return available;
 }
 
-async function createSameOriginFrame(): Promise<{
-  frame: HTMLIFrameElement;
+interface PeerVaultApi {
+  connectRemoteKeys: (accountId: string, remote: KeyResponse) => Promise<void>;
+  cleanup: () => Promise<void>;
+}
+
+async function createPeerFrame(loadVaultApp = false): Promise<{
   win: Window;
+  peerVault?: PeerVaultApi;
   destroy: () => void;
 }> {
   const frame = document.createElement("iframe");
-  frame.src = "about:blank";
+  if (!loadVaultApp) {
+    frame.src = "about:blank";
+    document.body.appendChild(frame);
+    return {
+      win: requireValue(frame.contentWindow),
+      destroy: () => frame.remove(),
+    };
+  }
+  const ready = createDeferred();
+  let peerVault: PeerVaultApi | undefined;
+  let loadError: unknown;
+  const token = `veyloPeer_${crypto.randomUUID().replaceAll("-", "")}`;
+  Reflect.set(window, token, (api: PeerVaultApi | null, error?: unknown) => {
+    if (error) loadError = error;
+    else if (api) peerVault = api;
+    ready.resolve();
+  });
+  frame.srcdoc = `<!doctype html><html><body><script type="module">
+    try {
+      const mod = await import("/apps/web/src/application/vault.client.ts");
+      window.parent[${JSON.stringify(token)}]({
+        connectRemoteKeys: async (accountId, remote) => {
+          await mod.openAccountStore(accountId);
+          await mod.connectKeys(remote);
+        },
+        cleanup: async () => {
+          await mod.lockVault(false, false);
+          mod.closeAccountStore();
+        },
+      });
+    } catch (error) {
+      window.parent[${JSON.stringify(token)}](null, error);
+    }
+  </script></body></html>`;
   document.body.appendChild(frame);
-  const win = requireValue(frame.contentWindow);
+  await ready.promise;
+  Reflect.deleteProperty(window, token);
+  if (loadError) {
+    frame.remove();
+    throw loadError instanceof Error ? loadError : new Error("peer iframe load failed");
+  }
   return {
-    frame,
-    win,
-    destroy: () => {
-      frame.remove();
-    },
+    win: requireValue(frame.contentWindow),
+    peerVault: requireValue(peerVault),
+    destroy: () => frame.remove(),
   };
 }
 
@@ -84,6 +173,94 @@ async function createOpenedCloudVault() {
   };
 }
 
+function stubCloudRotateFetch(
+  bundleV1: KeyBundle,
+  devicePair: Awaited<ReturnType<typeof generateDeviceKeyPair>>,
+) {
+  let serverBundle = bundleV1;
+  let serverVersion = 1;
+  let pushedCount = 0;
+  const pushedEvents: { cursor: number; mutationId: string; item: unknown; version: number }[] = [];
+  const originalFetch = globalThis.fetch;
+  const pushBodySchema = v.object({
+    id: v.string(),
+    baseVersion: v.number(),
+    item: v.unknown(),
+  });
+  const keyUpdateBodySchema = v.object({ bundle: keyBundleSchema });
+  const routes = new Map<string, (init: RequestInit | undefined, url: URL) => Response>([
+    [
+      "POST /api/auth/reauth/options",
+      () => Response.json({ challenge: "c", deviceId: devicePair.deviceId }),
+    ],
+    ["POST /api/auth/reauth/verify", () => Response.json({ ok: true })],
+    [
+      "GET /api/devices",
+      () =>
+        Response.json([
+          {
+            id: devicePair.deviceId,
+            name: "This Device",
+            status: "approved",
+            signPublicKey: devicePair.signPublicKey,
+            encryptPublicKey: devicePair.encryptPublicKey,
+            keyFingerprint: devicePair.fingerprint,
+            createdAt: Date.now(),
+            lastSeenAt: Date.now(),
+          },
+        ]),
+    ],
+    [
+      "POST /api/keys",
+      (init) => {
+        serverBundle = v.parse(keyUpdateBodySchema, parseJsonBody(init?.body)).bundle;
+        serverVersion = 2;
+        return Response.json({ version: serverVersion });
+      },
+    ],
+    ["GET /api/keys", () => Response.json({ bundle: serverBundle, version: serverVersion })],
+    ["GET /api/workspaces", () => Response.json([])],
+    [
+      "GET /api/sync",
+      (_init, url) => {
+        const after = Number(url.searchParams.get("cursor") ?? 0);
+        return Response.json({
+          events: pushedEvents.filter((event) => event.cursor > after),
+          cursor: pushedCount,
+          more: false,
+        });
+      },
+    ],
+    [
+      "POST /api/sync",
+      (init) => {
+        pushedCount++;
+        const body = v.parse(pushBodySchema, parseJsonBody(init?.body));
+        const event = {
+          cursor: pushedCount,
+          mutationId: body.id,
+          item: body.item,
+          version: body.baseVersion + 1,
+        };
+        pushedEvents.push(event);
+        return Response.json(event);
+      },
+    ],
+  ]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        location.origin,
+      );
+      const handler = routes.get(`${init?.method ?? "GET"} ${url.pathname}`);
+      return handler ? handler(init, url) : originalFetch(input, init);
+    }),
+  );
+  return { getPushedCount: () => pushedCount };
+}
+
 afterEach(async () => {
   await lockVault(false, false);
   closeAccountStore();
@@ -93,6 +270,48 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it("keeps a normal cloud rotate open through post-commit syncNow without self-invalidation and persists V2", async () => {
+  const { reset } = setupVirtualPasskey();
+  try {
+    const recovery = generateRecoveryKey();
+    await createLocalVault(recovery);
+    const store = requireValue(activeStore());
+    const bundleV1 = requireValue(useVault.getState().bundle);
+    const vaultId = bundleV1.vaults[0].id;
+    const item = createItem();
+    item.title = "synced before cloud rotate";
+    await save(item);
+
+    const devicePair = await generateDeviceKeyPair(crypto.randomUUID());
+    await commitDeviceIdentity(store, devicePair);
+    await store.meta.put({ key: "userId", value: bundleV1.id });
+    await store.meta.put({ key: "keyVersion", value: 1 });
+    useVault.setState({
+      accountKind: "cloud",
+      session: { userId: bundleV1.id, deviceId: devicePair.deviceId, approved: true },
+    });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    const { getPushedCount } = stubCloudRotateFetch(bundleV1, devicePair);
+    const recipients = await rotationRecipients();
+    await rotate(vaultId, recovery, recipients);
+
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().pendingKeys).toBeUndefined();
+    expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);
+    expect((await readKeyState(store)).keyVersion).toBe(2);
+    expect(getPushedCount()).toBeGreaterThan(0);
+    expect(await isEditorLockAvailable()).toBe(false);
+
+    const postRotateItem = createItem();
+    postRotateItem.title = "created after V2 rotate";
+    await save(postRotateItem);
+    expect(useVault.getState().items.some((entry) => entry.id === postRotateItem.id)).toBe(true);
+  } finally {
+    reset();
+  }
+});
+
 it("maintains monotonic UI publication when V3 finishes while V2 is waiting on delayed lockVault teardown", async () => {
   const { recoveryKey, bundleV1, vaultId, store } = await createOpenedCloudVault();
   const rotatedV2 = await rotateVaultWithNewAccessKey(bundleV1, vaultId, recoveryKey);
@@ -100,7 +319,6 @@ it("maintains monotonic UI publication when V3 finishes while V2 is waiting on d
   const rotatedV3 = await rotateVaultWithNewAccessKey(rotatedV2.bundle, vaultId, recoveryKey);
   rotatedV3.vakBytes.fill(0);
 
-  // Hold an active write so V2's lockVault() pauses during storage drain.
   const writeStarted = createDeferred();
   const writeGate = createDeferred();
   const realSave = store.save.bind(store);
@@ -115,63 +333,70 @@ it("maintains monotonic UI publication when V3 finishes while V2 is waiting on d
   const pendingSave = save(item);
   await writeStarted.promise;
 
-  // V2 arrives while open -> persists V2 pendingKeys and awaits lockVault() (blocked on pendingSave).
   const v2Connect = connectKeys({ bundle: rotatedV2.bundle, version: 2 });
   await expect.poll(async () => (await readKeyState(store)).pendingKeys?.version).toBe(2);
 
-  // V3 arrives while V2 is still waiting on lockVault() -> persists V3 pendingKeys.
   const v3Connect = connectKeys({ bundle: rotatedV3.bundle, version: 3 });
   await expect.poll(async () => (await readKeyState(store)).pendingKeys?.version).toBe(3);
 
-  // Release the delayed write so both V2 and V3 finish reconciling.
   writeGate.resolve();
   await Promise.all([pendingSave, v2Connect, v3Connect]);
 
-  // UI and IndexedDB must both reflect V3 (V2 finishing late must never overwrite V3).
   expect(useVault.getState().phase).toBe("locked");
   expect(useVault.getState().pendingKeys?.version).toBe(3);
   expect((await readKeyState(store)).pendingKeys?.version).toBe(3);
   expect(await isEditorLockAvailable()).toBe(true);
 });
 
-it("invalidates an open V1 tab via BroadcastChannel when an independent browser context writes V2 pendingKeys to shared IndexedDB", async () => {
+it("invalidates an open V1 page from an independent app iframe executing connectKeys and keeps a legitimate V2 unlock intact on duplicate V2", async () => {
   const { recoveryKey, bundleV1, vaultId, accountId, store } = await createOpenedCloudVault();
   const item = createItem();
-  item.title = "persisted before cross-context key update";
+  item.title = "persisted before independent peer connectKeys";
   await save(item);
 
   const rotatedV2 = await rotateVaultWithNewAccessKey(bundleV1, vaultId, recoveryKey);
   rotatedV2.vakBytes.fill(0);
 
-  const peer = await createSameOriginFrame();
+  const peer = await createPeerFrame(true);
   try {
-    // Independent context writes V2 pendingKeys directly to the shared real IndexedDB and notifies peers.
-    const peerStore = createAccountStore(accountId);
-    await peerStore.open();
-    try {
-      await peerStore.meta.put({
-        key: "pendingKeys",
-        value: { bundle: rotatedV2.bundle, version: 2 },
-      });
-    } finally {
-      peerStore.close();
-    }
-    const peerChannel = new BroadcastChannel("veylo-vault");
-    const post = peerChannel.postMessage.bind(peerChannel);
-    post({ type: "keys-updated", accountId });
-    peerChannel.close();
+    await requireValue(peer.peerVault).connectRemoteKeys(accountId, {
+      bundle: rotatedV2.bundle,
+      version: 2,
+    });
 
-    await expect.poll(() => useVault.getState().phase).toBe("locked");
-    expect(useVault.getState().pendingKeys?.version).toBe(2);
+    await expect
+      .poll(() => ({
+        phase: useVault.getState().phase,
+        pendingVersion: useVault.getState().pendingKeys?.version,
+      }))
+      .toEqual({ phase: "locked", pendingVersion: 2 });
     expect(await isEditorLockAvailable()).toBe(true);
 
-    // Re-unlocking converges cleanly to V2 and decrypts existing items.
-    await openVault(recoveryKey);
+    const readStarted = createDeferred();
+    const readGate = createDeferred();
+    const realItemsByVault = store.itemsByVault.bind(store);
+    vi.spyOn(store, "itemsByVault").mockImplementationOnce(async (id) => {
+      readStarted.resolve();
+      await readGate.promise;
+      return realItemsByVault(id);
+    });
+
+    const unlocking = openVault(recoveryKey);
+    await readStarted.promise;
+
+    await requireValue(peer.peerVault).connectRemoteKeys(accountId, {
+      bundle: rotatedV2.bundle,
+      version: 2,
+    });
+    readGate.resolve();
+    await unlocking;
+
     expect(useVault.getState().phase).toBe("open");
     expect(useVault.getState().pendingKeys).toBeUndefined();
     expect((await readKeyState(store)).keyVersion).toBe(2);
     expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
   } finally {
+    await peer.peerVault?.cleanup().catch(() => {});
     peer.destroy();
   }
 });
@@ -181,7 +406,6 @@ it("invalidates an open V1 tab on a stale GET V1 response when another context a
   const rotatedV2 = await rotateVaultWithNewAccessKey(bundleV1, vaultId, recoveryKey);
   rotatedV2.vakBytes.fill(0);
 
-  // Another context writes V2 pendingKeys directly into shared IndexedDB without broadcasting.
   const peerStore = createAccountStore(accountId);
   await peerStore.open();
   try {
@@ -193,51 +417,12 @@ it("invalidates an open V1 tab on a stale GET V1 response when another context a
     peerStore.close();
   }
 
-  // Main tab receives a stale V1 key response while still open on V1.
   await connectKeys({ bundle: bundleV1, version: 1 });
 
-  // Stale response must NOT preserve V1 open state or overwrite V2 pendingKeys.
   expect(useVault.getState().phase).toBe("locked");
   expect(useVault.getState().pendingKeys?.version).toBe(2);
   expect((await readKeyState(store)).pendingKeys?.version).toBe(2);
   expect(await isEditorLockAvailable()).toBe(true);
-});
-
-it("does not interrupt an in-flight V2 pendingKeys unlock when a duplicate GET V2 arrives", async () => {
-  const { recoveryKey, bundleV1, vaultId, store } = await createOpenedCloudVault();
-  const item = createItem();
-  item.title = "survives duplicate V2 GET during unlock";
-  await save(item);
-
-  const rotatedV2 = await rotateVaultWithNewAccessKey(bundleV1, vaultId, recoveryKey);
-  rotatedV2.vakBytes.fill(0);
-
-  await connectKeys({ bundle: rotatedV2.bundle, version: 2 });
-  expect(useVault.getState().phase).toBe("locked");
-  expect(useVault.getState().pendingKeys?.version).toBe(2);
-
-  // Pause V2 unlock inside itemsByVault (verifyLocalKeys / openLocalPages) while transition is active.
-  const readStarted = createDeferred();
-  const readGate = createDeferred();
-  const realItemsByVault = store.itemsByVault.bind(store);
-  vi.spyOn(store, "itemsByVault").mockImplementationOnce(async (id) => {
-    readStarted.resolve();
-    await readGate.promise;
-    return realItemsByVault(id);
-  });
-
-  const unlocking = openVault(recoveryKey);
-  await readStarted.promise;
-
-  // Duplicate GET V2 completes while V2 unlock transition is active.
-  await connectKeys({ bundle: rotatedV2.bundle, version: 2 });
-  readGate.resolve();
-  await unlocking;
-
-  expect(useVault.getState().phase).toBe("open");
-  expect(useVault.getState().pendingKeys).toBeUndefined();
-  expect((await readKeyState(store)).keyVersion).toBe(2);
-  expect(await isEditorLockAvailable()).toBe(false);
 });
 
 it("enforces direct key commit monotonicity against newer V3 pendingKeys even without lockGeneration change", async () => {
@@ -252,7 +437,6 @@ it("enforces direct key commit monotonicity against newer V3 pendingKeys even wi
     value: { bundle: rotatedV3.bundle, version: 3 },
   });
 
-  // Direct commit check for V2 (no lockVault / same epoch) must reject and keep V3 intact.
   await expect(
     store.transaction("rw", store.meta, () =>
       assertKeyCommitAllowed({
@@ -264,7 +448,6 @@ it("enforces direct key commit monotonicity against newer V3 pendingKeys even wi
     ),
   ).rejects.toThrow("別の端末で鍵が更新されました");
 
-  // Same-version substitution with a different V3 bundle must also be rejected.
   const forgedV3 = await rotateVaultWithNewAccessKey(rotatedV2.bundle, vaultId, recoveryKey);
   forgedV3.vakBytes.fill(0);
   await expect(
@@ -284,6 +467,55 @@ it("enforces direct key commit monotonicity against newer V3 pendingKeys even wi
   expect(JSON.stringify(snapshot.pendingKeys?.bundle)).toBe(JSON.stringify(rotatedV3.bundle));
 });
 
+it("prevents a canceled local passkey addition from resurrecting sealedVak or overwriting a newly switched account", async () => {
+  const { authenticator, reset } = setupVirtualPasskey();
+  try {
+    const recoveryA = generateRecoveryKey();
+    await createLocalVault(recoveryA);
+    const accountAId = requireValue(useVault.getState().accountId);
+    const bundleABefore = JSON.stringify(useVault.getState().bundle);
+
+    const regStarted = createDeferred();
+    const regGate = createDeferred();
+    passkey.registration.mockImplementationOnce(
+      async (input: Parameters<typeof authenticator.registerInput>[0]) => {
+        regStarted.resolve();
+        await regGate.promise;
+        return authenticator.registerInput(input);
+      },
+    );
+
+    const adding = addPasskey(recoveryA, "Late Spare").then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await regStarted.promise;
+
+    await closeLocalAccount();
+    const recoveryB = generateRecoveryKey();
+    await createLocalVault(recoveryB);
+    const accountBId = requireValue(useVault.getState().accountId);
+    const bundleBJson = JSON.stringify(useVault.getState().bundle);
+
+    regGate.resolve();
+    expect(await adding).toBeInstanceOf(Error);
+
+    expect(useVault.getState().phase).toBe("open");
+    expect(useVault.getState().accountId).toBe(accountBId);
+    expect(JSON.stringify(useVault.getState().bundle)).toBe(bundleBJson);
+
+    const storeA = createAccountStore(accountAId);
+    await storeA.open();
+    try {
+      expect(JSON.stringify(await storeA.bundle())).toBe(bundleABefore);
+    } finally {
+      storeA.close();
+    }
+  } finally {
+    reset();
+  }
+});
+
 it("enforces cross-context Web Lock exclusion with an independent iframe and recovers automatically on abnormal context termination", async () => {
   const { recoveryKey, store } = await createOpenedCloudVault();
   const item = createItem();
@@ -291,31 +523,27 @@ it("enforces cross-context Web Lock exclusion with an independent iframe and rec
   await save(item);
   await lockVault(false, false);
 
-  const peer = await createSameOriginFrame();
+  const peer = await createPeerFrame(false);
   const peerHeld = createDeferred();
   try {
-    // Acquire veylo-editor from the independent iframe's own Navigator.locks realm (distinct clientId).
     const peerLocks = peer.win.navigator.locks;
     peerLocks
       .request("veylo-editor", () => {
         peerHeld.resolve();
         return new Promise<void>(() => {
-          // Intentionally never resolve: simulates an active tab that later crashes/terminates abruptly.
+          // Intentionally never resolve: simulates an active tab that later terminates abruptly.
         });
       })
       .catch(() => {});
     await peerHeld.promise;
 
-    // Main tab must be rejected honestly without touching IndexedDB.
     await expect(openVault(recoveryKey)).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
     expect(useVault.getState().phase).toBe("locked");
     expect((await store.items.get(item.id))?.id).toBe(item.id);
     expect(await isEditorLockAvailable()).toBe(false);
 
-    // Abnormally terminate the holding context without releasing the lock gracefully.
     peer.destroy();
 
-    // Browser automatically reclaims the dead context's Web Lock; retry succeeds cleanly.
     await expect.poll(() => isEditorLockAvailable()).toBe(true);
     await openVault(recoveryKey);
     expect(useVault.getState().phase).toBe("open");

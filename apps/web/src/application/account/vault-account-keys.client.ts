@@ -2,6 +2,7 @@ import {
   assertKeyCommitAllowed,
   mergeRemoteKeys,
   parsePendingKeys,
+  publishCommittedKeyBundle,
   reconcilePublishedKeyState,
 } from "@/application/account/key-state.client";
 import {
@@ -49,8 +50,6 @@ import {
   requireValue,
 } from "@veylo/shared";
 import { type LocalStore, readAccountRegistry } from "@veylo/storage";
-
-const set = useVault.setState;
 
 export class VaultAccountKeys {
   constructor(
@@ -235,7 +234,6 @@ export class VaultAccountKeys {
 
   private async commitPasskeyBundle(store: LocalStore, next: KeyBundle, version: number) {
     await this.saveKeyBundle(store, next, { version });
-    set({ bundle: next });
     this.runtime.lockChannel?.postMessage("session");
   }
 
@@ -294,8 +292,13 @@ export class VaultAccountKeys {
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
         await store.meta.delete("pendingKeys");
       });
-      if (accountEpoch === this.runtime.accountGeneration)
-        set({ pendingKeys: undefined, ...(approval ? { approvalRequest: undefined } : {}) });
+      publishCommittedKeyBundle({
+        runtime: this.runtime,
+        store,
+        accountEpoch,
+        bundle,
+        clearApproval: Boolean(approval),
+      });
     });
     this.broadcastKeysUpdated(store.accountId);
   };
@@ -345,7 +348,7 @@ export class VaultAccountKeys {
     const remote = prefetched ?? (await api.v1.keys.get());
     if (useVault.getState().session !== session || accountEpoch !== this.runtime.accountGeneration)
       return;
-    const merged = await this.runtime.trackStorageWork(() =>
+    const changed = await this.runtime.trackStorageWork(() =>
       store.transaction("rw", store.meta, () =>
         mergeRemoteKeys({
           store,
@@ -358,7 +361,7 @@ export class VaultAccountKeys {
       ),
     );
     if (accountEpoch !== this.runtime.accountGeneration) return;
-    if (merged.changed) this.broadcastKeysUpdated(store.accountId);
+    if (changed) this.broadcastKeysUpdated(store.accountId);
     await reconcilePublishedKeyState({
       runtime: this.runtime,
       lockVault: () => this.actions().lockVault(false, false),

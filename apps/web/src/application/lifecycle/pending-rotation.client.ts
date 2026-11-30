@@ -94,7 +94,6 @@ export async function reconcilePendingRotationUnderLock(
   actions: {
     runLifecycleTransition: (
       epoch: number,
-      target: { kind: "reconcile" },
       work: (context: { signal: AbortSignal }) => Promise<void>,
     ) => Promise<void>;
     acquireEditor: (epoch: number) => Promise<EditorLockLease | null>;
@@ -104,7 +103,7 @@ export async function reconcilePendingRotationUnderLock(
   assertSameScope: () => void,
 ) {
   if (!(await readPendingRotation(store))) return;
-  await actions.runLifecycleTransition(epoch, { kind: "reconcile" }, async ({ signal }) => {
+  await actions.runLifecycleTransition(epoch, async ({ signal }) => {
     assertSameScope();
     let lockLease: EditorLockLease | null = null;
     try {

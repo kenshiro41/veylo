@@ -324,7 +324,7 @@ export class VaultCreation {
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
-    return this.actions().runLifecycleTransition(epoch, { kind: "create" }, async () => {
+    return this.actions().runLifecycleTransition(epoch, async () => {
       const lockLease = await this.actions().acquireEditor(epoch);
       const state: {
         createdKeys?: Unlocked;

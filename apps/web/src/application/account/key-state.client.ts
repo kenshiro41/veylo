@@ -10,6 +10,8 @@ import {
 } from "@/application/lifecycle/pending-rotation.client";
 import {
   type LifecycleTransition,
+  type SealedVak,
+  type TransitionKeyGuard,
   type VaultRuntime,
   type VaultState,
   useVault,
@@ -22,11 +24,6 @@ export interface KeyStateSnapshot {
   keyVersion: number;
   pendingKeys: KeyResponse | undefined;
   pendingRotation: PendingRotation | undefined;
-}
-
-export interface RemoteKeyMergeOutcome {
-  changed: boolean;
-  snapshot: KeyStateSnapshot;
 }
 
 export function parsePendingKeys(raw: unknown): KeyResponse | undefined {
@@ -121,63 +118,27 @@ async function persistAdvancedRemoteKeys(params: {
   session: VaultState["session"];
   remote: KeyResponse;
   local: KeyBundle | undefined;
-  localVersion: number;
   update: boolean;
-}): Promise<RemoteKeyMergeOutcome> {
-  const { store, session, remote, local, localVersion, update } = params;
+}): Promise<boolean> {
+  const { store, session, remote, local, update } = params;
   const approval = session ? await loadApprovalRequest(store, session) : undefined;
   const clearedRotation = await clearPendingRotationIfTerminal(store, remote.version);
-  const pendingRotation = parsePendingRotation((await store.meta.get(PENDING_ROTATION_KEY))?.value);
   if (!approval && JSON.stringify(local) === JSON.stringify(remote.bundle)) {
     if (update) await store.meta.put({ key: "keyVersion", value: remote.version });
     await store.meta.delete("pendingKeys");
-    return {
-      changed: update || clearedRotation,
-      snapshot: {
-        bundle: remote.bundle,
-        keyVersion: update ? remote.version : localVersion,
-        pendingKeys: undefined,
-        pendingRotation,
-      },
-    };
+    return update || clearedRotation;
   }
   await store.meta.put({ key: "pendingKeys", value: remote });
-  return {
-    changed: true,
-    snapshot: {
-      bundle: local,
-      keyVersion: localVersion,
-      pendingKeys: remote,
-      pendingRotation,
-    },
-  };
-}
-
-async function preserveExistingPending(params: {
-  store: LocalStore;
-  state: "stale" | "same";
-  remoteVersion: number;
-  local: KeyBundle | undefined;
-  localVersion: number;
-  existingPending: KeyResponse;
-}): Promise<RemoteKeyMergeOutcome> {
-  const { store, state, remoteVersion, local, localVersion, existingPending } = params;
-  const cleared =
-    state === "same" ? await clearPendingRotationIfTerminal(store, remoteVersion) : false;
-  const pendingRotation = parsePendingRotation((await store.meta.get(PENDING_ROTATION_KEY))?.value);
-  return {
-    changed: cleared,
-    snapshot: {
-      bundle: local,
-      keyVersion: localVersion,
-      pendingKeys: existingPending,
-      pendingRotation,
-    },
-  };
+  return true;
 }
 
 function assertBoundAccount(bound: unknown, bundleId: string) {
   if (bound && bound !== bundleId) throw new Error("アカウントと鍵が一致しません");
+}
+
+async function assertNotRollback(store: LocalStore, remoteVersion: number) {
+  const localVersion = Number((await store.meta.get("keyVersion"))?.value ?? 0);
+  if (remoteVersion < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
 }
 
 export async function mergeRemoteKeys(params: {
@@ -191,65 +152,37 @@ export async function mergeRemoteKeys(params: {
     local: KeyBundle | undefined,
   ) => Promise<boolean>;
   assertRecoveryPaths: (local: KeyBundle, remote: KeyBundle) => void;
-}): Promise<RemoteKeyMergeOutcome> {
+}): Promise<boolean> {
   const { store, session, remote, validateRemoteBundle, assertRecoveryPaths } = params;
   const local = await store.bundle();
   const bound = session?.userId ?? (await store.meta.get("userId"))?.value;
   assertBoundAccount(bound, remote.bundle.id);
-  const localVersion = Number((await store.meta.get("keyVersion"))?.value ?? 0);
-  if (remote.version < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
+  await assertNotRollback(store, remote.version);
   const existingPending = parsePendingKeys((await store.meta.get("pendingKeys"))?.value);
   const state = classifyPendingUpdate(existingPending, remote, assertRecoveryPaths);
   if (state !== "advance" && existingPending) {
-    return preserveExistingPending({
-      store,
-      state,
-      remoteVersion: remote.version,
-      local,
-      localVersion,
-      existingPending,
-    });
+    return state === "same" ? clearPendingRotationIfTerminal(store, remote.version) : false;
   }
   const update = await validateRemoteBundle(store, remote.bundle, remote.version, local);
-  return persistAdvancedRemoteKeys({ store, session, remote, local, localVersion, update });
+  return persistAdvancedRemoteKeys({ store, session, remote, local, update });
 }
 
 function sameBundle(a: KeyBundle | undefined, b: KeyBundle | undefined) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function unlockInvalidatedByKeyState(
-  snapshot: KeyStateSnapshot,
-  target: { bundle: KeyBundle; pendingVersion?: number },
-): boolean {
-  if (snapshot.pendingRotation) return true;
-  if (target.pendingVersion === undefined) {
-    return Boolean(snapshot.pendingKeys) || !sameBundle(snapshot.bundle, target.bundle);
+function guardInvalidated(snapshot: KeyStateSnapshot, guard: TransitionKeyGuard): boolean {
+  if (guard.mode === "pending") {
+    if (snapshot.pendingRotation) return true;
+    if (!snapshot.pendingKeys) return !sameBundle(snapshot.bundle, guard.bundle);
+    return (
+      snapshot.pendingKeys.version !== guard.version ||
+      !sameBundle(snapshot.pendingKeys.bundle, guard.bundle)
+    );
   }
-  if (!snapshot.pendingKeys) return !sameBundle(snapshot.bundle, target.bundle);
-  return (
-    snapshot.pendingKeys.version !== target.pendingVersion ||
-    !sameBundle(snapshot.pendingKeys.bundle, target.bundle)
-  );
-}
-
-function transitionInvalidatedByKeyState(
-  snapshot: KeyStateSnapshot,
-  transition: LifecycleTransition,
-): boolean {
-  const { target } = transition;
-  switch (target.kind) {
-    case "unlock":
-      return unlockInvalidatedByKeyState(snapshot, target);
-    case "restore":
-      return Boolean(snapshot.pendingKeys || snapshot.pendingRotation);
-    case "rotate":
-      return Boolean(snapshot.pendingKeys) || !sameBundle(snapshot.bundle, target.baseBundle);
-    case "reconcile":
-    case "create":
-    case "delete":
-      return false;
-  }
+  if (snapshot.pendingKeys) return true;
+  if (!guard.allowPendingRotation && snapshot.pendingRotation) return true;
+  return Boolean(guard.bundle && snapshot.bundle && !sameBundle(snapshot.bundle, guard.bundle));
 }
 
 export function shouldInvalidateForKeyState(
@@ -258,10 +191,30 @@ export function shouldInvalidateForKeyState(
   transition: LifecycleTransition | undefined,
 ): boolean {
   if (state.phase === "open") {
-    if (snapshot.pendingKeys || snapshot.pendingRotation) return true;
-    if (state.bundle && snapshot.bundle && !sameBundle(snapshot.bundle, state.bundle)) return true;
+    return guardInvalidated(snapshot, { mode: "committed", bundle: state.bundle });
   }
-  return transition ? transitionInvalidatedByKeyState(snapshot, transition) : false;
+  return transition?.keyGuard ? guardInvalidated(snapshot, transition.keyGuard) : false;
+}
+
+export function publishCommittedKeyBundle(params: {
+  runtime: VaultRuntime;
+  store: LocalStore;
+  accountEpoch: number;
+  bundle: KeyBundle;
+  lockEpoch?: number;
+  sealedVak?: SealedVak;
+  clearApproval?: boolean;
+}): boolean {
+  const { runtime, store, accountEpoch, bundle, lockEpoch, sealedVak, clearApproval } = params;
+  if (accountEpoch !== runtime.accountGeneration || runtime.store !== store) return false;
+  if (lockEpoch !== undefined && lockEpoch !== runtime.lockGeneration) return false;
+  if (sealedVak && !runtime.sealedVak) runtime.sealedVak = sealedVak;
+  useVault.setState({
+    bundle,
+    pendingKeys: undefined,
+    ...(clearApproval ? { approvalRequest: undefined } : {}),
+  });
+  return true;
 }
 
 function publishKeySnapshot(snapshot: KeyStateSnapshot) {

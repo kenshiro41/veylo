@@ -40,17 +40,13 @@ export type EditorLockState =
       released: Promise<void>;
     };
 
-export type LifecycleTransitionTarget =
-  | { kind: "unlock"; bundle: KeyBundle; pendingVersion?: number }
-  | { kind: "restore" }
-  | { kind: "rotate"; baseBundle: KeyBundle }
-  | { kind: "reconcile" }
-  | { kind: "create" }
-  | { kind: "delete" };
+export type TransitionKeyGuard =
+  | { mode: "committed"; bundle?: KeyBundle; allowPendingRotation?: boolean }
+  | { mode: "pending"; bundle: KeyBundle; version: number };
 
 export interface LifecycleTransition {
   epoch: number;
-  target: LifecycleTransitionTarget;
+  keyGuard?: TransitionKeyGuard;
   done: Promise<void>;
   abort: AbortController;
 }

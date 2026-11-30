@@ -75,13 +75,10 @@ export class VaultLifecycle {
     }));
   };
 
-  isOfflineOrUnauthenticated = (error: unknown) => {
-    return (
-      error instanceof TypeError ||
-      (error instanceof DOMException && error.name === "TimeoutError") ||
-      (error instanceof ApiError && error.status === 401)
-    );
-  };
+  isOfflineOrUnauthenticated = (error: unknown) =>
+    error instanceof TypeError ||
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof ApiError && error.status === 401);
 
   private assertSameScope(epoch: number, accountEpoch: number) {
     this.actions().assertNotLocked(epoch);
@@ -272,9 +269,11 @@ export class VaultLifecycle {
   ) {
     const { epoch, accountEpoch, pending } = options;
     try {
+      const keyGuard = pending
+        ? { mode: "pending" as const, bundle, version: pending.version }
+        : { mode: "committed" as const, bundle };
       await this.actions().runLifecycleTransition(
         epoch,
-        { kind: "unlock", bundle, pendingVersion: pending?.version },
         async () => {
           if (accountEpoch !== this.runtime.accountGeneration)
             throw new Error("保管庫はロックされています");
@@ -284,6 +283,7 @@ export class VaultLifecycle {
           }
           await this.performActivation(store, bundle, opened, options);
         },
+        keyGuard,
       );
     } catch (error) {
       opened.clear();

@@ -9,7 +9,7 @@ import { VaultSocket } from "@/application/sync/page-socket.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
   type LifecycleTransition,
-  type LifecycleTransitionTarget,
+  type TransitionKeyGuard,
   type VaultRuntime,
   useVault,
 } from "@/application/vault-state.client";
@@ -303,8 +303,8 @@ export class VaultCore {
   };
   runLifecycleTransition = async <T>(
     epoch: number,
-    target: LifecycleTransitionTarget,
     work: (t: { advanceEpoch: (next: number) => void; signal: AbortSignal }) => Promise<T>,
+    keyGuard?: TransitionKeyGuard,
   ): Promise<T> => {
     while (
       this.runtime.locking ||
@@ -317,7 +317,7 @@ export class VaultCore {
     }
     this.assertNotLocked(epoch);
     const abort = new AbortController();
-    const tracker: LifecycleTransition = { epoch, target, done: Promise.resolve(), abort };
+    const tracker: LifecycleTransition = { epoch, keyGuard, done: Promise.resolve(), abort };
     const task = work({
       advanceEpoch: (next) => {
         tracker.epoch = next;

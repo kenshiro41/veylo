@@ -192,61 +192,65 @@ export class VaultAccountBackup {
 
   restore = async (text: string, recoveryKey: string) => {
     const epoch = this.runtime.lockGeneration;
-    await this.actions().runLifecycleTransition(epoch, { kind: "restore" }, async () => {
-      const accountEpoch = this.runtime.accountGeneration;
-      const existingStore = this.runtime.store;
-      const existing = existingStore ? await existingStore.bundle() : undefined;
-      const { backup: data, keys: restoredKeys } = await readBackup(text, recoveryKey, existing);
-      const startedOpen = useVault.getState().phase === "open";
-      const openedNew = !existingStore;
-      const targetBundle = existing ?? data.bundle;
-      let lockLease: EditorLockLease | null = null;
-      let sealedVak: Awaited<ReturnType<VaultAccountBackup["sealRestoredVak"]>>;
-      try {
-        this.actions().assertNotLocked(epoch);
-        lockLease = await this.actions().acquireEditor(epoch);
-        this.actions().assertNotLocked(epoch);
-        sealedVak = await this.sealRestoredVak(targetBundle, recoveryKey);
-        this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
-        this.actions().assertNotLocked(epoch);
-      } catch (error) {
-        await this.resetFailedRestore({
+    await this.actions().runLifecycleTransition(
+      epoch,
+      async () => {
+        const accountEpoch = this.runtime.accountGeneration;
+        const existingStore = this.runtime.store;
+        const existing = existingStore ? await existingStore.bundle() : undefined;
+        const { backup: data, keys: restoredKeys } = await readBackup(text, recoveryKey, existing);
+        const startedOpen = useVault.getState().phase === "open";
+        const openedNew = !existingStore;
+        const targetBundle = existing ?? data.bundle;
+        let lockLease: EditorLockLease | null = null;
+        let sealedVak: Awaited<ReturnType<VaultAccountBackup["sealRestoredVak"]>>;
+        try {
+          this.actions().assertNotLocked(epoch);
+          lockLease = await this.actions().acquireEditor(epoch);
+          this.actions().assertNotLocked(epoch);
+          sealedVak = await this.sealRestoredVak(targetBundle, recoveryKey);
+          this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
+          this.actions().assertNotLocked(epoch);
+        } catch (error) {
+          await this.resetFailedRestore({
+            epoch,
+            accountEpoch,
+            startedOpen,
+            lockLease,
+            existingStore,
+            restoredKeys,
+          });
+          throw error;
+        }
+        await this.persistRestoredVault({
           epoch,
           accountEpoch,
+          existingStore,
+          openedNew,
           startedOpen,
           lockLease,
-          existingStore,
+          data,
+          targetBundle,
           restoredKeys,
+          sealedVak,
         });
-        throw error;
-      }
-      await this.persistRestoredVault({
-        epoch,
-        accountEpoch,
-        existingStore,
-        openedNew,
-        startedOpen,
-        lockLease,
-        data,
-        targetBundle,
-        restoredKeys,
-        sealedVak,
-      });
-      try {
-        await this.actions().loadWorkspaces();
-        await this.actions().refresh();
-        this.actions().assertNotLocked(epoch);
-      } catch (error) {
-        await this.resetFailedRestore({
-          epoch,
-          accountEpoch: this.runtime.accountGeneration,
-          startedOpen: true,
-          lockLease,
-          existingStore: this.runtime.store,
-          restoredKeys,
-        });
-        throw error;
-      }
-    });
+        try {
+          await this.actions().loadWorkspaces();
+          await this.actions().refresh();
+          this.actions().assertNotLocked(epoch);
+        } catch (error) {
+          await this.resetFailedRestore({
+            epoch,
+            accountEpoch: this.runtime.accountGeneration,
+            startedOpen: true,
+            lockLease,
+            existingStore: this.runtime.store,
+            restoredKeys,
+          });
+          throw error;
+        }
+      },
+      { mode: "committed" },
+    );
   };
 }
