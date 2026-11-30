@@ -553,7 +553,9 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   const remainingLink = await copyDeviceApprovalLink(remaining.page);
   await receiveApprovalLink(page, remainingLink);
   await expect(requestField).toHaveValue(request);
-  await expect(page.getByText("新しい端末から直接受け取ったリンクであることを確認してください。")).toHaveCount(0);
+  await expect(
+    page.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"),
+  ).toHaveCount(0);
   await expect(remainingOption).not.toBeChecked();
   expect(approvalRequests).toEqual([]);
 
@@ -570,8 +572,12 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   expect(devices.find((device) => device.id === target.deviceId)?.status).toBe("approved");
   expect(devices.find((device) => device.id === remaining.deviceId)?.status).toBe("pending");
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
-  await expect(dialog.getByText("新しい端末から直接受け取ったリンクであることを確認してください。")).toBeVisible();
-  await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await expect(
+    dialog.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"),
+  ).toBeVisible();
+  await expect
+    .poll(() => dialog.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(banner).toBeVisible();
 
