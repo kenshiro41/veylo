@@ -40,8 +40,8 @@
 
 .root:global([data-color-scheme="dark"]) {
   --editor-shadow: 0 8px 24px #00000066;
-  --bn-colors-highlights-gray-text: #cbd5e1;
-  --bn-colors-highlights-gray-background: #243044;
+  --bn-colors-highlights-gray-text: #d4d4d4;
+  --bn-colors-highlights-gray-background: #303030;
   --bn-colors-highlights-brown-text: #e2b89b;
   --bn-colors-highlights-brown-background: #33251e;
   --bn-colors-highlights-red-text: #fca5a5;
