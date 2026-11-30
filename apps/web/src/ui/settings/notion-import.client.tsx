@@ -79,13 +79,13 @@ export default function NotionImportForm({ close }: { close: () => void }) {
         <li>ダウンロードしたZIPを選択してください。解凍は不要です。</li>
       </ol>
       <p>
-        ページ・階層・内部リンク・添付を取り込みます。CSVは通常の表になります。Notionのビュー・数式・リレーションなどは再現しません。
+        ページ・階層・内部リンク・添付ファイルを取り込みます。CSVは通常の表として取り込まれます。Notionのビュー・数式・リレーションなどは再現されません。
       </p>
       <Field label="Notionエクスポートファイル">
         <input type="file" accept=".zip,.md,.markdown,.csv" disabled={busy} onChange={selectFile} />
       </Field>
       <p className={surface.muted}>
-        合計64MB、各添付5MB、Markdown・CSVは各512KBまで。解析と暗号化は端末内で行います。
+        上限は合計64MB、添付ファイル各5MB、Markdown・CSV各512KBです。解析と暗号化はすべて端末内で行います。
       </p>
       {preview && (
         <>

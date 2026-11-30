@@ -199,7 +199,7 @@ it("leaves the active vault locked when a valid assertion returns an invalid PRF
   const assertion = prf(primary, 31);
   new Uint8Array(assertion.clientExtensionResults.prf.results.first).fill(4);
   passkey.authentication.mockResolvedValueOnce(assertion);
-  await expect(connect("login")).rejects.toThrow("鍵共有がまだありません");
+  await expect(connect("login")).rejects.toThrow("この端末の鍵共有データがありません");
   expect(useVault.getState()).toMatchObject({ phase: "locked", session: { approved: true } });
   expect(
     new Uint8Array(assertion.clientExtensionResults.prf.results.first).every((n) => n === 0),

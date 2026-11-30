@@ -70,7 +70,9 @@ export class VaultAccountKeys {
   ) => {
     const store = this.runtime.requireStore();
     if ((await this.isRegisteredVault(store)) || useVault.getState().session) {
-      throw new Error("クラウド同期アカウントは端末設定から移行してください");
+      throw new Error(
+        "クラウド同期アカウントは「設定とセキュリティ → アカウントと端末」から移行してください",
+      );
     }
     await migrateLocalLegacyStore({
       runtime: this.runtime,

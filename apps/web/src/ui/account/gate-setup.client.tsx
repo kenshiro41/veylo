@@ -107,11 +107,11 @@ export function GateSetupDialog({
       <code className={styles.recoveryKey} data-testid="recovery-key">
         {setup.recoveryKey}
       </code>
-      <Field label="パスキーの表示名（任意）">
+      <Field label="アカウント表示名（任意）">
         <input
           value={passkeyLabel}
           onChange={changePasskeyLabel}
-          placeholder="例: 仕事用メモ / 自宅PC"
+          placeholder="例: 仕事用"
           maxLength={MAX_ACCOUNT_DISPLAY_NAME_LENGTH}
           disabled={action.busy}
         />
@@ -165,9 +165,9 @@ const outcomeMessages: Record<RegistrationIncompleteError["outcome"], string> = 
   unregistered:
     "今回作成したパスキーはサーバーに登録されていません。認証器に残っている場合は削除してから新規登録してください。",
   unknown:
-    "登録が完了している可能性があります。パスキーを削除せず、既存アカウントでログインして確認してください。復旧キーは保管してください。",
+    "登録が完了している可能性があります。パスキーは削除せず、復旧キーを保管したうえで「既存アカウントでログイン」から確認してください。",
   registered:
-    "アカウントは登録済みですが、この端末の設定を完了できませんでした。パスキーを削除せず、復旧キーを保管して既存アカウントでログインしてください。",
+    "アカウントは登録済みですが、この端末の設定を完了できませんでした。パスキーは削除せず、復旧キーを保管したうえで「既存アカウントでログイン」から接続してください。",
 };
 
 function IncompleteRegistration({
