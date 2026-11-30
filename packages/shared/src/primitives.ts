@@ -34,16 +34,19 @@ export const b64 = v.pipe(
   v.regex(/^[A-Za-z0-9_-]+$/),
 );
 
-export const envelopeSchema = checkedObject({
+const envelopeBaseEntries = {
   v: v.literal(1),
   iv: v.pipe(b64, v.length(16)),
+};
+
+export const envelopeSchema = checkedObject({
+  ...envelopeBaseEntries,
   data: b64,
 });
 export type Envelope = v.InferOutput<typeof envelopeSchema>;
 
 export const accountDisplayNameEnvelopeSchema = checkedObject({
-  v: v.literal(1),
-  iv: v.pipe(b64, v.length(16)),
+  ...envelopeBaseEntries,
   data: v.pipe(
     b64,
     v.minLength(MIN_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH),
