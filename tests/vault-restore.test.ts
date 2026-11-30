@@ -554,9 +554,12 @@ it.each(["viewer", "revoked"] as const)(
     await restore(text, initial.recoveryKey);
     expect(await currentDb().queue.toArray()).toEqual([queued]);
 
-    const personal = { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null };
-    let remoteWorkspaces: Workspace[] =
-      downgrade === "revoked" ? [personal] : [personal, viewer];
+    const personal = {
+      id: initial.bundle.vaults[0].id,
+      ownerId: initial.bundle.id,
+      metadata: null,
+    };
+    let remoteWorkspaces: Workspace[] = downgrade === "revoked" ? [personal] : [personal, viewer];
     const uploaded: (typeof confirmed)[] = [];
     vi.stubGlobal(
       "fetch",

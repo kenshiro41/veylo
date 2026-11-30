@@ -89,12 +89,24 @@ it("authenticates a complete backup including encrypted attachments", async () =
     ),
   ).rejects.toThrow("改ざん");
   await expect(
-    createBackup(initial.bundle, initial.keys, [item], [asset], [], [
-      { id: crypto.randomUUID(), baseVersion: 0 },
-    ]),
+    createBackup(
+      initial.bundle,
+      initial.keys,
+      [item],
+      [asset],
+      [],
+      [{ id: crypto.randomUUID(), baseVersion: 0 }],
+    ),
   ).rejects.toThrow("未送信ページ情報");
   await expect(
-    createBackup(initial.bundle, initial.keys, [item], [asset], [], [...pendingPages, ...pendingPages]),
+    createBackup(
+      initial.bundle,
+      initial.keys,
+      [item],
+      [asset],
+      [],
+      [...pendingPages, ...pendingPages],
+    ),
   ).rejects.toThrow("未送信ページ情報");
 });
 it("preserves existing two-vault encrypted backups and recovery migration to passkey-first format", async () => {
