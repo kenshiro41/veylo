@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { useVault } from "@/application/vault.client";
+import { closeAccountStore, lockVault, useVault } from "@/application/vault.client";
 import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { keyBundleSchema } from "@veylo/shared";
@@ -40,12 +40,20 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
-  flushSync(() => root.unmount());
-  queryClient.clear();
-  container.remove();
-  useVault.reset();
-  await deleteAllAccountStores();
-  vi.unstubAllGlobals();
+  try {
+    flushSync(() => root.unmount());
+    queryClient.clear();
+    await lockVault(false, false);
+  } finally {
+    closeAccountStore();
+    try {
+      await deleteAllAccountStores();
+    } finally {
+      container.remove();
+      useVault.reset();
+      vi.unstubAllGlobals();
+    }
+  }
 });
 const mount = () =>
   flushSync(() =>

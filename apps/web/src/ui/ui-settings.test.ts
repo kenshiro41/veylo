@@ -1,7 +1,13 @@
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { estimateLocalBackupSize, lockVault, openVault, save, useVault } from "@/application/vault.client";
+import {
+  estimateLocalBackupSize,
+  lockVault,
+  openVault,
+  save,
+  useVault,
+} from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { version as appVersion } from "../../../../package.json";
 import { testSession } from "../../../../tests/fixtures/session";
@@ -14,7 +20,9 @@ it("finishes an outstanding backup size estimate before locking the vault", asyn
     return bytes;
   });
   try {
-    await lockVault();
+    const locking = lockVault();
+    expect(useVault.getState().phase).toBe("open");
+    await locking;
     expect(estimated).toBe(true);
     expect(useVault.getState().phase).toBe("locked");
   } finally {

@@ -22,7 +22,7 @@ export async function deleteOwnedTestStores(stores: LocalStore[]) {
   const failures = results.filter((result) => result.status === "rejected");
   if (failures.length)
     throw new AggregateError(
-      failures.map(({ reason }) => reason as unknown),
+      failures.map(({ reason }): unknown => reason),
       "Test database cleanup failed",
     );
 }
