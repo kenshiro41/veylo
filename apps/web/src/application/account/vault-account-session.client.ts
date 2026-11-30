@@ -56,7 +56,7 @@ export class VaultAccountSession {
   ) {
     const previous = useVault.getState().session;
     this.runtime.sessionGeneration++;
-    this.runtime.oobApproval = undefined;
+    this.runtime.clearOobApproval();
     this.runtime.approvalCheck = undefined;
     if (
       previous &&
@@ -361,7 +361,7 @@ export class VaultAccountSession {
 
   clearCloudSession = (approvalNotice?: string) => {
     this.runtime.sessionGeneration++;
-    this.runtime.oobApproval = undefined;
+    this.runtime.clearOobApproval();
     this.runtime.approvalCheck = undefined;
     this.clearPendingPasskey();
     this.actions().resetSyncQueue();

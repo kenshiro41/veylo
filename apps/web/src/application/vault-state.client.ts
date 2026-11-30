@@ -219,6 +219,7 @@ export class VaultRuntime {
   deviceSocket: DeviceSocket | undefined;
   stopWatchingDevices?: () => void;
   oobApproval?: ActiveOobApproval;
+  private oobApprovalTimer?: ReturnType<typeof setTimeout>;
   approvalCheck?: { epoch: number; promise: Promise<ApprovalCheckOutcome> };
   revokingLock?: Promise<void>;
   ignoringDeviceExpiry = false;
@@ -301,8 +302,25 @@ export class VaultRuntime {
     return store;
   }
 
-  closeStore = (): void => {
+  clearOobApproval() {
+    clearTimeout(this.oobApprovalTimer);
+    this.oobApprovalTimer = undefined;
     this.oobApproval = undefined;
+  }
+
+  setOobApproval(active: ActiveOobApproval) {
+    this.clearOobApproval();
+    this.oobApproval = active;
+    this.oobApprovalTimer = setTimeout(() => this.clearOobApproval(), Math.max(0, active.deadline - performance.now()));
+  }
+
+  advanceLockGeneration() {
+    this.lockGeneration++;
+    this.clearOobApproval();
+  }
+
+  closeStore = (): void => {
+    this.clearOobApproval();
     this.accountGeneration++;
     this.store?.close();
     this.store = null;

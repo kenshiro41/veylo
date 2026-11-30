@@ -25,6 +25,7 @@ import {
   type KeyResponse,
   type OobApprovalPayload,
   type OobApprovalRequest,
+  type OobApprovalReceipt,
   requireValue,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -35,9 +36,9 @@ export type ActiveOobApproval = {
   deadline: number;
 };
 
-export function assertApprovalFresh(request: OobApprovalRequest) {
+export function assertApprovalFresh(request: OobApprovalRequest, deadline = Infinity) {
   const now = Date.now();
-  if (now < request.issuedAt || now >= request.expiresAt)
+  if (now < request.issuedAt || now >= request.expiresAt || performance.now() >= deadline)
     throw new Error("承認リクエストの有効期限が切れました");
 }
 
@@ -64,7 +65,7 @@ export function startOobApproval(runtime: VaultRuntime) {
     const identity = requireValue(await loadDeviceIdentity(store));
     if (identity.deviceId !== session.deviceId || !(await loadApprovalRequest(store, session)))
       throw new Error("端末の承認リクエストがありません");
-    runtime.oobApproval = undefined;
+    runtime.clearOobApproval();
     const payload = createOobApprovalPayload();
     const issuedAt = Date.now();
     const deadline = performance.now() + approvalLifetimeMs;
@@ -105,9 +106,8 @@ export function startOobApproval(runtime: VaultRuntime) {
     assertCurrent();
     await api.v1.devices.approval.register({ ...input, deviceProof });
     assertCurrent();
-    assertApprovalFresh(request);
-    if (performance.now() >= deadline) throw new Error("承認リクエストの有効期限が切れました");
-    runtime.oobApproval = { payload, request, deadline };
+    assertApprovalFresh(request, deadline);
+    runtime.setOobApproval({ payload, request, deadline });
     return payload;
   });
 }
@@ -116,7 +116,7 @@ export function switchToManualApproval(runtime: VaultRuntime) {
   return withSessionChange(async () => {
     const { session, store, assertCurrent } = targetScope(runtime);
     const identity = requireValue(await loadDeviceIdentity(store));
-    runtime.oobApproval = undefined;
+    runtime.clearOobApproval();
     const marker = await loadApprovalRequest(store, session);
     if (!marker) throw new Error("端末の承認リクエストがありません");
     if (marker.method === "oob") {
@@ -165,6 +165,36 @@ export async function verifyOobTarget(input: {
   return { request, secret: payload.secret, deadline };
 }
 
+function assertConfirmationMarker(marker: ApprovalRequest, active: ActiveOobApproval) {
+  const { request, deadline } = active;
+  assertApprovalFresh(request, deadline);
+  if (
+    marker.method !== "oob" ||
+    marker.nonce !== request.requestId ||
+    marker.userId !== request.userId ||
+    marker.deviceId !== request.targetDeviceId ||
+    marker.fingerprint !== request.targetFingerprint
+  )
+    throw new Error("端末の承認リクエストが変更されました");
+}
+
+function assertConfirmationReceipt(input: {
+  receipt: OobApprovalReceipt;
+  request: OobApprovalRequest;
+  claimed: DeviceGrantClaimResponse;
+  keys: KeyResponse;
+}) {
+  const { receipt, request, claimed, keys } = input;
+  if (
+    receipt.requestId !== request.requestId ||
+    receipt.grantId !== claimed.grant.id ||
+    receipt.bundleVersion !== keys.version ||
+    claimed.targetSignPublicKey !== request.targetSignPublicKey ||
+    claimed.targetEncryptPublicKey !== request.targetEncryptPublicKey
+  )
+    throw new Error("承認確認情報が一致しません");
+}
+
 export async function verifyOobConfirmation(input: {
   store: LocalStore;
   marker: ApprovalRequest;
@@ -174,15 +204,7 @@ export async function verifyOobConfirmation(input: {
 }) {
   const { store, marker, active, claimed, keys } = input;
   const { request, payload, deadline } = active;
-  assertApprovalFresh(request);
-  if (
-    performance.now() >= deadline ||
-    marker.nonce !== request.requestId ||
-    marker.userId !== request.userId ||
-    marker.deviceId !== request.targetDeviceId ||
-    marker.fingerprint !== request.targetFingerprint
-  )
-    throw new Error("端末の承認リクエストが変更されました");
+  assertConfirmationMarker(marker, active);
   const receipt = await api.v1.devices.approval.receipt(request.requestId);
   const signPublicKey = requireValue(claimed.approverSignPublicKey);
   const id = claimed.grant.approverDeviceId;
@@ -193,12 +215,8 @@ export async function verifyOobConfirmation(input: {
     encryptPublicKey,
     keyFingerprint: await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey),
   };
+  assertConfirmationReceipt({ receipt, request, claimed, keys });
   if (
-    receipt.requestId !== request.requestId ||
-    receipt.grantId !== claimed.grant.id ||
-    receipt.bundleVersion !== keys.version ||
-    claimed.targetSignPublicKey !== request.targetSignPublicKey ||
-    claimed.targetEncryptPublicKey !== request.targetEncryptPublicKey ||
     !(await verifyApprovalConfirmationMac(
       payload.secret,
       { request, approver: pin, grant: claimed.grant, keys },
@@ -208,7 +226,6 @@ export async function verifyOobConfirmation(input: {
     throw new Error("承認確認情報が一致しません");
   const { revoked } = await checkDevicePin(store, marker.userId, pin);
   if (revoked.includes(marker.deviceId)) throw new Error("この端末は失効済みです");
-  assertApprovalFresh(request);
-  if (performance.now() >= deadline) throw new Error("承認リクエストの有効期限が切れました");
+  assertApprovalFresh(request, deadline);
   return pin;
 }

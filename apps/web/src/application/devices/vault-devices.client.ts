@@ -40,6 +40,8 @@ import {
 } from "@veylo/crypto";
 import {
   type Device,
+  type DeviceKeyGrant,
+  type KeyResponse,
   type OobApprovalPayload,
   type OobApprovalRequest,
   deviceRecoveryTranscript,
@@ -49,6 +51,28 @@ import {
   requireValue,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
+
+type OobAuthorization = { request: OobApprovalRequest; secret: string; deadline: number };
+
+async function approvalConfirmation(input: {
+  request: ApprovalRequest;
+  approver: DevicePin;
+  grant: DeviceKeyGrant;
+  keys: KeyResponse;
+  oob?: OobAuthorization;
+}) {
+  const { request, approver, grant, keys, oob } = input;
+  if (!oob) return { confirmation: await formatApprovalConfirmation(request, approver, grant, keys) };
+  return {
+    confirmation: "",
+    receipt: {
+      requestId: oob.request.requestId,
+      confirmationMac: await signApprovalConfirmation(oob.secret, { request: oob.request, approver, grant, keys }),
+      approverEncryptPublicKey: approver.encryptPublicKey,
+      bundleVersion: keys.version,
+    },
+  };
+}
 
 export class VaultDevices {
   constructor(
@@ -66,6 +90,7 @@ export class VaultDevices {
       throw new Error("承認済みの端末で保管庫を開いてください");
     if (!bundle?.passkeyAccess)
       throw new Error("パスキー解除へ移行してから新しい端末を承認してください");
+    const epoch = this.runtime.lockGeneration;
     const { request, pin, oob } = await this.verifiedApprovalTarget({
       store,
       userId: session.userId,
@@ -74,6 +99,7 @@ export class VaultDevices {
     });
     if (pin.id === session.deviceId) throw new Error("この端末は既に承認されています");
     await reauthenticate(store);
+    this.actions().assertNotLocked(epoch);
     return this.sendSignedApproval({
       store,
       session,
@@ -149,7 +175,7 @@ export class VaultDevices {
     status: Device["status"];
     request: ApprovalRequest;
     target: DevicePin;
-    oob?: { request: OobApprovalRequest; secret: string; deadline: number };
+    oob?: OobAuthorization;
   }) {
     const { store, session, status, request, target, oob } = params;
     const { sealedVak } = this.runtime;
@@ -158,6 +184,10 @@ export class VaultDevices {
       throw new Error("承認済みの端末で保管庫を開いてください");
     const { approver, keys } = await this.approvalKeys(store, session, sealedVak.keyVersion);
     const accessKeyVersion = sealedVak.keyVersion;
+    const assertCurrent = () => {
+      if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session || this.runtime.store !== store)
+        throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
+    };
     const vakBytes = await openRuntimeVak(sealedVak);
     try {
       const grant = await wrapVaultAccessKeyForDevice({
@@ -171,35 +201,17 @@ export class VaultDevices {
         targetEncryptPublicKey: target.encryptPublicKey,
         accessKeyVersion,
       });
-      const pin = devicePin(approver);
-      const confirmation = oob ? "" : await formatApprovalConfirmation(request, pin, grant, keys);
-      const receipt = oob
-        ? {
-            requestId: oob.request.requestId,
-            confirmationMac: await signApprovalConfirmation(oob.secret, {
-              request: oob.request,
-              approver: pin,
-              grant,
-              keys,
-            }),
-            approverEncryptPublicKey: pin.encryptPublicKey,
-            bundleVersion: keys.version,
-          }
-        : undefined;
-      if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session)
-        throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
+      const { confirmation, receipt } = await approvalConfirmation({
+        request, approver: devicePin(approver), grant, keys, oob,
+      });
+      assertCurrent();
       // Persist the directly authenticated target before publishing its signed grant.
       // A committed approval can outlive a lost HTTP response or this browser.
       await stageDeviceApprovalPin(store, session.userId, target);
       const { revoked } = await checkDevicePin(store, session.userId, target);
       if (revoked.includes(approver.deviceId)) throw new Error("この端末は失効済みです");
-      if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session)
-        throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
-      if (oob) {
-        assertApprovalFresh(oob.request);
-        if (performance.now() >= oob.deadline)
-          throw new Error("承認リクエストの有効期限が切れました");
-      }
+      assertCurrent();
+      if (oob) assertApprovalFresh(oob.request, oob.deadline);
       await api.v1.devices.approve(target.id, {
         targetKeyFingerprint: target.keyFingerprint,
         expectedAccessKeyVersion: accessKeyVersion,
