@@ -185,10 +185,21 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
       return next;
     });
   };
-  return { rows, pages, drag, navigate, toggle };
+  return { rows, pages, drag, navigate, toggle, filtering };
 }
+function PageTreeEmpty({ empty, filtering }: { empty: boolean; filtering: boolean }) {
+  return (
+    <>
+      <output className={styles.empty} aria-label="ページ検索結果">
+        {empty && filtering ? "見つかりませんでした" : ""}
+      </output>
+      {empty && !filtering && <p className={styles.empty}>まだページがありません</p>}
+    </>
+  );
+}
+
 export function PageTree(props: PageTreeProps) {
-  const { rows, pages, drag, navigate, toggle } = usePageTree(props);
+  const { rows, pages, drag, navigate, toggle, filtering } = usePageTree(props);
   const currentItem = rows.find((row) => row.current)?.item;
   return (
     <nav className={styles.tree} aria-label="ページ一覧">
@@ -239,11 +250,7 @@ export function PageTree(props: PageTreeProps) {
           </div>
         );
       })}
-      {!rows.length && (
-        <p className={styles.empty}>
-          {props.query ? "見つかりませんでした" : "まだページがありません"}
-        </p>
-      )}
+      <PageTreeEmpty empty={!rows.length} filtering={filtering} />
     </nav>
   );
 }

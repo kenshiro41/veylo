@@ -44,7 +44,8 @@ const meta = {
   parameters: {
     docs: {
       description: {
-        component: "複数タグの選択とカンマ区切りの追加。変更は Story の args にのみ保存する。",
+        component:
+          "複数タグの選択とカンマ区切りの追加。追加可能な入力は該当なしとして通知しない。変更は Story の args にのみ保存する。",
       },
     },
   },
