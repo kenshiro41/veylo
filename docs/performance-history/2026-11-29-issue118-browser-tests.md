@@ -21,6 +21,8 @@
 
 最新 main 取り込み後の [CI](https://github.com/kenshiro41/veylo/actions/runs/46357444370/job/141644733594) は 113 ファイル・1142 テスト成功、95.75 秒。Backup/Sync の blocked は観測されなかったが、Storage の v2 移行ケース 1 件と UI settings 2 件、workspace settings の別接続警告が残った。移行ケースも共通 cleanup を使用し、barrier 失敗時も削除を試み、複数所有 DB の失敗を集約する。設定画面の容量見積もりは既存の runtime storage work に登録し、ロック時に完了を待つ。workspace settings の独立 fixture は承認確認で開いた runtime の DB を close せず削除していたため、unmount・lock・close・delete の順序を統一する。UI の警告の解消は未実証。Backup 50 MiB ケースは 12.132 秒、ファイル全体 13.076 秒。暗号化・base64url・DB の内訳および同一 main 条件での比較は未取得。
 
+次の [CI](https://github.com/kenshiro41/veylo/actions/runs/46358524519/job/141648167680) は 114 ファイル・1144 テスト成功、92.53 秒。前回の Storage 移行・UI settings・workspace settings の警告は観測されず、別の device approval と account DB 検証で blocked が各 1 件残った。端末復旧テストは session.approved が先に更新されるため、実復旧 action の完了とその後の同期を待ち、lock/close/delete の順序で終了する。account DB の検証は共通の接続終了処理を使用し、公開 deleteAccountStore と削除後の存在確認を維持する。Backup 50 MiB は 9.100 秒（ファイル全体 9.992 秒）。前回の 12.132 秒・旧参考の 8.070 秒と変動があり、同条件の計測なしでは性能劣化を確定できない。これらの対策後の反復検証は未実施。
+
 ## 全ファイル棚卸し
 
 以下は #127 の実行ログの件数・ファイル別 Duration（変更前）と静的調査の判断。共有 fixture の変更はその利用側にも影響する。新規テスト 1 件を追加し、Web Locks ケースは移動のみのため、変更後の期待件数は 654 件（実収集未確認）。

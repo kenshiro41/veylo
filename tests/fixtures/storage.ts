@@ -1,13 +1,20 @@
 import { expect } from "vite-plus/test";
 import { type LocalStore } from "../../packages/storage/src/index";
 
-export async function deleteOwnedTestStore(db: LocalStore) {
+export async function closeOwnedTestStore(db: LocalStore) {
   // Standalone reads can resolve before the underlying IndexedDB transaction completes.
   // A transaction spanning every table waits for earlier transactions on this store.
   try {
     if (db.isOpen()) await db.transaction("rw", db.tables, () => db.meta.count());
   } finally {
     db.close();
+  }
+}
+
+export async function deleteOwnedTestStore(db: LocalStore) {
+  try {
+    await closeOwnedTestStore(db);
+  } finally {
     let blocked = false;
     db.on("blocked", () => {
       blocked = true;
