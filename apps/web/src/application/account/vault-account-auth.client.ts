@@ -1,18 +1,22 @@
 import * as v from "valibot";
 import {
-  extractLocalPasskeyRecord,
-  saveLocalPasskeys,
-} from "@/application/account/local-passkeys.client";
+  normalizeRegisterDisplayName,
+  persistRegisteredDisplayName,
+} from "@/application/account/account-display-name.client";
+import { saveLocalPasskeys } from "@/application/account/local-passkeys.client";
 import {
   assertPasskey,
   loginWithPasskey,
-  registerPasskey,
   withSessionChange,
   type PasskeyKey,
 } from "@/application/account/passkeys.client";
 import { APPROVAL_CONFIRMATION_REQUIRED } from "@/application/account/vault-account-approval.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
+import {
+  type RegisteredCloudAccount,
+  registerExistingVaultAccount,
+} from "@/application/account/vault-cloud-register.client";
 import {
   unlockLocalPasskeyVault,
   unlockOfflineSyncedVault,
@@ -23,18 +27,16 @@ import {
 } from "@/application/account/vault-passkey-grants.client";
 import {
   commitDeviceIdentity,
-  createSelfDeviceGrant,
   loadDeviceIdentity,
   peekAccountDeviceIdentity,
-  sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError, isReauthRequiredError } from "@/application/vault-core.client";
-import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
-import { type DeviceKeyPair, enableDeviceKeyAccess } from "@veylo/crypto";
-import { type KeyBundle, type LocalPasskeyRecord, type Session, idSchema } from "@veylo/shared";
+import { type DeviceKeyPair } from "@veylo/crypto";
+import { type KeyBundle, type Session, idSchema } from "@veylo/shared";
 import {
   type LocalStore,
   readAccountRegistry,
@@ -44,23 +46,22 @@ import {
 
 const set = useVault.setState;
 
+type ConnectedAccountResult = Omit<RegisteredCloudAccount, "bundle"> & {
+  key?: PasskeyKey;
+  bundle?: KeyBundle;
+};
+
 const MISSING_GRANT_MESSAGE =
   "この端末の鍵共有がまだありません。復旧キーで保管庫を開いてください（解除後はパスキーだけで開けます）";
 
-interface ConnectedAccountPayload {
+type ConnectedAccountPayload = ConnectedAccountResult & {
   store: LocalStore;
-  session: Session;
-  key?: PasskeyKey;
-  bundle?: KeyBundle;
-  devicePair: DeviceKeyPair;
-  localRecord?: LocalPasskeyRecord;
-  sealedVak?: SealedVak;
   mode: "register" | "login";
   epoch: number;
   accountEpoch: number;
   existingStore: LocalStore | null;
   priorIdentity?: DeviceKeyPair;
-}
+};
 
 export class VaultAccountAuth {
   constructor(
@@ -72,7 +73,12 @@ export class VaultAccountAuth {
     },
   ) {}
 
-  connect = async (mode: "register" | "login", recoveryKey?: string, passkeyName?: string) => {
+  connect = async (
+    mode: "register" | "login",
+    recoveryKey?: string,
+    passkeyName?: string,
+    displayName?: string,
+  ) => {
     await this.runtime.initializing;
     await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
     if (!navigator.onLine) throw new Error("パスキーで開くにはインターネット接続が必要です");
@@ -80,9 +86,16 @@ export class VaultAccountAuth {
       await this.finishLogin();
       return;
     }
+    const normalizedDisplayName = normalizeRegisterDisplayName(mode, displayName);
     const epoch = this.runtime.lockGeneration;
     const connected = await withSessionChange(() =>
-      this.establishCloudSession(mode, recoveryKey, passkeyName, epoch),
+      this.establishCloudSession({
+        mode,
+        recoveryKey,
+        passkeyName,
+        displayName: normalizedDisplayName,
+        epoch,
+      }),
     );
     if (!connected.approved) return;
     if (mode === "login") await this.finishLogin();
@@ -176,6 +189,20 @@ export class VaultAccountAuth {
     return true;
   }
 
+  private openDisplayNamePatch(
+    store: LocalStore,
+    epoch: number,
+    accountEpoch: number,
+    accountDisplayName?: string,
+  ) {
+    const canPublish =
+      epoch === this.runtime.lockGeneration &&
+      accountEpoch === this.runtime.accountGeneration &&
+      this.runtime.store === store &&
+      useVault.getState().phase === "open";
+    return canPublish ? { accountDisplayName } : {};
+  }
+
   private async syncBoundAccountState(store: LocalStore, session: Session) {
     const [storedBundle, storedPendingKeys] = await Promise.all([
       store.bundle(),
@@ -201,7 +228,13 @@ export class VaultAccountAuth {
     });
     if (p.mode === "register")
       await saveLocalPasskeys(p.store, p.localRecord ? [p.localRecord] : []);
-    if (p.accountEpoch === this.runtime.accountGeneration) set({ accountKind: "cloud" });
+    await persistRegisteredDisplayName(p.store, p.encryptedDisplayName);
+    if (p.accountEpoch === this.runtime.accountGeneration) {
+      set({
+        accountKind: "cloud",
+        ...this.openDisplayNamePatch(p.store, p.epoch, p.accountEpoch, p.accountDisplayName),
+      });
+    }
   }
 
   private async commitConnectedCloudAccount(p: ConnectedAccountPayload) {
@@ -227,22 +260,26 @@ export class VaultAccountAuth {
     return p.session;
   }
 
-  private async establishCloudSession(
-    mode: "register" | "login",
-    recoveryKey: string | undefined,
-    passkeyName: string | undefined,
-    epoch: number,
-  ) {
+  private async establishCloudSession(params: {
+    mode: "register" | "login";
+    recoveryKey: string | undefined;
+    passkeyName: string | undefined;
+    displayName: string | undefined;
+    epoch: number;
+  }) {
+    const { mode, epoch } = params;
     this.related().session.clearPendingPasskey();
     const existingStore = this.runtime.store;
-    const { session, key, bundle, devicePair, localRecord, sealedVak } =
-      await this.authenticateVault({
-        mode,
-        recoveryKey,
-        passkeyName,
-        epoch,
-        existingStore,
-      });
+    const {
+      session,
+      key,
+      bundle,
+      devicePair,
+      localRecord,
+      sealedVak,
+      accountDisplayName,
+      encryptedDisplayName,
+    } = await this.authenticateVault({ ...params, existingStore });
     const store = existingStore ?? (await this.runtime.openStore(session.userId));
     const accountEpoch = this.runtime.accountGeneration;
     const priorIdentity = mode === "login" ? await loadDeviceIdentity(store) : undefined;
@@ -266,6 +303,8 @@ export class VaultAccountAuth {
       accountEpoch,
       existingStore,
       priorIdentity,
+      accountDisplayName,
+      encryptedDisplayName,
     });
   }
 
@@ -287,63 +326,20 @@ export class VaultAccountAuth {
     mode: "register" | "login";
     recoveryKey: string | undefined;
     passkeyName: string | undefined;
+    displayName: string | undefined;
     epoch: number;
     existingStore: LocalStore | null;
-  }): Promise<{
-    session: Session;
-    key?: PasskeyKey;
-    bundle?: KeyBundle;
-    devicePair: DeviceKeyPair;
-    localRecord?: LocalPasskeyRecord;
-    sealedVak?: SealedVak;
-  }> {
-    const { mode, recoveryKey, passkeyName, epoch, existingStore } = params;
-    if (mode === "login") return this.loginCloudPasskey(existingStore);
-    const local = existingStore ? await existingStore.bundle() : undefined;
-    if (!existingStore || !local) throw new Error("先にこの端末で保管庫を作成してください");
-    if (!recoveryKey) throw new Error("同期を設定するには復旧キーを入力してください");
-    let nextSealedVak: SealedVak | undefined;
-    const prfState = { enabled: false };
-    const res = await registerPasskey(
-      local,
-      async (credential, devicePair) => {
-        prfState.enabled = Boolean(credential);
-        const {
-          bundle: next,
-          vakBytes,
-          recoveryPublicKey,
-        } = await enableDeviceKeyAccess(local, recoveryKey, this.runtime.keys, {
-          credential,
-          replaceCredentials: true,
-        });
-        try {
-          this.actions().assertNotLocked(epoch);
-          const accessKeyVersion = next.passkeyAccess?.keyVersion ?? 1;
-          const deviceGrant = await createSelfDeviceGrant(
-            devicePair,
-            next.id,
-            vakBytes,
-            accessKeyVersion,
-          );
-          nextSealedVak = await sealRuntimeVak(vakBytes, accessKeyVersion);
-          return { bundle: next, recoveryPublicKey, deviceGrant };
-        } finally {
-          vakBytes.fill(0);
-        }
-      },
-      passkeyName,
-      { kind: "existing-vault", store: existingStore },
-    );
-    const localRecord = prfState.enabled
-      ? extractLocalPasskeyRecord(res.registration, passkeyName)
-      : undefined;
-    return {
-      session: res.session,
-      bundle: res.bundle,
-      devicePair: res.devicePair,
-      localRecord,
-      sealedVak: nextSealedVak,
-    };
+  }): Promise<ConnectedAccountResult> {
+    if (params.mode === "login") return this.loginCloudPasskey(params.existingStore);
+    return registerExistingVaultAccount({
+      runtime: this.runtime,
+      actions: this.actions(),
+      existingStore: params.existingStore,
+      recoveryKey: params.recoveryKey,
+      passkeyName: params.passkeyName,
+      displayName: params.displayName,
+      epoch: params.epoch,
+    });
   }
 
   private async finishLogin() {

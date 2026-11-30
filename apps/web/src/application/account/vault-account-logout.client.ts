@@ -26,6 +26,7 @@ function emptyVaultState(hasLocalVault: boolean) {
     bundle: undefined,
     pendingKeys: undefined,
     accountId: undefined,
+    accountDisplayName: undefined,
     accountKind: undefined,
     deviceFingerprint: undefined,
     deviceRevoked: false,

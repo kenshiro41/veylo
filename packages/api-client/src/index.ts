@@ -26,6 +26,7 @@ import {
   workspaceSchema,
 } from "@veylo/shared";
 import type {
+  AccountDisplayNameUpdateBody,
   ApproveBody,
   AuthVerifyBody,
   ClaimGrantBody,
@@ -34,6 +35,7 @@ import type {
   KeysUpdateBody,
   LoginOptionsBody,
   PasskeyAddBody,
+  PasskeyOptionsBody,
   PasskeyUnlockBody,
   RecoverVerifyBody,
   RegisterOptionsBody,
@@ -110,8 +112,8 @@ export const api = {
       passkeys: {
         list: async (signal?: AbortSignal) =>
           v.parse(accountPasskeysSchema, await get("/auth/passkeys", signal)),
-        options: async () =>
-          v.parse(registrationOptionsSchema, await request("/auth/passkeys/options", {})),
+        options: async (body: PasskeyOptionsBody) =>
+          v.parse(registrationOptionsSchema, await request("/auth/passkeys/options", body)),
         verify: async (body: PasskeyAddBody) => {
           await request("/auth/passkeys/verify", body);
         },
@@ -125,6 +127,11 @@ export const api = {
       },
     },
     account: {
+      displayName: {
+        update: async (body: AccountDisplayNameUpdateBody) => {
+          await request("/account/display-name", body);
+        },
+      },
       recoveryKey: {
         options: async () =>
           v.parse(deviceChallengeSchema, await request("/account/recovery-key/options", {})),

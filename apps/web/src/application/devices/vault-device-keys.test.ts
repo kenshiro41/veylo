@@ -857,6 +857,14 @@ function createCloudStub(state: CloudStubState) {
           ? stubKeysPost(state, init)
           : Response.json({ bundle: state.bundle, version: state.version }),
     ],
+    [
+      "/api/keys/fence",
+      (init) => {
+        const { baseVersion } = v.parse(v.object({ baseVersion: v.number() }), jsonBody(init));
+        if (baseVersion === state.version) state.version++;
+        return Response.json({ bundle: state.bundle, version: state.version });
+      },
+    ],
     ["/api/sync", (init) => stubSyncPost(state, init)],
     ["/api/devices", () => Response.json(state.devices)],
     [

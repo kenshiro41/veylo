@@ -9,6 +9,7 @@ export const users = sqliteTable("users", {
   createdAt: integer().notNull(),
   recoveryPublicKey: text(),
   accessKeyVersion: integer().notNull().default(1),
+  encryptedDisplayName: text({ mode: "json" }).$type<Envelope>(),
 });
 export const devices = sqliteTable(
   "devices",

@@ -1,3 +1,4 @@
+import { reconcileSessionDisplayName } from "@/application/account/account-display-name.client";
 import {
   reauthenticate,
   withSessionChange,
@@ -240,7 +241,9 @@ export class VaultAccountSession {
       })
     )
       return { status: "stale" };
+    const previousSession = useVault.getState().session;
     this.syncSessionState(session, fingerprint, request);
+    await reconcileSessionDisplayName(this.runtime, accepted.store, session, previousSession);
     return { status: session.approved ? "approved" : "pending", session };
   }
 
@@ -381,15 +384,25 @@ export class VaultAccountSession {
   };
 }
 
+function sessionEnvelopeKey(session: Session) {
+  const envelope = session.encryptedDisplayName;
+  return envelope ? `${envelope.iv}:${envelope.data}` : "";
+}
+
 function sessionChanged(previous: Session | null, next: Session) {
   if (!previous) return true;
+  const fields: (keyof Session)[] = [
+    "userId",
+    "deviceId",
+    "approved",
+    "deviceKeyEnrolled",
+    "hasGrant",
+    "hasRecoveryKey",
+    "keyFingerprint",
+    "rpId",
+  ];
   return (
-    previous.userId !== next.userId ||
-    previous.deviceId !== next.deviceId ||
-    previous.approved !== next.approved ||
-    previous.deviceKeyEnrolled !== next.deviceKeyEnrolled ||
-    previous.hasGrant !== next.hasGrant ||
-    previous.hasRecoveryKey !== next.hasRecoveryKey ||
-    previous.keyFingerprint !== next.keyFingerprint
+    fields.some((field) => previous[field] !== next[field]) ||
+    sessionEnvelopeKey(previous) !== sessionEnvelopeKey(next)
   );
 }

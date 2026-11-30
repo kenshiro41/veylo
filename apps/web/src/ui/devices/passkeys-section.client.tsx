@@ -8,6 +8,7 @@ import {
   revokePasskey,
   useVault,
 } from "@/application/vault.client";
+import { AccountDisplayNameForm } from "@/ui/devices/account-display-name-form.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -195,6 +196,7 @@ export function PasskeySettings({
   const hasRecoveryKey = useVault((state) => state.session?.hasRecoveryKey);
   return (
     <Disclosure summary="パスキーを管理">
+      <AccountDisplayNameForm disabled={busy} />
       {hasAccess ? (
         <>
           <SparePasskeyForm disabled={busy} />

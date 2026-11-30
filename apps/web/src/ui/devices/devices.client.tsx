@@ -1,4 +1,3 @@
-import { type ComponentProps, type SubmitEvent, useState } from "react";
 import {
   checkApproval,
   connect,
@@ -7,13 +6,13 @@ import {
   logout,
   useVault,
 } from "@/application/vault.client";
+import { EnableSync } from "@/ui/devices/account-display-name-form.client";
 import { ApprovedDevices } from "@/ui/devices/approved-devices.client";
 import { PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { LocalPasskeySettings } from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
-import { Field } from "@/ui/primitives/field.client";
 import { Icon } from "@/ui/primitives/icon";
 import { Notice } from "@/ui/primitives/notice.client";
 import styles from "@/ui/primitives/surface.module.css";
@@ -39,13 +38,18 @@ function useDeviceSettingsModel(close: () => void) {
   };
 }
 
+function syncBannerHeading(accountDisplayName?: string) {
+  return accountDisplayName ? `端末間同期 · ${accountDisplayName}` : "端末間同期";
+}
+
 export default function DeviceSettings({ close }: { close: () => void }) {
   const registered = useVault(isCloudAccount);
+  const accountDisplayName = useVault((state) => state.accountDisplayName);
   const { cloud, approved, busy, message, perform, login, verifyApproval, endSession, signOut } =
     useDeviceSettingsModel(close);
   return (
     <>
-      <Banner title="端末間同期" icon={<Icon name="cloud" size={24} />}>
+      <Banner title={syncBannerHeading(accountDisplayName)} icon={<Icon name="cloud" size={24} />}>
         <p>
           {cloud
             ? approved
@@ -79,42 +83,5 @@ export default function DeviceSettings({ close }: { close: () => void }) {
       )}
       {message && <Notice variant="success">{message}</Notice>}
     </>
-  );
-}
-
-function useEnableSync(perform: ReturnType<typeof useAsyncAction>["perform"]) {
-  const [key, setKey] = useState("");
-  const changeKey: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
-    setKey(event.target.value);
-  const clearKey = () => setKey("");
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    return perform(() => connect("register", key), "パスキーを登録しました", clearKey);
-  };
-  return { key, changeKey, submit };
-}
-
-function EnableSync({
-  busy,
-  perform,
-}: {
-  busy: boolean;
-  perform: ReturnType<typeof useAsyncAction>["perform"];
-}) {
-  const { key, changeKey, submit } = useEnableSync(perform);
-  return (
-    <form onSubmit={submit}>
-      <Field label="復旧キー">
-        <input
-          type="password"
-          autoComplete="off"
-          required
-          value={key}
-          onChange={changeKey}
-          disabled={busy}
-        />
-      </Field>
-      <Button label="パスキーを設定して同期" type="submit" variant="primary" busy={busy} />
-    </form>
   );
 }

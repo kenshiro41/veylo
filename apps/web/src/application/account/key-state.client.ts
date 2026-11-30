@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   PENDING_ROTATION_KEY,
@@ -21,8 +22,9 @@ import {
   type KeyResponse,
   keyResponseSchema,
   preservesRecoveryKeys,
+  requireValue,
 } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore, readAccountRegistry } from "@veylo/storage";
 
 export interface KeyStateSnapshot {
   bundle: KeyBundle | undefined;
@@ -290,4 +292,56 @@ export async function reconcilePublishedKeyState(params: {
     return;
   }
   publishKeySnapshot(snapshot);
+}
+
+export async function isRegisteredCloudVault(store: LocalStore) {
+  const [userId, keyVersion, identity] = await Promise.all([
+    store.meta.get("userId"),
+    store.meta.get("keyVersion"),
+    loadDeviceIdentity(store),
+  ]);
+  return Boolean(
+    userId?.value ||
+    keyVersion?.value ||
+    identity ||
+    readAccountRegistry().accounts.some(
+      (item) => item.id === store.accountId && item.kind === "cloud",
+    ),
+  );
+}
+
+export async function assertCommittedKeySnapshot(
+  store: LocalStore,
+  bundle: KeyBundle,
+  assertSameScope: () => void,
+) {
+  const snapshot = await readKeyState(store);
+  assertSameScope();
+  if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
+  if (snapshot.pendingKeys || JSON.stringify(snapshot.bundle) !== JSON.stringify(bundle)) {
+    useVault.setState({ bundle: snapshot.bundle, pendingKeys: snapshot.pendingKeys });
+    throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+  }
+}
+
+export async function resolveOpenTarget(store: LocalStore, approval?: unknown) {
+  const pending = parsePendingKeys((await store.meta.get("pendingKeys"))?.value);
+  const { session } = useVault.getState();
+  if (approval) return requireValue(pending);
+  if (pending && session && (await loadApprovalRequest(store, session))) {
+    throw new Error("承認確認情報を入力するか、復旧キーを使ってください");
+  }
+  return pending;
+}
+
+export async function requireCloudForKeyChange(store: LocalStore) {
+  const registered = await isRegisteredCloudVault(store);
+  const { session } = useVault.getState();
+  if ((registered || session) && (!session?.approved || !navigator.onLine))
+    throw new Error(
+      "クラウド登録済みの保管庫の鍵変更には、端末管理でログイン・端末承認を行い、オンラインで操作してください",
+    );
+  if (useVault.getState().pendingKeys)
+    throw new Error("クラウドの鍵で保管庫を解除してから鍵を変更してください");
+  return !!session;
 }

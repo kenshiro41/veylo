@@ -260,6 +260,7 @@ it("evicts workspace member queries on workspace switch and gcTime: 0 dialog clo
 it("does not refetch passkeys on spare registration when passkey list is collapsed or unmounted", async () => {
   const deviceId = crypto.randomUUID();
   let passkeyListCalls = 0;
+  let passkeyVerifyCalls = 0;
   const store = await openAccountStore(bundle.id);
   registerAccount(bundle.id, "cloud", true);
   await store.meta.put({ key: "bundle", value: bundle });
@@ -277,6 +278,13 @@ it("does not refetch passkeys on spare registration when passkey list is collaps
           { id: deviceId, name: "D1", status: "approved", createdAt: 1, lastSeenAt: 1 },
         ]);
       if (url === "/api/sessions") return Response.json([{}]);
+      if (url === "/api/me")
+        return Response.json({
+          approved: true,
+          userId: bundle.id,
+          deviceId,
+          encryptedDisplayName: null,
+        });
       if (url === "/api/auth/passkeys") {
         passkeyListCalls++;
         return Response.json([{ id: "pk-1", unlocks: false }]);
@@ -289,6 +297,10 @@ it("does not refetch passkeys on spare registration when passkey list is collaps
           user: { id: "u", name: "u", displayName: "u" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         });
+      if (url === "/api/auth/passkeys/verify") {
+        passkeyVerifyCalls++;
+        return Response.json({ ok: true });
+      }
       return Response.json({ ok: true });
     }),
   );
@@ -296,6 +308,7 @@ it("does not refetch passkeys on spare registration when passkey list is collaps
   await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect.element(page.getByText("予備のパスキーを登録しました")).toBeVisible();
+  expect(passkeyVerifyCalls).toBe(1);
   expect(passkeyListCalls).toBe(0);
 
   renderWithQuery(createElement(WorkspaceSettings, { devices: vi.fn() }));
