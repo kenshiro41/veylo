@@ -311,7 +311,10 @@ export class VaultRuntime {
   setOobApproval(active: ActiveOobApproval) {
     this.clearOobApproval();
     this.oobApproval = active;
-    this.oobApprovalTimer = setTimeout(() => this.clearOobApproval(), Math.max(0, active.deadline - performance.now()));
+    this.oobApprovalTimer = setTimeout(
+      () => this.clearOobApproval(),
+      Math.max(0, active.deadline - performance.now()),
+    );
   }
 
   advanceLockGeneration() {

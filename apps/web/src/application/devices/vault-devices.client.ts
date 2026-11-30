@@ -62,12 +62,18 @@ async function approvalConfirmation(input: {
   oob?: OobAuthorization;
 }) {
   const { request, approver, grant, keys, oob } = input;
-  if (!oob) return { confirmation: await formatApprovalConfirmation(request, approver, grant, keys) };
+  if (!oob)
+    return { confirmation: await formatApprovalConfirmation(request, approver, grant, keys) };
   return {
     confirmation: "",
     receipt: {
       requestId: oob.request.requestId,
-      confirmationMac: await signApprovalConfirmation(oob.secret, { request: oob.request, approver, grant, keys }),
+      confirmationMac: await signApprovalConfirmation(oob.secret, {
+        request: oob.request,
+        approver,
+        grant,
+        keys,
+      }),
       approverEncryptPublicKey: approver.encryptPublicKey,
       bundleVersion: keys.version,
     },
@@ -185,7 +191,11 @@ export class VaultDevices {
     const { approver, keys } = await this.approvalKeys(store, session, sealedVak.keyVersion);
     const accessKeyVersion = sealedVak.keyVersion;
     const assertCurrent = () => {
-      if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session || this.runtime.store !== store)
+      if (
+        this.runtime.sealedVak !== sealedVak ||
+        useVault.getState().session !== session ||
+        this.runtime.store !== store
+      )
         throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
     };
     const vakBytes = await openRuntimeVak(sealedVak);
@@ -202,7 +212,11 @@ export class VaultDevices {
         accessKeyVersion,
       });
       const { confirmation, receipt } = await approvalConfirmation({
-        request, approver: devicePin(approver), grant, keys, oob,
+        request,
+        approver: devicePin(approver),
+        grant,
+        keys,
+        oob,
       });
       assertCurrent();
       // Persist the directly authenticated target before publishing its signed grant.
