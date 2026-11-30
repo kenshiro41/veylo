@@ -1,8 +1,8 @@
 import { zipSync, strToU8 } from "fflate";
 
-export const rootName = `仕事 ${"a".repeat(32)}`;
-export const childName = `子ページ ${"b".repeat(32)}`;
-export const databaseName = `タスク ${"c".repeat(32)}`;
+const rootName = `仕事 ${"a".repeat(32)}`;
+const childName = `子ページ ${"b".repeat(32)}`;
+const databaseName = `タスク ${"c".repeat(32)}`;
 export const png = Uint8Array.from(
   atob(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",

@@ -65,6 +65,8 @@ app.get("/api/me", async (c) => {
     hasGrant,
     hasRecoveryKey: Boolean(account?.recoveryPublicKey),
     keyFingerprint: device?.keyFingerprint ?? null,
+    encryptedDisplayName: account?.encryptedDisplayName ?? null,
+    rpId: c.env.RP_ID,
   });
 });
 export async function scheduled(_controller: ScheduledController, env: Env) {

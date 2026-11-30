@@ -1,7 +1,7 @@
 const fail = () => {
   throw new Error("Attachment storage failed");
 };
-import { afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import {
   BACKUP_LIMIT_MIB,
   estimateBackupSize,
@@ -11,7 +11,8 @@ import {
 } from "@/application/backup/backup.client";
 import { createItem } from "@veylo/core";
 import {
-  setup,
+  setupVault,
+  generateRecoveryKey,
   encryptItem,
   encryptAttachment,
   createBackup,
@@ -23,11 +24,13 @@ import {
 import { type Backup } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { requireValue } from "../../../../../tests/fixtures/required";
-let initial: Awaited<ReturnType<typeof setup>>;
+import { deleteOwnedTestStore } from "../../../../../tests/fixtures/storage";
+let initial: Awaited<ReturnType<typeof setupVault>>;
 let data: Backup;
 let db: LocalStore;
 beforeAll(async () => {
-  initial = await setup("backup module test master password");
+  initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));
   const page = createItem();
@@ -35,12 +38,13 @@ beforeAll(async () => {
   const asset = await encryptAttachment(key, vault.id, 1, new Uint8Array([1]));
   data = await createBackup(initial.bundle, initial.keys, [item], [asset]);
 });
+afterAll(() => initial.keys.clear());
 beforeEach(async () => {
   db = new LocalStore(`backup-module-${crypto.randomUUID()}`);
   await db.open();
 });
 afterEach(async () => {
-  await db.delete();
+  await deleteOwnedTestStore(db);
 });
 it("prevents an incomplete backup while an accessible page has only its navigation cached", async () => {
   const item = data.items[0];
@@ -57,15 +61,15 @@ it("prevents an incomplete backup while an accessible page has only its navigati
   });
   const backup = () => writeBackup(db, initial.bundle, initial.keys, async () => fail());
   await expect(backup()).rejects.toThrow("ページ本文を同期してから");
-  await db.items.put({ id: item.id, item, version: 1 });
-  const verified = await readBackup(await backup(), initial.recoveryKey, true);
+  await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
+  const verified = await readBackup(await backup(), initial.recoveryKey);
   expect(verified.backup.items).toEqual([item]);
 });
 it("authenticates backup content and adds only missing records on repeated restoration", async () => {
-  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey, true);
+  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
   await restoreMissing(db, verified.backup);
   const current = { ...data.items[0], revisionId: crypto.randomUUID() };
-  await db.items.put({ id: current.id, item: current, version: 5 });
+  await db.items.put({ id: current.id, item: current, version: 5, localOrder: 0 });
   await restoreMissing(db, verified.backup);
   expect((await db.items.get(current.id))?.item).toEqual(current);
   expect(await db.items.count()).toBe(1);
@@ -84,7 +88,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
     blocks: [{ type: "paragraph", content: `#file=${linked.id}` }],
   };
   const item = await encryptItem(key, cached.vaultId, 1, page.id, page);
-  await db.items.put({ id: item.id, item, version: 1 });
+  await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
   await db.attachments.put({ id: cached.id, asset: cached, uploaded: 1 });
   const estimate = await estimateBackupSize(db);
   expect(estimate).toBe(item.content.data.length + cached.content.data.length);
@@ -95,7 +99,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
     return linked;
   });
   expect(new TextEncoder().encode(text).length).toBeGreaterThan(estimate);
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   const restored = new LocalStore(`backup-restore-${crypto.randomUUID()}`);
   try {
     await restoreMissing(restored, verified.backup);
@@ -107,7 +111,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
     const restoredCached = requireValue(await restored.attachments.get(cached.id)).asset;
     expect(await decryptAttachment(verified.keys, restoredCached)).toEqual(new Uint8Array([1]));
   } finally {
-    await restored.delete();
+    await deleteOwnedTestStore(restored);
   }
 });
 it("estimates and rejects ten 5 MiB attachments without removing any cached records", async () => {
@@ -143,7 +147,7 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
     async (id) => requireValue(await db.attachments.get(id)).asset,
   );
   expect(new TextEncoder().encode(text).length).toBeLessThan(64 * 1024 * 1024);
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toEqual(
     (await db.attachments.toArray()).map((row) => row.asset),
   );
@@ -165,7 +169,7 @@ it("rolls back the whole restore if attachment storage fails", async () => {
     expect(await table.count()).toBe(0);
 });
 it("checks key compatibility again at commit time if the stored bundle has changed", async () => {
-  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey, true);
+  const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
   await db.meta.put({ key: "bundle", value: { ...initial.bundle, id: crypto.randomUUID() } });
   await expect(restoreMissing(db, verified.backup)).rejects.toThrow("別の保管庫");
   expect(await db.items.count()).toBe(0);
@@ -200,7 +204,7 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
     }
     return requireValue(await db.attachments.get(id)).asset;
   });
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toHaveLength(2);
   expect(await db.quarantinedAttachments()).toEqual([]);
 });
@@ -245,8 +249,8 @@ it("rejects pages referencing the same attachment across different vaults", asyn
   const itemA = await encryptItem(key, vault.id, 1, pageA.id, pageA);
   const itemB = await encryptItem(key, otherId, 1, pageB.id, pageB);
   await db.items.bulkPut([
-    { id: itemA.id, item: itemA, version: 1 },
-    { id: itemB.id, item: itemB, version: 1 },
+    { id: itemA.id, item: itemA, version: 1, localOrder: 0 },
+    { id: itemB.id, item: itemB, version: 1, localOrder: 0 },
   ]);
   const keys = new Map(initial.keys);
   keys.set(otherId, key);
@@ -272,7 +276,7 @@ it("quarantines schema-corrupt and non-OperationError attachments during backup 
   expect(await db.quarantinedAttachments()).toMatchObject([{ id: good.id, reason: "corrupt" }]);
 
   const text = await writeBackup(db, initial.bundle, initial.keys, async () => good);
-  const verified = await readBackup(text, initial.recoveryKey, true);
+  const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toEqual([good]);
   expect(await db.quarantinedAttachments()).toEqual([]);
 });

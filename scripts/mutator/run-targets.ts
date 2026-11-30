@@ -38,8 +38,8 @@ const startedAt = performance.now();
 const child = Bun.spawn(
   [
     process.execPath,
-    "scripts/run.ts",
-    "mutator",
+    "run",
+    "test:mutation",
     ...onlyArgs,
     "--concurrency",
     "4",

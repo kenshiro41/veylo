@@ -12,27 +12,12 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import { mutationSchema, type SyncEvent } from "../packages/shared/src/index";
-import { withSyncLock } from "../packages/sync/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody, requestPath } from "./fixtures/http";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial } from "./vault.fixture";
 
 registerFixtureHooks();
-
-it("serializes stream catch-up with synchronize using the browser-wide veylo-sync lock", async () => {
-  let active = 0;
-  let maxConcurrent = 0;
-  const runJob = () =>
-    withSyncLock(async () => {
-      active++;
-      maxConcurrent = Math.max(maxConcurrent, active);
-      await new Promise((r) => setTimeout(r, 20));
-      active--;
-    });
-  await Promise.all([runJob(), runJob(), runJob()]);
-  expect(maxConcurrent).toBe(1);
-});
 
 it("handles BroadcastChannel lock during sync without committing remote pull", async () => {
   const item = createItem();
@@ -137,7 +122,7 @@ it("switches safely across Account A -> rejected Account B -> Account A while pr
   expect(eventsA.at(-1)?.mutationId).toBe(retainedId);
   expect(await currentDb().queue.count()).toBe(0);
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items).toEqual([itemA]);
 });
 

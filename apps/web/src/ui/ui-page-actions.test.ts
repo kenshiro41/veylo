@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 registerFixtureHooks();
@@ -8,20 +8,20 @@ it("accepts a corrected 40-character tag at the 20-tag limit and persists it", a
   const tags = Array.from({ length: 19 }, (_, i) => `タグ${i}`);
   await save({ ...a, tags });
   const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("button", { name: /^タグ / }).click();
   await search.fill("あ".repeat(41));
   await page.getByRole("option", { name: `「${"あ".repeat(41)}」を追加`, exact: true }).click();
   await expect
     .element(page.getByRole("alert").filter({ hasText: "タグ名は40文字以内で入力してください。" }))
     .toHaveTextContent("タグ名は40文字以内で入力してください。");
   await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("button", { name: /^タグ / }).click();
   const name = "あ".repeat(40);
   await search.fill(`${name}, タグ0`);
   await page.getByRole("option", { name: `「${name}, タグ0」を追加`, exact: true }).click();
   await page.getByLabelText("ページタイトル").click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([...tags, name]);
 });
 it("loads history, cancels deletion, and confirms deletion without losing child pages", async () => {
@@ -62,7 +62,11 @@ it("excludes self and descendant pages from the parent page selector options", a
   await save(grandchild);
   await save(sibling);
   useVault.setState({ selected: a.id });
-  await page.getByRole("button", { name: /^親ページ / }).click();
+  const trigger = page.getByRole("button", { name: /^親ページ / });
+  const search = page.getByRole("combobox", { name: "親ページを検索" });
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
+  await trigger.click();
+  await expect.element(search).toBeVisible();
   await expect
     .element(page.getByRole("option", { name: "親ページなし", exact: true }))
     .toBeVisible();
@@ -76,4 +80,57 @@ it("excludes self and descendant pages from the parent page selector options", a
   await expect
     .element(page.getByRole("option", { name: "Gamma", exact: true }))
     .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
+  await trigger.click();
+  await expect.element(page.getByRole("option", { name: "Delta", exact: true })).toBeVisible();
+});
+
+it("restores focus to the history trigger after dismissing the dialog with Escape", async () => {
+  await workspace();
+  const trigger = page.getByRole("button", { name: "変更履歴", exact: true });
+  await trigger.click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});
+it("focuses tag search on opening and restores focus after Escape", async () => {
+  await workspace();
+  const trigger = page.getByRole("button", { name: /^タグ / });
+  const search = page.getByRole("combobox", { name: "タグを検索" });
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveFocus();
+  await expect.element(search).not.toBeInTheDocument();
+  expect(document.querySelectorAll('[role="combobox"], [role="option"]')).toHaveLength(0);
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+});
+it("exposes selected and cleared tags in the trigger accessible name", async () => {
+  const { a, b } = await workspace();
+  await save({ ...a, tags: [] });
+  await save({ ...b, tags: ["タグA", "タグB"] });
+  const trigger = page.getByRole("button", { name: /^タグ / });
+  await expect.element(trigger).toHaveAccessibleName("タグ 未選択（選択・追加）");
+  await trigger.click();
+  const first = page.getByRole("option", { name: "タグA", exact: true });
+  await first.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleName("タグ タグA");
+  await trigger.click();
+  await page.getByRole("option", { name: "タグB", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleName("タグ タグA, タグB");
+  await trigger.click();
+  await first.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleName("タグ タグB");
+  await trigger.click();
+  await page.getByRole("option", { name: "タグB", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveAccessibleName("タグ 未選択（選択・追加）");
 });

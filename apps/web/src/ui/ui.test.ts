@@ -1,20 +1,59 @@
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-import {
-  activeStore,
-  openAccountStore,
-  openVault,
-  save,
-  useVault,
-} from "@/application/vault.client";
+import { page, userEvent } from "vite-plus/test/browser";
+import { passkey } from "@/application/account/passkey-mock";
+vi.mock("@simplewebauthn/browser", async () => {
+  const mock = await import("@/application/account/passkey-mock");
+  return {
+    startRegistration: mock.passkey.registration,
+    startAuthentication: mock.passkey.authentication,
+  };
+});
+import { openAccountStore, openVault, save, useVault } from "@/application/vault.client";
 import { registerFixtureHooks, container, initial, mount } from "@/ui/ui.fixture";
 import { createItem } from "@veylo/core";
 import { encryptItem, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
 import { registerAccount } from "@veylo/storage";
+import { VirtualPasskeyAuthenticator } from "../../../../tests/fixtures/local-passkey";
 import { requireValue } from "../../../../tests/fixtures/required";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
-it("shows password mismatch errors, permits recovery, and clears secrets when locking", async () => {
+it("opens and closes backup restoration from the gate", async () => {
+  mount();
+  const heading = page.getByRole("heading", { name: "Veylo を使い始める", exact: true });
+  await expect.element(heading).toBeVisible();
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "暗号化バックアップから復元" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "検証して復元" })).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(heading).toBeVisible();
+});
+it("updates gate actions when browser connectivity changes", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  mount();
+  const login = page.getByRole("button", { name: "既存アカウントでログイン", exact: true });
+  await expect.element(login).toBeEnabled();
+  online.mockReturnValue(false);
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(login).toBeDisabled();
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  const sync = page.getByRole("button", { name: "複数の端末で使う", exact: true });
+  const local = page.getByRole("button", { name: "この端末だけで使う", exact: true });
+  await expect.element(sync).toBeDisabled();
+  await expect.element(local).toBeEnabled();
+  online.mockReturnValue(true);
+  window.dispatchEvent(new Event("online"));
+  await expect.element(sync).toBeEnabled();
+  await expect.element(local).toBeEnabled();
+});
+it("creates a local passkey-first vault, retries after cancel, and clears secrets when locking", async () => {
+  const authenticator = new VirtualPasskeyAuthenticator();
+  passkey.registration
+    .mockRejectedValueOnce(new DOMException("User cancelled", "NotAllowedError"))
+    .mockImplementation(authenticator.registerInput);
+  passkey.authentication.mockImplementation(authenticator.authenticateInput);
   mount();
   await expect
     .element(page.getByRole("heading", { name: "Veylo を使い始める", exact: true }))
@@ -23,25 +62,19 @@ it("shows password mismatch errors, permits recovery, and clears secrets when lo
   expect(localStorage.getItem("veylo-theme")).toBe("dark");
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
-  await page
-    .getByLabelText("マスターパスワード", { exact: true })
-    .fill("component test master password");
-  await page.getByLabelText("マスターパスワード（確認）").fill("different master password");
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
-  await expect.element(page.getByRole("alert")).toMatchTextContent(/パスワードが一致しません/);
-  expect(activeStore()).toBeNull();
-  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
-  await page.getByLabelText("マスターパスワード（確認）").fill("component test master password");
-  await page.getByRole("button", { name: "保管庫をつくる", exact: true }).click();
   await expect.element(page.getByRole("dialog")).toMatchTextContent(/復旧キーを保管してください/);
-  const key = requireValue(document.querySelector(".recovery-key")).textContent;
+  const key = requireValue(document.querySelector('[data-testid="recovery-key"]')).textContent;
   expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  await page.getByRole("button", { name: "安全な場所に保管しました", exact: true }).click();
+  await page.getByLabelText("パスキーの表示名（任意）").fill("テストPC");
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/パスキーの確認が完了しません/);
+  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await expect
-    .element(page.getByRole("heading", { name: "保管庫を開く", exact: true }))
-    .toBeVisible();
+  const lockedHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
+  await expect.element(lockedHeading).toBeVisible();
+  await expect.element(lockedHeading).toHaveFocus();
   expect(document.body.textContent).not.toContain(key);
   expect(document.querySelector(".bn-editor")).toBeNull();
 });
@@ -99,7 +132,7 @@ it("renders untrusted page fields and rich text without executing HTML or unsafe
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);
   await store.meta.put({ key: "bundle", value: initial.bundle });
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   const item = {
     ...createItem(),
     title: attack,
@@ -156,12 +189,14 @@ it("distinguishes unlocking a signed-in passkey vault from signing in again", as
     }),
   );
   mount();
+  const unlockHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
+  const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
+  await expect.element(unlockHeading).toBeVisible();
+  await expect.element(unlockButton).toBeVisible();
   await expect
-    .element(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }))
+    .element(page.getByRole("button", { name: "ログアウトして別のアカウントへ", exact: true }))
     .toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "パスキーで解除", exact: true }))
-    .toBeVisible();
+  expect(document.activeElement).toBe(document.body);
   useVault.setState({ session: null });
   await expect
     .element(page.getByRole("heading", { name: "保管庫にログイン", exact: true }))
@@ -169,4 +204,32 @@ it("distinguishes unlocking a signed-in passkey vault from signing in again", as
   await expect
     .element(page.getByRole("button", { name: "パスキーでログイン", exact: true }))
     .toBeVisible();
+  await expect.element(page.getByText(/クラウド同期は停止中です/)).toBeVisible();
+});
+it("avoids unintended initial focus on saved-vault unlock screen while preserving keyboard Tab focus and step-transition focus", async () => {
+  const created = await setupSyncedVault(generateRecoveryKey());
+  created.vakBytes.fill(0);
+  created.keys.clear();
+  const store = await openAccountStore(created.bundle.id);
+  registerAccount(created.bundle.id, "local", true);
+  await store.meta.put({ key: "bundle", value: created.bundle });
+  mount();
+  const unlockHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
+  const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
+  await expect.element(unlockHeading).toBeVisible();
+  await expect.element(unlockButton).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "別のアカウントでログイン", exact: true }))
+    .toBeVisible();
+  expect(document.activeElement).toBe(document.body);
+  await userEvent.keyboard("{Tab}");
+  await expect.element(unlockButton).toHaveFocus();
+  expect(document.activeElement?.matches(":focus-visible")).toBe(true);
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  const recoverHeading = page.getByRole("heading", { name: "アクセスを回復する", exact: true });
+  await expect.element(recoverHeading).toBeVisible();
+  await expect.element(recoverHeading).toHaveFocus();
+  await page.getByRole("button", { name: "戻る", exact: true }).click();
+  await expect.element(unlockHeading).toHaveFocus();
 });

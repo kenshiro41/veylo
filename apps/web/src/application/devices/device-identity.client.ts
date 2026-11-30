@@ -229,6 +229,7 @@ export async function registerVerifiedRecoveryPublicKey(
   recoveryKey: string,
 ): Promise<void> {
   const opts = await api.v1.account.recoveryKey.options();
+  if (opts.deviceId !== pair.deviceId) throw new Error("端末が変更されました");
   const recoveryPublicKey = await deriveRecoveryPublicKey(recoveryKey, userId);
   const deviceProof = await buildDeviceProof(pair, "register-recovery", opts.challenge);
   const recoverySignature = await signRecoveryChallenge(

@@ -1,30 +1,35 @@
 import * as v from "valibot";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
+import {
+  type EditorLockLease,
+  EditorLockManager,
+} from "@/application/lifecycle/editor-lock.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import {
+  type LifecycleTransition,
+  type TransitionKeyGuard,
+  type VaultRuntime,
+  useVault,
+} from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import { isRecord, idSchema } from "@veylo/shared";
 const set = useVault.setState;
+const validSelectedId = (selected: string | null) =>
+  selected && v.safeParse(idSchema, selected).success ? selected : null;
 export const DEVICE_REVOKED_NOTICE =
   "この端末は失効されたため保管庫をロックしました。同期するにはパスキーでログインして再承認してください。";
-export function isDeviceRevokedError(error: unknown) {
+function isApiErrorCode(error: unknown, status: number, code: string) {
   return (
     error instanceof ApiError &&
-    error.status === 401 &&
+    error.status === status &&
     isRecord(error.data) &&
-    error.data.error === "DEVICE_REVOKED"
+    error.data.error === code
   );
 }
-export function isReauthRequiredError(error: unknown) {
-  return (
-    error instanceof ApiError &&
-    error.status === 403 &&
-    isRecord(error.data) &&
-    error.data.error === "REAUTH_REQUIRED"
-  );
-}
+export const isDeviceRevokedError = (e: unknown) => isApiErrorCode(e, 401, "DEVICE_REVOKED");
+export const isReauthRequiredError = (e: unknown) => isApiErrorCode(e, 403, "REAUTH_REQUIRED");
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
 const apiErrorMessages = new Map<unknown, string>([
@@ -42,7 +47,11 @@ const apiErrorMessages = new Map<unknown, string>([
   ["CHALLENGE_MISSING", "パスキーの確認を開始し直してください"],
   ["CHALLENGE_EXPIRED", "パスキーの確認時間が過ぎました。もう一度操作してください"],
   ["AUTH_RETRY", "別のパスキー操作が実行されました。もう一度操作してください"],
-  ["ACCOUNT_MISMATCH", "別のアカウントのパスキーです。この保管庫のパスキーを選び直してください"],
+  [
+    "ACCOUNT_MISMATCH",
+    "別のアカウントのパスキーが選択されました。この保管庫のパスキーを選び直すか、ログアウトして別アカウントに切り替えてください",
+  ],
+  ["SESSION_CHANGED", "セッションの状態が変わりました。もう一度パスキーで認証してください"],
   ["PASSKEY_EXISTS", "登録済みのパスキーです。別の認証器を選んでください"],
   ["PASSKEY_WRAP_MISMATCH", "パスキーの登録と保管庫の鍵が一致しません。もう一度設定してください"],
   [
@@ -90,16 +99,18 @@ const validationMessages = new Set([
   "名前は100文字以内にしてください",
 ]);
 export class VaultCore {
+  private editorLock: EditorLockManager;
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
-  ) {}
+  ) {
+    this.editorLock = new EditorLockManager(runtime, this.assertNotLocked);
+  }
   assertNotLocked = (epoch: number) => {
     if (epoch !== this.runtime.lockGeneration) throw new Error("保管庫はロックされています");
   };
-  isOpenGeneration = (epoch: number) => {
-    return epoch === this.runtime.generation && useVault.getState().phase === "open";
-  };
+  isOpenGeneration = (epoch: number) =>
+    epoch === this.runtime.generation && useVault.getState().phase === "open";
   assertOpenGeneration = (epoch: number) => {
     if (!this.isOpenGeneration(epoch)) throw new Error("保管庫はロックされています");
   };
@@ -118,19 +129,19 @@ export class VaultCore {
   };
   failedSave = (error: unknown) => {
     set({ saveFailed: true });
-    reportFrontendException(error, {
-      category: "indexeddb",
-      operation: "idb_save",
-    });
+    reportFrontendException(error, { category: "indexeddb", operation: "idb_save" });
     this.report(error);
   };
   assertSaved = () => {
     if (this.runtime.dirtyPages.size)
       throw new Error("この端末に保存できていない変更があります。保存を再試行してください");
   };
+  hasPageDocument = (id: string) => this.runtime.pageDocuments.has(id);
   pageDocument = (id: string) => {
     const page = this.runtime.pageDocuments.get(id);
     if (!page) throw new Error("ページが見つかりません");
+    this.runtime.pageDocuments.delete(id);
+    this.runtime.pageDocuments.set(id, page);
     return page;
   };
   private createVaultSocket(vaultId: string, workspaceId?: string) {
@@ -165,19 +176,17 @@ export class VaultCore {
     return connection;
   }
   private watchSelection(connection: VaultSocket, vaultId: string) {
-    return useVault.subscribe((next, previous) => {
-      const currentSelected =
-        next.selected && v.safeParse(idSchema, next.selected).success ? next.selected : null;
-      const prevSelected =
-        previous.selected && v.safeParse(idSchema, previous.selected).success
-          ? previous.selected
-          : null;
+    let syncedSelection = validSelectedId(useVault.getState().selected);
+    return useVault.subscribe((next) => {
+      const currentSelected = validSelectedId(next.selected);
       if (
         next.workspaceId === vaultId &&
-        currentSelected !== prevSelected &&
+        currentSelected !== syncedSelection &&
         this.runtime.socket === connection
-      )
+      ) {
+        syncedSelection = currentSelected;
         this.actions().syncSelection();
+      }
     });
   }
   watchVault = () => {
@@ -275,41 +284,77 @@ export class VaultCore {
     }
     for (const page of this.runtime.pageDocuments.values()) page.doc.destroy();
     this.runtime.pageDocuments.clear();
+    this.runtime.loadedPages.clear();
+    this.runtime.loadedNavigation.clear();
+    this.runtime.displayedItems.clear();
+    this.runtime.loadedVaultId = null;
+    this.runtime.loadedGeneration = -1;
+    this.runtime.loadedAccountGeneration = -1;
     for (const url of this.runtime.attachmentUrls) URL.revokeObjectURL(url);
     this.runtime.attachmentUrls.clear();
     this.runtime.dirtyPages.clear();
     set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };
-  acquireEditor = async (epoch = this.runtime.lockGeneration) => {
-    this.assertNotLocked(epoch);
-    const browser: Partial<Pick<Navigator, "locks">> = navigator;
-    const locks = browser.locks;
-    if (this.runtime.releaseEditorLock || !locks) return;
-    await new Promise<void>((candidateResolve, candidateReject) => {
-      locks
-        .request("veylo-editor", { ifAvailable: true }, async (lock) => {
-          if (epoch !== this.runtime.lockGeneration) {
-            candidateReject(new Error("保管庫はロックされています"));
-            return;
-          }
-          if (!lock) {
-            candidateReject(
-              new Error("別のタブで保管庫が開いています。先にそのタブをロックしてください"),
-            );
-            return;
-          }
-          await new Promise<void>((release) => {
-            this.runtime.releaseEditorLock = release;
-            candidateResolve();
-          });
-        })
-        .catch(candidateReject);
+  private trackLocking = (task: Promise<void>): Promise<void> => {
+    const tracked = task.finally(() => {
+      if (this.runtime.locking === tracked) this.runtime.locking = undefined;
     });
+    this.runtime.locking = tracked;
+    return tracked;
   };
-  releaseEditor = () => {
-    this.runtime.releaseEditorLock?.();
-    this.runtime.releaseEditorLock = undefined;
+  runLifecycleTransition = async <T>(
+    epoch: number,
+    work: (t: { advanceEpoch: (next: number) => void; signal: AbortSignal }) => Promise<T>,
+    keyGuard?: TransitionKeyGuard,
+  ): Promise<T> => {
+    while (
+      this.runtime.locking ||
+      this.runtime.hasPendingWrites ||
+      this.runtime.transition?.epoch === epoch
+    ) {
+      if (this.runtime.locking) await this.runtime.locking.catch(() => {});
+      else if (this.runtime.hasPendingWrites) await this.runtime.drainStorageWork();
+      else await this.runtime.transition?.done.catch(() => {});
+    }
+    this.assertNotLocked(epoch);
+    const abort = new AbortController();
+    const tracker: LifecycleTransition = { epoch, keyGuard, done: Promise.resolve(), abort };
+    const task = work({
+      advanceEpoch: (next) => {
+        tracker.epoch = next;
+      },
+      signal: abort.signal,
+    });
+    tracker.done = (async () => {
+      try {
+        await task;
+      } catch {}
+    })();
+    this.runtime.transition = tracker;
+    try {
+      return await task;
+    } finally {
+      if (this.runtime.transition === tracker) this.runtime.transition = undefined;
+    }
   };
+  runTeardown = (work: () => Promise<void> | void): Promise<void> => {
+    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration)
+      this.runtime.transition.abort.abort();
+    const prior = this.runtime.locking;
+    if (!prior && !this.runtime.hasPendingWrites) {
+      const result = work();
+      return result ? this.trackLocking(result) : Promise.resolve();
+    }
+    const execute = async () => {
+      if (this.runtime.hasPendingWrites) await this.runtime.drainStorageWork();
+      await work();
+    };
+    return this.trackLocking(prior ? prior.catch(() => {}).then(execute) : execute());
+  };
+  acquireEditor = (epoch = this.runtime.lockGeneration) => this.editorLock.acquire(epoch);
+  holdsEditorLock = (lease: EditorLockLease | null) => this.editorLock.holdsOwner(lease);
+  retainEditor = (epoch: number) => this.editorLock.retain(epoch);
+  releaseEditor = (owner?: symbol) => this.editorLock.release(owner);
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {
     const state = useVault.getState();
@@ -319,13 +364,12 @@ export class VaultCore {
       : this.personalVault();
   };
   pendingCount = () => (this.runtime.store ? this.runtime.store.queue.count() : Promise.resolve(0));
-  conflictCount = () =>
-    this.runtime.store
-      ? this.runtime.store.conflicts
-          .filter((c) => c.local.vaultId === this.notesVault()?.id)
-          .count()
-      : Promise.resolve(0);
-  report = (e: unknown) => {
+  conflictCount = () => {
+    const vaultId = this.notesVault()?.id;
+    if (!this.runtime.store || !vaultId) return Promise.resolve(0);
+    return this.runtime.store.conflictCountByVault(vaultId);
+  };
+  report = (e: unknown, options?: { notify?: boolean }) => {
     if (isDeviceRevokedError(e)) {
       reportFrontendException(e);
       if (useVault.getState().session) {
@@ -337,7 +381,7 @@ export class VaultCore {
     }
     if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
     reportFrontendException(e);
-    set({ error: this.errorMessage(e) });
+    if (options?.notify !== false) set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
     if (error instanceof v.ValiError)

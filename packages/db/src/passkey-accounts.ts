@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import * as v from "valibot";
-import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
+import { type Envelope, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { D1DeviceRepository } from "./device-accounts";
 import { users, sessions, passkeys } from "./schema";
 
@@ -14,12 +14,28 @@ export type Credential = Pick<
 };
 
 export class D1PasskeyRepository extends D1DeviceRepository {
+  async updateDisplayName(userId: string, encryptedDisplayName: Envelope) {
+    const result = await this.db
+      .update(users)
+      .set({ encryptedDisplayName })
+      .where(and(eq(users.id, userId), this.authorized(userId)))
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
+    return result.meta.changes === 1;
+  }
   passkey(id: string) {
     return this.db.select().from(passkeys).where(eq(passkeys.id, id)).get();
   }
   passkeyIds(userId: string) {
     return this.db
       .select({ id: passkeys.id })
+      .from(passkeys)
+      .where(eq(passkeys.userId, userId))
+      .all();
+  }
+  passkeyCredentials(userId: string) {
+    return this.db
+      .select({ id: passkeys.id, transports: passkeys.transports })
       .from(passkeys)
       .where(eq(passkeys.userId, userId))
       .all();

@@ -46,14 +46,15 @@ export class VaultSyncTransport {
     vaultId: string,
     version: number,
     store: LocalStore = this.runtime.requireStore(),
-  ) => {
+  ): Promise<Set<string>> => {
     const accountEpoch = this.runtime.accountGeneration;
+    const upgradedIds = new Set<string>();
     const upgrade = this.runtime.writes
       .catch(() => {})
       .then(async () => {
         const epoch = this.runtime.generation;
-        for (const queued of await store.queue.toArray()) {
-          if (queued.item.vaultId !== vaultId || queued.item.keyVersion === version) continue;
+        for (const queued of await store.queueByVault(vaultId)) {
+          if (queued.item.keyVersion === version) continue;
           if (queued.item.keyVersion > version)
             throw new Error("鍵バージョンの巻き戻しを検出しました");
           await this.actions().validateIncomingItem(queued.item);
@@ -67,11 +68,13 @@ export class VaultSyncTransport {
           if (accountEpoch !== this.runtime.accountGeneration)
             throw new Error("保管庫はロックされています");
           await store.save(item);
+          upgradedIds.add(queued.item.id);
         }
         return;
       });
     this.runtime.writes = upgrade.catch(() => {});
     await upgrade;
+    return upgradedIds;
   };
 
   uploadPendingAttachment = async (
@@ -124,31 +127,36 @@ export class VaultSyncTransport {
     currentVaultId: string,
     workspaces: Workspace[],
     pull: boolean,
-  ) => {
+  ): Promise<Set<string>> => {
     const store = this.runtime.requireStore();
     const shared = workspaces.find((w) => w.id === vaultId && w.access && !w.revoked);
-    if (vaultId !== requireValue(this.actions().personalVault()).id && !shared) return;
+    if (vaultId !== requireValue(this.actions().personalVault()).id && !shared) return new Set();
     const version = shared
       ? (shared.keyVersion ?? 1)
       : requireValue(this.actions().personalVault()).keyVersion;
     const writable = shared?.role !== "viewer";
-    if (writable) await this.prepareWrites(store, vaultId, version);
-    await synchronize(
+    const changedIds = writable
+      ? await this.prepareWrites(store, vaultId, version)
+      : new Set<string>();
+    const synced = await synchronize(
       store,
       this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
       vaultId,
       this.validateSyncItem,
     );
+    for (const id of synced.changedIds) changedIds.add(id);
+    return changedIds;
   };
 
   private async prepareWrites(store: LocalStore, vaultId: string, version: number) {
-    await this.upgradeQueuedItems(vaultId, version, store);
+    const changedIds = await this.upgradeQueuedItems(vaultId, version, store);
     for (const row of await store.attachments
       .where("uploaded")
       .equals(0)
       .filter((r) => r.asset.vaultId === vaultId)
       .toArray())
       await this.uploadPendingAttachment(row, vaultId, version, store);
+    return changedIds;
   }
 
   private workspaceTransport(

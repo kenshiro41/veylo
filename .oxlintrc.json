@@ -110,6 +110,7 @@
     "typescript/no-non-null-assertion": "error",
     "typescript/consistent-return": "off",
     "typescript/no-unnecessary-condition": "error",
+    "typescript/no-deprecated": "error",
     "typescript/switch-exhaustiveness-check": "error",
     "unicorn/no-useless-undefined": "error",
     "import/no-cycle": "error",
@@ -143,6 +144,18 @@
     ]
   },
   "overrides": [
+    {
+      "files": ["tests/fixtures/cloudflare.ts"],
+      "rules": {
+        "typescript/no-deprecated": "off"
+      }
+    },
+    {
+      "files": ["apps/web/storybook/preview.tsx"],
+      "rules": {
+        "import/no-unassigned-import": "off"
+      }
+    },
     {
       "files": ["**/*.test.*", "**/*.spec.*", "**/tests/**"],
       "rules": {
@@ -289,6 +302,12 @@
       "excludeFiles": ["apps/web/src/routes/**"],
       "rules": {
         "unicorn/filename-case": "error"
+      }
+    },
+    {
+      "files": ["packages/storage/src/revisions.ts"],
+      "rules": {
+        "unicorn/no-array-reverse": "off"
       }
     }
   ]

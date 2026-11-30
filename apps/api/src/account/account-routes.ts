@@ -1,7 +1,12 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { requireValue } from "@veylo/shared";
-import { keysUpdateSchema } from "@veylo/shared/requests";
+import {
+  accountDisplayNameUpdateSchema,
+  keysFenceSchema,
+  keysUpdateSchema,
+} from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, cookie, recent } from "../context";
 import { updateAccountKeys } from "./key-update";
 
@@ -17,6 +22,24 @@ accountRoutes.post("/api/keys", async (c) => {
   const input = v.parse(keysUpdateSchema, await c.req.json());
   const db = accounts(c, true);
   return c.json(await updateAccountKeys(db, currentSession(c), input));
+});
+
+accountRoutes.post("/api/account/display-name", async (c) => {
+  const { expectedUserId, encryptedDisplayName } = v.parse(
+    accountDisplayNameUpdateSchema,
+    await c.req.json(),
+  );
+  const session = currentSession(c);
+  if (expectedUserId !== session.userId)
+    throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  await accounts(c).updateDisplayName(session.userId, encryptedDisplayName);
+  return c.json({ ok: true });
+});
+
+accountRoutes.post("/api/keys/fence", async (c) => {
+  const input = v.parse(keysFenceSchema, await c.req.json());
+  const row = await accounts(c).fenceKeyVersion(currentSession(c).userId, input.baseVersion);
+  return c.json({ bundle: requireValue(row).bundle, version: requireValue(row).bundleVersion });
 });
 
 accountRoutes.get("/api/sessions", async (c) =>

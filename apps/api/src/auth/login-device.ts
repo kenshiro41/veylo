@@ -146,8 +146,11 @@ export async function persistLoginDevice(params: {
 }) {
   const { c, userId, deviceId, reusable, entries, verifiedKeys } = params;
   if (!reusable?.device) return createPendingDevice({ c, userId, deviceId, verifiedKeys, entries });
-  if (!reusable.device.signPublicKey)
-    await accounts(c).enrollDeviceKey(userId, reusable.device.id, verifiedKeys);
+  if (
+    !reusable.device.signPublicKey &&
+    !(await accounts(c).enrollDeviceKey(userId, reusable.device.id, verifiedKeys))
+  )
+    throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
   promoteDeviceCookieToken(c, userId, reusable.token, entries);
   return reusable.device;
 }

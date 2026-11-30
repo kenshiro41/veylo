@@ -1,6 +1,25 @@
 import * as v from "valibot";
 import { checkedObject } from "./validation";
 
+export const DEFAULT_ACCOUNT_DISPLAY_NAME = "Veylo アカウント";
+export const MAX_ACCOUNT_DISPLAY_NAME_LENGTH = 64;
+// 64 UTF-16 code units -> max 192 UTF-8 bytes (or 256 bytes for 64x4-byte upper bound)
+// + 16-byte AES-GCM tag -> max 272 bytes -> 363 base64url chars (364 upper bound).
+// Min 1 UTF-8 byte + 16-byte AES-GCM tag = 17 bytes -> 23 base64url chars.
+export const MIN_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH = 23;
+export const MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH = 364;
+
+const forbiddenDisplayNamePattern = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
+const hasForbiddenDisplayNameChar = (value: string) => forbiddenDisplayNamePattern.test(value);
+
+export const accountDisplayNameSchema = v.pipe(
+  v.string(),
+  v.check((value) => !hasForbiddenDisplayNameChar(value), "ユーザー名に制御文字は使用できません"),
+  v.trim(),
+  v.minLength(1, "ユーザー名を入力してください"),
+  v.maxLength(MAX_ACCOUNT_DISPLAY_NAME_LENGTH, "ユーザー名は64文字以内にしてください"),
+);
+
 export const idSchema = v.pipe(
   v.string(),
   v.regex(
@@ -15,12 +34,25 @@ export const b64 = v.pipe(
   v.regex(/^[A-Za-z0-9_-]+$/),
 );
 
-export const envelopeSchema = checkedObject({
+const envelopeBaseEntries = {
   v: v.literal(1),
   iv: v.pipe(b64, v.length(16)),
+};
+
+export const envelopeSchema = checkedObject({
+  ...envelopeBaseEntries,
   data: b64,
 });
 export type Envelope = v.InferOutput<typeof envelopeSchema>;
+
+export const accountDisplayNameEnvelopeSchema = checkedObject({
+  ...envelopeBaseEntries,
+  data: v.pipe(
+    b64,
+    v.minLength(MIN_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH),
+    v.maxLength(MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH),
+  ),
+});
 
 export const credentialIdSchema = v.pipe(
   v.string(),

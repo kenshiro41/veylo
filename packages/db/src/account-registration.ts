@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { type DrizzleD1Database } from "drizzle-orm/d1";
-import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
+import { type DeviceKeyGrant, type Envelope, type KeyBundle } from "@veylo/shared";
 import { type Credential } from "./passkey-accounts";
 import { users, devices, sessions, passkeys, vaultKeys, vaults, deviceKeyGrants } from "./schema";
 
@@ -19,6 +19,7 @@ export type RegisterInput = {
   previousSessionHash?: string;
   expiresAt: number;
   credential: Credential;
+  encryptedDisplayName?: Envelope;
 };
 function registerUserRow(input: RegisterInput, now: number) {
   return {
@@ -27,6 +28,7 @@ function registerUserRow(input: RegisterInput, now: number) {
     createdAt: now,
     recoveryPublicKey: input.recoveryPublicKey ?? null,
     accessKeyVersion: input.accessKeyVersion ?? 1,
+    encryptedDisplayName: input.encryptedDisplayName ?? null,
   };
 }
 function registerDeviceRow(input: RegisterInput, now: number) {

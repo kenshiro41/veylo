@@ -242,6 +242,52 @@ it("broadcasts pending notifications only to authorized approved sockets and out
   expect(pendingOther.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
 });
 
+it("continues broadcasting when expired, pending, and unauthorized sockets throw on close", async () => {
+  const expired = makeSocket("approved", "expired", approvedDeviceId, Date.now() - 10);
+  const pendingBroken = makeSocket("pending", "pending-broken");
+  const pendingHealthy = makeSocket("pending", "pending-healthy");
+  const revokedId = crypto.randomUUID();
+  const revoked = makeSocket("approved", "revoked", revokedId);
+  const signedOut = makeSocket("approved", "signed-out");
+  const approvedHealthy = makeSocket("approved", "healthy");
+  for (const socket of [expired, pendingBroken, revoked, signedOut]) {
+    socket.close.mockImplementation(() => {
+      throw new Error("Broken socket");
+    });
+  }
+  approvedSessions.mockResolvedValueOnce([{ id: "healthy" }]);
+  revokedDeviceIds.mockResolvedValueOnce([revokedId]);
+  hasPendingDevices.mockResolvedValueOnce(false);
+  const room = createRoom([
+    expired,
+    pendingBroken,
+    pendingHealthy,
+    revoked,
+    signedOut,
+    approvedHealthy,
+  ]);
+  const response = await room.fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({ userId, event: "approved", targetDeviceId: pendingDeviceId }),
+  });
+  expect(response.status).toBe(204);
+  expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+  expect(pendingBroken.close).toHaveBeenCalledWith(1000, "APPROVED");
+  expect(revoked.close).toHaveBeenCalledWith(1008, "DEVICE_REVOKED");
+  expect(signedOut.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+  expect(parseDeviceMsg(pendingHealthy.send.mock.calls[0][0])).toEqual({
+    type: "approval",
+    status: "approved",
+  });
+  expect(pendingHealthy.close).toHaveBeenCalledWith(1000, "APPROVED");
+  expect(parseDeviceMsg(approvedHealthy.send.mock.calls[0][0])).toEqual({
+    type: "devices",
+    hasPending: false,
+  });
+});
+
 it("handles ping status checks, rejection/approval transitions, rate limiting, and invalid messages", async () => {
   const approved = makeSocket("approved", "app-1");
   const pending = makeSocket("pending", "pend-1", pendingDeviceId);

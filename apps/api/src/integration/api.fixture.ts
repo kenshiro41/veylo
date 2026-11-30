@@ -102,6 +102,10 @@ const beforeEachFixture2 = () => {
     keyFingerprint: null,
   });
   accounts.listPasskeys.mockResolvedValue([]);
+  accounts.passkeyCredentials.mockResolvedValue([
+    { id: "credential-id", transports: ["internal"] },
+  ]);
+  accounts.enrollDeviceKey.mockResolvedValue(true);
   accounts.startPasskeySession.mockResolvedValue(true);
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });

@@ -26,13 +26,16 @@ import {
   workspaceSchema,
 } from "@veylo/shared";
 import type {
+  AccountDisplayNameUpdateBody,
   ApproveBody,
   AuthVerifyBody,
   ClaimGrantBody,
   InvitationTokenBody,
+  KeysFenceBody,
   KeysUpdateBody,
   LoginOptionsBody,
   PasskeyAddBody,
+  PasskeyOptionsBody,
   PasskeyUnlockBody,
   RecoverVerifyBody,
   RegisterOptionsBody,
@@ -49,9 +52,25 @@ import type {
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
-import { ApiError, get, request, setTurnstileHandler } from "./transport";
+import {
+  ApiError,
+  get,
+  isTurnstileFailure,
+  request,
+  type RequestOptions,
+  setTurnstileHandler,
+  type TurnstileWait,
+  TurnstileWaitError,
+} from "./transport";
 
-export { ApiError, setTurnstileHandler };
+export {
+  ApiError,
+  isTurnstileFailure,
+  type RequestOptions,
+  setTurnstileHandler,
+  type TurnstileWait,
+  TurnstileWaitError,
+};
 
 export const api = {
   v1: {
@@ -63,8 +82,8 @@ export const api = {
       status: async (signal?: AbortSignal) => {
         await get("/turnstile/status", signal);
       },
-      verify: async (body: TurnstileVerifyBody) => {
-        await request("/turnstile/verify", body);
+      verify: async (body: TurnstileVerifyBody, signal?: AbortSignal) => {
+        await request("/turnstile/verify", body, "POST", signal);
       },
     },
     auth: {
@@ -75,10 +94,13 @@ export const api = {
           v.parse(sessionSchema, await request("/auth/login/verify", body)),
       },
       register: {
-        options: async (body: RegisterOptionsBody) =>
-          v.parse(registerOptionsResponseSchema, await request("/auth/register/options", body)),
-        verify: async (body: RegisterVerifyBody) =>
-          v.parse(sessionSchema, await request("/auth/register/verify", body)),
+        options: async (body: RegisterOptionsBody, signal?: AbortSignal) =>
+          v.parse(
+            registerOptionsResponseSchema,
+            await request("/auth/register/options", body, "POST", signal),
+          ),
+        verify: async (body: RegisterVerifyBody, wait?: RequestOptions) =>
+          v.parse(sessionSchema, await request("/auth/register/verify", body, "POST", wait)),
       },
       reauth: {
         options: async () =>
@@ -90,8 +112,8 @@ export const api = {
       passkeys: {
         list: async (signal?: AbortSignal) =>
           v.parse(accountPasskeysSchema, await get("/auth/passkeys", signal)),
-        options: async () =>
-          v.parse(registrationOptionsSchema, await request("/auth/passkeys/options", {})),
+        options: async (body: PasskeyOptionsBody) =>
+          v.parse(registrationOptionsSchema, await request("/auth/passkeys/options", body)),
         verify: async (body: PasskeyAddBody) => {
           await request("/auth/passkeys/verify", body);
         },
@@ -105,6 +127,11 @@ export const api = {
       },
     },
     account: {
+      displayName: {
+        update: async (body: AccountDisplayNameUpdateBody) => {
+          await request("/account/display-name", body);
+        },
+      },
       recoveryKey: {
         options: async () =>
           v.parse(deviceChallengeSchema, await request("/account/recovery-key/options", {})),
@@ -115,8 +142,10 @@ export const api = {
     },
     keys: {
       get: async (signal?: AbortSignal) => v.parse(keyResponseSchema, await get("/keys", signal)),
-      update: async (body: KeysUpdateBody) =>
-        v.parse(keyVersionSchema, await request("/keys", body)),
+      update: async (body: KeysUpdateBody, signal?: AbortSignal) =>
+        v.parse(keyVersionSchema, await request("/keys", body, "POST", signal)),
+      fence: async (body: KeysFenceBody, signal?: AbortSignal) =>
+        v.parse(keyResponseSchema, await request("/keys/fence", body, "POST", signal)),
     },
     devices: {
       list: async (signal?: AbortSignal) =>

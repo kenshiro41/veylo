@@ -1,10 +1,10 @@
 import { type QueryClient, QueryObserver } from "@tanstack/react-query";
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  listDevicesAndRememberRevocations,
-  useVault,
-  watchDevices,
-} from "@/application/vault.client";
+  deviceConnectionScope,
+  subscribeDeviceEvents,
+} from "@/application/lifecycle/device-connection.client";
+import { listDevicesAndRememberRevocations, useVault } from "@/application/vault.client";
 import { queryKeys } from "@/ui/query-client";
 import { type Device } from "@veylo/shared";
 
@@ -13,52 +13,6 @@ type DeviceQuerySnapshot = {
   devices: Device[];
   isLoading: boolean;
 };
-
-function notificationScope(
-  isApprovedOpen: boolean,
-  session: ReturnType<typeof useVault.getState>["session"],
-) {
-  if (!session) return null;
-  if (isApprovedOpen) return `approved:${session.userId}:${session.deviceId}`;
-  return !session.approved ? `pending:${session.userId}:${session.deviceId}` : null;
-}
-
-function handleDeviceNotification({
-  event,
-  scope,
-  userId,
-  deviceId,
-  queryClient,
-  setFetchScope,
-}: {
-  event: { hasPending: boolean; live: boolean };
-  scope: string;
-  userId: string;
-  deviceId: string;
-  queryClient: QueryClient;
-  setFetchScope: Dispatch<SetStateAction<string | null>>;
-}) {
-  if (event.hasPending) {
-    setFetchScope((current) => {
-      if (current === scope || event.live)
-        queryClient
-          .invalidateQueries({ queryKey: queryKeys.devices(userId, deviceId) })
-          .catch(() => {});
-      return scope;
-    });
-  } else {
-    setFetchScope((current) => (current === scope ? null : current));
-    queryClient.removeQueries({ queryKey: queryKeys.devices(userId, deviceId) });
-  }
-  if (event.live) {
-    queryClient
-      .invalidateQueries({
-        queryKey: queryKeys.deviceSettings(userId, deviceId),
-        refetchType: "active",
-      })
-      .catch(() => {});
-  }
-}
 
 function usePendingDevicesObserver(
   queryClient: QueryClient,
@@ -100,51 +54,73 @@ function usePendingDevicesObserver(
 
 export function useDeviceNotifications(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
-  const session = useVault((state) => state.session);
-  const isApprovedOpen = phase === "open" && Boolean(session?.approved);
-  const scope = notificationScope(isApprovedOpen, session);
+  const userId = useVault((state) => state.session?.userId);
+  const deviceId = useVault((state) => state.session?.deviceId);
+  const approved = useVault((state) => state.session?.approved);
+  const isApprovedOpen = phase === "open" && approved === true;
+  const scope = useVault(deviceConnectionScope);
   const [fetchScope, setFetchScope] = useState<string | null>(null);
+  // Consecutive socket events can arrive before React commits the new scope.
+  const fetchScopeRef = useRef<string | null>(null);
   const [modalScope, setModalScope] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!scope) return;
-    return watchDevices((event) => {
-      if (!isApprovedOpen || !session) return;
-      handleDeviceNotification({
-        event,
-        scope,
-        userId: session.userId,
-        deviceId: session.deviceId,
-        queryClient,
-        setFetchScope,
-      });
+    if (!isApprovedOpen || !scope || !userId || !deviceId) return;
+    return subscribeDeviceEvents((eventScope, event) => {
+      if (eventScope !== scope) return;
+      const queryKey = queryKeys.devices(userId, deviceId);
+      const currentScope = fetchScopeRef.current;
+      if (event.hasPending || currentScope === scope) {
+        const nextScope = event.hasPending ? scope : null;
+        fetchScopeRef.current = nextScope;
+        setFetchScope(nextScope);
+      }
+      if (event.hasPending) {
+        if (currentScope === scope || event.live)
+          queryClient.invalidateQueries({ queryKey }).catch(() => {});
+      } else {
+        queryClient.removeQueries({ queryKey });
+      }
+      if (event.live) {
+        queryClient
+          .invalidateQueries({
+            queryKey: queryKeys.deviceSettings(userId, deviceId),
+            refetchType: "active",
+          })
+          .catch(() => {});
+      }
     });
-  }, [scope, isApprovedOpen, session, queryClient]);
+  }, [scope, isApprovedOpen, userId, deviceId, queryClient]);
 
-  const activeScope = isApprovedOpen && scope && fetchScope === scope ? scope : null;
+  const activeScope = isApprovedOpen && fetchScope === scope ? scope : null;
   const { pendingDevices, isLoading } = usePendingDevicesObserver(
     queryClient,
     activeScope,
-    session?.userId,
-    session?.deviceId,
+    userId,
+    deviceId,
   );
 
+  const updateFetchScope = (next: string | null) => {
+    fetchScopeRef.current = next;
+    setFetchScope(next);
+  };
+
   const openModal = () => {
-    setFetchScope(scope);
+    updateFetchScope(scope);
     setModalScope(scope);
   };
 
   const closeModal = () => {
     setModalScope(null);
-    if (!pendingDevices.length && session) {
-      setFetchScope(null);
-      queryClient.removeQueries({ queryKey: queryKeys.devices(session.userId, session.deviceId) });
+    if (!pendingDevices.length && userId && deviceId) {
+      updateFetchScope(null);
+      queryClient.removeQueries({ queryKey: queryKeys.devices(userId, deviceId) });
     }
   };
 
   const reset = () => {
     setModalScope(null);
-    setFetchScope(null);
+    updateFetchScope(null);
   };
 
   return {

@@ -68,8 +68,15 @@
     {
       "idx": 9,
       "version": "6",
-      "when": 1795782600000,
-      "tag": "0009_key_projection_guard",
+      "when": 1795800000000,
+      "tag": "0009_account_display_name",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796040000000,
+      "tag": "0010_key_projection_guard",
       "breakpoints": true
     }
   ]

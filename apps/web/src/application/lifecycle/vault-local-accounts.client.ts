@@ -1,6 +1,9 @@
+import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
+import { loadDeviceTrust } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
+import { type KeyResponse } from "@veylo/shared";
 import {
   type LocalStore,
   accountStoreExists,
@@ -8,6 +11,68 @@ import {
   setActiveAccount,
   setPendingLogout,
 } from "@veylo/storage";
+
+function resolveStoredAccountKind(params: {
+  accountId?: string;
+  userId?: unknown;
+  keyVersion?: unknown;
+  pendingKeys?: KeyResponse;
+  registry: ReturnType<typeof readAccountRegistry>;
+}): "cloud" | "local" {
+  const registered = params.registry.accounts.find((entry) => entry.id === params.accountId);
+  const isCloud = Boolean(
+    params.userId || params.keyVersion || params.pendingKeys || registered?.kind === "cloud",
+  );
+  return isCloud ? "cloud" : "local";
+}
+
+async function loadAccountTrustSnapshot(
+  store: LocalStore,
+  accountId: string | undefined,
+  identity: Awaited<ReturnType<typeof loadDeviceIdentity>>,
+) {
+  const trust = accountId ? await loadDeviceTrust(store, accountId) : undefined;
+  return {
+    deviceRevoked: Boolean(identity && trust?.revoked.includes(identity.deviceId)),
+    ...(identity?.fingerprint ? { deviceFingerprint: identity.fingerprint } : {}),
+  };
+}
+
+export async function readStoredAccountSnapshot(
+  store: LocalStore,
+  loadPending: (store: LocalStore) => Promise<KeyResponse | undefined>,
+  pendingLogout: boolean,
+) {
+  const [bundle, pendingKeys, userIdMeta, keyVersionMeta, identity] = await Promise.all([
+    store.bundle(),
+    loadPending(store),
+    store.meta.get("userId"),
+    store.meta.get("keyVersion"),
+    loadDeviceIdentity(store),
+  ]);
+  const accountId =
+    typeof userIdMeta?.value === "string" ? userIdMeta.value : (bundle?.id ?? store.accountId);
+  const registry = readAccountRegistry();
+  const trustSnapshot = await loadAccountTrustSnapshot(store, accountId, identity);
+  const phase: "locked" | "setup" = bundle || pendingKeys ? "locked" : "setup";
+  return {
+    bundle,
+    pendingKeys,
+    accountId,
+    accountKind: resolveStoredAccountKind({
+      accountId,
+      userId: userIdMeta?.value,
+      keyVersion: keyVersionMeta?.value,
+      pendingKeys,
+      registry,
+    }),
+    ...trustSnapshot,
+    pendingLogout,
+    hasLocalVault: registry.accounts.some((entry) => entry.kind === "local"),
+    ...(pendingLogout ? { session: null } : {}),
+    phase,
+  };
+}
 
 const set = useVault.setState;
 
@@ -29,6 +94,8 @@ export class VaultLocalAccounts {
         pendingLogout: true,
         session: null,
         accountId: undefined,
+        accountKind: undefined,
+        deviceRevoked: false,
         bundle: undefined,
         pendingKeys: undefined,
         hasLocalVault,
@@ -58,7 +125,9 @@ export class VaultLocalAccounts {
       bundle: undefined,
       pendingKeys: undefined,
       accountId: undefined,
+      accountKind: undefined,
       deviceFingerprint: undefined,
+      deviceRevoked: false,
       session: null,
       pendingLogout: false,
       hasLocalVault,
@@ -86,11 +155,7 @@ export class VaultLocalAccounts {
     await this.runtime.initializing;
     if (useVault.getState().phase === "open") {
       window.dispatchEvent(new Event("veylo:flush"));
-      let pendingWrites: Promise<void>;
-      do {
-        pendingWrites = this.runtime.writes;
-        await pendingWrites.catch(() => {});
-      } while (pendingWrites !== this.runtime.writes);
+      await this.runtime.drainStorageWork();
       if (this.runtime.dirtyPages.size > 0 || useVault.getState().saveFailed)
         throw new Error(
           "この端末に保存できていない変更があります。保存を再試行してから閉じてください",
@@ -105,7 +170,9 @@ export class VaultLocalAccounts {
       bundle: undefined,
       pendingKeys: undefined,
       accountId: undefined,
+      accountKind: undefined,
       deviceFingerprint: undefined,
+      deviceRevoked: false,
       session: null,
       pendingLogout: false,
       hasLocalVault,

@@ -1,7 +1,23 @@
 import { test, expect, type Page } from "@playwright/test";
-import { api, createVault, human, passkey, register, registerFixtureHooks } from "./veylo.fixture";
+import {
+  api,
+  chooseLocalVault,
+  human,
+  passkey,
+  register,
+  registerFixtureHooks,
+} from "./veylo.fixture";
 
 registerFixtureHooks();
+
+async function createVaultWithoutReset(page: Page) {
+  await chooseLocalVault(page);
+  const recoveryKey = await page.getByTestId("recovery-key").innerText();
+  await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  await expect(page.locator(".bn-editor")).toBeVisible();
+  return recoveryKey;
+}
 
 async function getActiveAccountId(page: Page): Promise<string> {
   const id = await page.evaluate(() => {
@@ -41,7 +57,7 @@ async function dumpAccountItems(page: Page, accountId: string): Promise<string> 
 async function clickLogoutFromWorkspace(page: Page) {
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
-  await page.getByRole("button", { name: "ログアウト", exact: true }).click();
+  await page.getByRole("button", { name: "ログアウト（別アカウントへ切替）", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Veylo を使い始める", exact: true }),
   ).toBeVisible();
@@ -52,44 +68,53 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   context,
 }) => {
   // 1. Account A registration & sync with PRF passkey
-  const recA = await createVault(page);
+  await page.goto("/");
   const auth = await passkey(page, true);
+  const recA = await createVaultWithoutReset(page);
   await human(page);
   await register(page, recA);
   const idA = await getActiveAccountId(page);
 
   await page.getByLabel("ページタイトル").fill("アカウントAの秘密メモ");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
   // Preserve an offline edit & revision history on A right before logout
   await context.setOffline(true);
   await page.getByLabel("ページタイトル").fill("アカウントAのオフライン編集");
-  await page.waitForTimeout(300);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "オフライン",
+  );
+  await expect
+    .poll(async () => {
+      const dumped: unknown = JSON.parse(await dumpAccountItems(page, idA));
+      return Array.isArray(dumped) && Array.isArray(dumped[1]) ? dumped[1].length : 0;
+    })
+    .toBeGreaterThan(0);
   await context.setOffline(false);
 
   await clickLogoutFromWorkspace(page);
   expect((await api(page, "/me")).status).toBe(401);
 
-  const [{ credentialId: credIdA }, credA] = await (async () => {
-    const { credentials } = await auth.cdp.send("WebAuthn.getCredentials", {
-      authenticatorId: auth.authenticatorId,
-    });
-    return [credentials[0], credentials[0]];
-  })();
-  await auth.cdp.send("WebAuthn.removeCredential", {
+  const { credentials } = await auth.cdp.send("WebAuthn.getCredentials", {
     authenticatorId: auth.authenticatorId,
-    credentialId: credIdA,
   });
+  const credA = credentials[0];
+  for (const cred of credentials) {
+    await auth.cdp.send("WebAuthn.removeCredential", {
+      authenticatorId: auth.authenticatorId,
+      credentialId: cred.credentialId,
+    });
+  }
 
   // 2. Account B registration & sync in the same browser profile
-  const recB = await createVault(page);
+  const recB = await createVaultWithoutReset(page);
   await human(page);
   await register(page, recB);
   const idB = await getActiveAccountId(page);
   expect(idB).not.toBe(idA);
 
   await page.getByLabel("ページタイトル").fill("アカウントBの極秘ノート");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "アカウントA",
   );
@@ -119,7 +144,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
   await human(page);
   await page.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("アカウントAのオフライン編集");
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "アカウントB",
   );

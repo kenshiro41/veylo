@@ -14,7 +14,12 @@ import {
   workspaceRoleSchema,
   workspaceSchema,
 } from "./index";
-import { envelopeSchema, idSchema } from "./primitives";
+import {
+  accountDisplayNameEnvelopeSchema,
+  accountDisplayNameSchema,
+  envelopeSchema,
+  idSchema,
+} from "./primitives";
 import { checkedObject, checkedStrictObject } from "./validation";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
@@ -38,7 +43,10 @@ export const authVerifyBodySchema = <T>() =>
   checkedObject({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
 export type AuthVerifyBody = v.InferInput<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
 
-export const registerOptionsSchema = checkedObject({ bundleId: idSchema });
+export const registerOptionsSchema = checkedObject({
+  bundleId: idSchema,
+  displayName: v.optional(accountDisplayNameSchema),
+});
 export type RegisterOptionsBody = v.InferInput<typeof registerOptionsSchema>;
 
 export type SyncedKeyBundle = KeyBundle & {
@@ -64,6 +72,7 @@ export const registerVerifySchema = <T>() =>
     deviceProof: deviceProofSchema,
     recoveryPublicKey: recoveryPublicKeySchema,
     passkeyName: v.optional(passkeyNameSchema),
+    encryptedDisplayName: v.optional(accountDisplayNameEnvelopeSchema),
     deviceGrant: deviceKeyGrantSchema,
   });
 // Existing callers send a normalized KeyBundle. The server additionally
@@ -72,6 +81,19 @@ export type RegisterVerifyBody = Omit<
   v.InferInput<ReturnType<typeof registerVerifySchema<PasskeyResponse>>>,
   "bundle"
 > & { bundle: KeyBundle };
+
+export const passkeyOptionsBodySchema = checkedObject({
+  displayName: v.optional(accountDisplayNameSchema),
+  expectedUserId: idSchema,
+  expectedEncryptedDisplayName: v.nullable(accountDisplayNameEnvelopeSchema),
+});
+export type PasskeyOptionsBody = v.InferInput<typeof passkeyOptionsBodySchema>;
+
+export const accountDisplayNameUpdateSchema = checkedObject({
+  expectedUserId: idSchema,
+  encryptedDisplayName: accountDisplayNameEnvelopeSchema,
+});
+export type AccountDisplayNameUpdateBody = v.InferInput<typeof accountDisplayNameUpdateSchema>;
 
 export const passkeyAddBodySchema = <T>() =>
   checkedObject({
@@ -111,6 +133,11 @@ export const keysUpdateSchema = checkedStrictObject({
   grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(64))),
 });
 export type KeysUpdateBody = v.InferOutput<typeof keysUpdateSchema>;
+
+export const keysFenceSchema = checkedObject({
+  baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+export type KeysFenceBody = v.InferOutput<typeof keysFenceSchema>;
 
 export const approveBodySchema = checkedObject({
   targetKeyFingerprint: fingerprintSchema,

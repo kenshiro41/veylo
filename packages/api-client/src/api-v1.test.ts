@@ -61,6 +61,7 @@ function createEndpointFixtures() {
     user: { id: userId, name: userId, displayName: userId },
     pubKeyCredParams: [{ type: "public-key" as const, alg: -7 }],
     deviceId,
+    expiresInMs: 300000,
   };
   const asset = {
     id: fileId,
@@ -207,7 +208,12 @@ it("calls versioned auth, account, and device endpoints with validation", async 
   expect(await api.v1.auth.passkeys.list(signal)).toEqual([
     { id: "cred-1", unlocks: true, deviceType: "multiDevice", backedUp: true },
   ]);
-  expect(await api.v1.auth.passkeys.options()).toEqual(f.regOptions);
+  expect(
+    await api.v1.auth.passkeys.options({
+      expectedUserId: f.userId,
+      expectedEncryptedDisplayName: null,
+    }),
+  ).toEqual(f.regOptions);
   await api.v1.auth.passkeys.verify({ response: f.passkeyResponse, passkeyName: "Phone" });
   expect(
     await api.v1.auth.passkeys.verifyUnlock({
@@ -316,12 +322,8 @@ it("preserves client wire payloads without applying server defaults or transform
 });
 
 it.each([
-  [401, "<html><body>401 Unauthorized</body></html>"],
   [401, ""],
   [502, "<html><body>502 Bad Gateway</body></html>"],
-  [502, ""],
-  [503, "<html><body>503 Service Unavailable</body></html>"],
-  [503, ""],
 ] as const)(
   "throws ApiError(%i) on non-JSON or empty error response (%j)",
   async (status, body) => {

@@ -4,7 +4,7 @@ import {
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { VaultRuntime } from "@/application/vault-state.client";
+import { runtime } from "@/application/vault-runtime.client";
 export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
 export { reauthenticate } from "@/application/account/passkeys.client";
 export { generateRecoveryKey } from "@veylo/crypto";
@@ -18,7 +18,6 @@ import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
-const runtime = new VaultRuntime();
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
 const workspacesActions = new VaultWorkspaces(runtime, () => actions);
 const readingActions = new VaultReading(runtime, () => actions);
@@ -35,7 +34,7 @@ const actions: VaultActions = {
   initializeVault: lifecycleActions.initializeVault,
   openLocalAccount: lifecycleActions.openLocalAccount,
   closeLocalAccount: lifecycleActions.closeLocalAccount,
-  createVault: lifecycleActions.createVault,
+  createLocalVault: lifecycleActions.createLocalVault,
   createSyncedVault: lifecycleActions.createSyncedVault,
   openVault: lifecycleActions.openVault,
   openWithAccessKey: lifecycleActions.openWithAccessKey,
@@ -57,8 +56,15 @@ const actions: VaultActions = {
   assertPageIdentity: readingActions.assertPageIdentity,
   validateCandidatePage: readingActions.validateCandidatePage,
   validateIncomingItem: readingActions.validateIncomingItem,
+  assertKnownVaultId: readingActions.assertKnownVaultId,
   assertKnownVault: readingActions.assertKnownVault,
   refreshPage: readingActions.refreshPage,
+  evictIdlePageDocuments: readingActions.evictIdlePageDocuments,
+  ensurePageDocument: readingActions.ensurePageDocument,
+  recordLocalSave: readingActions.recordLocalSave,
+  recordLoadedVault: readingActions.recordLoadedVault,
+  recordImportedPages: readingActions.recordImportedPages,
+  cacheVerifiedNavigation: readingActions.cacheVerifiedNavigation,
   refresh: readingActions.refresh,
   save: pagesActions.save,
   updatePage: pagesActions.updatePage,
@@ -101,18 +107,21 @@ const actions: VaultActions = {
   recoverDevice: devicesActions.recoverDevice,
   registerRecoveryKey: devicesActions.registerRecoveryKey,
   migrateToPasskey: accountActions.migrateToPasskey,
+  migrateLegacyLocalVault: accountActions.migrateLegacyLocalVault,
   addPasskey: accountActions.addPasskey,
+  updateAccountDisplayName: accountActions.updateAccountDisplayName,
+  listLocalPasskeys: accountActions.listLocalPasskeys,
   revokePasskey: accountActions.revokePasskey,
   clearPendingPasskey: accountActions.clearPendingPasskey,
   refreshSession: accountActions.refreshSession,
   saveKeyBundle: accountActions.saveKeyBundle,
   pendingKeys: accountActions.pendingKeys,
   connectKeys: accountActions.connectKeys,
+  handleRemoteKeysUpdated: accountActions.handleRemoteKeysUpdated,
   checkApproval: accountActions.checkApproval,
   handlePendingApprovalOutcome: accountActions.handlePendingApprovalOutcome,
   verifyMaster: accountActions.verifyMaster,
   requireKeyChangeCloud: accountActions.requireKeyChangeCloud,
-  updatePassword: accountActions.updatePassword,
   backup: accountActions.backup,
   restore: accountActions.restore,
   disconnect: accountActions.disconnect,
@@ -143,11 +152,16 @@ const actions: VaultActions = {
   savedPage: coreActions.savedPage,
   failedSave: coreActions.failedSave,
   assertSaved: coreActions.assertSaved,
+  hasPageDocument: coreActions.hasPageDocument,
   pageDocument: coreActions.pageDocument,
   watchVault: coreActions.watchVault,
   watchDevices: coreActions.watchDevices,
   clearPages: coreActions.clearPages,
+  runLifecycleTransition: coreActions.runLifecycleTransition,
+  runTeardown: coreActions.runTeardown,
   acquireEditor: coreActions.acquireEditor,
+  holdsEditorLock: coreActions.holdsEditorLock,
+  retainEditor: coreActions.retainEditor,
   releaseEditor: coreActions.releaseEditor,
   personalVault: coreActions.personalVault,
   notesVault: coreActions.notesVault,
@@ -158,6 +172,8 @@ const actions: VaultActions = {
 };
 export const {
   markPageDirty,
+  hasPageDocument,
+  ensurePageDocument,
   pageDocument,
   watchVault,
   watchDevices,
@@ -168,8 +184,9 @@ export const {
   stopSharing,
   joinWorkspace,
   report,
+  errorMessage,
   initialize,
-  createVault,
+  createLocalVault,
   createSyncedVault,
   openVault,
   lockVault,
@@ -196,12 +213,14 @@ export const {
   recoverDevice,
   registerRecoveryKey,
   migrateToPasskey,
+  migrateLegacyLocalVault,
   addPasskey,
+  updateAccountDisplayName,
+  listLocalPasskeys,
   revokePasskey,
   connectKeys,
   checkApproval,
   verifyMaster,
-  updatePassword,
   backup,
   restore,
   history,
@@ -220,7 +239,10 @@ export const {
   closeLocalAccount,
 } = actions;
 
-export const estimateLocalBackupSize = () => estimateBackupSize(runtime.requireStore());
+export const estimateLocalBackupSize = () => {
+  const store = runtime.requireStore();
+  return runtime.trackStorageWork(async () => estimateBackupSize(store));
+};
 export const rotationRecipients = () => getRotationRecipients(runtime.requireStore());
 export const listDevicesAndRememberRevocations = (userId?: string, signal?: AbortSignal) =>
   listAccountDevices(runtime.requireStore(userId), userId, signal);
@@ -245,6 +267,7 @@ function handleLockChannelEvent(data: unknown) {
     "logout-start": () => actions.handleRemoteLogoutStart(accountId),
     logout: () => actions.handleRemoteLogout(accountId),
     "delete-local": () => actions.handleRemoteDeleteLocal(accountId),
+    "keys-updated": () => actions.handleRemoteKeysUpdated(accountId),
   };
   if (typeof payload.type === "string") {
     accountHandlers[payload.type]?.().catch(actions.report);

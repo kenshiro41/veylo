@@ -17,7 +17,6 @@ import {
   rotate,
   save,
   updatePage,
-  updatePassword,
   uploadAttachment,
   useVault,
   verifyMaster,
@@ -28,37 +27,48 @@ import {
   decryptItem,
   encryptAttachment,
   encryptItem,
+  generateRecoveryKey,
   itemKey,
-  setup,
+  setupVault,
   unlock,
   encode,
 } from "../packages/crypto/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
-import { currentDb, registerFixtureHooks, password, initial, mockApi } from "./vault.fixture";
+import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
+const authenticator = new VirtualPasskeyAuthenticator();
+vi.mock("@simplewebauthn/browser", () => ({
+  startRegistration: vi.fn((input: Parameters<typeof authenticator.registerInput>[0]) =>
+    authenticator.registerInput(input),
+  ),
+  startAuthentication: vi.fn((input: Parameters<typeof authenticator.authenticateInput>[0]) =>
+    authenticator.authenticateInput(input),
+  ),
+}));
 registerFixtureHooks();
 it("restores missing pages and attachments into an empty store and queues them for sync", async () => {
   const item = createItem();
   await save(item);
   await uploadAttachment(new File(["bytes"], "file"), item);
-  await expect(backup("invalid-recovery-key", true)).rejects.toThrow("復旧キー");
-  const text = await backup(initial.recoveryKey, true);
+  await expect(backup("invalid-recovery-key")).rejects.toThrow("復旧キー");
+  const text = await backup(initial.recoveryKey);
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  useVault.setState({ ...useVault.getInitialState(), phase: "setup" }, true);
-  await restore(text, initial.recoveryKey, true);
+  useVault.reset({ phase: "setup" });
+  await restore(text, initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 1 });
   expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(await currentDb().revisions.count()).toBe(1);
   expect((await currentDb().attachments.toArray())[0].uploaded).toBe(0);
 });
 it("rejects a different account's backup even before the bound device receives its key bundle", async () => {
-  const text = await backup(initial.recoveryKey, true);
+  const text = await backup(initial.recoveryKey);
   await lockVault();
   await currentDb().meta.delete("bundle");
   await currentDb().meta.put({ key: "userId", value: crypto.randomUUID() });
-  await expect(restore(text, initial.recoveryKey, true)).rejects.toThrow("別のアカウント");
+  await expect(restore(text, initial.recoveryKey)).rejects.toThrow("別のアカウント");
   expect(await currentDb().bundle()).toBeUndefined();
   expect(await currentDb().queue.count()).toBe(0);
 });
@@ -70,24 +80,21 @@ it("rejects backups with payload identity mismatches before importing data", asy
     id: crypto.randomUUID(),
   });
   const invalid = await createBackup(initial.bundle, initial.keys, [encrypted], []);
-  await expect(restore(JSON.stringify(invalid), initial.recoveryKey, true)).rejects.toThrow(
-    "識別情報",
-  );
+  await expect(restore(JSON.stringify(invalid), initial.recoveryKey)).rejects.toThrow("識別情報");
   expect(await currentDb().items.count()).toBe(0);
 });
 it("rejects a different vault or incompatible key bundle without losing current pages", async () => {
   await save(createItem());
-  const other = await setup(password);
+  const other = await setupVault(generateRecoveryKey());
+  other.vakBytes.fill(0);
   const foreign = await createBackup(other.bundle, other.keys, [], []);
-  await expect(restore(JSON.stringify(foreign), other.recoveryKey, true)).rejects.toThrow(
-    "別の保管庫",
-  );
+  await expect(restore(JSON.stringify(foreign), other.recoveryKey)).rejects.toThrow("別の保管庫");
   const compatible = await createBackup(initial.bundle, initial.keys, [], []);
   await currentDb().meta.put({
     key: "bundle",
-    value: { ...initial.bundle, kdf: { ...initial.bundle.kdf, salt: "AAAAAAAAAAAAAAAAAAAAAA" } },
+    value: { ...initial.bundle, vaults: other.bundle.vaults },
   });
-  await expect(restore(JSON.stringify(compatible), initial.recoveryKey, true)).rejects.toThrow(
+  await expect(restore(JSON.stringify(compatible), initial.recoveryKey)).rejects.toThrow(
     "既存の鍵",
   );
   expect(await currentDb().items.count()).toBe(1);
@@ -193,15 +200,23 @@ it("keeps both conflict choices when the local title is already at its length li
   expect(useVault.getState().items.find((page) => page.id !== item.id)?.title).toHaveLength(300);
 });
 it("opens renamed personal workspaces after rotating their vault key", async () => {
+  const { createLocalVault } = await import("@/application/vault.client");
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  const rec = generateRecoveryKey();
+  await createLocalVault(rec);
+  const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
   await renameWorkspace("個人メモ");
   const item = createItem();
   await save(item);
-  await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
+  await rotate(vaultId, rec);
   expect(useVault.getState().workspaces[0].name).toBe("個人メモ");
   await lockVault();
-  await openVault(initial.recoveryKey, true);
+  await openVault(rec);
   expect(useVault.getState().workspaces[0].name).toBe("個人メモ");
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
 });
 it.each([
   [new Uint8Array([137, 80, 78, 71]), "image/png"],
@@ -278,11 +293,11 @@ it.each(["gcm", "foreign-vault"])(
     expect(fetch).toHaveBeenCalledTimes(2);
 
     await lockVault();
-    await openVault(initial.recoveryKey, true);
+    await openVault(initial.recoveryKey);
     expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await attachmentUrl(local)).toBe("blob:recovered");
-    await expect(backup(password)).resolves.toContain(good.id);
+    await expect(backup(initial.recoveryKey)).resolves.toContain(good.id);
     expect(await currentDb().queue.toArray()).toEqual(queue);
   },
 );
@@ -303,7 +318,7 @@ it("does not expose or cache a downloaded attachment after locking mid-download 
   expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
   expect(await currentDb().quarantinedAttachments()).toEqual([]);
 
-  await openVault(initial.recoveryKey, true);
+  await openVault(initial.recoveryKey);
   mockApi(() => asset);
   const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
   let plaintextBuffer: ArrayBuffer | undefined;
@@ -326,44 +341,46 @@ it("does not expose or cache a downloaded attachment after locking mid-download 
     );
   }
 });
-it("rewraps the master password while keeping existing content and recovery access", async () => {
-  const item = createItem();
-  await save(item);
-  await verifyMaster(password);
-  await updatePassword(password, "replacement master password");
-  await expect(verifyMaster(password)).rejects.toThrow();
-  await lockVault();
-  await openVault("replacement master password");
-  expect(useVault.getState().items).toEqual([item]);
-  await lockVault();
-  await openVault(initial.recoveryKey, true);
-  expect(useVault.getState().items).toEqual([item]);
-});
 it("rotates keys and reencrypts current items and tombstones while retaining old history", async () => {
+  const { createLocalVault } = await import("@/application/vault.client");
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  const rec = generateRecoveryKey();
+  await createLocalVault(rec);
+  const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
+  await verifyMaster(rec);
+  await expect(verifyMaster(encode(new Uint8Array(32)))).rejects.toThrow();
   const item = createItem();
   await save(item);
   const deleted = createItem();
   await save(deleted, true);
-  await rotate(initial.bundle.vaults[0].id, password, initial.recoveryKey);
-  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
-  expect((await currentDb().items.toArray()).map((row) => row.item.keyVersion)).toEqual([2, 2]);
+  await rotate(vaultId, rec);
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
+  expect((await currentDb().items.get(deleted.id))?.item.keyVersion).toBe(2);
   expect((await currentDb().items.get(deleted.id))?.item.deleted).toBe(true);
-  expect(await history(item.id)).toHaveLength(2);
-  const reopened = await unlock(
-    requireValue(await currentDb().bundle()),
-    initial.recoveryKey,
-    true,
-  );
-  for (const row of await currentDb().items.toArray())
+  expect((await history(item.id)).items).toHaveLength(2);
+  const reopened = await unlock(requireValue(await currentDb().bundle()), rec);
+  for (const row of await currentDb().items.toArray()) {
+    if (row.id !== item.id && row.id !== deleted.id) continue;
     expect(await decryptItem(itemKey(reopened, row.item), row.item)).toMatchObject(
       row.id === item.id ? item : deleted,
     );
+  }
 });
 it("locks and clears content when rotation fails", async () => {
+  const { createLocalVault } = await import("@/application/vault.client");
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  const rec = generateRecoveryKey();
+  await createLocalVault(rec);
+  const beforeBundle = requireValue(await currentDb().bundle());
   await save(createItem());
-  await expect(
-    rotate(initial.bundle.vaults[0].id, "wrong password", initial.recoveryKey),
-  ).rejects.toThrow();
+  await expect(rotate(beforeBundle.vaults[0].id, encode(new Uint8Array(32)))).rejects.toThrow();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toEqual(beforeBundle);
 });

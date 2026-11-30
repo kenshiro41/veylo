@@ -4,27 +4,29 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 
 ## 脅威モデル
 
-- **保護対象**: サーバー・R2・D1・ローカル永続ストアの内容を取得しても、本文の復号には保管庫で設定したパスキーの PRF、マスターパスワード、または復旧キーが必要です。
+- **保護対象**: サーバー・R2・D1・ローカル永続ストアの内容を取得しても、本文の復号には保管庫で設定したパスキーの PRF（または承認済み端末鍵共有）、あるいは復旧キーが必要です。
 - **サーバーから見える情報**: 暗号文、ラップ済み鍵、Passkey 公開鍵、同期・認証メタデータ。ID、Vault 種別、サイズ、更新日時、削除状態、端末情報、アクセス頻度は秘匿対象外です。
 - **保護対象外**: 解除中の同一オリジン JavaScript、侵害されたブラウザ・拡張機能・OS、メモリや画面を読める攻撃者。悪意あるアプリ配信サーバーによる新しい JavaScript の配布も Web アプリの E2EE 自体では防げません。
 
 ## 暗号形式 v1
 
-| 用途          | 方式                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------- |
-| KEK           | Argon2id、salt 16 bytes、memory 65536 KiB、iterations 3、parallelism 1、出力 32 bytes |
-| VMK           | `notes` Vault 用に CSPRNG で生成した 32 bytes                                         |
-| Item Key      | リビジョンごとに新しく生成する 32 bytes                                               |
-| 暗号 / ラップ | AES-256-GCM、IV 12 bytes、tag 128 bits、用途別 AAD                                    |
-| 復旧キー      | CSPRNG 32 bytes、base64url。独立した鍵で VMK をラップ                                 |
+| 用途          | 方式                                                                                            |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| VAK           | 保管庫単位の CSPRNG 256-bit 鍵（現行・過去 VMK をラップ。PRF HKDF / 復旧キー / Grant で保護）   |
+| Passkey / KEK | WebAuthn PRF 32 bytes から用途別 info 付きの HKDF-SHA-256 で AES-256-GCM ラップ鍵を導出         |
+| VMK           | `notes` Vault 用に CSPRNG で生成した 32 bytes                                                   |
+| Item Key      | リビジョンごとに新しく生成する 32 bytes                                                         |
+| 暗号 / ラップ | AES-256-GCM、IV 12 bytes、tag 128 bits、用途別 AAD                                              |
+| 復旧キー      | CSPRNG 32 bytes、base64url。独立した鍵で VAK（および旧データの VMK）をラップ                    |
+| 旧形式読込    | 旧 `kdf !== null` 保管庫・バックアップは 256-bit 復旧キー経由の一度きりの移行・復元でのみ読込可 |
 
 ### エンベロープ・AAD・圧縮・メモリ管理
 
 - **暗号 envelope**: `{v:1, iv, data}`（`data` は GCM tag を含む）。IV は毎回新しく生成し、ラップと本文を別の用途へ束縛します。
 - **AAD**: JSON 配列で順序を固定し、`veylo` / 形式バージョン / 用途 / Vault・Item ID / revision / 鍵バージョン / 更新日時 / tombstone を結合します。VMK ラップでは鍵束 ID・Vault ID・バージョン・`master` / `recovery` を結合します。
 - **圧縮**: Item 本文は 256 bytes 以上かつ縮小する場合のみ暗号化前に `[0x00, 0x01]` フレーミングで bounded deflate 圧縮します。復号時は AES-GCM タグと AAD の検証成功後に限定して上限 4 MiB のストリーミング展開（`MAX_ITEM_PLAINTEXT_BYTES`、超過・破損時は `SyntaxError` で拒否し平文バッファをゼロ化）を行います。脅威モデル上暗号文長は秘匿対象外であり、圧縮対象は単一ページの暗号化アイテム内かつ信頼された利用者 / 同一保管庫入力のみに限定して攻撃者間の圧縮オラクル（選択平文と同居秘密の混在）を避けます。
-- **メモリ上の鍵**: VMK と KEK は非 extractable な `CryptoKey` として保持します。raw key の一時 `Uint8Array` は使用後にゼロ化し、ロック時に参照と復号済み UI を破棄します（JavaScript の文字列や GC に対する確実なメモリ消去は保証できません）。
-- **パスワード変更と VMK ローテーションの違い**: マスターパスワード変更（通常・復旧キー経由とも）は新 salt と新 KEK で現行・過去 VMK を再ラップし、本文は再暗号化しません。VMK ローテーションは新 VMK を生成して現行メモ Vault の全アイテムを再暗号化します。過去 VMK は暗号化履歴・既存添付・オフライン端末のためにラップ状態で保持するため、取得済み過去データへのアクセスを消す操作ではありません。
+- **メモリ上の鍵**: VMK と VAK 用一時封印鍵は非 extractable な `CryptoKey` として保持します。raw key・生 PRF の一時 `Uint8Array` は失敗経路を含めて使用後にゼロ化し、ロック時に参照・`sealedVak`・復号済み UI を破棄します（JavaScript の文字列や GC に対する確実なメモリ消去は保証できません）。
+- **VMK ローテーションと過去鍵保持**: VMK ローテーションは新 VAK と新 VMK を生成して現行メモ Vault の全アイテムを再暗号化します。過去 VMK は暗号化履歴・既存添付・オフライン端末のためにラップ状態で保持するため、取得済み過去データへのアクセスを消す操作ではありません。
 
 ### 鍵ローテーションの実装経路とデータの鍵依存関係
 
@@ -34,9 +36,9 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 
 1. **同期保管庫（`passkeyAccess`）の VAK + 個人 `notes` VMK ローテーション**
    - **UI → クライアント**: `RotationSettings`（`apps/web/src/ui/settings/rotation-settings.client.tsx`）→ `VaultLifecycle.rotate` → `VaultRotation.publishSyncedRotation`（`apps/web/src/application/lifecycle/vault-rotation.client.ts`）→ `rotateVaultWithNewAccessKey` / `rewrapVaults`（`packages/crypto/src/vault-access.ts`, `vault-helpers.ts`）。実行前に進行中の `syncDone` と `writes` を待機し、`requireKeyChangeCloud`（`passkeyAccess` 保管庫のオフライン単独実行を拒否）と `assertPasskey(true)` で再認証します。`rotateVaultWithNewAccessKey` は新しい 256-bit `VAK`（`passkeyAccess.keyVersion + 1`）と新しい個人 `notes` `VMK`（`vault.keyVersion + 1`）を同時に生成し、現行・`previous` を含む全 Vault の `master` ラップを新 `VAK` で再ラップします（`recovery` ラップは不変のまま `preservesRecoveryKeys` で保護）。現在の認証器に PRF があればその 1 件のみを新 `credentials` へ残し、`unlockWithAccessKey` で復号可能性を事前検証した後、`createGrantsForDevices`（`apps/web/src/application/devices/device-identity.client.ts`）で全 `approved` 端末向けの新世代署名付き `DeviceKeyGrant` を生成して `POST /api/keys` へ送信します。
-   - **サーバー → D1**: `POST /api/keys`（`apps/api/src/account/account-routes.ts`）は `bundleVersion` CAS、`validKeyBundleTransition`（`preservesPasskeyAccess` / `preservesRecoveryKeys` / `n.keyVersion <= v.keyVersion + 1`）、`validateNextAccessKeyUpdate`（`nextAccessKeyVersion === currentAkv + 1`）、および全鍵登録済み `approved` 端末の署名付き Grant を検証します。`D1AccountRepository.updateKeys`（`packages/db/src/accounts.ts`）の単一 D1 バッチで `users.bundle` / `bundle_version` / `access_key_version` 更新・新 Grant の upsert・旧世代 Grant 削除を確定し、`users_key_projection` トリガー（`packages/db/migrations/0009_key_projection_guard.sql`、所有権・`previous` 世代境界検証付き）で `vaults.key_version`（`kind != 'workspace'`）と `vault_keys` を同期更新します。API / D1 は `VAK` のみの更新（`n.keyVersion === v.keyVersion` かつ `nextAccessKeyVersion === currentAkv + 1`）も許容しますが、現行クライアントの `rotate` は常に `VAK` と個人 `notes` `VMK` を一括更新します。
-2. **ローカル / 従来パスワード保管庫の VMK / KEK 変更**
-   - `rotateVault`（`packages/crypto/src/index.ts`）が `vault.keyVersion + 1` の新 VMK のみを生成し、`changePassword` が Argon2id salt / KEK のみを更新して現行・過去 VMK を再ラップします。
+   - **サーバー → D1**: `POST /api/keys`（`apps/api/src/account/account-routes.ts`）は `bundleVersion` CAS、`validKeyBundleTransition`（`preservesPasskeyAccess` / `preservesRecoveryKeys` / `n.keyVersion <= v.keyVersion + 1`）、`validateNextAccessKeyUpdate`（`nextAccessKeyVersion === currentAkv + 1`）、および全鍵登録済み `approved` 端末の署名付き Grant を検証します。`D1AccountRepository.updateKeys`（`packages/db/src/accounts.ts`）の単一 D1 バッチで `users.bundle` / `bundle_version` / `access_key_version` 更新・新 Grant の upsert・旧世代 Grant 削除を確定し、`users_key_projection` トリガー（`packages/db/migrations/0010_key_projection_guard.sql`）（所有権と鍵履歴の世代境界を検証）で `vaults.key_version`（`kind != 'workspace'`）と `vault_keys` を同期更新します。API / D1 は `VAK` のみの更新（`n.keyVersion === v.keyVersion` かつ `nextAccessKeyVersion === currentAkv + 1`）も許容しますが、現行クライアントの `rotate` は常に `VAK` と個人 `notes` `VMK` を一括更新します。
+2. **ローカル保管庫（Passkey-First）の VAK + 個人 `notes` VMK ローテーション**
+   - `VaultRotation`（`apps/web/src/application/lifecycle/vault-rotation.client.ts`）が復旧キー確認と必要に応じたローカル PRF パスキー確認のうえ `rotateVaultWithNewAccessKey` を実行し、新 `VAK` と新個人 `notes` `VMK` を生成して暗号文・鍵束・`LocalPasskeyRecord` を更新します（サーバー API は呼び出しません）。
 3. **共有ワークスペース鍵のローテーション**
    - `VaultWorkspaces.stopSharing`（`apps/web/src/application/workspaces/vault-workspaces.client.ts`）→ `rotateWorkspace`（`packages/crypto/src/workspaces.ts`）→ `POST /api/workspaces/:id/stop-sharing`（`apps/api/src/workspaces/workspaces-routes.ts`, `packages/db/src/vaults.ts`）。新鍵を既存連結配列へ追記して `workspace.keyVersion + 1` とし、所有者の現行個人 `notes` `VMK`（`wrapWorkspaceKey`）で再ラップします。
 
@@ -47,12 +49,12 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 | 未送信オフライン編集（`db.queue`）                                                   | 編集時点の `VMK`                                                                | ローテーション端末では `rotate()` の再暗号化で新世代へ置換。他端末・`saveKeyBundle` 失敗復帰時の旧世代キューは再解除後の `prepareWrites` → `upgradeQueuedItems` が `itemKey` で復号し現行世代へ再暗号化してから同期する                                                                                                                                                                                                   |
 | 添付ファイル（`db.attachments` / D1 `attachments` / R2）                             | 作成・登録当時の `VMK`（`vaultId`, `keyVersion`）                               | 登録済み（`uploaded: 1`）は R2 上で不変のまま過去 `VMK` で復号可能。未登録（`uploaded: 0`）は `syncOpenVault` が添付のみの保管庫も走査し、`uploadPendingAttachment` がサーバー既存確認（404 時のみ現行 `VMK` へ再暗号化）のうえ `PUT /api/files/:id` を行う。旧世代での新規 `PUT` は API・D1 とも `422` / 0 行で拒否する                                                                                                  |
 | 共有ワークスペース `access`・個人ワークスペースカスタム名（`workspaces`）            | 作成・変更時点の個人 `notes` `VMK`（`access.keyVersion`）およびワークスペース鍵 | `workspace.access` はラップ時の個人 `keyVersion` を保持し、`workspaceKeyBytes` が `itemKey` で過去個人 `VMK` も引けるため再ラップ不要。個人ワークスペース名も `decryptWorkspaceName` が `vault.previous` を遡って復号する                                                                                                                                                                                                 |
+| アカウント表示名（`users.encrypted_display_name`）                                   | 作成・変更時点の個人 `notes` `VMK`（AAD に `userId` を束縛）                    | `decryptAccountDisplayName` が現行・`vault.previous` の個人 `VMK` を遡って復号するためローテーション後も維持。D1 や `localStorage` に平文を保持せず、WebAuthn 登録オプション生成および `signalCurrentUserDetails` 実行時のみパスキー提供者向けに表示名を渡す（認証・認可・アカウント同一性の判定には利用しない）                                                                                                          |
 | 暗号化バックアップ（`createBackup` / `verifyBackup`）                                | `bundle`（現行・過去 `VMK`）+ マニフェスト（現行個人 `notes` `VMK`）            | 混合世代の `items`・`attachments`・共有 `workspaces` を含めて検証・復元可能。`verifyLocalKeys` が `items` / `revisions` / `queue` / `conflicts` / `attachments` / 共有 `workspaces` の全世代鍵を事前検証する                                                                                                                                                                                                              |
 | `passkeyAccess` / `device_key_grants`                                                | 256-bit `VAK`（`accessKeyVersion`）を復旧鍵 / PRF / ECDH Grant で保護           | 他端末が `connect("login")` で新 `passkeyAccess` から外れた PRF パスキーを使った場合も `unwrapWithPrfOrGrant` が `claimDeviceAccessKey` へフォールバックし、新 `accessKeyVersion` の署名付き Grant で開く。`validateRemoteBundle` / `assertRecoveryPaths` は `bundleVersion` と `passkeyAccess.keyVersion` 双方の巻き戻しを拒否し、`getDeviceGrant` / `unwrapVaultAccessKeyForDevice` は旧世代 Grant や失効端末を拒否する |
 
-### パスワード強度・バックアップ・URL・共有ワークスペースの保護
+### バックアップ・URL・共有ワークスペースの保護
 
-- **マスターパスワード強度**: 新規作成と通常・復旧キー経由の変更では、12 文字以上かつ端末内 `zxcvbn-ts`（共通・英語辞書、キーボード配列、サービス名 `veylo`）のスコア 3 以上を要求します（既存保管庫・バックアップの解除には適用しません）。強度検査は推測容易な値を減らす推定であり総当たり耐性の保証ではなく、パスワードやハッシュを外部照合サービスへ送信しません。
 - **バックアップ認証**: 鍵束・現行アイテム・添付のダイジェストを VMK で GCM 認証したマニフェストを付与し、個別暗号文の検証に加えてアイテムの抜き取り・差し替えを検出します。検証完了前にローカルストアを書き換えず、古いバックアップが既存の新しいアイテムや鍵束を上書きしません。
 - **並び順と UI 設定**: `order` はタイトルや親 ID と同じ暗号化 Item 本文へ含め、サーバーや `localStorage` へ平文保存しません。`localStorage` にはサイドバー幅や自動ロック時間（5 / 15 / 30 分）などの非機密設定のみ保持します。ドラッグデータは不透明なページ ID のみとし、タイトルや本文を `DataTransfer` へ入れません。
 - **ページ URL**: `/{workspaceId}/pages/{pageId}` の両 ID は `crypto.randomUUID()` で生成する公開可能な識別子であり、閲覧権限や秘密鍵として扱いません。URL にはタイトル・本文・鍵・招待トークンを含めず、閲覧には保管庫解除とワークスペース権限が必要です。存在しないページと権限がないページは同じ案内を表示します。URL の ID はブラウザ履歴や配信サーバーから見えますが、`Referrer-Policy: no-referrer` により外部サイトへは送信しません。
@@ -67,8 +69,8 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 
 - **WebAuthn**: challenge は 256-bit 乱数相当、有効期間 5 分、用途とユーザー / セッションに束縛し、verify 前に `DELETE RETURNING` で 1 回のみ消費します。署名・RP ID・正確な Origin・User Verification・credential counter（CAS 競合検出）を SimpleWebAuthn で検証します。
 - **セッションと端末 Cookie**: 独立した 256-bit 乱数で、DB には SHA-256 ハッシュのみ保存します。HTTPS では `__Host-`、`Secure`、`HttpOnly`、`SameSite=Strict`、`Path=/` を付与します（`localhost` の HTTP 開発時のみ `Secure` / `__Host-` を外す）。セッションは 7 日間、端末認識は 1 年間有効です。`veylo_device` Cookie は最大 16 アカウント分の独立トークンを `.` 区切りで保持してアクティブアカウントを index 0 へ配置し、特定アカウントの端末失効・拒否・整理で他アカウントのトークンを巻き添え削除しません。
-- **再認証**: 重要な鍵更新・端末操作・予備パスキー登録はサーバー側で 5 分以内の Passkey 再認証を要求し、UI は操作の実行時に再認証を行います。バックアップ書き出し・復元にはファイルの方式に対応するマスターパスワードまたは復旧キーが必要です（詳細は [AUTHENTICATION.md](AUTHENTICATION.md)）。
-- **マルチアカウント分離とログアウト**: ローカル永続データはアカウント / ローカル保管庫単位の IndexedDB `veylo-account-<accountId>` へ分離し、`localStorage` レジストリ `veylo-accounts-v1` には最小限の非機密メタデータのみ保持します。`logout()` は未保存編集の暗号化保存（失敗時は中止）後にサーバーセッションを終了し、メモリ上の鍵・`sealedVak`・`Y.Doc`・Blob URL・Zustand / QueryCache を破棄して対象 DB を閉じます（暗号化済みキャッシュ・outbox・履歴・カーソル・端末鍵は当該 IndexedDB 内に保持）。サーバーログアウト未確定時は `pendingLogoutAccountId` によるフェイルクローズで旧セッション復元や別アカウント切替を禁止します。暗号化データの消去はアクティブアカウントのみを削除する `deleteLocalData()` で行います。
+- **再認証**: 重要な鍵更新・端末操作・予備パスキー登録はサーバー側で 5 分以内の Passkey 再認証を要求し、UI は操作の実行時に再認証を行います。バックアップ書き出し・復元には 256-bit 復旧キーが必要です（旧 Argon2id 形式バックアップの読み込みも復旧キーによる一度きりの移行復元のみ受け付けます。詳細は [AUTHENTICATION.md](AUTHENTICATION.md)）。
+- **マルチアカウント分離とログアウト**: ローカル永続データはアカウント / ローカル保管庫単位の IndexedDB `veylo-account-<accountId>` へ分離し、`localStorage` レジストリ `veylo-accounts-v1` には最小限の非機密メタデータのみ保持します。`logout()` は未保存編集の暗号化保存（失敗時は中止）後にサーバーセッションを終了し、メモリ上の鍵・`sealedVak`・`Y.Doc`・Blob URL・TanStack Store / QueryCache を破棄して対象 DB を閉じます（暗号化済みキャッシュ・outbox・履歴・カーソル・端末鍵は当該 IndexedDB 内に保持）。サーバーログアウト未確定時は `pendingLogoutAccountId` によるフェイルクローズで旧セッション復元や別アカウント切替を禁止します。暗号化データの消去はアクティブアカウントのみを削除する `deleteLocalData()` で行います。
 - **端末承認・`deviceProof`・2 要素復旧**: 新しいブラウザは Passkey 認証後も `pending` となり、承認済み端末の承認または 2 要素復旧まで保護 API へアクセスできません。承認リンクはアカウント ID・端末 ID・公開鍵フィンガープリント・端末内 CSPRNG の 32 バイト乱数を含み、承認端末が `deviceBindingTranscript` でフィンガープリントを再計算・照合し、再認証後に一時 ECDH + HKDF-SHA-256 + AES-GCM で 256-bit VAK をラップして `deviceGrantSignTranscript` に ECDSA 署名します。D1 は端末承認状態・フィンガープリント・承認者セッション・VAK 世代の条件下で状態と Grant を原子的に更新します（再照合を明示した承認リクエストでは既承認端末の Grant 更新可）。Grant 取得には承認済み再認証セッションと対象端末の `deviceProof` が必要です。全端末喪失時の 2 要素復旧（`/api/devices/recover/verify`）では、直近 5 分以内の Passkey 再認証を伴う `pending` セッション・新端末の `deviceProof`・256-bit 復旧キーから HKDF 導出した Ed25519 秘密鍵による署名（`recoveryPublicKey` で検証）のすべてを必須とし、必要に応じた他端末・他セッション・他鍵共有の一括失効を同一トランザクションで確定します。この過程で秘密の復旧キーや VAK の平文をサーバーへ送信することはありません（手順詳細は [AUTHENTICATION.md](AUTHENTICATION.md#端末失効vak-ローテーション2-要素復旧)）。
 - **端末失効・Passkey 失効・全セッション終了**: 失効は全保護エンドポイント・WebSocket で検証し、該当端末のセッションと `device_key_grants` を即座に削除します。承認済み端末失効時は `DEVICE_REVOKED`（`1008` / `401`）で単純な `SESSION_EXPIRED` と区別し、正規クライアントが `lockVault()` でメモリ上の鍵・平文を破棄します（通常のセッション終了・全セッション終了・単純な期限切れではローカル編集継続契約に従いクラウドセッションのみ終了）。失効・拒否済み Cookie での再ログイン時は旧 Cookie を無効化して新しい `pending` 端末を発行します。最後の承認済み端末の単独失効は DB 条件で拒否し、Passkey 失効は削除前に 2 個以上あり削除後も最低 1 個が残る場合に許可し（PRF ラップが 0 個になる場合も含む）、該当 credential 作成セッション（および移行前 `credential_id IS NULL` セッション）のみ終了します。全セッション終了は承認済み端末と直近再認証を要求し、対象アカウントのセッションのみ削除します。他者の共有ワークスペース招待と自身の別端末ログインは UI と所有者検証（`ownerId === bundle.id` の拒否）で分離します。
 
@@ -119,7 +121,7 @@ Issue #9 の監査に基づき、DOM 描画経路・CSP / Trusted Types・非 ex
    - 添付ファイルは `VaultAttachments.attachmentUrl` が `^veylo-file:[0-9a-f-]{36}$` のみを許可し、復号バイト列の先頭マジックバイトから判定した画像 MIME（`image/png`・`image/jpeg`・`image/gif`・`image/webp`）または `application/octet-stream` として Blob URL を生成するため、`text/html` や `image/svg+xml` として実行されません。Notion インポートも危険な URI スキーム除去・外部メディアのリンク化・`.svg` / `.html` の `file` ブロック強制を行います。
    - ルート・ハッシュリンクは `usePageLinks`（`idSchema` と `^#(page|file)=[UUID]$`）および `useAppLink` / `parseWorkspaceInvitation` で厳格検証し、フラグメントは `history.replaceState` で即座に除去します。`_workspace.tsx` は `ssr: false` であり、hydration payload に秘密情報は含まれません。
 2. **CSP / Trusted Types の現状と制約**
-   - 静的シェル（`apps/web/pwa.ts`）はインラインスクリプトの SHA-256 ハッシュ、動的シェル（`apps/web/src/server.ts`）はリクエスト単位の 192-bit nonce を使用し、本番では `'unsafe-inline'`・`'unsafe-eval'` を許可しません（WASM Argon2id 用 `'wasm-unsafe-eval'` のみ許可、開発時の HMR 用 `eval` 許可は `localhost` のみ、`style` の inline は Astryx / BlockNote に必要）。
+   - 静的シェル（`apps/web/pwa.ts`）はインラインスクリプトの SHA-256 ハッシュ、動的シェル（`apps/web/src/server.ts`）はリクエスト単位の 192-bit nonce を使用し、本番では `'unsafe-inline'`・`'unsafe-eval'`・`'wasm-unsafe-eval'` を許可しません（開発時の HMR 用 `eval` 許可は `localhost` のみ、`style` の inline は Ariakit / BlockNote に必要）。
    - 外部スクリプト許可は `https://challenges.cloudflare.com/turnstile/v0/api.js` の単一パスに限定し、Turnstile iframe は同ホストを許可します。ローダーは保管庫と同じページで実行されるため Cloudflare も信頼対象であり、ローダーやリダイレクト先が侵害された場合は CSP や非 extractable `CryptoKey` で解除中の鍵利用・平文窃取を防げません。
    - `img` / `media` / `worker` は `self` とローカル Blob 等に限定し、外部ファイル URL の自動読み込みを拒否、HTML / SVG 添付の実行を禁止します。`object-src 'none'`・`base-uri 'none'`・`frame-ancestors 'none'`・`form-action 'self'` を設定し、API 応答には `default-src 'none'; frame-ancestors 'none'` を付与します。
    - Trusted Types 強制（`require-trusted-types-for 'script'`）は、`@blocknote/core`・`@blocknote/react` 内部の `innerHTML` / `dangerouslySetInnerHTML` および Turnstile の動的 `script.src` 代入が未対応のため未導入です。任意文字列を素通しする既定ポリシーはセキュリティ効果がなく誤認を招くため追加しません。
@@ -149,6 +151,6 @@ Issue #9 の監査に基づき、DOM 描画経路・CSP / Trusted Types・非 ex
 
 ## 検証と旧データ互換
 
-- **自動検証**: Web Crypto / Argon2id / ラップ / master change / recovery / rotation / 改ざん / backup を Vitest + Chromium で検証します。実 IndexedDB を使った同期・応答消失後再試行・送信中編集・競合・カーソル / revision replay を検証し、Playwright の仮想認証器で端末承認・失効・認可・CSRF・UI・本番 PWA オフライン再読み込みを検証します。
-- **依存監査と公開前要件**: `bun audit` は実行日時点の既知アドバイザリ確認であり、未知脆弱性や暗号設計の安全性証明ではありません。Drizzle Kit の古い間接 `esbuild` は修正版 `0.28.2` へ統一しています。実機 Passkey・複数ブラウザ・低メモリ端末・Cloudflare 本番設定の検証と独立レビューは公開前に別途必要です。
-- **旧パスワード管理データ互換**: 旧パスワード管理機能の鍵と暗号文は既存バックアップの復旧に限って互換性を保持します。旧 Vault の削除・再解釈や旧アイテムのメモ表示は行いません。マスターパスワード変更時は旧 Vault の鍵も再ラップし、既存暗号文の復旧可能性を維持します。
+- **自動検証**: Web Crypto / VAK・PRF HKDF ラップ / ローカル WebAuthn 署名検証 / 厳格条件付きオフライン PRF 解除 / recovery / rotation / 改ざん / backup・旧形式移行を Vitest + Chromium で検証します。実 IndexedDB を使った同期・応答消失後再試行・送信中編集・競合・カーソル / revision replay を検証し、Playwright の仮想認証器でローカル及び同期保管庫の Passkey 操作・端末承認・失効・認可・CSRF・UI・本番 PWA オフライン再読み込みを検証します。
+- **依存監査と公開前要件**: `bun audit` は実行日時点の既知アドバイザリ確認であり、未知脆弱性や暗号設計の安全性証明ではありません。Drizzle Kit の古い間接 `esbuild` は修正版 `0.28.2` へ統一し、マスターパスワード用の `hash-wasm` および `@zxcvbn-ts/*` は削除しています。実機 Passkey・複数ブラウザ・Cloudflare 本番設定の検証と独立レビューは公開前に別途必要です。
+- **旧パスワード管理データ互換**: 旧パスワード管理機能の鍵と暗号文は既存バックアップの復旧キー経由での読み込み・Passkey-First 移行に限って互換性を保持します。旧 Vault の削除・再解釈や旧アイテムのメモ表示は行いません（移行前に複製済みの旧暗号文・バックアップへは遡及適用しません）。

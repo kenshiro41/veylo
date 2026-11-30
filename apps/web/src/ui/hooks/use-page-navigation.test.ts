@@ -14,15 +14,9 @@ vi.mock("@tanstack/react-router", async (original) => ({
   useRouter: () => ({ history }),
 }));
 vi.mock("@/application/vault.client", async () => {
-  const { create } = await import("zustand");
+  const { useVault: vault } = await import("@/application/vault-state.client");
   return {
-    useVault: create(() => ({
-      phase: "locked",
-      items: [],
-      selected: null,
-      workspaceId: null,
-      workspaces: [],
-    })),
+    useVault: vault,
     switchWorkspace: navigation.switchWorkspace,
     report: navigation.report,
   };
@@ -43,7 +37,7 @@ const mount = (url = "/") => {
   flushSync(() => root.render(createElement(Navigation)));
 };
 beforeEach(() => {
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   useVault.setState({
     phase: "open",
     items: [first, second],
@@ -191,4 +185,42 @@ it("replaces the URL with workspace root when the last page is deleted", () => {
   expect(history.location.pathname).toBe("/");
   expect(history.length).toBe(1);
   expect(useVault.getState().selected).toBeNull();
+});
+
+it("leaves unmatched routes unchanged even when vault state changes", () => {
+  mount(path(first.id));
+  history.push("/missing-route");
+  expect(history.location.pathname).toBe("/missing-route");
+  expect(useVault.getState().selected).toBe(first.id);
+  useVault.setState({ selected: second.id });
+  expect(history.location.pathname).toBe("/missing-route");
+  useVault.setState({ phase: "locked" });
+  useVault.setState({ phase: "setup", selected: null, items: [], workspaceId: null });
+  expect(history.location.pathname).toBe("/missing-route");
+  expect(history.length).toBe(2);
+});
+
+it("preserves an unmatched URL reached during a workspace switch", async () => {
+  useVault.setState({
+    workspaces: [
+      ...useVault.getState().workspaces,
+      { id: otherWorkspaceId, ownerId: crypto.randomUUID(), metadata: null, name: "Shared" },
+    ],
+  });
+  const pending = Promise.withResolvers<void>();
+  navigation.switchWorkspace.mockImplementation(async () => {
+    await pending.promise;
+    useVault.setState({
+      workspaceId: otherWorkspaceId,
+      selected: first.id,
+      items: [first, second],
+    });
+  });
+  mount(path(first.id));
+  history.push(path(second.id, otherWorkspaceId));
+  history.push("/missing-route");
+  pending.resolve();
+  await expect.poll(() => useVault.getState().workspaceId).toBe(otherWorkspaceId);
+  expect(history.location.pathname).toBe("/missing-route");
+  expect(useVault.getState().selected).toBe(first.id);
 });

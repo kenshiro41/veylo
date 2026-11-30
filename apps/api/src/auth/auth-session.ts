@@ -32,23 +32,29 @@ export async function finishReauth(params: {
   });
   const updated = await db.advanceCounter(credential.id, credential.counter, newCounter);
   if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });
-  if (!device.signPublicKey) await db.enrollDeviceKey(userId, deviceId, verifiedKeys);
+  if (!device.signPublicKey) {
+    if (!(await db.enrollDeviceKey(userId, deviceId, verifiedKeys)))
+      throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  }
   await db.reauthenticate(sessionId);
   return c.json({ ok: true });
 }
 
 async function loginSessionResponse(
+  c: Ctx,
   db: ReturnType<typeof accounts>,
   userId: string,
   device: { id: string; name: string; status: string },
 ) {
   const approved = device.status === "approved";
-  const account = approved ? undefined : await db.account(userId);
+  const account = await db.account(userId);
   return {
     userId,
     deviceId: device.id,
     deviceName: device.name,
     approved,
+    rpId: c.env.RP_ID,
+    encryptedDisplayName: account?.encryptedDisplayName ?? null,
     ...(account?.recoveryPublicKey ? { hasRecoveryKey: true } : {}),
   };
 }
@@ -81,7 +87,6 @@ export async function loginSession(params: {
   const now = Date.now();
   const raw = randomToken();
   const previous = getCookie(c, cookieName(c, "session"));
-  if (previous) await db.removeSession(await tokenHash(previous));
   const started = await db.startPasskeySession(
     {
       id: await tokenHash(raw),
@@ -92,6 +97,8 @@ export async function loginSession(params: {
       createdAt: now,
     },
     credential.id,
+    device.status === "approved" ? "approved" : "pending",
+    previous ? await tokenHash(previous) : undefined,
   );
   if (!started) throw new HTTPException(409, { message: "AUTH_RETRY" });
   cookie(c, "session", raw, SESSION_LIFETIME / 1000);
@@ -104,5 +111,5 @@ export async function loginSession(params: {
       ),
     );
   }
-  return c.json(await loginSessionResponse(db, credential.userId, device));
+  return c.json(await loginSessionResponse(c, db, credential.userId, device));
 }

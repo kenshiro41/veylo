@@ -1,0 +1,404 @@
+import * as v from "valibot";
+import { expect, it, vi } from "vite-plus/test";
+import {
+  history,
+  lockVault,
+  openVault,
+  resolve,
+  save,
+  syncNow,
+  useVault,
+} from "@/application/vault.client";
+import { ApiError } from "../packages/api-client/src/index";
+import { createItem } from "../packages/core/src/index";
+import { encryptItem } from "../packages/crypto/src/index";
+import { mutationSchema, type Mutation, type SyncEvent } from "../packages/shared/src/index";
+import { withHistoryOrder } from "../packages/storage/src/index";
+import { synchronize } from "../packages/sync/src/index";
+import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
+import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
+import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
+
+registerFixtureHooks();
+
+it("paginates mixed confirmed, local, and legacy history in order and decrypts only the requested page", async () => {
+  const item = createItem();
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const clock = vi.spyOn(Date, "now");
+
+  // Legacy rows without version/baseVersion/localOrder rely on updatedAt fallback.
+  clock.mockReturnValue(100);
+  const legacyOld = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "legacy-1" });
+  clock.mockReturnValue(250);
+  const legacyNew = await encryptItem(key, vault.id, 1, item.id, { ...item, title: "legacy-2" });
+  await currentDb().revisions.bulkPut([
+    withHistoryOrder({ id: legacyOld.revisionId, itemId: item.id, item: legacyOld }),
+    withHistoryOrder({ id: legacyNew.revisionId, itemId: item.id, item: legacyNew }),
+  ]);
+
+  // Confirmed remote revisions v1..v3 (with backwards timestamps).
+  for (const version of [1, 2, 3]) {
+    clock.mockReturnValue(1000 - version * 10);
+    const remote = await encryptItem(key, vault.id, 1, item.id, {
+      ...item,
+      title: `confirmed-v${version}`,
+    });
+    await currentDb().apply(syncEvent(remote, version));
+  }
+
+  // Local pending saves on top of v3 (with backwards timestamps).
+  for (const index of [1, 2, 3]) {
+    clock.mockReturnValue(50 - index);
+    await save({ ...item, title: `draft-${index}` });
+  }
+
+  const decryptSpy = vi.spyOn(crypto.subtle, "decrypt");
+  try {
+    const page1 = await history(item.id, { limit: 3 });
+    expect(page1.hasMore).toBe(true);
+    expect(page1.reset).toBe(false);
+    expect(page1.nextCursor).not.toBeNull();
+    expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-3", "draft-2", "draft-1"]);
+    // Each revision decrypts wrappedKey + content = 2 calls => 3 revisions = 6 calls.
+    expect(decryptSpy).toHaveBeenCalledTimes(6);
+
+    decryptSpy.mockClear();
+    const page2 = await history(item.id, { limit: 3, cursor: page1.nextCursor ?? undefined });
+    expect(page2.hasMore).toBe(true);
+    expect(page2.reset).toBe(false);
+    expect(page2.items.map((entry) => entry.item.title)).toEqual([
+      "confirmed-v3",
+      "confirmed-v2",
+      "confirmed-v1",
+    ]);
+    expect(decryptSpy).toHaveBeenCalledTimes(6);
+
+    decryptSpy.mockClear();
+    const page3 = await history(item.id, { limit: 3, cursor: page2.nextCursor ?? undefined });
+    expect(page3.hasMore).toBe(false);
+    expect(page3.reset).toBe(false);
+    expect(page3.nextCursor).toBeNull();
+    expect(page3.items.map((entry) => entry.item.title)).toEqual(["legacy-2", "legacy-1"]);
+    expect(decryptSpy).toHaveBeenCalledTimes(4);
+
+    // Restoring an older entry from page 2 creates a new newest revision with its content.
+    const restoredTarget = requireValue(page2.items[1]);
+    await save(restoredTarget.item);
+    const afterRestore = await history(item.id, { limit: 2 });
+    expect(afterRestore.items.map((entry) => entry.item.title)).toEqual([
+      "confirmed-v2",
+      "draft-3",
+    ]);
+  } finally {
+    decryptSpy.mockRestore();
+  }
+});
+
+it("maintains paged history order across offline edits, restart, ACK with in-flight saves, and conflict resolution", async () => {
+  const item = createItem();
+  const clock = vi.spyOn(Date, "now");
+  clock.mockReturnValue(300);
+  await save({ ...item, title: "offline-1" });
+  clock.mockReturnValue(200);
+  await save({ ...item, title: "offline-2" });
+
+  // Simulate app restart (lock, close/reopen IDB, unlock).
+  await lockVault();
+  currentDb().close();
+  await currentDb().open();
+  await openVault(initial.recoveryKey);
+
+  clock.mockReturnValue(100);
+  await save({ ...item, title: "offline-3" });
+
+  // Synchronize with an in-flight local edit occurring during push.
+  let pushes = 0;
+  const events: SyncEvent[] = [];
+  const transport = {
+    async push(mutation: Mutation) {
+      if (++pushes === 1) {
+        clock.mockReturnValue(50);
+        await save({ ...item, title: "in-flight-4" });
+      }
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+      events.push(event);
+      return event;
+    },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
+  };
+  await synchronize(currentDb(), transport);
+  await synchronize(currentDb(), transport);
+
+  const firstPage = await history(item.id, { limit: 2 });
+  expect(firstPage.hasMore).toBe(true);
+  expect(firstPage.items.map((entry) => entry.item.title)).toEqual(["in-flight-4", "offline-3"]);
+  const secondPage = await history(item.id, {
+    limit: 2,
+    cursor: firstPage.nextCursor ?? undefined,
+  });
+  expect(secondPage.hasMore).toBe(false);
+  expect(secondPage.items.map((entry) => entry.item.title)).toEqual(["offline-2", "offline-1"]);
+
+  // Introduce a conflict on top of v2 and resolve keeping local.
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  await save({ ...item, title: "local-conflict-branch" });
+  const remote = await encryptItem(key, vault.id, 1, item.id, {
+    ...item,
+    title: "remote-conflict-branch",
+  });
+  await currentDb().apply(syncEvent(remote, 3));
+  await resolve(item.id, "local");
+
+  const postConflict = await history(item.id, { limit: 3 });
+  expect(postConflict.items.map((entry) => entry.item.title)).toEqual([
+    "local-conflict-branch",
+    "remote-conflict-branch",
+    "local-conflict-branch",
+  ]);
+});
+
+it("detects stale cursor and resets pagination without losing revisions when an ACK reorders history mid-paging", async () => {
+  const item = createItem();
+  await save({ ...item, title: "rev-A" });
+
+  let pushStarted!: () => void;
+  const started = new Promise<void>((resolveStarted) => {
+    pushStarted = resolveStarted;
+  });
+  let releaseAck!: () => void;
+  const ackGate = new Promise<void>((resolveGate) => {
+    releaseAck = resolveGate;
+  });
+
+  const events: SyncEvent[] = [];
+  const transport = {
+    async push(mutation: Mutation) {
+      pushStarted();
+      await ackGate;
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+      events.push(event);
+      return event;
+    },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
+  };
+
+  // Hold push of rev-A in flight while saving rev-B and rev-C.
+  const syncing = synchronize(currentDb(), transport);
+  await started;
+  await save({ ...item, title: "rev-B" });
+  await save({ ...item, title: "rev-C" });
+
+  // Read page 1 (limit=1) before ACK completes -> gets rev-C with epoch 0 cursor.
+  const page1 = await history(item.id, { limit: 1 });
+  expect(page1.reset).toBe(false);
+  expect(page1.hasMore).toBe(true);
+  expect(page1.items.map((entry) => entry.item.title)).toEqual(["rev-C"]);
+  const staleCursor = requireValue(page1.nextCursor);
+
+  // Release ACK for rev-A (version=1), rebasing rev-B and rev-C to baseVersion=1.
+  releaseAck();
+  await syncing;
+
+  // Requesting the next page with the stale cursor resets to page 1 under the new epoch.
+  const afterAck1 = await history(item.id, { limit: 1, cursor: staleCursor });
+  expect(afterAck1.reset).toBe(true);
+  expect(afterAck1.hasMore).toBe(true);
+  expect(afterAck1.items.map((entry) => entry.item.title)).toEqual(["rev-C"]);
+
+  const afterAck2 = await history(item.id, {
+    limit: 1,
+    cursor: requireValue(afterAck1.nextCursor),
+  });
+  expect(afterAck2.reset).toBe(false);
+  expect(afterAck2.hasMore).toBe(true);
+  expect(afterAck2.items.map((entry) => entry.item.title)).toEqual(["rev-B"]);
+
+  const afterAck3 = await history(item.id, {
+    limit: 1,
+    cursor: requireValue(afterAck2.nextCursor),
+  });
+  expect(afterAck3.reset).toBe(false);
+  expect(afterAck3.hasMore).toBe(false);
+  expect(afterAck3.items.map((entry) => entry.item.title)).toEqual(["rev-A"]);
+});
+
+it("discards in-flight paginated history results when locked during IDB read or decryption", async () => {
+  const item = createItem();
+  for (let i = 1; i <= 4; i++) {
+    await save({ ...item, title: `rev-${i}` });
+  }
+  const page1 = await history(item.id, { limit: 2 });
+  expect(page1.hasMore).toBe(true);
+  const cursor = requireValue(page1.nextCursor);
+
+  // Case 1: Locked while IDB revisionsPage is pending.
+  let releaseRead!: () => void;
+  const readGate = new Promise<void>((resolveGate) => {
+    releaseRead = resolveGate;
+  });
+  const origPage = currentDb().revisionsPage.bind(currentDb());
+  const readSpy = vi.spyOn(currentDb(), "revisionsPage").mockImplementationOnce(async (...args) => {
+    const result = await origPage(...args);
+    await readGate;
+    return result;
+  });
+  const decryptSpy = vi.spyOn(crypto.subtle, "decrypt");
+  const pendingRead = history(item.id, { limit: 2, cursor }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  try {
+    await expect.poll(() => readSpy.mock.calls.length).toBe(1);
+    await lockVault();
+  } finally {
+    releaseRead();
+    readSpy.mockRestore();
+  }
+  expect(await pendingRead).toBeInstanceOf(Error);
+  expect(decryptSpy).not.toHaveBeenCalled();
+  decryptSpy.mockRestore();
+
+  // Case 2: Locked mid-decryption of page 2.
+  await openVault(initial.recoveryKey);
+  let releaseDecrypt!: () => void;
+  const decryptGate = new Promise<void>((resolveGate) => {
+    releaseDecrypt = resolveGate;
+  });
+  const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  let stopped = false;
+  const decryptMidSpy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+    const bytes = await origDecrypt(...args);
+    if (!stopped) {
+      stopped = true;
+      await decryptGate;
+    }
+    return bytes;
+  });
+  const pendingDecrypt = history(item.id, { limit: 2, cursor }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  try {
+    await expect.poll(() => stopped).toBe(true);
+    await lockVault();
+  } finally {
+    releaseDecrypt();
+    decryptMidSpy.mockRestore();
+  }
+  expect(await pendingDecrypt).toBeInstanceOf(Error);
+});
+
+it("resets stale history cursor and preserves localOrder/baseVersion when manual conflict resolution confirms an existing draft after lost ACK", async () => {
+  const item = createItem();
+  await save({ ...item, title: "draft-A" });
+  const revA = requireValue(await currentDb().items.get(item.id)).item;
+  await save({ ...item, title: "draft-B" });
+
+  // Simulate lost ACK for draft-A: pushing draft-B receives 409 with remote = draft-A (v1).
+  const transport = {
+    async push() {
+      throw new ApiError(409, { item: revA, version: 1 });
+    },
+  };
+  await synchronize(currentDb(), transport);
+  expect(await currentDb().conflicts.get(item.id)).toBeDefined();
+
+  // Read page 1 before conflict resolution -> gets draft-B with epoch 0 cursor.
+  const page1 = await history(item.id, { limit: 1 });
+  expect(page1.reset).toBe(false);
+  expect(page1.hasMore).toBe(true);
+  expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+  const staleCursor = requireValue(page1.nextCursor);
+
+  // Manual conflict resolution confirms draft-A at version=1 (moving it above staleCursor).
+  await resolve(item.id, "remote");
+
+  const confirmedA = await currentDb().revisions.get(revA.revisionId);
+  expect(confirmedA).toMatchObject({ version: 1, baseVersion: 0, localOrder: 1 });
+
+  // Next page with stale cursor must reset so draft-A is never lost.
+  const after1 = await history(item.id, { limit: 1, cursor: staleCursor });
+  expect(after1.reset).toBe(true);
+  expect(after1.hasMore).toBe(true);
+  expect(after1.items.map((entry) => entry.item.title)).toEqual(["draft-A"]);
+
+  const after2 = await history(item.id, { limit: 1, cursor: requireValue(after1.nextCursor) });
+  expect(after2.reset).toBe(false);
+  expect(after2.hasMore).toBe(false);
+  expect(after2.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+});
+
+it("resets stale history cursor and preserves localOrder/baseVersion when production automatic conflict merge confirms an existing draft", async () => {
+  const item = createItem();
+  await save({ ...item, title: "draft-A" });
+  const revA = requireValue(await currentDb().items.get(item.id)).item;
+  await save({ ...item, title: "draft-B" });
+
+  // Read page 1 before automatic merge -> gets draft-B with epoch 0 cursor.
+  const page1 = await history(item.id, { limit: 1 });
+  expect(page1.reset).toBe(false);
+  expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+  const staleCursor = requireValue(page1.nextCursor);
+
+  // Trigger real production syncNow() -> 409 with remote = existing draft-A (v1) -> mergeConflict -> saveMergedConflict.
+  // Fail the retry push (baseVersion=1) with 503 so acknowledge() never runs and epoch bump comes strictly from saveMergedConflict.
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  useVault.setState({ session: testSession() });
+  let pushCalls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/sync") {
+        pushCalls++;
+        const mutation = v.parse(mutationSchema, jsonBody(init));
+        if (mutation.baseVersion === 0) {
+          return Response.json({ item: revA, version: 1 }, { status: 409 });
+        }
+        return Response.json({ error: "temporary" }, { status: 503 });
+      }
+      return syncPullResponse(path, []);
+    }),
+  );
+  try {
+    await expect(syncNow()).rejects.toThrow();
+  } finally {
+    onlineSpy.mockRestore();
+  }
+
+  expect(pushCalls).toBe(2);
+  expect(await currentDb().conflicts.count()).toBe(0);
+  expect(await currentDb().revisions.get(revA.revisionId)).toMatchObject({
+    version: 1,
+    baseVersion: 0,
+    localOrder: 1,
+  });
+
+  // Walk all pages starting from the stale cursor: page 1 resets and every revision is reachable without loss.
+  const reset1 = await history(item.id, { limit: 1, cursor: staleCursor });
+  expect(reset1.reset).toBe(true);
+  expect(reset1.hasMore).toBe(true);
+  expect(reset1.items[0].item.title).toBe("draft-B");
+
+  const reset2 = await history(item.id, { limit: 1, cursor: requireValue(reset1.nextCursor) });
+  expect(reset2.reset).toBe(false);
+  expect(reset2.hasMore).toBe(true);
+  expect(reset2.items[0].id).toBe(revA.revisionId);
+  expect(reset2.items[0].item.title).toBe("draft-A");
+
+  const reset3 = await history(item.id, { limit: 1, cursor: requireValue(reset2.nextCursor) });
+  expect(reset3.reset).toBe(false);
+  expect(reset3.hasMore).toBe(false);
+  expect(reset3.items[0].item.title).toBe("draft-B");
+});

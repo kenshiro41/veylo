@@ -11,7 +11,7 @@ import { requireValue } from "../../../../../tests/fixtures/required";
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -19,7 +19,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
 });
 function Form({ action, completed }: { action: () => Promise<unknown>; completed?: () => void }) {
   const { busy, message, perform } = useAsyncAction();

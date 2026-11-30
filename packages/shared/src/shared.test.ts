@@ -310,6 +310,7 @@ it("formats verification codes without ambiguous characters and validates device
       user: { id: "u", name: "u", displayName: "u" },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }],
       deviceId,
+      expiresInMs: 300000,
     }).deviceId,
   ).toBe(deviceId);
   expect(

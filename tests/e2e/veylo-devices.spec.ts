@@ -14,15 +14,18 @@ import {
 import { requireValue } from "../fixtures/required";
 import {
   api,
+  apiHeaders,
   approveDeviceFromLink,
   confirmDeviceApproval,
   copyDeviceApprovalLink,
   createVault,
   human,
+  newClientContext,
   openDeviceApprovalLink,
   passkey,
   register,
   registerFixtureHooks,
+  runSyncStatusAction,
 } from "./veylo.fixture";
 registerFixtureHooks();
 async function copyPasskey(
@@ -84,7 +87,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
   await newPage.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect(newPage.getByText("2個の有効なセッション", { exact: true })).toBeVisible();
   await newPage.getByRole("button", { name: "閉じる", exact: true }).click();
-  const anonymous = await browser.newContext();
+  const anonymous = await newClientContext(browser);
   const anon = await anonymous.newPage();
   await anon.goto("/");
   expect(await api(anon, "/keys")).toMatchObject({
@@ -96,11 +99,11 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     body: { error: "TURNSTILE_REQUIRED" },
   });
   const csrf = await page.request.post("/api/logout", {
-    headers: {
+    headers: apiHeaders({
       Origin: "https://evil.example",
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
-    },
+    }),
     data: {},
   });
   expect(csrf.status()).toBe(403);
@@ -119,7 +122,6 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     unlock(
       v.parse(keyBundleSchema, v.parse(recordSchema, (await api(page, "/keys")).body).bundle),
       recovery,
-      true,
     ),
   ).resolves.toBeInstanceOf(Map);
   await second.close();
@@ -146,7 +148,7 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
   armed = true;
   await page.getByLabel("ページタイトル").fill("Saved after reconnect");
   await expect.poll(() => dropped).toBeDefined();
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   const next = v.parse(pullSchema, (await api(page, `/sync?cursor=${previous}`)).body);
   expect(next.events.map((event) => event.mutationId)).toEqual([dropped]);
   expect(await page.getByLabel("ページタイトル").inputValue()).toBe("Saved after reconnect");
@@ -161,11 +163,8 @@ async function publishEncryptedPage(page: Page) {
     (await api(page, "/auth/register/verify", verification.request().postDataJSON())).status,
   ).toBe(400);
   await page.getByLabel("ページタイトル").fill("Cross-device secret");
-  await page
-    .getByRole("button", { name: /未同期|同期済み|同期を再試行/ })
-    .first()
-    .click();
-  await expect(page.locator(".sync-button")).toHaveText("同期済み");
+  await runSyncStatusAction(page);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await expect
     .poll(
       async () => v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).events.at(-1)?.item,
@@ -177,7 +176,7 @@ async function publishEncryptedPage(page: Page) {
   const mutation = { id: event.mutationId, baseVersion: event.version - 1, item: event.item };
   const keyResponse = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   const bundle = v.parse(keyBundleSchema, keyResponse.bundle);
-  const keys = await unlock(bundle, recovery, true);
+  const keys = await unlock(bundle, recovery);
   const asset = await encryptAttachment(
     requireValue(keys.get(bundle.vaults[0].id)),
     bundle.vaults[0].id,
@@ -219,7 +218,7 @@ async function approveSecondDevice(
   auth: { cdp: CDPSession; authenticatorId: string },
   page: Page,
 ) {
-  const second = await browser.newContext();
+  const second = await newClientContext(browser);
   const newPage = await second.newPage();
   await newPage.goto("/");
   await human(newPage);
@@ -307,8 +306,8 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
   await page.locator(".bn-block-content").filter({ hasText: "shared paragraph:" }).click();
   await page.keyboard.press("End");
   await page.keyboard.type(" first live contribution");
-  await page.locator(".sync-button").click();
-  await expect(page.locator(".sync-button")).toContainText("同期済み");
+  await runSyncStatusAction(page);
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await second.setOffline(false);
   for (const device of [page, newPage]) {
     await expect(device.locator(".bn-editor")).toContainText("second offline contribution");
@@ -334,26 +333,30 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
     )
     .toBe(true);
   for (const device of [page, newPage])
-    await expect(device.locator(".sync-button")).toContainText("同期済み");
+    await expect(device.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+      "同期済み",
+    );
   const converged = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor; // Wait past the save debounce to detect remote updates being sent back as local edits.
   await page.waitForTimeout(1200);
   expect(v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor).toBe(converged);
   await newPage.getByRole("button", { name: "ページを追加", exact: true }).click();
   await newPage.getByLabel("ページタイトル").fill("Another page");
   await editsOnDifferentPages(page, newPage);
-  const secondTitles = newPage.locator(".page-tree .page-link > span:nth-child(2)");
+  const secondTitles = newPage.locator('[data-testid="page-link-title"]');
   const beforeMove = await secondTitles.allTextContents();
   await newPage
-    .locator(".page-tree .page-link")
+    .locator('[data-testid="page-link"]')
     .first()
-    .dragTo(newPage.locator(".page-tree .page-link").nth(1), { targetPosition: { x: 60, y: 25 } });
+    .dragTo(newPage.locator('[data-testid="page-link"]').nth(1), {
+      targetPosition: { x: 60, y: 25 },
+    });
   await expect(secondTitles).toHaveText(beforeMove.toReversed());
-  await newPage.locator(".sync-button").click();
-  await expect(newPage.locator(".sync-button")).toContainText("同期済み");
-  await page.locator(".sync-button").click();
-  await expect(page.locator(".page-tree .page-link > span:nth-child(2)")).toHaveText(
-    beforeMove.toReversed(),
+  await runSyncStatusAction(newPage);
+  await expect(newPage.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
+    "同期済み",
   );
+  await runSyncStatusAction(page);
+  await expect(page.locator('[data-testid="page-link-title"]')).toHaveText(beforeMove.toReversed());
 }
 async function editsOnDifferentPages(first: Page, second: Page) {
   const original = await first.getByLabel("ページタイトル").inputValue();
@@ -375,7 +378,7 @@ async function editsOnDifferentPages(first: Page, second: Page) {
   await pageLink(second, "Another page").click();
 }
 function pageLink(device: Page, title: string) {
-  return device.locator(".page-tree .page-link").filter({ hasText: title });
+  return device.locator('[data-testid="page-link"]').filter({ hasText: title });
 }
 async function addParagraph(device: Page, text: string) {
   const editor = device.locator(".bn-editor");

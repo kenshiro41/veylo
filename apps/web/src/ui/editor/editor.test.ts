@@ -1,6 +1,12 @@
 const render = (dark: boolean, readOnly = false) =>
   flushSync(() =>
-    root.render(createElement(StrictMode, null, createElement(Editor, { item, dark, readOnly }))),
+    root.render(
+      createElement(
+        StrictMode,
+        null,
+        createElement(Editor, { key: item.id, item, dark, readOnly }),
+      ),
+    ),
   );
 import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
@@ -10,19 +16,36 @@ import * as Y from "yjs";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import Editor from "@/ui/editor/editor.client";
 import { createItem } from "@veylo/core";
-const lifecycle = vi.hoisted(() => ({
-  page: vi.fn<() => PageDocument>(),
-  onChange: vi.fn(() => () => {}),
-  attachmentUrl: vi.fn(async (value: string) => `blob:${value}`),
-  resolveFileUrl: undefined as ((value: string) => Promise<string>) | undefined,
-  suspend: false,
-}));
+const lifecycle = vi.hoisted(() => {
+  const onChange = vi.fn((_change: () => void, _includeRemote: boolean) => () => {});
+  const state: { phase: "open" | "locked" } = { phase: "open" };
+  return {
+    state,
+    page: vi.fn<() => PageDocument>(),
+    onChange,
+    editor: { onChange, document: [] },
+    nextEditor: {
+      onChange: vi.fn((_change: () => void, _includeRemote: boolean) => () => {}),
+      document: [],
+    },
+    nextDoc: undefined as Y.Doc | undefined,
+    markPageDirty: vi.fn<(id: string) => void>(),
+    updatePage: vi.fn<(id: string, changes: { blocks: unknown[] }) => Promise<void>>(),
+    report: vi.fn<(error: unknown) => void>(),
+    attachmentUrl: vi.fn(async (value: string) => `blob:${value}`),
+    resolveFileUrl: undefined as ((value: string) => Promise<string>) | undefined,
+    suspend: false,
+  };
+});
 vi.mock("@/application/vault.client", () => ({
   attachmentUrl: lifecycle.attachmentUrl,
   pageDocument: lifecycle.page,
+  markPageDirty: lifecycle.markPageDirty,
+  updatePage: lifecycle.updatePage,
+  report: lifecycle.report,
   useVault: Object.assign(
     (select: (state: { session: null }) => boolean) => select({ session: null }),
-    { getState: () => ({ phase: "open" }) },
+    { getState: () => ({ phase: lifecycle.state.phase }) },
   ),
 }));
 vi.mock("@blocknote/react", () => ({
@@ -31,10 +54,15 @@ vi.mock("@blocknote/react", () => ({
   ComponentsContext: createContext(undefined),
   FormattingToolbarController: () => null,
   SideMenuController: () => null,
-  useCreateBlockNote: (options?: { resolveFileUrl?: (value: string) => Promise<string> }) => {
+  useCreateBlockNote: (
+    options?: { resolveFileUrl?: (value: string) => Promise<string> },
+    deps?: readonly unknown[],
+  ) => {
     if (lifecycle.suspend) throw new Promise<void>(() => {});
     lifecycle.resolveFileUrl = options?.resolveFileUrl;
-    return { onChange: lifecycle.onChange };
+    return deps?.[0] === lifecycle.nextDoc && lifecycle.nextDoc
+      ? lifecycle.nextEditor
+      : lifecycle.editor;
   },
 }));
 vi.mock("@blocknote/ariakit", () => ({ components: { FilePanel: {} } }));
@@ -47,12 +75,19 @@ beforeEach(() => {
   lifecycle.page.mockReturnValue(page);
   lifecycle.suspend = false;
   lifecycle.onChange.mockClear();
+  lifecycle.nextEditor.onChange.mockClear();
+  lifecycle.nextDoc = undefined;
+  lifecycle.markPageDirty.mockClear();
+  lifecycle.updatePage.mockReset().mockResolvedValue(undefined);
+  lifecycle.report.mockClear();
+  lifecycle.state.phase = "open";
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
 });
 afterEach(() => {
   flushSync(() => root.unmount());
+  vi.useRealTimers();
   container.remove();
   page.doc.destroy();
 });
@@ -96,4 +131,116 @@ it("preserves resolved attachment blob URLs across readOnly toggles and revokes 
   flushSync(() => root.render(null));
   expect(revoke).toHaveBeenCalledWith("blob:veylo-file:asset-1");
   revoke.mockRestore();
+});
+
+it("batches local changes and flushes pending changes before leaving the editor", () => {
+  vi.useFakeTimers();
+  render(false);
+  const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
+  change?.();
+  vi.advanceTimersByTime(200);
+  change?.();
+  vi.advanceTimersByTime(249);
+  expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
+  expect(lifecycle.updatePage).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  change?.();
+  flushSync(() => root.render(null));
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(450);
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+});
+
+it("flushes before readOnly changes and does not save again without an edit", () => {
+  vi.useFakeTimers();
+  render(false);
+  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  render(false, true);
+  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  window.dispatchEvent(new Event("veylo:flush"));
+  window.dispatchEvent(new Event("pagehide"));
+  vi.advanceTimersByTime(450);
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(1);
+});
+
+it("leaves submitted failures to the vault and does not resubmit after a later successful edit", async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<void>();
+  lifecycle.updatePage.mockReturnValueOnce(pending.promise);
+  render(false);
+  const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
+  change?.();
+  window.dispatchEvent(new Event("veylo:flush"));
+  change?.();
+  window.dispatchEvent(new Event("veylo:flush"));
+  pending.reject(new Error("older save failed"));
+  await Promise.resolve();
+  window.dispatchEvent(new Event("veylo:flush"));
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  expect(lifecycle.report).not.toHaveBeenCalled();
+});
+
+it("does not flush a dirty editor while the vault is locked", () => {
+  vi.useFakeTimers();
+  render(false);
+  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  lifecycle.state.phase = "locked";
+  window.dispatchEvent(new Event("veylo:flush"));
+  vi.advanceTimersByTime(450);
+  expect(lifecycle.updatePage).not.toHaveBeenCalled();
+});
+
+it("revokes attachment URLs resolved after the editor has unmounted", async () => {
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  try {
+    const pending = Promise.withResolvers<string>();
+    lifecycle.attachmentUrl.mockReturnValueOnce(pending.promise);
+    render(false);
+    const url = lifecycle.resolveFileUrl?.("veylo-file:late");
+    flushSync(() => root.render(null));
+    pending.resolve("blob:late");
+    expect(await url).toBe("blob:late");
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:late");
+  } finally {
+    revoke.mockRestore();
+  }
+});
+
+it("does not carry a late save failure into a different page", async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<void>();
+  lifecycle.updatePage.mockReturnValueOnce(pending.promise);
+  render(false);
+  lifecycle.onChange.mock.calls.at(-1)?.[0]();
+  window.dispatchEvent(new Event("veylo:flush"));
+
+  const next = createItem();
+  const nextPage = { doc: new Y.Doc(), id: next.id, base: next.id };
+  try {
+    lifecycle.page.mockReturnValue(nextPage);
+    lifecycle.nextDoc = nextPage.doc;
+    flushSync(() =>
+      root.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(Editor, { key: next.id, item: next, dark: false, readOnly: false }),
+        ),
+      ),
+    );
+    pending.reject(new Error("previous page save failed"));
+    await Promise.resolve();
+    window.dispatchEvent(new Event("veylo:flush"));
+    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+
+    expect(lifecycle.report).not.toHaveBeenCalled();
+    lifecycle.nextEditor.onChange.mock.calls.at(-1)?.[0]();
+    window.dispatchEvent(new Event("veylo:flush"));
+    expect(lifecycle.updatePage).toHaveBeenLastCalledWith(next.id, { blocks: [] });
+    expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  } finally {
+    flushSync(() => root.render(null));
+    nextPage.doc.destroy();
+  }
 });

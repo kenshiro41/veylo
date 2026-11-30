@@ -6,7 +6,14 @@ import {
   passkeyDeviceTypeSchema,
 } from "./device-auth";
 import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
-import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+import {
+  accountDisplayNameEnvelopeSchema,
+  b64,
+  credentialIdSchema,
+  type Envelope,
+  envelopeSchema,
+  idSchema,
+} from "./primitives";
 import {
   checkedObject,
   checkedLooseObject,
@@ -14,7 +21,7 @@ import {
   hasValidPreviousKeyVersions,
   stringRecordSchema,
 } from "./validation";
-export { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
+export * from "./primitives";
 export * from "./device-auth";
 export const kdfSchema = checkedObject({
   algorithm: v.literal("argon2id"),
@@ -154,7 +161,7 @@ export const navigationEventSchema = checkedObject({
   }),
 });
 export type NavigationEvent = v.InferOutput<typeof navigationEventSchema>;
-export const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
+const streamEventSchema = v.union([navigationEventSchema, eventSchema]);
 export const streamPageSchema = checkedObject({
   events: v.pipe(v.array(streamEventSchema), v.maxLength(100)),
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
@@ -214,7 +221,6 @@ export const workspaceInvitationPreviewSchema = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   encryptedKey: envelopeSchema,
 });
-export type WorkspaceInvitationPreview = v.InferOutput<typeof workspaceInvitationPreviewSchema>;
 export const syncStatusSchema = checkedObject({
   type: v.literal("status"),
   selective: v.optional(v.boolean()),
@@ -275,7 +281,6 @@ export const pullSchema = checkedObject({
   cursor: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
   more: v.boolean(),
 });
-export type PullPage = v.InferOutput<typeof pullSchema>;
 export type StreamUpdate = Extract<
   v.InferOutput<typeof pageSocketMessageSchema>,
   { type: "update" }
@@ -335,6 +340,8 @@ export const sessionSchema = checkedObject({
   hasGrant: v.optional(v.boolean()),
   hasRecoveryKey: v.optional(v.boolean()),
   keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
+  encryptedDisplayName: v.optional(v.nullable(accountDisplayNameEnvelopeSchema)),
+  rpId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
 });
 export type Session = v.InferOutput<typeof sessionSchema>;
 export const keyResponseSchema = checkedObject({
@@ -374,18 +381,16 @@ export const loginOptionsResponseSchema = checkedLooseObject({
   newDevice: v.optional(v.boolean()),
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type LoginOptionsResponse = v.InferOutput<typeof loginOptionsResponseSchema>;
 export const registerOptionsResponseSchema = checkedLooseObject({
   ...registrationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
+  expiresInMs: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
-export type RegisterOptionsResponse = v.InferOutput<typeof registerOptionsResponseSchema>;
 export const reauthOptionsResponseSchema = checkedLooseObject({
   ...authenticationOptionsSchema.pipe[1].entries,
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
 });
-export type ReauthOptionsResponse = v.InferOutput<typeof reauthOptionsResponseSchema>;
 export const sessionListSchema = v.array(v.unknown());
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");

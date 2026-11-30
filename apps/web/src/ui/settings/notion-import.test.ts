@@ -56,3 +56,19 @@ it.each(["success", "failure"])(
     else expect(actions.report).not.toHaveBeenCalled();
   },
 );
+
+it("clears a previous preview and prevents saving when parsing the next file fails", async () => {
+  const close = vi.fn();
+  flushSync(() => root.render(createElement(NotionImportForm, { close })));
+  const input = page.getByLabelText("Notionエクスポートファイル");
+  const button = page.getByRole("button", { name: "インポート", exact: true });
+  await input.upload(new File(["# Notes"], "notes.md"));
+  await expect.element(button).toBeEnabled();
+
+  actions.prepare.mockRejectedValueOnce(new Error("CSVの引用符が不正です"));
+  await input.upload(new File(['"unclosed'], "invalid.csv"));
+  await expect.element(page.getByRole("alert")).toHaveTextContent("CSVの引用符が不正です");
+  await expect.element(button).toBeDisabled();
+  expect(actions.save).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});

@@ -1,27 +1,34 @@
-import { Selector } from "@astryxdesign/core/Selector";
-import type * as Selectors from "@astryxdesign/core/Selector";
-import { type ComponentProps, createElement, Profiler } from "react";
+import { type ComponentProps, createElement, Profiler, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-import { useVault } from "@/application/vault.client";
+import { page, userEvent } from "vite-plus/test/browser";
+import * as VaultModule from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
+import { SearchSelect } from "@/ui/primitives/select.client";
+import type * as Selectors from "@/ui/primitives/select.client";
+import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
+const { useVault } = VaultModule;
+const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
+vi.mock("@/application/vault.client", async (importOriginal) => {
+  const original = await importOriginal<typeof VaultModule>();
+  return { ...original, syncNow: syncRequest };
+});
 const counters = vi.hoisted(() => ({
   document: 0,
   pageTree: 0,
   sidebar: 0,
 }));
-vi.mock("@astryxdesign/core/Selector", async (importOriginal) => {
+vi.mock("@/ui/primitives/select.client", async (importOriginal) => {
   const original = await importOriginal<typeof Selectors>();
   return {
     ...original,
-    Selector: vi.fn((props: ComponentProps<typeof original.Selector>) =>
-      createElement(original.Selector, props),
+    SearchSelect: vi.fn((props: ComponentProps<typeof original.SearchSelect>) =>
+      createElement(original.SearchSelect, props),
     ),
   };
 });
@@ -56,7 +63,7 @@ vi.mock("@/ui/pages/sidebar.client", async (importOriginal) => {
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -64,7 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
-  useVault.setState(useVault.getInitialState(), true);
+  useVault.reset();
   vi.clearAllMocks();
 });
 function mountWorkspace() {
@@ -86,7 +93,7 @@ function mountWorkspace() {
     ),
   );
   for (const item of items.slice(1, 4)) flushSync(() => useVault.setState({ selected: item.id }));
-  vi.mocked(Selector).mockClear();
+  vi.mocked(SearchSelect).mockClear();
   counters.document = 0;
   counters.pageTree = 0;
   counters.sidebar = 0;
@@ -96,7 +103,7 @@ function mountWorkspace() {
 it("updates page selection without rendering the workspace selector again", () => {
   const { items } = mountWorkspace();
   for (const item of items.slice(10, 20)) flushSync(() => useVault.setState({ selected: item.id }));
-  const selectorRenders = vi.mocked(Selector).mock.calls.length;
+  const selectorRenders = vi.mocked(SearchSelect).mock.calls.length;
   expect(container.querySelector("article")?.textContent).toBe("Page 19");
   expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("Page 19");
   expect(selectorRenders).toBe(0);
@@ -110,11 +117,13 @@ it("keeps the workspace selector subscribed to workspace changes", () => {
       workspaces: [{ id, ownerId: id, metadata: null, name: "Updated workspace" }],
     }),
   );
-  expect(container.querySelector(".workspace-select")?.textContent).toContain("Updated workspace");
+  expect(
+    container.querySelector('button[aria-label^="ワークスペースを切り替え"]')?.textContent,
+  ).toContain("Updated workspace");
 });
 it("avoids repeated drop indicator renders while preserving placement changes", async () => {
   const { durations } = mountWorkspace();
-  const links = container.querySelectorAll<HTMLButtonElement>(".page-link");
+  const links = container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
   const target = links[1];
   const transfer = new DataTransfer();
   flushSync(() =>
@@ -152,7 +161,7 @@ it("avoids re-rendering workspace selector, sidebar, page tree, and document on 
     );
     flushSync(() => useVault.setState({ items: updated }));
   }
-  expect(vi.mocked(Selector).mock.calls.length).toBe(0);
+  expect(vi.mocked(SearchSelect).mock.calls.length).toBe(0);
   expect(counters.sidebar).toBe(0);
   expect(counters.pageTree).toBe(0);
   expect(counters.document).toBe(0);
@@ -177,22 +186,458 @@ it("keeps body search and sidebar tags reactive after body and tag updates", asy
   await expect.element(page.getByRole("button", { name: /Page 0/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Page 1/ })).not.toBeInTheDocument();
 });
-it("disables the desktop sync button when offline or unable to retry", () => {
+it("keeps sync details accessible while only allowing available actions", async () => {
   mountWorkspace();
-  const syncButton = container.querySelector<HTMLButtonElement>(".sync-button");
-  expect(syncButton).not.toBeNull();
-  expect(syncButton?.disabled).toBe(true);
+  const trigger = page.getByTestId("sync-status-button");
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "同期ステータス" });
+  const action = dialog.getByRole("button", { name: "今すぐ同期" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(action).not.toBeInTheDocument();
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  flushSync(() => {
+  try {
+    flushSync(() => {
+      useVault.setState({
+        session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+        unsaved: 0,
+      });
+      window.dispatchEvent(new Event("offline"));
+    });
+    await expect.element(dialog.getByText("オフライン", { exact: true })).toBeVisible();
+    await expect.element(action).not.toBeInTheDocument();
+    onlineSpy.mockReturnValue(true);
+    flushSync(() => window.dispatchEvent(new Event("online")));
+    await expect.element(action).toBeEnabled();
+  } finally {
+    onlineSpy.mockRestore();
+  }
+});
+
+it.each([
+  {
+    active: { syncStatus: "この端末に保存", unsaved: 1, pending: 0 },
+    activeLabel: "この端末に保存しています…",
+    complete: { syncStatus: "この端末に保存", unsaved: 0, pending: 0 },
+    completeIcon: "note",
+  },
+  {
+    active: { syncStatus: "同期しています…", unsaved: 0, pending: 2 },
+    activeLabel: "同期しています…",
+    complete: { syncStatus: "同期済み", unsaved: 0, pending: 0 },
+    completeIcon: "check",
+  },
+])("shows icon-only progress and completion for $activeLabel", async (status) => {
+  mountWorkspace();
+  const trigger = page.getByTestId("sync-status-button");
+  flushSync(() => useVault.setState(status.active));
+  const syncing = trigger.element();
+  const svg = syncing.querySelector("svg");
+  if (!svg) throw new Error("Missing sync icon");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const spinningAnimation = getComputedStyle(svg).animationName;
+  expect(spinningAnimation === "none").toBe(reducedMotion);
+  expect(syncing.textContent).toBe("");
+  expect(syncing.getAttribute("title")).toBe(status.activeLabel);
+  await expect.element(trigger).toHaveAccessibleName(status.activeLabel);
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "同期ステータス" });
+  await expect.element(dialog.getByText(status.activeLabel, { exact: true })).toBeVisible();
+  flushSync(() => useVault.setState(status.complete));
+  expect(trigger.element().textContent).toBe("");
+  const completedAnimation = getComputedStyle(svg).animationName;
+  if (reducedMotion || status.completeIcon === "note") {
+    expect(completedAnimation).toBe("none");
+  } else {
+    expect(completedAnimation).not.toBe("none");
+    expect(completedAnimation).not.toBe(spinningAnimation);
+  }
+  expect(trigger.element().getAttribute("title")).toBe(status.complete.syncStatus);
+  expect(trigger.element().getAttribute("data-sync-icon")).toBe(status.completeIcon);
+  await expect.element(trigger).toHaveAccessibleName(status.complete.syncStatus);
+  await expect.element(dialog.getByText(status.complete.syncStatus, { exact: true })).toBeVisible();
+});
+
+it("keeps the conflict button at least 44px tall inside the compact sync popover", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    flushSync(() => useVault.setState({ conflicts: 2 }));
+    await page.getByRole("button", { name: /^同期ステータス/ }).click();
+    const conflictButton = container.querySelector<HTMLButtonElement>(
+      '[role="dialog"][aria-label="同期ステータス"] button',
+    );
+    expect(conflictButton?.textContent).toBe("2件の競合");
+    expect(conflictButton?.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
+});
+
+it("navigates the complete page hierarchy when breadcrumbs overflow", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(1440, 900);
+  try {
+    const { items } = mountWorkspace();
+    const titles = ["Root page", "Parent page", "Child page", "Current page"];
+    const chain = items.slice(0, titles.length).map((item, index) => ({
+      ...item,
+      title: titles[index],
+      parentId: index ? items[index - 1].id : null,
+    }));
+    flushSync(() => useVault.setState({ items: chain, selected: chain[3].id }));
+    const nav = page.getByRole("navigation", { name: "パンくずリスト" });
+    await expect.element(nav.getByRole("button", { name: "Root page" })).toBeVisible();
+    await expect.element(nav.getByRole("button", { name: "Parent page" })).toBeVisible();
+    await expect.element(nav.getByRole("button", { name: "Child page" })).toBeVisible();
+    const inline = nav.getByRole("list");
+    expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual(titles);
+    const rootButton = nav.getByRole("button", { name: "Root page" });
+    const privacy = page.getByTestId("breadcrumbs").getByRole("button", { name: "プライベート" });
+    privacy.element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(rootButton).toHaveFocus();
+    const renamed = chain.map((item) =>
+      item.id === chain[1].id ? { ...item, title: "Updated parent" } : item,
+    );
+    flushSync(() => useVault.setState({ items: renamed }));
+    await expect.element(nav.getByRole("button", { name: "Updated parent" })).toBeVisible();
+    await expect.element(rootButton).toHaveFocus();
+    flushSync(() => useVault.setState({ items: chain }));
+    await expect.element(rootButton).toHaveFocus();
+    await page.viewport(320, 844);
+    const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
+    await expect.element(overflow).toBeVisible();
+    await expect.element(rootButton).toBeVisible();
+    await expect.element(rootButton).toHaveFocus();
+
+    // Force an actual removal on resize rather than assuming that overflow hides the root.
+    await page.viewport(1440, 900);
+    const longRootTitle = "Long root page ".repeat(5).trim();
+    const longRootChain = chain.map((item) =>
+      item.id === chain[0].id ? { ...item, title: longRootTitle } : item,
+    );
+    flushSync(() => useVault.setState({ items: longRootChain }));
+    const longRoot = nav.getByRole("button", { name: longRootTitle, exact: true });
+    await expect.element(longRoot).toHaveFocus();
+    expect(longRoot.element().getBoundingClientRect().width).toBeGreaterThan(320);
+    const focusedRoot = longRoot.element();
+    await page.viewport(320, 844);
+    await expect.element(overflow).toBeVisible();
+    await expect.poll(() => focusedRoot.isConnected).toBe(false);
+    await expect.element(inline.getByText("Current page", { exact: true })).toHaveFocus();
+
+    flushSync(() => useVault.setState({ items: chain }));
+    await page.viewport(390, 844);
+    await expect.element(overflow).toBeVisible();
+    overflow.element().focus();
+    await userEvent.keyboard("{Enter}");
+    const dialog = page.getByRole("dialog", { name: "ページ階層" });
+    await expect.element(dialog).toBeVisible();
+    const list = dialog.getByRole("list").element();
+    expect(Array.from(list.children, (element) => element.textContent)).toEqual(titles);
+    const popupRoot = dialog.getByRole("button", { name: "Root page" });
+    await expect.element(popupRoot).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(dialog.getByRole("button", { name: "Parent page" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(useVault.getState().selected).toBe(chain[1].id);
+    await expect.element(inline.getByText("Parent page", { exact: true })).toHaveFocus();
+    flushSync(() => useVault.setState({ selected: chain[3].id }));
+    await expect.element(overflow).toBeVisible();
+    overflow.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(popupRoot).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(useVault.getState().selected).toBe(chain[0].id);
+    await expect.element(inline.getByText("Root page", { exact: true })).toHaveFocus();
+    flushSync(() => useVault.setState({ selected: chain[2].id }));
+    await page.viewport(1440, 900);
+    await expect.element(nav.getByRole("button", { name: "Root page" })).toBeVisible();
+    await expect.element(overflow).not.toBeInTheDocument();
+    flushSync(() =>
+      useVault.setState({
+        items: chain.map((item) =>
+          item.id === chain[1].id ? { ...item, title: "Renamed parent", parentId: null } : item,
+        ),
+      }),
+    );
+    await expect.element(nav.getByRole("button", { name: "Renamed parent" })).toBeVisible();
+    expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual([
+      "Renamed parent",
+      "Child page",
+    ]);
+    privacy.element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(nav.getByRole("button", { name: "Renamed parent" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(useVault.getState().selected).toBe(chain[1].id);
+    await expect.element(inline.getByText("Renamed parent", { exact: true })).toHaveFocus();
+  } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
+});
+
+it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with warnings", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  const previousSidebar = localStorage.getItem("veylo-sidebar-width");
+  const warning = "未認証の更新があります。所有者に確認してください";
+  await page.viewport(961, 900);
+  try {
+    const { items } = mountWorkspace();
+    const chain = items.slice(0, 4).map((item, index) => ({
+      ...item,
+      title: `階層 ${index} ${"長いページ名".repeat(12)}`,
+      parentId: index ? items[index - 1].id : null,
+    }));
+    flushSync(() =>
+      useVault.setState({ items: chain, selected: chain[3].id, syncStatus: warning, conflicts: 3 }),
+    );
+    const resize = page.getByRole("separator", { name: "サイドバーの幅を変更" });
+    resize.element().focus();
+    await userEvent.keyboard("{End}");
+    expect(resize.element().getAttribute("aria-valuenow")).toBe(
+      resize.element().getAttribute("aria-valuemax"),
+    );
+    const header = page.getByTestId("topbar");
+    const nav = page.getByRole("navigation", { name: "パンくずリスト" });
+    const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
+    const sync = page.getByTestId("sync-status-button");
+    const conflict = page.getByRole("button", { name: "3件の競合" });
+    for (const width of [961, 960, 320]) {
+      await page.viewport(width, 900);
+      await expect.element(overflow).toBeVisible();
+      await expect
+        .poll(() => {
+          const headerRect = header.element().getBoundingClientRect();
+          const navRect = nav.element().getBoundingClientRect();
+          const overflowRect = overflow.element().getBoundingClientRect();
+          const syncRect = sync.element().getBoundingClientRect();
+          const currentRect = nav
+            .element()
+            .querySelector('[aria-current="page"]')
+            ?.getBoundingClientRect();
+          const announcements = Array.from(header.element().querySelectorAll("output")).map(
+            (element) => ({
+              rect: element.getBoundingClientRect(),
+              position: getComputedStyle(element).position,
+            }),
+          );
+          const checks = {
+            currentVisible: !!currentRect && currentRect.width > 0,
+            currentInside: !!currentRect && currentRect.right <= navRect.right + 1,
+            overflowSeparate: !!currentRect && overflowRect.right <= currentRect.left,
+            syncInside: syncRect.right <= headerRect.right,
+            separate: syncRect.top >= navRect.bottom || syncRect.left >= navRect.right,
+            noHorizontalScroll: document.documentElement.scrollWidth <= window.innerWidth,
+            announcementsInside: announcements.every(
+              ({ rect }) => rect.left >= 0 && rect.right <= window.innerWidth,
+            ),
+          };
+          if (Object.values(checks).every(Boolean)) return "";
+          return JSON.stringify({
+            width,
+            checks,
+            headerRect,
+            navRect,
+            overflowRect,
+            syncRect,
+            currentRect,
+            scrollWidth: document.documentElement.scrollWidth,
+            announcements,
+          });
+        })
+        .toBe("");
+      if (width > 960) await expect.element(conflict).toBeVisible();
+      await overflow.click();
+      const hierarchy = page.getByRole("dialog", { name: "ページ階層" });
+      await expect.element(hierarchy.getByRole("button", { name: chain[0].title })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(hierarchy).not.toBeInTheDocument();
+      await sync.click();
+      const status = page.getByRole("dialog", { name: "同期ステータス" });
+      await expect.element(status.getByText(warning, { exact: true })).toBeVisible();
+      if (width <= 960) await expect.element(conflict).toBeVisible();
+      const statusElement = status.element();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(sync).toHaveAttribute("aria-expanded", "false");
+      await expect.element(sync).toHaveFocus();
+      await expect.poll(() => statusElement.isConnected).toBe(false);
+      await expect.element(status).not.toBeInTheDocument();
+    }
+  } finally {
+    if (previousSidebar === null) localStorage.removeItem("veylo-sidebar-width");
+    else localStorage.setItem("veylo-sidebar-width", previousSidebar);
+    await page.viewport(previousWidth, previousHeight);
+  }
+});
+
+it("restores focus only when a focused breadcrumb disappears from a surviving navigation", async () => {
+  const parent = { ...createItem(), title: "Ancestor" };
+  const child = { ...createItem(parent.id), title: "Current" };
+  const outside = document.createElement("button");
+  outside.textContent = "Outside navigation";
+  document.body.insertBefore(outside, container);
+  try {
+    outside.focus();
+    useVault.setState({ items: [parent, child], selected: child.id });
+    flushSync(() =>
+      root.render(
+        createElement(StrictMode, null, createElement(PageBreadcrumbs, { choose: () => {} })),
+      ),
+    );
+    const nav = page.getByRole("navigation", { name: "パンくずリスト" });
+    const ancestor = nav.getByRole("button", { name: "Ancestor" });
+    await expect.element(ancestor).toBeVisible();
+    expect(outside).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(ancestor).toHaveFocus();
+    flushSync(() => useVault.setState({ items: [{ ...child, parentId: null }] }));
+    const current = nav.getByRole("list").getByText("Current", { exact: true });
+    await expect.element(current).toHaveFocus();
+
+    outside.focus();
+    flushSync(() => useVault.setState({ items: [parent, child] }));
+    await expect.element(ancestor).toBeVisible();
+    expect(outside).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(ancestor).toHaveFocus();
+    const focused = vi.fn();
+    current.element().addEventListener("focus", focused);
+    flushSync(() => root.render(null));
+    expect(focused).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+  } finally {
+    outside.remove();
+  }
+});
+
+it("hides reorder alternatives and keyboard reordering in a viewer workspace", async () => {
+  const { items } = mountWorkspace();
+  const id = crypto.randomUUID();
+  flushSync(() =>
+    useVault.setState({
+      workspaceId: id,
+      workspaces: [{ id, ownerId: id, metadata: null, name: "Viewer", role: "viewer" }],
+    }),
+  );
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  await expect
+    .element(nav.getByRole("group", { name: "選択ページの並べ替え" }))
+    .not.toBeInTheDocument();
+  const current = nav.getByRole("button", { name: /Page 3$/ });
+  await expect.element(current).toHaveAttribute("draggable", "false");
+  current.element().focus();
+  await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+  expect(useVault.getState().items).toEqual(items);
+});
+
+it("announces connectivity and local save recovery outside the popover", async () => {
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    mountWorkspace();
+    const region = page.getByTestId("sync-announcement");
+    await expect.element(region).toHaveTextContent("");
+    onlineSpy.mockReturnValue(false);
+    flushSync(() => window.dispatchEvent(new Event("offline")));
+    await expect.element(region).toHaveTextContent("オフラインになりました");
+    onlineSpy.mockReturnValue(true);
+    flushSync(() => window.dispatchEvent(new Event("online")));
+    await expect.element(region).toHaveTextContent("オンラインに復帰しました");
+    flushSync(() => useVault.setState({ unsaved: 1, saveFailed: true }));
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ unsaved: 0, saveFailed: false }));
+    await expect.element(region).toHaveTextContent("この端末への保存が復旧しました");
+    flushSync(() => useVault.setState({ unsaved: 1 }));
+    await expect.element(region).toHaveTextContent("");
+  } finally {
+    onlineSpy.mockRestore();
+  }
+});
+
+it("announces repeated raw sync warnings even when pending items mask the indicator", async () => {
+  mountWorkspace();
+  const warning = page.getByTestId("sync-warning");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
+    await expect.element(warning).toHaveTextContent("同期を再試行します");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(warning).toHaveTextContent("");
+  }
+  const error = "同期エラー";
+  flushSync(() => useVault.setState({ syncStatus: "同期を再試行します", error }));
+  await expect.element(warning).toHaveTextContent("");
+});
+
+it("announces manual sync completion and avoids stale success after failure", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    mountWorkspace();
+    flushSync(() =>
+      useVault.setState({
+        session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+        syncStatus: "同期済み",
+      }),
+    );
+    const region = page.getByTestId("sync-completion");
+    const trigger = page.getByTestId("sync-status-button");
+    const action = page.getByRole("button", { name: "今すぐ同期" });
+    const completion = Promise.withResolvers<void>();
+    syncRequest.mockImplementationOnce(() => {
+      useVault.setState({ syncStatus: "同期しています…" });
+      return completion.promise;
+    });
+    await trigger.click();
+    await action.click();
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    completion.resolve();
+    await expect.element(region).toHaveTextContent("同期済み");
+    syncRequest.mockImplementationOnce(async () => {
+      useVault.setState({ syncStatus: "同期しています…" });
+      throw new TypeError("network");
+    });
+    await trigger.click();
+    await action.click();
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(region).toHaveTextContent("");
+  } finally {
+    online.mockRestore();
+  }
+});
+
+it("announces recovery from sync failures but not ordinary background sync", async () => {
+  mountWorkspace();
+  flushSync(() =>
     useVault.setState({
       session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
-      unsaved: 0,
-    });
-    window.dispatchEvent(new Event("offline"));
-  });
-  expect(syncButton?.disabled).toBe(true);
-  onlineSpy.mockReturnValue(true);
-  flushSync(() => window.dispatchEvent(new Event("online")));
-  expect(syncButton?.disabled).toBe(false);
-  onlineSpy.mockRestore();
+      syncStatus: "同期済み",
+    }),
+  );
+  const completion = page.getByTestId("sync-completion");
+  const warning = page.getByTestId("sync-warning");
+  await expect.element(completion).toHaveTextContent("");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
+    await expect.element(warning).toHaveTextContent("同期を再試行します");
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(warning).toHaveTextContent("");
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ pending: 0 }));
+    await expect.element(completion).toHaveTextContent("同期済み");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(completion).toHaveTextContent("");
+  }
 });
