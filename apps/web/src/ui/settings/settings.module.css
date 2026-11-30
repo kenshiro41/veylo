@@ -20,13 +20,13 @@
   color: var(--ink);
 }
 
-.tabSelected {
+.tab[aria-selected="true"] {
   background: var(--wash);
   color: var(--accent);
   font-weight: 500;
 }
 
-.tabSelected:hover {
+.tab[aria-selected="true"]:hover {
   background: var(--wash);
   color: var(--accent);
 }

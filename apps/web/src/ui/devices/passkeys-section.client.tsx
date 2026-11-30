@@ -106,14 +106,14 @@ function useRegisteredPasskeys() {
   return { rows, busy: actionBusy || passkeysQuery.isFetching, load };
 }
 
-function RegisteredPasskeys() {
-  const { rows, busy, load } = useRegisteredPasskeys();
-  if (!rows)
-    return (
-      <div className={styles.actions}>
-        <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />
-      </div>
-    );
+type PasskeyRow = {
+  id: string;
+  label: string;
+  revoke: () => Promise<void>;
+  disabled: boolean;
+};
+
+function PasskeyList({ rows, busy }: { rows: PasskeyRow[]; busy: boolean }) {
   return (
     <ul className={deviceStyles.list}>
       {rows.map(({ id, label, revoke, disabled }) => (
@@ -130,6 +130,17 @@ function RegisteredPasskeys() {
       ))}
     </ul>
   );
+}
+
+function RegisteredPasskeys() {
+  const { rows, busy, load } = useRegisteredPasskeys();
+  if (!rows)
+    return (
+      <div className={styles.actions}>
+        <Button label="パスキーの一覧を表示" onClick={load} busy={busy} />
+      </div>
+    );
+  return <PasskeyList rows={rows} busy={busy} />;
 }
 
 function useSparePasskeyForm() {
@@ -317,20 +328,7 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
           <Button label="登録済みパスキーを表示" onClick={model.load} busy={isBusy} />
         </div>
       ) : (
-        <ul className={deviceStyles.list}>
-          {model.rows.map(({ id, label, revoke, disabled }) => (
-            <li key={id} className={deviceStyles.row}>
-              <span className={deviceStyles.body}>{label}</span>
-              <Button
-                label="パスキーを失効"
-                size="sm"
-                onClick={revoke}
-                busy={isBusy}
-                disabled={disabled}
-              />
-            </li>
-          ))}
-        </ul>
+        <PasskeyList rows={model.rows} busy={isBusy} />
       )}
     </Disclosure>
   );

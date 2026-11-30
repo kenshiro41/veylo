@@ -12,7 +12,7 @@ import { humanCookie } from "../fixtures/human";
 
 const authenticators = new WeakMap<Page, { cdp: CDPSession; authenticatorId: string }>();
 
-export function clientIpForTest(suffix?: string) {
+function clientIpForTest(suffix?: string) {
   const base = `test-${test.info().testId}`;
   return suffix ? `${base}-${suffix}` : base;
 }
