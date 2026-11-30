@@ -12,7 +12,9 @@ import Editor from "@/ui/editor/editor.client";
 import { createItem } from "@veylo/core";
 const lifecycle = vi.hoisted(() => {
   const onChange = vi.fn((_change: () => void, _includeRemote: boolean) => () => {});
+  const state: { phase: "open" | "locked" } = { phase: "open" };
   return {
+    state,
     page: vi.fn<() => PageDocument>(),
     onChange,
     editor: { onChange, document: [] },
@@ -22,7 +24,6 @@ const lifecycle = vi.hoisted(() => {
     attachmentUrl: vi.fn(async (value: string) => `blob:${value}`),
     resolveFileUrl: undefined as ((value: string) => Promise<string>) | undefined,
     suspend: false,
-    phase: "open" as "open" | "locked",
   };
 });
 vi.mock("@/application/vault.client", () => ({
@@ -33,7 +34,7 @@ vi.mock("@/application/vault.client", () => ({
   report: lifecycle.report,
   useVault: Object.assign(
     (select: (state: { session: null }) => boolean) => select({ session: null }),
-    { getState: () => ({ phase: lifecycle.phase }) },
+    { getState: () => ({ phase: lifecycle.state.phase }) },
   ),
 }));
 vi.mock("@blocknote/react", () => ({
@@ -61,7 +62,7 @@ beforeEach(() => {
   lifecycle.markPageDirty.mockClear();
   lifecycle.updatePage.mockReset().mockResolvedValue(undefined);
   lifecycle.report.mockClear();
-  lifecycle.phase = "open";
+  lifecycle.state.phase = "open";
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -162,7 +163,7 @@ it("does not flush a dirty editor while the vault is locked", () => {
   vi.useFakeTimers();
   render(false);
   lifecycle.onChange.mock.calls.at(-1)?.[0]();
-  lifecycle.phase = "locked";
+  lifecycle.state.phase = "locked";
   window.dispatchEvent(new Event("veylo:flush"));
   vi.advanceTimersByTime(450);
   expect(lifecycle.updatePage).not.toHaveBeenCalled();
