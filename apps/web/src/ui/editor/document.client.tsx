@@ -85,12 +85,11 @@ export default function Document({
       />
       <PageProperties item={item} readOnly={readOnly} />
       <hr className={styles.rule} data-testid="document-rule" />
-      {loading ? (
-        <p className={styles.statusText}>ページ本文の同期を待っています…</p>
-      ) : !docReady ? (
-        <p className={styles.statusText}>エディタを開いています…</p>
-      ) : (
-        <Suspense fallback={<p className={styles.statusText}>エディタを開いています…</p>}>
+      <output className={styles.statusText}>
+        {loading ? "ページ本文の同期を待っています…" : !docReady ? "エディタを開いています…" : ""}
+      </output>
+      {!loading && docReady && (
+        <Suspense fallback={<output className={styles.statusText}>エディタを開いています…</output>}>
           <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
         </Suspense>
       )}
@@ -133,6 +132,7 @@ function DocumentActions({
           name="star"
           label="お気に入りに切り替え"
           active={item.favorite}
+          aria-pressed={item.favorite}
           className={styles.actionButton}
           onClick={favorite}
         />

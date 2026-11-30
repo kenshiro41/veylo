@@ -1,12 +1,13 @@
 import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ariakit/react";
 import { shallow } from "@tanstack/react-store";
+import { useState } from "react";
 import {
   useVault,
   syncNow,
   retryLocalSaves,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
-import { run } from "@/ui/hooks/use-async-action";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useOnlineStatus } from "@/ui/hooks/use-online-status";
 import { type Panel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
@@ -40,11 +41,98 @@ const syncIcons: Record<string, string> = {
   この端末に保存: "note",
 };
 
+type LocalStatus = { online: boolean; saveFailed: boolean; saving: boolean };
+
+function localTransition(previous: LocalStatus, current: LocalStatus) {
+  if (previous.online !== current.online)
+    return current.online ? "オンラインに復帰しました" : "オフラインになりました";
+  if (previous.saveFailed && !current.saveFailed && !current.saving)
+    return "この端末への保存が復旧しました";
+  return "";
+}
+
+function useLocalAnnouncement(current: LocalStatus) {
+  const [previous, setPrevious] = useState(current);
+  const [message, setMessage] = useState("");
+  if (
+    previous.online !== current.online ||
+    previous.saveFailed !== current.saveFailed ||
+    previous.saving !== current.saving
+  ) {
+    setPrevious(current);
+    setMessage(localTransition(previous, current));
+  }
+  return message;
+}
+
+function syncWarning(status: string) {
+  return status === "同期を再試行します" || status.startsWith("未認証の更新") ? status : "";
+}
+
+type RecoveryPhase = "idle" | "waiting" | "complete";
+
+function recoveryPhase(previous: RecoveryPhase, status: string, canSync: boolean): RecoveryPhase {
+  if (!canSync) return "idle";
+  if (syncWarning(status)) return "waiting";
+  if (status === "同期しています…") return previous === "waiting" ? previous : "idle";
+  if (status === "同期済み" && previous !== "idle") return "complete";
+  return "idle";
+}
+
+function useRecoveryAnnouncement(status: string, canSync: boolean) {
+  const [phase, setPhase] = useState<RecoveryPhase>("idle");
+  const next = recoveryPhase(phase, status, canSync);
+  if (next !== phase) setPhase(next);
+  return next === "complete" ? "同期済み" : "";
+}
+
+function sameSyncScope(before: ReturnType<typeof useVault.getState>) {
+  const current = useVault.getState();
+  return (
+    current.phase === "open" &&
+    current.accountId === before.accountId &&
+    current.workspaceId === before.workspaceId &&
+    current.session?.userId === before.session?.userId &&
+    current.session?.deviceId === before.session?.deviceId
+  );
+}
+
+async function manualSyncCompleted() {
+  const before = useVault.getState();
+  const task = syncNow();
+  const started = useVault.getState().syncStatus === "同期しています…";
+  await task;
+  const current = useVault.getState();
+  return (
+    started &&
+    sameSyncScope(before) &&
+    current.syncStatus === "同期済み" &&
+    !current.pending &&
+    !current.unsaved
+  );
+}
+
+function useSyncAction(unsaved: number, status: string) {
+  const { busy, perform } = useAsyncAction();
+  const [message, setMessage] = useState("");
+  if (message && status !== "同期済み") setMessage("");
+  const syncOrRetry = () => {
+    if (busy) return;
+    setMessage("");
+    if (unsaved) return perform(retryLocalSaves);
+    return perform(manualSyncCompleted, "", (completed) => {
+      if (completed) setMessage("同期済み");
+    });
+  };
+  return { busy, message, syncOrRetry };
+}
+
 function useSyncStatusModel(panel: (panel: Panel) => void) {
   const state = useVault(
     (candidateState) => ({
       canSync: candidateState.session?.approved && !candidateState.pendingKeys,
       pending: candidateState.pending,
+      error: candidateState.error,
       unsaved: candidateState.unsaved,
       saveFailed: candidateState.saveFailed,
       conflicts: isWorkspaceReadOnly(candidateState) ? 0 : candidateState.conflicts,
@@ -53,17 +141,31 @@ function useSyncStatusModel(panel: (panel: Panel) => void) {
     { compare: shallow },
   );
   const online = useOnlineStatus();
-  const syncOrRetry = () => run(state.unsaved ? retryLocalSaves : syncNow);
-  const openConflicts = () => panel("conflicts");
   const indicator = syncIndicator(state, online);
+  const localMessage = useLocalAnnouncement({
+    online,
+    saveFailed: state.saveFailed,
+    saving: Boolean(state.unsaved),
+  });
+  const recoveringStatus =
+    state.syncStatus === "同期済み" && (state.pending || state.unsaved)
+      ? "同期しています…"
+      : state.syncStatus;
+  const recovery = useRecoveryAnnouncement(recoveringStatus, Boolean(state.canSync));
+  const action = useSyncAction(state.unsaved, state.syncStatus);
+  const openConflicts = () => panel("conflicts");
   const syncing = indicator.label === "同期しています…";
   return {
     ...indicator,
+    localMessage,
+    warning: state.error ? "" : syncWarning(state.syncStatus),
+    completion: recovery || action.message,
     spinning: indicator.icon === "sync" && (Boolean(state.unsaved) || syncing),
     canRetry: state.unsaved || (state.canSync && online),
     unsaved: state.unsaved,
     conflicts: state.conflicts,
-    syncOrRetry,
+    syncOrRetry: action.syncOrRetry,
+    busy: action.busy,
     openConflicts,
   };
 }
@@ -106,6 +208,15 @@ export function SyncStatus({
   );
   return (
     <div className={styles.syncStatusGroup}>
+      <output className={styles.announcement} data-testid="sync-announcement">
+        {status.localMessage}
+      </output>
+      <output className={styles.announcement} data-testid="sync-warning">
+        {status.warning}
+      </output>
+      <output className={styles.announcement} data-testid="sync-completion">
+        {status.completion}
+      </output>
       <PopoverProvider placement="bottom-end">
         <SyncStatusTrigger status={status} compact={compact} />
         <Popover
@@ -117,10 +228,14 @@ export function SyncStatus({
           className={styles.popup}
         >
           <div className={styles.syncStatusDetails}>
-            <output>{status.label}</output>
+            <span>{status.label}</span>
             {compact && conflicts}
             {status.canRetry && (
-              <PopoverDismiss className={styles.syncStatusAction} onClick={status.syncOrRetry}>
+              <PopoverDismiss
+                className={styles.syncStatusAction}
+                onClick={status.syncOrRetry}
+                disabled={status.busy}
+              >
                 {status.unsaved ? "保存を再試行" : "今すぐ同期"}
               </PopoverDismiss>
             )}

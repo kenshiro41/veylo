@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { useVault } from "@/application/vault.client";
+import * as VaultModule from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
@@ -12,6 +12,12 @@ import type * as Selectors from "@/ui/primitives/select.client";
 import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
+const { useVault } = VaultModule;
+const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
+vi.mock("@/application/vault.client", async (importOriginal) => {
+  const original = await importOriginal<typeof VaultModule>();
+  return { ...original, syncNow: syncRequest };
+});
 const counters = vi.hoisted(() => ({
   document: 0,
   pageTree: 0,
@@ -416,18 +422,37 @@ it("keeps breadcrumbs and sync actions usable at the desktop breakpoint with war
             .element()
             .querySelector('[aria-current="page"]')
             ?.getBoundingClientRect();
-          const separate = syncRect.top >= navRect.bottom || syncRect.left >= navRect.right;
-          return (
-            !!currentRect &&
-            currentRect.width > 0 &&
-            currentRect.right <= navRect.right + 1 &&
-            overflowRect.right <= currentRect.left &&
-            syncRect.right <= headerRect.right &&
-            separate &&
-            document.documentElement.scrollWidth <= window.innerWidth
+          const announcements = Array.from(header.element().querySelectorAll("output")).map(
+            (element) => ({
+              rect: element.getBoundingClientRect(),
+              position: getComputedStyle(element).position,
+            }),
           );
+          const checks = {
+            currentVisible: !!currentRect && currentRect.width > 0,
+            currentInside: !!currentRect && currentRect.right <= navRect.right + 1,
+            overflowSeparate: !!currentRect && overflowRect.right <= currentRect.left,
+            syncInside: syncRect.right <= headerRect.right,
+            separate: syncRect.top >= navRect.bottom || syncRect.left >= navRect.right,
+            noHorizontalScroll: document.documentElement.scrollWidth <= window.innerWidth,
+            announcementsInside: announcements.every(
+              ({ rect }) => rect.left >= 0 && rect.right <= window.innerWidth,
+            ),
+          };
+          if (Object.values(checks).every(Boolean)) return "";
+          return JSON.stringify({
+            width,
+            checks,
+            headerRect,
+            navRect,
+            overflowRect,
+            syncRect,
+            currentRect,
+            scrollWidth: document.documentElement.scrollWidth,
+            announcements,
+          });
         })
-        .toBe(true);
+        .toBe("");
       if (width > 960) await expect.element(conflict).toBeVisible();
       await overflow.click();
       const hierarchy = page.getByRole("dialog", { name: "ページ階層" });
@@ -510,4 +535,109 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
   current.element().focus();
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
   expect(useVault.getState().items).toEqual(items);
+});
+
+it("announces connectivity and local save recovery outside the popover", async () => {
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    mountWorkspace();
+    const region = page.getByTestId("sync-announcement");
+    await expect.element(region).toHaveTextContent("");
+    onlineSpy.mockReturnValue(false);
+    flushSync(() => window.dispatchEvent(new Event("offline")));
+    await expect.element(region).toHaveTextContent("オフラインになりました");
+    onlineSpy.mockReturnValue(true);
+    flushSync(() => window.dispatchEvent(new Event("online")));
+    await expect.element(region).toHaveTextContent("オンラインに復帰しました");
+    flushSync(() => useVault.setState({ unsaved: 1, saveFailed: true }));
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ unsaved: 0, saveFailed: false }));
+    await expect.element(region).toHaveTextContent("この端末への保存が復旧しました");
+    flushSync(() => useVault.setState({ unsaved: 1 }));
+    await expect.element(region).toHaveTextContent("");
+  } finally {
+    onlineSpy.mockRestore();
+  }
+});
+
+it("announces repeated raw sync warnings even when pending items mask the indicator", async () => {
+  mountWorkspace();
+  const warning = page.getByTestId("sync-warning");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
+    await expect.element(warning).toHaveTextContent("同期を再試行します");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(warning).toHaveTextContent("");
+  }
+  const error = "同期エラー";
+  flushSync(() => useVault.setState({ syncStatus: "同期を再試行します", error }));
+  await expect.element(warning).toHaveTextContent("");
+});
+
+it("announces manual sync completion and avoids stale success after failure", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    mountWorkspace();
+    flushSync(() =>
+      useVault.setState({
+        session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+        syncStatus: "同期済み",
+      }),
+    );
+    const region = page.getByTestId("sync-completion");
+    const trigger = page.getByTestId("sync-status-button");
+    const action = page.getByRole("button", { name: "今すぐ同期" });
+    const completion = Promise.withResolvers<void>();
+    syncRequest.mockImplementationOnce(() => {
+      useVault.setState({ syncStatus: "同期しています…" });
+      return completion.promise;
+    });
+    await trigger.click();
+    await action.click();
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    completion.resolve();
+    await expect.element(region).toHaveTextContent("同期済み");
+    syncRequest.mockImplementationOnce(async () => {
+      useVault.setState({ syncStatus: "同期しています…" });
+      throw new TypeError("network");
+    });
+    await trigger.click();
+    await action.click();
+    await expect.element(region).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(region).toHaveTextContent("");
+  } finally {
+    online.mockRestore();
+  }
+});
+
+it("announces recovery from sync failures but not ordinary background sync", async () => {
+  mountWorkspace();
+  flushSync(() =>
+    useVault.setState({
+      session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+      syncStatus: "同期済み",
+    }),
+  );
+  const completion = page.getByTestId("sync-completion");
+  const warning = page.getByTestId("sync-warning");
+  await expect.element(completion).toHaveTextContent("");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
+    await expect.element(warning).toHaveTextContent("同期を再試行します");
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(warning).toHaveTextContent("");
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ pending: 0 }));
+    await expect.element(completion).toHaveTextContent("同期済み");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(completion).toHaveTextContent("");
+  }
 });

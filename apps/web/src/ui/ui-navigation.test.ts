@@ -43,7 +43,10 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("work, , new");
   await page.getByRole("option", { name: "「work, , new」を追加", exact: true }).click();
   await page.getByLabelText("ページタイトル").click();
-  await page.getByRole("button", { name: "お気に入りに切り替え", exact: true }).click();
+  const favorite = page.getByRole("button", { name: "お気に入りに切り替え", exact: true });
+  await expect.element(favorite).toHaveAttribute("aria-pressed", "true");
+  await favorite.click();
+  await expect.element(favorite).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "ページアイコンを変更", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect.poll(() => useVault.getState().phase).toBe("locked");
