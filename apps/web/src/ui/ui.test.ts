@@ -17,6 +17,19 @@ import { VirtualPasskeyAuthenticator } from "../../../../tests/fixtures/local-pa
 import { requireValue } from "../../../../tests/fixtures/required";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
+it("opens and closes backup restoration from the gate", async () => {
+  mount();
+  const heading = page.getByRole("heading", { name: "Veylo を使い始める", exact: true });
+  await expect.element(heading).toBeVisible();
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "暗号化バックアップから復元", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "暗号化バックアップから復元" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "検証して復元" })).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(heading).toBeVisible();
+});
 it("updates gate actions when browser connectivity changes", async () => {
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   mount();

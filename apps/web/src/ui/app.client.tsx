@@ -290,6 +290,7 @@ function AppShell() {
     showError,
     focusGateHeading,
     openDevices,
+    openRestore,
     notifications,
     showApprovalBanner,
     showApprovalModal,
