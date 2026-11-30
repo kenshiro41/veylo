@@ -340,6 +340,37 @@ async function restoreConfirmedPage(
     });
 }
 
+type PendingBackupPage = NonNullable<Backup["pendingPages"]>[number];
+
+function restoredRevision(
+  item: EncryptedItem,
+  entry: PendingBackupPage | undefined,
+  version: number | undefined,
+) {
+  return withHistoryOrder({
+    id: item.revisionId,
+    itemId: item.id,
+    item,
+    version,
+    baseVersion: entry?.baseVersion,
+    initialBaseVersion: entry
+      ? entry.initialBaseVersion === undefined
+        ? entry.baseVersion
+        : entry.initialBaseVersion
+      : null,
+  });
+}
+
+function restoredReceivedVersion(
+  item: EncryptedItem,
+  entry: PendingBackupPage | undefined,
+  version: number | undefined,
+) {
+  if (version !== undefined) return version;
+  const confirmed = entry?.confirmed;
+  return confirmed?.item.revisionId === item.revisionId ? confirmed.version : 0;
+}
+
 async function restorePageSnapshot(
   db: LocalStore,
   item: EncryptedItem,
@@ -348,36 +379,20 @@ async function restorePageSnapshot(
     version,
     writable,
   }: {
-    entry: NonNullable<Backup["pendingPages"]>[number] | undefined;
+    entry: PendingBackupPage | undefined;
     version: number | undefined;
     writable: boolean;
   },
 ) {
-  const baseVersion = entry?.baseVersion;
-  const receivedVersion =
-    version ??
-    (entry?.confirmed?.item.revisionId === item.revisionId ? entry.confirmed.version : undefined);
-  await db.items.put({ id: item.id, item, version: receivedVersion ?? 0, localOrder: 0 });
+  const receivedVersion = restoredReceivedVersion(item, entry, version);
+  await db.items.put({ id: item.id, item, version: receivedVersion, localOrder: 0 });
   if (entry || writable)
     await db.queue.put({
       id: item.revisionId,
-      baseVersion: Math.max(baseVersion ?? 0, receivedVersion ?? 0),
+      baseVersion: Math.max(entry?.baseVersion ?? 0, receivedVersion),
       item,
     });
-  await db.revisions.put(
-    withHistoryOrder({
-      id: item.revisionId,
-      itemId: item.id,
-      item,
-      version,
-      baseVersion,
-      initialBaseVersion: entry
-        ? entry.initialBaseVersion === undefined
-          ? baseVersion
-          : entry.initialBaseVersion
-        : null,
-    }),
-  );
+  await db.revisions.put(restoredRevision(item, entry, version));
   if (entry?.confirmed) await restoreConfirmedPage(db, item, entry);
 }
 

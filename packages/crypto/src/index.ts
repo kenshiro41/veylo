@@ -131,7 +131,7 @@ function assertBackupInitialBase(
   initialBaseVersion: number | null | undefined,
   baseVersion: number,
 ) {
-  if (initialBaseVersion != null && initialBaseVersion > baseVersion)
+  if (typeof initialBaseVersion === "number" && initialBaseVersion > baseVersion)
     throw new Error("バックアップの未送信ページ情報が不正です");
 }
 

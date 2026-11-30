@@ -113,7 +113,7 @@ export async function assertConfirmedRevisionIdentity(
     throw new Error("過去の暗号文の再送を検出しました");
   if (
     known?.version === undefined &&
-    known?.initialBaseVersion != null &&
+    typeof known?.initialBaseVersion === "number" &&
     version <= known.initialBaseVersion
   )
     throw new Error("未送信ページの基準版と同期応答が一致しません");
