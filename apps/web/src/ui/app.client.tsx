@@ -170,12 +170,12 @@ function deriveOverlayVisibility({
       showApprovalModal: false,
     };
   }
-  const activeLink = !currentPanel ? link : null;
+  const activeLink = !currentPanel && !modalOpen ? link : null;
   return {
     currentPanel,
     activeLink,
     showError: !currentPanel && !activeLink && !modalOpen,
-    showApprovalBanner: hasPending && !modalOpen && !activeLink,
+    showApprovalBanner: hasPending && !currentPanel && !modalOpen && !activeLink,
     showApprovalModal: modalOpen,
   };
 }
