@@ -8,7 +8,6 @@ import {
   PENDING_ROTATION_KEY,
   parsePendingRotation,
 } from "@/application/lifecycle/pending-rotation.client";
-import { restoreMissingPages } from "./backup-pages.client";
 import { ApiError } from "@veylo/api-client";
 import { itemSchema } from "@veylo/core";
 import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
@@ -29,6 +28,7 @@ import {
   QUARANTINED_ATTACHMENT_PREFIX,
   latestConfirmedRevision,
 } from "@veylo/storage";
+import { restoreMissingPages } from "./backup-pages.client";
 
 export const BACKUP_LIMIT_MIB = 64;
 
