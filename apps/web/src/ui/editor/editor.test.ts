@@ -18,7 +18,10 @@ const lifecycle = vi.hoisted(() => {
     page: vi.fn<() => PageDocument>(),
     onChange,
     editor: { onChange, document: [] },
-    nextEditor: { onChange: vi.fn((_change: () => void, _includeRemote: boolean) => () => {}), document: [] },
+    nextEditor: {
+      onChange: vi.fn((_change: () => void, _includeRemote: boolean) => () => {}),
+      document: [],
+    },
     nextDoc: undefined as Y.Doc | undefined,
     markPageDirty: vi.fn<(id: string) => void>(),
     updatePage: vi.fn<(id: string, changes: { blocks: unknown[] }) => Promise<void>>(),
@@ -51,7 +54,7 @@ vi.mock("@blocknote/react", () => ({
   ) => {
     if (lifecycle.suspend) throw new Promise<void>(() => {});
     lifecycle.resolveFileUrl = options?.resolveFileUrl;
-    return lifecycle.nextDoc && deps?.[0] === lifecycle.nextDoc
+    return deps?.[0] === lifecycle.nextDoc && lifecycle.nextDoc
       ? lifecycle.nextEditor
       : lifecycle.editor;
   },
