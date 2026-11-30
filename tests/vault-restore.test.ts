@@ -562,6 +562,7 @@ it.each(["viewer", "revoked"] as const)(
     };
     let remoteWorkspaces: Workspace[] = downgrade === "revoked" ? [personal] : [personal, viewer];
     const uploaded: (typeof confirmed)[] = [];
+    const events = [event];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
@@ -570,10 +571,12 @@ it.each(["viewer", "revoked"] as const)(
         if (path === "/api/sync" && init?.method === "POST") {
           const mutation = parse(mutationSchema, jsonBody(init));
           uploaded.push(mutation.item);
-          return Response.json(syncEvent(mutation.item, mutation.baseVersion + 1));
+          const ack = syncEvent(mutation.item, mutation.baseVersion + 1);
+          events.push(ack);
+          return Response.json(ack);
         }
         const workspace = new URL(path, location.origin).searchParams.get("workspace");
-        return syncPullResponse(path, workspace === shared.id ? [event] : []);
+        return syncPullResponse(path, workspace === shared.id ? events : []);
       }),
     );
     onlineSpy.mockReturnValue(true);
