@@ -14,7 +14,7 @@ import DeviceSettings, {
   DeviceApprovalBanner,
   DeviceApprovalDialog,
   PendingApprovalModal,
-} from "@/ui/devices/devices.client";
+} from "@/ui/devices/device-approval.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import {

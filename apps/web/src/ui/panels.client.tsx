@@ -54,10 +54,10 @@ export default function Panels({
     />
   );
 }
-function useDeleteDialogModel({ close }: { close: () => void }) {
+function useDeleteDialogModel(close: () => void) {
   const item = useVault((state) => state.items.find((i) => i.id === state.selected));
   const { busy, perform } = useAsyncAction();
-  const handleClick = () =>
+  const deletePage = () =>
     perform(
       async () => {
         if (item) await remove(item);
@@ -65,26 +65,22 @@ function useDeleteDialogModel({ close }: { close: () => void }) {
       "",
       close,
     );
-  return { close, busy, handleClick: handleClick };
+  return { busy, deletePage };
 }
 function DeleteDialog({ close }: { close: () => void }) {
-  const { busy, handleClick } = useDeleteDialogModel({ close });
+  const { busy, deletePage } = useDeleteDialogModel(close);
   return (
     <Modal title="このページを削除しますか？" close={close}>
       <p>削除は端末間で同期されます。暗号化された変更履歴は保持されます。</p>
       <div className={styles.actions}>
         <Button label="キャンセル" onClick={close} />
-        <Button label="削除する" variant="destructive" busy={busy} onClick={handleClick} />
+        <Button label="削除する" variant="destructive" busy={busy} onClick={deletePage} />
       </div>
     </Modal>
   );
 }
-function usePageHistoryModel({ close }: { close: () => void }) {
-  const selected = useVault((state) => state.selected);
-  return { selected, close };
-}
 function PageHistory({ close }: { close: () => void }) {
-  const { selected } = usePageHistoryModel({ close });
+  const selected = useVault((state) => state.selected);
   return <HistoryDialog key={selected} itemId={selected} close={close} />;
 }
 type HistoryPageResult = Awaited<ReturnType<typeof history>>;
@@ -171,13 +167,11 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     state.status === "ready"
       ? state.revisions.map((r) => ({
           r,
-          handleClick2: () => perform(() => save(r.item), "", close),
+          restoreRevision: () => perform(() => save(r.item), "", close),
         }))
       : [];
   return {
-    close,
     status: state.status,
-    perform,
     rows,
     hasMore: state.status === "ready" && state.hasMore,
     loadingMore: state.status === "ready" && state.loadingMore,
@@ -191,13 +185,13 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
     <Modal title="変更履歴" close={close}>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>
       <div className={panelStyles.historyList} data-testid="history-list">
-        {rows.map(({ r, handleClick2 }) => (
+        {rows.map(({ r, restoreRevision }) => (
           <div className={panelStyles.historyRow} key={r.id}>
             <div>
               <strong>{r.item.title}</strong>
               <small>{new Date(r.date).toLocaleString("ja-JP")}</small>
             </div>
-            {!readOnly && <Button label="復元" size="sm" onClick={handleClick2} />}
+            {!readOnly && <Button label="復元" size="sm" onClick={restoreRevision} />}
           </div>
         ))}
         {status === "loading" && <p>履歴を読み込んでいます…</p>}

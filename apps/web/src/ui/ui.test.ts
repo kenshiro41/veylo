@@ -17,6 +17,24 @@ import { VirtualPasskeyAuthenticator } from "../../../../tests/fixtures/local-pa
 import { requireValue } from "../../../../tests/fixtures/required";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
+it("updates gate actions when browser connectivity changes", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  mount();
+  const login = page.getByRole("button", { name: "既存アカウントでログイン", exact: true });
+  await expect.element(login).toBeEnabled();
+  online.mockReturnValue(false);
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(login).toBeDisabled();
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  const sync = page.getByRole("button", { name: "複数の端末で使う", exact: true });
+  const local = page.getByRole("button", { name: "この端末だけで使う", exact: true });
+  await expect.element(sync).toBeDisabled();
+  await expect.element(local).toBeEnabled();
+  online.mockReturnValue(true);
+  window.dispatchEvent(new Event("online"));
+  await expect.element(sync).toBeEnabled();
+  await expect.element(local).toBeEnabled();
+});
 it("creates a local passkey-first vault, retries after cancel, and clears secrets when locking", async () => {
   const authenticator = new VirtualPasskeyAuthenticator();
   passkey.registration

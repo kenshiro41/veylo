@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import {
   useVault,
   generateRecoveryKey,
@@ -23,6 +23,7 @@ import {
 import { DevicePairing, PendingDeviceApproval } from "@/ui/devices/device-approval.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { useOnlineStatus } from "@/ui/hooks/use-online-status";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import { Notice } from "@/ui/primitives/notice.client";
@@ -57,16 +58,6 @@ function canOfflinePasskeyUnlock(
   );
 }
 
-function subscribeConnection(update: () => void) {
-  window.addEventListener("online", update);
-  window.addEventListener("offline", update);
-  return () => {
-    window.removeEventListener("online", update);
-    window.removeEventListener("offline", update);
-  };
-}
-const isOnline = () => navigator.onLine;
-
 function useGateSetupModel() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const openSetup = (kind: Setup["kind"]) => {
@@ -89,7 +80,7 @@ function useGateModel(focusInitialHeading: boolean) {
     canOfflinePasskeyUnlock(state, selectIsCloudAccount(state)),
   );
   const keyUpdate = useVault((state) => !!state.pendingKeys && !!state.bundle);
-  const online = useSyncExternalStore(subscribeConnection, isOnline);
+  const online = useOnlineStatus();
   const [view, setView] = useState<"main" | "choose" | "recover">("main");
   const viewKey = view === "main" ? step : view;
   const [lastViewKey, setLastViewKey] = useState(viewKey);
