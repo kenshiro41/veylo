@@ -20,7 +20,7 @@ export function Dialog({
   finalFocus,
 }: {
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
   close: () => void;
   dismissible?: boolean;
   finalFocus?: ComponentProps<typeof AriakitDialog>["finalFocus"];

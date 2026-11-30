@@ -446,6 +446,45 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   await device2.ctx.close();
 });
 
+async function verifyMobileNotificationNavigation(page: Page, link: string) {
+  const viewport = requireValue(page.viewportSize());
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  await menu.click();
+  const sidebar = page.getByRole("dialog", { name: "サイドバー" });
+  await expect(sidebar).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() => sidebar.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  await expect(page.getByRole("button", { name: "確認する", exact: true })).toHaveCount(0);
+  await receiveApprovalLink(page, link);
+  const approval = page.getByRole("dialog", { name: "新しい端末の承認" });
+  await expect(approval).toBeVisible();
+  await expect
+    .poll(() => approval.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  await approval.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(sidebar).toBeVisible();
+  await expect
+    .poll(() => sidebar.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(sidebar).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  await expect(page.getByRole("button", { name: "確認する", exact: true })).toBeVisible();
+  await page.setViewportSize(viewport);
+}
+
+async function receiveApprovalLink(page: Page, link: string) {
+  await page.evaluate((url) => {
+    window.history.replaceState(window.history.state, "", "/");
+    window.location.hash = new URL(url).hash;
+  }, link);
+  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("");
+}
+
 test("in-app WebSocket approval notification, multi-pending distinction, and explicit mutual confirmation", async ({
   page,
   browser,
@@ -454,18 +493,38 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   await page.getByLabel("ページタイトル").fill("WS承認通知メモ");
   await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
-  // Open two pending devices concurrently
+  // A notification may arrive while a settings dialog is already open.
+  const settingsButton = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+  await settingsButton.click();
+  const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
+  await expect(settings).toBeVisible();
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
+  await expect(settings).toBeVisible();
+  await settings.getByRole("button", { name: "閉じる", exact: true }).click();
+  const banner = page.getByRole("status").filter({ hasText: "新しい端末の承認リクエスト" });
+  await expect(banner).toBeVisible();
   const device3 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device3.auth, initialAuth);
 
   // Approved device automatically sees the WS-driven notification banner (2 pending requests)
-  const banner = page.getByRole("status").filter({ hasText: "新しい端末の承認リクエスト" });
   await expect(banner).toContainText("2件");
-  await banner.getByRole("button", { name: "確認する", exact: true }).click();
+  await settingsButton.click();
+  await expect(settings).toBeVisible();
+  await settings.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(settingsButton).toBeFocused();
+  await expect(banner).toContainText("2件");
 
+  await verifyMobileNotificationNavigation(page, await copyDeviceApprovalLink(device2.page));
+  const review = banner.getByRole("button", { name: "確認する", exact: true });
+  await review.click();
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(review).toBeFocused();
+  await review.click();
   const picker = dialog.getByRole("group", { name: "承認待ちの端末" });
   const options = picker.getByRole("radio");
   await expect(options).toHaveCount(2);
@@ -501,7 +560,14 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   await expect(targetOption).toBeChecked();
   await expect(remainingOption).not.toBeChecked();
   await expect(options).toHaveCount(2);
-  await dialog.getByRole("textbox", { name: "承認リクエスト", exact: true }).fill(request);
+  const requestField = dialog.getByRole("textbox", { name: "承認リクエスト", exact: true });
+  await requestField.fill(request);
+  const remainingLink = await copyDeviceApprovalLink(remaining.page);
+  await receiveApprovalLink(page, remainingLink);
+  await expect(requestField).toHaveValue(request);
+  await expect(
+    page.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"),
+  ).toHaveCount(0);
   await expect(remainingOption).not.toBeChecked();
   expect(approvalRequests).toEqual([]);
 
@@ -510,11 +576,20 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   await expect(confirmationField).toBeVisible();
   await expect(confirmationField).not.toHaveValue("");
   const confirmation = await confirmationField.inputValue();
+  await receiveApprovalLink(page, remainingLink);
+  await expect(confirmationField).toHaveValue(confirmation);
   expect(approvalRequests).toEqual([`/api/devices/${target.deviceId}/approve`]);
 
   const devices = v.parse(v.array(deviceSchema), (await api(page, "/devices")).body);
   expect(devices.find((device) => device.id === target.deviceId)?.status).toBe("approved");
   expect(devices.find((device) => device.id === remaining.deviceId)?.status).toBe("pending");
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(
+    dialog.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"),
+  ).toBeVisible();
+  await expect
+    .poll(() => dialog.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(banner).toBeVisible();
 
@@ -554,6 +629,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   await remaining.ctx.close();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(banner).toHaveCount(0);
+  await expect(settingsButton).toBeFocused();
 
   // Reloading the pending device preserves its local request.
   const device4 = await openNewDeviceContext(browser, initialAuth, false);

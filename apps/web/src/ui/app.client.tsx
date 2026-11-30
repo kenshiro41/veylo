@@ -170,12 +170,12 @@ function deriveOverlayVisibility({
       showApprovalModal: false,
     };
   }
-  const activeLink = !currentPanel ? link : null;
+  const activeLink = !currentPanel && !modalOpen ? link : null;
   return {
     currentPanel,
     activeLink,
     showError: !currentPanel && !activeLink && !modalOpen,
-    showApprovalBanner: hasPending && !modalOpen && !activeLink,
+    showApprovalBanner: hasPending && !currentPanel && !modalOpen && !activeLink,
     showApprovalModal: modalOpen,
   };
 }
@@ -205,6 +205,12 @@ function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
   const { panel, finalFocus, setPanel, openPanel, navigationFocus } = usePanelRequest();
+  const reviewRef = useRef<HTMLButtonElement>(null);
+  const [approvalFinalFocus] = useState<PanelFocus>(() => ({
+    get current() {
+      return reviewRef.current ?? navigationFocus.current;
+    },
+  }));
   const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
@@ -237,6 +243,8 @@ function useAppModel(queryClient: QueryClient) {
     openPanel,
     finalFocus,
     navigationFocus,
+    reviewRef,
+    approvalFinalFocus,
     phase,
     panel: currentPanel,
     panelKey:
@@ -285,6 +293,8 @@ function AppShell() {
     openPanel,
     finalFocus,
     navigationFocus,
+    reviewRef,
+    approvalFinalFocus,
     phase,
     panel,
     panelKey,
@@ -337,6 +347,7 @@ function AppShell() {
           <DeviceApprovalBanner
             pendingDevices={notifications.pendingDevices}
             onReview={notifications.openModal}
+            reviewRef={reviewRef}
           />
         )}
         {showApprovalModal && (
@@ -344,6 +355,7 @@ function AppShell() {
             pendingDevices={notifications.pendingDevices}
             isLoading={notifications.isLoading}
             close={notifications.closeModal}
+            finalFocus={approvalFinalFocus}
           />
         )}
       </TurnstileChallenge>

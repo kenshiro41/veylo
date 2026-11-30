@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ChangeEvent, type SubmitEvent, useId, useState } from "react";
+import { type ChangeEvent, type RefObject, type SubmitEvent, useId, useState } from "react";
 import { parseApprovalRequest } from "@/application/devices/device-trust.client";
 import {
   approveDevice,
@@ -11,6 +11,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
@@ -231,9 +232,11 @@ export function DevicePairing() {
 export function DeviceApprovalBanner({
   pendingDevices,
   onReview,
+  reviewRef,
 }: {
   pendingDevices: Device[];
   onReview: () => void;
+  reviewRef?: RefObject<HTMLButtonElement | null>;
 }) {
   if (!pendingDevices.length) return null;
   const count = pendingDevices.length;
@@ -250,7 +253,7 @@ export function DeviceApprovalBanner({
         <strong>{title}</strong>
         <small>{detail}</small>
       </div>
-      <Button label="確認する" variant="primary" size="sm" onClick={onReview} />
+      <Button ref={reviewRef} label="確認する" variant="primary" size="sm" onClick={onReview} />
     </output>
   );
 }
@@ -307,17 +310,19 @@ export function PendingApprovalModal({
   pendingDevices,
   isLoading,
   close,
+  finalFocus,
 }: {
   pendingDevices: Device[];
   isLoading: boolean;
   close: () => void;
+  finalFocus?: PanelFocus;
 }) {
   const pickerName = useId();
   const { selected, confirmation, setConfirmation, selectDevice, rejected, markRejected } =
     usePendingApprovalModal(pendingDevices);
 
   return (
-    <Modal title="新しい端末の承認" close={close}>
+    <Modal title="新しい端末の承認" close={close} finalFocus={finalFocus}>
       {rejected && !confirmation && <Notice variant="success">端末の承認を拒否しました</Notice>}
       {confirmation ? (
         <DeviceApprovalConfirmation confirmation={confirmation} />
