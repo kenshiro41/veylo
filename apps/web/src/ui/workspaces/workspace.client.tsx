@@ -30,7 +30,7 @@ import { run } from "@/ui/hooks/use-async-action";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
 import Sidebar from "@/ui/pages/sidebar.client";
-import { type OpenPanel, type Panel } from "@/ui/panel";
+import { type OpenPanel, type Panel, type SidebarPanel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
@@ -73,9 +73,9 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
     useVault.setState({ selected: item.id });
     menu.store.hide();
   };
-  const openPanel = (next: Panel) => {
+  const openPanel: SidebarPanel = (next, origin) => {
     menu.store.hide();
-    panel(next, menu.menuOpen || next === "settings" ? "workspace-navigation" : undefined);
+    panel(next, { origin });
   };
   const followLink = usePageLinks(choose);
   const reviewRotation = () => panel("rotation");
