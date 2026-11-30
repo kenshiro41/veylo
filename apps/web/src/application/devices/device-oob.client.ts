@@ -149,6 +149,7 @@ export async function verifyOobTarget(input: {
   const record = await api.v1.devices.approval.read(payload.requestId);
   const { request } = record;
   assertApprovalFresh(request);
+  const deadline = performance.now() + Math.min(approvalLifetimeMs, request.expiresAt - Date.now());
   if (
     request.userId !== userId ||
     request.targetDeviceId !== pin.id ||
@@ -161,7 +162,7 @@ export async function verifyOobTarget(input: {
   if (!(await verifyApprovalRequestMac(payload.secret, request, record.requestMac)))
     throw new Error("承認リクエストを照合できません");
   await checkDevicePin(store, userId, pin);
-  return { request, secret: payload.secret };
+  return { request, secret: payload.secret, deadline };
 }
 
 export async function verifyOobConfirmation(input: {
