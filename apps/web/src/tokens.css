@@ -40,18 +40,18 @@
 
 :root[data-mode="dark"],
 .app.dark,
-.veylo-editor.dark {
-  --paper: #090909;
-  --canvas: #151515;
-  --sidebar: #101010;
+.veylo-editor[data-color-scheme="dark"] {
+  --paper: #000000;
+  --canvas: #0d0d0d;
+  --sidebar: #080808;
   --ink: #ededed;
   --muted: #a3a3a3;
   --faint: #929292;
-  --line: #292929;
+  --line: #242424;
   --control-line: #707070;
   --accent: #a5b4fc;
-  --wash: #252525;
-  --hover: #1c1c1c;
+  --wash: #1e1e1e;
+  --hover: #121212;
   --on-accent: #090909;
   --danger: #f87171;
   --on-danger: #090909;

@@ -69,6 +69,23 @@ function syncWarning(status: string) {
   return status === "同期を再試行します" || status.startsWith("未認証の更新") ? status : "";
 }
 
+type RecoveryPhase = "idle" | "waiting" | "complete";
+
+function recoveryPhase(previous: RecoveryPhase, status: string, canSync: boolean): RecoveryPhase {
+  if (!canSync) return "idle";
+  if (syncWarning(status)) return "waiting";
+  if (status === "同期しています…") return previous === "waiting" ? previous : "idle";
+  if (status === "同期済み" && previous !== "idle") return "complete";
+  return "idle";
+}
+
+function useRecoveryAnnouncement(status: string, canSync: boolean) {
+  const [phase, setPhase] = useState<RecoveryPhase>("idle");
+  const next = recoveryPhase(phase, status, canSync);
+  if (next !== phase) setPhase(next);
+  return next === "complete" ? "同期済み" : "";
+}
+
 function sameSyncScope(before: ReturnType<typeof useVault.getState>) {
   const current = useVault.getState();
   return (
@@ -130,6 +147,7 @@ function useSyncStatusModel(panel: (panel: Panel) => void) {
     saveFailed: state.saveFailed,
     saving: Boolean(state.unsaved),
   });
+  const recovery = useRecoveryAnnouncement(state.syncStatus, Boolean(state.canSync));
   const action = useSyncAction(state.unsaved, state.syncStatus);
   const openConflicts = () => panel("conflicts");
   const syncing = indicator.label === "同期しています…";
@@ -137,7 +155,7 @@ function useSyncStatusModel(panel: (panel: Panel) => void) {
     ...indicator,
     localMessage,
     warning: state.error ? "" : syncWarning(state.syncStatus),
-    manualMessage: state.syncStatus === "同期済み" ? action.message : "",
+    completion: recovery || action.message,
     spinning: indicator.icon === "sync" && (Boolean(state.unsaved) || syncing),
     canRetry: state.unsaved || (state.canSync && online),
     unsaved: state.unsaved,
@@ -192,8 +210,8 @@ export function SyncStatus({
       <output className={styles.announcement} data-testid="sync-warning">
         {status.warning}
       </output>
-      <output className={styles.announcement} data-testid="manual-sync-announcement">
-        {status.manualMessage}
+      <output className={styles.announcement} data-testid="sync-completion">
+        {status.completion}
       </output>
       <PopoverProvider placement="bottom-end">
         <SyncStatusTrigger status={status} compact={compact} />
