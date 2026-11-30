@@ -9,6 +9,7 @@ import {
   history,
   initialize,
   lockVault,
+  markPageDirty,
   openVault,
   remove,
   save,
@@ -145,6 +146,43 @@ it("retries failed local edits while offline without requiring another edit", as
   await lockVault();
   await openVault(initial.recoveryKey);
   expect(useVault.getState().items[0].title).toBe("retry this title");
+});
+it("retains dirty editor state when body validation rejects a write before submission", async () => {
+  const item = createItem();
+  await save(item);
+  const saving = vi.spyOn(currentDb(), "save");
+  const oversized = Array.from({ length: 10_001 }, () => ({ type: "paragraph", content: [] }));
+
+  // BlockNote marks local edits dirty before submitting its document to updatePage.
+  markPageDirty(item.id);
+  await expect(updatePage(item.id, { blocks: oversized })).rejects.toThrow(
+    "入力データの形式が不正です",
+  );
+  expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
+  expect(useVault.getState().error).toContain("入力データの形式が不正です");
+  expect(saving).not.toHaveBeenCalled();
+
+  const corrected = [{ type: "paragraph", content: "corrected body" }];
+  markPageDirty(item.id);
+  await updatePage(item.id, { blocks: corrected });
+  expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
+  expect(saving).toHaveBeenCalledOnce();
+
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  expect(JSON.stringify(useVault.getState().items[0].blocks)).toContain("corrected body");
+});
+it("rejects invalid metadata on a clean page without creating unsaved edits", async () => {
+  const item = createItem();
+  await save(item);
+  const saving = vi.spyOn(currentDb(), "save");
+
+  await expect(updatePage(item.id, { title: "a".repeat(301) })).rejects.toThrow(
+    "入力データの形式が不正です",
+  );
+  expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
+  expect(useVault.getState().items[0].title).toBe(item.title);
+  expect(saving).not.toHaveBeenCalled();
 });
 it("waits for writes appended while a lock is already waiting for storage", async () => {
   const item = createItem();
