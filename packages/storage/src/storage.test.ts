@@ -95,26 +95,26 @@ it.each([
   { rejectedVersion: 2, expectedBase: 3 },
   { rejectedVersion: 3, expectedBase: 3 },
   { rejectedVersion: 4, expectedBase: 4 },
-])("preserves the restored base or advances it when quarantining v$rejectedVersion", async ({
-  rejectedVersion,
-  expectedBase,
-}) => {
-  const item = encryptedItem();
-  await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
-  await db.queue.put({ id: item.revisionId, baseVersion: 3, item });
-  const edited = { ...item, revisionId: crypto.randomUUID() };
-  await db.save(edited);
-  const rejected = { ...item, revisionId: crypto.randomUUID() };
-  await db.quarantine(rejected, rejectedVersion, rejectedVersion);
-  expect(await db.queue.toArray()).toEqual([
-    { id: edited.revisionId, baseVersion: expectedBase, item: edited },
-  ]);
-  expect((await db.items.get(item.id))?.version).toBe(rejectedVersion);
-  expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(expectedBase);
-  expect((await db.revisions.get(edited.revisionId))?.historyOrder[1]).toBe(expectedBase);
-  expect(await db.revisions.get(rejected.revisionId)).toBeUndefined();
-  expect(await db.conflicts.count()).toBe(0);
-});
+])(
+  "preserves the restored base or advances it when quarantining v$rejectedVersion",
+  async ({ rejectedVersion, expectedBase }) => {
+    const item = encryptedItem();
+    await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
+    await db.queue.put({ id: item.revisionId, baseVersion: 3, item });
+    const edited = { ...item, revisionId: crypto.randomUUID() };
+    await db.save(edited);
+    const rejected = { ...item, revisionId: crypto.randomUUID() };
+    await db.quarantine(rejected, rejectedVersion, rejectedVersion);
+    expect(await db.queue.toArray()).toEqual([
+      { id: edited.revisionId, baseVersion: expectedBase, item: edited },
+    ]);
+    expect((await db.items.get(item.id))?.version).toBe(rejectedVersion);
+    expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(expectedBase);
+    expect((await db.revisions.get(edited.revisionId))?.historyOrder[1]).toBe(expectedBase);
+    expect(await db.revisions.get(rejected.revisionId)).toBeUndefined();
+    expect(await db.conflicts.count()).toBe(0);
+  },
+);
 it("rolls back quarantine and version changes if rebasing the pending edit fails", async () => {
   const item = encryptedItem();
   await db.save(item);
