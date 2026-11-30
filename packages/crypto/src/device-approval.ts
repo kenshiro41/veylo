@@ -76,11 +76,7 @@ function confirmationTranscript(input: Confirmation) {
   ];
 }
 
-async function deriveApprovalKey(
-  secret: string,
-  request: OobApprovalRequest,
-  purpose: Purpose,
-) {
+async function deriveApprovalKey(secret: string, request: OobApprovalRequest, purpose: Purpose) {
   const raw = decode(v.parse(approvalBytesSchema, secret));
   try {
     const source = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
@@ -130,12 +126,7 @@ export async function verifyApprovalRequestMac(
 ) {
   const transcript = transcriptBytes(requestTranscript(request));
   const key = await deriveApprovalKey(secret, request, "request");
-  return crypto.subtle.verify(
-    "HMAC",
-    key,
-    decode(v.parse(approvalBytesSchema, mac)),
-    transcript,
-  );
+  return crypto.subtle.verify("HMAC", key, decode(v.parse(approvalBytesSchema, mac)), transcript);
 }
 
 export async function signApprovalConfirmation(secret: string, input: Confirmation) {
@@ -151,10 +142,5 @@ export async function verifyApprovalConfirmationMac(
 ) {
   const transcript = transcriptBytes(confirmationTranscript(input));
   const key = await deriveApprovalKey(secret, input.request, "confirmation");
-  return crypto.subtle.verify(
-    "HMAC",
-    key,
-    decode(v.parse(approvalBytesSchema, mac)),
-    transcript,
-  );
+  return crypto.subtle.verify("HMAC", key, decode(v.parse(approvalBytesSchema, mac)), transcript);
 }
