@@ -578,7 +578,7 @@ it.each([
         if (input.optionsJSON?.challenge) challenges.push(input.optionsJSON.challenge);
         return {
           id: "cred-1",
-          clientExtensionResults: { prf: { results: { first: prfRaw.buffer } } },
+          clientExtensionResults: { prf: { results: { first: prfRaw.slice().buffer } } },
         };
       },
     );
@@ -614,5 +614,6 @@ it.each([
     await expect.poll(() => useVault.getState().syncStatus).toBe("同期済み");
     expect(useVault.getState().phase).toBe("open");
     expect(challenges).toEqual(["reauth-ch-1", "reauth-ch-2"]);
+    expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/devices/grant/options");
   },
 );
