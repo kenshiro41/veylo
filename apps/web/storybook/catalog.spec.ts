@@ -29,6 +29,32 @@ async function themeColors(canvas: Locator) {
   });
 }
 
+function luminance(color: string) {
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+  if (!match) throw new Error(`Expected an opaque RGB color: ${color}`);
+  const linear = (value: string | undefined) => {
+    const channel = Number(value) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(match[1]) + 0.7152 * linear(match[2]) + 0.0722 * linear(match[3]);
+}
+
+async function checkControlContrast(
+  control: Locator,
+  surrounding: string,
+  edge: "borderTopColor" | "outlineColor",
+) {
+  const colors = await control.evaluate((element, property) => {
+    const style = getComputedStyle(element);
+    return { edge: style[property], background: style.backgroundColor };
+  }, edge);
+  for (const background of [colors.background, surrounding]) {
+    const a = luminance(colors.edge);
+    const b = luminance(background);
+    expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(3);
+  }
+}
+
 async function checkSelection(page: Page, theme: "light" | "dark") {
   await page.goto(`/iframe.html?id=primitives-searchselect--default&globals=theme:${theme}`);
   const trigger = page.getByRole("button", { name: "表示順 タイトル順" });
@@ -37,14 +63,25 @@ async function checkSelection(page: Page, theme: "light" | "dark") {
   const colors = await themeColors(canvas);
   await expect(canvas).toHaveCSS("background-color", colors.paper);
   await expect(trigger).toHaveCSS("color", colors.ink);
+  if (theme === "dark") await checkControlContrast(trigger, colors.paper, "borderTopColor");
   await checkAccessibility(page);
   await trigger.focus();
+  if (theme === "dark") {
+    await expect(trigger).toHaveCSS("outline-style", "solid");
+    await checkControlContrast(trigger, colors.paper, "outlineColor");
+  }
   await page.keyboard.press("Enter");
   const search = page.getByRole("combobox", { name: "表示順を検索" });
   await expect(search).toBeVisible();
   await expect(page.getByRole("listbox", { name: "表示順", exact: true })).toBeVisible();
   await expect(page.getByRole("option", { name: "更新順" })).toBeVisible();
   await expect(search).toHaveCSS("background-color", colors.canvas);
+  if (theme === "dark") {
+    await checkControlContrast(search, colors.paper, "borderTopColor");
+    await search.focus();
+    await expect(search).toHaveCSS("outline-style", "solid");
+    await checkControlContrast(search, colors.paper, "outlineColor");
+  }
   await checkAccessibility(page);
   await search.fill("更新");
   const option = page.getByRole("option", { name: "更新順" });
@@ -63,6 +100,25 @@ for (const viewport of [
     const light = await checkSelection(page, "light");
     const dark = await checkSelection(page, "dark");
     expect(dark).not.toEqual(light);
+  });
+
+  test(`dark field and button boundaries remain visible: ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    for (const { story, role, name } of [
+      { story: "field--default", role: "textbox", name: "タイトル" },
+      { story: "button--default", role: "button", name: "保存" },
+    ] as const) {
+      await page.goto(`/iframe.html?id=primitives-${story}&globals=theme:dark`);
+      const control = page.getByRole(role, { name });
+      await expect(control).toBeVisible();
+      const { paper } = await themeColors(page.locator(".story-canvas"));
+      await checkControlContrast(control, paper, "borderTopColor");
+      await page.keyboard.press("Tab");
+      await expect(control).toBeFocused();
+      await expect(control).toHaveCSS("outline-style", "solid");
+      await checkControlContrast(control, paper, "outlineColor");
+      await checkAccessibility(page);
+    }
   });
 }
 
