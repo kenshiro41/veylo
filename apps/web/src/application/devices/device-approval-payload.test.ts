@@ -9,7 +9,9 @@ const origin = "https://veylo.example";
 
 it("round-trips one payload across QR and link transports", () => {
   const payload = createOobApprovalPayload();
-  expect(parseOobApprovalPayload(origin, formatOobApprovalPayload(origin, payload))).toEqual(payload);
+  expect(parseOobApprovalPayload(origin, formatOobApprovalPayload(origin, payload))).toEqual(
+    payload,
+  );
 });
 
 it("rejects wrong origins, paths, versions, URL parameters and malformed secrets", () => {

@@ -81,11 +81,7 @@ it("authenticates the confirmation and detects key bundle or Grant changes", asy
   expect(await signApprovalConfirmation(secret, input)).toBe(mac);
   expect(await verifyApprovalConfirmationMac(secret, input, mac)).toBe(true);
   expect(
-    await verifyApprovalConfirmationMac(
-      secret,
-      { ...input, keys: { ...keys, version: 2 } },
-      mac,
-    ),
+    await verifyApprovalConfirmationMac(secret, { ...input, keys: { ...keys, version: 2 } }, mac),
   ).toBe(false);
   expect(
     await verifyApprovalConfirmationMac(
