@@ -137,6 +137,10 @@ test("service worker navigate fallback uses ignoreVary and returns a network err
 
     const swSource = renderServiceWorker(dir, "<!doctype html><html></html>");
     expect(swSource).toContain("match('/', {ignoreVary: true})");
+    expect(swSource.indexOf("if (url.pathname === '/device-approval') return;")).toBeGreaterThan(0);
+    expect(swSource.indexOf("if (url.pathname === '/device-approval') return;")).toBeLessThan(
+      swSource.indexOf("if (event.request.mode === 'navigate')"),
+    );
     expect(swSource).toContain("?? Response.error()");
   } finally {
     await rm(dir, { recursive: true, force: true });

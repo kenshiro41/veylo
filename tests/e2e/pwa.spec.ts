@@ -235,7 +235,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByRole("button", { name: "インポート", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("仕事");
   await expect(page.locator(".bn-editor")).toContainText("移行テストの本文");
-  for (const path of ["/api", "/api?probe=1", "/api/health"]) {
+  for (const path of ["/api", "/api?probe=1", "/api/health", "/device-approval#v2.invalid"]) {
     const apiPage = await context.newPage();
     await expect(apiPage.goto(path)).rejects.toThrow("net::ERR_INTERNET_DISCONNECTED");
     await apiPage.close();
