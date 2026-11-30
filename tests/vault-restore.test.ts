@@ -302,7 +302,9 @@ it.each(["gcm", "foreign-vault"])(
     expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await attachmentUrl(local)).toBe("blob:recovered");
-    await expect(backup(initial.recoveryKey)).resolves.toMatchObject({ text: expect.stringContaining(good.id) });
+    await expect(backup(initial.recoveryKey)).resolves.toMatchObject({
+      text: expect.stringContaining(good.id),
+    });
     expect(await currentDb().queue.toArray()).toEqual(queue);
   },
 );
