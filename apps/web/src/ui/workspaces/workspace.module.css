@@ -4,6 +4,11 @@
   min-height: 100dvh;
 }
 
+.sidebarShell {
+  min-width: 0;
+  min-height: 0;
+}
+
 .sidebar {
   background: var(--sidebar);
   border-right: var(--border-width) solid var(--line);
@@ -17,12 +22,19 @@
   overflow: hidden;
 }
 
-.sidebarShown {
+.sidebarContent {
   display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
 }
 
 .sidebarBackdrop {
-  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgb(15 23 42 / 0.4);
+  z-index: var(--layer-backdrop);
 }
 
 .main {
@@ -171,10 +183,6 @@
 }
 
 @media (max-width: 960px) {
-  :global(:root):has(.sidebarShown) {
-    overflow: hidden;
-  }
-
   .workspace {
     display: block;
   }
@@ -183,21 +191,13 @@
     display: none;
   }
 
-  .sidebar.sidebarShown {
+  .sidebar[role="dialog"]:not([hidden]) {
     display: flex;
     position: fixed;
     inset: 0 auto 0 0;
     width: min(320px, calc(100vw - 48px));
     z-index: var(--layer-sidebar);
     box-shadow: 8px 0 32px rgb(15 23 42 / 0.18);
-  }
-
-  .sidebarBackdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    background: rgb(15 23 42 / 0.4);
-    z-index: var(--layer-backdrop);
   }
 
   .topbar {

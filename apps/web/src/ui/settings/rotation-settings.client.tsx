@@ -8,7 +8,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { type Panel } from "@/ui/panel";
+import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Banner } from "@/ui/primitives/banner.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
@@ -66,9 +66,11 @@ export function RevocationRotationNotice({ onReview }: { onReview: () => void })
 export function RevocationRotationPanel({
   close,
   open,
+  finalFocus,
 }: {
   close: () => void;
   open: (panel: Panel) => void;
+  finalFocus?: PanelFocus;
 }) {
   const action = useAsyncAction();
   const { needsPersonalRotation, workspaces } = useRevocationRotation();
@@ -79,7 +81,7 @@ export function RevocationRotationPanel({
     select: () => action.perform(() => switchWorkspace(id), "", showWorkspaceSettings),
   }));
   return (
-    <Modal title="端末失効後の鍵更新" close={close}>
+    <Modal title="端末失効後の鍵更新" close={close} finalFocus={finalFocus}>
       {needsPersonalRotation ? (
         <RotationSettings {...action} />
       ) : (

@@ -1,5 +1,12 @@
 import { QueryClientProvider, type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { type AppLink } from "@/application/app-link.client";
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
@@ -17,7 +24,7 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { useTheme } from "@/ui/hooks/use-theme";
-import { type Panel } from "@/ui/panel";
+import { type OpenPanel, type Panel, type PanelFocus, type PanelReturn } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { Icon } from "@/ui/primitives/icon";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
@@ -100,13 +107,15 @@ function VaultScreen({
   linkNotice,
   showError,
   focusGateHeading,
+  navigationFocus,
 }: {
   dark: boolean;
   toggleDark: () => void;
-  panel: (panel: Panel) => void;
+  panel: OpenPanel;
   linkNotice?: string;
   showError: boolean;
   focusGateHeading: boolean;
+  navigationFocus: RefObject<HTMLButtonElement | null>;
 }) {
   const handleRestore = useOpenRestore(panel);
   const phase = useVault((state) => state.phase);
@@ -130,7 +139,13 @@ function VaultScreen({
     );
   return (
     <>
-      <Workspace key={workspaceId} dark={dark} toggleDark={toggleDark} panel={panel} />
+      <Workspace
+        key={workspaceId}
+        dark={dark}
+        toggleDark={toggleDark}
+        panel={panel}
+        navigationFocus={navigationFocus}
+      />
       {showError && <ErrorNotice />}
     </>
   );
@@ -180,10 +195,27 @@ function deriveOverlayVisibility({
   };
 }
 
+function usePanelRequest() {
+  const [request, setRequest] = useState<{ panel: Panel; returnTo?: PanelReturn }>({
+    panel: null,
+  });
+  const setPanel: Dispatch<SetStateAction<Panel>> = (update) => {
+    setRequest((current) => {
+      const panel = typeof update === "function" ? update(current.panel) : update;
+      if (panel === current.panel) return current;
+      return { panel, returnTo: panel ? current.returnTo : undefined };
+    });
+  };
+  const openPanel: OpenPanel = (panel, returnTo) => {
+    setRequest({ panel, returnTo: panel ? returnTo : undefined });
+  };
+  return { ...request, setPanel, openPanel };
+}
+
 function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  const [panel, setPanel] = useState<Panel>(null);
+  const { panel, returnTo, setPanel, openPanel } = usePanelRequest();
   const [focusGateHeading, setFocusGateHeading] = useState(false);
   const { link, dismiss, clear } = useAppLink();
   const { dark, toggleDark } = useTheme();
@@ -212,6 +244,8 @@ function useAppModel(queryClient: QueryClient) {
     dark,
     toggleDark,
     setPanel,
+    openPanel,
+    returnTo,
     phase,
     panel: currentPanel,
     panelKey:
@@ -230,12 +264,35 @@ function useAppModel(queryClient: QueryClient) {
     showApprovalModal,
   };
 }
+function resolvePanelFocus(
+  returnTo: PanelReturn | undefined,
+  navigationFocus: RefObject<HTMLButtonElement | null>,
+): PanelFocus | undefined {
+  if (!returnTo) return undefined;
+  const { origin } = returnTo;
+  return {
+    get current() {
+      if (
+        origin.isConnected &&
+        !origin.disabled &&
+        origin.getClientRects().length > 0 &&
+        getComputedStyle(origin).visibility === "visible"
+      ) {
+        return origin;
+      }
+      return navigationFocus.current;
+    },
+  };
+}
 function AppShell() {
   const queryClient = useQueryClient();
+  const navigationFocus = useRef<HTMLButtonElement>(null);
   const {
     dark,
     toggleDark,
     setPanel,
+    openPanel,
+    returnTo,
     phase,
     panel,
     panelKey,
@@ -250,19 +307,29 @@ function AppShell() {
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
+  const finalFocus = resolvePanelFocus(returnTo, navigationFocus);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
       <TurnstileChallenge>
         <VaultScreen
           dark={dark}
           toggleDark={toggleDark}
-          panel={setPanel}
+          panel={openPanel}
           linkNotice={linkNotice}
           showError={showError}
           focusGateHeading={focusGateHeading}
+          navigationFocus={navigationFocus}
         />
         {phase !== "open" && <GateThemeSwitch dark={dark} toggleDark={toggleDark} />}
-        {panel && <Panels key={panelKey} panel={panel} close={closeDialog2} open={setPanel} />}
+        {panel && (
+          <Panels
+            key={panelKey}
+            panel={panel}
+            close={closeDialog2}
+            open={setPanel}
+            finalFocus={finalFocus}
+          />
+        )}
         {activeLink && (
           <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
         )}
