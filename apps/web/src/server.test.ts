@@ -68,7 +68,7 @@ it("sets production security headers and a fresh nonce matching the rendering co
   expect(a.headers.get("X-Content-Type-Options")).toBe("nosniff");
   expect(a.headers.get("X-Frame-Options")).toBe("DENY");
   expect(a.headers.get("Referrer-Policy")).toBe("no-referrer");
-  expect(a.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+  expect(a.headers.get("Permissions-Policy")).toBe("camera=(self), microphone=(), geolocation=()");
 });
 it.each(["http://localhost:4317", "http://127.0.0.1:4317"])(
   "permits development sockets only on %s",

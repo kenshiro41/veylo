@@ -1,0 +1,68 @@
+import { useEffect, useRef, useState } from "react";
+import { scanApprovalCamera } from "@/application/devices/device-approval-camera.client";
+import { useVault } from "@/application/vault.client";
+import { Button } from "@/ui/primitives/button.client";
+import { Notice } from "@/ui/primitives/notice.client";
+import { type OobApprovalPayload } from "@veylo/shared";
+import { OobApprovalReview } from "./oob-approval-review.client";
+
+function useApprovalCamera() {
+  const video = useRef<HTMLVideoElement>(null);
+  const owner = useRef<AbortController | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [payload, setPayload] = useState<OobApprovalPayload>();
+  const [error, setError] = useState("");
+  const stop = () => {
+    owner.current?.abort();
+    owner.current = null;
+    setScanning(false);
+    setPayload(undefined);
+  };
+  useEffect(() => {
+    window.addEventListener("veylo:locked", stop);
+    return () => {
+      window.removeEventListener("veylo:locked", stop);
+      owner.current?.abort();
+    };
+  }, []);
+  const start = async () => {
+    if (owner.current || !video.current) return;
+    const operation = new AbortController();
+    owner.current = operation;
+    setError("");
+    setScanning(true);
+    try {
+      const result = await scanApprovalCamera(video.current, operation.signal);
+      if (owner.current === operation && !operation.signal.aborted) setPayload(result);
+    } catch {
+      if (!operation.signal.aborted) setError("カメラで読み取れませんでした。承認リンクを使用できます。");
+    } finally {
+      if (owner.current === operation) {
+        owner.current = null;
+        setScanning(false);
+      }
+    }
+  };
+  return { video, payload, scanning, error, start, stop };
+}
+
+function ApprovalCameraContent() {
+  const { video, payload, scanning, error, start, stop } = useApprovalCamera();
+  if (payload) return <OobApprovalReview payload={payload} close={stop} />;
+  return (
+    <>
+      <video ref={video} autoPlay muted playsInline hidden={!scanning} aria-label="承認QRコードの読み取り" />
+      {scanning ? <Button label="読み取りを停止" onClick={stop} />
+        : <Button label="承認QRコードを読み取る" onClick={start} />}
+      {error && <Notice variant="error">{error}</Notice>}
+    </>
+  );
+}
+
+export function ApprovalCamera() {
+  const userId = useVault((state) => state.session?.userId);
+  const deviceId = useVault((state) => state.session?.deviceId);
+  const phase = useVault((state) => state.phase);
+  if (!userId || !deviceId || phase !== "open") return null;
+  return <ApprovalCameraContent key={`${userId}:${deviceId}`} />;
+}

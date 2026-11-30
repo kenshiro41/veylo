@@ -27,7 +27,7 @@ export function prerenderHeaders(html: string, origin: string, posthogHost?: str
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
-  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Permissions-Policy: camera=(self), microphone=(), geolocation=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cache-Control: no-cache
 /assets/*
