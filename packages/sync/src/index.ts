@@ -18,14 +18,27 @@ function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
     event.mutationId !== queued.id ||
     event.item.revisionId !== queued.id ||
     event.item.id !== queued.item.id ||
-    event.version !== queued.baseVersion + 1 ||
     JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==
       JSON.stringify(v.parse(encryptedItemSchema, queued.item))
   )
     throw new Error("同期応答が送信した変更と一致しません");
 }
+async function assertAcknowledgementVersion(db: LocalStore, queued: Mutation, event: SyncEvent) {
+  if (event.version !== queued.baseVersion + 1) {
+    const revision = await db.revisions.get(queued.id);
+    if (revision?.version === event.version) return;
+    if (revision?.version !== undefined) throw new Error("同期応答が送信した変更と一致しません");
+    if (revision?.initialBaseVersion === null || (revision && revision.baseVersion === undefined))
+      return;
+    if (revision?.initialBaseVersion !== undefined && event.version > revision.initialBaseVersion && event.version <= queued.baseVersion)
+      return;
+    throw new Error("同期応答が送信した変更と一致しません");
+  }
+}
+
 async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
   await db.transaction("rw", [db.items, db.queue, db.revisions, db.meta], async () => {
+    await assertAcknowledgementVersion(db, queued, event);
     const headKey = `sync-head:${event.item.vaultId}`;
     const head = Number((await db.meta.get(headKey))?.value ?? 0);
     if (event.cursor > head) await db.meta.put({ key: headKey, value: event.cursor });
@@ -39,7 +52,8 @@ async function acknowledge(db: LocalStore, queued: Mutation, event: SyncEvent) {
       .filter((mutation) => event.version > mutation.baseVersion)
       .modify({ baseVersion: event.version });
     await db.acknowledgeRevision(event.item.id, event.item.revisionId, event.version);
-    await db.meta.delete(`quarantine:${event.item.vaultId}:${event.item.id}`);
+    if (!latest || event.version >= latest.version)
+      await db.meta.delete(`quarantine:${event.item.vaultId}:${event.item.id}`);
   });
 }
 async function recordConflict(

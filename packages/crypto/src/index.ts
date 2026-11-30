@@ -127,25 +127,42 @@ function assertBackupConfirmedPage(draft: EncryptedItem, confirmed: EncryptedIte
     throw new Error("バックアップの確定ページ情報が不正です");
 }
 
-function assertBackupPendingPages(backup: Pick<Backup, "items" | "pendingPages">) {
+function assertBackupPendingPages(backup: Pick<Backup, "items" | "pendingPages" | "confirmedVersions">) {
   const revisions = new Map(backup.items.map((item) => [item.revisionId, item]));
   const pending = new Set<string>();
-  for (const { id, confirmed } of backup.pendingPages ?? []) {
+  for (const { id, confirmed, baseVersion, initialBaseVersion } of backup.pendingPages ?? []) {
     const draft = revisions.get(id);
     if (!draft || pending.has(id)) throw new Error("バックアップの未送信ページ情報が不正です");
+    if (initialBaseVersion != null && initialBaseVersion > baseVersion)
+      throw new Error("バックアップの未送信ページ情報が不正です");
     if (confirmed) assertBackupConfirmedPage(draft, confirmed.item);
     pending.add(id);
+  }
+  assertBackupConfirmedVersions(backup.confirmedVersions, revisions, pending);
+}
+
+function assertBackupConfirmedVersions(
+  versions: Backup["confirmedVersions"],
+  revisions: ReadonlyMap<string, EncryptedItem>,
+  pending: ReadonlySet<string>,
+) {
+  const seen = new Set<string>();
+  for (const { id } of versions ?? []) {
+    if (!revisions.has(id) || pending.has(id) || seen.has(id))
+      throw new Error("バックアップの確定ページ情報が不正です");
+    seen.add(id);
   }
 }
 
 export async function createBackup(
   bundle: KeyBundle,
   keys: Unlocked,
-  ...[items, attachments, workspaces, pendingPages]: [
+  ...[items, attachments, workspaces, pendingPages, confirmedVersions]: [
     items: EncryptedItem[],
     attachments: Attachment[],
     workspaces?: Workspace[],
     pendingPages?: Backup["pendingPages"],
+    confirmedVersions?: Backup["confirmedVersions"],
   ]
 ): Promise<Backup> {
   const body = v.parse(checkedObject(v.omit(backupSchema.pipe[1], ["manifest"]).entries), {
@@ -156,6 +173,7 @@ export async function createBackup(
     attachments,
     ...(workspaces?.length ? { workspaces } : {}),
     ...(pendingPages === undefined ? {} : { pendingPages }),
+    ...(confirmedVersions === undefined ? {} : { confirmedVersions }),
   });
   assertBackupPendingPages(body);
   const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));

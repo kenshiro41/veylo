@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { pendingBackupPagesSchema } from "./backup-state";
+import { confirmedBackupVersionsSchema, pendingBackupPagesSchema } from "./backup-state";
 import {
   devicePublicKeySchema,
   deviceStatusSchema,
@@ -311,6 +311,7 @@ export const backupSchema = checkedObject({
   attachments: v.array(attachmentSchema),
   workspaces: v.optional(v.pipe(v.array(workspaceSchema), v.maxLength(1000))),
   pendingPages: pendingBackupPagesSchema(encryptedItemSchema),
+  confirmedVersions: confirmedBackupVersionsSchema,
   manifest: envelopeSchema,
 });
 export type Backup = v.InferOutput<typeof backupSchema>;

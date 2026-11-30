@@ -214,6 +214,7 @@ export class LocalStore extends Dexie {
           itemId: item.id,
           item,
           baseVersion,
+          initialBaseVersion: baseVersion,
           localOrder,
         }),
       );

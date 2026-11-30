@@ -10,6 +10,7 @@ export const pendingBackupPagesSchema = (item: typeof encryptedItemSchema) =>
         checkedObject({
           id: idSchema,
           baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+          initialBaseVersion: v.optional(v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(0)))),
           confirmed: v.optional(
             checkedObject({
               item,
@@ -21,3 +22,13 @@ export const pendingBackupPagesSchema = (item: typeof encryptedItemSchema) =>
       v.maxLength(10000),
     ),
   );
+
+export const confirmedBackupVersionsSchema = v.optional(
+  v.pipe(
+    v.array(checkedObject({
+      id: idSchema,
+      version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+    })),
+    v.maxLength(10000),
+  ),
+);
