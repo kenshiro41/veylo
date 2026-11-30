@@ -69,7 +69,11 @@ function usePageEditor(item: Pick<Item, "id">) {
   return editor;
 }
 
-function useEditorSave(editor: ReturnType<typeof usePageEditor>, itemId: string, readOnly: boolean) {
+function useEditorSave(
+  editor: ReturnType<typeof usePageEditor>,
+  itemId: string,
+  readOnly: boolean,
+) {
   const owner = useRef<{ editor: typeof editor; itemId: string; dirty: boolean } | undefined>(
     undefined,
   );

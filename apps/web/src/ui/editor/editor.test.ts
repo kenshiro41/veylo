@@ -198,7 +198,11 @@ it("does not carry a late save failure into a different page", async () => {
     lifecycle.page.mockReturnValue(nextPage);
     flushSync(() =>
       root.render(
-        createElement(StrictMode, null, createElement(Editor, { item: next, dark: false, readOnly: false })),
+        createElement(
+          StrictMode,
+          null,
+          createElement(Editor, { item: next, dark: false, readOnly: false }),
+        ),
       ),
     );
     pending.reject(new Error("previous page save failed"));
