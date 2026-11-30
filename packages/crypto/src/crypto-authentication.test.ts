@@ -126,6 +126,11 @@ it("authenticates a complete backup including encrypted attachments", async () =
       [...pendingPages, ...pendingPages],
     ),
   ).rejects.toThrow("未送信ページ情報");
+  await expect(
+    createBackup(initial.bundle, initial.keys, [item], [asset], [], [
+      { id: item.revisionId, baseVersion: 3, confirmed: { item: { ...confirmed, id: crypto.randomUUID() }, version: 3 } },
+    ]),
+  ).rejects.toThrow("確定ページ情報");
 });
 it("preserves existing two-vault encrypted backups and recovery migration to passkey-first format", async () => {
   const { backup, keys } = await verifyBackup(legacyBackup, legacyRecoveryKey);
