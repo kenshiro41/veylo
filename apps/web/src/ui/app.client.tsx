@@ -24,7 +24,7 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { useTheme } from "@/ui/hooks/use-theme";
-import { type OpenPanel, type Panel, type PanelReturn } from "@/ui/panel";
+import { type OpenPanel, type Panel, type PanelFocus, type PanelReturn } from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { Icon } from "@/ui/primitives/icon";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
@@ -264,6 +264,26 @@ function useAppModel(queryClient: QueryClient) {
     showApprovalModal,
   };
 }
+function resolvePanelFocus(
+  returnTo: PanelReturn | undefined,
+  navigationFocus: RefObject<HTMLButtonElement | null>,
+): PanelFocus | undefined {
+  if (!returnTo) return undefined;
+  const { origin } = returnTo;
+  return {
+    get current() {
+      if (
+        origin.isConnected &&
+        !origin.disabled &&
+        origin.getClientRects().length > 0 &&
+        getComputedStyle(origin).visibility === "visible"
+      ) {
+        return origin;
+      }
+      return navigationFocus.current;
+    },
+  };
+}
 function AppShell() {
   const queryClient = useQueryClient();
   const navigationFocus = useRef<HTMLButtonElement>(null);
@@ -287,6 +307,7 @@ function AppShell() {
     showApprovalBanner,
     showApprovalModal,
   } = useAppModel(queryClient);
+  const finalFocus = resolvePanelFocus(returnTo, navigationFocus);
   return (
     <div className={`app ${dark ? "dark" : ""}`}>
       <TurnstileChallenge>
@@ -306,7 +327,7 @@ function AppShell() {
             panel={panel}
             close={closeDialog2}
             open={setPanel}
-            finalFocus={returnTo === "workspace-navigation" ? navigationFocus : undefined}
+            finalFocus={finalFocus}
           />
         )}
         {activeLink && (
