@@ -271,10 +271,10 @@ export const mutationTargets: MutationTargetSpec[] = [
   {
     id: 40,
     file: "packages/storage/src/conflicts.ts",
-    legacyFrom: "version < Math.max(sentBaseVersion, local?.version ?? 0, pending?.baseVersion ?? 0, current?.version ?? 0)",
+    legacyFrom: "version < floor",
     match: {
       mutator: "ConditionalExpression",
-      original: "version < Math.max(sentBaseVersion, local?.version ?? 0, pending?.baseVersion ?? 0, current?.version ?? 0)",
+      original: "version < floor",
       replacement: "false",
       enclosing: true,
     },
