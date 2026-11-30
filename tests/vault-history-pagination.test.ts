@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
+import { editPage, readPage, snapshotPage, clonePage } from "@/application/pages/page-crdt.client";
 import {
   history,
   ensurePageDocument,
@@ -10,7 +11,6 @@ import {
   syncNow,
   useVault,
 } from "@/application/vault.client";
-import { editPage, readPage, snapshotPage, clonePage } from "@/application/pages/page-crdt.client";
 import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
@@ -437,7 +437,9 @@ it("keeps live CRDT and subsequent saves unchanged when automatic conflict persi
       return syncPullResponse(path, []);
     }),
   );
-  const fail = () => { throw new Error("disk full during automatic merge"); };
+  const fail = () => {
+    throw new Error("disk full during automatic merge");
+  };
   db.queue.hook("creating", fail);
   try {
     await expect(syncNow()).rejects.toThrow("disk full");

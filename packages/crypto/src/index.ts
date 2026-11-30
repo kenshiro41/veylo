@@ -122,8 +122,7 @@ function assertBackupPendingPages(backup: Pick<Backup, "items" | "pendingPages">
   const pending = new Set<string>();
   for (const { id, confirmed } of backup.pendingPages ?? []) {
     const draft = revisions.get(id);
-    if (!draft || pending.has(id))
-      throw new Error("バックアップの未送信ページ情報が不正です");
+    if (!draft || pending.has(id)) throw new Error("バックアップの未送信ページ情報が不正です");
     if (confirmed && (confirmed.item.id !== draft.id || confirmed.item.vaultId !== draft.vaultId))
       throw new Error("バックアップの確定ページ情報が不正です");
     pending.add(id);

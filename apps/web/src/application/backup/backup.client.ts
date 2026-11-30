@@ -225,8 +225,12 @@ export async function writeBackup(
   ]);
   await assertBackupBodies(db, rows, activeVaultIds);
   const items = rows.map(({ item }) => item);
-  const snapshots = pendingPages.flatMap(({ confirmed }) => confirmed ? [confirmed.item] : []);
-  const referenced = await collectReferencedAttachments([...items, ...snapshots], keys, activeVaultIds);
+  const snapshots = pendingPages.flatMap(({ confirmed }) => (confirmed ? [confirmed.item] : []));
+  const referenced = await collectReferencedAttachments(
+    [...items, ...snapshots],
+    keys,
+    activeVaultIds,
+  );
   const { assets, skippedAttachments } = await collectBackupAttachments({
     db,
     keys,
@@ -270,7 +274,8 @@ function isWritableBackupVault(data: Backup, workspaces: Workspace[], vaultId: s
 }
 async function validateBackupPages(data: Backup, keys: Unlocked) {
   const crdt = await import("@/application/pages/page-crdt.client");
-  const snapshots = data.pendingPages?.flatMap(({ confirmed }) => confirmed ? [confirmed.item] : []) ?? [];
+  const snapshots =
+    data.pendingPages?.flatMap(({ confirmed }) => (confirmed ? [confirmed.item] : [])) ?? [];
   for (const item of [...data.items, ...snapshots]) {
     if (!isBackupPage(data, item.vaultId)) continue;
     const raw = await decryptItem(itemKey(keys, item), item);

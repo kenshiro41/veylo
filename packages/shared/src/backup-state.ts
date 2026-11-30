@@ -3,20 +3,21 @@ import { type encryptedItemSchema } from "./index";
 import { idSchema } from "./primitives";
 import { checkedObject } from "./validation";
 
-export const pendingBackupPagesSchema = (item: typeof encryptedItemSchema) => v.optional(
-  v.pipe(
-    v.array(
-      checkedObject({
-        id: idSchema,
-        baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
-        confirmed: v.optional(
-          checkedObject({
-            item,
-            version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-          }),
-        ),
-      }),
+export const pendingBackupPagesSchema = (item: typeof encryptedItemSchema) =>
+  v.optional(
+    v.pipe(
+      v.array(
+        checkedObject({
+          id: idSchema,
+          baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+          confirmed: v.optional(
+            checkedObject({
+              item,
+              version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+            }),
+          ),
+        }),
+      ),
+      v.maxLength(10000),
     ),
-    v.maxLength(10000),
-  ),
-);
+  );

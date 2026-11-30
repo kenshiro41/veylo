@@ -90,7 +90,10 @@ it("authenticates a complete backup including encrypted attachments", async () =
   ).rejects.toThrow("改ざん");
   await expect(
     verifyBackup(
-      { ...backup, pendingPages: [{ ...pendingPages[0], confirmed: { item: confirmed, version: 2 } }] },
+      {
+        ...backup,
+        pendingPages: [{ ...pendingPages[0], confirmed: { item: confirmed, version: 2 } }],
+      },
       initial.recoveryKey,
     ),
   ).rejects.toThrow("改ざん");
