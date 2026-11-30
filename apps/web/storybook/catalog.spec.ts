@@ -221,3 +221,21 @@ test("empty select exposes its initial empty result", async ({ page }) => {
   await page.getByRole("button", { name: "表示順" }).click();
   await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("結果が見つかりません");
 });
+
+for (const theme of ["light", "dark"]) {
+  test(`recovery key field preserves native input contracts: ${theme}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=forms-recoverykeyfield--default&globals=theme:${theme}`);
+    const field = page.getByLabel("復旧キー", { exact: true });
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveAttribute("autocomplete", "off");
+    await expect(field).toHaveAttribute("required", "");
+    await field.fill("fake-example");
+    await expect(field).toHaveValue("fake-example");
+    await checkAccessibility(page);
+    await page.goto(`/iframe.html?id=forms-recoverykeyfield--optional&globals=theme:${theme}`);
+    const optional = page.getByLabel("復旧キー（任意）", { exact: true });
+    await expect(optional).not.toHaveAttribute("required");
+    await page.goto(`/iframe.html?id=forms-recoverykeyfield--disabled&globals=theme:${theme}`);
+    await expect(page.getByLabel("復旧キー", { exact: true })).toBeDisabled();
+  });
+}

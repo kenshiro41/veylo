@@ -15,6 +15,7 @@ import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { api } from "@veylo/api-client";
 import { type PasskeySummary } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
@@ -47,16 +48,7 @@ function RecoveryConfirmation({
   const { key, busy, message, changeKey, submit } = useRecoveryConfirmation(action, success);
   return (
     <form onSubmit={submit}>
-      <Field label="復旧キー">
-        <input
-          type="password"
-          autoComplete="off"
-          required
-          value={key}
-          onChange={changeKey}
-          disabled={busy || disabled}
-        />
-      </Field>
+      <RecoveryKeyField required value={key} onChange={changeKey} disabled={busy || disabled} />
       <Button label={label} type="submit" variant="primary" busy={busy} disabled={disabled} />
       {message && <Notice variant="success">{message}</Notice>}
     </form>
@@ -311,15 +303,12 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
             disabled={isBusy}
           />
         </Field>
-        <Field label="復旧キー（パスキー紛失後の再登録時のみ）">
-          <input
-            type="password"
-            autoComplete="off"
-            value={model.recoveryKey}
-            onChange={model.changeRecoveryKey}
-            disabled={isBusy}
-          />
-        </Field>
+        <RecoveryKeyField
+          label="復旧キー（パスキー紛失後の再登録時のみ）"
+          value={model.recoveryKey}
+          onChange={model.changeRecoveryKey}
+          disabled={isBusy}
+        />
         <Button label="予備のパスキーを追加" type="submit" busy={isBusy} />
         {model.message && <Notice variant="success">{model.message}</Notice>}
       </form>

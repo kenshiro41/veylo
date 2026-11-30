@@ -5,6 +5,7 @@ import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { Modal } from "@/ui/vault-dialog.client";
 function useRestoreDialogModel({ close }: { close: () => void }) {
   const { busy, perform } = useAsyncAction();
@@ -54,16 +55,7 @@ export default function RestoreDialog({
         <Field label="バックアップファイル">
           <input type="file" accept=".json,.veylo" required onChange={handleChange} />
         </Field>
-        <Field label="復旧キー">
-          <input
-            type="password"
-            autoComplete="off"
-            required
-            value={recoveryKey}
-            onChange={handleChange2}
-            disabled={busy}
-          />
-        </Field>
+        <RecoveryKeyField required value={recoveryKey} onChange={handleChange2} disabled={busy} />
         <Button label="検証して復元" type="submit" variant="primary" busy={busy} />
       </form>
     </Modal>

@@ -5,6 +5,7 @@ import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
+import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import styles from "@/ui/account/gate.module.css";
 
 const secretLabels = {
@@ -74,16 +75,13 @@ export function SecretForm({
       )}
       {keyUpdate && <Notice>新しい鍵で解除すると同期を再開できます。</Notice>}
       <form className={styles.form} onSubmit={submit}>
-        <Field label={labels.field}>
-          <input
-            type="password"
-            required
-            autoComplete="off"
-            value={secret}
-            onChange={changeSecret}
-            disabled={busy}
-          />
-        </Field>
+        <RecoveryKeyField
+          label={labels.field}
+          required
+          value={secret}
+          onChange={changeSecret}
+          disabled={busy}
+        />
         {migrating && (
           <Field label="パスキーの表示名（任意）">
             <input
