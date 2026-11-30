@@ -124,8 +124,7 @@ export class VaultAccountSession {
       this.clearPendingPasskey();
       this.actions().resetSyncQueue();
     }
-    if (previousRequest?.nonce !== approvalRequest?.nonce)
-      this.runtime.clearOobApproval();
+    if (previousRequest?.nonce !== approvalRequest?.nonce) this.runtime.clearOobApproval();
     const updatedSession = sessionChanged(previous, session);
     if (
       !updatedSession &&

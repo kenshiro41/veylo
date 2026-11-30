@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
-import { ApprovalSecretOwner, incomingApproval, receiveApprovalPayload } from "./approval-secret.client";
+import {
+  ApprovalSecretOwner,
+  incomingApproval,
+  receiveApprovalPayload,
+} from "./approval-secret.client";
 
 it("shortens the lifetime to authenticated expiry without extending it", () => {
   vi.useFakeTimers();
