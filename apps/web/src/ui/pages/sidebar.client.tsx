@@ -106,6 +106,47 @@ function SidebarNav({
     </nav>
   );
 }
+function SidebarPageHeading({
+  favorites,
+  shared,
+  readOnly,
+  openImport,
+}: {
+  favorites: boolean;
+  shared: boolean;
+  readOnly: boolean;
+  openImport: ButtonClick;
+}) {
+  return (
+    <div className={styles.sectionHeader} data-testid="sidebar-section-title">
+      {favorites ? (
+        <span>お気に入り</span>
+      ) : (
+        <IconTooltip
+          name="lock"
+          label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
+        />
+      )}
+      {!readOnly && (
+        <div className={styles.sectionActions}>
+          <IconButton
+            name="download"
+            label="Notionからインポート"
+            className={styles.sectionActionButton}
+            onClick={openImport}
+          />
+          <IconButton
+            name="plus"
+            label="ページを追加"
+            className={styles.sectionActionButton}
+            onClick={createPage}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Sidebar({
   choose,
   panel,
@@ -140,32 +181,12 @@ function Sidebar({
           showAll={showAllPages}
           toggleFavorites={toggleFavorites}
         />
-        <div className={styles.sectionHeader} data-testid="sidebar-section-title">
-          {favorites ? (
-            <span>お気に入り</span>
-          ) : (
-            <IconTooltip
-              name="lock"
-              label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
-            />
-          )}
-          {!readOnly && (
-            <div className={styles.sectionActions}>
-              <IconButton
-                name="download"
-                label="Notionからインポート"
-                className={styles.sectionActionButton}
-                onClick={openImport}
-              />
-              <IconButton
-                name="plus"
-                label="ページを追加"
-                className={styles.sectionActionButton}
-                onClick={createPage}
-              />
-            </div>
-          )}
-        </div>
+        <SidebarPageHeading
+          favorites={favorites}
+          shared={shared}
+          readOnly={readOnly}
+          openImport={openImport}
+        />
         <PageTree
           query={query}
           favorites={favorites}

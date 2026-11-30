@@ -76,7 +76,7 @@ function siblingTarget(pages: readonly Item[], id: string, direction: number) {
   if (!item) return;
   const siblings = pages.filter((page) => page.parentId === item.parentId);
   const index = siblings.findIndex((page) => page.id === id) + direction;
-  return index < 0 ? undefined : siblings[index];
+  return siblings[index];
 }
 
 function moveSibling(id: string, direction: number) {
@@ -87,11 +87,17 @@ function moveSibling(id: string, direction: number) {
   }
 }
 
+function usePageOrderControls(id: string) {
+  const up = () => moveSibling(id, -1);
+  const down = () => moveSibling(id, 1);
+  return { up, down };
+}
+
 function PageOrderControls({ item, pages }: { item: Item; pages: readonly Item[] }) {
-  const up = () => moveSibling(item.id, -1);
-  const down = () => moveSibling(item.id, 1);
+  const { up, down } = usePageOrderControls(item.id);
   return (
-    <div className={styles.orderControls} role="group" aria-label="選択ページの並べ替え">
+    <fieldset className={styles.orderControls}>
+      <legend>選択ページの並べ替え</legend>
       <Button
         size="sm"
         label="上へ移動"
@@ -104,9 +110,15 @@ function PageOrderControls({ item, pages }: { item: Item; pages: readonly Item[]
         aria-disabled={!siblingTarget(pages, item.id, 1)}
         onClick={down}
       />
-    </div>
+    </fieldset>
   );
 }
+
+const move: ButtonEvents["onKeyDown"] = (event) => {
+  if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  moveSibling(event.currentTarget.value, event.key === "ArrowUp" ? -1 : 1);
+};
 
 function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const selected = useVault((state) => state.selected);
@@ -138,11 +150,6 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const navigate: ButtonEvents["onClick"] = (event) => {
     const item = pageById.get(event.currentTarget.value);
     if (item) choose(item);
-  };
-  const move: ButtonEvents["onKeyDown"] = (event) => {
-    if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-    event.preventDefault();
-    moveSibling(event.currentTarget.value, event.key === "ArrowUp" ? -1 : 1);
   };
   const visible = pages.flatMap((item) => {
     if (

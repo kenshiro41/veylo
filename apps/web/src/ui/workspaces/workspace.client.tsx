@@ -118,7 +118,7 @@ export default function Workspace({ dark, toggleDark, panel, navigationFocus }: 
               dark={dark}
               toggleDark={toggleDark}
               settingsRef={compact ? undefined : navigationFocus}
-              resizeControl={!compact && <SidebarWidthControl {...sidebar} />}
+              resizeControl={<SidebarWidthControl {...sidebar} compact={compact} />}
             >
               {compact && (
                 <DialogDismiss

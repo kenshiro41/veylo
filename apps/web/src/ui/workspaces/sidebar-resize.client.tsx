@@ -39,9 +39,19 @@ function commitWidth(setWidth: ResizeProps["setWidth"], next: number) {
   localStorage.setItem(storageKey, String(value));
 }
 
-export function SidebarWidthControl({ width, setWidth }: Pick<ResizeProps, "width" | "setWidth">) {
+function useWidthChange(setWidth: ResizeProps["setWidth"]) {
   const change: ComponentProps<"input">["onChange"] = (event) =>
     commitWidth(setWidth, event.currentTarget.valueAsNumber);
+  return change;
+}
+
+export function SidebarWidthControl({
+  width,
+  setWidth,
+  compact,
+}: Pick<ResizeProps, "width" | "setWidth"> & { compact: boolean }) {
+  const change = useWidthChange(setWidth);
+  if (compact) return null;
   return (
     <PopoverProvider placement="top-start">
       <PopoverDisclosure render={<IconButton name="settings" label="サイドバー幅を調整" />} />
