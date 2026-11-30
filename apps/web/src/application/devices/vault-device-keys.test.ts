@@ -88,6 +88,7 @@ import {
   workspaceAccessSchema,
   workspaceSchema,
 } from "@veylo/shared";
+import { keysFenceSchema } from "@veylo/shared/requests";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
@@ -783,6 +784,12 @@ function stubKeysPost(state: CloudStubState, init?: RequestInit) {
   return Response.json({ version: state.version });
 }
 
+function stubKeysFence(state: CloudStubState, init?: RequestInit) {
+  const { baseVersion } = v.parse(keysFenceSchema, jsonBody(init));
+  if (state.version === baseVersion) state.version++;
+  return Response.json({ bundle: state.bundle, version: state.version });
+}
+
 function stubWorkspaces(state: CloudStubState, init?: RequestInit) {
   if (init?.method !== "POST") return Response.json(state.workspaces);
   const w = jsonBody(init);
@@ -851,6 +858,7 @@ function createCloudStub(state: CloudStubState) {
           ? stubKeysPost(state, init)
           : Response.json({ bundle: state.bundle, version: state.version }),
     ],
+    ["/api/keys/fence", (init) => stubKeysFence(state, init)],
     ["/api/sync", (init) => stubSyncPost(state, init)],
     ["/api/devices", () => Response.json(state.devices)],
     [
@@ -1235,12 +1243,16 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   useVault.setState({ session: { userId: state.bundle.id, deviceId: dev1, approved: true } });
 
   // 2. 409 KEY_CONFLICT during rotate leaves local bundle at v1 and unlocks retry
+  const versionBeforeConflict = state.version;
   state.nextKeysPostError = Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
   await expect(rotate(vaultId, recovery, await rotationRecipients())).rejects.toMatchObject({
     status: 409,
   });
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(1);
   await openVault(recovery);
+  expect(state.version).toBe(versionBeforeConflict + 1);
+  expect(state.bundle).toEqual(dev2V1Bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(state.version);
 
   // 3. Local saveKeyBundle failure after server commits v2 leaves local at v1, then connect("login") recovers
   currentDb().meta.hook("updating", failBundleSave);
