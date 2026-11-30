@@ -228,8 +228,11 @@ function DeviceRow({
 }
 
 function hasOtherActiveDevice(devices: Device[], currentDeviceId?: string) {
-  return devices.some((device) => device.id !== currentDeviceId &&
-    (device.status === "pending" || device.status === "approved"));
+  return devices.some(
+    (device) =>
+      device.id !== currentDeviceId &&
+      (device.status === "pending" || device.status === "approved"),
+  );
 }
 
 function UncertainApprovals({
