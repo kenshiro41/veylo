@@ -1,5 +1,5 @@
 import { expect } from "vite-plus/test";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore } from "../../packages/storage/src/index";
 
 export async function deleteOwnedTestStore(db: LocalStore) {
   // Standalone reads can resolve before the underlying IndexedDB transaction completes.
