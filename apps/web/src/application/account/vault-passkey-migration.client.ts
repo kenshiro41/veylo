@@ -102,8 +102,7 @@ async function registerMigratedRecoveryKey(
   if (session?.hasRecoveryKey && sameApprovedSession(session, scope.session)) return;
   assertMigrationScope(migration, scope);
   const identity = requireValue(await loadDeviceIdentity(scope.store));
-  if (identity.deviceId !== scope.session.deviceId)
-    throw new Error("端末が変更されました");
+  if (identity.deviceId !== scope.session.deviceId) throw new Error("端末が変更されました");
   const vakBytes = await unwrapAccessKeyWithRecovery(bundle, migration.recoveryKey);
   vakBytes.fill(0);
   assertMigrationScope(migration, scope);
@@ -142,9 +141,12 @@ async function reconcileRecoveryRegistration(
     throw new Error("復旧用認証鍵が未登録です。登録を再試行してください");
   }
   if (registration.status === "uncertain")
-    throw new Error("復旧用認証鍵は登録済みですが、入力した復旧キーとの一致を確認できませんでした", {
-      cause: registration.error,
-    });
+    throw new Error(
+      "復旧用認証鍵は登録済みですが、入力した復旧キーとの一致を確認できませんでした",
+      {
+        cause: registration.error,
+      },
+    );
 }
 
 export async function migrateCloudPasskey(migration: Migration) {

@@ -18,7 +18,6 @@ import {
   reconcilePostSpareDisplayName,
   registerSpareWithFreshDisplayName,
 } from "@/application/account/spare-passkey-display-name.client";
-import { migrateCloudPasskey } from "@/application/account/vault-passkey-migration.client";
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   addLocalPasskeyEntry,
@@ -26,6 +25,7 @@ import {
   migrateLocalLegacyStore,
   revokeLocalPasskeyEntry,
 } from "@/application/account/vault-local-keys.client";
+import { migrateCloudPasskey } from "@/application/account/vault-passkey-migration.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
   loadDeviceIdentity,
@@ -39,17 +39,8 @@ import {
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
-import {
-  addPasskeyWrapWithAccessKey,
-  unlock,
-  unwrapAccessKeyWithRecovery,
-} from "@veylo/crypto";
-import {
-  type Envelope,
-  type KeyBundle,
-  type KeyResponse,
-  requireValue,
-} from "@veylo/shared";
+import { addPasskeyWrapWithAccessKey, unlock, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
+import { type Envelope, type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export class VaultAccountKeys {

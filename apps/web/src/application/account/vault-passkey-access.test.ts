@@ -547,12 +547,17 @@ it("reconciles a committed recovery registration after the response and first re
     deviceId: session.deviceId,
     hasRecoveryKey: true,
   });
-  expect(cloud.fetch.mock.calls.filter(([path]) => path === "/api/account/recovery-key/verify"))
-    .toHaveLength(1);
-  expect(cloud.fetch.mock.calls.filter(([path]) => path === "/api/account/recovery-key/options"))
-    .toHaveLength(2);
-  expect(cloud.fetch.mock.calls.filter(([path, init]) => path === "/api/keys" && init?.method === "POST"))
-    .toHaveLength(1);
+  expect(
+    cloud.fetch.mock.calls.filter(([path]) => path === "/api/account/recovery-key/verify"),
+  ).toHaveLength(1);
+  expect(
+    cloud.fetch.mock.calls.filter(([path]) => path === "/api/account/recovery-key/options"),
+  ).toHaveLength(2);
+  expect(
+    cloud.fetch.mock.calls.filter(
+      ([path, init]) => path === "/api/keys" && init?.method === "POST",
+    ),
+  ).toHaveLength(1);
   await checkApproval();
   expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
 });
