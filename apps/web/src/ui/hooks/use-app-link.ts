@@ -1,17 +1,23 @@
 import { useSelector } from "@tanstack/react-store";
-import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { useLayoutEffect, useState } from "react";
 import { type AppLink, deviceApprovalHashPrefix, readAppLink } from "@/application/app-link.client";
-import { clearReceivedApprovalLink, subscribeReceivedApprovalLink } from "@/application/devices/device-approval-link.client";
+import { incomingApproval } from "@/application/devices/approval-secret.client";
+import {
+  clearReceivedApprovalLink,
+  subscribeReceivedApprovalLink,
+} from "@/application/devices/device-approval-link.client";
 import { report, useVault } from "@/application/vault.client";
 import { invitationHashPrefix } from "@/application/workspaces/workspace-invitation.client";
 
 export function useAppLink() {
   const [storedLink, setLink] = useState<AppLink | null>(null);
   const activeId = useSelector(incomingApproval.store, (value) => value?.payload.requestId);
-  const link = storedLink?.kind === "oob-approval" && storedLink.requestId !== activeId ? null : storedLink;
+  const link =
+    storedLink?.kind === "oob-approval" && storedLink.requestId !== activeId ? null : storedLink;
   useLayoutEffect(() => {
-    const unsubscribe = subscribeReceivedApprovalLink((requestId) => setLink({ kind: "oob-approval", requestId }));
+    const unsubscribe = subscribeReceivedApprovalLink((requestId) =>
+      setLink({ kind: "oob-approval", requestId }),
+    );
     let prior = useVault.getState().session;
     const unsubscribeAccount = useVault.subscribe((state) => {
       const current = state.session;
@@ -46,7 +52,7 @@ export function useAppLink() {
   }, []);
   const dismiss = () => {
     if (link?.kind === "oob-approval") incomingApproval.clear(link.requestId);
-    setLink((current) => current === link ? null : current);
+    setLink((current) => (current === link ? null : current));
   };
   const clear = () => {
     clearReceivedApprovalLink();

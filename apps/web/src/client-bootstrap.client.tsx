@@ -3,6 +3,11 @@ import { StrictMode } from "react";
 import { hydrateRoot } from "react-dom/client";
 
 export function bootstrap() {
-  const root = hydrateRoot(document, <StrictMode><StartClient /></StrictMode>);
+  const root = hydrateRoot(
+    document,
+    <StrictMode>
+      <StartClient />
+    </StrictMode>,
+  );
   return () => root.unmount();
 }

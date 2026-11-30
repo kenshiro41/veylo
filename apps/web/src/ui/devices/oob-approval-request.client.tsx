@@ -29,12 +29,13 @@ function useOobRequest() {
   const start = () => perform(startOobApproval);
   const confirm = () => perform(() => confirmDeviceApproval(""));
   const cancel = () => perform(renewDeviceApproval);
-  const copyLink = () => perform(async () => {
-    const current = runtime.oobApproval;
-    if (!current || current.payload.requestId !== request?.nonce)
-      throw new Error("承認リクエストの有効期限が切れました");
-    await navigator.clipboard.writeText(formatOobApprovalPayload(location.origin, current.payload));
-  }, "承認リンクをコピーしました");
+  const copyLink = () =>
+    perform(async () => {
+      const current = runtime.oobApproval;
+      if (!current || current.payload.requestId !== request?.nonce)
+        throw new Error("承認リクエストの有効期限が切れました");
+      await navigator.clipboard.writeText(formatOobApprovalPayload(location.origin, current.payload));
+    }, "承認リンクをコピーしました");
   return { active, busy, message, start, confirm, cancel, copyLink };
 }
 

@@ -408,12 +408,17 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
   }
 });
 
-test("network-first legacy worker serves the updated approval receipt document online", async ({ browser }) => {
+test("network-first legacy worker serves the updated approval receipt document online", async ({
+  browser,
+}) => {
   test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production build");
   const clientDir = resolvePath("apps/web/dist/client");
   const { previousDir } = createSyntheticPreviousGeneration(clientDir);
   const swPath = join(previousDir, "sw.js");
-  writeFileSync(swPath, readFileSync(swPath, "utf8").replace("  if (url.pathname === '/device-approval') return;\n", ""));
+  writeFileSync(
+    swPath,
+    readFileSync(swPath, "utf8").replace("  if (url.pathname === '/device-approval') return;\n", ""),
+  );
   const server = await startSwitchableStaticServer(previousDir);
   const context = await browser.newContext();
   try {
@@ -428,6 +433,7 @@ test("network-first legacy worker serves the updated approval receipt document o
         );
     });
     server.switchTo(clientDir);
+    expect(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
     const token = "A".repeat(43);
     await page.goto(`${server.origin}/device-approval#v2.${token}.${token}`);
     await expect(page).toHaveURL(`${server.origin}/`);

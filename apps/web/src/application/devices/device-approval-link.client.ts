@@ -1,4 +1,7 @@
-import { incomingApproval, receiveApprovalPayload } from "@/application/devices/approval-secret.client";
+import {
+  incomingApproval,
+  receiveApprovalPayload,
+} from "@/application/devices/approval-secret.client";
 import {
   approvalLinkPath,
   parseOobApprovalPayload,

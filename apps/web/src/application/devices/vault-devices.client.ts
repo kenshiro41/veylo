@@ -233,8 +233,8 @@ export class VaultDevices {
   pinPeerDevice = async (input: string) => {
     const store = this.runtime.requireStore();
     const { session } = await this.pairingIdentity(store);
-    const pin = await parsePeerDevicePin(input, session);
     const epoch = this.runtime.lockGeneration;
+    const pin = await parsePeerDevicePin(input, session);
     await reauthenticate(store);
     this.actions().assertNotLocked(epoch);
     if (this.runtime.store !== store || useVault.getState().session !== session)
@@ -245,7 +245,9 @@ export class VaultDevices {
   rejectDevice = async (deviceId: string, locallyRejected = false) => {
     const store = this.runtime.requireStore();
     const session = requireValue(useVault.getState().session);
+    const epoch = this.runtime.lockGeneration;
     await reauthenticate(store);
+    this.actions().assertNotLocked(epoch);
     if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました");
     const uncertain = await rejectDeviceApprovalPin(

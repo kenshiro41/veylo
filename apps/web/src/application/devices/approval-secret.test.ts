@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { ApprovalSecretOwner } from "./approval-secret.client";
+import { ApprovalSecretOwner, incomingApproval, receiveApprovalPayload } from "./approval-secret.client";
 
 it("shortens the lifetime to authenticated expiry without extending it", () => {
   vi.useFakeTimers();
@@ -28,4 +28,21 @@ it("does not let a stale owner clear a replacement request", () => {
   expect(owner.current()?.payload.requestId).toBe("second");
   owner.clear();
   expect(owner.store.state).toBeUndefined();
+});
+
+it("does not extend the received secret lifetime when the same request is scanned again", () => {
+  vi.useFakeTimers();
+  try {
+    const payload = { requestId: "request", secret: "secret" };
+    receiveApprovalPayload(payload);
+    const deadline = incomingApproval.current()?.deadline;
+    vi.advanceTimersByTime(1_000);
+    receiveApprovalPayload({ ...payload });
+    expect(incomingApproval.current()?.deadline).toBe(deadline);
+    expect(() => receiveApprovalPayload({ ...payload, secret: "different" })).toThrow();
+    expect(incomingApproval.current()).toBeUndefined();
+  } finally {
+    incomingApproval.clear();
+    vi.useRealTimers();
+  }
 });

@@ -4,7 +4,9 @@ const secret = "s".repeat(42) + "A";
 const requestId = "r".repeat(42) + "A";
 const approvalPath = `/device-approval#v2.${requestId}.${secret}`;
 
-test("scrubs approval links on document navigation from an already running application and through browser history", async ({ page }) => {
+test("scrubs approval links on document navigation from an already running application and through browser history", async ({
+  page,
+}) => {
   test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
   const leaked: string[] = [];
   page.on("request", (request) => {
