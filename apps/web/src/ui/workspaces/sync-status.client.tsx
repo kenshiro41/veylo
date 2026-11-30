@@ -91,7 +91,13 @@ function SyncStatusTrigger({
   );
 }
 
-export function SyncStatus({ panel, compact }: { panel: (panel: Panel) => void; compact: boolean }) {
+export function SyncStatus({
+  panel,
+  compact,
+}: {
+  panel: (panel: Panel) => void;
+  compact: boolean;
+}) {
   const status = useSyncStatusModel(panel);
   const conflicts = status.conflicts > 0 && (
     <button type="button" className={styles.conflictChip} onClick={status.openConflicts}>
