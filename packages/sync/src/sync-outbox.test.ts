@@ -206,8 +206,13 @@ it("rejects an unknown future ACK for a normal pending mutation", async () => {
   const db = store();
   const item = encrypted();
   await db.save(item);
-  await expect(synchronize(db, { async push() { return syncEvent(item, 3); } }))
-    .rejects.toThrow("一致");
+  await expect(
+    synchronize(db, {
+      async push() {
+        return syncEvent(item, 3);
+      },
+    }),
+  ).rejects.toThrow("一致");
   expect(await db.queue.count()).toBe(1);
   expect((await db.revisions.get(item.revisionId))?.version).toBeUndefined();
 });
@@ -221,9 +226,16 @@ it("accepts the exact replay of a previously sent mutation after quarantine reba
   const bad = encrypted(item.id);
   await db.quarantine(bad, 2);
   expect((await db.queue.get(item.revisionId))?.baseVersion).toBe(2);
-  await synchronize(db, { async push() { return event; } });
+  await synchronize(db, {
+    async push() {
+      return event;
+    },
+  });
   expect(await db.queue.count()).toBe(0);
   expect((await db.items.get(item.id))?.version).toBe(2);
   expect((await db.revisions.get(item.revisionId))?.version).toBe(1);
-  expect((await db.meta.get(`quarantine:${item.vaultId}:${item.id}`))?.value).toEqual({ item: bad, version: 2 });
+  expect((await db.meta.get(`quarantine:${item.vaultId}:${item.id}`))?.value).toEqual({
+    item: bad,
+    version: 2,
+  });
 });

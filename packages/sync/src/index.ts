@@ -36,7 +36,9 @@ function isReplayAcknowledgement(
 }
 async function assertAcknowledgementVersion(db: LocalStore, queued: Mutation, event: SyncEvent) {
   if (event.version !== queued.baseVersion + 1) {
-    if (!isReplayAcknowledgement(await db.revisions.get(queued.id), event.version, queued.baseVersion))
+    if (
+      !isReplayAcknowledgement(await db.revisions.get(queued.id), event.version, queued.baseVersion)
+    )
       throw new Error("同期応答が送信した変更と一致しません");
   }
 }

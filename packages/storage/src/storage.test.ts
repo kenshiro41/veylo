@@ -829,7 +829,9 @@ it("rejects an earlier version for a pending revision without corrupting the con
   const before = await db.revisions.toArray();
   await expect(db.apply(syncEvent(pending, 2))).rejects.toThrow("基準版");
   expect(await db.revisions.toArray()).toEqual(before);
-  expect(await db.queue.toArray()).toEqual([{ id: pending.revisionId, baseVersion: 3, item: pending }]);
+  expect(await db.queue.toArray()).toEqual([
+    { id: pending.revisionId, baseVersion: 3, item: pending },
+  ]);
   await db.apply(syncEvent(pending, 4));
   expect((await db.revisions.get(pending.revisionId))?.version).toBe(4);
 });

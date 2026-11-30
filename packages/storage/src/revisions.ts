@@ -111,7 +111,11 @@ export async function assertConfirmedRevisionIdentity(
   const known = await revisions.get(revisionId);
   if (known?.version && known.version !== version)
     throw new Error("過去の暗号文の再送を検出しました");
-  if (known?.version === undefined && known?.initialBaseVersion != null && version <= known.initialBaseVersion)
+  if (
+    known?.version === undefined &&
+    known?.initialBaseVersion != null &&
+    version <= known.initialBaseVersion
+  )
     throw new Error("未送信ページの基準版と同期応答が一致しません");
   // The pending flag separates confirmed versions from drafts with the same baseVersion.
   const confirmed = await revisions

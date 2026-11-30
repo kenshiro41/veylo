@@ -857,26 +857,32 @@ it.each(["current", "legacy"] as const)(
     const confirmed = await encryptItem(key, vault.id, 1, page.id, page);
     const event = syncEvent(confirmed, 3);
     await currentDb().apply(event);
-    const text = format === "current"
-      ? (await backup(initial.recoveryKey)).text
-      : JSON.stringify(await createBackup(initial.bundle, initial.keys, [confirmed], []));
+    const text =
+      format === "current"
+        ? (await backup(initial.recoveryKey)).text
+        : JSON.stringify(await createBackup(initial.bundle, initial.keys, [confirmed], []));
     await lockVault();
     closeAccountStore();
     await deleteAllAccountStores();
     useVault.reset({ phase: "setup" });
     await restore(text, initial.recoveryKey);
-    expect((await currentDb().revisions.get(confirmed.revisionId))?.version)
-      .toBe(format === "current" ? 3 : undefined);
+    expect((await currentDb().revisions.get(confirmed.revisionId))?.version).toBe(
+      format === "current" ? 3 : undefined,
+    );
     const pushes: Mutation[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
-      if (path === "/api/sync" && init?.method === "POST") {
-        pushes.push(parse(mutationSchema, jsonBody(init)));
-        return Response.json(event);
-      }
-      return syncPullResponse(path, [event]);
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces")
+          return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
+        if (path === "/api/sync" && init?.method === "POST") {
+          pushes.push(parse(mutationSchema, jsonBody(init)));
+          return Response.json(event);
+        }
+        return syncPullResponse(path, [event]);
+      }),
+    );
     online.mockReturnValue(true);
     useVault.setState({ session: testSession() });
     await syncNow();

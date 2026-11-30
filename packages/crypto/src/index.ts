@@ -127,12 +127,17 @@ function assertBackupConfirmedPage(draft: EncryptedItem, confirmed: EncryptedIte
     throw new Error("バックアップの確定ページ情報が不正です");
 }
 
-function assertBackupInitialBase(initialBaseVersion: number | null | undefined, baseVersion: number) {
+function assertBackupInitialBase(
+  initialBaseVersion: number | null | undefined,
+  baseVersion: number,
+) {
   if (initialBaseVersion != null && initialBaseVersion > baseVersion)
     throw new Error("バックアップの未送信ページ情報が不正です");
 }
 
-function assertBackupPendingPages(backup: Pick<Backup, "items" | "pendingPages" | "confirmedVersions">) {
+function assertBackupPendingPages(
+  backup: Pick<Backup, "items" | "pendingPages" | "confirmedVersions">,
+) {
   const revisions = new Map(backup.items.map((item) => [item.revisionId, item]));
   const pending = new Set<string>();
   for (const { id, confirmed, baseVersion, initialBaseVersion } of backup.pendingPages ?? []) {

@@ -185,9 +185,12 @@ async function backupPendingPage(
   return {
     id,
     baseVersion,
-    initialBaseVersion: revision?.initialBaseVersion === undefined
-      ? (revision?.baseVersion === undefined ? null : 0)
-      : revision.initialBaseVersion,
+    initialBaseVersion:
+      revision?.initialBaseVersion === undefined
+        ? revision?.baseVersion === undefined
+          ? null
+          : 0
+        : revision.initialBaseVersion,
     ...(confirmed?.version !== undefined
       ? { confirmed: { item: confirmed.item, version: confirmed.version } }
       : {}),
@@ -340,21 +343,39 @@ async function restoreConfirmedPage(
 async function restorePageSnapshot(
   db: LocalStore,
   item: EncryptedItem,
-  { entry, version, writable }: {
+  {
+    entry,
+    version,
+    writable,
+  }: {
     entry: NonNullable<Backup["pendingPages"]>[number] | undefined;
     version: number | undefined;
     writable: boolean;
   },
 ) {
   const baseVersion = entry?.baseVersion;
-  const receivedVersion = version ?? (entry?.confirmed?.item.revisionId === item.revisionId ? entry.confirmed.version : undefined);
+  const receivedVersion =
+    version ??
+    (entry?.confirmed?.item.revisionId === item.revisionId ? entry.confirmed.version : undefined);
   await db.items.put({ id: item.id, item, version: receivedVersion ?? 0, localOrder: 0 });
   if (entry || writable)
-    await db.queue.put({ id: item.revisionId, baseVersion: Math.max(baseVersion ?? 0, receivedVersion ?? 0), item });
+    await db.queue.put({
+      id: item.revisionId,
+      baseVersion: Math.max(baseVersion ?? 0, receivedVersion ?? 0),
+      item,
+    });
   await db.revisions.put(
     withHistoryOrder({
-      id: item.revisionId, itemId: item.id, item, version, baseVersion,
-      initialBaseVersion: entry ? (entry.initialBaseVersion === undefined ? baseVersion : entry.initialBaseVersion) : null,
+      id: item.revisionId,
+      itemId: item.id,
+      item,
+      version,
+      baseVersion,
+      initialBaseVersion: entry
+        ? entry.initialBaseVersion === undefined
+          ? baseVersion
+          : entry.initialBaseVersion
+        : null,
     }),
   );
   if (entry?.confirmed) await restoreConfirmedPage(db, item, entry);
@@ -362,12 +383,18 @@ async function restorePageSnapshot(
 
 async function restoreMissingPages(db: LocalStore, data: Backup, workspaces: Workspace[]) {
   const pending = new Map(data.pendingPages?.map((entry) => [entry.id, entry]));
-  const confirmedVersions = new Map(data.confirmedVersions?.map(({ id, version }) => [id, version]));
+  const confirmedVersions = new Map(
+    data.confirmedVersions?.map(({ id, version }) => [id, version]),
+  );
   for (const item of data.items) {
     if (await db.items.get(item.id)) continue;
     const entry = pending.get(item.revisionId);
     const version = confirmedVersions.get(item.revisionId);
-    await restorePageSnapshot(db, item, { entry, version, writable: isWritableBackupVault(data, workspaces, item.vaultId) });
+    await restorePageSnapshot(db, item, {
+      entry,
+      version,
+      writable: isWritableBackupVault(data, workspaces, item.vaultId),
+    });
   }
 }
 
