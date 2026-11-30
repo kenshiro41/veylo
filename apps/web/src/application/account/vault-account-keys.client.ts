@@ -25,9 +25,9 @@ import {
   migrateLocalLegacyStore,
   revokeLocalPasskeyEntry,
 } from "@/application/account/vault-local-keys.client";
+import { migrateCloudPasskey } from "@/application/account/vault-passkey-migration.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import {
-  createSelfDeviceGrant,
   loadDeviceIdentity,
   openRuntimeVak,
   sealRuntimeVak,
@@ -39,19 +39,8 @@ import {
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
-import {
-  addPasskeyWrapWithAccessKey,
-  enableDeviceKeyAccess,
-  unlock,
-  unwrapAccessKeyWithRecovery,
-} from "@veylo/crypto";
-import {
-  type DeviceKeyGrant,
-  type Envelope,
-  type KeyBundle,
-  type KeyResponse,
-  requireValue,
-} from "@veylo/shared";
+import { addPasskeyWrapWithAccessKey, unlock, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
+import { type Envelope, type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export class VaultAccountKeys {
@@ -65,64 +54,14 @@ export class VaultAccountKeys {
     if (accountId) this.runtime.lockChannel?.postMessage({ type: "keys-updated", accountId });
   }
 
-  private async publishMigratedPasskeyBundle(params: {
-    store: LocalStore;
-    previous: KeyBundle;
-    next: KeyBundle;
-    vakBytes: Uint8Array;
-    recoveryPublicKey: string;
-    epoch: number;
-    accountEpoch: number;
-  }) {
-    const { store, previous, next, vakBytes, recoveryPublicKey, epoch, accountEpoch } = params;
-    const baseVersion = await this.keyBaseVersion(store, previous);
-    const identity = await loadDeviceIdentity(store);
-    const session = useVault.getState().session;
-    const grants: DeviceKeyGrant[] = [];
-    const akv = next.passkeyAccess?.keyVersion ?? 1;
-    if (identity && session?.deviceId === identity.deviceId)
-      grants.push(await createSelfDeviceGrant(identity, next.id, vakBytes, akv));
-    const sealedVak = await sealRuntimeVak(vakBytes, akv);
-    const { version } = await api.v1.keys.update({
-      bundle: next,
-      baseVersion,
-      recoveryPublicKey,
-      ...(grants.length ? { grants } : {}),
+  migrateToPasskey = (recoveryKey: string) =>
+    migrateCloudPasskey({
+      runtime: this.runtime,
+      actions: this.actions(),
+      recoveryKey,
+      keyBaseVersion: (store, bundle) => this.keyBaseVersion(store, bundle),
+      commitBundle: (store, bundle, options) => this.commitPasskeyBundle(store, bundle, options),
     });
-    await this.commitPasskeyBundle(store, next, { version, epoch, accountEpoch, sealedVak });
-  }
-
-  migrateToPasskey = async (recoveryKey: string) => {
-    await this.actions().requireKeyChangeCloud();
-    const store = this.runtime.requireStore();
-    const epoch = this.runtime.lockGeneration;
-    const accountEpoch = this.runtime.accountGeneration;
-    const bundle = requireValue(await store.bundle());
-    await withSessionChange(async () => {
-      const credential = await assertPasskey(true, store);
-      if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id))
-        return;
-      const {
-        bundle: next,
-        vakBytes,
-        recoveryPublicKey,
-      } = await enableDeviceKeyAccess(bundle, recoveryKey, this.runtime.keys, credential);
-      try {
-        this.actions().assertNotLocked(epoch);
-        await this.publishMigratedPasskeyBundle({
-          store,
-          previous: bundle,
-          next,
-          vakBytes,
-          recoveryPublicKey,
-          epoch,
-          accountEpoch,
-        });
-      } finally {
-        vakBytes.fill(0);
-      }
-    });
-  };
 
   migrateLegacyLocalVault = async (
     recoveryKey: string,

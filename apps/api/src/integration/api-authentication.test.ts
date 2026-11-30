@@ -706,10 +706,38 @@ it("requires the same bundle version and retains the current wraps when adding a
       "POST",
       authHeaders,
     );
-  accounts.account.mockResolvedValue({ id: userId, bundle: previous, bundleVersion: 2 });
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle: previous,
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+  });
   expect((await add(candidate, 1)).status).toBe(409);
   expect((await add(accountWithPasskeys("first", "other"))).status).toBe(400);
   expect((await add(accountWithPasskeys("spare"))).status).toBe(400);
+  // Rejects keyVersion bump bypass that would skip preservesPasskeyAccess recovery/wrap checks
+  const candidateAccess = candidate.passkeyAccess;
+  const bumpedWithTamperedRecovery = {
+    ...candidate,
+    passkeyAccess: {
+      ...candidateAccess,
+      keyVersion: 2,
+      recovery: { v: 1 as const, iv: "Z".repeat(16), data: "Z".repeat(64) },
+    },
+  };
+  expect((await add(bumpedWithTamperedRecovery)).status).toBe(400);
+  const bumpedSameWraps = {
+    ...candidate,
+    passkeyAccess: { ...candidateAccess, keyVersion: 2 },
+  };
+  expect((await add(bumpedSameWraps)).status).toBe(400);
+  accounts.account.mockResolvedValueOnce({
+    id: userId,
+    bundle: previous,
+    bundleVersion: 2,
+    accessKeyVersion: 2,
+  });
+  expect((await add(candidate)).status).toBe(400);
   expect(accounts.addUnlockPasskey).not.toHaveBeenCalled();
   accounts.addUnlockPasskey.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   expect((await add(candidate)).status).toBe(409);

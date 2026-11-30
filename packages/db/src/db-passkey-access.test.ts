@@ -184,3 +184,41 @@ it("can revoke a legacy spare and guards credential writes from expired sessions
     db.revokePasskey(bundle.id, credential.id, { bundle, bundleVersion: 2 }),
   ).rejects.toThrow("SESSION_EXPIRED");
 });
+
+it("rejects addUnlockPasskey when accessKeyVersion drifts, credentials are unregistered, or a foreign vault is injected", async () => {
+  const { bundle, credential, sessionHash } = await register();
+  const otherUser = await register();
+  const db = new D1AccountRepository(d1, sessionHash, 300000);
+  const enabled = withPasskeys(bundle, credential.id);
+  expect(await db.updateKeys(bundle.id, enabled, 1)).toMatchObject({ bundleVersion: 2 });
+
+  const spare = { ...credential, id: crypto.randomUUID() };
+  const bumpedVersion = v.parse(keyBundleSchema, {
+    ...enabled,
+    passkeyAccess: {
+      v: 1,
+      keyVersion: 2,
+      recovery: { ...envelope, iv: "B".repeat(16) },
+      credentials: [
+        { id: credential.id, key: envelope },
+        { id: spare.id, key: envelope },
+      ],
+    },
+  });
+  expect(await db.addUnlockPasskey(bundle.id, spare, bumpedVersion, 2)).toBe(false);
+  expect(await db.passkey(spare.id)).toBeUndefined();
+
+  const missingNewCred = withPasskeys(bundle, credential.id);
+  expect(await db.addUnlockPasskey(bundle.id, spare, missingNewCred, 2)).toBe(false);
+
+  const unregisteredOther = withPasskeys(bundle, credential.id, spare.id, crypto.randomUUID());
+  expect(await db.addUnlockPasskey(bundle.id, spare, unregisteredOther, 2)).toBe(false);
+
+  const foreignVaultBundle = v.parse(keyBundleSchema, {
+    ...withPasskeys(bundle, credential.id, spare.id),
+    vaults: [bundle.vaults[0], { ...otherUser.bundle.vaults[0], kind: "passwords" }],
+  });
+  expect(await db.addUnlockPasskey(bundle.id, spare, foreignVaultBundle, 2)).toBe(false);
+  expect(await db.passkey(spare.id)).toBeUndefined();
+  expect(await db.account(bundle.id)).toMatchObject({ bundleVersion: 2, accessKeyVersion: 1 });
+});

@@ -254,6 +254,9 @@ it("keeps grant limits and optional/default device fields", () => {
       grants: Array.from({ length: 65 }, () => ({ ...grant })),
     }).success,
   ).toBe(false);
+  expect(
+    v.safeParse(keysUpdateSchema, { ...keyUpdate, recoveryPublicKey: fingerprint }).success,
+  ).toBe(false);
   const approval = { targetKeyFingerprint: fingerprint, grant };
   expect(v.parse(approveBodySchema, approval)).toEqual({ ...approval, renewApproval: false });
   expect(v.safeParse(approveBodySchema, { ...approval, renewApproval: null }).success).toBe(false);

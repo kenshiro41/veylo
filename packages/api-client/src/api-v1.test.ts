@@ -238,7 +238,6 @@ it("calls versioned auth, account, and device endpoints with validation", async 
     await api.v1.keys.update({
       bundle: legacy.bundle,
       baseVersion: 1,
-      recoveryPublicKey: f.fp,
       nextAccessKeyVersion: 2,
       grants: [f.grant],
     }),

@@ -68,14 +68,6 @@ export function validKeyBundleTransition(userId: string, previous: KeyBundle, ne
   );
 }
 
-function assertRecoveryKeyUnchanged(
-  currentKey: string | null | undefined,
-  requestedKey: string | undefined,
-) {
-  if (requestedKey !== undefined && currentKey && currentKey !== requestedKey)
-    throw new HTTPException(409, { message: "KEY_CONFLICT" });
-}
-
 function validateNextAccessKeyUpdate(input: KeysUpdateBody, currentAkv: number) {
   const access = input.bundle.passkeyAccess;
   const bundleAkv = access?.keyVersion ?? 1;
@@ -102,13 +94,12 @@ export async function validateKeyUpdateOptions(
   params: {
     userId: string;
     deviceId: string;
-    current: { recoveryPublicKey?: string | null; accessKeyVersion?: number | null };
+    current: { accessKeyVersion?: number | null };
     input: KeysUpdateBody;
   },
 ) {
   const { userId, deviceId, current, input } = params;
   const currentAkv = current.accessKeyVersion ?? 1;
-  assertRecoveryKeyUnchanged(current.recoveryPublicKey, input.recoveryPublicKey);
   if (input.nextAccessKeyVersion !== undefined) {
     const expectedVersion = validateNextAccessKeyUpdate(input, currentAkv);
     await verifyRotationGrants(db, {

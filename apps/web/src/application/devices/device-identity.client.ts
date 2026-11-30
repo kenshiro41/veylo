@@ -4,10 +4,12 @@ import { type SealedVak } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import {
   type DeviceKeyPair,
+  deriveRecoveryPublicKey,
   generateDeviceKeyPair,
   open,
   seal,
   signDeviceProof,
+  signRecoveryChallenge,
   unwrapVaultAccessKeyForDevice,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
@@ -17,6 +19,7 @@ import {
   type DeviceProof,
   type DeviceProofPurpose,
   deviceTrustSchema,
+  recoveryRegistrationTranscript,
 } from "@veylo/shared";
 import { type LocalStore, accountStoreExists, createAccountStore } from "@veylo/storage";
 
@@ -218,4 +221,30 @@ export async function createGrantsForDevices(params: {
     );
   }
   return grants;
+}
+
+export async function registerVerifiedRecoveryPublicKey(
+  pair: DeviceKeyPair,
+  userId: string,
+  recoveryKey: string,
+): Promise<void> {
+  const opts = await api.v1.account.recoveryKey.options();
+  if (opts.deviceId !== pair.deviceId) throw new Error("端末が変更されました");
+  const recoveryPublicKey = await deriveRecoveryPublicKey(recoveryKey, userId);
+  const deviceProof = await buildDeviceProof(pair, "register-recovery", opts.challenge);
+  const recoverySignature = await signRecoveryChallenge(
+    recoveryKey,
+    userId,
+    recoveryRegistrationTranscript({
+      challenge: opts.challenge,
+      userId,
+      deviceId: pair.deviceId,
+      recoveryPublicKey,
+    }),
+  );
+  await api.v1.account.recoveryKey.verify({
+    recoveryPublicKey,
+    deviceProof,
+    recoverySignature,
+  });
 }

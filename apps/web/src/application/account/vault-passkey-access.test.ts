@@ -28,13 +28,20 @@ import {
   TurnstileCoordinator,
 } from "@/ui/account/turnstile-coordinator.client";
 import { setTurnstileHandler, TurnstileWaitError } from "@veylo/api-client";
-import { derivePasskeyKey, enableDeviceKeyAccess, generateRecoveryKey } from "@veylo/crypto";
+import {
+  derivePasskeyKey,
+  deriveRecoveryPublicKey,
+  enableDeviceKeyAccess,
+  generateRecoveryKey,
+  verifyRecoverySignature,
+} from "@veylo/crypto";
 import {
   type KeyBundle,
   type Session,
   type SyncEvent,
   mutationSchema,
   keyBundleSchema,
+  recoveryRegistrationTranscript,
 } from "@veylo/shared";
 import { LocalStore } from "@veylo/storage";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
@@ -77,8 +84,17 @@ function server(initialSession: Session) {
       "/api/keys",
       (init) => {
         if (init?.method !== "POST") return Response.json({ bundle, version });
-        bundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
+        const body = jsonBody(init);
+        expect(body).not.toHaveProperty("recoveryPublicKey");
+        bundle = v.parse(keyBundleSchema, body.bundle);
         return Response.json({ version: ++version });
+      },
+    ],
+    [
+      "/api/account/recovery-key/verify",
+      () => {
+        state = { ...state, hasRecoveryKey: true };
+        return Response.json({ ok: true });
       },
     ],
     [
@@ -104,6 +120,12 @@ function server(initialSession: Session) {
     ],
   ]);
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/account/recovery-key/options")
+      return state.hasRecoveryKey
+        ? Response.json({ error: "KEY_CONFLICT" }, { status: 409 })
+        : Response.json({ challenge: "rec-migrate-ch", deviceId: state.deviceId });
+    if (path === "/api/auth/reauth/options")
+      return Response.json({ ...options, deviceId: state.deviceId });
     if (path.endsWith("/options")) return Response.json(options);
     if (path.endsWith("/revoke")) return Response.json({ ok: true });
     return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
@@ -431,4 +453,133 @@ it("allows abandoning a paused registration after clearance is not preserved", a
     coordinator.dispose();
     removeHandler();
   }
+});
+
+it("registers recovery with proof and retries a migrated bundle after verification fails", async () => {
+  const session = { ...testSession(), userId: initial.bundle.id, hasRecoveryKey: false };
+  const cloud = server(session);
+  useVault.setState({ session });
+  await syncNow();
+  const normal = cloud.fetch.getMockImplementation();
+  let failVerify = true;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/account/recovery-key/verify" && failVerify)
+      throw new TypeError("recovery network failure");
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("recovery network failure");
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
+    primary,
+  ]);
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(false);
+
+  failVerify = false;
+  const recoveryRequests = () =>
+    cloud.fetch.mock.calls.filter(([path]) => path.startsWith("/api/account/recovery-key/"));
+  const attempted = recoveryRequests().length;
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await expect(migrateToPasskey(generateRecoveryKey())).rejects.toThrow();
+  expect(recoveryRequests()).toHaveLength(attempted);
+
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await migrateToPasskey(initial.recoveryKey);
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
+  const verifyCall = cloud.fetch.mock.calls.findLast(
+    ([path]) => path === "/api/account/recovery-key/verify",
+  );
+  const payload = jsonBody(verifyCall?.[1]);
+  expect(payload.recoveryPublicKey).toBe(
+    await deriveRecoveryPublicKey(initial.recoveryKey, session.userId),
+  );
+  expect(
+    await verifyRecoverySignature(
+      String(payload.recoveryPublicKey),
+      String(payload.recoverySignature),
+      recoveryRegistrationTranscript({
+        challenge: "rec-migrate-ch",
+        userId: session.userId,
+        deviceId: session.deviceId,
+        recoveryPublicKey: String(payload.recoveryPublicKey),
+      }),
+    ),
+  ).toBe(true);
+  expect(
+    cloud.fetch.mock.calls.filter(
+      ([path, init]) => path === "/api/keys" && init?.method === "POST",
+    ),
+  ).toHaveLength(1);
+  await checkApproval();
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
+});
+
+it("reconciles a committed recovery registration after the response and first refresh are lost", async () => {
+  const session = { ...testSession(), userId: initial.bundle.id, hasRecoveryKey: false };
+  const cloud = server(session);
+  useVault.setState({ session });
+  await syncNow();
+  const normal = cloud.fetch.getMockImplementation();
+  let loseResponse = true;
+  let loseRefresh = false;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/account/recovery-key/verify" && loseResponse) {
+      loseResponse = false;
+      await normal?.(path, init);
+      loseRefresh = true;
+      throw new TypeError("response lost after commit");
+    }
+    if (path === "/api/me" && loseRefresh) {
+      loseRefresh = false;
+      throw new TypeError("session refresh lost");
+    }
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  });
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("登録結果を確認できません");
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(false);
+
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow(
+    "復旧用認証鍵は登録済みですが、入力した復旧キーとの一致を確認できませんでした",
+  );
+  expect(useVault.getState().session).toMatchObject({
+    userId: session.userId,
+    deviceId: session.deviceId,
+    hasRecoveryKey: true,
+  });
+  expect(
+    cloud.fetch.mock.calls.filter(([path]) => path === "/api/account/recovery-key/verify"),
+  ).toHaveLength(1);
+  expect(
+    cloud.fetch.mock.calls.filter(([path]) => path === "/api/account/recovery-key/options"),
+  ).toHaveLength(2);
+  expect(
+    cloud.fetch.mock.calls.filter(
+      ([path, init]) => path === "/api/keys" && init?.method === "POST",
+    ),
+  ).toHaveLength(1);
+  await checkApproval();
+  expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
+});
+
+it("does not report recovery registration as confirmed if the session expires after verification", async () => {
+  const session = { ...testSession(), userId: initial.bundle.id, hasRecoveryKey: false };
+  const cloud = server(session);
+  useVault.setState({ session });
+  await syncNow();
+  const normal = cloud.fetch.getMockImplementation();
+  let verified = false;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/me" && verified)
+      return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+    const result = await normal?.(path, init);
+    if (path === "/api/account/recovery-key/verify") verified = true;
+    return result ?? Promise.reject(new Error("unexpected request"));
+  });
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("登録結果を確認できません");
+  expect(useVault.getState().session).toBeNull();
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
+    primary,
+  ]);
 });

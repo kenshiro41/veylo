@@ -5,12 +5,11 @@ import { users } from "./schema";
 export function keyUpdateSet(
   bundle: KeyBundle,
   baseVersion: number,
-  options?: { recoveryPublicKey?: string; nextAccessKeyVersion?: number },
+  options?: { nextAccessKeyVersion?: number },
 ) {
   return {
     bundle,
     bundleVersion: baseVersion + 1,
-    ...(options?.recoveryPublicKey ? { recoveryPublicKey: options.recoveryPublicKey } : {}),
     ...(options?.nextAccessKeyVersion !== undefined
       ? { accessKeyVersion: options.nextAccessKeyVersion }
       : {}),
