@@ -111,7 +111,7 @@ export const api = {
       passkeys: {
         list: async (signal?: AbortSignal) =>
           v.parse(accountPasskeysSchema, await get("/auth/passkeys", signal)),
-        options: async (body: PasskeyOptionsBody = {}) =>
+        options: async (body: PasskeyOptionsBody) =>
           v.parse(registrationOptionsSchema, await request("/auth/passkeys/options", body)),
         verify: async (body: PasskeyAddBody) => {
           await request("/auth/passkeys/verify", body);

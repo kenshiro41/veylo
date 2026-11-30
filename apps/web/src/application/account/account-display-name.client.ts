@@ -202,15 +202,25 @@ export async function resolveAccountDisplayName(
   return decrypted;
 }
 
-function applyResolvedDisplayName(
-  bundle: KeyBundle,
-  envelope: Envelope,
-  decrypted: string | undefined,
-): boolean {
-  const changed = useVault.getState().accountDisplayName !== decrypted;
-  if (decrypted !== undefined) rememberResolvedDisplayName(bundle, envelope);
-  if (changed) set({ accountDisplayName: decrypted });
-  return changed;
+export function commitProfileDisplayNameState(params: {
+  bundle: KeyBundle;
+  envelope: Envelope | null;
+  displayName: string | undefined;
+}): { changedName: boolean; session: Session | null } {
+  const { bundle, envelope, displayName } = params;
+  if (envelope && displayName !== undefined) rememberResolvedDisplayName(bundle, envelope);
+  const { accountDisplayName, session } = useVault.getState();
+  const changedName = accountDisplayName !== displayName;
+  const sessionMatches = session?.userId === bundle.id;
+  const sessionNeedsEnvelope =
+    sessionMatches && !sameDisplayNameEnvelope(session.encryptedDisplayName, envelope);
+  if (changedName || sessionNeedsEnvelope) {
+    set({
+      ...(changedName ? { accountDisplayName: displayName } : {}),
+      ...(sessionNeedsEnvelope ? { session: { ...session, encryptedDisplayName: envelope } } : {}),
+    });
+  }
+  return { changedName, session: useVault.getState().session };
 }
 
 function resolveSessionEnvelope(runtime: VaultRuntime, store: LocalStore, session: Session) {
@@ -236,8 +246,12 @@ export async function reconcileSessionDisplayName(
   if (!isActiveApprovedCloudVault(target.guard)) return;
   const decrypted = await tryDecryptDisplayName(target.bundle, runtime.keys, target.envelope);
   if (!isActiveApprovedCloudVault(target.guard)) return;
-  const nameChanged = applyResolvedDisplayName(target.bundle, target.envelope, decrypted);
-  if (decrypted !== undefined && (envelopeChanged || nameChanged)) {
+  const { changedName } = commitProfileDisplayNameState({
+    bundle: target.bundle,
+    envelope: target.envelope,
+    displayName: decrypted,
+  });
+  if (decrypted !== undefined && (envelopeChanged || changedName)) {
     schedulePasskeyDisplayNameSignal(target.guard, {
       rpId: session.rpId,
       userId: target.bundle.id,
@@ -271,13 +285,10 @@ export async function updateCloudAccountDisplayName(
     assertActiveApprovedCloudVault(guard, actions);
     await cacheDisplayNameSafely(store, encrypted);
     assertActiveApprovedCloudVault(guard, actions);
-    rememberResolvedDisplayName(bundle, encrypted);
-    const latestSession = useVault.getState().session;
-    set({
-      accountDisplayName: normalized,
-      ...(latestSession?.userId === bundle.id
-        ? { session: { ...latestSession, encryptedDisplayName: encrypted } }
-        : {}),
+    const { session: latestSession } = commitProfileDisplayNameState({
+      bundle,
+      envelope: encrypted,
+      displayName: normalized,
     });
     return { rpId: latestSession?.rpId ?? session.rpId, userId: bundle.id, guard, encrypted };
   });

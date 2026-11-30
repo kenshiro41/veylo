@@ -33,14 +33,11 @@ authPasskeyRoutes.post("/api/auth/passkeys/options", async (c) => {
     passkeyOptionsBodySchema,
     await c.req.json(),
   );
-  if (expectedUserId !== undefined && expectedUserId !== userId)
-    throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  if (expectedUserId !== userId) throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   const db = accounts(c);
-  if (expectedEncryptedDisplayName !== undefined) {
-    const account = await db.account(userId);
-    if (!sameEnvelope(account?.encryptedDisplayName ?? null, expectedEncryptedDisplayName))
-      throw new HTTPException(409, { message: "DISPLAY_NAME_CONFLICT" });
-  }
+  const account = await db.account(userId);
+  if (!sameEnvelope(account?.encryptedDisplayName ?? null, expectedEncryptedDisplayName))
+    throw new HTTPException(409, { message: "DISPLAY_NAME_CONFLICT" });
   const options = await registrationOptions(
     c.env,
     userId,

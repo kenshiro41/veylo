@@ -6,7 +6,7 @@ import {
   isActiveApprovedCloudVault,
   makeVaultGuard,
   readStoredDisplayName,
-  rememberResolvedDisplayName,
+  commitProfileDisplayNameState,
   sameDisplayNameEnvelope,
   schedulePasskeyDisplayNameSignal,
   tryDecryptDisplayName,
@@ -22,8 +22,6 @@ import { ApiError, api } from "@veylo/api-client";
 import { decryptAccountDisplayName } from "@veylo/crypto";
 import { type Envelope, isRecord, type KeyBundle, type Session } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
-
-const set = useVault.setState;
 
 type PostSpareParams = {
   runtime: VaultRuntime;
@@ -57,6 +55,24 @@ async function fetchApprovedSessionForSpare(
   return latestSession;
 }
 
+function maybeSignalChangedSpareName(params: {
+  guard: ActiveVaultGuard;
+  rpId: string | undefined;
+  previousEnvelope: Envelope | null | undefined;
+  serverEnvelope: Envelope | null;
+  decrypted: string | undefined;
+}) {
+  const { guard, rpId, previousEnvelope, serverEnvelope, decrypted } = params;
+  if (!serverEnvelope || !decrypted || sameDisplayNameEnvelope(previousEnvelope, serverEnvelope))
+    return;
+  schedulePasskeyDisplayNameSignal(guard, {
+    rpId,
+    userId: guard.bundleId,
+    displayName: decrypted,
+    envelope: serverEnvelope,
+  });
+}
+
 export async function resolveDisplayNameForSparePasskey(params: {
   runtime: VaultRuntime;
   actions: VaultActions;
@@ -77,16 +93,18 @@ export async function resolveDisplayNameForSparePasskey(params: {
   const decrypted = await decryptStrictDisplayName(bundle, runtime, envelope);
   assertActiveApprovedCloudVault(guard, actions);
   const previousEnvelope = useVault.getState().session?.encryptedDisplayName;
-  if (decrypted !== undefined) rememberResolvedDisplayName(bundle, envelope);
-  set({ accountDisplayName: decrypted, session: latestSession });
-  if (serverEnvelope && decrypted && !sameDisplayNameEnvelope(previousEnvelope, serverEnvelope)) {
-    schedulePasskeyDisplayNameSignal(guard, {
-      rpId: latestSession.rpId,
-      userId: bundle.id,
-      displayName: decrypted,
-      envelope: serverEnvelope,
-    });
-  }
+  const { session: currentSession } = commitProfileDisplayNameState({
+    bundle,
+    envelope,
+    displayName: decrypted,
+  });
+  maybeSignalChangedSpareName({
+    guard,
+    rpId: currentSession?.rpId ?? latestSession.rpId,
+    previousEnvelope,
+    serverEnvelope,
+    decrypted,
+  });
   return { displayName: decrypted, encryptedDisplayName: serverEnvelope };
 }
 
@@ -123,12 +141,12 @@ async function applyPostSpareDisplayName(
     return current;
   await cacheDisplayNameSafely(params.store, nextEnvelope);
   if (!isActiveApprovedCloudVault(params.guard)) return null;
-  rememberResolvedDisplayName(params.bundle, nextEnvelope);
-  set({
-    accountDisplayName: decrypted,
-    session: { ...current, encryptedDisplayName: nextEnvelope },
+  const { session: updated } = commitProfileDisplayNameState({
+    bundle: params.bundle,
+    envelope: nextEnvelope,
+    displayName: decrypted,
   });
-  return current;
+  return updated ?? current;
 }
 
 async function resolvePostSpareSignal(params: PostSpareParams & { guard: ActiveVaultGuard }) {

@@ -597,7 +597,14 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
   expect(
     v.parse(
       registrationOptionsSchema,
-      (await result(await call("/auth/passkeys/options", {}))).body,
+      (
+        await result(
+          await call("/auth/passkeys/options", {
+            expectedUserId: userId,
+            expectedEncryptedDisplayName: null,
+          }),
+        )
+      ).body,
     ).challenge,
   ).toBe("add-ch");
 

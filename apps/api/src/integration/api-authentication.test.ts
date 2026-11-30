@@ -41,9 +41,23 @@ it("binds spare credential registration to a recent approved passkey session", a
     session: { ...session, reauthAt: 0 },
     device: { status: "approved" },
   });
-  expect((await call("/auth/passkeys/options", {})).status).toBe(403);
+  expect(
+    (
+      await call("/auth/passkeys/options", {
+        expectedUserId: userId,
+        expectedEncryptedDisplayName: null,
+      })
+    ).status,
+  ).toBe(403);
   expect(accounts.addChallenge).not.toHaveBeenCalled();
-  expect((await call("/auth/passkeys/options", {})).status).toBe(200);
+  expect(
+    (
+      await call("/auth/passkeys/options", {
+        expectedUserId: userId,
+        expectedEncryptedDisplayName: null,
+      })
+    ).status,
+  ).toBe(200);
   expect(webauthn.generateRegistrationOptions).toHaveBeenCalledWith(
     expect.objectContaining({
       excludeCredentials: existing,
@@ -682,7 +696,15 @@ it("sets human-readable WebAuthn user.name and displayName while preserving stab
 
   // Spare passkey options also receive the validated displayName and keep session userId as userID.
   accounts.passkeyIds.mockResolvedValue([{ id: "primary-cred" }]);
-  expect((await call("/auth/passkeys/options", { displayName: "  個人用  " })).status).toBe(200);
+  expect(
+    (
+      await call("/auth/passkeys/options", {
+        displayName: "  個人用  ",
+        expectedUserId: userId,
+        expectedEncryptedDisplayName: null,
+      })
+    ).status,
+  ).toBe(200);
   expect(webauthn.generateRegistrationOptions).toHaveBeenLastCalledWith(
     expect.objectContaining({
       userID: new TextEncoder().encode(userId),
@@ -697,7 +719,15 @@ it("sets human-readable WebAuthn user.name and displayName while preserving stab
       (await call("/auth/register/options", { bundleId: firstAccountId, displayName: invalid }))
         .status,
     ).toBe(400);
-    expect((await call("/auth/passkeys/options", { displayName: invalid })).status).toBe(400);
+    expect(
+      (
+        await call("/auth/passkeys/options", {
+          displayName: invalid,
+          expectedUserId: userId,
+          expectedEncryptedDisplayName: null,
+        })
+      ).status,
+    ).toBe(400);
   }
 });
 
@@ -769,12 +799,20 @@ it("updates encrypted display name only for the authenticated approved account a
     },
   });
 
+  // /api/auth/passkeys/options requires expectedUserId and expectedEncryptedDisplayName (missing -> 400).
+  expect((await call("/auth/passkeys/options", {})).status).toBe(400);
+  expect((await call("/auth/passkeys/options", { expectedUserId: userId })).status).toBe(400);
+  expect(
+    (await call("/auth/passkeys/options", { expectedEncryptedDisplayName: null })).status,
+  ).toBe(400);
+
   // /api/auth/passkeys/options enforces expectedUserId and expectedEncryptedDisplayName.
   expect(
     await result(
       await call("/auth/passkeys/options", {
         displayName: "仕事用",
         expectedUserId: crypto.randomUUID(),
+        expectedEncryptedDisplayName: null,
       }),
     ),
   ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });

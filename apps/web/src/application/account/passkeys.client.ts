@@ -365,36 +365,34 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
   return key;
 }
 
-function buildPasskeyOptionsBody(options?: {
+function buildPasskeyOptionsBody(options: {
   displayName?: string;
-  expectedUserId?: string;
-  expectedEncryptedDisplayName?: Envelope | null;
+  expectedUserId: string;
+  expectedEncryptedDisplayName: Envelope | null;
 }) {
   const displayName =
-    options?.displayName !== undefined
+    options.displayName !== undefined
       ? v.parse(accountDisplayNameSchema, options.displayName)
       : undefined;
   return {
     ...(displayName ? { displayName } : {}),
-    ...(options?.expectedUserId ? { expectedUserId: options.expectedUserId } : {}),
-    ...(options?.expectedEncryptedDisplayName !== undefined
-      ? { expectedEncryptedDisplayName: options.expectedEncryptedDisplayName }
-      : {}),
+    expectedUserId: options.expectedUserId,
+    expectedEncryptedDisplayName: options.expectedEncryptedDisplayName,
   };
 }
 
-export async function registerSpare(options?: {
+export async function registerSpare(options: {
   passkeyName?: string;
   displayName?: string;
-  expectedUserId?: string;
-  expectedEncryptedDisplayName?: Envelope | null;
+  expectedUserId: string;
+  expectedEncryptedDisplayName: Envelope | null;
   prepareUnlock?: (key: PasskeyKey) => Promise<{ bundle: KeyBundle; baseVersion: number }>;
 }): Promise<(KeyVersion & { registration: Registration }) | void> {
   const regOptions = await api.v1.auth.passkeys.options(buildPasskeyOptionsBody(options));
   const response = await startRegistration({
     optionsJSON: { ...regOptions, extensions: { prf: {} } },
   });
-  if (options?.prepareUnlock) {
+  if (options.prepareUnlock) {
     const prfKey = await optionalRegistrationPrf(response, regOptions.rp.id);
     if (prfKey) {
       const prepared = await options.prepareUnlock(prfKey);
@@ -407,7 +405,7 @@ export async function registerSpare(options?: {
     }
   }
   await api.v1.auth.passkeys.verify(
-    options?.passkeyName
+    options.passkeyName
       ? { response: serverResponse(response), passkeyName: options.passkeyName }
       : serverResponse(response),
   );

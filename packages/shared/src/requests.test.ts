@@ -81,9 +81,25 @@ it("preserves optional and explicitly null login device IDs", () => {
     bundleId: id,
     displayName: "仕事用",
   });
-  expect(v.parse(passkeyOptionsBodySchema, {})).toEqual({});
-  expect(v.parse(passkeyOptionsBodySchema, { displayName: "個人用" })).toEqual({
+  expect(() => v.parse(passkeyOptionsBodySchema, {})).toThrow();
+  expect(() => v.parse(passkeyOptionsBodySchema, { expectedUserId: id })).toThrow();
+  expect(() => v.parse(passkeyOptionsBodySchema, { expectedEncryptedDisplayName: null })).toThrow();
+  expect(
+    v.parse(passkeyOptionsBodySchema, {
+      expectedUserId: id,
+      expectedEncryptedDisplayName: null,
+    }),
+  ).toEqual({ expectedUserId: id, expectedEncryptedDisplayName: null });
+  expect(
+    v.parse(passkeyOptionsBodySchema, {
+      displayName: "個人用",
+      expectedUserId: id,
+      expectedEncryptedDisplayName: null,
+    }),
+  ).toEqual({
     displayName: "個人用",
+    expectedUserId: id,
+    expectedEncryptedDisplayName: null,
   });
   const displayNameEnvelope = { ...manifest, data: "A".repeat(40) };
   const oversizedDisplayName = {
