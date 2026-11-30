@@ -1,6 +1,12 @@
 import * as v from "valibot";
 import { computeDeviceFingerprint, type DeviceKeyPair, encode } from "@veylo/crypto";
-import { type Session, approvalRequestSchema, deviceTrustSchema, devicePublicKeySchema, idSchema } from "@veylo/shared";
+import {
+  type Session,
+  approvalRequestSchema,
+  deviceTrustSchema,
+  devicePublicKeySchema,
+  idSchema,
+} from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export type DevicePin = {
