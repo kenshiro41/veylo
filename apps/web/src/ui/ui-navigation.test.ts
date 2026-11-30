@@ -127,3 +127,34 @@ it("reorders a filtered child among its siblings and persists the hierarchy", as
   await expect.element(nav).toMatchTextContent(/Alpha.*Hidden sibling.*Beta/);
   expect(useVault.getState().items.find((item) => item.id === b.id)?.parentId).toBe(a.id);
 });
+
+it("applies the selected palette to the workspace and real editor across theme switches", async () => {
+  localStorage.setItem("veylo-theme", "dark");
+  await workspace();
+  const editor = page.getByLabelText("ページ本文");
+  const main = page.getByRole("main");
+  const topbar = page.getByTestId("topbar");
+  const sidebar = page.getByTestId("sidebar");
+  const toggle = page.getByRole("button", { name: "テーマ切り替え", exact: true });
+  for (const dark of [true, false, true]) {
+    if (dark !== (localStorage.getItem("veylo-theme") === "dark")) await toggle.click();
+    const paper = dark ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)";
+    const ink = dark ? "rgb(237, 237, 237)" : "rgb(48, 58, 75)";
+    await expect.element(main).toHaveStyle({ backgroundColor: paper });
+    await expect.element(topbar).toHaveStyle({ backgroundColor: paper });
+    await expect.element(sidebar).toHaveStyle({
+      backgroundColor: dark ? "rgb(8, 8, 8)" : "rgb(241, 245, 252)",
+    });
+    await expect.element(editor).toHaveStyle({ backgroundColor: paper, color: ink });
+    const style = getComputedStyle(editor.element());
+    expect(style.getPropertyValue("--bn-colors-editor-background").trim()).toBe(
+      style.getPropertyValue("--paper").trim(),
+    );
+    expect(style.getPropertyValue("--bn-colors-menu-background").trim()).toBe(
+      style.getPropertyValue("--paper").trim(),
+    );
+    expect(style.getPropertyValue("--bn-colors-editor-text").trim()).toBe(
+      style.getPropertyValue("--ink").trim(),
+    );
+  }
+});

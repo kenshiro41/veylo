@@ -3,8 +3,8 @@ import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { useVault } from "@/application/vault.client";
 import type * as VaultModule from "@/application/vault.client";
+import { useVault } from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
@@ -14,10 +14,10 @@ import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
 const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
-vi.mock("@/application/vault.client", async (importOriginal) => ({
-  ...(await importOriginal<typeof VaultModule>()),
-  syncNow: syncRequest,
-}));
+vi.mock("@/application/vault.client", async (importOriginal) => {
+  const original = await importOriginal<typeof VaultModule>();
+  return { ...original, syncNow: syncRequest };
+});
 const counters = vi.hoisted(() => ({
   document: 0,
   pageTree: 0,
@@ -566,7 +566,7 @@ it("announces manual sync completion and avoids stale success after failure", as
         syncStatus: "同期済み",
       }),
     );
-    const region = page.getByTestId("manual-sync-announcement");
+    const region = page.getByTestId("sync-completion");
     const trigger = page.getByTestId("sync-status-button");
     const action = page.getByRole("button", { name: "今すぐ同期" });
     const completion = Promise.withResolvers<void>();
@@ -581,7 +581,7 @@ it("announces manual sync completion and avoids stale success after failure", as
     completion.resolve();
     await expect.element(region).toHaveTextContent("同期済み");
     syncRequest.mockImplementationOnce(async () => {
-      useVault.setState({ syncStatus: "同期を再試行します" });
+      useVault.setState({ syncStatus: "同期しています…" });
       throw new TypeError("network");
     });
     await trigger.click();
@@ -592,5 +592,32 @@ it("announces manual sync completion and avoids stale success after failure", as
     await expect.element(region).toHaveTextContent("");
   } finally {
     online.mockRestore();
+  }
+});
+
+it("announces recovery from sync failures but not ordinary background sync", async () => {
+  mountWorkspace();
+  flushSync(() =>
+    useVault.setState({
+      session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
+      syncStatus: "同期済み",
+    }),
+  );
+  const completion = page.getByTestId("sync-completion");
+  const warning = page.getByTestId("sync-warning");
+  await expect.element(completion).toHaveTextContent("");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
+    await expect.element(warning).toHaveTextContent("同期を再試行します");
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(warning).toHaveTextContent("");
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ pending: 0, syncStatus: "同期済み" }));
+    await expect.element(completion).toHaveTextContent("同期済み");
+    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
+    await expect.element(completion).toHaveTextContent("");
+    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
+    await expect.element(completion).toHaveTextContent("");
   }
 });
