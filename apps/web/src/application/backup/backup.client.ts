@@ -185,7 +185,9 @@ async function backupPendingPage(
   return {
     id,
     baseVersion,
-    initialBaseVersion: revision?.initialBaseVersion === undefined ? revision?.baseVersion ?? null : revision.initialBaseVersion,
+    initialBaseVersion: revision?.initialBaseVersion === undefined
+      ? (revision?.baseVersion === undefined ? null : 0)
+      : revision.initialBaseVersion,
     ...(confirmed?.version !== undefined
       ? { confirmed: { item: confirmed.item, version: confirmed.version } }
       : {}),
@@ -345,9 +347,10 @@ async function restorePageSnapshot(
   },
 ) {
   const baseVersion = entry?.baseVersion;
-  await db.items.put({ id: item.id, item, version: version ?? 0, localOrder: 0 });
+  const receivedVersion = version ?? (entry?.confirmed?.item.revisionId === item.revisionId ? entry.confirmed.version : undefined);
+  await db.items.put({ id: item.id, item, version: receivedVersion ?? 0, localOrder: 0 });
   if (entry || writable)
-    await db.queue.put({ id: item.revisionId, baseVersion: baseVersion ?? version ?? 0, item });
+    await db.queue.put({ id: item.revisionId, baseVersion: Math.max(baseVersion ?? 0, receivedVersion ?? 0), item });
   await db.revisions.put(
     withHistoryOrder({
       id: item.revisionId, itemId: item.id, item, version, baseVersion,

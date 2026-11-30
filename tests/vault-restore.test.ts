@@ -846,3 +846,46 @@ it("restores a viewer's confirmed snapshot offline without displaying new unsent
   });
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each(["current", "legacy"] as const)(
+  "syncs a confirmed version-three page restored from a %s backup",
+  async (format) => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const page = createItem();
+    const confirmed = await encryptItem(key, vault.id, 1, page.id, page);
+    const event = syncEvent(confirmed, 3);
+    await currentDb().apply(event);
+    const text = format === "current"
+      ? (await backup(initial.recoveryKey)).text
+      : JSON.stringify(await createBackup(initial.bundle, initial.keys, [confirmed], []));
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+    expect((await currentDb().revisions.get(confirmed.revisionId))?.version)
+      .toBe(format === "current" ? 3 : undefined);
+    const pushes: Mutation[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
+      if (path === "/api/sync" && init?.method === "POST") {
+        pushes.push(parse(mutationSchema, jsonBody(init)));
+        return Response.json(event);
+      }
+      return syncPullResponse(path, [event]);
+    }));
+    online.mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]?.baseVersion).toBe(format === "current" ? 3 : 0);
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await currentDb().conflicts.count()).toBe(0);
+    expect((await currentDb().items.get(page.id))?.version).toBe(3);
+    expect((await currentDb().revisions.get(confirmed.revisionId))?.version).toBe(3);
+    expect(useVault.getState().items).toEqual([page]);
+  },
+);

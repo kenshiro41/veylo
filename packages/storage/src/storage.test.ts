@@ -820,3 +820,16 @@ it("preserves version 3 outbox and attachment data when adding the pending attac
   expect(await db.hasPendingForVaults([uploaded.vaultId])).toBe(false);
   expect(await db.hasPendingForVaults([])).toBe(false);
 });
+
+it("rejects an earlier version for a pending revision without corrupting the confirmed history", async () => {
+  const confirmed = encryptedItem();
+  await db.apply(syncEvent(confirmed, 3));
+  const pending = { ...confirmed, revisionId: crypto.randomUUID() };
+  await db.save(pending);
+  const before = await db.revisions.toArray();
+  await expect(db.apply(syncEvent(pending, 2))).rejects.toThrow("基準版");
+  expect(await db.revisions.toArray()).toEqual(before);
+  expect(await db.queue.toArray()).toEqual([{ id: pending.revisionId, baseVersion: 3, item: pending }]);
+  await db.apply(syncEvent(pending, 4));
+  expect((await db.revisions.get(pending.revisionId))?.version).toBe(4);
+});

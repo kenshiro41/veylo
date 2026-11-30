@@ -8,7 +8,7 @@ import {
   conflictSchema,
   encryptedItemSchema,
 } from "@veylo/shared";
-import { assertConflictVersion, type LocalStore } from "@veylo/storage";
+import { assertConflictVersion, type LocalStore, type LocalRevision } from "@veylo/storage";
 type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push">;
 // Validation may inspect the current snapshot of this item before it is replaced.
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
@@ -23,16 +23,21 @@ function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
   )
     throw new Error("同期応答が送信した変更と一致しません");
 }
+function isReplayAcknowledgement(
+  revision: LocalRevision | undefined,
+  version: number,
+  baseVersion: number,
+) {
+  if (!revision) return false;
+  if (revision.version !== undefined) return revision.version === version;
+  if (revision.initialBaseVersion === null || revision.baseVersion === undefined) return true;
+  if (revision.initialBaseVersion === undefined) return false;
+  return version > revision.initialBaseVersion && version <= baseVersion;
+}
 async function assertAcknowledgementVersion(db: LocalStore, queued: Mutation, event: SyncEvent) {
   if (event.version !== queued.baseVersion + 1) {
-    const revision = await db.revisions.get(queued.id);
-    if (revision?.version === event.version) return;
-    if (revision?.version !== undefined) throw new Error("同期応答が送信した変更と一致しません");
-    if (revision?.initialBaseVersion === null || (revision && revision.baseVersion === undefined))
-      return;
-    if (revision?.initialBaseVersion !== undefined && event.version > revision.initialBaseVersion && event.version <= queued.baseVersion)
-      return;
-    throw new Error("同期応答が送信した変更と一致しません");
+    if (!isReplayAcknowledgement(await db.revisions.get(queued.id), event.version, queued.baseVersion))
+      throw new Error("同期応答が送信した変更と一致しません");
   }
 }
 
