@@ -434,9 +434,29 @@ async function previewRevision(blocks: unknown[]) {
 it("retains block and inline colors, toggle contents, divider and list hierarchy", async () => {
   await previewRevision([
     { type: "heading", props: { level: 1, backgroundColor: "yellow" }, content: "Heading" },
-    { type: "paragraph", props: { backgroundColor: "blue" }, content: [{ type: "text", text: "highlight", styles: { backgroundColor: "yellow", textColor: "red" } }] },
-    { type: "toggleListItem", props: { backgroundColor: "orange" }, content: "Details", children: [{ type: "paragraph", content: "Nested detail" }] },
-    { type: "numberedListItem", props: { start: 3 }, content: "First", children: [{ type: "bulletListItem", content: "Nested list item" }] },
+    {
+      type: "paragraph",
+      props: { backgroundColor: "blue" },
+      content: [
+        {
+          type: "text",
+          text: "highlight",
+          styles: { backgroundColor: "yellow", textColor: "red" },
+        },
+      ],
+    },
+    {
+      type: "toggleListItem",
+      props: { backgroundColor: "orange" },
+      content: "Details",
+      children: [{ type: "paragraph", content: "Nested detail" }],
+    },
+    {
+      type: "numberedListItem",
+      props: { start: 3 },
+      content: "First",
+      children: [{ type: "bulletListItem", content: "Nested list item" }],
+    },
     { type: "numberedListItem", content: "Second" },
     { type: "divider" },
     { type: "futureBlock" },
@@ -446,7 +466,9 @@ it("retains block and inline colors, toggle contents, divider and list hierarchy
   await expect.element(body.getByText("Nested detail")).toBeVisible();
   await expect.element(body.getByText("未対応のブロック：futureBlock")).toBeVisible();
   const region = document.querySelector('[role="region"][aria-label="本文"]');
-  const highlight = region?.querySelector('[data-background-color="blue"] [data-background-color="yellow"][data-text-color="red"]');
+  const highlight = region?.querySelector(
+    '[data-background-color="blue"] [data-background-color="yellow"][data-text-color="red"]',
+  );
   expect(highlight?.textContent).toBe("highlight");
   if (!highlight) throw new Error("Highlight is missing");
   expect(getComputedStyle(highlight).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
@@ -456,26 +478,33 @@ it("retains block and inline colors, toggle contents, divider and list hierarchy
   expect(region?.querySelectorAll("ol > li")).toHaveLength(2);
 });
 
-it.each(["success", "missing", "late"] as const)("handles %s attachment resolution and releases owned URLs", async (outcome) => {
-  const pending = Promise.withResolvers<string>();
-  mocks.attachmentUrl.mockReturnValueOnce(pending.promise);
-  await previewRevision([{ type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "private.txt" } }]);
-  await page.getByRole("button", { name: "添付を確認" }).click();
-  if (outcome === "missing") {
-    pending.reject(new Error("missing"));
-    await expect.element(page.getByText("添付を取得できませんでした。")).toBeVisible();
-    expect(mocks.releaseAttachmentUrl).not.toHaveBeenCalled();
-    return;
-  }
-  const url = URL.createObjectURL(new Blob(["private"]));
-  if (outcome === "late") flushSync(() => root.render(null));
-  pending.resolve(url);
-  if (outcome === "success") {
-    await expect.element(page.getByRole("link", { name: "添付をダウンロード" })).toHaveAttribute("href", url);
-    useVault.setState({ phase: "locked" });
-  }
-  await vi.waitFor(() => expect(mocks.releaseAttachmentUrl).toHaveBeenCalledExactlyOnceWith(url));
-});
+it.each(["success", "missing", "late"] as const)(
+  "handles %s attachment resolution and releases owned URLs",
+  async (outcome) => {
+    const pending = Promise.withResolvers<string>();
+    mocks.attachmentUrl.mockReturnValueOnce(pending.promise);
+    await previewRevision([
+      { type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "private.txt" } },
+    ]);
+    await page.getByRole("button", { name: "添付を確認" }).click();
+    if (outcome === "missing") {
+      pending.reject(new Error("missing"));
+      await expect.element(page.getByText("添付を取得できませんでした。")).toBeVisible();
+      expect(mocks.releaseAttachmentUrl).not.toHaveBeenCalled();
+      return;
+    }
+    const url = URL.createObjectURL(new Blob(["private"]));
+    if (outcome === "late") flushSync(() => root.render(null));
+    pending.resolve(url);
+    if (outcome === "success") {
+      await expect
+        .element(page.getByRole("link", { name: "添付をダウンロード" }))
+        .toHaveAttribute("href", url);
+      useVault.setState({ phase: "locked" });
+    }
+    await vi.waitFor(() => expect(mocks.releaseAttachmentUrl).toHaveBeenCalledExactlyOnceWith(url));
+  },
+);
 
 it("prevents duplicate restoration and permits retry after failure", async () => {
   const pending = Promise.withResolvers<void>();
@@ -505,8 +534,18 @@ it.each(["page", "account"] as const)("discards selected history on %s change", 
 it("allows a viewer to compare conflicts without resolving them", async () => {
   mocks.readOnly = true;
   const item = createItem();
-  mocks.conflicts.mockResolvedValue([{ id: item.id, local: { revisionId: "local" }, remote: { revisionId: "remote" }, localItem: { ...item, title: "Viewer local" }, remoteItem: { ...item, title: "Viewer remote" } }]);
-  flushSync(() => root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })));
+  mocks.conflicts.mockResolvedValue([
+    {
+      id: item.id,
+      local: { revisionId: "local" },
+      remote: { revisionId: "remote" },
+      localItem: { ...item, title: "Viewer local" },
+      remoteItem: { ...item, title: "Viewer remote" },
+    },
+  ]);
+  flushSync(() =>
+    root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })),
+  );
   await expect.element(page.getByText("Viewer remote")).toBeVisible();
   for (const name of ["この端末を残す", "別の端末を残す", "両方を残す"]) {
     await expect.element(page.getByRole("button", { name })).not.toBeInTheDocument();

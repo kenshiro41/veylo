@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { attachmentUrl, releaseAttachmentUrl, useVault } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
-import editorStyles from "@/ui/editor/editor.module.css";
 import { Button } from "@/ui/primitives/button.client";
 import { type Item } from "@veylo/core";
+import editorStyles from "@/ui/editor/editor.module.css";
 import styles from "@/ui/panels.module.css";
 
 function record(value: unknown): Record<string, unknown> {
@@ -27,7 +27,10 @@ function positions(value: unknown): [string, unknown][] {
 
 function ColorText({ marks, children }: { marks: Record<string, unknown>; children: ReactNode }) {
   return (
-    <span data-text-color={text(marks.textColor)} data-background-color={text(marks.backgroundColor)}>
+    <span
+      data-text-color={text(marks.textColor)}
+      data-background-color={text(marks.backgroundColor)}
+    >
       {children}
     </span>
   );
@@ -55,7 +58,8 @@ function Inline({ content }: { content: unknown }) {
         </span>
       );
     }
-    if (node.type !== "text") return <span key={key}>未対応のインライン要素：{text(node.type) || "不明"}</span>;
+    if (node.type !== "text")
+      return <span key={key}>未対応のインライン要素：{text(node.type) || "不明"}</span>;
     return <span key={key}>{styledText(node)}</span>;
   });
 }
@@ -90,7 +94,13 @@ function TableCell({ cell, header }: { cell: unknown; header: boolean }) {
   const rowSpan = typeof props.rowspan === "number" && props.rowspan > 0 ? props.rowspan : 1;
   const Tag = header ? "th" : "td";
   return (
-    <Tag colSpan={colSpan} rowSpan={rowSpan} data-background-color={text(props.backgroundColor)} data-text-color={text(props.textColor)} data-text-alignment={text(props.textAlignment)}>
+    <Tag
+      colSpan={colSpan}
+      rowSpan={rowSpan}
+      data-background-color={text(props.backgroundColor)}
+      data-text-color={text(props.textColor)}
+      data-text-alignment={text(props.textAlignment)}
+    >
       <Inline content={content} />
     </Tag>
   );
@@ -188,18 +198,39 @@ function HeadingBlock({ block }: { block: Record<string, unknown> }) {
 function BlockBody({ block }: { block: Record<string, unknown> }) {
   const type = text(block.type) || "paragraph";
   if (!Object.hasOwn(editorSchema.blockSchema, type))
-    return <div><p>未対応のブロック：{type}</p><Inline content={block.content} /></div>;
+    return (
+      <div>
+        <p>未対応のブロック：{type}</p>
+        <Inline content={block.content} />
+      </div>
+    );
   if (attachmentTypes.has(type)) return <Attachment block={block} />;
   const body = <Inline content={block.content} />;
   switch (type) {
     case "heading":
       return <HeadingBlock block={block} />;
     case "checkListItem":
-      return <div>{record(block.props).checked === true ? "完了：☑" : "未完了：☐"} {body}</div>;
+      return (
+        <div>
+          {record(block.props).checked === true ? "完了：☑" : "未完了：☐"} {body}
+        </div>
+      );
     case "toggleListItem":
-      return <div><span>▾ 開閉リスト： </span>{body}</div>;
+      return (
+        <div>
+          <span>▾ 開閉リスト： </span>
+          {body}
+        </div>
+      );
     case "codeBlock":
-      return <div><small>{text(record(block.props).language)}</small><pre><code>{body}</code></pre></div>;
+      return (
+        <div>
+          <small>{text(record(block.props).language)}</small>
+          <pre>
+            <code>{body}</code>
+          </pre>
+        </div>
+      );
     case "table":
       return <TablePreview content={block.content} />;
     case "quote":
@@ -209,12 +240,20 @@ function BlockBody({ block }: { block: Record<string, unknown> }) {
     case "paragraph":
       return <div>{body}</div>;
     default:
-      return <div><p>未対応のブロック：{type}</p>{body}</div>;
+      return (
+        <div>
+          <p>未対応のブロック：{type}</p>
+          {body}
+        </div>
+      );
   }
 }
 
 type PreviewBlock = { key: string; block: Record<string, unknown> };
-type BlockGroup = { kind: "numberedListItem" | "bulletListItem" | "block"; entries: PreviewBlock[] };
+type BlockGroup = {
+  kind: "numberedListItem" | "bulletListItem" | "block";
+  entries: PreviewBlock[];
+};
 
 function listKind(block: Record<string, unknown>): BlockGroup["kind"] {
   if (block.type === "numberedListItem") return "numberedListItem";
@@ -238,13 +277,22 @@ function groupBlocks(blocks: unknown[]): BlockGroup[] {
 function BlockChildren({ block }: { block: Record<string, unknown> }) {
   const children = values(block.children);
   if (!children.length) return null;
-  return <div className={styles.nestedBlocks}><Blocks blocks={children} /></div>;
+  return (
+    <div className={styles.nestedBlocks}>
+      <Blocks blocks={children} />
+    </div>
+  );
 }
 
 function BlockContent({ block }: { block: Record<string, unknown> }) {
   const props = record(block.props);
   return (
-    <div className={styles.previewBlock} data-background-color={text(props.backgroundColor)} data-text-color={text(props.textColor)} data-text-alignment={text(props.textAlignment)}>
+    <div
+      className={styles.previewBlock}
+      data-background-color={text(props.backgroundColor)}
+      data-text-color={text(props.textColor)}
+      data-text-alignment={text(props.textAlignment)}
+    >
       <BlockBody block={block} />
       <BlockChildren block={block} />
     </div>
@@ -255,7 +303,12 @@ function ListEntry({ block, numbered }: { block: Record<string, unknown>; number
   const props = record(block.props);
   const start = numbered && typeof props.start === "number" ? props.start : undefined;
   return (
-    <li value={start} data-background-color={text(props.backgroundColor)} data-text-color={text(props.textColor)} data-text-alignment={text(props.textAlignment)}>
+    <li
+      value={start}
+      data-background-color={text(props.backgroundColor)}
+      data-text-color={text(props.textColor)}
+      data-text-alignment={text(props.textAlignment)}
+    >
       <Inline content={block.content} />
       <BlockChildren block={block} />
     </li>
@@ -267,14 +320,17 @@ function ListGroup({ group }: { group: BlockGroup }) {
   const Tag = numbered ? "ol" : "ul";
   return (
     <Tag className={styles.previewBlock}>
-      {group.entries.map(({ key, block }) => <ListEntry key={key} block={block} numbered={numbered} />)}
+      {group.entries.map(({ key, block }) => (
+        <ListEntry key={key} block={block} numbered={numbered} />
+      ))}
     </Tag>
   );
 }
 
 function Blocks({ blocks }: { blocks: unknown[] }) {
   return groupBlocks(blocks).map((group) => {
-    if (group.kind === "block") return group.entries.map(({ key, block }) => <BlockContent key={key} block={block} />);
+    if (group.kind === "block")
+      return group.entries.map(({ key, block }) => <BlockContent key={key} block={block} />);
     return <ListGroup key={group.entries[0].key} group={group} />;
   });
 }
@@ -297,7 +353,11 @@ export function PagePreview({ item }: { item: Item }) {
         <dt>並び順</dt>
         <dd>{item.order}</dd>
       </dl>
-      <div className={`${styles.previewBody} ${editorStyles.preview}`} role="region" aria-label="本文">
+      <div
+        className={`${styles.previewBody} ${editorStyles.preview}`}
+        role="region"
+        aria-label="本文"
+      >
         {item.blocks.length ? <Blocks blocks={item.blocks} /> : <p>本文なし</p>}
       </div>
     </div>

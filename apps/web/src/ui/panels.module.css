@@ -158,8 +158,21 @@
   border-inline-start: 2px solid var(--line);
 }
 
-.previewBody [data-text-alignment="center"] { text-align: center; }
-.previewBody [data-text-alignment="right"] { text-align: right; }
-.previewBody [data-text-alignment="justify"] { text-align: justify; }
-.previewBody hr { border: 0; border-top: var(--border-width) solid var(--line); margin-block: var(--space-3); }
-.previewBody ol > li, .previewBody ul > li { padding: var(--space-1); }
+.previewBody [data-text-alignment="center"] {
+  text-align: center;
+}
+.previewBody [data-text-alignment="right"] {
+  text-align: right;
+}
+.previewBody [data-text-alignment="justify"] {
+  text-align: justify;
+}
+.previewBody hr {
+  border: 0;
+  border-top: var(--border-width) solid var(--line);
+  margin-block: var(--space-3);
+}
+.previewBody ol > li,
+.previewBody ul > li {
+  padding: var(--space-1);
+}
