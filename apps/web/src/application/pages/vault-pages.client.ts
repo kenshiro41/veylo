@@ -45,7 +45,7 @@ export class VaultPages {
     this.runtime.pageDocuments.set(item.id, page);
     return true;
   }
-  private saveItem = (item: Item, deleted: boolean, select: boolean) => {
+  private saveItem = (item: Item, deleted: boolean, select: boolean, mode: "edit" | "restore" = "edit") => {
     assertWorkspaceWritable();
     let currentItem = item;
     currentItem = structuredClone(currentItem);
@@ -90,7 +90,12 @@ export class VaultPages {
           this.assertWriteGeneration(epoch, accountEpoch);
         }
         if (shouldEdit)
-          requireValue(this.runtime.crdt).editPage(page, currentItem, previous, deleted);
+          requireValue(this.runtime.crdt).editPage(
+            page,
+            currentItem,
+            mode === "restore" ? undefined : previous,
+            deleted,
+          );
         const encrypted = await encryptPage(
           key,
           {
@@ -118,6 +123,15 @@ export class VaultPages {
     return write;
   };
   save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
+  restoreRevision = (item: Item) => {
+    assertWorkspaceWritable();
+    const state = useVault.getState();
+    if (state.phase !== "open" || !state.items.some((page) => page.id === item.id))
+      throw new Error("ページが見つかりません");
+    // Submit any debounced editor write before the full replacement enters the same queue.
+    window.dispatchEvent(new Event("veylo:flush"));
+    return this.saveItem(item, false, false, "restore");
+  };
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
     try {
       const state = useVault.getState();

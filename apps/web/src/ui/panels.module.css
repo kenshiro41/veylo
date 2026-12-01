@@ -70,6 +70,13 @@
   margin: 0;
 }
 
+.previewTags {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  list-style: disc;
+  white-space: pre-wrap;
+}
+
 .previewBody {
   padding: var(--space-3) 0;
   border-top: var(--border-width) solid var(--line);

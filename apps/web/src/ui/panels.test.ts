@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   history: vi.fn(),
   conflicts: vi.fn(),
   resolve: vi.fn(),
-  save: vi.fn(),
+  restoreRevision: vi.fn(),
   remove: vi.fn(),
   report: vi.fn(),
   attachmentUrl: vi.fn(),
@@ -29,7 +29,7 @@ vi.mock("@/application/vault.client", async () => {
     history: mocks.history,
     conflicts: mocks.conflicts,
     resolve: mocks.resolve,
-    save: mocks.save,
+    restoreRevision: mocks.restoreRevision,
     remove: mocks.remove,
     report: mocks.report,
   };
@@ -43,7 +43,7 @@ beforeEach(() => {
   mocks.history.mockReset();
   mocks.conflicts.mockReset();
   mocks.resolve.mockReset();
-  mocks.save.mockReset();
+  mocks.restoreRevision.mockReset();
   mocks.remove.mockReset();
   mocks.report.mockReset();
   mocks.attachmentUrl.mockReset();
@@ -268,16 +268,16 @@ it("previews the selected revision without saving, then restores exactly that re
     hasMore: false,
     reset: false,
   });
-  mocks.save.mockResolvedValue(undefined);
+  mocks.restoreRevision.mockResolvedValue(undefined);
   const close = vi.fn();
   flushSync(() => root.render(createElement(Panels, { panel: "history", close, open: vi.fn() })));
   await page.getByRole("button", { name: /Previous.*内容を確認/ }).click();
   const preview = page.getByRole("region", { name: "本文" });
   await expect.element(preview).toHaveTextContent("Long " + "x".repeat(1200) + " END");
-  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.restoreRevision).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "この版を復元" }).click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-  expect(mocks.save).toHaveBeenCalledWith(previous);
+  expect(mocks.restoreRevision).toHaveBeenCalledWith(previous);
 });
 
 it("removes preview when the vault locks", async () => {
@@ -413,7 +413,7 @@ it("previews structured and inert content in a read-only workspace", async () =>
   await expect.element(body.getByRole("img")).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "この版を復元" })).not.toBeInTheDocument();
   expect(mocks.attachmentUrl).not.toHaveBeenCalled();
-  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.restoreRevision).not.toHaveBeenCalled();
 });
 
 async function previewRevision(blocks: unknown[]) {
@@ -508,18 +508,18 @@ it.each(["success", "missing", "late"] as const)(
 
 it("prevents duplicate restoration and permits retry after failure", async () => {
   const pending = Promise.withResolvers<void>();
-  mocks.save.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
+  mocks.restoreRevision.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
   const close = await previewRevision([{ type: "paragraph", content: "Restore content" }]);
   const button = page.getByRole("button", { name: "この版を復元" });
   await button.click();
   await expect.element(button).toBeDisabled();
-  expect(mocks.save).toHaveBeenCalledOnce();
+  expect(mocks.restoreRevision).toHaveBeenCalledOnce();
   pending.reject(new Error("save failed"));
   await expect.element(page.getByRole("alert")).toHaveTextContent("復元できませんでした");
   expect(close).not.toHaveBeenCalled();
   await button.click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-  expect(mocks.save).toHaveBeenCalledTimes(2);
+  expect(mocks.restoreRevision).toHaveBeenCalledTimes(2);
 });
 
 it.each(["page", "account"] as const)("discards selected history on %s change", async (scope) => {
@@ -586,4 +586,28 @@ it("distinguishes same-named parents by current hierarchy and identity", async (
   await expect
     .element(page.getByText(`現在は確認できません（ID: ${remoteParent.id}）`, { exact: true }))
     .toBeVisible();
+});
+
+it("distinguishes a tag containing punctuation from multiple tags and no tags", async () => {
+  const item = createItem();
+  useVault.setState({ items: [item], selected: item.id });
+  mocks.history.mockResolvedValue({
+    items: [
+      { id: "single", date: 300, item: { ...item, title: "Single", tags: ["仕事、個人"] } },
+      { id: "multiple", date: 200, item: { ...item, title: "Multiple", tags: ["仕事", "個人"] } },
+      { id: "empty", date: 100, item: { ...item, title: "Empty", tags: [] } },
+    ],
+    nextCursor: null, hasMore: false, reset: false,
+  });
+  flushSync(() => root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })));
+  await page.getByRole("button", { name: /Single.*内容を確認/ }).click();
+  await expect.element(page.getByRole("list", { name: "タグ" }).getByRole("listitem")).toHaveTextContent("仕事、個人");
+  await page.getByRole("button", { name: /Multiple.*内容を確認/ }).click();
+  const tags = page.getByRole("list", { name: "タグ" });
+  await expect.element(tags.getByText("仕事", { exact: true })).toBeVisible();
+  await expect.element(tags.getByText("個人", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Empty.*内容を確認/ }).click();
+  await expect.element(page.getByRole("list", { name: "タグ" })).not.toBeInTheDocument();
+  const metadata = document.querySelector('[aria-label="選択した履歴"] dl');
+  expect(metadata?.querySelector("dd")?.textContent).toBe("なし");
 });

@@ -1,18 +1,21 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
-import { editPage, readPage, snapshotPage, clonePage } from "@/application/pages/page-crdt.client";
+import { editPage, readPage, snapshotPage, clonePage, prepareBody } from "@/application/pages/page-crdt.client";
 import {
   history,
   ensurePageDocument,
   lockVault,
   openVault,
   resolve,
+  restoreRevision,
+  markPageDirty,
+  updatePage,
   save,
   syncNow,
   useVault,
 } from "@/application/vault.client";
 import { ApiError } from "../packages/api-client/src/index";
-import { createItem } from "../packages/core/src/index";
+import { createItem, itemSchema } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
 import { mutationSchema, type Mutation, type SyncEvent } from "../packages/shared/src/index";
 import { withHistoryOrder } from "../packages/storage/src/index";
@@ -473,5 +476,64 @@ it.each(["storage failure", "changed conflict"] as const)(
     const expected = snapshotPage(live);
     expect(await decryptItem(key, saved.item)).toEqual(expected);
     expect(expected.title).toBe("Next local edit");
+  },
+);
+
+it.each(["pending autosave", "diverged document"] as const)(
+  "restores the selected revision into the live CRDT and encrypted storage with %s",
+  async (scenario) => {
+    const parent = createItem();
+    await save(parent);
+    const item = { ...createItem(parent.id), title: "Selected version", tags: ["仕事、個人"], favorite: true, order: 3, blocks: [{ id: "paragraph", type: "paragraph", content: "Selected body" }] };
+    await save(item);
+    const document = await ensurePageDocument(item.id);
+    prepareBody(document);
+    await updatePage(item.id, { blocks: readPage(document).blocks });
+    const selected = requireValue((await history(item.id)).items[0]).item;
+    // An editor changes the shared Y.Doc before its debounced submission updates useVault.
+    const changed = { ...selected, blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }] };
+    editPage(document, changed);
+    markPageDirty(item.id);
+    expect(readPage(document).blocks).not.toEqual(selected.blocks);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+
+    let submitted: Promise<void> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+      submitted = updatePage(item.id, { blocks: readPage(document).blocks });
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      if (scenario === "pending autosave") {
+        timer = setTimeout(flush, 450);
+        window.addEventListener("veylo:flush", flush);
+      }
+      const restored = restoreRevision(selected);
+      vi.advanceTimersByTime(450);
+      vi.useRealTimers();
+      await restored;
+      if (scenario === "pending autosave") {
+        expect(submitted).toBeDefined();
+        await submitted;
+        expect((await history(item.id)).items.some((entry) => JSON.stringify(entry.item.blocks).includes("Unsubmitted body"))).toBe(true);
+      }
+      expect(readPage(document)).toEqual(selected);
+      expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+      const encrypted = requireValue(await currentDb().items.get(item.id)).item;
+      const key = requireValue(initial.keys.get(encrypted.vaultId));
+      expect(v.parse(itemSchema, await decryptItem(key, encrypted))).toEqual(selected);
+      expect(useVault.getState().unsaved).toBe(0);
+      await lockVault();
+      await openVault(initial.recoveryKey);
+      expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+      expect(readPage(await ensurePageDocument(item.id))).toEqual(selected);
+    } finally {
+      window.removeEventListener("veylo:flush", flush);
+      if (timer !== undefined) clearTimeout(timer);
+      vi.useRealTimers();
+    }
   },
 );

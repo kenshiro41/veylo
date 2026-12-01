@@ -347,7 +347,13 @@ export function PagePreview({ item }: { item: Item }) {
       </h3>
       <dl className={styles.previewMetadata}>
         <dt>タグ</dt>
-        <dd>{item.tags.join("、") || "なし"}</dd>
+        <dd>
+          {item.tags.length ? (
+            <ul className={styles.previewTags} aria-label="タグ">
+              {Object.entries(item.tags).map(([key, tag]) => <li key={key}>{tag}</li>)}
+            </ul>
+          ) : "なし"}
+        </dd>
         <dt>お気に入り</dt>
         <dd>{item.favorite ? "登録済み" : "未登録"}</dd>
         <dt>親ページ（現在の階層）</dt>

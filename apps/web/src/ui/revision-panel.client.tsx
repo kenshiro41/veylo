@@ -5,7 +5,7 @@ import {
   isWorkspaceReadOnly,
   report,
   resolve,
-  save,
+  restoreRevision as restorePageRevision,
   useVault,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -149,7 +149,7 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     if (scopeOf(current) !== scope || isWorkspaceReadOnly(current)) return;
     setRestoreFailed(false);
     return perform(
-      () => save(selected.item),
+      () => restorePageRevision(selected.item),
       "",
       close,
       () => setRestoreFailed(true),

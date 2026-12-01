@@ -93,3 +93,5 @@
 ```sh
 bun run test apps/web/src/ui/workspaces/workspace-render.test.ts apps/web/src/ui/state-ownership.test.ts apps/web/src/ui/workspaces/workspace-settings.test.ts tests/vault-state-isolation.test.ts
 ```
+
+変更履歴からの復元は `VaultPages.restoreRevision` が担当する。既存の編集フラッシュで保留中の編集を先に書き込み列へ投入し、同じ列で選択版の全フィールドを現在の Y.Doc に適用して暗号化保存する。通常編集の差分適用とは区別し、表示ストアとの比較だけで復元対象フィールドを省略しない。
