@@ -26,7 +26,8 @@ function assertPreviewMatches(
     expected.version !== conflict.version ||
     expected.local.revisionId !== row.item.revisionId ||
     expected.remote.revisionId !== conflict.remote.revisionId
-  ) throw new Error("競合が更新されました。内容を確認して再試行してください");
+  )
+    throw new Error("競合が更新されました。内容を確認して再試行してください");
 }
 
 interface HistoryEntry {
@@ -91,8 +92,14 @@ export class VaultHistory {
         return {
           ...c,
           local,
-          localItem: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, local), local)),
-          remoteItem: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote)),
+          localItem: v.parse(
+            itemSchema,
+            await decryptItem(itemKey(this.runtime.keys, local), local),
+          ),
+          remoteItem: v.parse(
+            itemSchema,
+            await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote),
+          ),
         };
       }),
     );
