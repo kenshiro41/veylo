@@ -23,6 +23,7 @@ import {
   formatApprovalRequest,
   loadApprovalRequest,
   loadDeviceTrust,
+  persistOobApprovalRequest,
   rememberRevokedDevices,
   saveDevicePin,
   stageDeviceApprovalPin,
@@ -62,6 +63,7 @@ import {
   uploadAttachment,
   useVault,
 } from "@/application/vault.client";
+import { runtime } from "@/application/vault-runtime.client";
 import { createItem, itemSchema, type Item } from "@veylo/core";
 import {
   decryptItem,
@@ -74,6 +76,7 @@ import {
   rotateVaultWithNewAccessKey,
   setupSyncedVault,
   signApprovalRequest,
+  signApprovalConfirmation,
   unlockWithAccessKey,
   unwrapAccessKeyWithRecovery,
   verifyBackup,
@@ -1921,3 +1924,95 @@ it.each(["closed", "expired"] as const)(
     }
   },
 );
+
+it("rolls back verified OOB approval when its deadline elapses during pin persistence", async () => {
+  const target = await generateDeviceKeyPair(crypto.randomUUID());
+  const approver = await generateDeviceKeyPair(crypto.randomUUID());
+  const synced = await setupSyncedVault(generateRecoveryKey());
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: synced.vakBytes,
+    userId: synced.bundle.id,
+    approverDeviceId: approver.deviceId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: target.deviceId,
+    targetSignPublicKey: target.signPublicKey,
+    targetEncryptPublicKey: target.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  synced.vakBytes.fill(0);
+  synced.keys.clear();
+  const session = {
+    userId: synced.bundle.id,
+    deviceId: target.deviceId,
+    approved: true,
+    hasGrant: true,
+  };
+  const keys = { bundle: synced.bundle, version: 2 };
+  const payload = createOobApprovalPayload();
+  const issuedAt = Date.now();
+  const request: OobApprovalRequest = {
+    version: 2, method: "oob", requestId: payload.requestId,
+    userId: session.userId, targetDeviceId: target.deviceId,
+    targetSignPublicKey: target.signPublicKey, targetEncryptPublicKey: target.encryptPublicKey,
+    targetFingerprint: target.fingerprint, issuedAt, expiresAt: issuedAt + approvalLifetimeMs,
+  };
+  const pin = devicePin(approver);
+  const receipt = {
+    requestId: request.requestId, grantId: grant.id, bundleVersion: keys.version,
+    approverEncryptPublicKey: pin.encryptPublicKey,
+    confirmationMac: await signApprovalConfirmation(payload.secret, { request, approver: pin, grant, keys }),
+  };
+  const calls: string[] = [];
+  const handlers = new Map<string, () => Response>([
+    ["/api/auth/login/options", () => Response.json({ challenge: "login-ch", deviceId: target.deviceId })],
+    ["/api/auth/login/verify", () => Response.json(session)],
+    ["/api/me", () => Response.json(session)],
+    ["/api/keys", () => Response.json(keys)],
+    ["/api/devices/grant/options", () => Response.json({ challenge: "grant-ch", deviceId: target.deviceId })],
+    ["/api/devices/grant/claim", () => Response.json({
+      grant, approverSignPublicKey: approver.signPublicKey, recoveryPublicKey: null,
+      targetSignPublicKey: target.signPublicKey, targetEncryptPublicKey: target.encryptPublicKey,
+    })],
+    [`/api/devices/approval/${request.requestId}/receipt`, () => Response.json(receipt)],
+    ["/api/devices/grant/self", () => Response.json({ ok: true })],
+    ["/api/workspaces", () => Response.json([])],
+  ]);
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    calls.push(path);
+    return handlers.get(path)?.() ?? syncPullResponse(path, []);
+  }));
+  const store = await openAccountStore(session.userId);
+  registerAccount(session.userId, "cloud", true);
+  await store.meta.put({ key: "deviceIdentity", value: target });
+  await connect("login");
+  const marker = { ...requireValue(await loadApprovalRequest(store, session)), method: "oob" as const, nonce: payload.requestId };
+  await persistOobApprovalRequest(store, session, marker);
+  useVault.setState({ approvalRequest: marker });
+  const deadline = performance.now() + approvalLifetimeMs;
+  runtime.setOobApproval({ payload, request, deadline });
+  const clock = vi.spyOn(performance, "now");
+  let reachedPin = false;
+  const expire = (key: string) => {
+    if (key === `deviceTrust:${session.userId}`) {
+      reachedPin = true;
+      clock.mockReturnValue(deadline);
+    }
+  };
+  store.meta.hook("creating", expire);
+  try {
+    await expect(confirmDeviceApproval("")).rejects.toThrow("承認リクエスト");
+    expect(reachedPin).toBe(true);
+    expect(await loadApprovalRequest(store, session)).toEqual(marker);
+    expect(await store.bundle()).toBeUndefined();
+    expect((await loadDeviceTrust(store, session.userId)).pins).toEqual([]);
+    expect(useVault.getState().phase).toBe("locked");
+    expect(calls).not.toContain("/api/devices/grant/self");
+    expect(calls).not.toContain("/api/workspaces");
+    expect(calls.some((path) => path.startsWith("/api/sync"))).toBe(false);
+  } finally {
+    store.meta.hook("creating").unsubscribe(expire);
+    clock.mockRestore();
+    runtime.clearOobApproval();
+  }
+});

@@ -206,6 +206,7 @@ export async function consumeApprovalRequest(
   store: LocalStore,
   request: ApprovalRequest,
   pin?: DevicePin,
+  assertCurrent?: () => void,
 ) {
   const key = requestKey(request);
   const active = v.parse(v.optional(approvalRequestSchema), (await store.meta.get(key))?.value);
@@ -217,7 +218,9 @@ export async function consumeApprovalRequest(
     throw new Error("端末の承認リクエストが変更されました。もう一度確認してください");
   const { revoked } = await loadDeviceTrust(store, request.userId);
   if (revoked.includes(request.deviceId)) throw new Error("この端末は失効済みです");
+  assertCurrent?.();
   if (pin) await saveDevicePin(store, request.userId, pin);
+  assertCurrent?.();
   await store.meta.delete(key);
 }
 
