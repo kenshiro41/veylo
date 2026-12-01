@@ -597,11 +597,17 @@ it("distinguishes a tag containing punctuation from multiple tags and no tags", 
       { id: "multiple", date: 200, item: { ...item, title: "Multiple", tags: ["仕事", "個人"] } },
       { id: "empty", date: 100, item: { ...item, title: "Empty", tags: [] } },
     ],
-    nextCursor: null, hasMore: false, reset: false,
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
   });
-  flushSync(() => root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })));
+  flushSync(() =>
+    root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })),
+  );
   await page.getByRole("button", { name: /Single.*内容を確認/ }).click();
-  await expect.element(page.getByRole("list", { name: "タグ" }).getByRole("listitem")).toHaveTextContent("仕事、個人");
+  await expect
+    .element(page.getByRole("list", { name: "タグ" }).getByRole("listitem"))
+    .toHaveTextContent("仕事、個人");
   await page.getByRole("button", { name: /Multiple.*内容を確認/ }).click();
   const tags = page.getByRole("list", { name: "タグ" });
   await expect.element(tags.getByText("仕事", { exact: true })).toBeVisible();

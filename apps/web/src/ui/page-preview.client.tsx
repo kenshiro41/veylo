@@ -350,9 +350,13 @@ export function PagePreview({ item }: { item: Item }) {
         <dd>
           {item.tags.length ? (
             <ul className={styles.previewTags} aria-label="タグ">
-              {Object.entries(item.tags).map(([key, tag]) => <li key={key}>{tag}</li>)}
+              {Object.entries(item.tags).map(([key, tag]) => (
+                <li key={key}>{tag}</li>
+              ))}
             </ul>
-          ) : "なし"}
+          ) : (
+            "なし"
+          )}
         </dd>
         <dt>お気に入り</dt>
         <dd>{item.favorite ? "登録済み" : "未登録"}</dd>

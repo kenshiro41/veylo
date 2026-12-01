@@ -1,6 +1,12 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
-import { editPage, readPage, snapshotPage, clonePage, prepareBody } from "@/application/pages/page-crdt.client";
+import {
+  editPage,
+  readPage,
+  snapshotPage,
+  clonePage,
+  prepareBody,
+} from "@/application/pages/page-crdt.client";
 import {
   history,
   ensurePageDocument,
@@ -484,14 +490,24 @@ it.each(["pending autosave", "diverged document"] as const)(
   async (scenario) => {
     const parent = createItem();
     await save(parent);
-    const item = { ...createItem(parent.id), title: "Selected version", tags: ["仕事、個人"], favorite: true, order: 3, blocks: [{ id: "paragraph", type: "paragraph", content: "Selected body" }] };
+    const item = {
+      ...createItem(parent.id),
+      title: "Selected version",
+      tags: ["仕事、個人"],
+      favorite: true,
+      order: 3,
+      blocks: [{ id: "paragraph", type: "paragraph", content: "Selected body" }],
+    };
     await save(item);
     const document = await ensurePageDocument(item.id);
     prepareBody(document);
     await updatePage(item.id, { blocks: readPage(document).blocks });
     const selected = requireValue((await history(item.id)).items[0]).item;
     // An editor changes the shared Y.Doc before its debounced submission updates useVault.
-    const changed = { ...selected, blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }] };
+    const changed = {
+      ...selected,
+      blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }],
+    };
     editPage(document, changed);
     markPageDirty(item.id);
     expect(readPage(document).blocks).not.toEqual(selected.blocks);
@@ -518,7 +534,11 @@ it.each(["pending autosave", "diverged document"] as const)(
       if (scenario === "pending autosave") {
         expect(submitted).toBeDefined();
         await submitted;
-        expect((await history(item.id)).items.some((entry) => JSON.stringify(entry.item.blocks).includes("Unsubmitted body"))).toBe(true);
+        expect(
+          (await history(item.id)).items.some((entry) =>
+            JSON.stringify(entry.item.blocks).includes("Unsubmitted body"),
+          ),
+        ).toBe(true);
       }
       expect(readPage(document)).toEqual(selected);
       expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);

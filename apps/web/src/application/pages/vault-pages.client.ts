@@ -45,7 +45,12 @@ export class VaultPages {
     this.runtime.pageDocuments.set(item.id, page);
     return true;
   }
-  private saveItem = (item: Item, deleted: boolean, select: boolean, mode: "edit" | "restore" = "edit") => {
+  private saveItem = (
+    item: Item,
+    deleted: boolean,
+    select: boolean,
+    mode: "edit" | "restore" = "edit",
+  ) => {
     assertWorkspaceWritable();
     let currentItem = item;
     currentItem = structuredClone(currentItem);
