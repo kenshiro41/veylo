@@ -117,7 +117,9 @@ for (const outcome of ["success", "close", "lock", "failure"] as const) {
       if (outcome === "lock") {
         // Exercise the existing page lifecycle lock while the module request is pending.
         await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
-        await expect(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true })).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+        ).toBeVisible();
         await expect(dialog).not.toBeVisible();
         release.resolve();
         await unlockPasskey(page);

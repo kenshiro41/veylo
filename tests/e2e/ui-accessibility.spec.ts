@@ -136,8 +136,13 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
     }
 
-    for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
-      test(`変更履歴の内容確認とフォーカスを検査する ${viewport.width}px`, async ({ page }, info) => {
+    for (const viewport of [
+      { width: 1280, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      test(`変更履歴の内容確認とフォーカスを検査する ${viewport.width}px`, async ({
+        page,
+      }, info) => {
         await page.setViewportSize(viewport);
         await createVault(page);
         const closeMenu = page.getByRole("button", { name: "メニューを閉じる", exact: true });
@@ -148,10 +153,16 @@ for (const colorScheme of ["light", "dark"] as const) {
         const trigger = page.getByRole("button", { name: "変更履歴", exact: true });
         await trigger.press("Enter");
         const dialog = page.getByRole("dialog", { name: "変更履歴", exact: true });
-        await dialog.getByRole("button", { name: /内容を確認/ }).first().click();
+        await dialog
+          .getByRole("button", { name: /内容を確認/ })
+          .first()
+          .click();
         await expect(dialog.getByRole("region", { name: "本文" })).toBeVisible();
         await checkAccessibility(page, info, `history-${viewport.width}`, colorScheme);
-        await info.attach(`history-${viewport.width}-${colorScheme}`, { body: await dialog.screenshot({ animations: "disabled" }), contentType: "image/png" });
+        await info.attach(`history-${viewport.width}-${colorScheme}`, {
+          body: await dialog.screenshot({ animations: "disabled" }),
+          contentType: "image/png",
+        });
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
         await expect(trigger).toBeFocused();
