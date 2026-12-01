@@ -1,0 +1,25 @@
+{
+  "path_includes": [
+    "apps/*",
+    "packages/*",
+    "package.json",
+    "bun.lock",
+    "bunfig.toml",
+    "tsconfig.json",
+    "worker-types.d.ts",
+    "scripts/bun-compat.ts",
+    "scripts/deploy.ts",
+    "scripts/deploy-config.ts"
+  ],
+  "path_excludes": [
+    "*.test.ts",
+    "*.test.tsx",
+    "*.spec.ts",
+    "*.spec.tsx",
+    "*.stories.ts",
+    "*.stories.tsx",
+    "apps/web/storybook/*",
+    "apps/web/wrangler.dev.jsonc",
+    "packages/db/migrations/meta/*"
+  ]
+}
