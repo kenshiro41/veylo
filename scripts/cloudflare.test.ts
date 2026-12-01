@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "bun:test";
 import { posthogConnectOrigin, prerenderHeaders, renderServiceWorker } from "../apps/web/pwa";
 
@@ -137,12 +138,46 @@ test("service worker navigate fallback uses ignoreVary and returns a network err
 
     const swSource = renderServiceWorker(dir, "<!doctype html><html></html>");
     expect(swSource).toContain("match('/', {ignoreVary: true})");
-    expect(swSource.indexOf("if (url.pathname === '/device-approval') return;")).toBeGreaterThan(0);
-    expect(swSource.indexOf("if (url.pathname === '/device-approval') return;")).toBeLessThan(
-      swSource.indexOf("if (event.request.mode === 'navigate')"),
-    );
+    expectApprovalNavigationNotIntercepted(swSource);
     expect(swSource).toContain("?? Response.error()");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+function expectApprovalNavigationNotIntercepted(source: string) {
+  type FetchEvent = {
+    request: { url: string; method: string; mode: string };
+    respondWith: (response: Promise<Response>) => void;
+  };
+  const listeners = new Map<string, (event: FetchEvent) => void>();
+  const origin = "https://vault.example.org";
+  runInNewContext(source, {
+    URL,
+    self: {
+      location: { origin },
+      addEventListener: (type: string, listener: (event: FetchEvent) => void) =>
+        listeners.set(type, listener),
+    },
+    fetch: () => Promise.resolve(new Response("network")),
+  });
+  const handleFetch = requireValue(listeners.get("fetch"));
+  for (const path of ["/device-approval", "/device-approval?probe=1"]) {
+    let intercepted = false;
+    handleFetch({
+      request: { url: origin + path, method: "GET", mode: "navigate" },
+      respondWith: () => {
+        intercepted = true;
+      },
+    });
+    expect(intercepted).toBe(false);
+  }
+  let intercepted = false;
+  handleFetch({
+    request: { url: origin + "/", method: "GET", mode: "navigate" },
+    respondWith: () => {
+      intercepted = true;
+    },
+  });
+  expect(intercepted).toBe(true);
+}

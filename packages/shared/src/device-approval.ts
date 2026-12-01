@@ -53,7 +53,6 @@ export type OobApprovalRegistration = v.InferOutput<typeof oobApprovalRegistrati
 export const oobApprovalRecordSchema = checkedStrictObject({
   request: oobApprovalRequestSchema,
   requestMac: approvalBytesSchema,
-  approved: v.boolean(),
 });
 
 export const oobApprovalCancellationSchema = checkedStrictObject({

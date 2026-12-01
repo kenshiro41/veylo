@@ -126,7 +126,6 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
       .select({
         request: deviceApprovalRequests.request,
         requestMac: deviceApprovalRequests.requestMac,
-        approved: sql<boolean>`${devices.status} = 'approved'`.mapWith(Boolean),
       })
       .from(deviceApprovalRequests)
       .innerJoin(devices, eq(devices.id, deviceApprovalRequests.targetDeviceId))

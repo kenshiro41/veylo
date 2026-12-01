@@ -1878,7 +1878,7 @@ it.each(["closed", "expired"] as const)(
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
         if (path === `/api/devices/approval/${payload.requestId}`)
-          return Response.json({ request, requestMac, approved: false });
+          return Response.json({ request, requestMac });
         if (path === `/api/devices/${peer.deviceId}/approve`) {
           approveCalls++;
           return Response.json({ ok: true });
