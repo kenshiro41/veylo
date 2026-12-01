@@ -19,7 +19,9 @@ export const ManualApprovalFallback: Story = {
     summary: "手動で承認する",
     children: (
       <>
-        <p>承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。</p>
+        <p>
+          承認済みの端末で承認リンクを開き、表示された承認確認情報をこの端末に入力してください。
+        </p>
         <Button label="承認リンクをコピー" />
         <Disclosure summary="リンクを開けない場合">
           <p>承認リクエストを直接渡して照合します。</p>
