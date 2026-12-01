@@ -123,9 +123,11 @@ function useHistoryPages(itemId: string | null) {
   const loadingMore = state.status === "ready" && state.loadingMore;
   return {
     status: state.status,
-    revisions,
+    rows: revisions.map((revision) => ({
+      revision,
+      select: () => setSelectedId(revision.id),
+    })),
     selected,
-    setSelectedId,
     hasMore: state.status === "ready" && state.hasMore,
     loadingMore,
     loadMore,
@@ -167,12 +169,12 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
     <Modal title="変更履歴" close={close} dismissible={!model.busy}>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>
       <div className={panelStyles.historyList} data-testid="history-list">
-        {model.revisions.map((revision) => (
-          <HistoryRow key={revision.id} revision={revision} model={model} />
+        {model.rows.map((row) => (
+          <HistoryRow key={row.revision.id} row={row} model={model} />
         ))}
         {model.status === "loading" && <p>履歴を読み込んでいます…</p>}
         {model.status === "error" && <Notice variant="error">履歴を読み込めませんでした。</Notice>}
-        {model.status === "ready" && !model.revisions.length && <p>変更履歴はまだありません。</p>}
+        {model.status === "ready" && !model.rows.length && <p>変更履歴はまだありません。</p>}
         {model.hasMore && (
           <div className={styles.actions}>
             <Button
@@ -215,21 +217,14 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
   );
 }
 
-function useHistoryRowAction(
-  revision: HistoryPageResult["items"][number],
-  model: ReturnType<typeof useHistoryDialogModel>,
-) {
-  return () => model.setSelectedId(revision.id);
-}
-
 function HistoryRow({
-  revision,
+  row,
   model,
 }: {
-  revision: HistoryPageResult["items"][number];
+  row: ReturnType<typeof useHistoryDialogModel>["rows"][number];
   model: ReturnType<typeof useHistoryDialogModel>;
 }) {
-  const select = useHistoryRowAction(revision, model);
+  const { revision, select } = row;
   return (
     <div className={panelStyles.historyRow}>
       <div>

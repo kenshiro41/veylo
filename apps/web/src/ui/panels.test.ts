@@ -465,7 +465,7 @@ it("retains block and inline colors, toggle contents, divider and list hierarchy
   await expect.element(body.getByRole("separator")).toBeVisible();
   await expect.element(body.getByText("Nested detail")).toBeVisible();
   await expect.element(body.getByText("未対応のブロック：futureBlock")).toBeVisible();
-  const region = document.querySelector('[role="region"][aria-label="本文"]');
+  const region = document.querySelector('section[aria-label="本文"]');
   const highlight = region?.querySelector(
     '[data-background-color="blue"] [data-background-color="yellow"][data-text-color="red"]',
   );

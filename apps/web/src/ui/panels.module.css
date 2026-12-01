@@ -48,7 +48,7 @@
   font-size: var(--text-sm);
 }
 
-.conflictPane strong {
+.conflictPane > strong {
   color: var(--muted);
   font-weight: 500;
 }

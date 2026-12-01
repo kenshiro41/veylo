@@ -28,6 +28,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     expect(lockedGate.some((asset) => asset.includes("editor.client-"))).toBe(false);
     expect(lockedGate.some((asset) => asset.includes("emoji-data-"))).toBe(false);
     expect(lockedGate.some((asset) => asset.includes("notion-import.client-"))).toBe(false);
+    expect(lockedGate.some((asset) => asset.includes("revision-panel.client-"))).toBe(false);
 
     await unlockPasskey(page);
     await expect(page.locator(".bn-editor")).toBeVisible();
@@ -37,6 +38,14 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     expect(editorDelta.some((asset) => /\/assets\/editor-[^/]+\.css$/u.test(asset))).toBe(true);
     expect(afterUnlockEditor.some((asset) => asset.includes("emoji-data-"))).toBe(false);
     expect(afterUnlockEditor.some((asset) => asset.includes("notion-import.client-"))).toBe(false);
+    expect(afterUnlockEditor.some((asset) => asset.includes("revision-panel.client-"))).toBe(false);
+
+    await page.getByRole("button", { name: "変更履歴", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "変更履歴" })).toBeVisible();
+    const afterHistory = await waitForSettledAssets(page, tracker);
+    const historyDelta = afterHistory.filter((asset) => !afterUnlockEditor.includes(asset));
+    expect(historyDelta.some((asset) => asset.includes("revision-panel.client-"))).toBe(true);
+    await page.getByRole("dialog", { name: "変更履歴" }).getByRole("button", { name: "閉じる", exact: true }).click();
 
     const block = page.locator(".bn-editor");
     await block.click();
@@ -45,7 +54,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
       .poll(() => [...tracker.loaded].some((asset) => asset.includes("emoji-data-")))
       .toBe(true);
     const afterEmojiPicker = await waitForSettledAssets(page, tracker);
-    const emojiDelta = afterEmojiPicker.filter((asset) => !afterUnlockEditor.includes(asset));
+    const emojiDelta = afterEmojiPicker.filter((asset) => !afterHistory.includes(asset));
     expect(emojiDelta.some((asset) => asset.includes("emoji-data-"))).toBe(true);
 
     await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
@@ -62,6 +71,8 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
             lockedGate,
             afterUnlockEditor,
             editorDelta,
+            afterHistory,
+            historyDelta,
             afterEmojiPicker,
             emojiDelta,
             afterNotionImport,

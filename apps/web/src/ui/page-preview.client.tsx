@@ -350,7 +350,7 @@ export function PagePreview({ item }: { item: Item }) {
         <dd>{item.tags.join("、") || "なし"}</dd>
         <dt>お気に入り</dt>
         <dd>{item.favorite ? "登録済み" : "未登録"}</dd>
-        <dt>親ページ</dt>
+        <dt>親ページ（現在の階層）</dt>
         <dd>{parent}</dd>
         <dt>並び順</dt>
         <dd>{item.order}</dd>
