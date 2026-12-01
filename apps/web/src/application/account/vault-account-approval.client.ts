@@ -106,7 +106,11 @@ export class VaultAccountApproval {
       if (credential) await this.verifyApprovalPrf(keys.bundle, credential, vakBytes);
       this.actions().assertNotLocked(epoch);
       assertCurrent();
-      await this.actions().openWithAccessKey(vakBytes, epoch, keys, { request, pin, assertCurrent });
+      await this.actions().openWithAccessKey(vakBytes, epoch, keys, {
+        request,
+        pin,
+        assertCurrent,
+      });
       if (this.runtime.oobApproval === active) this.runtime.clearOobApproval();
       await maybeUploadSelfGrant(store, session, vakBytes, {
         accessKeyVersion: claimed.grant.accessKeyVersion,

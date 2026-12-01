@@ -30,6 +30,7 @@ import {
 } from "@/application/devices/device-trust.client";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   addPasskey,
   approveDevice,
@@ -63,7 +64,6 @@ import {
   uploadAttachment,
   useVault,
 } from "@/application/vault.client";
-import { runtime } from "@/application/vault-runtime.client";
 import { createItem, itemSchema, type Item } from "@veylo/core";
 import {
   decryptItem,
@@ -1952,41 +1952,74 @@ it("rolls back verified OOB approval when its deadline elapses during pin persis
   const payload = createOobApprovalPayload();
   const issuedAt = Date.now();
   const request: OobApprovalRequest = {
-    version: 2, method: "oob", requestId: payload.requestId,
-    userId: session.userId, targetDeviceId: target.deviceId,
-    targetSignPublicKey: target.signPublicKey, targetEncryptPublicKey: target.encryptPublicKey,
-    targetFingerprint: target.fingerprint, issuedAt, expiresAt: issuedAt + approvalLifetimeMs,
+    version: 2,
+    method: "oob",
+    requestId: payload.requestId,
+    userId: session.userId,
+    targetDeviceId: target.deviceId,
+    targetSignPublicKey: target.signPublicKey,
+    targetEncryptPublicKey: target.encryptPublicKey,
+    targetFingerprint: target.fingerprint,
+    issuedAt,
+    expiresAt: issuedAt + approvalLifetimeMs,
   };
   const pin = devicePin(approver);
   const receipt = {
-    requestId: request.requestId, grantId: grant.id, bundleVersion: keys.version,
+    requestId: request.requestId,
+    grantId: grant.id,
+    bundleVersion: keys.version,
     approverEncryptPublicKey: pin.encryptPublicKey,
-    confirmationMac: await signApprovalConfirmation(payload.secret, { request, approver: pin, grant, keys }),
+    confirmationMac: await signApprovalConfirmation(payload.secret, {
+      request,
+      approver: pin,
+      grant,
+      keys,
+    }),
   };
   const calls: string[] = [];
   const handlers = new Map<string, () => Response>([
-    ["/api/auth/login/options", () => Response.json({ challenge: "login-ch", deviceId: target.deviceId })],
+    [
+      "/api/auth/login/options",
+      () => Response.json({ challenge: "login-ch", deviceId: target.deviceId }),
+    ],
     ["/api/auth/login/verify", () => Response.json(session)],
     ["/api/me", () => Response.json(session)],
     ["/api/keys", () => Response.json(keys)],
-    ["/api/devices/grant/options", () => Response.json({ challenge: "grant-ch", deviceId: target.deviceId })],
-    ["/api/devices/grant/claim", () => Response.json({
-      grant, approverSignPublicKey: approver.signPublicKey, recoveryPublicKey: null,
-      targetSignPublicKey: target.signPublicKey, targetEncryptPublicKey: target.encryptPublicKey,
-    })],
+    [
+      "/api/devices/grant/options",
+      () => Response.json({ challenge: "grant-ch", deviceId: target.deviceId }),
+    ],
+    [
+      "/api/devices/grant/claim",
+      () =>
+        Response.json({
+          grant,
+          approverSignPublicKey: approver.signPublicKey,
+          recoveryPublicKey: null,
+          targetSignPublicKey: target.signPublicKey,
+          targetEncryptPublicKey: target.encryptPublicKey,
+        }),
+    ],
     [`/api/devices/approval/${request.requestId}/receipt`, () => Response.json(receipt)],
     ["/api/devices/grant/self", () => Response.json({ ok: true })],
     ["/api/workspaces", () => Response.json([])],
   ]);
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
-    calls.push(path);
-    return handlers.get(path)?.() ?? syncPullResponse(path, []);
-  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      calls.push(path);
+      return handlers.get(path)?.() ?? syncPullResponse(path, []);
+    }),
+  );
   const store = await openAccountStore(session.userId);
   registerAccount(session.userId, "cloud", true);
   await store.meta.put({ key: "deviceIdentity", value: target });
   await connect("login");
-  const marker = { ...requireValue(await loadApprovalRequest(store, session)), method: "oob" as const, nonce: payload.requestId };
+  const marker = {
+    ...requireValue(await loadApprovalRequest(store, session)),
+    method: "oob" as const,
+    nonce: payload.requestId,
+  };
   await persistOobApprovalRequest(store, session, marker);
   useVault.setState({ approvalRequest: marker });
   const deadline = performance.now() + approvalLifetimeMs;
