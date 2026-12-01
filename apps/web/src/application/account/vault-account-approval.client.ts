@@ -93,7 +93,8 @@ export class VaultAccountApproval {
             keys,
           })
         : await verifyApprovalConfirmation({ store, request, confirmation, claimed, keys });
-    this.assertCurrentApproval(request, active);
+    const assertCurrent = () => this.assertCurrentApproval(request, active);
+    assertCurrent();
     const vakBytes = await unwrapVaultAccessKeyForDevice({
       grant: claimed.grant,
       userId: request.userId,
@@ -104,8 +105,8 @@ export class VaultAccountApproval {
     try {
       if (credential) await this.verifyApprovalPrf(keys.bundle, credential, vakBytes);
       this.actions().assertNotLocked(epoch);
-      this.assertCurrentApproval(request, active);
-      await this.actions().openWithAccessKey(vakBytes, epoch, keys, { request, pin });
+      assertCurrent();
+      await this.actions().openWithAccessKey(vakBytes, epoch, keys, { request, pin, assertCurrent });
       if (this.runtime.oobApproval === active) this.runtime.clearOobApproval();
       await maybeUploadSelfGrant(store, session, vakBytes, {
         accessKeyVersion: claimed.grant.accessKeyVersion,

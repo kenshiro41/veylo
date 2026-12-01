@@ -41,7 +41,11 @@ async function approvalDigest(
   return encode(new Uint8Array(digest));
 }
 
-export type ApprovalCommit = { request: ApprovalRequest; pin?: DevicePin };
+export type ApprovalCommit = {
+  request: ApprovalRequest;
+  pin?: DevicePin;
+  assertCurrent?: () => void;
+};
 
 export async function formatApprovalConfirmation(
   request: ApprovalRequest,
