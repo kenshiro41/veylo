@@ -1,15 +1,14 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { attachmentUrl, releaseAttachmentUrl, useVault } from "@/application/vault.client";
-import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { Button } from "@/ui/primitives/button.client";
 import { type Item } from "@veylo/core";
+import { isRecord } from "@veylo/shared";
+import { createPagePathSelector, describeParentPath } from "@/ui/workspaces/page-breadcrumbs-path";
 import editorStyles from "@/ui/editor/editor.module.css";
 import styles from "@/ui/panels.module.css";
 
 function record(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  return isRecord(value) ? value : {};
 }
 
 function text(value: unknown): string {
@@ -160,7 +159,7 @@ function AttachmentContent({
       </>
     );
   }
-  if (state.status === "error") return <small role="status">添付を取得できませんでした。</small>;
+  if (state.status === "error") return <output>添付を取得できませんでした。</output>;
   return <Button label="添付を確認" size="sm" busy={state.status === "loading"} onClick={load} />;
 }
 
@@ -186,25 +185,22 @@ const attachmentTypes = new Set(["image", "video", "audio", "file"]);
 
 function HeadingBlock({ block }: { block: Record<string, unknown> }) {
   const props = record(block.props);
-  const level = typeof props.level === "number" ? Math.max(4, Math.min(6, props.level + 3)) : 4;
+  const Heading = props.level === 2 ? "h5" : typeof props.level === "number" && props.level >= 3 ? "h6" : "h4";
   return (
-    <div role="heading" aria-level={level} className={styles.previewHeading}>
+    <Heading className={styles.previewHeading}>
       {props.isToggleable === true && <span>▾ 開閉見出し： </span>}
       <Inline content={block.content} />
-    </div>
+    </Heading>
   );
 }
 
 function BlockBody({ block }: { block: Record<string, unknown> }) {
   const type = text(block.type) || "paragraph";
-  if (!Object.hasOwn(editorSchema.blockSchema, type))
-    return (
-      <div>
-        <p>未対応のブロック：{type}</p>
-        <Inline content={block.content} />
-      </div>
-    );
   if (attachmentTypes.has(type)) return <Attachment block={block} />;
+  return <TextBlock type={type} block={block} />;
+}
+
+function TextBlock({ type, block }: { type: string; block: Record<string, unknown> }) {
   const body = <Inline content={block.content} />;
   switch (type) {
     case "heading":
@@ -337,7 +333,12 @@ function Blocks({ blocks }: { blocks: unknown[] }) {
 
 // Preview text is inert. Encrypted attachments are fetched only by an explicit action.
 export function PagePreview({ item }: { item: Item }) {
-  const parent = useVault((state) => state.items.find((page) => page.id === item.parentId)?.title);
+  const [selectPath] = useState(createPagePathSelector);
+  const parent = useVault((state) => {
+    if (!item.parentId) return "なし";
+    const path = selectPath({ items: state.items, selected: item.parentId });
+    return describeParentPath(state.items, path, item.parentId);
+  });
   return (
     <div className={styles.pagePreview}>
       <h3>
@@ -349,17 +350,13 @@ export function PagePreview({ item }: { item: Item }) {
         <dt>お気に入り</dt>
         <dd>{item.favorite ? "登録済み" : "未登録"}</dd>
         <dt>親ページ</dt>
-        <dd>{item.parentId ? (parent ?? "現在は確認できません") : "なし"}</dd>
+        <dd>{parent}</dd>
         <dt>並び順</dt>
         <dd>{item.order}</dd>
       </dl>
-      <div
-        className={`${styles.previewBody} ${editorStyles.preview}`}
-        role="region"
-        aria-label="本文"
-      >
+      <section className={`${styles.previewBody} ${editorStyles.preview}`} aria-label="本文">
         {item.blocks.length ? <Blocks blocks={item.blocks} /> : <p>本文なし</p>}
-      </div>
+      </section>
     </div>
   );
 }

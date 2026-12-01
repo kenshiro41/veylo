@@ -3,12 +3,12 @@ import { useVault, remove } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
-import { RevisionPanel } from "@/ui/revision-panel.client";
 import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import styles from "@/ui/primitives/surface.module.css";
+const RevisionPanel = lazy(() => import("@/ui/revision-panel.client"));
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
 export default function Panels({
   panel,
@@ -34,7 +34,11 @@ export default function Panels({
     return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
   if (panel === "delete") return <DeleteDialog close={close} />;
   if (panel === "history" || panel === "conflicts")
-    return <RevisionPanel panel={panel} close={close} />;
+    return (
+      <Suspense fallback={<output>読み込んでいます…</output>}>
+        <RevisionPanel panel={panel} close={close} />
+      </Suspense>
+    );
   return (
     <SettingsPanel
       initialSection={panel === "settings" ? "general" : panel}

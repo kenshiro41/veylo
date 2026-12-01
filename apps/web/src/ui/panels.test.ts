@@ -207,7 +207,7 @@ it("ignores delayed stale history responses and rejections after StrictMode effe
       ),
     ),
   );
-  expect(mocks.history).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(mocks.history).toHaveBeenCalledTimes(2));
 
   fresh.resolve({
     items: [{ id: "rev-fresh", date: 200, item: { ...item, title: "Fresh B" } }],
@@ -273,7 +273,7 @@ it("previews the selected revision without saving, then restores exactly that re
   flushSync(() => root.render(createElement(Panels, { panel: "history", close, open: vi.fn() })));
   await page.getByRole("button", { name: /Previous.*内容を確認/ }).click();
   const preview = page.getByRole("region", { name: "本文" });
-  await expect.element(preview).toHaveTextContent(/END/);
+  await expect.element(preview).toHaveTextContent("Long " + "x".repeat(1200) + " END");
   expect(mocks.save).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "この版を復元" }).click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
@@ -551,4 +551,19 @@ it("allows a viewer to compare conflicts without resolving them", async () => {
     await expect.element(page.getByRole("button", { name })).not.toBeInTheDocument();
   }
   expect(mocks.resolve).not.toHaveBeenCalled();
+});
+
+it("distinguishes same-named parents by current hierarchy and identity", async () => {
+  const firstRoot = { ...createItem(), title: "First root" };
+  const secondRoot = { ...createItem(), title: "Second root" };
+  const localParent = { ...createItem(firstRoot.id), title: "資料" };
+  const remoteParent = { ...createItem(secondRoot.id), title: "資料" };
+  const item = createItem(localParent.id);
+  useVault.setState({ items: [firstRoot, secondRoot, localParent, remoteParent, item], selected: item.id });
+  mocks.conflicts.mockResolvedValue([{ id: item.id, version: 2, local: { revisionId: "local" }, remote: { revisionId: "remote" }, localItem: item, remoteItem: { ...item, parentId: remoteParent.id } }]);
+  flushSync(() => root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })));
+  await expect.element(page.getByText(`First root / 資料（ID: ${localParent.id}）`, { exact: true })).toBeVisible();
+  await expect.element(page.getByText(`Second root / 資料（ID: ${remoteParent.id}）`, { exact: true })).toBeVisible();
+  useVault.setState({ items: [firstRoot, localParent, item] });
+  await expect.element(page.getByText(`現在は確認できません（ID: ${remoteParent.id}）`, { exact: true })).toBeVisible();
 });

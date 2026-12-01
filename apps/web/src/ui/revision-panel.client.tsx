@@ -20,7 +20,7 @@ function scopeOf(state: ReturnType<typeof useVault.getState>) {
   return JSON.stringify([state.accountId, state.workspaceId, state.selected]);
 }
 
-export function RevisionPanel({
+export default function RevisionPanel({
   panel,
   close,
 }: {
@@ -60,10 +60,7 @@ function readyHistoryState(
     loadingMore: false,
   };
 }
-function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close: () => void }) {
-  const { busy, perform } = useAsyncAction();
-  const scope = useVault(scopeOf);
-  const [restoreFailed, setRestoreFailed] = useState(false);
+function useHistoryPages(itemId: string | null) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
   const [state, setState] = useState<HistoryState>(() =>
@@ -89,7 +86,6 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     };
   }, [itemId]);
   const loadMore = () => {
-    if (busy) return;
     if (
       !itemId ||
       state.status !== "ready" ||
@@ -125,6 +121,23 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
   const revisions = state.status === "ready" ? state.revisions : [];
   const selected = revisions.find((revision) => revision.id === selectedId);
   const loadingMore = state.status === "ready" && state.loadingMore;
+  return {
+    status: state.status,
+    revisions,
+    selected,
+    setSelectedId,
+    hasMore: state.status === "ready" && state.hasMore,
+    loadingMore,
+    loadMore,
+  };
+}
+
+function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close: () => void }) {
+  const data = useHistoryPages(itemId);
+  const { busy, perform } = useAsyncAction();
+  const scope = useVault(scopeOf);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const { selected, loadingMore } = data;
   const restoreRevision = () => {
     const current = useVault.getState();
     if (!selected || loadingMore || current.phase !== "open") return;
@@ -138,16 +151,13 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     );
   };
   return {
-    status: state.status,
-    revisions,
-    selected,
-    setSelectedId,
+    ...data,
     restoreRevision,
     restoreFailed,
     busy,
-    hasMore: state.status === "ready" && state.hasMore,
-    loadingMore,
-    loadMore,
+    loadMore: () => {
+      if (!busy) data.loadMore();
+    },
   };
 }
 function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => void }) {
@@ -205,6 +215,13 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
   );
 }
 
+function useHistoryRowAction(
+  revision: HistoryPageResult["items"][number],
+  model: ReturnType<typeof useHistoryDialogModel>,
+) {
+  return () => model.setSelectedId(revision.id);
+}
+
 function HistoryRow({
   revision,
   model,
@@ -212,7 +229,7 @@ function HistoryRow({
   revision: HistoryPageResult["items"][number];
   model: ReturnType<typeof useHistoryDialogModel>;
 }) {
-  const select = () => model.setSelectedId(revision.id);
+  const select = useHistoryRowAction(revision, model);
   return (
     <div className={panelStyles.historyRow}>
       <div>
@@ -239,28 +256,34 @@ type ConflictsState =
   | { status: "loading" }
   | { status: "ready"; conflicts: Awaited<ReturnType<typeof conflicts>> }
   | { status: "error" };
+function fetchConflictRows(
+  requestSeq: { current: number },
+  setState: (state: ConflictsState) => void,
+) {
+  const seq = ++requestSeq.current;
+  conflicts()
+    .then((rows) => {
+      if (requestSeq.current === seq) setState({ status: "ready", conflicts: rows });
+      return;
+    })
+    .catch((error) => {
+      if (requestSeq.current !== seq) return;
+      setState({ status: "error" });
+      report(error);
+    });
+}
+
 function useConflictChoices(close: () => void) {
   const { busy, perform } = useAsyncAction();
   const scope = useVault(scopeOf);
-  const [attempt, setAttempt] = useState(0);
+  const requestSeq = useRef(0);
   const [state, setState] = useState<ConflictsState>({ status: "loading" });
   useEffect(() => {
-    let active = true;
-    conflicts()
-      .then((rows) => {
-        if (active) setState({ status: "ready", conflicts: rows });
-        return;
-      })
-      .catch((error) => {
-        if (active) {
-          setState({ status: "error" });
-          report(error);
-        }
-      });
+    fetchConflictRows(requestSeq, setState);
     return () => {
-      active = false;
+      requestSeq.current++;
     };
-  }, [attempt]);
+  }, []);
   const applyConflicts = (next: Awaited<ReturnType<typeof conflicts>>) => {
     if (!next.length) {
       close();
@@ -294,7 +317,7 @@ function useConflictChoices(close: () => void) {
       : [];
   const reload = () => {
     setState({ status: "loading" });
-    setAttempt((current) => current + 1);
+    fetchConflictRows(requestSeq, setState);
   };
   return { status: state.status, rows, busy, reload };
 }

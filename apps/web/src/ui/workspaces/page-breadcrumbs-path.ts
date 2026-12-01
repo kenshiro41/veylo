@@ -46,3 +46,15 @@ export function createPagePathSelector() {
     return path;
   };
 }
+
+// Historical parents refer to the current hierarchy, not a historical snapshot of that hierarchy.
+export function describeParentPath(items: Item[], path: Crumb[], parentId: string): string {
+  const parent = path.at(-1);
+  if (!parent) return `現在は確認できません（ID: ${parentId}）`;
+  const first = path[0];
+  const incomplete = Boolean(items.find((item) => item.id === first.id)?.parentId);
+  const label = path.map((page) => page.title).join(" / ");
+  const ambiguous = items.some((item) => item.id !== parentId && (item.title || "無題") === parent.title);
+  if (incomplete) return `階層の一部を確認できません / ${label}（ID: ${parentId}）`;
+  return ambiguous ? `${label}（ID: ${parentId}）` : label;
+}
