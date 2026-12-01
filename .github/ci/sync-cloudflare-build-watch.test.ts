@@ -48,7 +48,7 @@ function mockApi(...responses: Response[]) {
   return { request, calls };
 }
 
-test("only updates watch paths and verifies the production trigger again", async () => {
+await test("only updates watch paths and verifies the production trigger again", async () => {
   const api = mockApi(list(), envelope({ ...trigger, ...paths }), list({ ...trigger, ...paths }));
   assert.equal(await syncWatchPaths(paths, target, api.request), "updated");
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.accountId}/builds`;
@@ -60,7 +60,7 @@ test("only updates watch paths and verifies the production trigger again", async
   ]);
 });
 
-test("identical paths in a different order require no update", async () => {
+await test("identical paths in a different order require no update", async () => {
   const api = mockApi(
     list({
       ...trigger,
@@ -72,7 +72,7 @@ test("identical paths in a different order require no update", async () => {
   assert.equal(api.calls.length, 1);
 });
 
-test("invalid configuration or missing credentials fails before accessing the API", async () => {
+await test("invalid configuration or missing credentials fails before accessing the API", async () => {
   const api = mockApi();
   for (const invalid of [
     { ...paths, branch_includes: ["main"] },
@@ -88,7 +88,7 @@ test("invalid configuration or missing credentials fails before accessing the AP
   assert.equal(api.calls.length, 0);
 });
 
-test("refuses missing, ambiguous, unrelated or non-production triggers", async () => {
+await test("refuses missing, ambiguous, unrelated or non-production triggers", async () => {
   for (const result of [
     [],
     [trigger, trigger],
@@ -116,7 +116,7 @@ test("refuses missing, ambiguous, unrelated or non-production triggers", async (
   }
 });
 
-test("HTTP, API and malformed response failures do not leak response bodies", async () => {
+await test("HTTP, API and malformed response failures do not leak response bodies", async () => {
   for (const failure of [
     () => new Response(target.token, { status: 403 }),
     () => Response.json({ success: false, errors: [{ message: target.token }] }),
@@ -133,7 +133,7 @@ test("HTTP, API and malformed response failures do not leak response bodies", as
   }
 });
 
-test("fails when the API does not persist the exact paths or changes target identity", async () => {
+await test("fails when the API does not persist the exact paths or changes target identity", async () => {
   for (const after of [
     trigger,
     { ...trigger, ...paths, path_excludes: [] },
