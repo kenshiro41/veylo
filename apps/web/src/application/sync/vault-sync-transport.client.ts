@@ -151,9 +151,8 @@ export class VaultSyncTransport {
   private async prepareWrites(store: LocalStore, vaultId: string, version: number) {
     const changedIds = await this.upgradeQueuedItems(vaultId, version, store);
     for (const row of await store.attachments
-      .where("uploaded")
-      .equals(0)
-      .filter((r) => r.asset.vaultId === vaultId)
+      .where("[asset.vaultId+uploaded]")
+      .equals([vaultId, 0])
       .toArray())
       await this.uploadPendingAttachment(row, vaultId, version, store);
     return changedIds;

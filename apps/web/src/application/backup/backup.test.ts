@@ -9,6 +9,7 @@ import {
   restoreMissing,
   writeBackup,
 } from "@/application/backup/backup.client";
+import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import {
   setupVault,
@@ -20,6 +21,8 @@ import {
   decryptItem,
   encode,
   itemKey,
+  newWorkspace,
+  unlockWorkspaces,
 } from "@veylo/crypto";
 import { type Backup } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
@@ -62,7 +65,7 @@ it("prevents an incomplete backup while an accessible page has only its navigati
   const backup = () => writeBackup(db, initial.bundle, initial.keys, async () => fail());
   await expect(backup()).rejects.toThrow("ページ本文を同期してから");
   await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
-  const verified = await readBackup(await backup(), initial.recoveryKey);
+  const verified = await readBackup((await backup()).text, initial.recoveryKey);
   expect(verified.backup.items).toEqual([item]);
 });
 it("authenticates backup content and adds only missing records on repeated restoration", async () => {
@@ -93,9 +96,8 @@ it("estimates a small backup and restores the page, its uncached attachment, and
   const estimate = await estimateBackupSize(db);
   expect(estimate).toBe(item.content.data.length + cached.content.data.length);
 
-  const text = await writeBackup(db, initial.bundle, initial.keys, async (id, vaultId) => {
+  const { text } = await writeBackup(db, initial.bundle, initial.keys, async (id) => {
     expect(id).toBe(linked.id);
-    expect(vaultId).toBe(linked.vaultId);
     return linked;
   });
   expect(new TextEncoder().encode(text).length).toBeGreaterThan(estimate);
@@ -140,7 +142,7 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
   for (let i = 0; i < 1001; i++)
     assets.push(await encryptAttachment(key, vault.id, 1, new Uint8Array([i % 256])));
   await db.attachments.bulkPut(assets.map((asset) => ({ id: asset.id, asset, uploaded: 0 })));
-  const text = await writeBackup(
+  const { text } = await writeBackup(
     db,
     initial.bundle,
     initial.keys,
@@ -197,7 +199,7 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
     { id: good.id, reason: "unauthenticated" },
   ]);
 
-  const text = await writeBackup(db, initial.bundle, initial.keys, async (id) => {
+  const { text } = await writeBackup(db, initial.bundle, initial.keys, async (id) => {
     if (id === good.id) {
       await db.cacheAttachment(good);
       return good;
@@ -233,30 +235,111 @@ it("preserves unknown keyVersion attachments when backup fails and clears attach
   expect(await db.quarantinedAttachments()).toEqual([]);
   expect((await db.attachments.get(asset.id))?.uploaded).toBe(0);
 });
-it("rejects pages referencing the same attachment across different vaults", async () => {
+it("exports backups with cross-workspace refs, skips revoked/deleted uncached refs, and reports ATTACHMENT_NOT_FOUND skips", async () => {
+  const vault = initial.bundle.vaults[0];
+  const personalKey = requireValue(initial.keys.get(vault.id));
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Shared");
+  const revoked = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Revoked")),
+    revoked: true,
+  };
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [shared, revoked]);
+  const sharedKey = requireValue(keys.get(shared.id));
+  const revokedKey = requireValue(keys.get(revoked.id));
+
+  const sharedAsset = await encryptAttachment(personalKey, vault.id, 1, new Uint8Array([1, 2]));
+  const revokedCached = await encryptAttachment(revokedKey, revoked.id, 1, new Uint8Array([3, 4]));
+  const revokedUncachedId = crypto.randomUUID();
+  const deletedUncachedId = crypto.randomUUID();
+  const missingRefId = crypto.randomUUID();
+
+  const personalPage = {
+    ...createItem(),
+    blocks: [{ type: "paragraph", content: `veylo-file:${sharedAsset.id} #file=${missingRefId}` }],
+  };
+  const sharedPage = {
+    ...createItem(),
+    blocks: [{ type: "paragraph", content: `#file=${sharedAsset.id}` }],
+  };
+  const deletedPage = {
+    ...createItem(),
+    blocks: [{ type: "paragraph", content: `veylo-file:${deletedUncachedId}` }],
+  };
+  const revokedPage = {
+    ...createItem(),
+    blocks: [{ type: "paragraph", content: `veylo-file:${revokedUncachedId}` }],
+  };
+
+  await db.meta.put({ key: "workspaces", value: [shared, revoked] });
+  await db.items.bulkPut([
+    {
+      id: personalPage.id,
+      item: await encryptItem(personalKey, vault.id, 1, personalPage.id, personalPage),
+      version: 1,
+      localOrder: 0,
+    },
+    {
+      id: sharedPage.id,
+      item: await encryptItem(sharedKey, shared.id, 1, sharedPage.id, sharedPage),
+      version: 1,
+      localOrder: 0,
+    },
+    {
+      id: deletedPage.id,
+      item: await encryptItem(personalKey, vault.id, 1, deletedPage.id, deletedPage, true),
+      version: 1,
+      localOrder: 0,
+    },
+    {
+      id: revokedPage.id,
+      item: await encryptItem(revokedKey, revoked.id, 1, revokedPage.id, revokedPage),
+      version: 1,
+      localOrder: 0,
+    },
+  ]);
+  await db.attachments.put({ id: revokedCached.id, asset: revokedCached, uploaded: 1 });
+
+  const requested: string[] = [];
+  const { text, skippedAttachments } = await writeBackup(db, initial.bundle, keys, async (id) => {
+    requested.push(id);
+    if (id === sharedAsset.id) return sharedAsset;
+    if (id === missingRefId) throw new ApiError(404, { error: "ATTACHMENT_NOT_FOUND" });
+    throw new Error(`Unexpected fetch for ${id}`);
+  });
+  expect(requested).not.toContain(revokedUncachedId);
+  expect(requested).not.toContain(deletedUncachedId);
+  expect(skippedAttachments).toBe(1);
+  const verified = await readBackup(text, initial.recoveryKey);
+  expect(verified.backup.attachments.map((asset) => asset.id).toSorted()).toEqual(
+    [sharedAsset.id, revokedCached.id].toSorted(),
+  );
+});
+it.each([
+  ["R2 storage missing (502)", new ApiError(502, { error: "ATTACHMENT_STORAGE_MISSING" })],
+  ["untyped 404", new ApiError(404, { error: "" })],
+  ["device approval required (403)", new ApiError(403, { error: "DEVICE_APPROVAL_REQUIRED" })],
+  ["turnstile or generic 403", new ApiError(403, { error: "TURNSTILE_REQUIRED" })],
+  ["server error (500)", new ApiError(500, { error: "REQUEST_FAILED" })],
+])("aborts backup when an uncached referenced attachment fails with %s", async (_label, error) => {
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));
-  const otherId = crypto.randomUUID();
-  const asset = await encryptAttachment(key, vault.id, 1, new Uint8Array([1]));
-  const pageA = {
+  const missingId = crypto.randomUUID();
+  const page = {
     ...createItem(),
-    blocks: [{ type: "paragraph", content: `veylo-file:${asset.id}` }],
+    blocks: [{ type: "paragraph", content: `veylo-file:${missingId}` }],
   };
-  const pageB = {
-    ...createItem(),
-    blocks: [{ type: "paragraph", content: `#file=${asset.id}` }],
-  };
-  const itemA = await encryptItem(key, vault.id, 1, pageA.id, pageA);
-  const itemB = await encryptItem(key, otherId, 1, pageB.id, pageB);
-  await db.items.bulkPut([
-    { id: itemA.id, item: itemA, version: 1, localOrder: 0 },
-    { id: itemB.id, item: itemB, version: 1, localOrder: 0 },
-  ]);
-  const keys = new Map(initial.keys);
-  keys.set(otherId, key);
-  await expect(writeBackup(db, initial.bundle, keys, async () => asset)).rejects.toThrow(
-    "保管庫が一致しません",
-  );
+  await db.items.put({
+    id: page.id,
+    item: await encryptItem(key, vault.id, 1, page.id, page),
+    version: 1,
+    localOrder: 0,
+  });
+  await expect(
+    writeBackup(db, initial.bundle, initial.keys, async () => {
+      throw error;
+    }),
+  ).rejects.toBe(error);
 });
 it("quarantines schema-corrupt and non-OperationError attachments during backup recovery", async () => {
   const vault = initial.bundle.vaults[0];
@@ -275,7 +358,7 @@ it("quarantines schema-corrupt and non-OperationError attachments during backup 
   ).rejects.toThrow();
   expect(await db.quarantinedAttachments()).toMatchObject([{ id: good.id, reason: "corrupt" }]);
 
-  const text = await writeBackup(db, initial.bundle, initial.keys, async () => good);
+  const { text } = await writeBackup(db, initial.bundle, initial.keys, async () => good);
   const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toEqual([good]);
   expect(await db.quarantinedAttachments()).toEqual([]);

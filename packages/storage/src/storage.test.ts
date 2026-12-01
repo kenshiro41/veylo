@@ -1,3 +1,4 @@
+import { Dexie } from "dexie";
 import * as v from "valibot";
 const fail = () => {
   throw new Error("disk full");
@@ -90,6 +91,40 @@ it("retains a newer valid conflict when an older rejected event arrives", async 
   expect((await db.items.get(item.id))?.version).toBe(1);
   expect(await db.meta.get(`quarantine:${item.vaultId}:${item.id}`)).toBeUndefined();
 });
+it.each([
+  { rejectedVersion: 2, expectedBase: 3 },
+  { rejectedVersion: 3, expectedBase: 3 },
+  { rejectedVersion: 4, expectedBase: 4 },
+])(
+  "preserves the restored base or advances it when quarantining v$rejectedVersion",
+  async ({ rejectedVersion, expectedBase }) => {
+    const item = encryptedItem();
+    await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
+    await db.queue.put({ id: item.revisionId, baseVersion: 3, item });
+    const edited = { ...item, revisionId: crypto.randomUUID() };
+    await db.save(edited);
+    const rejected = { ...item, revisionId: crypto.randomUUID() };
+    await db.quarantine(rejected, rejectedVersion, rejectedVersion);
+    expect(await db.queue.toArray()).toEqual([
+      { id: edited.revisionId, baseVersion: expectedBase, item: edited },
+    ]);
+    expect((await db.items.get(item.id))?.version).toBe(rejectedVersion);
+    expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(expectedBase);
+    expect((await db.revisions.get(edited.revisionId))?.historyOrder[1]).toBe(expectedBase);
+    expect(await db.revisions.get(rejected.revisionId)).toBeUndefined();
+    if (rejectedVersion < 3) {
+      const confirmed = { ...item, revisionId: crypto.randomUUID() };
+      await db.apply(syncEvent(confirmed, 3));
+    }
+    expect(await db.conflicts.count()).toBe(0);
+    const next = { ...edited, revisionId: crypto.randomUUID() };
+    await db.save(next);
+    expect(await db.queue.toArray()).toEqual([
+      { id: next.revisionId, baseVersion: expectedBase, item: next },
+    ]);
+    expect((await db.revisions.get(next.revisionId))?.baseVersion).toBe(expectedBase);
+  },
+);
 it("rolls back quarantine and version changes if rebasing the pending edit fails", async () => {
   const item = encryptedItem();
   await db.save(item);
@@ -126,6 +161,47 @@ it("coalesces only the edited item, retains history, and uses its acknowledged b
   expect(await db.queue.count()).toBe(2);
   expect(await db.revisions.where("itemId").equals(a.id).count()).toBe(3);
 });
+it("keeps a restored mutation base separate from the received version while saving and pulling", async () => {
+  const item = encryptedItem();
+  const pending = { ...item, revisionId: crypto.randomUUID() };
+  await db.items.put({ id: item.id, item: pending, version: 0, localOrder: 0 });
+  await db.queue.put({ id: pending.revisionId, baseVersion: 3, item: pending });
+  const edited = { ...pending, revisionId: crypto.randomUUID() };
+  await db.save(edited);
+  expect(await db.queue.toArray()).toEqual([
+    { id: edited.revisionId, baseVersion: 3, item: edited },
+  ]);
+  expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(3);
+  expect((await db.items.get(item.id))?.version).toBe(0);
+
+  const older = { ...item, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(older, 2));
+  await db.apply(syncEvent(item, 3));
+  expect(await db.items.get(item.id)).toEqual({
+    id: item.id,
+    item: edited,
+    version: 3,
+    localOrder: 1,
+  });
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await db.queue.toArray()).toEqual([
+    { id: edited.revisionId, baseVersion: 3, item: edited },
+  ]);
+  expect((await db.revisionsPage(item.id)).revisions.map(({ id }) => id)).toEqual([
+    edited.revisionId,
+    item.revisionId,
+    older.revisionId,
+  ]);
+
+  const newer = { ...item, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(newer, 4));
+  expect(await db.conflicts.get(item.id)).toEqual({
+    id: item.id,
+    local: edited,
+    remote: newer,
+    version: 4,
+  });
+});
 it("rolls back items, revisions, and pending mutations together on a failed transaction", async () => {
   const item = encryptedItem();
   await db.save(item);
@@ -155,6 +231,20 @@ it("rejects substitution at an acknowledged version without changing stored data
   await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
   expect((await db.items.get(item.id))?.item).toEqual(item);
   expect(await db.revisions.get(forged.revisionId)).toBeUndefined();
+});
+it("rejects a substituted confirmed version while preserving a pending edit", async () => {
+  const confirmed = encryptedItem();
+  const draft = { ...confirmed, revisionId: crypto.randomUUID() };
+  await db.apply(syncEvent(confirmed, 3));
+  await db.save(draft);
+  await db.apply(syncEvent(confirmed, 3));
+  const forged = { ...confirmed, revisionId: crypto.randomUUID() };
+  const before = await db.revisions.toArray();
+  await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
+  expect(await db.revisions.toArray()).toEqual(before);
+  expect((await db.items.get(confirmed.id))?.item).toEqual(draft);
+  expect(await db.queue.toArray()).toEqual([{ id: draft.revisionId, baseVersion: 3, item: draft }]);
+  expect(await db.conflicts.count()).toBe(0);
 });
 it("accepts exact repeated events and ignores stale events", async () => {
   const item = encryptedItem();
@@ -695,4 +785,53 @@ it("initializes localOrder to 0 for remote-only v2 pages on v3 upgrade and on fr
   await db.save(firstLocal);
   expect((await db.items.get(remote1.id))?.localOrder).toBe(1);
   expect((await db.revisions.get(firstLocal.revisionId))?.localOrder).toBe(1);
+});
+
+it("preserves version 3 outbox and attachment data when adding the pending attachment index", async () => {
+  const old = new Dexie(db.name);
+  old.version(3).stores({
+    items: "id, item.vaultId",
+    queue: "id, item.id, item.vaultId",
+    conflicts: "id, local.vaultId",
+    revisions: "id, itemId, historyOrder",
+    meta: "key",
+    attachments: "id, uploaded",
+  });
+  const item = encryptedItem();
+  const queued = { id: item.revisionId, baseVersion: 0, item };
+  const pending = fakeAttachment();
+  const uploaded = fakeAttachment();
+  const rows = [
+    { id: pending.id, asset: pending, uploaded: 0 },
+    { id: uploaded.id, asset: uploaded, uploaded: 1 },
+  ];
+  try {
+    await old.table("queue").put(queued);
+    await old.table("attachments").bulkPut(rows);
+  } finally {
+    old.close();
+  }
+  await db.open();
+  expect(await db.queue.get(queued.id)).toEqual(queued);
+  expect(await db.attachments.bulkGet(rows.map(({ id }) => id))).toEqual(rows);
+  expect(await db.pendingCount()).toBe(2);
+  expect(await db.hasPendingForVaults([item.vaultId])).toBe(true);
+  expect(await db.hasPendingForVaults([pending.vaultId])).toBe(true);
+  expect(await db.hasPendingForVaults([uploaded.vaultId])).toBe(false);
+  expect(await db.hasPendingForVaults([])).toBe(false);
+});
+
+it("rejects an earlier version for a pending revision without corrupting the confirmed history", async () => {
+  const confirmed = encryptedItem();
+  await db.apply(syncEvent(confirmed, 3));
+  const pending = { ...confirmed, revisionId: crypto.randomUUID() };
+  await db.save(pending);
+  const before = await db.revisions.toArray();
+  await expect(db.apply(syncEvent(pending, 2))).rejects.toThrow("基準版");
+  expect(await db.revisions.toArray()).toEqual(before);
+  expect(await db.queue.toArray()).toEqual([
+    { id: pending.revisionId, baseVersion: 3, item: pending },
+  ]);
+  await db.apply(syncEvent(pending, 4));
+  expect((await db.revisions.get(pending.revisionId))?.version).toBe(4);
 });

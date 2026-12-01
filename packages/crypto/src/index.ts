@@ -118,13 +118,61 @@ export async function decryptAttachment(keys: Unlocked, asset: Attachment) {
     raw.fill(0);
   }
 }
+function assertBackupConfirmedPage(draft: EncryptedItem, confirmed: EncryptedItem) {
+  if (confirmed.id !== draft.id || confirmed.vaultId !== draft.vaultId)
+    throw new Error("バックアップの確定ページ情報が不正です");
+  if (
+    confirmed.revisionId === draft.revisionId &&
+    JSON.stringify(confirmed) !== JSON.stringify(draft)
+  )
+    throw new Error("バックアップの確定ページ情報が不正です");
+}
+
+function assertBackupInitialBase(
+  initialBaseVersion: number | null | undefined,
+  baseVersion: number,
+) {
+  if (typeof initialBaseVersion === "number" && initialBaseVersion > baseVersion)
+    throw new Error("バックアップの未送信ページ情報が不正です");
+}
+
+function assertBackupPendingPages(
+  backup: Pick<Backup, "items" | "pendingPages" | "confirmedVersions">,
+) {
+  const revisions = new Map(backup.items.map((item) => [item.revisionId, item]));
+  const pending = new Set<string>();
+  for (const { id, confirmed, baseVersion, initialBaseVersion } of backup.pendingPages ?? []) {
+    const draft = revisions.get(id);
+    if (!draft || pending.has(id)) throw new Error("バックアップの未送信ページ情報が不正です");
+    assertBackupInitialBase(initialBaseVersion, baseVersion);
+    if (confirmed) assertBackupConfirmedPage(draft, confirmed.item);
+    pending.add(id);
+  }
+  assertBackupConfirmedVersions(backup.confirmedVersions, revisions, pending);
+}
+
+function assertBackupConfirmedVersions(
+  versions: Backup["confirmedVersions"],
+  revisions: ReadonlyMap<string, EncryptedItem>,
+  pending: ReadonlySet<string>,
+) {
+  const seen = new Set<string>();
+  for (const { id } of versions ?? []) {
+    if (!revisions.has(id) || pending.has(id) || seen.has(id))
+      throw new Error("バックアップの確定ページ情報が不正です");
+    seen.add(id);
+  }
+}
+
 export async function createBackup(
   bundle: KeyBundle,
   keys: Unlocked,
-  ...[items, attachments, workspaces]: [
+  ...[items, attachments, workspaces, pendingPages, confirmedVersions]: [
     items: EncryptedItem[],
     attachments: Attachment[],
     workspaces?: Workspace[],
+    pendingPages?: Backup["pendingPages"],
+    confirmedVersions?: Backup["confirmedVersions"],
   ]
 ): Promise<Backup> {
   const body = v.parse(checkedObject(v.omit(backupSchema.pipe[1], ["manifest"]).entries), {
@@ -134,7 +182,10 @@ export async function createBackup(
     items,
     attachments,
     ...(workspaces?.length ? { workspaces } : {}),
+    ...(pendingPages === undefined ? {} : { pendingPages }),
+    ...(confirmedVersions === undefined ? {} : { confirmedVersions }),
   });
+  assertBackupPendingPages(body);
   const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),
@@ -164,7 +215,10 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
   );
   if (expected.length !== actual.length || expected.some((n, i) => n !== actual[i]))
     throw new Error("バックアップの改ざんを検出しました");
+  assertBackupPendingPages(backup);
   for (const item of backup.items) await decryptItem(itemKey(keys, item), item);
+  for (const { confirmed } of backup.pendingPages ?? [])
+    if (confirmed) await decryptItem(itemKey(keys, confirmed.item), confirmed.item);
   for (const asset of backup.attachments) (await decryptAttachment(keys, asset)).fill(0);
   return { backup, keys };
 }

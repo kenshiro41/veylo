@@ -199,6 +199,7 @@ export const {
   importNotion,
   remove,
   syncInBackground,
+  syncStatus,
   pollSync,
   resumeSync,
   syncNow,
