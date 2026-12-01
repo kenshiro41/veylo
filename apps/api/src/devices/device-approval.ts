@@ -53,6 +53,7 @@ async function approveKeyEnrolledDevice(
     expectedAccessKeyVersion: currentAkv,
     ...(body.renewApproval ? { renewApproval: true } : {}),
     grant: body.grant,
+    ...(body.oob ? { oob: body.oob } : {}),
   });
 }
 

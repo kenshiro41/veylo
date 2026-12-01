@@ -7,6 +7,11 @@ vi.mock("@simplewebauthn/browser", async () => {
 });
 import { currentDb, registerFixtureHooks, passkey } from "@/application/account/vault-auth.fixture";
 import { unwrapWithPrfOrGrant } from "@/application/account/vault-passkey-grants.client";
+import {
+  incomingApproval,
+  receiveApprovalPayload,
+} from "@/application/devices/approval-secret.client";
+import { createOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
 import { formatApprovalConfirmation } from "@/application/devices/device-approval.client";
 import {
   claimDeviceAccessKey,
@@ -18,11 +23,14 @@ import {
   formatApprovalRequest,
   loadApprovalRequest,
   loadDeviceTrust,
+  persistOobApprovalRequest,
   rememberRevokedDevices,
   saveDevicePin,
+  stageDeviceApprovalPin,
 } from "@/application/devices/device-trust.client";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   addPasskey,
   approveDevice,
@@ -40,9 +48,11 @@ import {
   lockVault,
   openAccountStore,
   openVault,
+  pinPeerDevice,
   recoverDevice,
   renewDeviceApproval,
   registerRecoveryKey,
+  rejectDevice,
   renameWorkspace,
   revokePasskey,
   rotate,
@@ -65,6 +75,8 @@ import {
   itemKey,
   rotateVaultWithNewAccessKey,
   setupSyncedVault,
+  signApprovalRequest,
+  signApprovalConfirmation,
   unlockWithAccessKey,
   unwrapAccessKeyWithRecovery,
   verifyBackup,
@@ -73,6 +85,8 @@ import {
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
 import {
+  approvalLifetimeMs,
+  type OobApprovalRequest,
   type DeviceKeyGrant,
   deviceKeyGrantSchema,
   deviceProofSchema,
@@ -209,6 +223,9 @@ it("approves a new pending device with verification code + ECDH grant and reject
   const newDeviceId = crypto.randomUUID();
   const newPair = await generateDeviceKeyPair(newDeviceId);
   let approvedBody: Record<string, unknown> | undefined;
+  let loseResponse = true;
+  let targetStatus: "pending" | "approved" = "pending";
+  let approveCalls = 0;
 
   vi.stubGlobal(
     "fetch",
@@ -220,7 +237,16 @@ it("approves a new pending device with verification code + ECDH grant and reject
       }
       if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
       if (path === `/api/devices/${newDeviceId}/approve`) {
-        approvedBody = jsonBody(init);
+        approveCalls++;
+        const userId = requireValue(useVault.getState().bundle).id;
+        expect((await loadDeviceTrust(currentDb(), userId)).pendingPins).toEqual([
+          devicePin(newPair),
+        ]);
+        const body = jsonBody(init);
+        expect(Boolean(body.renewApproval)).toBe(targetStatus === "approved");
+        targetStatus = "approved";
+        approvedBody = body;
+        if (loseResponse) throw new Error("approval response lost");
         return Response.json({ ok: true });
       }
       if (path === "/api/workspaces") return Response.json([]);
@@ -243,7 +269,32 @@ it("approves a new pending device with verification code + ECDH grant and reject
   await expect(approveDevice(pendingTarget, "AAAA-BBBB-CCCC-DDDD")).rejects.toThrow(
     "承認リクエストがこのアカウントまたは端末と一致しません",
   );
-  await expect(approveDevice(pendingTarget, request)).resolves.toEqual(expect.any(String));
+  const store = currentDb();
+  const userId = requireValue(useVault.getState().bundle).id;
+  const failPin = (key: string) => {
+    if (key === `deviceTrust:${userId}`) throw new Error("pin storage failed");
+  };
+  store.meta.hook("creating", failPin);
+  try {
+    await expect(approveDevice(pendingTarget, request)).rejects.toThrow("pin storage failed");
+    expect(approveCalls).toBe(0);
+  } finally {
+    store.meta.hook("creating").unsubscribe(failPin);
+  }
+  await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
+  expect(approveCalls).toBe(1);
+  expect(targetStatus).toBe("approved");
+  expect(await loadDeviceTrust(store, userId)).toMatchObject({
+    pins: [],
+    pendingPins: [devicePin(newPair)],
+  });
+  await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
+  loseResponse = false;
+  await pinPeerDevice(
+    [userId, newPair.deviceId, newPair.signPublicKey, newPair.encryptPublicKey].join("."),
+  );
+  expect((await loadDeviceTrust(store, userId)).pendingPins).toBeUndefined();
+  expect(approveCalls).toBe(1);
   expect(
     (await loadDeviceTrust(currentDb(), requireValue(useVault.getState().bundle).id)).pins,
   ).toEqual([devicePin(newPair)]);
@@ -263,6 +314,9 @@ it("approves a new pending device with verification code + ECDH grant and reject
       targetEncryptPublicKey: newPair.encryptPublicKey,
     }),
   ).toBe(true);
+  await rememberRevokedDevices(store, userId, [newDeviceId]);
+  await expect(approveDevice(pendingTarget, request)).rejects.toThrow("失効");
+  expect(approveCalls).toBe(1);
 });
 
 it("recovers a pending device after losing all devices and keeps independent passkey sessions on revoke", async () => {
@@ -1126,6 +1180,57 @@ it("stops rotation before wrapping grants when the approved device list differs 
   expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toEqual([dev2]);
 });
 
+it("resolves a failed approval rejected by another device without trusting a hidden recipient", async () => {
+  const dev1 = crypto.randomUUID();
+  const dev2 = crypto.randomUUID();
+  const peer = await generateDeviceKeyPair(dev2);
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(dev1);
+  const cloud = createCloudStub(state);
+  let rejected = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/devices/${dev2}/approve`)
+        return Response.json({ error: "DEVICE_APPROVAL_CONFLICT" }, { status: 409 });
+      if (path === `/api/devices/${dev2}/reject`) {
+        rejected = true;
+        state.devices = state.devices.map((device) =>
+          device.id === dev2 ? { ...device, status: "rejected" } : device,
+        );
+        return Response.json({ ok: true });
+      }
+      return cloud(path, init);
+    }),
+  );
+  const prf = await prfPasskey("registration-response");
+  passkey.authentication.mockResolvedValue(prf.assertion);
+  await createSyncedVault(recovery);
+  const self = deviceRow(
+    dev1,
+    "Dev1",
+    "approved",
+    requireValue(await loadDeviceIdentity(currentDb())),
+  );
+  const target = { ...deviceRow(dev2, "Dev2", "approved", peer), status: "pending" as const };
+  state.devices = [self, target];
+  const request = approvalRequestFor(peer.fingerprint, dev2);
+  await expect(approveDevice(target, request)).rejects.toThrow();
+  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toEqual([]);
+  state.devices = [self];
+  await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
+  state.devices = [self, { ...target, status: "rejected" }];
+  await rejectDevice(dev2, true);
+  expect(rejected).toBe(false);
+  const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
+  expect(trust.pendingPins).toBeUndefined();
+  expect(trust.revoked).toContain(dev2);
+  const vaultId = state.bundle.vaults[0].id;
+  await rotate(vaultId, recovery, await rotationRecipients());
+  expect(state.bundle.passkeyAccess?.keyVersion).toBe(2);
+  expect(state.grants.has(dev2)).toBe(false);
+});
+
 it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and opens Device 2 via grant fallback", async () => {
   const dev1 = crypto.randomUUID();
   const dev2 = crypto.randomUUID();
@@ -1726,3 +1831,221 @@ it.each([false, true])(
     await expect(confirmDeviceApproval(confirmation)).rejects.toThrow("確認済み");
   },
 );
+
+it("rotates after direct pairing resolves an uncertain approval while retaining the peer as a recipient", async () => {
+  const dev1 = crypto.randomUUID();
+  const dev2 = crypto.randomUUID();
+  const peer = await generateDeviceKeyPair(dev2);
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(dev1);
+  vi.stubGlobal("fetch", createCloudStub(state));
+  passkey.authentication.mockResolvedValue((await prfPasskey("registration-response")).assertion);
+  await createSyncedVault(recovery);
+  const self = deviceRow(
+    dev1,
+    "Dev1",
+    "approved",
+    requireValue(await loadDeviceIdentity(currentDb())),
+  );
+  const other = deviceRow(dev2, "Dev2", "approved", peer);
+  state.devices = [self, other];
+  await stageDeviceApprovalPin(currentDb(), state.bundle.id, devicePin(peer));
+  await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
+  await pinPeerDevice([state.bundle.id, dev2, peer.signPublicKey, peer.encryptPublicKey].join("."));
+  const recipients = await rotationRecipients();
+  expect(recipients.recipients.map(({ id }) => id)).toContain(dev2);
+  state.devices = [self];
+  await expect(rotate(state.bundle.vaults[0].id, recovery, recipients)).rejects.toThrow(
+    "配布先が一致しません",
+  );
+  state.devices = [self, other];
+  await rotate(state.bundle.vaults[0].id, recovery, await rotationRecipients());
+  expect(state.grants.get(dev2)?.accessKeyVersion).toBe(2);
+});
+
+it.each(["closed", "expired"] as const)(
+  "does not publish a grant or pin when an OOB request is %s during reauthentication",
+  async (outcome) => {
+    const state = emptyCloudState(crypto.randomUUID());
+    const cloud = createCloudStub(state);
+    const peer = await generateDeviceKeyPair(crypto.randomUUID());
+    const payload = createOobApprovalPayload();
+    const target = {
+      ...deviceRow(peer.deviceId, "peer", "approved", peer),
+      status: "pending" as const,
+    };
+    let request: OobApprovalRequest;
+    let requestMac: string;
+    let approveCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === `/api/devices/approval/${payload.requestId}`)
+          return Response.json({ request, requestMac });
+        if (path === `/api/devices/${peer.deviceId}/approve`) {
+          approveCalls++;
+          return Response.json({ ok: true });
+        }
+        return cloud(path, init);
+      }),
+    );
+    await createSyncedVault(generateRecoveryKey());
+    const issuedAt = Date.now();
+    request = {
+      version: 2,
+      method: "oob",
+      requestId: payload.requestId,
+      userId: state.bundle.id,
+      targetDeviceId: peer.deviceId,
+      targetSignPublicKey: peer.signPublicKey,
+      targetEncryptPublicKey: peer.encryptPublicKey,
+      targetFingerprint: peer.fingerprint,
+      issuedAt,
+      expiresAt: issuedAt + approvalLifetimeMs,
+    };
+    requestMac = await signApprovalRequest(payload.secret, request);
+    receiveApprovalPayload(payload);
+    const assertion = { id: "authentication-response", clientExtensionResults: {} };
+    passkey.authentication.mockClear();
+    passkey.authentication.mockImplementationOnce(async () => {
+      if (outcome === "closed") incomingApproval.clear(payload.requestId);
+      else incomingApproval.limit(payload.requestId, performance.now() - 1);
+      return assertion;
+    });
+    try {
+      await expect(approveDevice(target, payload)).rejects.toThrow("承認リクエスト");
+      expect(passkey.authentication).toHaveBeenCalledOnce();
+      expect(approveCalls).toBe(0);
+      const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
+      expect(trust.pins).toEqual([]);
+      expect(trust.pendingPins).toBeUndefined();
+    } finally {
+      incomingApproval.clear();
+    }
+  },
+);
+
+it("rolls back verified OOB approval when its deadline elapses during pin persistence", async () => {
+  const target = await generateDeviceKeyPair(crypto.randomUUID());
+  const approver = await generateDeviceKeyPair(crypto.randomUUID());
+  const synced = await setupSyncedVault(generateRecoveryKey());
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: synced.vakBytes,
+    userId: synced.bundle.id,
+    approverDeviceId: approver.deviceId,
+    approverSignKey: approver.signPrivateKey,
+    approverSignPublicKey: approver.signPublicKey,
+    targetDeviceId: target.deviceId,
+    targetSignPublicKey: target.signPublicKey,
+    targetEncryptPublicKey: target.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  synced.vakBytes.fill(0);
+  synced.keys.clear();
+  const session = {
+    userId: synced.bundle.id,
+    deviceId: target.deviceId,
+    approved: true,
+    hasGrant: true,
+  };
+  const keys = { bundle: synced.bundle, version: 2 };
+  const payload = createOobApprovalPayload();
+  const issuedAt = Date.now();
+  const request: OobApprovalRequest = {
+    version: 2,
+    method: "oob",
+    requestId: payload.requestId,
+    userId: session.userId,
+    targetDeviceId: target.deviceId,
+    targetSignPublicKey: target.signPublicKey,
+    targetEncryptPublicKey: target.encryptPublicKey,
+    targetFingerprint: target.fingerprint,
+    issuedAt,
+    expiresAt: issuedAt + approvalLifetimeMs,
+  };
+  const pin = devicePin(approver);
+  const receipt = {
+    requestId: request.requestId,
+    grantId: grant.id,
+    bundleVersion: keys.version,
+    approverEncryptPublicKey: pin.encryptPublicKey,
+    confirmationMac: await signApprovalConfirmation(payload.secret, {
+      request,
+      approver: pin,
+      grant,
+      keys,
+    }),
+  };
+  const calls: string[] = [];
+  const handlers = new Map<string, () => Response>([
+    [
+      "/api/auth/login/options",
+      () => Response.json({ challenge: "login-ch", deviceId: target.deviceId }),
+    ],
+    ["/api/auth/login/verify", () => Response.json(session)],
+    ["/api/me", () => Response.json(session)],
+    ["/api/keys", () => Response.json(keys)],
+    [
+      "/api/devices/grant/options",
+      () => Response.json({ challenge: "grant-ch", deviceId: target.deviceId }),
+    ],
+    [
+      "/api/devices/grant/claim",
+      () =>
+        Response.json({
+          grant,
+          approverSignPublicKey: approver.signPublicKey,
+          recoveryPublicKey: null,
+          targetSignPublicKey: target.signPublicKey,
+          targetEncryptPublicKey: target.encryptPublicKey,
+        }),
+    ],
+    [`/api/devices/approval/${request.requestId}/receipt`, () => Response.json(receipt)],
+    ["/api/devices/grant/self", () => Response.json({ ok: true })],
+    ["/api/workspaces", () => Response.json([])],
+  ]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      calls.push(path);
+      return handlers.get(path)?.() ?? syncPullResponse(path, []);
+    }),
+  );
+  const store = await openAccountStore(session.userId);
+  registerAccount(session.userId, "cloud", true);
+  await store.meta.put({ key: "deviceIdentity", value: target });
+  await connect("login");
+  const marker = {
+    ...requireValue(await loadApprovalRequest(store, session)),
+    method: "oob" as const,
+    nonce: payload.requestId,
+  };
+  await persistOobApprovalRequest(store, session, marker);
+  useVault.setState({ approvalRequest: marker });
+  const deadline = performance.now() + approvalLifetimeMs;
+  runtime.setOobApproval({ payload, request, deadline });
+  const clock = vi.spyOn(performance, "now");
+  let reachedPin = false;
+  const expire = (key: string) => {
+    if (key === `deviceTrust:${session.userId}`) {
+      reachedPin = true;
+      clock.mockReturnValue(deadline);
+    }
+  };
+  store.meta.hook("creating", expire);
+  try {
+    await expect(confirmDeviceApproval("")).rejects.toThrow("承認リクエスト");
+    expect(reachedPin).toBe(true);
+    expect(await loadApprovalRequest(store, session)).toEqual(marker);
+    expect(await store.bundle()).toBeUndefined();
+    expect((await loadDeviceTrust(store, session.userId)).pins).toEqual([]);
+    expect(useVault.getState().phase).toBe("locked");
+    expect(calls).not.toContain("/api/devices/grant/self");
+    expect(calls).not.toContain("/api/workspaces");
+    expect(calls.some((path) => path.startsWith("/api/sync"))).toBe(false);
+  } finally {
+    store.meta.hook("creating").unsubscribe(expire);
+    clock.mockRestore();
+    runtime.clearOobApproval();
+  }
+});

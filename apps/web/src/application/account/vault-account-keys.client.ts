@@ -255,11 +255,17 @@ export class VaultAccountKeys {
           if (approval.request.userId !== bundle.id)
             throw new Error("アカウントと鍵が一致しません");
           await this.assertApprovalSession(store, approval.request);
-          await consumeApprovalRequest(store, approval.request, approval.pin);
+          await consumeApprovalRequest(
+            store,
+            approval.request,
+            approval.pin,
+            approval.assertCurrent,
+          );
         }
         await store.meta.put({ key: "bundle", value: bundle });
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
         await store.meta.delete("pendingKeys");
+        approval?.assertCurrent?.();
       });
       return publishCommittedKeyBundle({
         runtime: this.runtime,

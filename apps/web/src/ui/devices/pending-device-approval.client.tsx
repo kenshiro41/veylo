@@ -7,6 +7,7 @@ import {
   renewDeviceApproval,
   useVault,
 } from "@/application/vault.client";
+import { OobApprovalRequest } from "@/ui/devices/oob-approval-request.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -17,11 +18,10 @@ import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
 
 function usePendingDeviceApproval() {
-  const session = useVault((state) => state.session);
   const request = useVault((state) => state.approvalRequest);
   const [confirmation, setConfirmation] = useState("");
   const { busy, message, perform } = useAsyncAction();
-  const token = request ? formatApprovalRequest(request) : "";
+  const token = request && request.method !== "oob" ? formatApprovalRequest(request) : "";
   const copy = () =>
     perform(
       () => navigator.clipboard.writeText(`${location.origin}/${deviceApprovalHashPrefix}${token}`),
@@ -34,11 +34,11 @@ function usePendingDeviceApproval() {
   };
   const changeConfirmation = (event: ChangeEvent<HTMLTextAreaElement>) =>
     setConfirmation(event.target.value);
-  return { session, confirmation, changeConfirmation, token, busy, message, copy, renew, submit };
+  return { confirmation, changeConfirmation, token, busy, message, copy, renew, submit };
 }
 
-export function PendingDeviceApproval() {
-  const { session, confirmation, changeConfirmation, token, busy, message, copy, renew, submit } =
+function ManualDeviceApproval() {
+  const { confirmation, changeConfirmation, token, busy, message, copy, renew, submit } =
     usePendingDeviceApproval();
   return (
     <>
@@ -73,6 +73,24 @@ export function PendingDeviceApproval() {
           <Button label="承認リンクを作り直す" onClick={renew} busy={busy} disabled={!token} />
         </div>
       </form>
+    </>
+  );
+}
+
+function SwitchToManualApproval() {
+  const { busy, renew } = usePendingDeviceApproval();
+  return <Button label="手動の承認情報に切り替える" busy={busy} onClick={renew} />;
+}
+
+export function PendingDeviceApproval() {
+  const session = useVault((state) => state.session);
+  const request = useVault((state) => state.approvalRequest);
+  return (
+    <>
+      <OobApprovalRequest />
+      <Disclosure summary="手動で承認する">
+        {request?.method === "oob" ? <SwitchToManualApproval /> : <ManualDeviceApproval />}
+      </Disclosure>
       {session?.hasRecoveryKey && !session.approved && <PendingDeviceRecovery />}
     </>
   );

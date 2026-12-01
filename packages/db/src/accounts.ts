@@ -11,6 +11,7 @@ import {
   passkeys,
   challenges,
   deviceKeyGrants,
+  deviceApprovalRequests,
   workspaceInvitations,
 } from "./schema";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
@@ -167,6 +168,7 @@ export class D1AccountRepository extends D1PasskeyRepository {
     const now = Date.now();
     return this.db.batch([
       this.db.delete(challenges).where(lte(challenges.expiresAt, now)),
+      this.db.delete(deviceApprovalRequests).where(lte(deviceApprovalRequests.expiresAt, now)),
       this.db.delete(sessions).where(lte(sessions.expiresAt, now)),
       this.db.delete(workspaceInvitations).where(lte(workspaceInvitations.expiresAt, now)),
     ]);

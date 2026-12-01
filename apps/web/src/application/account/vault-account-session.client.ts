@@ -6,6 +6,7 @@ import {
 } from "@/application/account/passkeys.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { VaultAccountLogout } from "@/application/account/vault-account-logout.client";
+import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
   type ApprovalRequest,
@@ -56,11 +57,10 @@ export class VaultAccountSession {
   ) {
     const previous = useVault.getState().session;
     this.runtime.sessionGeneration++;
+    this.runtime.clearOobApproval();
     this.runtime.approvalCheck = undefined;
-    if (
-      previous &&
-      (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
-    ) {
+    if (deviceScopeChanged(previous, session)) {
+      incomingApproval.clear();
       this.actions().resetSyncQueue();
     }
     set({
@@ -112,20 +112,16 @@ export class VaultAccountSession {
       deviceFingerprint,
       approvalRequest: previousRequest,
     } = useVault.getState();
-    if (
-      previous &&
-      (previous.userId !== session.userId || previous.deviceId !== session.deviceId)
-    ) {
+    if (deviceScopeChanged(previous, session)) {
+      this.runtime.clearOobApproval();
+      incomingApproval.clear();
       this.clearPendingPasskey();
       this.actions().resetSyncQueue();
     }
+    const requestChanged = previousRequest?.nonce !== approvalRequest?.nonce;
+    if (requestChanged) this.runtime.clearOobApproval();
     const updatedSession = sessionChanged(previous, session);
-    if (
-      !updatedSession &&
-      fp === deviceFingerprint &&
-      previousRequest?.nonce === approvalRequest?.nonce
-    )
-      return;
+    if (!updatedSession && fp === deviceFingerprint && !requestChanged) return;
     set({
       session: updatedSession ? session : previous,
       accountId: session.userId,
@@ -359,7 +355,9 @@ export class VaultAccountSession {
   };
 
   clearCloudSession = (approvalNotice?: string) => {
+    incomingApproval.clear();
     this.runtime.sessionGeneration++;
+    this.runtime.clearOobApproval();
     this.runtime.approvalCheck = undefined;
     this.clearPendingPasskey();
     this.actions().resetSyncQueue();
@@ -387,6 +385,12 @@ export class VaultAccountSession {
 function sessionEnvelopeKey(session: Session) {
   const envelope = session.encryptedDisplayName;
   return envelope ? `${envelope.iv}:${envelope.data}` : "";
+}
+
+function deviceScopeChanged(previous: Session | null, next: Session) {
+  return (
+    previous !== null && (previous.userId !== next.userId || previous.deviceId !== next.deviceId)
+  );
 }
 
 function sessionChanged(previous: Session | null, next: Session) {

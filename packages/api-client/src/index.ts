@@ -6,6 +6,10 @@ import {
   accountPasskeysSchema,
   attachmentSchema,
   deviceChallengeSchema,
+  oobApprovalOptionsSchema,
+  oobApprovalRecordSchema,
+  oobApprovalReceiptSchema,
+  type OobApprovalRegistration,
   deviceGrantClaimResponseSchema,
   deviceRecoverResponseSchema,
   deviceSchema,
@@ -158,6 +162,23 @@ export const api = {
       },
       revoke: async (id: string) => {
         await request(`/devices/${id}/revoke`, {});
+      },
+      approval: {
+        options: async () =>
+          v.parse(oobApprovalOptionsSchema, await request("/devices/approval/options", {})),
+        register: async (body: OobApprovalRegistration) => {
+          await request("/devices/approval/register", body);
+        },
+        cancel: async (body: {
+          requestId: string;
+          deviceProof: OobApprovalRegistration["deviceProof"];
+        }) => {
+          await request("/devices/approval/cancel", body);
+        },
+        read: async (requestId: string) =>
+          v.parse(oobApprovalRecordSchema, await get(`/devices/approval/${requestId}`)),
+        receipt: async (requestId: string) =>
+          v.parse(oobApprovalReceiptSchema, await get(`/devices/approval/${requestId}/receipt`)),
       },
       grant: {
         options: async () =>

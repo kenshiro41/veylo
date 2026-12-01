@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
-import { type DeviceKeyGrant } from "@veylo/shared";
+import { type DeviceKeyGrant, type OobApprovalCommit } from "@veylo/shared";
+import { approvalRequestGuard, D1ApprovalRequestRepository } from "./device-approval-requests";
 import { deviceRoomSession, hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
-import { D1VaultRepository } from "./vaults";
 
 function grantMatchesApproval(
   grant: DeviceKeyGrant,
@@ -27,7 +27,7 @@ function recoverGrantMatches(grant: DeviceKeyGrant | undefined, deviceId: string
   );
 }
 
-export class D1DeviceRepository extends D1VaultRepository {
+export class D1DeviceRepository extends D1ApprovalRequestRepository {
   deviceByTokenHash(hash: string) {
     return this.db.select().from(devices).where(eq(devices.tokenHash, hash)).get();
   }
@@ -103,6 +103,7 @@ export class D1DeviceRepository extends D1VaultRepository {
       expectedAccessKeyVersion: number;
       renewApproval?: boolean;
       grant: DeviceKeyGrant;
+      oob?: OobApprovalCommit;
     },
   ) {
     if (
@@ -138,12 +139,22 @@ export class D1DeviceRepository extends D1VaultRepository {
           this.authorized(userId),
           sql`exists (select 1 from devices a where a.id = ${input.approverDeviceId} and a.user_id = ${userId} and a.status = 'approved')`,
           approverSessionGuard,
+          approvalRequestGuard(userId, targetDeviceId, input),
           sql`exists (select 1 from users u where u.id = ${userId} and u.access_key_version = ${input.expectedAccessKeyVersion})`,
         ),
       );
+    const grantStmt = this.grantInsertStatement(userId, input.grant, sql`changes() = 1`);
     const [updated] = await this.db.batch([
       updateStmt,
-      this.grantInsertStatement(userId, input.grant, sql`changes() = 1`),
+      grantStmt,
+      ...(input.oob
+        ? [
+            this.approvalReceiptStatement(userId, targetDeviceId, {
+              ...input.oob,
+              grantId: input.grant.id,
+            }),
+          ]
+        : []),
     ]);
     if (updated.meta.changes === 0) {
       await this.assertAuthorized(userId);

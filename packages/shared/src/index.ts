@@ -23,6 +23,7 @@ import {
 } from "./validation";
 export * from "./primitives";
 export * from "./device-auth";
+export * from "./device-approval";
 export const kdfSchema = checkedObject({
   algorithm: v.literal("argon2id"),
   salt: b64,

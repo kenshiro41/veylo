@@ -4,7 +4,10 @@ import {
   reauthenticate,
   withSessionChange,
 } from "@/application/account/passkeys.client";
-import { formatApprovalConfirmation } from "@/application/devices/device-approval.client";
+import {
+  approvalConfirmation,
+  type OobAuthorization,
+} from "@/application/devices/device-approval.client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,
@@ -14,15 +17,20 @@ import {
   registerVerifiedRecoveryPublicKey,
   storeSelfDeviceGrant,
 } from "@/application/devices/device-identity.client";
+import { verifyOobTarget } from "@/application/devices/device-oob.client";
 import {
   type ApprovalRequest,
   type DevicePin,
   checkDevicePin,
+  commitDeviceApprovalPin,
   devicePin,
   loadDeviceTrust,
   parseApprovalRequest,
+  parsePeerDevicePin,
+  rejectDeviceApprovalPin,
   rememberRevokedDevices,
   saveDevicePin,
+  stageDeviceApprovalPin,
 } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -35,9 +43,8 @@ import {
 } from "@veylo/crypto";
 import {
   type Device,
+  type OobApprovalPayload,
   deviceRecoveryTranscript,
-  devicePublicKeySchema,
-  idSchema,
   keyResponseSchema,
   requireValue,
 } from "@veylo/shared";
@@ -51,7 +58,7 @@ export class VaultDevices {
 
   approveDevice = async (
     target: Pick<Device, "id" | "status" | "signPublicKey" | "encryptPublicKey" | "keyFingerprint">,
-    input: string,
+    input: string | OobApprovalPayload,
   ) => {
     const store = this.runtime.requireStore();
     const { session, approvalRequest, phase, bundle } = useVault.getState();
@@ -59,7 +66,8 @@ export class VaultDevices {
       throw new Error("承認済みの端末で保管庫を開いてください");
     if (!bundle?.passkeyAccess)
       throw new Error("パスキー解除へ移行してから新しい端末を承認してください");
-    const { request, pin } = await this.verifiedApprovalTarget({
+    const epoch = this.runtime.lockGeneration;
+    const { request, pin, oob } = await this.verifiedApprovalTarget({
       store,
       userId: session.userId,
       target,
@@ -67,19 +75,25 @@ export class VaultDevices {
     });
     if (pin.id === session.deviceId) throw new Error("この端末は既に承認されています");
     await reauthenticate(store);
-    return this.sendSignedApproval({ store, session, status: target.status, request, target: pin });
+    this.actions().assertNotLocked(epoch);
+    oob?.assertOwned();
+    return this.sendSignedApproval({
+      store,
+      session,
+      status: target.status,
+      request,
+      target: pin,
+      oob,
+    });
   };
 
   private async verifiedApprovalTarget(params: {
     store: LocalStore;
     userId: string;
     target: Pick<Device, "id" | "signPublicKey" | "encryptPublicKey" | "keyFingerprint">;
-    input: string;
+    input: string | OobApprovalPayload;
   }) {
     const { store, userId, target, input } = params;
-    const request = parseApprovalRequest(input);
-    if (!request || request.userId !== userId || request.deviceId !== target.id)
-      throw new Error("承認リクエストがこのアカウントまたは端末と一致しません");
     if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey)
       throw new Error("承認対象端末の公開鍵が登録されていません");
     const pin = {
@@ -93,10 +107,23 @@ export class VaultDevices {
       pin.signPublicKey,
       pin.encryptPublicKey,
     );
-    if (computed !== pin.keyFingerprint || computed !== request.fingerprint)
+    if (computed !== pin.keyFingerprint)
+      throw new Error("承認対象端末の公開鍵と確認コードが一致しません");
+    if (typeof input !== "string") {
+      const oob = await verifyOobTarget({ store, userId, pin, payload: input });
+      return {
+        request: { userId, deviceId: pin.id, fingerprint: computed, nonce: oob.request.requestId },
+        pin,
+        oob,
+      };
+    }
+    const request = parseApprovalRequest(input);
+    if (!request || request.userId !== userId || request.deviceId !== target.id)
+      throw new Error("承認リクエストがこのアカウントまたは端末と一致しません");
+    if (computed !== request.fingerprint)
       throw new Error("承認対象端末の公開鍵と確認コードが一致しません");
     await checkDevicePin(store, userId, pin);
-    return { request, pin };
+    return { request, pin, oob: undefined };
   }
 
   private async approvalKeys(
@@ -125,14 +152,24 @@ export class VaultDevices {
     status: Device["status"];
     request: ApprovalRequest;
     target: DevicePin;
+    oob?: OobAuthorization;
   }) {
-    const { store, session, status, request, target } = params;
+    const { store, session, status, request, target, oob } = params;
     const { sealedVak } = this.runtime;
     const { phase, session: current } = useVault.getState();
     if (!sealedVak || phase !== "open" || current !== session)
       throw new Error("承認済みの端末で保管庫を開いてください");
     const { approver, keys } = await this.approvalKeys(store, session, sealedVak.keyVersion);
     const accessKeyVersion = sealedVak.keyVersion;
+    const assertCurrent = () => {
+      if (
+        this.runtime.sealedVak !== sealedVak ||
+        useVault.getState().session !== session ||
+        this.runtime.store !== store
+      )
+        throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
+      oob?.assertOwned();
+    };
     const vakBytes = await openRuntimeVak(sealedVak);
     try {
       const grant = await wrapVaultAccessKeyForDevice({
@@ -146,23 +183,28 @@ export class VaultDevices {
         targetEncryptPublicKey: target.encryptPublicKey,
         accessKeyVersion,
       });
-      const confirmation = await formatApprovalConfirmation(
+      const { confirmation, receipt } = await approvalConfirmation({
         request,
-        devicePin(approver),
+        approver: devicePin(approver),
         grant,
         keys,
-      );
-      if (this.runtime.sealedVak !== sealedVak || useVault.getState().session !== session)
-        throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
+        oob,
+      });
+      assertCurrent();
+      // Persist the directly authenticated target before publishing its signed grant.
+      // A committed approval can outlive a lost HTTP response or this browser.
+      await stageDeviceApprovalPin(store, session.userId, target, assertCurrent);
       const { revoked } = await checkDevicePin(store, session.userId, target);
       if (revoked.includes(approver.deviceId)) throw new Error("この端末は失効済みです");
+      assertCurrent();
       await api.v1.devices.approve(target.id, {
         targetKeyFingerprint: target.keyFingerprint,
         expectedAccessKeyVersion: accessKeyVersion,
         ...(status === "approved" ? { renewApproval: true } : {}),
         grant,
+        ...(receipt ? { oob: receipt } : {}),
       });
-      await saveDevicePin(store, session.userId, target);
+      await commitDeviceApprovalPin(store, session.userId, target);
       return confirmation;
     } finally {
       vakBytes.fill(0);
@@ -192,26 +234,36 @@ export class VaultDevices {
   pinPeerDevice = async (input: string) => {
     const store = this.runtime.requireStore();
     const { session } = await this.pairingIdentity(store);
-    const parts = input.trim().split(".");
-    const [userId, id, signPublicKey, encryptPublicKey] = parts;
-    if (
-      parts.length !== 4 ||
-      userId !== session.userId ||
-      id === session.deviceId ||
-      !v.safeParse(idSchema, id).success ||
-      !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
-      !v.safeParse(devicePublicKeySchema, encryptPublicKey).success
-    )
-      throw new Error("照合情報がこのアカウントの別端末と一致しません");
-    const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
-    if (useVault.getState().session !== session)
+    const epoch = this.runtime.lockGeneration;
+    const pin = await parsePeerDevicePin(input, session);
+    await reauthenticate(store);
+    this.actions().assertNotLocked(epoch);
+    if (this.runtime.store !== store || useVault.getState().session !== session)
       throw new Error("セッションが変更されました。もう一度照合してください");
-    await saveDevicePin(store, userId, { id, signPublicKey, encryptPublicKey, keyFingerprint });
+    await saveDevicePin(store, session.userId, pin, true);
   };
 
-  rejectDevice = async (deviceId: string) => {
-    await reauthenticate(this.runtime.store);
-    await api.v1.devices.reject(deviceId);
+  rejectDevice = async (deviceId: string, locallyRejected = false) => {
+    const store = this.runtime.requireStore();
+    const session = requireValue(useVault.getState().session);
+    const epoch = this.runtime.lockGeneration;
+    await reauthenticate(store);
+    this.actions().assertNotLocked(epoch);
+    if (this.runtime.store !== store || useVault.getState().session !== session)
+      throw new Error("セッションが変更されました");
+    const uncertain = await rejectDeviceApprovalPin(
+      store,
+      session.userId,
+      deviceId,
+      locallyRejected,
+    );
+    if (this.runtime.store !== store || useVault.getState().session !== session)
+      throw new Error("セッションが変更されました");
+    if (uncertain)
+      useVault.setState({
+        revocationRotation: { userId: session.userId, deviceId: session.deviceId },
+      });
+    if (!locallyRejected) await api.v1.devices.reject(deviceId);
   };
 
   revokeDevice = async (deviceId: string) => {
@@ -311,11 +363,13 @@ export class VaultDevices {
     });
     await this.actions().refreshSession();
     if (revokeOtherDevices) {
-      const { pins } = await loadDeviceTrust(store, session.userId);
+      const { pins, pendingPins } = await loadDeviceTrust(store, session.userId);
       await rememberRevokedDevices(
         store,
         session.userId,
-        pins.map(({ id }) => id).filter((id) => id !== recoveredDeviceId),
+        [...pins, ...(pendingPins ?? [])]
+          .map(({ id }) => id)
+          .filter((id) => id !== recoveredDeviceId),
       );
     }
     this.runtime.lockChannel?.postMessage("session");

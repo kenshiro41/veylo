@@ -32,6 +32,7 @@ export class VaultAccount {
   verifyMaster: VaultAccountKeys["verifyMaster"];
   requireKeyChangeCloud: VaultAccountKeys["requireKeyChangeCloud"];
   renewDeviceApproval: VaultAccountApproval["renewDeviceApproval"];
+  startOobApproval: VaultAccountApproval["startOobApproval"];
   confirmDeviceApproval: VaultAccountApproval["confirmDeviceApproval"];
   checkApproval: VaultAccountApproval["checkApproval"];
   handlePendingApprovalOutcome: VaultAccountApproval["handlePendingApprovalOutcome"];
@@ -76,6 +77,7 @@ export class VaultAccount {
     this.verifyMaster = keys.verifyMaster;
     this.requireKeyChangeCloud = keys.requireKeyChangeCloud;
     this.renewDeviceApproval = approval.renewDeviceApproval;
+    this.startOobApproval = approval.startOobApproval;
     this.confirmDeviceApproval = approval.confirmDeviceApproval;
     this.checkApproval = approval.checkApproval;
     this.handlePendingApprovalOutcome = approval.handlePendingApprovalOutcome;

@@ -59,6 +59,7 @@ export const approvalRequestSchema = checkedObject({
   deviceId: idSchema,
   fingerprint: fingerprintSchema,
   nonce: fingerprintSchema,
+  method: v.optional(v.literal("oob")),
 });
 
 const devicePinSchema = checkedObject({
@@ -70,6 +71,7 @@ const devicePinSchema = checkedObject({
 
 export const deviceTrustSchema = checkedObject({
   pins: v.array(devicePinSchema),
+  pendingPins: v.optional(v.array(devicePinSchema)),
   revoked: v.array(idSchema),
 });
 
@@ -84,6 +86,7 @@ const deviceProofPurposeSchema = v.picklist([
   "login",
   "reauth",
   "device-grant",
+  "device-approval-request",
   "device-recover",
   "device-enroll",
   "register-recovery",
