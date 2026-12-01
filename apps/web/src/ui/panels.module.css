@@ -35,7 +35,7 @@
 
 .conflictPreview {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
@@ -44,8 +44,8 @@
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-md);
   padding: var(--space-3);
-  overflow: hidden;
-  font-size: var(--text-xs);
+  min-width: 0;
+  font-size: var(--text-sm);
 }
 
 .conflictPane strong {
@@ -53,12 +53,80 @@
   font-weight: 500;
 }
 
-.conflictPane pre {
-  white-space: pre-wrap;
-  max-height: 150px;
-  overflow: auto;
+.pagePreview {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.previewMetadata {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
   font-size: var(--text-xs);
-  margin: var(--space-2) 0 0;
+  color: var(--muted);
+}
+
+.previewMetadata dd {
+  margin: 0;
+}
+
+.previewBody {
+  padding: var(--space-3) 0;
+  border-top: var(--border-width) solid var(--line);
+  white-space: pre-wrap;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.previewBlock + .previewBlock {
+  margin-top: var(--space-2);
+}
+
+.previewHeading {
+  font-weight: 600;
+}
+
+.nestedBlocks {
+  padding-inline-start: var(--space-4);
+}
+
+.previewBody pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: var(--space-2);
+  background: var(--wash);
+}
+
+.previewBody ul,
+.previewBody ol {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+.previewBody table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.previewBody td,
+.previewBody th {
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--line);
+  text-align: start;
+}
+
+.attachmentPreview {
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--line);
+}
+
+.historyRow button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 @media (max-width: 600px) {

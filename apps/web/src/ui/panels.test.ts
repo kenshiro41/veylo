@@ -34,7 +34,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
-  useVault.reset();
+  useVault.reset({ phase: "open" });
   mocks.history.mockReset();
   mocks.conflicts.mockReset();
   mocks.resolve.mockReset();
@@ -89,6 +89,8 @@ it("auto-closes ConflictsDialog after resolving the last conflict and shows empt
     localItem: { ...item, title: "Local Title" },
     remoteItem: { ...item, title: "Remote Title" },
     version: 2,
+    local: { revisionId: "local", deleted: false },
+    remote: { revisionId: "remote", deleted: false },
   };
   mocks.conflicts.mockResolvedValueOnce([conflict]).mockResolvedValueOnce([]);
   mocks.resolve.mockResolvedValueOnce(undefined);
@@ -239,4 +241,32 @@ it("ignores delayed stale history responses and rejections after StrictMode effe
   await Promise.resolve();
   await expect.element(page.getByText("Fresh C")).toBeVisible();
   expect(mocks.report).not.toHaveBeenCalled();
+});
+
+it("previews the selected revision without saving, then restores exactly that revision", async () => {
+  const item = createItem();
+  const previous = { ...item, title: "Previous", blocks: [{ type: "paragraph", content: "Long " + "x".repeat(1200) + " END" }] };
+  useVault.setState({ items: [item], selected: item.id });
+  mocks.history.mockResolvedValue({ items: [{ id: "previous", date: 100, item: previous }], nextCursor: null, hasMore: false, reset: false });
+  mocks.save.mockResolvedValue(undefined);
+  const close = vi.fn();
+  flushSync(() => root.render(createElement(Panels, { panel: "history", close, open: vi.fn() })));
+  await page.getByRole("button", { name: /Previous.*内容を確認/ }).click();
+  const preview = page.getByRole("region", { name: "本文" });
+  await expect.element(preview).toHaveTextContent(/END/);
+  expect(mocks.save).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "この版を復元" }).click();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(mocks.save).toHaveBeenCalledWith(previous);
+});
+
+it("removes preview when the vault locks", async () => {
+  const item = createItem();
+  useVault.setState({ items: [item], selected: item.id });
+  mocks.history.mockResolvedValue({ items: [{ id: "secret", date: 100, item: { ...item, title: "Secret revision" } }], nextCursor: null, hasMore: false, reset: false });
+  flushSync(() => root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })));
+  await page.getByRole("button", { name: /Secret revision.*内容を確認/ }).click();
+  await expect.element(page.getByRole("region", { name: "本文" })).toBeVisible();
+  useVault.setState({ phase: "locked" });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });

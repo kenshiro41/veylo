@@ -59,6 +59,9 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   await page.getByLabel("ページを検索", { exact: true }).fill("");
   await page.getByRole("button", { name: "変更履歴", exact: true }).click();
   await expect(page.getByTestId("history-list")).toContainText("子ページ");
+  await page.getByRole("button", { name: /子ページ.*内容を確認/ }).first().click();
+  await expect(page.getByRole("region", { name: "本文" })).toBeVisible();
+  expect(apiRequests).toEqual([]);
   const persisted = await page.evaluate(
     async () =>
       new Promise<string>((resolve, reject) => {
