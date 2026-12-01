@@ -9,24 +9,148 @@ Veylo のシステム境界、モジュール責務、永続化設計、同期�
 
 ## 実行境界とレイヤー構成
 
+### システム全体構成とゼロ知識信頼境界
+
+Veylo はクライアント側で暗号化・復号・CRDT 統合を完結させるゼロ知識構成です。平文のメモ・鍵・検索インデックスは解除中のブラウザメモリのみに存在し、ローカル永続ストア（IndexedDB）および Cloudflare Edge 側（Worker / Durable Object / D1 / R2）には暗号文と非機密メタデータのみを保持します。
+
 ```mermaid
-flowchart LR
-  UI[React 19 / Ariakit / BlockNote] --> APP[Application: vault.client]
-  APP --> CORE[Domain: Item / 階層ルール]
-  APP --> CRYPTO[Web Crypto / VAK / Passkey PRF]
-  APP --> LOCAL[Dexie: 暗号文 / outbox / 履歴]
-  APP --> SYNC[同期制御]
-  SYNC --> HTTP[API client / Valibot]
-  HTTP --> HONO[Hono / 認証 / 端末認可]
-  APP --> CRDT[ページごとの Y.Doc / BlockNote XML]
-  SYNC --> WS[暗号文の WebSocket]
-  WS --> ROOM[PageRoom Durable Object / Hibernation]
-  HONO --> ROOM
-  ROOM --> REPO
-  HONO --> REPO[D1 Repositories]
-  REPO --> D1[Drizzle / D1]
-  HONO --> R2[R2: 暗号化添付]
-  START[TanStack Start: Router / 公開 SSR シェル] --> UI
+flowchart TB
+  subgraph CLIENT["クライアント（ブラウザ / 信頼領域・平文はメモリのみ）"]
+    direction TB
+    subgraph SHELL["公開シェル・PWA 層"]
+      START["TanStack Start<br/>公開 SSR シェル / Router<br/>（保管庫ルートは ssr: false）"]
+      SW["Service Worker (sw.js)<br/>公開 HTML シェル・静的アセットのみキャッシュ<br/>（/api・復号データは対象外）"]
+    end
+
+    subgraph PRES["Presentation 層 (apps/web/src/ui)"]
+      UI["React 19 / Ariakit / CSS Modules<br/>TanStack Store"]
+      EDITOR["BlockNote エディタ<br/>（解除後に遅延ロード）"]
+    end
+
+    subgraph APPL["Application 層 (apps/web/src/application, packages/sync)"]
+      VAULT["vault.client（公開窓口）<br/>VaultLifecycle / VaultAccount<br/>Backup / Notion Import"]
+      SYNC["VaultSync / VaultStream / PageSocket<br/>Web Locks 排他制御 / 同期直列化"]
+    end
+
+    subgraph DOM["Domain・CRDT・Crypto 層"]
+      CORE["@veylo/core<br/>Item / 階層・並び順・循環投影ルール"]
+      CRDT["Yjs (ページ単位 Y.Doc / Y.XmlFragment)<br/>自己完結スナップショット"]
+      CRYPTO["@veylo/crypto (Web Crypto API)<br/>AES-256-GCM + AAD / bounded deflate<br/>Passkey PRF HKDF / VAK・VMK (extractable: false)"]
+    end
+
+    subgraph LSTORE["ローカル永続ストア（平文保存なし）"]
+      IDB["IndexedDB (Dexie)<br/>veylo-account-&lt;accountId&gt;<br/>暗号文 / outbox / 履歴 / 競合 / 添付 / 鍵束"]
+      LS["localStorage<br/>veylo-accounts-v1（非機密レジストリ）<br/>サイドバー幅・自動ロック等の UI 設定"]
+    end
+
+    START --> UI
+    SW -. 静的アセット配信 .-> START
+    UI <--> EDITOR
+    UI --> VAULT
+    EDITOR --> CRDT
+    VAULT --> CORE
+    VAULT --> CRDT
+    VAULT --> CRYPTO
+    VAULT --> SYNC
+    VAULT --> IDB
+    VAULT --> LS
+    SYNC --> CRYPTO
+    SYNC --> IDB
+  end
+
+  subgraph EXT["外部サービス（クライアント直接通信）"]
+    TURNSTILE["Cloudflare Turnstile<br/>（未認証登録・ログイン・匿名 API 保護）"]
+    POSTHOG["PostHog<br/>（本番限定・許可リスト方式サニタイズ例外監視）"]
+  end
+
+  subgraph EDGE["Cloudflare Edge（非信頼領域・暗号文とメタデータのみ）"]
+    direction TB
+    subgraph WORKER["単一 Cloudflare Worker (apps/web/src/server.ts)"]
+      ENTRY["Worker Entry (fetch / scheduled)<br/>公開シェル配信 + CSP nonce / セキュリティヘッダー<br/>Cron (0 * * * *): 期限切れ認証データ削除"]
+      HONO["@veylo/api (Hono)<br/>/api/* 認証・端末認可・鍵束・同期・添付<br/>Rate Limit: 一般 300/分・認証 20/分"]
+      ENTRY -- "/api/*" --> HONO
+    end
+
+    DO["PageRoom Durable Object (Hibernation)<br/>personal:&lt;userId&gt; / workspace:&lt;workspaceId&gt;<br/>選択購読 WebSocket・セッション再認可"]
+
+    subgraph REPO["Repository 層 (@veylo/db / Drizzle ORM)"]
+      ITEM_REPO["D1ItemRepository<br/>単一文 CAS / 差分取得 / 一覧変更検出"]
+      ACC_REPO["D1AccountRepository<br/>アカウント・Passkey・端末・鍵束・招待"]
+    end
+
+    D1[("Cloudflare D1 (SQLite: veylo-db)<br/>暗号文・同期イベント・鍵束・端末・権限")]
+    R2[("Cloudflare R2 (veylo-files)<br/>userId/attachmentId<br/>暗号化添付バイナリ")]
+
+    HONO --> DO
+    HONO --> ITEM_REPO
+    HONO --> ACC_REPO
+    HONO --> R2
+    DO --> ITEM_REPO
+    DO --> ACC_REPO
+    ENTRY -. Cron 掃除 .-> ACC_REPO
+    ITEM_REPO --> D1
+    ACC_REPO --> D1
+  end
+
+  SYNC -- "HTTP JSON (Valibot 検証 / SameSite=Strict Cookie)" --> HONO
+  SYNC <-->|"選択購読 WebSocket (暗号文 / 通知)"| DO
+  VAULT -- "暗号化添付 PUT/GET" --> HONO
+  UI -. チャレンジ検証 .-> TURNSTILE
+  VAULT -. 固定コード例外のみ .-> POSTHOG
+```
+
+### モノレポ構成とパッケージ依存関係
+
+Bun ワークスペース上の `apps/*` と `packages/*` は一方向の依存関係を保ちます。公開時は `apps/web` が `apps/api` を同一 Worker へバンドルすることで、別オリジン転送を避けつつ同一オリジン Cookie と D1 トランザクションを共有します。
+
+```mermaid
+flowchart TD
+  subgraph APPS["アプリケーション (apps/)"]
+    WEB["@veylo/web<br/>TanStack Start / React 19 / UI / Application<br/>Worker Entry (server.ts)"]
+    API["@veylo/api<br/>Hono REST API / PageRoom DO / Cron"]
+  end
+
+  subgraph SYNC_LAYER["同期・通信・永続化 (packages/)"]
+    PSYNC["@veylo/sync<br/>withSyncLock / outbox 集約 / ACK 照合 / pull 適用"]
+    APICLI["@veylo/api-client<br/>型付き HTTP クライアント / リトライ・タイムアウト"]
+    STORAGE["@veylo/storage<br/>Dexie (IndexedDB) アカウント別ストア / 移行"]
+    DB["@veylo/db<br/>Drizzle スキーマ / D1 Repositories / マイグレーション"]
+  end
+
+  subgraph DOMAIN_LAYER["ドメイン・暗号・認証 (packages/)"]
+    CORE["@veylo/core<br/>Item / ページ階層・並び順 / Repository 契約"]
+    CRYPTO["@veylo/crypto<br/>Web Crypto / VAK・VMK / DeviceKeyGrant / 圧縮"]
+    AUTH["@veylo/auth<br/>トークンハッシュ / 認証ヘルパー"]
+  end
+
+  subgraph BASE_LAYER["共有基盤 (packages/)"]
+    SHARED["@veylo/shared<br/>バージョン付き転送型 / Valibot 実行時検証スキーマ"]
+  end
+
+  WEB -- "同一 Worker バンドル" --> API
+  WEB --> PSYNC
+  WEB --> APICLI
+  WEB --> STORAGE
+  WEB --> CORE
+  WEB --> CRYPTO
+  WEB --> SHARED
+
+  API --> AUTH
+  API --> CRYPTO
+  API --> DB
+  API --> SHARED
+
+  PSYNC --> APICLI
+  PSYNC --> STORAGE
+  PSYNC --> SHARED
+
+  DB --> CORE
+  DB --> SHARED
+
+  APICLI --> SHARED
+  STORAGE --> SHARED
+  CORE --> SHARED
+  CRYPTO --> SHARED
 ```
 
 ### レイヤー責務とディレクトリ配置
@@ -77,7 +201,118 @@ flowchart LR
 - **フォーム所有と非同期操作**: バックアップ・鍵更新の各フォームは入力を独自に所有し、タブ離脱時に破棄します。`useAsyncAction` が送信中・結果表示・重複送信抑止・画面離脱後の成功表示と完了処理の抑止を担い、開始済み操作の失敗は画面を閉じていても共有エラー通知へ届けます。ワークスペース所属ダイアログは切り替え時に状態を作り直し、保管庫全体の復元画面は復元完了まで維持します。同期件数と接続表示はそれぞれ小さな表示コンポーネントのみでストアを購読します。
 - **失敗伝播とロック優先**: 初期化では認証なし・ネットワーク断のみローカル利用として扱い、それ以外の異常は通知します。同期失敗は呼び出し元へ返し、定期処理・WebSocket 通知では `syncInBackground` が失敗を受けて再試行表示・必要なエラー通知へ変換します。書き込み列の回復用 `catch` は呼び出し元へ返す元の Promise を置き換えません。ロックは保存失敗で鍵の破棄が妨げられないよう継続します。
 
+### ゼロ知識暗号の鍵階層と保護境界
+
+すべての暗号化・ラップは AES-256-GCM（12-byte IV・128-bit タグ・用途別 AAD 束縛）で行います。鍵ローテーション経路・トラストアンカー・脅威モデルの詳細は [SECURITY.md](SECURITY.md) を参照してください。
+
+```mermaid
+flowchart TD
+  subgraph UNLOCK["解除・認証起点（クライアント内のみ）"]
+    PRF["WebAuthn Passkey PRF (32B)<br/>→ HKDF-SHA-256 で KEK 導出"]
+    REC["復旧キー (256-bit base64url)<br/>※2要素復旧時は HKDF で Ed25519 署名鍵も導出"]
+    GRANT["承認済み端末からの DeviceKeyGrant<br/>（一時 ECDH + HKDF-SHA-256 + ECDSA 署名）"]
+  end
+
+  VAK["VAK（保管庫アクセス鍵 / 256-bit）<br/>accessKeyVersion で世代管理"]
+
+  subgraph VAULT_KEYS["保管庫マスター鍵（extractable: false の CryptoKey）"]
+    VMK["個人 notes VMK (32B)<br/>現行世代 + previous 過去世代を保持"]
+    WSKEY["共有ワークスペース鍵<br/>現行 + 過去世代の連結配列"]
+  end
+
+  subgraph DATA_KEYS["データ暗号鍵・暗号文エンベロープ ({v:1, iv, data} + 用途別 AAD)"]
+    ITEMKEY["Item Key（リビジョン毎 32B）"]
+    BODY["本文用エンベロープ<br/>CRDT (Yjs V2) + 本文<br/>（256B 以上は bounded deflate [0x00,0x01] / 展開上限 4 MiB）"]
+    NAV["一覧用エンベロープ<br/>タイトル・アイコン・タグ・階層・order<br/>（本文のみ変更時は再利用）"]
+    ATTKEY["Attachment Key（ファイル毎 256-bit）"]
+    ATT["暗号化添付バイナリ<br/>（IndexedDB / R2）"]
+    NAME["アカウント表示名暗号文<br/>(users.encrypted_display_name)"]
+  end
+
+  PRF -- "KEK で VAK をアンラップ" --> VAK
+  REC -- "復旧ラップで VAK / 旧 VMK をアンラップ" --> VAK
+  GRANT -- "端末秘密鍵で VAK をアンラップ" --> VAK
+
+  VAK -- "master ラップを解除" --> VMK
+  VMK -- "wrapWorkspaceKey / access" --> WSKEY
+
+  VMK -- "Item Key をラップ" --> ITEMKEY
+  WSKEY -- "共有ページの Item Key をラップ" --> ITEMKEY
+  ITEMKEY --> BODY
+  ITEMKEY --> NAV
+
+  VMK -- "Attachment Key をラップ" --> ATTKEY
+  WSKEY -- "共有添付の鍵をラップ" --> ATTKEY
+  ATTKEY --> ATT
+
+  VMK -- "AAD に userId 束縛" --> NAME
+```
+
 ## 永続化
+
+### 永続化データモデル全体像
+
+クライアントはアカウント単位で分離された IndexedDB に暗号文と同期キューを保持し、サーバーは D1（13 テーブル）と R2 に暗号文・同期イベント・認証/認可メタデータを保持します。
+
+```mermaid
+flowchart LR
+  subgraph BROWSER["ブラウザ永続ストア"]
+    direction TB
+    LS["localStorage<br/>veylo-accounts-v1<br/>（activeAccountId / pendingLogoutAccountId<br/>種別 cloud|local / UI 非機密設定）"]
+    subgraph IDB["IndexedDB: veylo-account-&lt;accountId&gt;"]
+      IDB_ITEMS["items<br/>暗号化アイテム + 確認済みサーバー版"]
+      IDB_QUEUE["queue (outbox)<br/>暗号化 mutation + baseVersion"]
+      IDB_REV["revisions<br/>暗号化履歴 + 確認済み同期版"]
+      IDB_CONF["conflicts<br/>競合したローカル・リモート両暗号文"]
+      IDB_ATT["attachments<br/>暗号化ファイル + uploaded 状態"]
+      IDB_META["meta<br/>ラップ済み鍵束 / pendingKeys /<br/>同期カーソル / 接続アカウント ID"]
+    end
+  end
+
+  subgraph CLOUDFLARE["Cloudflare 永続ストア"]
+    direction TB
+    subgraph D1_AUTH["D1: 認証・端末・セッション"]
+      T_USERS["users<br/>鍵束 / bundleVersion CAS /<br/>accessKeyVersion / recoveryPublicKey"]
+      T_PASSKEYS["passkeys<br/>credentialId / 公開鍵 / counter"]
+      T_DEVICES["devices<br/>トークンハッシュ / 承認状態 /<br/>ECDSA・ECDH 公開鍵"]
+      T_SESSIONS["sessions<br/>トークンハッシュ / 期限 / 再認証日時"]
+      T_CHAL["auth_challenges<br/>使い捨て challenge (5分)"]
+      T_GRANTS["device_key_grants<br/>署名付き ECDH VAK ラップ"]
+    end
+
+    subgraph D1_SYNC["D1: 保管庫・同期イベント・添付"]
+      T_VAULTS["vaults<br/>所有者 / notes|workspace / 鍵世代"]
+      T_VKEYS["vault_keys<br/>各世代のラップ済み VMK"]
+      T_EVENTS["sync_events（追記専用）<br/>暗号文・一覧用暗号文 / ページ版 /<br/>単調 cursor (rowid) / mutationId"]
+      T_ATT["attachments<br/>不透明 ID / 所有者 / 鍵世代"]
+    end
+
+    subgraph D1_WS["D1: 共有ワークスペース"]
+      T_WS["workspaces<br/>所有者 / 暗号化メタデータ / 鍵世代"]
+      T_WMEM["workspace_members<br/>権限 viewer|editor / ラップ済み共有鍵"]
+      T_WINV["workspace_invitations<br/>招待トークンハッシュ / 期限 / 暗号化鍵"]
+    end
+
+    R2[("R2: veylo-files<br/>userId/attachmentId<br/>暗号化添付実体")]
+  end
+
+  IDB_QUEUE -- "push (CAS)" --> T_EVENTS
+  T_EVENTS -- "pull / WebSocket 配信" --> IDB_ITEMS
+  T_EVENTS -. 履歴同期 .-> IDB_REV
+  IDB_META <--> T_USERS
+  IDB_META <--> T_GRANTS
+  IDB_ATT -- "暗号化バイナリ" --> R2
+  IDB_ATT -- "メタデータ登録" --> T_ATT
+  T_USERS --> T_VAULTS
+  T_VAULTS --> T_VKEYS
+  T_VAULTS --> T_EVENTS
+  T_USERS --> T_PASSKEYS
+  T_USERS --> T_DEVICES
+  T_DEVICES --> T_SESSIONS
+  T_DEVICES --> T_GRANTS
+  T_WS --> T_WMEM
+  T_WS --> T_WINV
+```
 
 ### クライアント永続化（IndexedDB / localStorage）
 
@@ -132,6 +367,62 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 - **回帰検証条件**: 登録と回収の競合、回収処理後に完了する PUT、中断箇所ごとの再試行、登録済みオブジェクトの保持、古いカーソル・tombstone・鍵更新を伴う復帰、ACK 喪失再送での単一版と outbox 保持を確認します。隔離した D1 / R2 を復元し全対象が復号できることも確認します。
 
 ## 同期プロトコル v1
+
+### 編集・選択購読・競合解決シーケンス
+
+編集から暗号化・ローカル確定・WebSocket / HTTP 送信・D1 CAS・他端末配信・競合自動統合までのデータフローです。WebSocket と同期コーディネーターの詳細な状態遷移は [SYNC_STATE_MACHINE.md](SYNC_STATE_MACHINE.md) を参照してください。
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User as ユーザー
+  participant Web as Web クライアント<br/>(BlockNote / Y.Doc / VaultSync)
+  participant IDB as IndexedDB<br/>(items / queue / revisions / conflicts)
+  participant Edge as PageRoom DO / Hono API<br/>(選択購読 WebSocket or HTTP)
+  participant D1 as Cloudflare D1<br/>(sync_events)
+  participant Peer as 他端末<br/>(同一保管庫の購読接続)
+
+  User->>Web: ページ編集（本文 / タイトル / タグ / 階層）
+  Note over Web: 本文は 450ms 自動保存で集約<br/>Item Key で暗号化（本文 + 一覧 envelope）
+  Web->>IDB: 単一トランザクションで原子保存<br/>(items・queue[mutationId, baseVersion]・revisions)
+
+  Note over Web: Web Locks (withSyncLock) で同一ブラウザ内同期を直列化
+  alt 閲覧中保管庫の選択購読 WebSocket が接続済み
+    Web->>Edge: WS push (暗号文, baseVersion, mutationId)
+  else 未接続 / 別保管庫の outbox
+    Web->>Edge: POST /api/sync (暗号文, baseVersion, mutationId)
+  end
+
+  Edge->>D1: 単一文 INSERT ... SELECT ... RETURNING<br/>（セッション・承認端末・権限・鍵世代・CAS 検証）
+
+  alt 正常確定 (200 / ACK)
+    D1-->>Edge: 確定イベント (version, cursor, 一覧変更フラグ)
+    Edge-->>Web: ACK（選択購読 WS は ID・version・cursor）
+    Web->>IDB: 送信中 mutationId と照合して outbox 削除<br/>（後続編集は保持し新 baseVersion を反映）
+    Edge-->>Peer: 宛先を再認可して選択配信<br/>（該当ページ購読中: 本文+一覧 / 非表示: 一覧変更のみ）
+  else 版競合 (409 Conflict)
+    D1-->>Edge: 現在の最新リモート暗号文・version
+    Edge-->>Web: 409 Conflict + リモート暗号文
+    Web->>IDB: ローカル・リモート両暗号文を conflicts へ保持
+    alt 共通 CRDT 履歴あり（解除中ブラウザ）
+      Note over Web: Yjs で自動統合 → 再暗号化 → 新 baseVersion で再送
+      Web->>IDB: 統合結果を items / queue / revisions へ原子保存
+    else 共通履歴なしの旧形式
+      Web-->>User: 手動競合解決 UI（「この端末」「別の端末」「両方」）
+    end
+  else 鍵世代不一致 (422 KEY_REFRESH_REQUIRED)
+    D1-->>Edge: 422 拒否
+    Edge-->>Web: 鍵束更新を要求
+    Note over Web: connectKeys → 再解除 → upgradeQueuedItems で再暗号化・再送
+  end
+
+  opt 再接続・欠落検出・画面復帰・60秒照合
+    Web->>Edge: フィンガープリント照合 / GET /api/sync?cursor=N
+    Edge->>D1: (user_id, workspace_id, cursor) で差分取得（最大 100 件 / 約 1 MB）
+    D1-->>Edge: 暗号化イベント列 + nextCursor
+    Edge-->>Web: 差分返却（GCM・CRDT・単調カーソル検証後に IDB 反映）
+  end
+```
 
 ### 基本フロー
 
