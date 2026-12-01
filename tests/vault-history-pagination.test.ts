@@ -506,6 +506,9 @@ it.each(["pending autosave", "diverged document"] as const)(
     // An editor changes the shared Y.Doc before its debounced submission updates useVault.
     const changed = {
       ...selected,
+      ...(scenario === "diverged document"
+        ? { title: "Different title", icon: "X", tags: [], favorite: false, parentId: null, order: 1 }
+        : {}),
       blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }],
     };
     editPage(document, changed);
