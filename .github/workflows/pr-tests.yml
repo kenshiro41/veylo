@@ -39,6 +39,12 @@ jobs:
             echo "run=true"
             echo "workflows=true"
             echo "dependencies=true"
+            echo "unit=true"
+            echo "mutation=true"
+            echo "deploy=true"
+            echo "cloudflare=true"
+            echo "security=true"
+            echo "performance=true"
           } >> "$GITHUB_OUTPUT"
 
           if [[ "$(git rev-parse HEAD^1)" == "$BASE_SHA" ]] &&
@@ -46,10 +52,45 @@ jobs:
             if git diff --quiet "$BASE_SHA" HEAD -- .github/workflows .github/actions .github/actionlint.yaml; then
               echo "workflows=false" >> "$GITHUB_OUTPUT"
             fi
-            # Frozen install verifies manifests against the lockfile; script-only edits
-            # do not change the audited dependency graph.
-            if git diff --quiet "$BASE_SHA" HEAD -- bun.lock bunfig.toml; then
+            # Compare the entire PR, including deleted/renamed paths. An unknown
+            # comparison leaves the corresponding check enabled.
+            unchanged() {
+              git diff --quiet --no-renames "$BASE_SHA" HEAD -- "$@"
+            }
+
+            if unchanged bun.lock bunfig.toml ':(glob)**/package.json' .github/workflows/pr-tests.yml; then
               echo "dependencies=false" >> "$GITHUB_OUTPUT"
+            fi
+            if unchanged apps packages tests scripts/bun-compat.ts scripts/mutator/browser-setup-plugin.ts \
+              scripts/css-modules.test.ts scripts/css-modules-build.test.ts scripts/verify-css-build.ts \
+              scripts/deploy-config.ts vite.config.ts tsconfig.json worker-types.d.ts \
+              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml \
+              ':(exclude,glob)tests/e2e/**' ':(exclude,glob)apps/web/storybook/**'; then
+              echo "unit=false" >> "$GITHUB_OUTPUT"
+            fi
+            # Mutation preflight reads application sources as well as the runner.
+            if unchanged apps packages scripts/mutator mutator.config.ts mutator.accepted.json \
+              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
+              echo "mutation=false" >> "$GITHUB_OUTPUT"
+            fi
+            # These suites also run before a production deployment. Run them on
+            # PRs changing their test/support files even when no deploy is needed.
+            if unchanged scripts/deploy.ts scripts/deploy-config.ts scripts/deploy.test.ts \
+              apps/web/wrangler.dev.jsonc apps/web/wrangler.prod.jsonc tests/fixtures \
+              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+            fi
+            if unchanged scripts/cloudflare.test.ts ':(glob)scripts/worker-runtime*.ts' \
+              apps/web/wrangler.dev.jsonc apps/web/pwa.ts tests/fixtures scripts/bun-compat.ts \
+              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
+              echo "cloudflare=false" >> "$GITHUB_OUTPUT"
+            fi
+            if unchanged ':(glob)scripts/security-audit*.ts' tests/fixtures scripts/bun-compat.ts \
+              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
+              echo "security=false" >> "$GITHUB_OUTPUT"
+            fi
+            if unchanged scripts/performance package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
+              echo "performance=false" >> "$GITHUB_OUTPUT"
             fi
           fi
 
@@ -142,14 +183,22 @@ jobs:
         if: ${{ !cancelled() && steps.bun.outcome == 'success' && steps.changes.outputs.dependencies == 'true' }}
         run: bun audit
       - run: bun run test:mutation:runner
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.mutation == 'true'
+      - run: bun run test:deploy
+        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.deploy == 'true'
+      - run: bun run test:cloudflare
+        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.cloudflare == 'true'
+      - run: bun run test:security-audit
+        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.security == 'true'
+      - run: bun run test:performance:report
+        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.performance == 'true'
       - name: Install Chromium headless shell
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.unit == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
         run: bun --bun node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
       - run: bun run test
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.unit == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
 
