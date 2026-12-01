@@ -191,6 +191,7 @@ function DialogFromLocation() {
       close: dismiss,
       devices: dismiss,
     });
+  if (link.kind !== "device-approval") return null;
   return createElement(DeviceApprovalDialog, {
     id: link.deviceId,
     request: link.request,

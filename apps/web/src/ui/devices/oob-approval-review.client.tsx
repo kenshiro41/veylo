@@ -11,6 +11,7 @@ import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
+import { Modal } from "@/ui/vault-dialog.client";
 import { api } from "@veylo/api-client";
 import { verifyApprovalRequestMac } from "@veylo/crypto";
 import { type Device } from "@veylo/shared";
@@ -104,5 +105,19 @@ export function OobApprovalReview({ requestId, close }: { requestId: string; clo
       />
       <Button label="閉じる" onClick={close} />
     </>
+  );
+}
+
+export function OobApprovalLinkDialog({
+  requestId,
+  close,
+}: {
+  requestId: string;
+  close: () => void;
+}) {
+  return (
+    <Modal title="新しい端末の承認" close={close}>
+      <OobApprovalReview requestId={requestId} close={close} />
+    </Modal>
   );
 }

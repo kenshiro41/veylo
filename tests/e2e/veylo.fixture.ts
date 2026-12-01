@@ -161,6 +161,10 @@ export async function openManualApproval(page: Page) {
 
 export async function copyDeviceApprovalLink(page: Page) {
   await openManualApproval(page);
+  return copyOobApprovalLink(page);
+}
+
+export async function copyOobApprovalLink(page: Page) {
   const origin = new URL(page.url()).origin;
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
