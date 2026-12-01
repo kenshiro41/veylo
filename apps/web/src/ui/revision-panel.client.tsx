@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { conflicts, history, isWorkspaceReadOnly, report, resolve, save, useVault } from "@/application/vault.client";
+import {
+  conflicts,
+  history,
+  isWorkspaceReadOnly,
+  report,
+  resolve,
+  save,
+  useVault,
+} from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { PagePreview } from "@/ui/page-preview.client";
 import { Button } from "@/ui/primitives/button.client";
@@ -96,10 +104,10 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
         if (requestSeqRef.current !== seq) return;
         if (page.reset) setSelectedId(null);
         setState((current) =>
-            current.status === "ready"
-              ? readyHistoryState(page, page.reset ? [] : current.revisions)
-              : current,
-          );
+          current.status === "ready"
+            ? readyHistoryState(page, page.reset ? [] : current.revisions)
+            : current,
+        );
         return;
       })
       .catch((error) => {
@@ -115,8 +123,7 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
   const loadingMore = state.status === "ready" && state.loadingMore;
   const restoreRevision = () => {
     const current = useVault.getState();
-    if (!selected || loadingMore || current.phase !== "open" || current.selected !== itemId)
-      return;
+    if (!selected || loadingMore || current.phase !== "open" || current.selected !== itemId) return;
     if (isWorkspaceReadOnly(current)) return;
     return perform(() => save(selected.item), "", close);
   };
@@ -147,18 +154,32 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
         {model.status === "ready" && !model.revisions.length && <p>変更履歴はまだありません。</p>}
         {model.hasMore && (
           <div className={styles.actions}>
-            <Button label="さらに読み込む" size="sm" busy={model.loadingMore} disabled={model.busy} onClick={model.loadMore} />
+            <Button
+              label="さらに読み込む"
+              size="sm"
+              busy={model.loadingMore}
+              disabled={model.busy}
+              onClick={model.loadMore}
+            />
           </div>
         )}
       </div>
       {model.selected && (
         <section aria-label="選択した履歴">
           <h3>選択した履歴</h3>
-          <time dateTime={new Date(model.selected.date).toISOString()}>{new Date(model.selected.date).toLocaleString("ja-JP")}</time>
+          <time dateTime={new Date(model.selected.date).toISOString()}>
+            {new Date(model.selected.date).toLocaleString("ja-JP")}
+          </time>
           <PagePreview item={model.selected.item} />
           {!readOnly && (
             <div className={styles.actions}>
-              <Button label="この版を復元" variant="primary" busy={model.busy} disabled={model.loadingMore} onClick={model.restoreRevision} />
+              <Button
+                label="この版を復元"
+                variant="primary"
+                busy={model.busy}
+                disabled={model.loadingMore}
+                onClick={model.restoreRevision}
+              />
             </div>
           )}
         </section>
@@ -181,7 +202,14 @@ function HistoryRow({
         <strong>{revision.item.title}</strong>
         <small>{new Date(revision.date).toLocaleString("ja-JP")}</small>
       </div>
-      <Button label="内容を確認" size="sm" aria-label={`${revision.item.title} ${new Date(revision.date).toLocaleString("ja-JP")} の内容を確認`} aria-pressed={model.selected?.id === revision.id} disabled={model.busy || model.loadingMore} onClick={select} />
+      <Button
+        label="内容を確認"
+        size="sm"
+        aria-label={`${revision.item.title} ${new Date(revision.date).toLocaleString("ja-JP")} の内容を確認`}
+        aria-pressed={model.selected?.id === revision.id}
+        disabled={model.busy || model.loadingMore}
+        onClick={select}
+      />
     </div>
   );
 }
@@ -260,7 +288,9 @@ function ConflictsDialog({ close }: { close: () => void }) {
       {status === "loading" && <p>競合を読み込んでいます…</p>}
       {status === "error" && (
         <>
-          <Notice variant="error">競合を確認できませんでした。最新の内容を読み込んでください。</Notice>
+          <Notice variant="error">
+            競合を確認できませんでした。最新の内容を読み込んでください。
+          </Notice>
           <Button label="最新の内容を読み込む" onClick={reload} />
         </>
       )}

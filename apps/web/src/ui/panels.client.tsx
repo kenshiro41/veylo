@@ -1,9 +1,9 @@
 import { lazy, Suspense } from "react";
 import { useVault, remove } from "@/application/vault.client";
-import { RevisionPanel } from "@/ui/revision-panel.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
+import { RevisionPanel } from "@/ui/revision-panel.client";
 import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";

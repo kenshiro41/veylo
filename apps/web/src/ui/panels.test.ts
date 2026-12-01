@@ -245,9 +245,18 @@ it("ignores delayed stale history responses and rejections after StrictMode effe
 
 it("previews the selected revision without saving, then restores exactly that revision", async () => {
   const item = createItem();
-  const previous = { ...item, title: "Previous", blocks: [{ type: "paragraph", content: "Long " + "x".repeat(1200) + " END" }] };
+  const previous = {
+    ...item,
+    title: "Previous",
+    blocks: [{ type: "paragraph", content: "Long " + "x".repeat(1200) + " END" }],
+  };
   useVault.setState({ items: [item], selected: item.id });
-  mocks.history.mockResolvedValue({ items: [{ id: "previous", date: 100, item: previous }], nextCursor: null, hasMore: false, reset: false });
+  mocks.history.mockResolvedValue({
+    items: [{ id: "previous", date: 100, item: previous }],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
   mocks.save.mockResolvedValue(undefined);
   const close = vi.fn();
   flushSync(() => root.render(createElement(Panels, { panel: "history", close, open: vi.fn() })));
@@ -263,8 +272,15 @@ it("previews the selected revision without saving, then restores exactly that re
 it("removes preview when the vault locks", async () => {
   const item = createItem();
   useVault.setState({ items: [item], selected: item.id });
-  mocks.history.mockResolvedValue({ items: [{ id: "secret", date: 100, item: { ...item, title: "Secret revision" } }], nextCursor: null, hasMore: false, reset: false });
-  flushSync(() => root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })));
+  mocks.history.mockResolvedValue({
+    items: [{ id: "secret", date: 100, item: { ...item, title: "Secret revision" } }],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
+  flushSync(() =>
+    root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })),
+  );
   await page.getByRole("button", { name: /Secret revision.*内容を確認/ }).click();
   await expect.element(page.getByRole("region", { name: "本文" })).toBeVisible();
   useVault.setState({ phase: "locked" });

@@ -33,7 +33,11 @@ function Inline({ content }: { content: unknown }) {
   return values(content).map((value, index) => {
     const node = record(value);
     if (node.type === "link") {
-      return <span key={index}><Inline content={node.content} /> ({text(node.href)})</span>;
+      return (
+        <span key={index}>
+          <Inline content={node.content} /> ({text(node.href)})
+        </span>
+      );
     }
     return <span key={index}>{styledText(node)}</span>;
   });
@@ -48,7 +52,11 @@ function TablePreview({ content }: { content: unknown }) {
           {values(table.rows).map((row, index) => (
             <tr key={index}>
               {values(record(row).cells).map((cell, column) => (
-                <TableCell key={column} cell={cell} header={typeof table.headerRows === "number" && index < table.headerRows} />
+                <TableCell
+                  key={column}
+                  cell={cell}
+                  header={typeof table.headerRows === "number" && index < table.headerRows}
+                />
               ))}
             </tr>
           ))}
@@ -64,7 +72,11 @@ function TableCell({ cell, header }: { cell: unknown; header: boolean }) {
   const colSpan = typeof props.colspan === "number" && props.colspan > 0 ? props.colspan : 1;
   const rowSpan = typeof props.rowspan === "number" && props.rowspan > 0 ? props.rowspan : 1;
   const Tag = header ? "th" : "td";
-  return <Tag colSpan={colSpan} rowSpan={rowSpan}><Inline content={content} /></Tag>;
+  return (
+    <Tag colSpan={colSpan} rowSpan={rowSpan}>
+      <Inline content={content} />
+    </Tag>
+  );
 }
 
 function Attachment({ block }: { block: Record<string, unknown> }) {
@@ -85,13 +97,30 @@ function BlockBody({ block }: { block: Record<string, unknown> }) {
     case "heading":
       return <div className={styles.previewHeading}>{body}</div>;
     case "bulletListItem":
-      return <ul><li>{body}</li></ul>;
+      return (
+        <ul>
+          <li>{body}</li>
+        </ul>
+      );
     case "numberedListItem":
-      return <ol start={typeof props.start === "number" ? props.start : undefined}><li>{body}</li></ol>;
+      return (
+        <ol start={typeof props.start === "number" ? props.start : undefined}>
+          <li>{body}</li>
+        </ol>
+      );
     case "checkListItem":
-      return <div><span aria-label={props.checked ? "完了" : "未完了"}>{props.checked ? "☑" : "☐"}</span> {body}</div>;
+      return (
+        <div>
+          <span aria-label={props.checked ? "完了" : "未完了"}>{props.checked ? "☑" : "☐"}</span>{" "}
+          {body}
+        </div>
+      );
     case "codeBlock":
-      return <pre><code>{body}</code></pre>;
+      return (
+        <pre>
+          <code>{body}</code>
+        </pre>
+      );
     case "table":
       return <TablePreview content={block.content} />;
     case "image":
@@ -111,7 +140,9 @@ function Blocks({ blocks }: { blocks: unknown[] }) {
       <div key={index} className={styles.previewBlock}>
         <BlockBody block={block} />
         {values(block.children).length > 0 && (
-          <div className={styles.nestedBlocks}><Blocks blocks={values(block.children)} /></div>
+          <div className={styles.nestedBlocks}>
+            <Blocks blocks={values(block.children)} />
+          </div>
         )}
       </div>
     );
@@ -123,12 +154,18 @@ export function PagePreview({ item }: { item: Item }) {
   const parent = useVault((state) => state.items.find((page) => page.id === item.parentId)?.title);
   return (
     <div className={styles.pagePreview}>
-      <h3>{item.icon} {item.title}</h3>
+      <h3>
+        {item.icon} {item.title}
+      </h3>
       <dl className={styles.previewMetadata}>
-        <dt>タグ</dt><dd>{item.tags.join("、") || "なし"}</dd>
-        <dt>お気に入り</dt><dd>{item.favorite ? "登録済み" : "未登録"}</dd>
-        <dt>親ページ</dt><dd>{item.parentId ? parent ?? "現在は確認できません" : "なし"}</dd>
-        <dt>並び順</dt><dd>{item.order}</dd>
+        <dt>タグ</dt>
+        <dd>{item.tags.join("、") || "なし"}</dd>
+        <dt>お気に入り</dt>
+        <dd>{item.favorite ? "登録済み" : "未登録"}</dd>
+        <dt>親ページ</dt>
+        <dd>{item.parentId ? (parent ?? "現在は確認できません") : "なし"}</dd>
+        <dt>並び順</dt>
+        <dd>{item.order}</dd>
       </dl>
       <div className={styles.previewBody} role="region" aria-label="本文">
         {item.blocks.length ? <Blocks blocks={item.blocks} /> : <p>本文なし</p>}

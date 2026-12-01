@@ -16,10 +16,16 @@ import {
 
 const DEFAULT_HISTORY_PAGE_SIZE = 30;
 
-function matchesPreview(expected: Pick<Conflict, "version" | "local" | "remote">, conflict: Conflict, row: LocalItem) {
-  return expected.version === conflict.version &&
+function matchesPreview(
+  expected: Pick<Conflict, "version" | "local" | "remote">,
+  conflict: Conflict,
+  row: LocalItem,
+) {
+  return (
+    expected.version === conflict.version &&
     expected.local.revisionId === row.item.revisionId &&
-    expected.remote.revisionId === conflict.remote.revisionId;
+    expected.remote.revisionId === conflict.remote.revisionId
+  );
 }
 
 interface HistoryEntry {
@@ -84,8 +90,14 @@ export class VaultHistory {
         return {
           ...c,
           local,
-          localItem: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, local), local)),
-          remoteItem: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote)),
+          localItem: v.parse(
+            itemSchema,
+            await decryptItem(itemKey(this.runtime.keys, local), local),
+          ),
+          remoteItem: v.parse(
+            itemSchema,
+            await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote),
+          ),
         };
       }),
     );
