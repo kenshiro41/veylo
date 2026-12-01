@@ -81,7 +81,10 @@ test("invalid configuration or missing credentials fails before accessing the AP
   ]) {
     await assert.rejects(syncWatchPaths(invalid, target, api.request), /Invalid build watch/);
   }
-  await assert.rejects(syncWatchPaths(paths, { ...target, token: "" }, api.request), /no sync performed/);
+  await assert.rejects(
+    syncWatchPaths(paths, { ...target, token: "" }, api.request),
+    /no sync performed/,
+  );
   assert.equal(api.calls.length, 0);
 });
 
@@ -96,12 +99,20 @@ test("refuses missing, ambiguous, unrelated or non-production triggers", async (
     [{ ...trigger, deleted_on: "2026-01-01" }],
     [{ ...trigger, repo_connection: { ...trigger.repo_connection, repo_id: "999" } }],
     [{ ...trigger, repo_connection: { ...trigger.repo_connection, repo_name: "other" } }],
-    [{ ...trigger, repo_connection: { ...trigger.repo_connection, provider_account_name: "other" } }],
+    [
+      {
+        ...trigger,
+        repo_connection: { ...trigger.repo_connection, provider_account_name: "other" },
+      },
+    ],
     [{ ...trigger, path_includes: null }],
   ]) {
     const api = mockApi(envelope(result));
     await assert.rejects(syncWatchPaths(paths, target, api.request));
-    assert.deepEqual(api.calls.map((call) => call.method), ["GET"]);
+    assert.deepEqual(
+      api.calls.map((call) => call.method),
+      ["GET"],
+    );
   }
 });
 

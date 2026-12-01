@@ -46,7 +46,9 @@ function validateTarget(target: Target) {
     !/^\d+$/u.test(target.repositoryId) ||
     !target.token.trim()
   ) {
-    throw new SyncError("Missing or invalid Cloudflare Builds credentials/variables; no sync performed");
+    throw new SyncError(
+      "Missing or invalid Cloudflare Builds credentials/variables; no sync performed",
+    );
   }
 }
 
@@ -86,7 +88,9 @@ function productionTrigger(result: unknown, target: Target) {
     connection.repo_name !== "veylo" ||
     connection.repo_id !== target.repositoryId
   ) {
-    throw new SyncError("Configured trigger is not the expected active production repository/main trigger");
+    throw new SyncError(
+      "Configured trigger is not the expected active production repository/main trigger",
+    );
   }
   if (!isPathList(trigger.path_includes) || !isPathList(trigger.path_excludes)) {
     throw new SyncError("Invalid trigger watch paths response");
@@ -141,7 +145,8 @@ export async function syncWatchPaths(
   const updated = await api(`triggers/${target.triggerUuid}`, paths);
   if (!isRecord(updated)) throw new SyncError("Invalid trigger update response");
   const after = productionTrigger(await api(listPath), target);
-  if (!matchesPaths(after, paths)) throw new SyncError("Cloudflare watch paths verification failed");
+  if (!matchesPaths(after, paths))
+    throw new SyncError("Cloudflare watch paths verification failed");
   return "updated";
 }
 

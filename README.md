@@ -137,12 +137,12 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 
 初回のみ GitHub リポジトリの **Settings → Secrets and variables → Actions** で次を登録します。
 
-| 種別 | 名前 | 値 |
-| --- | --- | --- |
-| Secret | `CLOUDFLARE_BUILDS_API_TOKEN` | 対象アカウントに限定した専用 API トークン（Workers CI Write のみ） |
-| Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID` | Cloudflare アカウント ID |
-| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の external_script_id（Worker 名ではなくタグ） |
-| Variable | `CLOUDFLARE_BUILDS_TRIGGER_UUID` | `kenshiro41/veylo` の `main` 専用本番トリガー UUID |
+| 種別     | 名前                             | 値                                                                 |
+| -------- | -------------------------------- | ------------------------------------------------------------------ |
+| Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`    | 対象アカウントに限定した専用 API トークン（Workers CI Write のみ） |
+| Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID`   | Cloudflare アカウント ID                                           |
+| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG`   | `veylo` Worker の external_script_id（Worker 名ではなくタグ）      |
+| Variable | `CLOUDFLARE_BUILDS_TRIGGER_UUID` | `kenshiro41/veylo` の `main` 専用本番トリガー UUID                 |
 
 専用トークンには D1・Workers Scripts の編集権限を付与せず、既存デプロイ用トークンとも分離します。Worker タグ・トリガー UUID は [Workers Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) と Cloudflare の本番設定で確認します。対象トリガーは GitHub リポジトリ ID・所有者・名前、Worker タグ、branch_includes が main のみ・branch_excludes が空であることを照合します。
 
