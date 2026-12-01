@@ -409,7 +409,7 @@ it("requires a value without rejecting falsey data", () => {
   expect(() => requireValue(null)).toThrow("必要なデータがありません");
 });
 
-it("rejects duplicate or out-of-range previous keyVersions and extra injected vaults", () => {
+it("rejects duplicate or out-of-range previous keyVersions, duplicate vault IDs, and extra injected vaults", () => {
   const [notes, retired] = legacy.bundle.vaults;
   const currentWrapped = { keyVersion: 2, master: notes.master, recovery: notes.recovery };
   const prevOne = { keyVersion: 1, master: notes.master, recovery: notes.recovery };
@@ -458,4 +458,20 @@ it("rejects duplicate or out-of-range previous keyVersions and extra injected va
     ],
   };
   expect(preservesRecoveryKeys(notesOnly, unparsedWithInvalidPrevious)).toBe(false);
+
+  const legacyBundle = v.parse(keyBundleSchema, legacy.bundle);
+  const [parsedNotes, parsedRetired] = legacyBundle.vaults;
+  expect(
+    preservesRecoveryKeys(legacyBundle, {
+      ...legacyBundle,
+      vaults: [parsedNotes, { ...parsedRetired, id: parsedNotes.id }],
+    }),
+  ).toBe(false);
+  const unparsedWithDuplicateVaultIds = {
+    ...legacyBundle,
+    vaults: [parsedNotes, parsedNotes],
+  };
+  expect(preservesRecoveryKeys(unparsedWithDuplicateVaultIds, unparsedWithDuplicateVaultIds)).toBe(
+    false,
+  );
 });
