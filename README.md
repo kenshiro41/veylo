@@ -129,7 +129,24 @@ bun run deploy
 
 Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生成トークン使用時は **D1: Edit** を追加。ビルド用認証情報はランタイム Variables & Secrets に設定しない）。Bun バージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) · [ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 
-設定後は `main` への push / マージで型チェック → lint → デプロイテスト → 実 workerd テスト → 本番ビルド → D1 移行 → 公開が自動実行されます（検証・ビルド失敗時は移行と公開を行わない）。Browser Mode テストは GitHub PR workflow、E2E・PWA・カバレッジ等は [docs/VERIFICATION.md](docs/VERIFICATION.md) に従い別途実行します。
+#### ビルド対象の変更パス
+
+本番トリガーの Build watch paths に [.github/cloudflare-build-watch.json](.github/cloudflare-build-watch.json) の `path_includes` / `path_excludes` を設定します。Cloudflare の `*` はディレクトリ区切りも含めて一致し、除外が優先されます。アプリ・共有パッケージ・SQL マイグレーション・依存・本番ビルドおよびデプロイの入力を監視し、テスト・Storybook・ドキュメント・CI のみの変更では起動しません。ビルド入力を追加する場合は監視パスも確認します。
+
+初回および監視パスの変更時は、ダッシュボードの **Settings → Builds → Build watch paths** で反映するか、[Workers Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#update-trigger-configuration) で `veylo` の `main` 用トリガー UUID を確認して次を実行します（Builds 編集権限を持つ API トークンを使用）。
+
+```sh
+curl --fail-with-body --silent --show-error \
+  --request PATCH \
+  "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/builds/triggers/${TRIGGER_UUID}" \
+  --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+  --header "Content-Type: application/json" \
+  --data @.github/cloudflare-build-watch.json
+```
+
+リポジトリ内の JSON を変更するだけでは Cloudflare の設定は更新されません。設定後はトリガーの監視パスを照合します。手動ビルド、空の push、20 コミット以上または 3,000 ファイル以上を含む push など、[Cloudflare の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/) による例外ではビルドが起動します。
+
+設定後は監視対象を変更する `main` への push / マージで型チェック → lint → デプロイテスト → 実 workerd テスト → 本番ビルド → D1 移行 → 公開が自動実行されます（検証・ビルド失敗時は移行と公開を行わない）。Browser Mode テストは GitHub PR workflow、E2E・PWA・カバレッジ等は [docs/VERIFICATION.md](docs/VERIFICATION.md) に従い別途実行します。
 
 ### 同期基盤・マイグレーション上の運用事項
 
