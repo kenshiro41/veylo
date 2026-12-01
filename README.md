@@ -131,7 +131,7 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 
 #### ビルド対象の変更パス
 
-本番トリガーの Build watch paths に [.github/cloudflare-build-watch.json](.github/cloudflare-build-watch.json) の `path_includes` / `path_excludes` を設定します。Cloudflare の `*` はディレクトリ区切りも含めて一致し、除外が優先されます。アプリ・共有パッケージ・SQL マイグレーション・依存・本番ビルドおよびデプロイの入力を監視し、テスト・Storybook・ドキュメント・CI のみの変更では起動しません。ビルド入力を追加する場合は監視パスも確認します。
+本番トリガーの Build watch paths に [.github/cloudflare-build-watch.json](.github/cloudflare-build-watch.json) の `path_includes` / `path_excludes` を設定します。Cloudflare の `*` はディレクトリ区切りも含めて一致し、除外が優先されます。アプリ・共有パッケージ・SQL マイグレーション・依存・本番ビルドおよびデプロイの入力を監視します。テスト・専用 fixture / mock・Storybook・開発用 Wrangler 設定・Drizzle の移行メタデータ・ドキュメント・CI のみの変更は監視対象外です。公開用の静的アセットと SQL マイグレーションは監視対象に含めます。除外するファイル名規約はテスト専用とし、本番コードやビルド入力を追加・移動する場合は監視パスも確認します。
 
 初回および監視パスの変更時は、ダッシュボードの **Settings → Builds → Build watch paths** で反映するか、[Workers Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#update-trigger-configuration) で `veylo` の `main` 用トリガー UUID を確認して次を実行します（Builds 編集権限を持つ API トークンを使用）。
 
