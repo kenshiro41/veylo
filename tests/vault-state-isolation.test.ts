@@ -137,6 +137,7 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     cacheVerifiedNavigation: reading.cacheVerifiedNavigation,
     refresh: reading.refresh,
     save: pages.save,
+    restoreRevision: pages.restoreRevision,
     updatePage: pages.updatePage,
     retryLocalSaves: pages.retryLocalSaves,
     add: pages.add,
