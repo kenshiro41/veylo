@@ -79,11 +79,12 @@ function ManualDeviceApproval() {
 
 function SwitchToManualApproval() {
   const { busy, perform } = useAsyncAction();
+  const switchMethod = () => perform(renewDeviceApproval);
   return (
     <Button
       label="手動の承認情報に切り替える"
       busy={busy}
-      onClick={() => perform(renewDeviceApproval)}
+      onClick={switchMethod}
     />
   );
 }
