@@ -90,7 +90,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
   });
 });
 
-for (const outcome of ["close", "failure"] as const) {
+for (const outcome of ["success", "close", "lock", "failure"] as const) {
   test(`isolates revision chunk ${outcome} from the open workspace`, async ({ page }) => {
     test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
     await createVault(page);
@@ -102,21 +102,50 @@ for (const outcome of ["close", "failure"] as const) {
     await page.route("**/assets/revision-panel.client-*.js", async (route) => {
       requested.resolve();
       await release.promise;
-      await route.abort();
+      if (outcome === "failure") await route.abort();
+      else await route.continue();
     });
     const trigger = page.getByRole("button", { name: "変更履歴", exact: true });
-    await trigger.click();
+    await trigger.press("Enter");
     await requested.promise;
     const dialog = page.getByRole("dialog", { name: "変更履歴" });
     await expect(dialog.getByText("読み込んでいます…", { exact: true })).toBeVisible();
+    const focused = page.locator(":focus");
+    await expect(dialog.or(dialog.locator(":focus")).and(focused)).toHaveCount(1);
     const close = dialog.getByRole("button", { name: "閉じる", exact: true });
     try {
-      if (outcome === "failure") {
+      if (outcome === "lock") {
+        // Exercise the existing page lifecycle lock while the module request is pending.
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+        await expect(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true })).toBeVisible();
+        await expect(dialog).not.toBeVisible();
         release.resolve();
-        await expect(dialog.getByRole("alert")).toContainText("画面を読み込めませんでした");
+        await unlockPasskey(page);
+        await expect(title).toHaveValue(original);
+        await expect(dialog).not.toBeVisible();
+        await trigger.press("Enter");
+        await expect(page.getByTestId("history-list")).toBeVisible();
+        await close.click();
+        return;
       }
-      await close.click();
+      if (outcome === "close") {
+        await close.click();
+        await expect(dialog).not.toBeVisible();
+        await expect(trigger).toBeFocused();
+        release.resolve();
+        // Reopen to prove the delayed successful module load is usable.
+        await trigger.press("Enter");
+      } else release.resolve();
+
+      if (outcome === "failure") {
+        await expect(dialog.getByRole("alert")).toContainText("画面を読み込めませんでした");
+      } else {
+        await expect(page.getByTestId("history-list")).toBeVisible();
+        await expect(dialog.or(dialog.locator(":focus")).and(focused)).toHaveCount(1);
+      }
+      await page.keyboard.press("Escape");
       await expect(dialog).not.toBeVisible();
+      await expect(trigger).toBeFocused();
       await expect(title).toHaveValue(original);
       await expect(title).toBeEditable();
       await expect(page.locator(".bn-editor")).toBeVisible();

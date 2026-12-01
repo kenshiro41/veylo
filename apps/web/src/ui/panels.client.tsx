@@ -4,6 +4,7 @@ import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
+import type RevisionPanel from "@/ui/revision-panel.client";
 import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
@@ -44,10 +45,9 @@ export default function Panels({
     />
   );
 }
-type RevisionPanelModule = typeof import("@/ui/revision-panel.client");
 type RevisionModuleState =
   | { status: "loading" }
-  | { status: "ready"; Panel: RevisionPanelModule["default"] }
+  | { status: "ready"; Panel: typeof RevisionPanel }
   | { status: "error" };
 
 function useRevisionModule() {
