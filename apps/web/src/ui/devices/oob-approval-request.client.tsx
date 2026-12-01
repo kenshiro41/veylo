@@ -4,7 +4,6 @@ import { formatOobApprovalPayload } from "@/application/devices/device-approval-
 import { runtime } from "@/application/vault-runtime.client";
 import {
   confirmDeviceApproval,
-  renewDeviceApproval,
   startOobApproval,
   useVault,
 } from "@/application/vault.client";
@@ -28,7 +27,6 @@ function useOobRequest() {
     payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
   const start = () => perform(startOobApproval);
   const confirm = () => perform(() => confirmDeviceApproval(""));
-  const cancel = () => perform(renewDeviceApproval);
   const copyLink = () =>
     perform(async () => {
       const current = runtime.oobApproval;
@@ -37,7 +35,7 @@ function useOobRequest() {
       const url = formatOobApprovalPayload(location.origin, current.payload);
       await navigator.clipboard.writeText(url);
     }, "承認リンクをコピーしました");
-  return { active, busy, message, start, confirm, cancel, copyLink };
+  return { active, busy, message, start, confirm, copyLink };
 }
 
 export function OobApprovalRequest() {
@@ -47,6 +45,7 @@ export function OobApprovalRequest() {
       {active ? (
         <>
           <p>承認済み端末の端末管理からQRコードを読み取って承認してください。</p>
+          <p>承認リンクは信頼できる共有方法で、承認済みの端末にだけ渡してください。</p>
           <Button label="承認リンクをコピー" onClick={copyLink} busy={busy} />
           <img src={qrImage(active)} alt="新しい端末の承認QRコード" width={260} height={260} />
           <Button label="承認を確認して解除" variant="primary" busy={busy} onClick={confirm} />
@@ -60,7 +59,6 @@ export function OobApprovalRequest() {
         busy={busy}
         onClick={start}
       />
-      <Button label="手動の承認情報に切り替える" busy={busy} onClick={cancel} />
     </>
   );
 }

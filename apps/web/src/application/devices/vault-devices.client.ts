@@ -76,6 +76,7 @@ export class VaultDevices {
     if (pin.id === session.deviceId) throw new Error("この端末は既に承認されています");
     await reauthenticate(store);
     this.actions().assertNotLocked(epoch);
+    oob?.assertOwned();
     return this.sendSignedApproval({
       store,
       session,
@@ -167,6 +168,7 @@ export class VaultDevices {
         this.runtime.store !== store
       )
         throw new Error("保管庫やセッションが変更されました。もう一度承認してください");
+      oob?.assertOwned();
     };
     const vakBytes = await openRuntimeVak(sealedVak);
     try {
@@ -191,11 +193,10 @@ export class VaultDevices {
       assertCurrent();
       // Persist the directly authenticated target before publishing its signed grant.
       // A committed approval can outlive a lost HTTP response or this browser.
-      await stageDeviceApprovalPin(store, session.userId, target);
+      await stageDeviceApprovalPin(store, session.userId, target, assertCurrent);
       const { revoked } = await checkDevicePin(store, session.userId, target);
       if (revoked.includes(approver.deviceId)) throw new Error("この端末は失効済みです");
       assertCurrent();
-      oob?.assertOwned();
       await api.v1.devices.approve(target.id, {
         targetKeyFingerprint: target.keyFingerprint,
         expectedAccessKeyVersion: accessKeyVersion,

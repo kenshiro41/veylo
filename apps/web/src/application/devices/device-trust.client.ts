@@ -92,9 +92,15 @@ export function saveDevicePin(
 }
 
 // Persist authenticated keys separately until the approval operation succeeds.
-export function stageDeviceApprovalPin(store: LocalStore, userId: string, pin: DevicePin) {
+export function stageDeviceApprovalPin(
+  store: LocalStore,
+  userId: string,
+  pin: DevicePin,
+  assertCurrent?: () => void,
+) {
   return store.transaction("rw", store.meta, async () => {
     const trust = await checkDevicePin(store, userId, pin);
+    assertCurrent?.();
     if (trust.existing || trust.pending) return;
     await writeDeviceTrust(store, userId, {
       ...trust,

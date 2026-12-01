@@ -7,6 +7,11 @@ vi.mock("@simplewebauthn/browser", async () => {
 });
 import { currentDb, registerFixtureHooks, passkey } from "@/application/account/vault-auth.fixture";
 import { unwrapWithPrfOrGrant } from "@/application/account/vault-passkey-grants.client";
+import {
+  incomingApproval,
+  receiveApprovalPayload,
+} from "@/application/devices/approval-secret.client";
+import { createOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
 import { formatApprovalConfirmation } from "@/application/devices/device-approval.client";
 import {
   claimDeviceAccessKey,
@@ -68,6 +73,7 @@ import {
   itemKey,
   rotateVaultWithNewAccessKey,
   setupSyncedVault,
+  signApprovalRequest,
   unlockWithAccessKey,
   unwrapAccessKeyWithRecovery,
   verifyBackup,
@@ -76,6 +82,8 @@ import {
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
 import {
+  approvalLifetimeMs,
+  type OobApprovalRequest,
   type DeviceKeyGrant,
   deviceKeyGrantSchema,
   deviceProofSchema,
@@ -1851,3 +1859,65 @@ it("rotates after direct pairing resolves an uncertain approval while retaining 
   await rotate(state.bundle.vaults[0].id, recovery, await rotationRecipients());
   expect(state.grants.get(dev2)?.accessKeyVersion).toBe(2);
 });
+
+it.each(["closed", "expired"] as const)(
+  "does not publish a grant or pin when an OOB request is %s during reauthentication",
+  async (outcome) => {
+    const state = emptyCloudState(crypto.randomUUID());
+    const cloud = createCloudStub(state);
+    const peer = await generateDeviceKeyPair(crypto.randomUUID());
+    const payload = createOobApprovalPayload();
+    const target = {
+      ...deviceRow(peer.deviceId, "peer", "approved", peer),
+      status: "pending" as const,
+    };
+    let request: OobApprovalRequest;
+    let requestMac: string;
+    let approveCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === `/api/devices/approval/${payload.requestId}`)
+          return Response.json({ request, requestMac, approved: false });
+        if (path === `/api/devices/${peer.deviceId}/approve`) {
+          approveCalls++;
+          return Response.json({ ok: true });
+        }
+        return cloud(path, init);
+      }),
+    );
+    await createSyncedVault(generateRecoveryKey());
+    const issuedAt = Date.now();
+    request = {
+      version: 2,
+      method: "oob",
+      requestId: payload.requestId,
+      userId: state.bundle.id,
+      targetDeviceId: peer.deviceId,
+      targetSignPublicKey: peer.signPublicKey,
+      targetEncryptPublicKey: peer.encryptPublicKey,
+      targetFingerprint: peer.fingerprint,
+      issuedAt,
+      expiresAt: issuedAt + approvalLifetimeMs,
+    };
+    requestMac = await signApprovalRequest(payload.secret, request);
+    receiveApprovalPayload(payload);
+    const assertion = { id: "authentication-response", clientExtensionResults: {} };
+    passkey.authentication.mockClear();
+    passkey.authentication.mockImplementationOnce(async () => {
+      if (outcome === "closed") incomingApproval.clear(payload.requestId);
+      else incomingApproval.limit(payload.requestId, performance.now() - 1);
+      return assertion;
+    });
+    try {
+      await expect(approveDevice(target, payload)).rejects.toThrow("承認リクエスト");
+      expect(passkey.authentication).toHaveBeenCalledOnce();
+      expect(approveCalls).toBe(0);
+      const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
+      expect(trust.pins).toEqual([]);
+      expect(trust.pendingPins).toBeUndefined();
+    } finally {
+      incomingApproval.clear();
+    }
+  },
+);

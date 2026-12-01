@@ -153,7 +153,18 @@ export async function passkey(page: Page, hasPrf = false) {
   return { cdp, authenticatorId };
 }
 
+export async function openManualApproval(page: Page) {
+  const disclosure = page.getByText("手動で承認する", { exact: true });
+  const expanded = await disclosure.evaluate((summary) => summary.closest("details")?.open);
+  if (!expanded) await disclosure.click();
+}
+
 export async function copyDeviceApprovalLink(page: Page) {
+  await openManualApproval(page);
+  return copyOobApprovalLink(page);
+}
+
+export async function copyOobApprovalLink(page: Page) {
   const origin = new URL(page.url()).origin;
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
@@ -184,6 +195,7 @@ export async function approveDeviceFromLink(page: Page, link: string) {
 }
 
 export async function confirmDeviceApproval(page: Page, confirmation: string) {
+  await openManualApproval(page);
   await page.getByRole("textbox", { name: "承認確認情報", exact: true }).fill(confirmation);
   await page.getByRole("button", { name: "確認して解除", exact: true }).click();
 }
