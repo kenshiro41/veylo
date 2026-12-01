@@ -137,8 +137,11 @@ it.each(["gate", "settings"])(
       .toBeVisible();
     await expect
       .element(page.getByRole("textbox", { name: "承認確認情報", exact: true }))
-      .not.toBeVisible();
+      .not.toBeInTheDocument();
     await page.getByText("手動で承認する", { exact: true }).click();
+    await expect
+      .element(page.getByRole("textbox", { name: "承認確認情報", exact: true }))
+      .toBeVisible();
     await page.getByText("リンクを開けない場合", { exact: true }).click();
     const input = page.getByRole("textbox", { name: "承認リクエスト", exact: true });
     await expect.element(input).toHaveValue(token);
