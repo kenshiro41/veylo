@@ -1,13 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  conflicts,
-  history,
-  isWorkspaceReadOnly,
-  report,
-  resolve,
-  save,
-  useVault,
-} from "@/application/vault.client";
+import { conflicts, history, isWorkspaceReadOnly, report, resolve, save, useVault } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { PagePreview } from "@/ui/page-preview.client";
 import { Button } from "@/ui/primitives/button.client";
@@ -15,6 +7,10 @@ import { Notice } from "@/ui/primitives/notice.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import panelStyles from "@/ui/panels.module.css";
 import styles from "@/ui/primitives/surface.module.css";
+
+function scopeOf(state: ReturnType<typeof useVault.getState>) {
+  return JSON.stringify([state.accountId, state.workspaceId, state.selected]);
+}
 
 export function RevisionPanel({
   panel,
@@ -24,11 +20,9 @@ export function RevisionPanel({
   close: () => void;
 }) {
   const phase = useVault((state) => state.phase);
-  const accountId = useVault((state) => state.accountId);
-  const workspaceId = useVault((state) => state.workspaceId);
+  const scope = useVault(scopeOf);
   const selected = useVault((state) => state.selected);
   if (phase !== "open") return null;
-  const scope = JSON.stringify([accountId, workspaceId, selected]);
   return panel === "history" ? (
     <HistoryDialog key={scope} itemId={selected} close={close} />
   ) : (
@@ -60,6 +54,8 @@ function readyHistoryState(
 }
 function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close: () => void }) {
   const { busy, perform } = useAsyncAction();
+  const scope = useVault(scopeOf);
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
   const [state, setState] = useState<HistoryState>(() =>
@@ -85,13 +81,13 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     };
   }, [itemId]);
   const loadMore = () => {
+    if (busy) return;
     if (
       !itemId ||
       state.status !== "ready" ||
       !state.hasMore ||
       !state.nextCursor ||
-      state.loadingMore ||
-      busy
+      state.loadingMore
     )
       return;
     const cursor = state.nextCursor;
@@ -104,10 +100,10 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
         if (requestSeqRef.current !== seq) return;
         if (page.reset) setSelectedId(null);
         setState((current) =>
-          current.status === "ready"
-            ? readyHistoryState(page, page.reset ? [] : current.revisions)
-            : current,
-        );
+            current.status === "ready"
+              ? readyHistoryState(page, page.reset ? [] : current.revisions)
+              : current,
+          );
         return;
       })
       .catch((error) => {
@@ -123,9 +119,10 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
   const loadingMore = state.status === "ready" && state.loadingMore;
   const restoreRevision = () => {
     const current = useVault.getState();
-    if (!selected || loadingMore || current.phase !== "open" || current.selected !== itemId) return;
-    if (isWorkspaceReadOnly(current)) return;
-    return perform(() => save(selected.item), "", close);
+    if (!selected || loadingMore || current.phase !== "open") return;
+    if (scopeOf(current) !== scope || isWorkspaceReadOnly(current)) return;
+    setRestoreFailed(false);
+    return perform(() => save(selected.item), "", close, () => setRestoreFailed(true));
   };
   return {
     status: state.status,
@@ -133,6 +130,7 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     selected,
     setSelectedId,
     restoreRevision,
+    restoreFailed,
     busy,
     hasMore: state.status === "ready" && state.hasMore,
     loadingMore,
@@ -154,32 +152,20 @@ function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => 
         {model.status === "ready" && !model.revisions.length && <p>変更履歴はまだありません。</p>}
         {model.hasMore && (
           <div className={styles.actions}>
-            <Button
-              label="さらに読み込む"
-              size="sm"
-              busy={model.loadingMore}
-              disabled={model.busy}
-              onClick={model.loadMore}
-            />
+            <Button label="さらに読み込む" size="sm" busy={model.loadingMore} disabled={model.busy} onClick={model.loadMore} />
           </div>
         )}
       </div>
       {model.selected && (
         <section aria-label="選択した履歴">
           <h3>選択した履歴</h3>
-          <time dateTime={new Date(model.selected.date).toISOString()}>
-            {new Date(model.selected.date).toLocaleString("ja-JP")}
-          </time>
-          <PagePreview item={model.selected.item} />
+          <time dateTime={new Date(model.selected.date).toISOString()}>{new Date(model.selected.date).toLocaleString("ja-JP")}</time>
+          <PagePreview key={model.selected.id} item={model.selected.item} />
+          {model.restoreFailed && <Notice variant="error">復元できませんでした。内容を確認して再試行してください。</Notice>}
+          {model.busy && <output>復元しています…</output>}
           {!readOnly && (
             <div className={styles.actions}>
-              <Button
-                label="この版を復元"
-                variant="primary"
-                busy={model.busy}
-                disabled={model.loadingMore}
-                onClick={model.restoreRevision}
-              />
+              <Button label="この版を復元" variant="primary" busy={model.busy} disabled={model.loadingMore} onClick={model.restoreRevision} />
             </div>
           )}
         </section>
@@ -202,14 +188,7 @@ function HistoryRow({
         <strong>{revision.item.title}</strong>
         <small>{new Date(revision.date).toLocaleString("ja-JP")}</small>
       </div>
-      <Button
-        label="内容を確認"
-        size="sm"
-        aria-label={`${revision.item.title} ${new Date(revision.date).toLocaleString("ja-JP")} の内容を確認`}
-        aria-pressed={model.selected?.id === revision.id}
-        disabled={model.busy || model.loadingMore}
-        onClick={select}
-      />
+      <Button label="内容を確認" size="sm" aria-label={`${revision.item.title} ${new Date(revision.date).toLocaleString("ja-JP")} の内容を確認`} aria-pressed={model.selected?.id === revision.id} disabled={model.busy || model.loadingMore} onClick={select} />
     </div>
   );
 }
@@ -224,6 +203,7 @@ type ConflictsState =
   | { status: "error" };
 function useConflictChoices(close: () => void) {
   const { busy, perform } = useAsyncAction();
+  const scope = useVault(scopeOf);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<ConflictsState>({ status: "loading" });
   useEffect(() => {
@@ -259,7 +239,8 @@ function useConflictChoices(close: () => void) {
             label,
             select: () => {
               const current = useVault.getState();
-              if (current.phase !== "open" || isWorkspaceReadOnly(current)) return;
+              if (current.phase !== "open" || scopeOf(current) !== scope) return;
+              if (isWorkspaceReadOnly(current)) return;
               return perform(
                 async () => {
                   await resolve(conflict.id, choice, conflict);
@@ -288,10 +269,8 @@ function ConflictsDialog({ close }: { close: () => void }) {
       {status === "loading" && <p>競合を読み込んでいます…</p>}
       {status === "error" && (
         <>
-          <Notice variant="error">
-            競合を確認できませんでした。最新の内容を読み込んでください。
-          </Notice>
-          <Button label="最新の内容を読み込む" onClick={reload} />
+          <Notice variant="error">競合を確認できませんでした。最新の内容を読み込んでください。</Notice>
+          <Button label="最新の内容を読み込む" disabled={busy} onClick={reload} />
         </>
       )}
       {busy && <output>競合を解決しています…</output>}
@@ -302,12 +281,12 @@ function ConflictsDialog({ close }: { close: () => void }) {
           <div className={panelStyles.conflictPreview}>
             <div className={panelStyles.conflictPane}>
               <strong>この端末</strong>
-              <PagePreview item={c.localItem} />
+              <PagePreview key={c.local.revisionId} item={c.localItem} />
               {c.local.deleted && <p>削除されたページ</p>}
             </div>
             <div className={panelStyles.conflictPane}>
               <strong>別の端末</strong>
-              <PagePreview item={c.remoteItem} />
+              <PagePreview key={c.remote.revisionId} item={c.remoteItem} />
               {c.remote.deleted && <p>削除されたページ</p>}
             </div>
           </div>

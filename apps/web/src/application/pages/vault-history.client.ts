@@ -16,16 +16,17 @@ import {
 
 const DEFAULT_HISTORY_PAGE_SIZE = 30;
 
-function matchesPreview(
-  expected: Pick<Conflict, "version" | "local" | "remote">,
+function assertPreviewMatches(
+  expected: Pick<Conflict, "version" | "local" | "remote"> | undefined,
   conflict: Conflict,
   row: LocalItem,
 ) {
-  return (
-    expected.version === conflict.version &&
-    expected.local.revisionId === row.item.revisionId &&
-    expected.remote.revisionId === conflict.remote.revisionId
-  );
+  if (!expected) return;
+  if (
+    expected.version !== conflict.version ||
+    expected.local.revisionId !== row.item.revisionId ||
+    expected.remote.revisionId !== conflict.remote.revisionId
+  ) throw new Error("競合が更新されました。内容を確認して再試行してください");
 }
 
 interface HistoryEntry {
@@ -90,14 +91,8 @@ export class VaultHistory {
         return {
           ...c,
           local,
-          localItem: v.parse(
-            itemSchema,
-            await decryptItem(itemKey(this.runtime.keys, local), local),
-          ),
-          remoteItem: v.parse(
-            itemSchema,
-            await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote),
-          ),
+          localItem: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, local), local)),
+          remoteItem: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote)),
         };
       }),
     );
@@ -259,8 +254,7 @@ export class VaultHistory {
         throw new Error("競合の保管庫が一致しません");
       const row = await store.items.get(id);
       if (!row) throw new Error("ページが見つかりません");
-      if (expected && !matchesPreview(expected, conflict, row))
-        throw new Error("競合が更新されました。内容を確認して再試行してください");
+      assertPreviewMatches(expected, conflict, row);
       copyId = await this.resolveStoredConflict(row, conflict, choice, {
         vault,
         key,
