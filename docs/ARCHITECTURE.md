@@ -13,7 +13,7 @@ Veylo のシステム境界、モジュール責務、永続化設計、同期�
 
 Veylo は正常なクライアント JS 配信を前提に、暗号化・復号・CRDT 統合をブラウザ内で完結させます。復号済み本文・検索インデックス・VMK・一時利用の VAK・OOB 端末承認の共有秘密はブラウザメモリのみに存在します。一方、IndexedDB の `meta` には暗号文・ラップ済み鍵束に加え、エクスポート不可（`extractable: false`）な端末秘密鍵（`DeviceKeyPair`）・未照合マーカー・端末ピンを永続化します。
 
-承認リンク（`/device-approval` 等）は `apps/web/src/client.tsx` がルーターや監視の起動前に URL fragment を除去（除去失敗時は起動停止）して共有秘密をメモリへ移したうえでアプリを動的ロードし、Service Worker も `/device-approval` を汎用キャッシュフォールバック対象外とします。初回端末承認では独立経路（QR / 承認リンク）による相互照合と未照合マーカー消費が必須であり、サーバー承認や Passkey PRF 単独では解除・同期に進みません（ロック後の再認証境界・手動方式・復旧・旧配布世代の保証範囲は [SECURITY.md](SECURITY.md) / [AUTHENTICATION.md](AUTHENTICATION.md) を参照）。Cloudflare 側のレート制限値・Cron・バインディング名は `apps/web/wrangler.*.jsonc` を正本とします。
+承認リンク（`/device-approval` 等）は `apps/web/src/client.tsx` がルーターや監視の起動前に URL fragment を除去（除去失敗時は起動停止）して共有秘密をメモリへ移したうえでアプリを動的ロードし、Service Worker も `/device-approval` を汎用キャッシュフォールバック対象外とします。通常の初回端末追加では独立経路での真正性確認・受取側の鍵束/Grant 検証・ローカル照合（未照合マーカー消費）の確定が必須であり、サーバー承認や Passkey PRF 単独では解除・同期に進みません（代替経路として QR / 承認リンクの MAC 相互照合と手動の双方向照合があり、全端末喪失時は復旧キーによる別経路の復旧を使用。OOB 共有秘密の搬送前提・ロック後の再認証境界・旧配布世代の保証範囲は [SECURITY.md](SECURITY.md) / [AUTHENTICATION.md](AUTHENTICATION.md) を参照）。Cloudflare 側のレート制限値・Cron・バインディング名は `apps/web/wrangler.*.jsonc` を正本とします。
 
 ```mermaid
 flowchart TB
@@ -57,7 +57,7 @@ flowchart TB
     SYNC --> IDB
   end
 
-  OOB["独立帯域外経路（端末間 QR / 承認リンク）<br/>共有秘密はブラウザメモリのみ・request/confirmation MAC で相互照合"]
+  OOB["独立帯域外経路（通常端末追加の必須確認）<br/>QR/承認リンク（メモリ限定秘密による MAC 照合）または手動の双方向照合"]
 
   subgraph EXT["外部サービス"]
     TURNSTILE["Cloudflare Turnstile<br/>未認証登録・ログイン・匿名 API 保護"]
@@ -87,7 +87,7 @@ flowchart TB
 
   ENTRY -- "公開シェル / 静的アセット配信" --> BOOT
   OOB -. 承認リンク受領・QR 照合 .-> BOOT
-  OOB -. 相互 MAC 照合（初回承認に必須） .-> VAULT
+  OOB -. 独立真正性確認（通常初回追加に必須） .-> VAULT
   SYNC -- "HTTP JSON (Valibot / SameSite=Strict Cookie)" --> HONO
   SYNC <-->|"選択購読 WebSocket (Origin・セッション検証後に Upgrade)"| HONO
   VAULT -- "暗号化添付 PUT/GET" --> HONO
@@ -178,16 +178,16 @@ flowchart TD
 
 ### ゼロ知識暗号の鍵階層
 
-すべての暗号化・ラップは AES-256-GCM（用途別 AAD 束縛）で行います。初回端末承認ではサーバー承認や PRF 単独では解除・同期に進まず、独立経路（QR / 承認リンクのメモリ限定共有秘密）による `request` / `confirmation` MAC 相互照合、鍵束・Grant 検証、および未照合マーカー消費を経由します（手動方式・復旧・トラストアンカー・鍵ローテーションの正本は [AUTHENTICATION.md](AUTHENTICATION.md) / [SECURITY.md](SECURITY.md) を参照）。
+すべての暗号化・ラップは AES-256-GCM（用途別 AAD 束縛）で行います。通常の初回端末追加ではサーバー承認や PRF 単独では解除・同期に進まず、独立経路での真正性確認（QR / 承認リンクのメモリ限定共有秘密による MAC 照合、または手動の双方向照合）、受取側の鍵束・Grant 検証、およびローカル照合（未照合マーカー消費）の確定を経由します。全端末喪失時の復旧は復旧キーを用いる別経路です（OOB 共有秘密の搬送前提・トラストアンカー・鍵ローテーションの正本は [AUTHENTICATION.md](AUTHENTICATION.md) / [SECURITY.md](SECURITY.md) を参照）。
 
 ```mermaid
 flowchart TD
   subgraph UNLOCK["解除・認証起点（クライアント内）"]
-    PRF["Passkey PRF → HKDF で KEK 導出<br/>（初回端末承認では独立 OOB 照合が別途必須）"]
-    REC["復旧キー（2 要素復旧時は Ed25519 署名鍵も導出）"]
-    OOB_TRUST["独立 OOB 照合（QR / 承認リンク・秘密はメモリのみ）<br/>request/confirmation MAC 相互照合・未照合マーカー消費"]
+    PRF["Passkey PRF → HKDF で KEK 導出<br/>（通常初回追加では独立確認が別途必須）"]
+    REC["復旧キー（全端末喪失時の別経路復旧<br/>2 要素復旧時は Ed25519 署名鍵も導出）"]
+    OOB_TRUST["独立経路確認（通常初回追加の共通必須条件）<br/>QR/承認リンク（メモリ限定秘密 MAC）または手動双方向照合<br/>→ 鍵束/Grant 検証・ローカル照合確定"]
     GRANT["DeviceKeyGrant（一時 ECDH + ECDSA 署名）"]
-    OOB_TRUST -. 鍵束・Grant の独立検証後に受理 .-> GRANT
+    OOB_TRUST -. 受取側検証・未照合マーカー消費後に受理 .-> GRANT
   end
 
   VAK["VAK（保管庫アクセス鍵）<br/>生バイトは使用後ゼロ化 / 解除中は extractable: false 一時封印鍵で sealedVak 保持"]
