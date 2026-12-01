@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { parseWatchPaths, syncWatchPaths } from "./sync-cloudflare-build-watch.ts";
+import { type ApiRequest, parseWatchPaths, syncWatchPaths } from "./sync-cloudflare-build-watch.ts";
 
 const paths = parseWatchPaths(
   JSON.parse(readFileSync(new URL("../cloudflare-build-watch.json", import.meta.url), "utf8")),
@@ -32,14 +32,14 @@ const list = (item: unknown = trigger) => envelope([item]);
 
 function mockApi(...responses: Response[]) {
   const calls: { url: string; method: string; body: unknown }[] = [];
-  const request: typeof fetch = async (input, init) => {
-    const headers = new Headers(init?.headers);
+  const request: ApiRequest = async (url, init) => {
+    const headers = new Headers(init.headers);
     assert.equal(headers.get("Authorization"), `Bearer ${target.token}`);
-    assert.equal(init?.redirect, "error");
+    assert.equal(init.redirect, "error");
     calls.push({
-      url: String(input),
-      method: init?.method ?? "GET",
-      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      url,
+      method: init.method ?? "GET",
+      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     });
     const response = responses.shift();
     assert.ok(response, "unexpected API request");
@@ -64,8 +64,8 @@ test("identical paths in a different order require no update", async () => {
   const api = mockApi(
     list({
       ...trigger,
-      path_includes: [...paths.path_includes].reverse(),
-      path_excludes: [...paths.path_excludes].reverse(),
+      path_includes: paths.path_includes.toReversed(),
+      path_excludes: paths.path_excludes.toReversed(),
     }),
   );
   assert.equal(await syncWatchPaths(paths, target, api.request), "unchanged");

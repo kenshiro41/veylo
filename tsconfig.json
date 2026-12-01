@@ -23,6 +23,7 @@
     "tests/**/*.ts",
     "scripts/**/*.ts",
     ".agents/**/*.ts",
+    ".github/ci/**/*.ts",
     "*.ts"
   ],
   "exclude": ["node_modules", "**/dist"]

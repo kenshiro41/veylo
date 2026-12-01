@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 type WatchPaths = { path_includes: string[]; path_excludes: string[] };
+export type ApiRequest = (url: string, init: RequestInit) => Promise<Response>;
 type Target = {
   accountId: string;
   workerTag: string;
@@ -17,9 +18,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 function isPathList(value: unknown): value is string[] {
   return (
-    Array.isArray(value) &&
+    isUnknownArray(value) &&
     value.every((path) => typeof path === "string" && path.length > 0 && path === path.trim()) &&
     new Set(value).size === value.length
   );
@@ -67,26 +72,35 @@ function matchesPaths(trigger: Record<string, unknown>, paths: WatchPaths) {
   );
 }
 
+function isActive(record: Record<string, unknown>) {
+  return record.deleted_on === null || record.deleted_on === undefined;
+}
+
+function matchesRepository(connection: unknown, repositoryId: string) {
+  return (
+    isRecord(connection) &&
+    isActive(connection) &&
+    connection.provider_type === "github" &&
+    connection.provider_account_name === "kenshiro41" &&
+    connection.repo_name === "veylo" &&
+    connection.repo_id === repositoryId
+  );
+}
+
 function productionTrigger(result: unknown, target: Target) {
-  if (!Array.isArray(result)) throw new SyncError("Invalid trigger list response");
+  if (!isUnknownArray(result)) throw new SyncError("Invalid trigger list response");
   const matches = result.filter(
     (item): item is Record<string, unknown> =>
       isRecord(item) && item.trigger_uuid === target.triggerUuid,
   );
   if (matches.length !== 1) throw new SyncError("Configured trigger not uniquely found");
   const trigger = matches[0];
-  const connection = trigger.repo_connection;
   if (
     trigger.external_script_id !== target.workerTag ||
-    trigger.deleted_on != null ||
+    !isActive(trigger) ||
     !samePaths(trigger.branch_includes, ["main"]) ||
     !samePaths(trigger.branch_excludes, []) ||
-    !isRecord(connection) ||
-    connection.deleted_on != null ||
-    connection.provider_type !== "github" ||
-    connection.provider_account_name !== "kenshiro41" ||
-    connection.repo_name !== "veylo" ||
-    connection.repo_id !== target.repositoryId
+    !matchesRepository(trigger.repo_connection, target.repositoryId)
   ) {
     throw new SyncError(
       "Configured trigger is not the expected active production repository/main trigger",
@@ -98,7 +112,7 @@ function productionTrigger(result: unknown, target: Target) {
   return trigger;
 }
 
-function cloudflareApi(target: Target, request: typeof fetch) {
+function cloudflareApi(target: Target, request: ApiRequest) {
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.accountId}/builds`;
   return async (path: string, paths?: WatchPaths): Promise<unknown> => {
     const method = paths ? "PATCH" : "GET";
@@ -134,7 +148,7 @@ function cloudflareApi(target: Target, request: typeof fetch) {
 export async function syncWatchPaths(
   value: unknown,
   target: Target,
-  request: typeof fetch = fetch,
+  request: ApiRequest = fetch,
 ): Promise<"unchanged" | "updated"> {
   const paths = parseWatchPaths(value);
   validateTarget(target);
