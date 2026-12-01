@@ -252,6 +252,15 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plai
     expect(runtime.pageDocuments.size).toBe(1);
     expect(runtime.attachmentUrls.has(url)).toBe(true);
 
+    const previewUrl = await actions.attachmentUrl(ref);
+    expect(runtime.attachmentUrls.has(previewUrl)).toBe(true);
+    runtime.releaseAttachmentUrl(previewUrl);
+    runtime.releaseAttachmentUrl(previewUrl);
+    expect(runtime.attachmentUrls.has(previewUrl)).toBe(false);
+    expect(runtime.attachmentUrls.has(url)).toBe(true);
+    expect(revokeSpy.mock.calls.filter(([released]) => released === previewUrl)).toHaveLength(1);
+    await expect(fetch(previewUrl)).rejects.toBeInstanceOf(TypeError);
+
     await actions.lockVault();
     expect(runtime.keys.size).toBe(0);
     expect(runtime.sealedVak).toBeUndefined();
@@ -846,21 +855,5 @@ it("sets saveFailed and reports to PostHog when movePage fails within the same o
     posthogCleanup();
     resetPostHogErrorTracking();
     await cleanup();
-  }
-});
-
-it("releases registered attachment URLs before vault lock without retaining revoked entries", async () => {
-  const runtime = new VaultRuntime();
-  const url = URL.createObjectURL(new Blob(["attachment"]));
-  runtime.attachmentUrls.add(url);
-  const revoke = vi.spyOn(URL, "revokeObjectURL");
-  try {
-    runtime.releaseAttachmentUrl(url);
-    runtime.releaseAttachmentUrl(url);
-    expect(runtime.attachmentUrls.size).toBe(0);
-    expect(revoke).toHaveBeenCalledExactlyOnceWith(url);
-    await expect(fetch(url)).rejects.toThrow();
-  } finally {
-    revoke.mockRestore();
   }
 });

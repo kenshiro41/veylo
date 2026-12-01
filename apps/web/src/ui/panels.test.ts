@@ -446,7 +446,10 @@ it("retains block and inline colors, toggle contents, divider and list hierarchy
   await expect.element(body.getByText("Nested detail")).toBeVisible();
   await expect.element(body.getByText("未対応のブロック：futureBlock")).toBeVisible();
   const region = document.querySelector('[role="region"][aria-label="本文"]');
-  expect(region?.querySelector('[data-background-color="blue"] [data-background-color="yellow"][data-text-color="red"]')?.textContent).toBe("highlight");
+  const highlight = region?.querySelector('[data-background-color="blue"] [data-background-color="yellow"][data-text-color="red"]');
+  expect(highlight?.textContent).toBe("highlight");
+  if (!highlight) throw new Error("Highlight is missing");
+  expect(getComputedStyle(highlight).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   const first = region?.querySelector("ol > li");
   expect(first?.getAttribute("value")).toBe("3");
   expect(first?.querySelector("ul > li")?.textContent).toBe("Nested list item");

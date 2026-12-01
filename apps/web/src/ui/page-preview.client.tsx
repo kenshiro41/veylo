@@ -162,7 +162,7 @@ function Attachment({ block }: { block: Record<string, unknown> }) {
     <div className={styles.attachmentPreview}>
       <strong>{name}</strong>
       <div>{text(props.caption)}</div>
-      {value && <small>{value}</small>}
+      {value && !value.startsWith("veylo-file:") && <small>{value}</small>}
       {/^veylo-file:[0-9a-f-]{36}$/.test(value) ? (
         <AttachmentContent key={value} value={value} name={name} image={block.type === "image"} />
       ) : (
@@ -179,7 +179,7 @@ function HeadingBlock({ block }: { block: Record<string, unknown> }) {
   const level = typeof props.level === "number" ? Math.max(4, Math.min(6, props.level + 3)) : 4;
   return (
     <div role="heading" aria-level={level} className={styles.previewHeading}>
-      {props.isToggleable === true && <span aria-label="開閉見出し">▾ </span>}
+      {props.isToggleable === true && <span>▾ 開閉見出し： </span>}
       <Inline content={block.content} />
     </div>
   );
@@ -188,7 +188,7 @@ function HeadingBlock({ block }: { block: Record<string, unknown> }) {
 function BlockBody({ block }: { block: Record<string, unknown> }) {
   const type = text(block.type) || "paragraph";
   if (!Object.hasOwn(editorSchema.blockSchema, type))
-    return <p>未対応のブロック：{type}</p>;
+    return <div><p>未対応のブロック：{type}</p><Inline content={block.content} /></div>;
   if (attachmentTypes.has(type)) return <Attachment block={block} />;
   const body = <Inline content={block.content} />;
   switch (type) {
@@ -197,7 +197,7 @@ function BlockBody({ block }: { block: Record<string, unknown> }) {
     case "checkListItem":
       return <div>{record(block.props).checked === true ? "完了：☑" : "未完了：☐"} {body}</div>;
     case "toggleListItem":
-      return <div><span aria-label="開閉リスト">▾ </span>{body}</div>;
+      return <div><span>▾ 開閉リスト： </span>{body}</div>;
     case "codeBlock":
       return <div><small>{text(record(block.props).language)}</small><pre><code>{body}</code></pre></div>;
     case "table":
