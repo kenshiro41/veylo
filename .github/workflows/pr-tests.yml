@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: pr-tests-${{ github.event.pull_request.number }}
@@ -27,119 +26,12 @@ jobs:
         id: changes
         shell: bash
         env:
-          EVENT_ACTION: ${{ github.event.action }}
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Default to running checks when a comparison or previous run is unavailable.
-          {
-            echo "run=true"
-            echo "workflows=true"
-            echo "dependencies=true"
-            echo "static=true"
-            echo "unit=true"
-            echo "mutation=true"
-            echo "deploy=true"
-            echo "cloudflare=true"
-            echo "security=true"
-            echo "performance=true"
-          } >> "$GITHUB_OUTPUT"
-
-          if [[ "$(git rev-parse HEAD^1)" == "$BASE_SHA" ]] &&
-            [[ "$(git rev-parse HEAD^2)" == "$AFTER_SHA" ]]; then
-            if git diff --quiet "$BASE_SHA" HEAD -- .github/workflows .github/actions .github/actionlint.yaml; then
-              echo "workflows=false" >> "$GITHUB_OUTPUT"
-            fi
-            # Compare the entire PR, including deleted/renamed paths. An unknown
-            # comparison leaves the corresponding check enabled.
-            unchanged() {
-              git diff --quiet --no-renames "$BASE_SHA" HEAD -- "$@"
-            }
-
-            if unchanged bun.lock bunfig.toml ':(glob)**/package.json' .github/workflows/pr-tests.yml; then
-              echo "dependencies=false" >> "$GITHUB_OUTPUT"
-            fi
-            if unchanged apps packages tests scripts .agents .oxlintrc.json tsconfig.json \
-              worker-types.d.ts vite.config.ts drizzle.config.ts mutator.config.ts playwright.config.ts \
-              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
-              echo "static=false" >> "$GITHUB_OUTPUT"
-            fi
-            if unchanged apps packages tests scripts/bun-compat.ts scripts/mutator/browser-setup-plugin.ts \
-              scripts/css-modules.test.ts scripts/css-modules-build.test.ts scripts/verify-css-build.ts \
-              scripts/deploy-config.ts vite.config.ts tsconfig.json worker-types.d.ts \
-              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml \
-              ':(exclude,glob)tests/e2e/**' ':(exclude,glob)apps/web/storybook/**'; then
-              echo "unit=false" >> "$GITHUB_OUTPUT"
-            fi
-            # Mutation preflight reads application sources as well as the runner.
-            if unchanged apps packages scripts/mutator mutator.config.ts mutator.accepted.json \
-              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
-              echo "mutation=false" >> "$GITHUB_OUTPUT"
-            fi
-            # These suites also run before a production deployment. Run them on
-            # PRs changing their test/support files even when no deploy is needed.
-            if unchanged scripts/deploy.ts scripts/deploy-config.ts scripts/deploy.test.ts \
-              apps/web/wrangler.dev.jsonc apps/web/wrangler.prod.jsonc tests/fixtures \
-              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
-              echo "deploy=false" >> "$GITHUB_OUTPUT"
-            fi
-            if unchanged scripts/cloudflare.test.ts ':(glob)scripts/worker-runtime*.ts' \
-              apps/web/wrangler.dev.jsonc apps/web/pwa.ts tests/fixtures scripts/bun-compat.ts \
-              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
-              echo "cloudflare=false" >> "$GITHUB_OUTPUT"
-            fi
-            if unchanged ':(glob)scripts/security-audit*.ts' tests/fixtures scripts/bun-compat.ts \
-              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
-              echo "security=false" >> "$GITHUB_OUTPUT"
-            fi
-            if unchanged scripts/performance package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
-              echo "performance=false" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] ||
-            [[ "$(git rev-parse HEAD^1)" != "$BASE_SHA" ]] ||
-            [[ "$(git rev-parse HEAD^2)" != "$AFTER_SHA" ]]; then
-            exit 0
-          fi
-
-          only_non_runtime_changes() {
-            git diff --quiet --no-renames "$1" "$2" -- . \
-              ':(exclude,glob)docs/**' \
-              ':(exclude)README.md' \
-              ':(exclude)AGENTS.md' \
-              ':(exclude,glob).agents/**/*.md' \
-              ':(exclude,glob).serena/**' \
-              ':(exclude,glob).vscode/**'
-          }
-
-          if [[ "$EVENT_ACTION" != synchronize ]]; then
-            if only_non_runtime_changes "$BASE_SHA" HEAD; then
-              echo "run=false" >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-
-          if [[ -z "$BEFORE_SHA" ]] ||
-            ! git merge-base --is-ancestor "$BEFORE_SHA" "$AFTER_SHA" ||
-            ! only_non_runtime_changes "$BEFORE_SHA" "$AFTER_SHA"; then
-            exit 0
-          fi
-
-          # A cancelled, failed or missing prior run must not be treated as success.
-          if runs=$(gh api --method GET \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/pr-tests.yml/runs" \
-            -f event=pull_request -f head_sha="$BEFORE_SHA" -f per_page=100) &&
-            jq -e --argjson pr "$PR_NUMBER" --arg base "$BASE_SHA" --arg before "$BEFORE_SHA" '
-              [.workflow_runs[] | select(any(.pull_requests[]?;
-                .number == $pr and .base.sha == $base and .head.sha == $before))]
-              | sort_by(.id) | last | .conclusion == "success"
-            ' <<< "$runs" >/dev/null; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Verify CI path selection
+        if: steps.changes.outputs.workflows == 'true'
+        run: bash .github/ci/check-paths.test.sh
       - uses: oven-sh/setup-bun@v2
         id: bun
         with:
@@ -147,16 +39,16 @@ jobs:
       - run: bun install --frozen-lockfile
         id: install
       - run: bun run check:structure
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - run: bun run format:check
         id: format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run lint
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - run: bun run lint:types
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - run: bun run typecheck
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - name: Validate GitHub Actions workflows
         if: ${{ !cancelled() && steps.changes.outcome == 'success' && steps.changes.outputs.workflows == 'true' }}
         shell: bash
@@ -189,22 +81,22 @@ jobs:
         if: ${{ !cancelled() && steps.bun.outcome == 'success' && steps.changes.outputs.dependencies == 'true' }}
         run: bun audit
       - run: bun run test:mutation:runner
-        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.mutation == 'true'
+        if: steps.changes.outputs.runtime == 'true'
       - run: bun run test:deploy
-        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.deploy == 'true'
+        if: steps.changes.outputs.deploy == 'true'
       - run: bun run test:cloudflare
-        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.cloudflare == 'true'
+        if: steps.changes.outputs.runtime == 'true'
       - run: bun run test:security-audit
-        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.security == 'true'
+        if: steps.changes.outputs.runtime == 'true'
       - run: bun run test:performance:report
-        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.performance == 'true'
+        if: steps.changes.outputs.performance == 'true'
       - name: Install Chromium headless shell
-        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.unit == 'true'
+        if: steps.changes.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
         run: bun --bun node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
       - run: bun run test
-        if: steps.changes.outputs.run == 'true' && steps.changes.outputs.unit == 'true'
+        if: steps.changes.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
 

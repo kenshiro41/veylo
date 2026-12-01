@@ -76,7 +76,7 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 ## 継続的な品質管理
 
-- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用します。`check:static` と PR CI は静的チェックの失敗後も独立した検査を続け、いずれかが失敗した場合はテストを実行しません。PR CI は文書のみの変更でも整形を検査し、変更パスに応じて静的検査、Vitest、変異対象の事前検査、デプロイ・実 workerd・セキュリティ・性能レポートの各検査を選択します。本番公開を伴わないテスト・補助コードの変更でも、対応する検査を PR で実行します。比較できない場合は検査を省略しません。Workflow・ローカル Action・actionlint 設定の変更時は actionlint、manifest・lockfile または Bun の依存設定の変更時は脆弱性監査も行います。manifest と lockfile の整合性は frozen install で検証します。Git フックのインストールを前提としません。
+- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用します。`check:static` と PR CI は静的チェックの失敗後も独立した検査を続け、いずれかが失敗した場合はテストを実行しません。PR CI は文書のみの変更でも整形を検査し、変更パスに応じて静的検査と各テスト群を選択します。共有実装・設定・SQL・テスト補助・分類できないコード変更では Vitest、変異対象の事前検査、実 workerd、セキュリティ検査をまとめて実行します。独立したデプロイや性能レポートの補助コードは関連検査を選択します。本番公開を伴わないテスト・補助コードの変更でも、対応する検査を PR で実行します。比較できない場合は検査を省略しません。Workflow・ローカル Action・CI 補助スクリプト・actionlint 設定の変更時は変更判定の回帰テストと actionlint、manifest・lockfile または Bun の依存設定の変更時は脆弱性監査も行います。manifest と lockfile の整合性は frozen install で検証します。Git フックのインストールを前提としません。
 - PR CI の actionlint は公式リリースの固定バージョン・アーキテクチャ別 SHA-256 を照合して実行します。Browser Mode は headless Chromium を使用するため、PR CI では専用のブラウザ格納先に headless shell と OS 依存を導入します。ローカルの E2E・視覚比較のセットアップは変更しません。
 - **未使用・重複検査**: `bun run check:unused`（Knip、設定: [knip.json](../knip.json)）、`bun run check:duplicates`（jscpd、設定: [.jscpd.json](../.jscpd.json)）、`bun run check:duplicates:tests`（設定: [.jscpd-tests.json](../.jscpd-tests.json)）をルートの開発依存として管理し、週次・手動実行およびリリース前に検査します。
   - TanStack の生成ルート・Worker エントリ・動的ロード・テスト/設定ファイル由来の検出結果は実際の参照関係と照合します。公開契約・暗号処理・独立したテストの意図的な重複を考慮し、機械的な削除・共通化は避けます。
