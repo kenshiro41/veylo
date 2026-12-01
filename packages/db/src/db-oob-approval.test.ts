@@ -112,8 +112,12 @@ it("commits one QR/link request with a single grant and resumes receipt reads af
   const { userId, deviceId } = session;
   const id = requestId("D");
   const body = approval(f, id);
-  expect(await target.registerApprovalRequest(session, registration(f, id, null))).toBe(true);
-  expect(await approver.approvalRequest(userId, id)).toMatchObject({ approved: false });
+  const input = registration(f, id, null);
+  expect(await target.registerApprovalRequest(session, input)).toBe(true);
+  expect(await approver.approvalRequest(userId, id)).toEqual({
+    request: input.request,
+    requestMac: input.requestMac,
+  });
   expect(await approver.approveDevice(userId, deviceId, { ...body, oob: undefined })).toBe(false);
   expect(
     await approver.approveDevice(userId, deviceId, {
@@ -144,7 +148,12 @@ it("reissues an approved but unverified target and invalidates old receipts and 
   const original = approval(f, first);
   expect(await approver.approveDevice(userId, deviceId, original)).toBe(true);
   expect(await target.registerApprovalRequest(session, registration(f, second, null))).toBe(false);
-  expect(await target.registerApprovalRequest(session, registration(f, second, first))).toBe(true);
+  const renewal = registration(f, second, first);
+  expect(await target.registerApprovalRequest(session, renewal)).toBe(true);
+  expect(await approver.approvalRequest(userId, second)).toEqual({
+    request: renewal.request,
+    requestMac: renewal.requestMac,
+  });
   expect(await target.approvalReceipt(session, first)).toBeUndefined();
   expect(await target.getDeviceGrant(userId, deviceId)).toMatchObject({
     grant: { id: original.grant.id },

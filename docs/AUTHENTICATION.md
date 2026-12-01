@@ -22,16 +22,16 @@
 
 ### 承認待ち画面の通知・収束と保護 API 境界
 
-- OOB 承認では新端末が生成した256-bit秘密をQRで渡し、要求と署名付きGrant・鍵束の確定結果を相互MACで認証します。サーバーの承認状態とは別にローカル未照合マーカーを保持し、照合完了まで解除・同期を拒否します。期限切れや秘密喪失時は未照合端末から要求を再発行し、既存の承認済み端末で再承認します。
-- 承認側はGrant公開前に対象鍵を未確定pinとして永続化します。応答を失った場合、承認済み相手端末の直接照合情報を取得し、明示操作とパスキー再認証によって確定できます。他端末で拒否された要求も端末管理でローカルの取消を確定し、鍵更新へ進めます。未確定pinが残る間は鍵配布先を確定しません。
+- OOB 承認では新端末が生成した256-bit 秘密を QR で渡し、要求と署名付き Grant・鍵束の確定結果を相互MACで認証します。サーバーの承認状態とは別にローカル未照合マーカーを保持し、照合完了まで解除・同期を拒否します。期限切れや秘密喪失時は未照合端末から要求を再発行し、既存の承認済み端末で再承認します。
+- 承認側は Grant 公開前に対象鍵を未確定 pinとして永続化します。応答を失った場合、承認済み相手端末の直接照合情報を取得し、明示操作とパスキー再認証によって確定できます。他端末で拒否された要求も端末管理でローカルの取消を確定し、鍵更新へ進めます。未確定 pin が残る間は鍵配布先を確定しません。
 
 - 承認待ち画面は `/api/devices/socket`（WebSocket。`pending` 端末へは承認結果のみ通知し保護データは配信しない）で結果を待ち受け、画面復帰・再接続時や「承認状態を確認」でも即座に照合します。
 - WebSocket の通知フレームやクローズ理由（`1000 APPROVED`・`1008 SESSION_EXPIRED`）は状態再確認のヒントとして扱い、D1 上のセッション・端末状態（`/api/me` の確認成功）を正本として `pending` / `approved` / 拒否・失効・セッション無効を確定します。
 - 承認通知直後の一時的な通信・API 障害時は、重複排除と上限付き指数バックオフ（最大 5 回）で再確認します。上限到達後やオフライン復帰後も画面復帰・`online` イベントまたは手動確認から安全に収束します。
 - サーバー側の Durable Object 通知（`notifyDeviceRoom`）は定期的な D1 / API ポーリングを行わず、`waitUntil` 内で最大 3 回のイベント駆動リトライと送信失敗ソケット切断（`1011`）で再同期を促します。持続的な Durable Object 障害により接続維持中の即時プッシュが届かない場合は、再接続・画面復帰（`online` / `visibilitychange` の `ping`）・「承認状態を確認」・「アカウントと端末」・承認リンク・2 要素復旧で収束します。
 - 2 要素復旧では他端末の失効通知に加えて復旧対象端末の他タブへも承認完了を通知し、自己 `DeviceKeyGrant` 未保存の間はパスキー再認証または復旧キー解除へ案内します。
-- サーバーの承認後も新端末での帯域外照合を待ちます。初回ログイン時の Passkey 一時証明の有効期限（5 分）が切れている場合は、承認確認情報を入力した時点でパスキー再認証を行います。
-- 承認が確認できるまで、鍵束・同期・添付取得などの保護 API（`/api/me`・`/api/logout`・`/api/devices/socket`・`/api/devices/recover/*`・`/api/devices/approval/options`・`/api/devices/approval/register`・`/api/devices/approval/cancel` を除く）は `403 DEVICE_APPROVAL_REQUIRED` で拒否されます。
+- サーバーの承認後も新端末での帯域外照合を待ちます。初回ログイン時の Passkey 一時証明の有効期限（5 分）が切れている場合は、新端末で解除を確認する操作時にパスキー再認証を行います。
+- サーバー上で端末が `pending` の間は、鍵束・同期・添付取得などの保護 API（`/api/me`・`/api/logout`・`/api/devices/socket`・`/api/devices/recover/*`・`/api/devices/approval/options`・`/api/devices/approval/register`・`/api/devices/approval/cancel` を除く）は `403 DEVICE_APPROVAL_REQUIRED` で拒否されます。サーバー上で `approved` に変わっても、ローカル未照合マーカーがある間はクライアントが保管庫の解除と同期を拒否します。
 - 他人の共有ワークスペースに参加する招待リンクは「ワークスペースへの招待」モーダルとして分離しており、自身が所有するワークスペースの招待リンクを別アカウント参加用と誤って開いた場合は既存アカウントでのログインを案内して拒否します。
 
 ## 概念とデータモデル
@@ -56,8 +56,8 @@
 
 ### WebAuthn と端末証明 (`deviceProof`)
 
-- Worker の使い捨て challenge（`auth_challenges`、有効期間 5 分、`DELETE RETURNING` で 1 回消費）は用途（`register` / `login` / `reauth` / `add-passkey` / `device-grant` / `device-recover` / `device-enroll` / `register-recovery`）とユーザー・セッション・対象端末に束縛されます。SimpleWebAuthn で署名・Origin・RP ID・User Verification・`userHandle`・counter CAS を検証します。
-- クライアントはブラウザ内の IndexedDB（`db.meta` の `"deviceIdentity"`）に秘密鍵を**エクスポート不可（`extractable: false`）**とした P-256 ECDSA 署名鍵ペアと P-256 ECDH 鍵交換ペアを生成・保持します。登録・ログイン・再認証・鍵共有受取・2 要素復旧・復旧公開鍵登録の各操作では、サーバー発行のワンタイム challenge を含む `deviceProofTranscript` へ端末の ECDSA 秘密鍵で署名した `deviceProof` を送信し、サーバーが公開鍵・フィンガープリント・署名を検証します。
+- Worker の使い捨て challenge（`auth_challenges`、有効期間 5 分、`DELETE RETURNING` で 1 回消費）は用途（`register` / `login` / `reauth` / `add-passkey` / `device-grant` / `device-approval-request` / `device-recover` / `device-enroll` / `register-recovery`）とユーザー・セッション・対象端末に束縛されます。SimpleWebAuthn で署名・Origin・RP ID・User Verification・`userHandle`・counter CAS を検証します。
+- クライアントはブラウザ内の IndexedDB（`db.meta` の `"deviceIdentity"`）に秘密鍵を**エクスポート不可（`extractable: false`）**とした P-256 ECDSA 署名鍵ペアと P-256 ECDH 鍵交換ペアを生成・保持します。登録・ログイン・再認証・鍵共有受取・OOB 承認要求の登録と取消・2 要素復旧・復旧公開鍵登録の各操作では、サーバー発行のワンタイム challenge を含む `deviceProofTranscript` へ端末の ECDSA 秘密鍵で署名した `deviceProof` を送信し、サーバーが公開鍵・フィンガープリント・署名を検証します。
 
 ### PRF 有無を問わないパスキー作成・解除と端末間鍵共有
 
@@ -74,10 +74,11 @@
    - PRF が得られない場合も、256-bit 復旧キーによる `VAK` ラップ（`passkeyAccess.recovery`）と承認済み端末用の自己 `device_key_grants` により同期保管庫の作成・ログイン・解除が可能です。
    - 予備 Passkey 追加時は、ロック解除中の保管庫がメモリ内でエクスポート不可（`extractable: false`）な一時 AES-GCM 鍵で封印保持する `sealedVak` を用い（復旧キー再入力不要）、新しい PRF 対応 Passkey 用ラップを追加します。PRF 非対応の端末固有キーはログイン用 Passkey（`unlocks: false`）として登録します。
 5. **新端末の承認と鍵共有（ECDH + ECDSA）**
-   - 新端末は同一アカウントの Passkey でログインし、秘密鍵がエクスポート不可（`extractable: false`）な ECDSA / ECDH 端末鍵と一回限りの乱数を用いて、アカウント ID・端末 ID・公開鍵ペアのフィンガープリントを含む承認リクエストを作成します。
-   - 承認端末は API が返した公開鍵のフィンガープリントを再計算してリクエストと照合します。パスキー再認証後、ECDH + HKDF-SHA-256 と AES-256-GCM で `VAK` をラップして署名し、`/api/devices/:id/approve` へ Grant を送信します。サーバーは署名・端末状態・鍵世代を検証し、承認と Grant を同一トランザクションで確定します。
-   - 承認端末は双方の端末鍵・リクエスト・署名付き Grant・VAK 世代・鍵束とそのバージョンを束縛した承認確認情報を表示します。新端末はそれを直接受け取り、`/api/devices/grant/claim` の Grant と取得した鍵束を照合して署名を検証します（PRF と Grant の両方で鍵を得られる場合は一致も確認）。解除検証後に鍵束と承認端末の鍵を同一 IndexedDB トランザクションで保存してリクエストを消費し、その後自己 Grant の保存と同期を開始します。
-   - 承認中に鍵束が更新された場合は「承認リンクを作り直す」で新しいリクエストを発行し、承認済み端末から最新の確認情報を受け取ります。確認情報が得られない場合は復旧キーで解除できます。
+   - 新端末は同一アカウントの Passkey でログインし、エクスポート不可の ECDSA / ECDH 端末鍵を生成または再利用します。通常は独立した 256-bit 秘密と要求 ID を生成して QR を表示します。公開要求と request MAC を署名付き `deviceProof` により対象セッションへ登録し、登録前にローカル未照合マーカーを保存します。
+   - 承認端末は直接受け取った QR の秘密で要求 MAC を検証し、API の公開鍵から再計算したフィンガープリントを照合します。明示承認・パスキー再認証後に ECDH + HKDF-SHA-256 と AES-256-GCM で VAK をラップし、署名付き Grant と confirmation MAC を `/api/devices/:id/approve` へ送ります。サーバーは署名、対象・承認者の状態、現行要求、旧 Grant、鍵世代を条件に状態・Grant・確定結果を同時に更新します。
+   - 新端末は `/api/devices/grant/claim` の Grant と現行要求の確定結果を取得し、confirmation MAC、承認者鍵、Grant 署名、鍵束と世代を検証します（PRF と Grant の両方で鍵を得られる場合は一致も確認）。解除検証後に鍵束と承認者のピンを同一 IndexedDB トランザクションで保存して未照合マーカーを消費し、自己 Grant 保存と同期を開始します。
+   - 秘密喪失・期限切れ・鍵束更新時は新しい要求と秘密で再承認します。応答喪失だけで秘密と期限が有効なら現行の確定結果を再取得します。既存の有効な Grant は再発行だけで無条件に削除しません。
+   - QR が使えない場合は「手動で承認する」を明示的に選び、公開鍵フィンガープリントと乱数を含む要求、逆方向の承認確認情報を両端末で直接照合します。OOB からの切替時は旧要求を取り消し、新しい手動要求を発行します。秘密を安全に共有できない状況でも真正性を保つ双方向の直接照合が可能なため、この代替経路を維持します。承認済み端末が使えない場合は独立した復旧キーによる 2 要素復旧を使います。
 
 ### 端末失効・VAK ローテーション・2 要素復旧
 
