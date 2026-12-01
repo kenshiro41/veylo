@@ -7,7 +7,10 @@ vi.mock("@simplewebauthn/browser", async () => {
 });
 import { currentDb, registerFixtureHooks, passkey } from "@/application/account/vault-auth.fixture";
 import { unwrapWithPrfOrGrant } from "@/application/account/vault-passkey-grants.client";
-import { incomingApproval, receiveApprovalPayload } from "@/application/devices/approval-secret.client";
+import {
+  incomingApproval,
+  receiveApprovalPayload,
+} from "@/application/devices/approval-secret.client";
 import { createOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
 import { formatApprovalConfirmation } from "@/application/devices/device-approval.client";
 import {
@@ -1864,7 +1867,10 @@ it.each(["closed", "expired"] as const)(
     const cloud = createCloudStub(state);
     const peer = await generateDeviceKeyPair(crypto.randomUUID());
     const payload = createOobApprovalPayload();
-    const target = { ...deviceRow(peer.deviceId, "peer", "approved", peer), status: "pending" as const };
+    const target = {
+      ...deviceRow(peer.deviceId, "peer", "approved", peer),
+      status: "pending" as const,
+    };
     let request: OobApprovalRequest;
     let requestMac: string;
     let approveCalls = 0;

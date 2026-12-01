@@ -2,11 +2,7 @@ import { useSelector } from "@tanstack/react-store";
 import qrcode from "qrcode-generator";
 import { formatOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
 import { runtime } from "@/application/vault-runtime.client";
-import {
-  confirmDeviceApproval,
-  startOobApproval,
-  useVault,
-} from "@/application/vault.client";
+import { confirmDeviceApproval, startOobApproval, useVault } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
