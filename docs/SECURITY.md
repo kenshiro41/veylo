@@ -84,7 +84,7 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 | 正当な `DeviceKeyGrant` の改ざん・再署名・転用・リプレイ | **検出される**        | `deviceGrantAAD` が `approverKind`・`approverSignPublicKey`・双方の端末 ID / 公開鍵・`userId`・`accessKeyVersion` を束縛し、受取側は `expectedAccessKeyVersion` と自己署名鍵のピン留めを検証する |
 | 自己 `DeviceKeyGrant`（PRF / 復旧後の再ログイン）        | **検出される**        | `approverDeviceId === pair.deviceId` の自己 Grant では `approverSignPublicKey` をローカルの `pair.signPublicKey` と照合するため、サーバーによる偽鍵差し替えを拒否できる                          |
 | 初期化済み端末（`db.bundle` 保存済み）での鍵束更新       | **保護される**        | `validateRemoteBundle` と `verifyLocalKeys` により、既存の保管庫 ID・復旧経路・暗号文復号と整合しない偽の `KeyBundle` への差し替えを拒否する                                                     |
-| 初回ログイン直後の未初期化新端末への偽保管庫提示         | **検出される**        | OOB の confirmation MAC または手動方式の直接受領した承認確認情報で、承認者鍵・署名付き Grant・鍵束を照合する。復旧では手元の復旧キーで鍵束を認証復号する                                                                               |
+| 初回ログイン直後の未初期化新端末への偽保管庫提示         | **検出される**        | OOB の confirmation MAC または手動方式の直接受領した承認確認情報で、承認者鍵・署名付き Grant・鍵束を照合する。復旧では手元の復旧キーで鍵束を認証復号する                                         |
 | VAK ローテーション時の承認済み端末一覧の差異             | **検出される**        | 確認済みの配布先集合と API の承認済み一覧が一致する場合に限り、ローカルの鍵で Grant を生成する。別端末で起きた未観測の失効の鮮度は保証範囲外                                                     |
 | 可用性（承認拒否、Grant 隠蔽、DoS）                      | **保証対象外**        | サーバーは Grant の削除・未返却・端末失効を任意に起こせる。全端末や承認経路を失った場合は手元の復旧キーによるオフライン解除と暗号化バックアップを利用する                                        |
 
