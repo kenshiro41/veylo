@@ -41,7 +41,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     expect(afterUnlockEditor.some((asset) => asset.includes("revision-panel.client-"))).toBe(false);
 
     await page.getByRole("button", { name: "変更履歴", exact: true }).click();
-    await expect(page.getByRole("dialog", { name: "変更履歴" })).toBeVisible();
+    await expect(page.getByTestId("history-list")).toBeVisible();
     const afterHistory = await waitForSettledAssets(page, tracker);
     const historyDelta = afterHistory.filter((asset) => !afterUnlockEditor.includes(asset));
     expect(historyDelta.some((asset) => asset.includes("revision-panel.client-"))).toBe(true);
@@ -89,3 +89,39 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     });
   });
 });
+
+for (const outcome of ["close", "failure"] as const) {
+  test(`isolates revision chunk ${outcome} from the open workspace`, async ({ page }) => {
+    test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
+    await createVault(page);
+    const title = page.getByLabel("ページタイトル");
+    await expect(title).toBeVisible();
+    const original = await title.inputValue();
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/assets/revision-panel.client-*.js", async (route) => {
+      requested.resolve();
+      await release.promise;
+      await route.abort();
+    });
+    const trigger = page.getByRole("button", { name: "変更履歴", exact: true });
+    await trigger.click();
+    await requested.promise;
+    const dialog = page.getByRole("dialog", { name: "変更履歴" });
+    await expect(dialog.getByText("読み込んでいます…", { exact: true })).toBeVisible();
+    const close = dialog.getByRole("button", { name: "閉じる", exact: true });
+    try {
+      if (outcome === "failure") {
+        release.resolve();
+        await expect(dialog.getByRole("alert")).toContainText("画面を読み込めませんでした");
+      }
+      await close.click();
+      await expect(dialog).not.toBeVisible();
+      await expect(title).toHaveValue(original);
+      await expect(title).toBeEditable();
+      await expect(page.locator(".bn-editor")).toBeVisible();
+    } finally {
+      release.resolve();
+    }
+  });
+}

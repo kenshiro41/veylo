@@ -10,6 +10,7 @@ import {
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { PagePreview } from "@/ui/page-preview.client";
+import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { Modal } from "@/ui/vault-dialog.client";
@@ -23,18 +24,20 @@ function scopeOf(state: ReturnType<typeof useVault.getState>) {
 export default function RevisionPanel({
   panel,
   close,
+  finalFocus,
 }: {
   panel: "history" | "conflicts";
   close: () => void;
+  finalFocus?: PanelFocus;
 }) {
   const phase = useVault((state) => state.phase);
   const scope = useVault(scopeOf);
   const selected = useVault((state) => state.selected);
   if (phase !== "open") return null;
   return panel === "history" ? (
-    <HistoryDialog key={scope} itemId={selected} close={close} />
+    <HistoryDialog key={scope} itemId={selected} close={close} finalFocus={finalFocus} />
   ) : (
-    <ConflictsDialog key={scope} close={close} />
+    <ConflictsDialog key={scope} close={close} finalFocus={finalFocus} />
   );
 }
 type HistoryPageResult = Awaited<ReturnType<typeof history>>;
@@ -162,11 +165,19 @@ function useHistoryDialogModel({ itemId, close }: { itemId: string | null; close
     },
   };
 }
-function HistoryDialog({ itemId, close }: { itemId: string | null; close: () => void }) {
+function HistoryDialog({
+  itemId,
+  close,
+  finalFocus,
+}: {
+  itemId: string | null;
+  close: () => void;
+  finalFocus?: PanelFocus;
+}) {
   const model = useHistoryDialogModel({ itemId, close });
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
-    <Modal title="変更履歴" close={close} dismissible={!model.busy}>
+    <Modal title="変更履歴" close={close} dismissible={!model.busy} finalFocus={finalFocus}>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>
       <div className={panelStyles.historyList} data-testid="history-list">
         {model.rows.map((row) => (
@@ -317,11 +328,11 @@ function useConflictChoices(close: () => void) {
   };
   return { status: state.status, rows, busy, reload };
 }
-function ConflictsDialog({ close }: { close: () => void }) {
+function ConflictsDialog({ close, finalFocus }: { close: () => void; finalFocus?: PanelFocus }) {
   const { status, rows, busy, reload } = useConflictChoices(close);
   const readOnly = useVault(isWorkspaceReadOnly);
   return (
-    <Modal title="編集内容を確認" close={close} dismissible={!busy}>
+    <Modal title="編集内容を確認" close={close} dismissible={!busy} finalFocus={finalFocus}>
       <p>複数の端末で同じページが編集されました。残す内容を選択してください。</p>
       {status === "loading" && <p>競合を読み込んでいます…</p>}
       {status === "error" && (
