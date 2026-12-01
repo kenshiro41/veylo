@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   report: vi.fn(),
   attachmentUrl: vi.fn(),
+  releaseAttachmentUrl: vi.fn((url: string) => URL.revokeObjectURL(url)),
   readOnly: false,
 }));
 
@@ -24,6 +25,7 @@ vi.mock("@/application/vault.client", async () => {
     useVault: vault,
     isWorkspaceReadOnly: () => mocks.readOnly,
     attachmentUrl: mocks.attachmentUrl,
+    releaseAttachmentUrl: mocks.releaseAttachmentUrl,
     history: mocks.history,
     conflicts: mocks.conflicts,
     resolve: mocks.resolve,
@@ -45,6 +47,7 @@ beforeEach(() => {
   mocks.remove.mockReset();
   mocks.report.mockReset();
   mocks.attachmentUrl.mockReset();
+  mocks.releaseAttachmentUrl.mockClear();
   mocks.readOnly = false;
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -170,8 +173,11 @@ it("resets HistoryDialog revisions when load-more returns a stale-cursor reset p
     root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })),
   );
   await expect.element(page.getByText("Rev C")).toBeVisible();
+  await page.getByRole("button", { name: /Rev C.*内容を確認/ }).click();
+  await expect.element(page.getByRole("region", { name: "本文" })).toBeVisible();
   const moreButton = page.getByRole("button", { name: "さらに読み込む", exact: true });
   await moreButton.click();
+  await expect.element(page.getByRole("region", { name: "本文" })).not.toBeInTheDocument();
   await expect.element(page.getByText("Rev C")).toBeVisible();
   expect(container.querySelectorAll('[data-testid="history-list"] strong').length).toBe(1);
   await moreButton.click();
@@ -408,4 +414,99 @@ it("previews structured and inert content in a read-only workspace", async () =>
   await expect.element(page.getByRole("button", { name: "この版を復元" })).not.toBeInTheDocument();
   expect(mocks.attachmentUrl).not.toHaveBeenCalled();
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+async function previewRevision(blocks: unknown[]) {
+  const item = createItem();
+  useVault.setState({ items: [item], selected: item.id });
+  mocks.history.mockResolvedValue({
+    items: [{ id: "preview", date: 100, item: { ...item, title: "Preview", blocks } }],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
+  const close = vi.fn();
+  flushSync(() => root.render(createElement(Panels, { panel: "history", close, open: vi.fn() })));
+  await page.getByRole("button", { name: /Preview.*内容を確認/ }).click();
+  return close;
+}
+
+it("retains block and inline colors, toggle contents, divider and list hierarchy", async () => {
+  await previewRevision([
+    { type: "heading", props: { level: 1, backgroundColor: "yellow" }, content: "Heading" },
+    { type: "paragraph", props: { backgroundColor: "blue" }, content: [{ type: "text", text: "highlight", styles: { backgroundColor: "yellow", textColor: "red" } }] },
+    { type: "toggleListItem", props: { backgroundColor: "orange" }, content: "Details", children: [{ type: "paragraph", content: "Nested detail" }] },
+    { type: "numberedListItem", props: { start: 3 }, content: "First", children: [{ type: "bulletListItem", content: "Nested list item" }] },
+    { type: "numberedListItem", content: "Second" },
+    { type: "divider" },
+    { type: "futureBlock" },
+  ]);
+  const body = page.getByRole("region", { name: "本文" });
+  await expect.element(body.getByRole("separator")).toBeVisible();
+  await expect.element(body.getByText("Nested detail")).toBeVisible();
+  await expect.element(body.getByText("未対応のブロック：futureBlock")).toBeVisible();
+  const region = document.querySelector('[role="region"][aria-label="本文"]');
+  expect(region?.querySelector('[data-background-color="blue"] [data-background-color="yellow"][data-text-color="red"]')?.textContent).toBe("highlight");
+  const first = region?.querySelector("ol > li");
+  expect(first?.getAttribute("value")).toBe("3");
+  expect(first?.querySelector("ul > li")?.textContent).toBe("Nested list item");
+  expect(region?.querySelectorAll("ol > li")).toHaveLength(2);
+});
+
+it.each(["success", "missing", "late"] as const)("handles %s attachment resolution and releases owned URLs", async (outcome) => {
+  const pending = Promise.withResolvers<string>();
+  mocks.attachmentUrl.mockReturnValueOnce(pending.promise);
+  await previewRevision([{ type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "private.txt" } }]);
+  await page.getByRole("button", { name: "添付を確認" }).click();
+  if (outcome === "missing") {
+    pending.reject(new Error("missing"));
+    await expect.element(page.getByText("添付を取得できませんでした。")).toBeVisible();
+    expect(mocks.releaseAttachmentUrl).not.toHaveBeenCalled();
+    return;
+  }
+  const url = URL.createObjectURL(new Blob(["private"]));
+  if (outcome === "late") flushSync(() => root.render(null));
+  pending.resolve(url);
+  if (outcome === "success") {
+    await expect.element(page.getByRole("link", { name: "添付をダウンロード" })).toHaveAttribute("href", url);
+    useVault.setState({ phase: "locked" });
+  }
+  await vi.waitFor(() => expect(mocks.releaseAttachmentUrl).toHaveBeenCalledExactlyOnceWith(url));
+});
+
+it("prevents duplicate restoration and permits retry after failure", async () => {
+  const pending = Promise.withResolvers<void>();
+  mocks.save.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
+  const close = await previewRevision([{ type: "paragraph", content: "Restore content" }]);
+  const button = page.getByRole("button", { name: "この版を復元" });
+  await button.click();
+  await expect.element(button).toBeDisabled();
+  expect(mocks.save).toHaveBeenCalledOnce();
+  pending.reject(new Error("save failed"));
+  await expect.element(page.getByRole("alert")).toHaveTextContent("復元できませんでした");
+  expect(close).not.toHaveBeenCalled();
+  await button.click();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(mocks.save).toHaveBeenCalledTimes(2);
+});
+
+it.each(["page", "account"] as const)("discards selected history on %s change", async (scope) => {
+  await previewRevision([{ type: "paragraph", content: "Previous private content" }]);
+  mocks.history.mockResolvedValue({ items: [], nextCursor: null, hasMore: false, reset: false });
+  if (scope === "page") useVault.setState({ selected: crypto.randomUUID() });
+  else useVault.setState({ accountId: crypto.randomUUID() });
+  await expect.element(page.getByText("Previous private content")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "この版を復元" })).not.toBeInTheDocument();
+});
+
+it("allows a viewer to compare conflicts without resolving them", async () => {
+  mocks.readOnly = true;
+  const item = createItem();
+  mocks.conflicts.mockResolvedValue([{ id: item.id, local: { revisionId: "local" }, remote: { revisionId: "remote" }, localItem: { ...item, title: "Viewer local" }, remoteItem: { ...item, title: "Viewer remote" } }]);
+  flushSync(() => root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })));
+  await expect.element(page.getByText("Viewer remote")).toBeVisible();
+  for (const name of ["この端末を残す", "別の端末を残す", "両方を残す"]) {
+    await expect.element(page.getByRole("button", { name })).not.toBeInTheDocument();
+  }
+  expect(mocks.resolve).not.toHaveBeenCalled();
 });

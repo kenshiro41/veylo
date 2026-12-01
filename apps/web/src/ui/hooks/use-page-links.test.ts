@@ -16,6 +16,7 @@ vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push: 
 vi.mock("@/application/vault.client", () => ({
   useVault: { getState: () => vault.state, setState: vault.set },
   attachmentUrl: vault.attachment,
+  releaseAttachmentUrl: (url: string) => URL.revokeObjectURL(url),
   report: vault.report,
 }));
 let root: Root;

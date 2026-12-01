@@ -16,6 +16,7 @@ import {
   report,
   uploadAttachment,
   attachmentUrl,
+  releaseAttachmentUrl,
   pageDocument,
   useVault,
   markPageDirty,
@@ -35,13 +36,13 @@ function createAttachmentUrls() {
     if (value === "") return "";
     const epoch = generation;
     const url = await attachmentUrl(value);
-    if (epoch !== generation) URL.revokeObjectURL(url);
+    if (epoch !== generation) releaseAttachmentUrl(url);
     else urls.add(url);
     return url;
   };
   const release = () => {
     generation++;
-    for (const url of urls) URL.revokeObjectURL(url);
+    for (const url of urls) releaseAttachmentUrl(url);
     urls.clear();
   };
   return { resolve, release };

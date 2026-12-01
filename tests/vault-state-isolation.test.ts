@@ -848,3 +848,19 @@ it("sets saveFailed and reports to PostHog when movePage fails within the same o
     await cleanup();
   }
 });
+
+it("releases registered attachment URLs before vault lock without retaining revoked entries", async () => {
+  const runtime = new VaultRuntime();
+  const url = URL.createObjectURL(new Blob(["attachment"]));
+  runtime.attachmentUrls.add(url);
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  try {
+    runtime.releaseAttachmentUrl(url);
+    runtime.releaseAttachmentUrl(url);
+    expect(runtime.attachmentUrls.size).toBe(0);
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(url);
+    await expect(fetch(url)).rejects.toThrow();
+  } finally {
+    revoke.mockRestore();
+  }
+});

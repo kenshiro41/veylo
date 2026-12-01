@@ -39,6 +39,7 @@ const lifecycle = vi.hoisted(() => {
 });
 vi.mock("@/application/vault.client", () => ({
   attachmentUrl: lifecycle.attachmentUrl,
+  releaseAttachmentUrl: (url: string) => URL.revokeObjectURL(url),
   pageDocument: lifecycle.page,
   markPageDirty: lifecycle.markPageDirty,
   updatePage: lifecycle.updatePage,
