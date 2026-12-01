@@ -1,4 +1,41 @@
 import { createExtension } from "@blocknote/core";
+import { YUndoExtension } from "@blocknote/core/yjs";
+import { yUndoPluginKey } from "y-prosemirror";
+import type * as Y from "yjs";
+
+export const restoreYUndoOnRemount = createExtension(({ editor }) => {
+  let history:
+    | {
+        undoStack: Y.UndoManager["undoStack"];
+        redoStack: Y.UndoManager["redoStack"];
+      }
+    | undefined;
+
+  return {
+    key: "restoreYUndoOnRemount",
+    mount() {
+      // y-prosemirror destroys UndoManager on view unmount while Tiptap reuses plugin state across remounts.
+      if (history && editor.getExtension("yUndo")) {
+        const previous = history;
+        history = undefined;
+        editor.replaceExtension("yUndo", YUndoExtension(), {
+          resetPluginStateFor: [yUndoPluginKey],
+        });
+        const restored = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
+        if (restored) {
+          restored.undoStack = previous.undoStack;
+          restored.redoStack = previous.redoStack;
+        }
+      }
+      return () => {
+        const current = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
+        history = current
+          ? { undoStack: current.undoStack, redoStack: current.redoStack }
+          : undefined;
+      };
+    },
+  };
+})();
 
 export const keepColorsOnEnter = createExtension({
   key: "keepColorsOnEnter",
