@@ -76,14 +76,14 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 ## 継続的な品質管理
 
-- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用します。`check:static` と PR CI は静的チェックの失敗後も独立した検査を続け、いずれかが失敗した場合はテストを実行しません。PR CI は文書のみの変更でも整形を検査し、既存の変更判定に従って実装の検査・テストを省略します。Workflow・ローカル Action・actionlint 設定の変更時は actionlint、lockfile または Bun の依存設定の変更時は脆弱性監査も行います。manifest と lockfile の整合性は frozen install で検証します。Git フックのインストールを前提としません。
+- **日常・コミット前**: 必要なテストと `bun run check:static` を実行します。整形は `bun run format` でコミット前に適用します。`check:static` と PR CI は静的チェックの失敗後も独立した検査を続け、いずれかが失敗した場合はテストを実行しません。PR CI は文書のみの変更でも整形を検査し、変更パスに応じて静的検査、Vitest、変異対象の事前検査、デプロイ・実 workerd・セキュリティ・性能レポートの各検査を選択します。本番公開を伴わないテスト・補助コードの変更でも、対応する検査を PR で実行します。比較できない場合は検査を省略しません。Workflow・ローカル Action・actionlint 設定の変更時は actionlint、manifest・lockfile または Bun の依存設定の変更時は脆弱性監査も行います。manifest と lockfile の整合性は frozen install で検証します。Git フックのインストールを前提としません。
 - PR CI の actionlint は公式リリースの固定バージョン・アーキテクチャ別 SHA-256 を照合して実行します。Browser Mode は headless Chromium を使用するため、PR CI では専用のブラウザ格納先に headless shell と OS 依存を導入します。ローカルの E2E・視覚比較のセットアップは変更しません。
 - **未使用・重複検査**: `bun run check:unused`（Knip、設定: [knip.json](../knip.json)）、`bun run check:duplicates`（jscpd、設定: [.jscpd.json](../.jscpd.json)）、`bun run check:duplicates:tests`（設定: [.jscpd-tests.json](../.jscpd-tests.json)）をルートの開発依存として管理し、週次・手動実行およびリリース前に検査します。
   - TanStack の生成ルート・Worker エントリ・動的ロード・テスト/設定ファイル由来の検出結果は実際の参照関係と照合します。公開契約・暗号処理・独立したテストの意図的な重複を考慮し、機械的な削除・共通化は避けます。
   - 初回検出結果を確認するまで PR・自動デプロイの必須条件には含めず、重複率の上限も初回計測を確認してから設定します。
 - **定期監査**: [dependency-audit.yml](../.github/workflows/dependency-audit.yml) により、`main` の依存設定変更時・週次・手動実行で脆弱性を検査します。`main` の週次・手動実行では静的チェック（整形検査を含む）を行います。定期検査は読み取り専用とし、検出された問題は通常の PR で修正します。
 - **PR の自動整形**: `main` 宛ての同一リポジトリ内の PR で整形検査が失敗した場合、PR head の固定 SHA から整形し、追跡済みファイルに整形差分があれば head ブランチにのみコミット・push します。自動整形による `main` への直接 push は行いません。lockfile の変更は整形コミットに含めず、検出時は失敗とします。fork・Dependabot は検査のみとし、並行更新やブランチ保護による拒否時に強制 push は行いません。完全自動で新しい PR CI を起動するには、対象リポジトリだけに Contents: write を許可した GitHub App を設定し、Actions の変数 `FORMAT_APP_CLIENT_ID` とシークレット `FORMAT_APP_PRIVATE_KEY` を登録します。未設定時は `GITHUB_TOKEN` を使用し、新しい PR CI の承認が必要です。Workflow ファイルへの書き込みが権限で拒否された場合は手動で整形します。
-- **リリース候補**: README の Workers Builds 構成では `main` 更新後に自動公開されるため、公開前にリリース候補で `bun run check:release` と重要変異テストを完了させます。これらのローカル検証は自動デプロイの機械的なゲートではありません。検証後に候補の内容が変わった場合は改めて検証します。変異テストは独立した作業環境で別途実行し、性能関連の変更は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従って同条件で変更前後を比較します。PR CI に重い検証は追加しません。
+- **リリース候補**: README の Workers Builds 構成では `main` 更新後に自動公開されるため、公開前にリリース候補で `bun run check:release` と重要変異テストを完了させます。これらのローカル検証は自動デプロイの機械的なゲートではありません。検証後に候補の内容が変わった場合は改めて検証します。変異テストは独立した作業環境で別途実行し、性能関連の変更は [performance-verify Skill](../.agents/skills/performance-verify/SKILL.md) に従って同条件で変更前後を比較します。PR CI では E2E・全カバレッジ・重要変異テストを常時実行せず、変更に対応する検査を選択します。
 
 ## テスト設計と障害注入
 
@@ -104,7 +104,7 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 - `bun run test:visual` は本番プレビューの初期画面・編集画面を PC (1280×900) / モバイル (390×844) × ライト / ダークで比較します。Chromium は lockfile の Playwright に合わせ、DPR 1、ja-JP、Asia/Tokyo、固定日時、reduce motion、カーソル非表示、架空のローカル保管庫を使用します。外部アカウントや本番データを使用せず、復旧キーの画面を撮影しません。編集画面はタイトルの反映・保存済みステータス・操作可能な状態を確認してから撮影します。
 - 視覚比較はローカルの Linux（既存基準は Ubuntu 24.04 / x64）で実行します。セットアップは lockfile に従う Bun・Playwright Chromium と fontconfig を使用します。Ubuntu では `sudo apt install fontconfig fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core` で基本フォントを導入し、基準環境と同じフォントを揃えます。`environment.json` は OS・アーキテクチャ・Chromium・使用するフォント系統の照合結果を記録します。
 - 比較は `bun run test:visual`、同一環境での意図した UI 変更は `bun run test:visual:update`、初回または意図した環境変更は `bun run test:visual:rebaseline` を使います。再生成は一時ディレクトリに全 8 画像と manifest を作成し、全テスト成功後にまとめて置き換えます。画像と manifest を同じ PR でレビューし、許容差は変更しません。
-- PR の標準 CI は静的チェックと全 Vitest を実行します。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行します。ロードされた資産の計測と記録は `design-baseline.spec.ts`、視覚比較は `ui-visual.spec.ts` が担当します。
+- PR の標準 CI は変更に対応する静的チェックと、Vitest の対象変更時に全 Vitest を実行します。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行します。ロードされた資産の計測と記録は `design-baseline.spec.ts`、視覚比較は `ui-visual.spec.ts` が担当します。
 
 ## 結果を記録する際の必須情報
 
