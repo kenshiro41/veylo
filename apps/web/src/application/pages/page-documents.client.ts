@@ -10,7 +10,7 @@ import {
 import { type Item } from "@veylo/core";
 import { type Unlocked } from "@veylo/crypto";
 import { type NavigationEvent, navigationEventSchema, requireValue } from "@veylo/shared";
-import { type LocalItem, type LocalStore } from "@veylo/storage";
+import { latestConfirmedRevision, type LocalItem, type LocalStore } from "@veylo/storage";
 
 export const MAX_IDLE_PAGE_DOCUMENTS = 8;
 
@@ -76,12 +76,7 @@ export async function resolveVisibleRow(
     : (await store.queue.where("item.id").equals(row.id).count()) > 0;
   if (!isPending) return row;
   // Keep drafts in the outbox while presenting the latest confirmed snapshot to viewers.
-  const revisions = await store.revisions
-    .where("itemId")
-    .equals(row.id)
-    .filter((revision) => revision.version !== undefined && revision.item.vaultId === vaultId)
-    .sortBy("version");
-  const confirmed = revisions.at(-1);
+  const confirmed = await latestConfirmedRevision(store.revisions, { id: row.id, vaultId });
   if (confirmed?.version !== undefined)
     return {
       id: row.id,

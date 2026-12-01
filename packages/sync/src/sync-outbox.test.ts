@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { ApiError } from "@veylo/api-client";
+import { syncEvent } from "../../../tests/fixtures/encrypted";
 import { synchronize } from "./index";
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 registerFixtureHooks();
@@ -104,12 +105,137 @@ it("never rewinds a newer item version or rebased queue entry on a delayed ACK",
   await synchronize(db, {
     async push(mutation) {
       const event = await transport.push(mutation);
-      await db.items.update(item.id, { item: later, version: 3 });
-      await db.queue.put({ id: later.revisionId, baseVersion: 3, item: later });
+      await db.save(later);
+      await db.quarantine(encrypted(item.id), 3);
       return event;
     },
   });
 
   expect((await db.items.get(item.id))?.version).toBe(3);
   expect((await db.queue.get(later.revisionId))?.baseVersion).toBe(3);
+  expect((await db.revisions.get(later.revisionId))?.baseVersion).toBe(3);
+  expect((await db.revisions.get(later.revisionId))?.historyOrder[1]).toBe(3);
+});
+
+it.each([
+  { sentBase: 3, currentBase: 3 },
+  { sentBase: 1, currentBase: 3 },
+  { sentBase: 3, currentBase: null },
+])(
+  "rejects a rolled-back conflict against sent base $sentBase and current base $currentBase",
+  async ({ sentBase, currentBase }) => {
+    const db = store();
+    const item = encrypted();
+    await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
+    await db.queue.put({ id: item.revisionId, item, baseVersion: sentBase });
+    await db.save({ ...item, revisionId: crypto.randomUUID() });
+    const queued = (await db.queue.toArray())[0];
+    const remote = encrypted(item.id);
+    await expect(
+      synchronize(db, {
+        async push(mutation) {
+          expect(mutation.baseVersion).toBe(sentBase);
+          if (currentBase === null) await db.queue.delete(mutation.id);
+          else await db.queue.update(mutation.id, { baseVersion: currentBase });
+          throw new ApiError(409, { item: remote, version: 2 });
+        },
+      }),
+    ).rejects.toThrow("巻き戻し");
+    expect(await db.conflicts.count()).toBe(0);
+    expect((await db.items.get(item.id))?.item).toEqual(queued.item);
+    expect((await db.items.get(item.id))?.version).toBe(0);
+    expect(await db.revisions.count()).toBe(1);
+    expect((await db.queue.get(queued.id))?.baseVersion).toBe(currentBase ?? undefined);
+  },
+);
+
+it.each([
+  { version: 3, sameRevision: true, accepted: true },
+  { version: 3, sameRevision: false, accepted: false },
+  { version: 4, sameRevision: false, accepted: true },
+])(
+  "validates a conflict at version $version (same revision: $sameRevision)",
+  async ({ version, sameRevision, accepted }) => {
+    const db = store();
+    const confirmed = encrypted();
+    await db.apply(syncEvent(confirmed, 3));
+    await db.save(encrypted(confirmed.id));
+    const remote = sameRevision ? confirmed : encrypted(confirmed.id);
+    const queue = await db.queue.toArray();
+    const items = await db.items.toArray();
+    const revisions = await db.revisions.toArray();
+    const sync = synchronize(db, {
+      async push() {
+        throw new ApiError(409, { item: remote, version });
+      },
+    });
+    if (accepted) {
+      await sync;
+      expect(await db.conflicts.get(confirmed.id)).toMatchObject({ remote, version });
+    } else {
+      await expect(sync).rejects.toThrow("差し替え");
+      expect(await db.conflicts.count()).toBe(0);
+    }
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.items.toArray()).toEqual(items);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+  },
+);
+
+it("rejects an ACK for a version already confirmed with a different revision", async () => {
+  const db = store();
+  const draft = encrypted();
+  await db.save(draft);
+  const remote = encrypted(draft.id);
+  await expect(
+    synchronize(db, {
+      async push(mutation) {
+        await db.apply(syncEvent(remote, 1));
+        return syncEvent(mutation.item, 1);
+      },
+    }),
+  ).rejects.toThrow("差し替え");
+  expect(await db.queue.toArray()).toEqual([{ id: draft.revisionId, baseVersion: 0, item: draft }]);
+  expect(await db.conflicts.get(draft.id)).toMatchObject({ remote, version: 1 });
+  expect((await db.revisions.get(remote.revisionId))?.version).toBe(1);
+  expect((await db.revisions.get(draft.revisionId))?.version).toBeUndefined();
+  expect((await db.items.get(draft.id))?.item).toEqual(draft);
+});
+
+it("rejects an unknown future ACK for a normal pending mutation", async () => {
+  const db = store();
+  const item = encrypted();
+  await db.save(item);
+  await expect(
+    synchronize(db, {
+      async push() {
+        return syncEvent(item, 3);
+      },
+    }),
+  ).rejects.toThrow("一致");
+  expect(await db.queue.count()).toBe(1);
+  expect((await db.revisions.get(item.revisionId))?.version).toBeUndefined();
+});
+
+it("accepts the exact replay of a previously sent mutation after quarantine rebases it", async () => {
+  const db = store();
+  const item = encrypted();
+  await db.save(item);
+  const transport = server();
+  const event = await transport.push({ id: item.revisionId, item, baseVersion: 0 });
+  const bad = encrypted(item.id);
+  await db.quarantine(bad, 2);
+  expect((await db.queue.get(item.revisionId))?.baseVersion).toBe(2);
+  await synchronize(db, {
+    async push() {
+      return event;
+    },
+  });
+  expect(await db.queue.count()).toBe(0);
+  expect((await db.items.get(item.id))?.version).toBe(2);
+  expect((await db.revisions.get(item.revisionId))?.version).toBe(1);
+  expect((await db.meta.get(`quarantine:${item.vaultId}:${item.id}`))?.value).toEqual({
+    item: bad,
+    version: 2,
+  });
 });

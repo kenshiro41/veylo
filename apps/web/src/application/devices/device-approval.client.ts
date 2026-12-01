@@ -5,11 +5,12 @@ import {
   formatApprovalRequest,
   checkDevicePin,
 } from "@/application/devices/device-trust.client";
-import { computeDeviceFingerprint, encode } from "@veylo/crypto";
+import { computeDeviceFingerprint, encode, signApprovalConfirmation } from "@veylo/crypto";
 import {
   type DeviceGrantClaimResponse,
   type DeviceKeyGrant,
   type KeyResponse,
+  type OobApprovalRequest,
   deviceKeyGrantSchema,
   devicePublicKeySchema,
   fingerprintSchema,
@@ -40,7 +41,11 @@ async function approvalDigest(
   return encode(new Uint8Array(digest));
 }
 
-export type ApprovalCommit = { request: ApprovalRequest; pin?: DevicePin };
+export type ApprovalCommit = {
+  request: ApprovalRequest;
+  pin?: DevicePin;
+  assertCurrent?: () => void;
+};
 
 export async function formatApprovalConfirmation(
   request: ApprovalRequest,
@@ -98,4 +103,37 @@ export async function verifyApprovalConfirmation(params: {
   if ((await approvalDigest(request, pin, grant, keys)) !== digest)
     throw new Error("承認確認情報が古いか一致しません。承認済みの端末でやり直してください");
   return pin;
+}
+
+export type OobAuthorization = {
+  request: OobApprovalRequest;
+  secret: string;
+  deadline: number;
+  assertOwned: () => void;
+};
+
+export async function approvalConfirmation(input: {
+  request: ApprovalRequest;
+  approver: DevicePin;
+  grant: DeviceKeyGrant;
+  keys: KeyResponse;
+  oob?: OobAuthorization;
+}) {
+  const { request, approver, grant, keys, oob } = input;
+  if (!oob)
+    return { confirmation: await formatApprovalConfirmation(request, approver, grant, keys) };
+  return {
+    confirmation: "",
+    receipt: {
+      requestId: oob.request.requestId,
+      confirmationMac: await signApprovalConfirmation(oob.secret, {
+        request: oob.request,
+        approver,
+        grant,
+        keys,
+      }),
+      approverEncryptPublicKey: approver.encryptPublicKey,
+      bundleVersion: keys.version,
+    },
+  };
 }

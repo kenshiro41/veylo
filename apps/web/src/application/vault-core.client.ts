@@ -363,7 +363,8 @@ export class VaultCore {
       ? { id: workspace.id, keyVersion: workspace.keyVersion ?? 1, kind: "notes" as const }
       : this.personalVault();
   };
-  pendingCount = () => (this.runtime.store ? this.runtime.store.queue.count() : Promise.resolve(0));
+  pendingCount = () =>
+    this.runtime.store ? this.runtime.store.pendingCount() : Promise.resolve(0);
   conflictCount = () => {
     const vaultId = this.notesVault()?.id;
     if (!this.runtime.store || !vaultId) return Promise.resolve(0);

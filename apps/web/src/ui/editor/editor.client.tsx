@@ -9,6 +9,7 @@ import {
   useCreateBlockNote,
 } from "@blocknote/react";
 import { type ChangeEvent, type ComponentProps, useEffect, useState } from "react";
+import * as Y from "yjs";
 import { prepareBody } from "@/application/pages/page-crdt.client";
 import {
   updatePage,
@@ -20,7 +21,7 @@ import {
   markPageDirty,
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
-import { keepColorsOnEnter } from "@/ui/editor/editor-extensions.client";
+import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
 import { CompactFormattingToolbarController } from "@/ui/editor/editor-toolbar.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { Icon } from "@/ui/primitives/icon";
@@ -59,18 +60,19 @@ function usePageEditor(item: Pick<Item, "id">) {
       schema: editorSchema,
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
-      extensions: [keepColorsOnEnter],
+      extensions: [keepColorsOnEnter, restoreYUndoOnRemount],
       uploadFile: (file) => uploadAttachment(file, item),
       resolveFileUrl: attachments.resolve,
     }),
     [page.doc],
   );
   useEffect(() => attachments.release, [attachments]);
-  return editor;
+  return { editor, doc: page.doc };
 }
 
 function useEditorSave(
-  editor: ReturnType<typeof usePageEditor>,
+  editor: ReturnType<typeof usePageEditor>["editor"],
+  doc: Y.Doc,
   itemId: string,
   readOnly: boolean,
 ) {
@@ -90,13 +92,19 @@ function useEditorSave(
         report(error);
       }
     };
-    const unsubscribe = readOnly
-      ? undefined
-      : editor.onChange(() => {
-          pendingEdit = true;
-          markPageDirty(itemId);
-          timer ??= setTimeout(flush, 450);
-        }, false);
+    const markDirty = () => {
+      pendingEdit = true;
+      markPageDirty(itemId);
+      timer ??= setTimeout(flush, 450);
+    };
+    const unsubscribe = readOnly ? undefined : editor.onChange(markDirty, false);
+    const onUndoRedo = (transaction: Y.Transaction) => {
+      // BlockNote's onChange(..., false) filters y-sync$ transactions including local Undo/Redo.
+      if (transaction.origin instanceof Y.UndoManager && transaction.changedParentTypes.size > 0) {
+        markDirty();
+      }
+    };
+    if (!readOnly) doc.on("afterTransaction", onUndoRedo);
     const visibility = () => {
       if (document.hidden) flush();
     };
@@ -106,11 +114,12 @@ function useEditorSave(
     return () => {
       flush();
       unsubscribe?.();
+      if (!readOnly) doc.off("afterTransaction", onUndoRedo);
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [editor, itemId, readOnly]);
+  }, [doc, editor, itemId, readOnly]);
 }
 
 export default function Editor({
@@ -122,8 +131,8 @@ export default function Editor({
   dark: boolean;
   readOnly: boolean;
 }) {
-  const editor = usePageEditor(item);
-  useEditorSave(editor, item.id, readOnly);
+  const { editor, doc } = usePageEditor(item);
+  useEditorSave(editor, doc, item.id, readOnly);
   const compact = useMediaQuery("(max-width: 960px)");
   return (
     <ComponentsContext.Provider value={editorComponents}>

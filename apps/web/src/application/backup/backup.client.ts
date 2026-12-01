@@ -8,12 +8,16 @@ import {
   PENDING_ROTATION_KEY,
   parsePendingRotation,
 } from "@/application/lifecycle/pending-rotation.client";
+import { ApiError } from "@veylo/api-client";
 import { itemSchema } from "@veylo/core";
 import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
 import {
   type KeyBundle,
   type Backup,
   type Attachment,
+  type EncryptedItem,
+  type Mutation,
+  isRecord,
   keyBundleSchema,
   workspaceSchema,
   navigationEventSchema,
@@ -22,8 +26,9 @@ import {
   type LocalStore,
   type LocalItem,
   QUARANTINED_ATTACHMENT_PREFIX,
-  withHistoryOrder,
+  latestConfirmedRevision,
 } from "@veylo/storage";
+import { restoreMissingPages } from "./backup-pages.client";
 
 export const BACKUP_LIMIT_MIB = 64;
 
@@ -68,15 +73,17 @@ async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: S
       throw new Error("ページ本文を同期してからバックアップを作成してください");
   }
 }
-async function collectReferencedAttachments(rows: LocalItem[], keys: Unlocked) {
-  const referenced = new Map<string, string>();
-  for (const row of rows) {
-    const content = JSON.stringify(await decryptItem(itemKey(keys, row.item), row.item));
+async function collectReferencedAttachments(
+  items: EncryptedItem[],
+  keys: Unlocked,
+  activeVaultIds: ReadonlySet<string>,
+) {
+  const referenced = new Set<string>();
+  for (const item of items) {
+    if (item.deleted || !activeVaultIds.has(item.vaultId)) continue;
+    const content = JSON.stringify(await decryptItem(itemKey(keys, item), item));
     for (const match of content.matchAll(/(?:veylo-file:|#file=)([0-9a-f-]{36})/g)) {
-      const existing = referenced.get(match[1]);
-      if (existing && existing !== row.item.vaultId)
-        throw new Error("添付ファイルの保管庫が一致しません");
-      referenced.set(match[1], row.item.vaultId);
+      referenced.add(match[1]);
     }
   }
   return referenced;
@@ -85,30 +92,37 @@ type BackupAttachmentContext = {
   db: LocalStore;
   keys: Unlocked;
   knownVaults: ReadonlySet<string>;
-  referenced: ReadonlyMap<string, string>;
+  referenced: ReadonlySet<string>;
   loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>;
 };
 async function recoverBackupAttachment(id: string, context: BackupAttachmentContext) {
-  const expectedVaultId = context.referenced.get(id);
-  const fresh = await context.loadAttachment(id, expectedVaultId);
+  const fresh = await context.loadAttachment(id);
   const recheck = await verifyAttachment(id, fresh, {
     keys: context.keys,
     knownVaults: context.knownVaults,
-    expectedVaultId,
   });
   if (!recheck.ok) throw recheck.error;
   recheck.bytes.fill(0);
   await context.db.cacheAttachment(recheck.asset);
   return recheck.asset;
 }
-async function collectBackupAttachments(context: BackupAttachmentContext) {
-  const assets: Attachment[] = [];
-  const collected = new Set<string>();
+function isIgnorableMissingAttachmentError(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    isRecord(error.data) &&
+    error.data.error === "ATTACHMENT_NOT_FOUND"
+  );
+}
+async function collectCachedAttachments(
+  context: BackupAttachmentContext,
+  assets: Attachment[],
+  collected: Set<string>,
+) {
   for (const row of await context.db.attachments.toArray()) {
     const check = await verifyAttachment(row.id, row.asset, {
       keys: context.keys,
       knownVaults: context.knownVaults,
-      expectedVaultId: context.referenced.get(row.id),
     });
     if (check.ok) {
       check.bytes.fill(0);
@@ -121,27 +135,97 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
     assets.push(await recoverBackupAttachment(row.id, context));
     collected.add(row.id);
   }
+}
+async function collectReferencedBackupAttachments(
+  context: BackupAttachmentContext,
+  assets: Attachment[],
+  collected: Set<string>,
+) {
+  let skippedAttachments = 0;
+  for (const id of context.referenced) {
+    if (collected.has(id)) continue;
+    try {
+      assets.push(await recoverBackupAttachment(id, context));
+      collected.add(id);
+    } catch (error) {
+      if (isIgnorableMissingAttachmentError(error)) {
+        skippedAttachments++;
+        continue;
+      }
+      throw error;
+    }
+  }
+  return skippedAttachments;
+}
+async function collectBackupAttachments(context: BackupAttachmentContext) {
+  const assets: Attachment[] = [];
+  const collected = new Set<string>();
+  await collectCachedAttachments(context, assets, collected);
   for (const entry of await context.db.quarantinedAttachments()) {
     if (collected.has(entry.id)) continue;
     assets.push(await recoverBackupAttachment(entry.id, context));
     collected.add(entry.id);
   }
-  for (const id of context.referenced.keys()) {
-    if (!collected.has(id)) assets.push(await recoverBackupAttachment(id, context));
-  }
-  return assets;
+  const skippedAttachments = await collectReferencedBackupAttachments(context, assets, collected);
+  return { assets, skippedAttachments };
 }
+async function backupPendingPage(
+  db: LocalStore,
+  { id, baseVersion, item }: Mutation,
+  itemsById: ReadonlyMap<string, EncryptedItem>,
+): Promise<NonNullable<Backup["pendingPages"]>[number]> {
+  const current = itemsById.get(item.id);
+  if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item))
+    throw new Error("未送信ページと保存済みページが一致しません");
+  const [confirmed, revision] = await Promise.all([
+    latestConfirmedRevision(db.revisions, item),
+    db.revisions.get(id),
+  ]);
+  return {
+    id,
+    baseVersion,
+    initialBaseVersion:
+      revision?.initialBaseVersion === undefined
+        ? revision?.baseVersion === undefined
+          ? null
+          : 0
+        : revision.initialBaseVersion,
+    ...(confirmed?.version !== undefined
+      ? { confirmed: { item: confirmed.item, version: confirmed.version } }
+      : {}),
+  };
+}
+
+async function readBackupSnapshot(db: LocalStore) {
+  return db.transaction("r", [db.items, db.queue, db.meta, db.revisions], async () => {
+    const [rows, queue, cachedWorkspaces] = await Promise.all([
+      db.items.toArray(),
+      db.queue.toArray(),
+      db.meta.get("workspaces"),
+    ]);
+    const workspaces = v.parse(v.array(workspaceSchema), cachedWorkspaces?.value ?? []);
+    const itemsById = new Map(rows.map(({ id, item }) => [id, item]));
+    const pendingPages = await Promise.all(
+      queue.map((mutation) => backupPendingPage(db, mutation, itemsById)),
+    );
+    const pendingIds = new Set(queue.map(({ id }) => id));
+    const revisions = await db.revisions.bulkGet(
+      rows.map(({ item }) => item.revisionId).filter((id) => !pendingIds.has(id)),
+    );
+    const confirmedVersions = revisions.flatMap((revision) =>
+      revision?.version === undefined ? [] : [{ id: revision.id, version: revision.version }],
+    );
+    return { rows, workspaces, pendingPages, confirmedVersions };
+  });
+}
+
 export async function writeBackup(
   db: LocalStore,
   bundle: KeyBundle,
   keys: Unlocked,
   loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>,
 ) {
-  const rows = await db.items.toArray();
-  const workspaces = v.parse(
-    v.array(workspaceSchema),
-    (await db.meta.get("workspaces"))?.value ?? [],
-  );
+  const { rows, workspaces, pendingPages, confirmedVersions } = await readBackupSnapshot(db);
   const activeVaultIds = new Set([
     ...bundle.vaults.map(({ id }) => id),
     ...workspaces.filter(({ revoked }) => !revoked).map(({ id }) => id),
@@ -151,21 +235,30 @@ export async function writeBackup(
     ...workspaces.filter(({ access }) => access).map(({ id }) => id),
   ]);
   await assertBackupBodies(db, rows, activeVaultIds);
-  const referenced = await collectReferencedAttachments(rows, keys);
-  const assets = await collectBackupAttachments({
+  const items = rows.map(({ item }) => item);
+  const snapshots = pendingPages.flatMap(({ confirmed }) => (confirmed ? [confirmed.item] : []));
+  const referenced = await collectReferencedAttachments(
+    [...items, ...snapshots],
+    keys,
+    activeVaultIds,
+  );
+  const { assets, skippedAttachments } = await collectBackupAttachments({
     db,
     keys,
     knownVaults: knownVaultIds,
     referenced,
     loadAttachment,
   });
-  const items = rows.map(({ item }) => item);
   // Base64url payloads alone can exceed the cap before manifest hashing or JSON serialization.
-  const itemBytes = items.reduce((sum, item) => sum + ciphertextBytes(item), 0);
+  const itemBytes = [...items, ...snapshots].reduce((sum, item) => sum + ciphertextBytes(item), 0);
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
-  const text = JSON.stringify(await createBackup(bundle, keys, items, assets, workspaces), null, 2);
+  const text = JSON.stringify(
+    await createBackup(bundle, keys, items, assets, workspaces, pendingPages, confirmedVersions),
+    null,
+    2,
+  );
   assertBackupSize(new TextEncoder().encode(text).length);
-  return text;
+  return { text, skippedAttachments };
 }
 export async function readBackup(text: string, recoveryKey: string, existing?: KeyBundle) {
   const { backup: data, keys: restoredKeys } = await verifyBackup(JSON.parse(text), recoveryKey);
@@ -186,7 +279,9 @@ function isBackupPage(data: Backup, vaultId: string) {
 }
 async function validateBackupPages(data: Backup, keys: Unlocked) {
   const crdt = await import("@/application/pages/page-crdt.client");
-  for (const item of data.items) {
+  const snapshots =
+    data.pendingPages?.flatMap(({ confirmed }) => (confirmed ? [confirmed.item] : [])) ?? [];
+  for (const item of [...data.items, ...snapshots]) {
     if (!isBackupPage(data, item.vaultId)) continue;
     const raw = await decryptItem(itemKey(keys, item), item);
     if (v.parse(itemSchema, raw).id !== item.id)
@@ -201,12 +296,11 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
   }
 }
 async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
-  if (!workspaces) return;
   const cached = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
-  await db.meta.put({
-    key: "workspaces",
-    value: [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))],
-  });
+  if (!workspaces) return cached;
+  const merged = [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))];
+  await db.meta.put({ key: "workspaces", value: merged });
+  return merged;
 }
 async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   const existing = await db.bundle();
@@ -225,17 +319,11 @@ async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
 export async function restoreMissing(db: LocalStore, data: Backup) {
   await db.transaction(
     "rw",
-    [db.meta, db.items, db.queue, db.revisions, db.attachments],
+    [db.meta, db.items, db.queue, db.revisions, db.attachments, db.conflicts],
     async () => {
       await assertRestoreTargetMeta(db, data.bundle);
-      await restoreWorkspaces(db, data.workspaces);
-      for (const item of data.items)
-        if (!(await db.items.get(item.id))) {
-          await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
-          if (isBackupPage(data, item.vaultId))
-            await db.queue.put({ id: item.revisionId, baseVersion: 0, item });
-          await db.revisions.put(withHistoryOrder({ id: item.revisionId, itemId: item.id, item }));
-        }
+      const workspaces = await restoreWorkspaces(db, data.workspaces);
+      await restoreMissingPages(db, data, workspaces);
       for (const asset of data.attachments)
         if (!(await db.attachments.get(asset.id))) {
           await db.attachments.put({ id: asset.id, asset, uploaded: 0 });

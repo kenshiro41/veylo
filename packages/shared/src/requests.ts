@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { oobApprovalCommitSchema } from "./device-approval";
 import {
   deviceKeyGrantSchema,
   deviceProofSchema,
@@ -144,6 +145,7 @@ export const approveBodySchema = checkedObject({
   expectedAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   renewApproval: v.optional(v.boolean(), false),
   grant: deviceKeyGrantSchema,
+  oob: v.optional(oobApprovalCommitSchema),
 });
 export type ApproveBody = v.InferInput<typeof approveBodySchema>;
 

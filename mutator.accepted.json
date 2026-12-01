@@ -2,10 +2,10 @@
   "1d0fc7p7sgh": {
     "reason": "For reachable store states, a queued mutation is the current revision. If its ID matches the event, the following revision comparison already prevents a conflict."
   },
-  "23pgwqst7mh": {
+  "z8pr85tgz4": {
     "reason": "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID."
   },
-  "z8pr85tgz4": {
+  "4vayv0eyib": {
     "reason": "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID."
   }
 }

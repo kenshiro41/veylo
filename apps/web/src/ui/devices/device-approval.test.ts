@@ -154,6 +154,7 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
   });
 
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
+  await page.getByText("手動で承認する", { exact: true }).click();
   await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(
     `${location.origin}/#approve-device=${request && formatApprovalRequest(request)}`,

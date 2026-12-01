@@ -1,5 +1,6 @@
 import { test, expect, type Locator } from "@playwright/test";
 import { openSample, selectSampleText } from "./editor-style.fixture";
+import { unlockPasskey } from "./veylo.fixture";
 
 test("PC のブロックメニューは本文の上下中央に揃い、狭い画面では非表示になる", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -295,4 +296,44 @@ test("reduced-motion指定時はネストブロックのインデント線transi
     .first()
     .evaluate((el) => getComputedStyle(el, "::before").transitionProperty);
   expect(indentTransition).toBe("none");
+});
+
+test("キーボードショートカットで本文を Undo/Redo でき、ロックと再読込後も維持される", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
+
+  await page.locator(".bn-trailing-block").click();
+  await expect(page.getByLabel("ページ本文")).toBeFocused();
+  await page.keyboard.type("undo-probe");
+  const probe = page.getByText("undo-probe", { exact: true });
+  await expect(probe).toBeVisible();
+
+  // Wait past the 450ms autosave debounce before undoing so Undo persistence is also verified.
+  await page.waitForTimeout(600);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(probe).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+y");
+  await expect(probe).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(probe).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(probe).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(probe).toHaveCount(0);
+
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await unlockPasskey(page);
+  await expect(page.getByText("最後の段落", { exact: true })).toBeVisible();
+  await expect(probe).toHaveCount(0);
 });

@@ -6,7 +6,13 @@ import { type VaultRuntime, assertWorkspaceWritable } from "@/application/vault-
 import { itemSchema, type Item } from "@veylo/core";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
-import { type LocalStore, type LocalItem, type Conflict, type HistoryCursor } from "@veylo/storage";
+import {
+  assertConflictVersion,
+  type LocalStore,
+  type LocalItem,
+  type Conflict,
+  type HistoryCursor,
+} from "@veylo/storage";
 
 const DEFAULT_HISTORY_PAGE_SIZE = 30;
 
@@ -128,10 +134,14 @@ export class VaultHistory {
       [store.items, store.queue, store.conflicts, store.revisions, store.meta],
       async () => {
         const current = await store.conflicts.get(id);
+        const local = await assertConflictVersion(store, {
+          item: conflict.remote,
+          version: conflict.version,
+        });
         if (
           current?.version !== conflict.version ||
           current.remote.revisionId !== conflict.remote.revisionId ||
-          (await store.items.get(id))?.item.revisionId !== row.item.revisionId ||
+          local?.item.revisionId !== row.item.revisionId ||
           this.runtime.dirtyPages.has(id)
         )
           throw new Error("競合が更新されました。内容を確認して再試行してください");

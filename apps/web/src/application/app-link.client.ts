@@ -10,7 +10,8 @@ export const deviceApprovalHashPrefix = "#approve-device=";
 
 export type AppLink =
   | { kind: "workspace-invitation"; code: string }
-  | { kind: "device-approval"; deviceId: string; request?: string };
+  | { kind: "device-approval"; deviceId: string; request?: string }
+  | { kind: "oob-approval"; requestId: string };
 
 function readDeviceApprovalLink(raw: string): AppLink | undefined {
   const request = parseApprovalRequest(raw);

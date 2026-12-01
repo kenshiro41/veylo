@@ -58,11 +58,16 @@ export class VaultSyncStatus {
       store.bundle(),
       this.actions().cachedWorkspaces(store),
     ]);
-    const [keys, workspaces] = await Promise.all([
+    const writableVaultIds = [
+      ...(bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? []),
+      ...list.filter((w) => w.access && !w.revoked && w.role !== "viewer").map(({ id }) => id),
+    ];
+    const [keys, workspaces, pending] = await Promise.all([
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
       workspaceFingerprint(list),
+      store.hasPendingForVaults(writableVaultIds),
     ]);
-    return { keys, workspaces };
+    return { keys, workspaces, pending, bundle };
   }
 
   syncStatus = async (status: SyncStatus, vaultId: string, workspaceId?: string) => {
@@ -71,10 +76,9 @@ export class VaultSyncStatus {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const selected = selectedPageId(useVault.getState().selected);
-    const [cursor, metadata, pending, pendingName, version] = await Promise.all([
+    const [cursor, metadata, pendingName, version] = await Promise.all([
       navigationCursor(store, vaultId),
       this.localMetadata(store),
-      store.queue.count(),
       store.meta.get("workspaceNamePending"),
       selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
@@ -87,7 +91,7 @@ export class VaultSyncStatus {
       pull: status.cursor !== cursor,
       page: pageStatusChanged(status, selected, version),
     };
-    if (pending || Object.values(work).some(Boolean)) {
+    if (metadata.pending || Object.values(work).some(Boolean)) {
       const workspaceList = await reportedWorkspaces(status, pendingName);
       if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration)
         this.syncInBackground({ work: { ...work, workspaceList } });
@@ -98,14 +102,12 @@ export class VaultSyncStatus {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
-    const [cursor, metadata, pending, pendingName, bundle] = await Promise.all([
+    const [cursor, metadata, pendingName] = await Promise.all([
       this.syncCursor(workspaceId),
       this.localMetadata(store),
-      store.queue.count(),
       store.meta.get("workspaceNamePending"),
-      store.bundle(),
     ]);
-    const ids = workspaceId ? [workspaceId] : (bundle?.vaults ?? []).map(({ id }) => id);
+    const ids = workspaceId ? [workspaceId] : (metadata.bundle?.vaults ?? []).map(({ id }) => id);
     const heads = await store.meta.bulkGet(ids.map((id) => `sync-head:${id}`));
     if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
       return;
@@ -116,7 +118,7 @@ export class VaultSyncStatus {
       pull: status.cursor < head,
       cursor: status.cursor > cursor ? status.cursor : undefined,
     };
-    if (pending || Object.values(work).some(Boolean)) this.syncInBackground({ work });
+    if (metadata.pending || Object.values(work).some(Boolean)) this.syncInBackground({ work });
   }
 
   syncSelection = () => this.syncInBackground({ work: { page: true } });

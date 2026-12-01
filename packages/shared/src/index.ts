@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { confirmedBackupVersionsSchema, pendingBackupPagesSchema } from "./backup-state";
 import {
   devicePublicKeySchema,
   deviceStatusSchema,
@@ -19,10 +20,10 @@ import {
   checkedLooseObject,
   checkedVariant,
   hasValidPreviousKeyVersions,
-  stringRecordSchema,
 } from "./validation";
 export * from "./primitives";
 export * from "./device-auth";
+export * from "./device-approval";
 export const kdfSchema = checkedObject({
   algorithm: v.literal("argon2id"),
   salt: b64,
@@ -310,6 +311,8 @@ export const backupSchema = checkedObject({
   items: v.pipe(v.array(encryptedItemSchema), v.maxLength(10000)),
   attachments: v.array(attachmentSchema),
   workspaces: v.optional(v.pipe(v.array(workspaceSchema), v.maxLength(1000))),
+  pendingPages: pendingBackupPagesSchema(encryptedItemSchema),
+  confirmedVersions: confirmedBackupVersionsSchema,
   manifest: envelopeSchema,
 });
 export type Backup = v.InferOutput<typeof backupSchema>;
@@ -371,9 +374,6 @@ export type PasskeyResponse = {
   response: object;
   clientExtensionResults: Record<string, unknown>;
 };
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
 export const loginOptionsResponseSchema = checkedLooseObject({
   ...authenticationOptionsSchema.pipe[1].entries,
@@ -396,4 +396,4 @@ export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");
   return value;
 }
-export const recordSchema = stringRecordSchema;
+export { isRecord, stringRecordSchema as recordSchema } from "./validation";

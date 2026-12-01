@@ -310,7 +310,7 @@ it("serializes overlapping restore and openVault so a failing restore never tear
   const item = createItem();
   item.title = "backed up page";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   await lockVault();
 
   // Case 1: openVault succeeds while a failing restore overlaps at the same lock generation.
@@ -376,7 +376,7 @@ it("preserves an existing account DB and outbox when restore is rejected by an e
   const item = createItem();
   item.title = "existing outbox item";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   const initialQueueCount = await requireValue(activeStore()).queue.count();
   expect(initialQueueCount).toBeGreaterThan(0);
 
@@ -410,7 +410,7 @@ it("waits for a canceled prior transition to finish rolling back before starting
   const item = createItem();
   item.title = "safe across generations";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   await lockVault();
 
   const store = requireValue(activeStore());
@@ -496,7 +496,7 @@ it("keeps veylo-editor held during newly-created DB rollback when lockVault inte
   const item = createItem();
   item.title = "fresh restore item";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
 
   // Start from an empty browser with no DB for this accountId.
   await lockVault(false, false);
@@ -555,7 +555,7 @@ it("keeps openLocalPages inside the shared lifecycle transition so a delayed ref
   const item = createItem();
   item.title = "restored after failed refresh";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   await lockVault();
 
   const store = requireValue(activeStore());
@@ -621,7 +621,7 @@ it("keeps veylo-editor held until active storage work finishes during deleteLoca
   const item = createItem();
   item.title = "teardown test item";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   await lockVault(false, false);
   closeAccountStore();
   await deleteAllAccountStores();
@@ -886,7 +886,7 @@ it("releases deleteLocalData lock atomically inside the transition so a queued r
   const item = createItem();
   item.title = "restored right after delete";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
 
   const deleteStarted = createDeferred();
   const deleteGate = createDeferred();
@@ -1116,7 +1116,7 @@ it("does not overwrite a newly switched account's state when a rejected restore'
   const itemA = createItem();
   itemA.title = "account A backup item";
   await save(itemA);
-  const exportedA = await backup(recoveryA);
+  const { text: exportedA } = await backup(recoveryA);
   const storeA = requireValue(activeStore());
   const bundleA = requireValue(useVault.getState().bundle);
   await lockVault();
@@ -1157,7 +1157,7 @@ it("allows lockVault to immediately clear keys and release veylo-editor when res
   const item = createItem();
   item.title = "committed before delayed refresh";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   const store = requireValue(activeStore());
   await lockVault();
 
@@ -1595,7 +1595,7 @@ it("blocks offline restore and blocks concurrent unlock when another context lea
   const item = createItem();
   item.title = "v1 item before uncertain rotation";
   await save(item);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   await lockVault();
 
   // 1. Offline restore into an account with pendingRotation MUST be rejected after acquiring veylo-editor.
@@ -1851,7 +1851,7 @@ it("blocks restoring a V1 backup into an account with unapplied V2 pendingKeys e
   const item = createItem();
   item.title = "v1 backup blocked by v2 pendingKeys";
   await save(item);
-  const exportedV1 = await backup(recovery);
+  const { text: exportedV1 } = await backup(recovery);
   await lockVault();
 
   const { bundle: v2Bundle } = await rotateVaultWithNewAccessKey(v1Bundle, vaultId, recovery);
@@ -1939,7 +1939,7 @@ it("invalidates in-flight restore and openVault when connectKeys persists V2 pen
   const item = createItem();
   item.title = "toctou protected item";
   await save(item);
-  const exportedV1 = await backup(recovery);
+  const { text: exportedV1 } = await backup(recovery);
   await lockVault();
 
   const { bundle: v2Bundle } = await rotateVaultWithNewAccessKey(v1Bundle, vaultId, recovery);

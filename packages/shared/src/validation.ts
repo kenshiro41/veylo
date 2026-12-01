@@ -1,23 +1,23 @@
 import * as v from "valibot";
 
-function isObjectInput(input: unknown): input is Record<string, unknown> {
+export function isRecord(input: unknown): input is Record<string, unknown> {
   return input !== null && typeof input === "object" && !Array.isArray(input);
 }
 
 // Valibot's object schemas accept arrays; maintain the application's object-only contract.
 export function checkedObject<const Entries extends v.ObjectEntries>(entries: Entries) {
   const schema = v.object(entries);
-  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
+  return v.pipe(v.custom<v.InferInput<typeof schema>>(isRecord), schema);
 }
 
 export function checkedStrictObject<const Entries extends v.ObjectEntries>(entries: Entries) {
   const schema = v.strictObject(entries);
-  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
+  return v.pipe(v.custom<v.InferInput<typeof schema>>(isRecord), schema);
 }
 
 export function checkedLooseObject<const Entries extends v.ObjectEntries>(entries: Entries) {
   const schema = v.looseObject(entries);
-  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
+  return v.pipe(v.custom<v.InferInput<typeof schema>>(isRecord), schema);
 }
 
 export function checkedVariant<
@@ -25,11 +25,11 @@ export function checkedVariant<
   const Options extends v.VariantOptions<Key>,
 >(key: Key, options: Options) {
   const schema = v.variant(key, options);
-  return v.pipe(v.custom<v.InferInput<typeof schema>>(isObjectInput), schema);
+  return v.pipe(v.custom<v.InferInput<typeof schema>>(isRecord), schema);
 }
 
 function isPlainRecord(input: unknown): boolean {
-  if (!isObjectInput(input)) return false;
+  if (!isRecord(input)) return false;
   const prototype: unknown = Object.getPrototypeOf(input);
   return prototype === Object.prototype || prototype === null;
 }

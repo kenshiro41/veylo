@@ -1,6 +1,7 @@
 const fail = () => {
   throw new Error("disk full during conflict resolution");
 };
+import { parse } from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   attachmentUrl,
@@ -16,6 +17,8 @@ import {
   restore,
   rotate,
   save,
+  switchWorkspace,
+  syncNow,
   updatePage,
   uploadAttachment,
   useVault,
@@ -32,10 +35,17 @@ import {
   setupVault,
   unlock,
   encode,
+  newWorkspace,
+  rotateVaultWithNewAccessKey,
+  unlockWorkspaces,
 } from "../packages/crypto/src/index";
+import { mutationSchema, type Mutation, type Workspace } from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
+import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 const authenticator = new VirtualPasskeyAuthenticator();
 vi.mock("@simplewebauthn/browser", () => ({
@@ -52,19 +62,19 @@ it("restores missing pages and attachments into an empty store and queues them f
   await save(item);
   await uploadAttachment(new File(["bytes"], "file"), item);
   await expect(backup("invalid-recovery-key")).rejects.toThrow("復旧キー");
-  const text = await backup(initial.recoveryKey);
+  const { text } = await backup(initial.recoveryKey);
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
   useVault.reset({ phase: "setup" });
   await restore(text, initial.recoveryKey);
-  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 1 });
+  expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 2 });
   expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(await currentDb().revisions.count()).toBe(1);
   expect((await currentDb().attachments.toArray())[0].uploaded).toBe(0);
 });
 it("rejects a different account's backup even before the bound device receives its key bundle", async () => {
-  const text = await backup(initial.recoveryKey);
+  const { text } = await backup(initial.recoveryKey);
   await lockVault();
   await currentDb().meta.delete("bundle");
   await currentDb().meta.put({ key: "userId", value: crypto.randomUUID() });
@@ -297,7 +307,7 @@ it.each(["gcm", "foreign-vault"])(
     expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await attachmentUrl(local)).toBe("blob:recovered");
-    await expect(backup(initial.recoveryKey)).resolves.toContain(good.id);
+    expect((await backup(initial.recoveryKey)).text).toContain(good.id);
     expect(await currentDb().queue.toArray()).toEqual(queue);
   },
 );
@@ -384,3 +394,504 @@ it("locks and clears content when rotation fails", async () => {
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
   expect(await currentDb().bundle()).toEqual(beforeBundle);
 });
+
+it("restores viewer and revoked workspace pages without queueing them and displays viewer pages", async () => {
+  const personalVault = initial.bundle.vaults[0];
+  const viewerWorkspace = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Viewer team")),
+    role: "viewer" as const,
+  };
+  const revokedWorkspace = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Revoked team")),
+    role: "editor" as const,
+    revoked: true,
+  };
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [viewerWorkspace, revokedWorkspace]);
+  const viewerKey = requireValue(keys.get(viewerWorkspace.id));
+  const revokedKey = requireValue(keys.get(revokedWorkspace.id));
+
+  const personalPage = { ...createItem(), title: "Personal page" };
+  await save(personalPage);
+  const viewerPage = { ...createItem(), title: "Viewer page" };
+  const revokedPage = { ...createItem(), title: "Revoked page" };
+  const viewerItem = await encryptItem(viewerKey, viewerWorkspace.id, 1, viewerPage.id, viewerPage);
+  const revokedItem = await encryptItem(
+    revokedKey,
+    revokedWorkspace.id,
+    1,
+    revokedPage.id,
+    revokedPage,
+  );
+  const viewerAsset = await encryptAttachment(
+    viewerKey,
+    viewerWorkspace.id,
+    1,
+    new Uint8Array([7, 8]),
+  );
+  const revokedAsset = await encryptAttachment(
+    revokedKey,
+    revokedWorkspace.id,
+    1,
+    new Uint8Array([9, 10]),
+  );
+
+  await currentDb().meta.put({ key: "workspaces", value: [viewerWorkspace, revokedWorkspace] });
+  await currentDb().items.bulkPut([
+    { id: viewerItem.id, item: viewerItem, version: 1, localOrder: 0 },
+    { id: revokedItem.id, item: revokedItem, version: 1, localOrder: 0 },
+  ]);
+  await currentDb().attachments.bulkPut([
+    { id: viewerAsset.id, asset: viewerAsset, uploaded: 1 },
+    { id: revokedAsset.id, asset: revokedAsset, uploaded: 1 },
+  ]);
+
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  const { text } = await backup(initial.recoveryKey);
+
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  await restore(text, initial.recoveryKey);
+
+  const queuedVaultIds = (await currentDb().queue.toArray()).map((entry) => entry.item.vaultId);
+  expect(queuedVaultIds).toEqual([personalVault.id]);
+  expect((await currentDb().attachments.get(viewerAsset.id))?.uploaded).toBe(0);
+  expect((await currentDb().attachments.get(revokedAsset.id))?.uploaded).toBe(0);
+  expect(useVault.getState().pending).toBe(3);
+
+  await switchWorkspace(viewerWorkspace.id);
+  expect(useVault.getState().items).toEqual([viewerPage]);
+  const remainingQueue = await currentDb().queue.toArray();
+  expect(remainingQueue.filter((entry) => entry.item.vaultId === viewerWorkspace.id)).toEqual([]);
+  expect(remainingQueue.filter((entry) => entry.item.vaultId === revokedWorkspace.id)).toEqual([]);
+});
+
+it("preserves unsent attachments through viewer downgrade, backup, restore, and uploads them after regaining editor role", async () => {
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const shared = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
+    role: "editor" as const,
+  };
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
+  await switchWorkspace(shared.id);
+  const ref = await uploadAttachment(new File(["offline bytes"], "offline.bin"), createItem());
+  const attachmentId = ref.slice("veylo-file:".length);
+  expect((await currentDb().attachments.get(attachmentId))?.uploaded).toBe(0);
+
+  // Downgrade to viewer before creating backup.
+  await currentDb().meta.put({ key: "workspaces", value: [{ ...shared, role: "viewer" }] });
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  const { text } = await backup(initial.recoveryKey);
+
+  // Restore into a clean store while still viewer.
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  await restore(text, initial.recoveryKey);
+  expect((await currentDb().attachments.get(attachmentId))?.uploaded).toBe(0);
+
+  // Regain editor role from server and sync -> attachment must be uploaded to R2.
+  onlineSpy.mockReturnValue(true);
+  const uploaded: string[] = [];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces")
+      return Response.json([
+        { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null },
+        { ...shared, role: "editor" },
+      ]);
+    if (path === `/api/files/${attachmentId}` && init?.method === "PUT") {
+      uploaded.push(path);
+      return Response.json({ id: attachmentId });
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: testSession() });
+  try {
+    await syncNow();
+    expect(uploaded).toEqual([`/api/files/${attachmentId}`]);
+    expect((await currentDb().attachments.get(attachmentId))?.uploaded).toBe(1);
+    expect(useVault.getState().pending).toBe(0);
+  } finally {
+    onlineSpy.mockRestore();
+  }
+});
+
+it.each([
+  { downgrade: "viewer", concurrent: false, expectedBase: 3 },
+  { downgrade: "viewer", concurrent: true, expectedBase: 4 },
+  { downgrade: "revoked", concurrent: true, expectedBase: 4 },
+])(
+  "preserves offline page edits through $downgrade restoration and quarantine (concurrent=$concurrent)",
+  async ({ downgrade, concurrent, expectedBase }) => {
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const shared = {
+      ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
+      role: "editor" as const,
+    };
+    const keys = new Map(initial.keys);
+    await unlockWorkspaces(keys, initial.bundle, [shared]);
+    const key = requireValue(keys.get(shared.id));
+    const page = { ...createItem(), title: "Confirmed" };
+    const confirmed = await encryptItem(key, shared.id, 1, page.id, page);
+    const event = syncEvent(confirmed, 3);
+    const rejected = await encryptItem(key, shared.id, 1, page.id, { invalid: true });
+    const rejectedEvent = syncEvent(rejected, 2);
+    await currentDb().meta.put({ key: "workspaces", value: [shared] });
+    await currentDb().apply(event);
+    await switchWorkspace(shared.id);
+    await updatePage(page.id, { title: "Offline edit" });
+    const queued = requireValue((await currentDb().queue.toArray())[0]);
+    expect(queued.baseVersion).toBe(3);
+    const viewer = { ...shared, role: "viewer" as const };
+    const downgraded = downgrade === "revoked" ? { ...shared, revoked: true } : viewer;
+    await currentDb().meta.put({ key: "workspaces", value: [downgraded] });
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const { text } = await backup(initial.recoveryKey);
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+    expect(await currentDb().revisions.get(confirmed.revisionId)).toMatchObject({
+      item: confirmed,
+      version: 3,
+    });
+
+    const personal = {
+      id: initial.bundle.vaults[0].id,
+      ownerId: initial.bundle.id,
+      metadata: null,
+    };
+    let remoteWorkspaces: Workspace[] = downgrade === "revoked" ? [personal] : [personal, viewer];
+    const uploaded: Mutation[] = [];
+    const events = [rejectedEvent];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json(remoteWorkspaces);
+        if (path === "/api/sync" && init?.method === "POST") {
+          const mutation = parse(mutationSchema, jsonBody(init));
+          uploaded.push(mutation);
+          const current = requireValue(events.at(-1));
+          if (mutation.baseVersion !== current.version)
+            return Response.json({ item: current.item, version: current.version }, { status: 409 });
+          const ack = syncEvent(mutation.item, current.version + 1);
+          events.push(ack);
+          return Response.json(ack);
+        }
+        const workspace = new URL(path, location.origin).searchParams.get("workspace");
+        return syncPullResponse(path, workspace === shared.id ? events : []);
+      }),
+    );
+    onlineSpy.mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect(uploaded).toEqual([]);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+
+    remoteWorkspaces = [personal, viewer];
+    await syncNow();
+    const quarantineKey = `quarantine:${shared.id}:${page.id}`;
+    expect((await currentDb().meta.get(quarantineKey))?.value).toEqual({
+      item: rejected,
+      version: 2,
+    });
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+
+    events.push(event);
+    await syncNow();
+    expect(await currentDb().meta.get(quarantineKey)).toBeUndefined();
+    expect(await currentDb().conflicts.get(page.id)).toBeUndefined();
+    expect((await currentDb().items.get(page.id))?.version).toBe(3);
+    expect((await currentDb().revisionsPage(page.id)).revisions.map(({ id }) => id)).toEqual([
+      queued.id,
+      confirmed.revisionId,
+    ]);
+    onlineSpy.mockReturnValue(false);
+    await switchWorkspace(shared.id);
+    expect(useVault.getState().items).toEqual([page]);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+    expect(uploaded).toEqual([]);
+
+    onlineSpy.mockReturnValue(true);
+    if (concurrent) {
+      const latestPage = { ...page, title: "Concurrent edit" };
+      const latest = await encryptItem(key, shared.id, 1, page.id, latestPage);
+      events.push(syncEvent(latest, 4));
+      await syncNow();
+      expect(useVault.getState().items).toEqual([latestPage]);
+      expect(await currentDb().conflicts.get(page.id)).toMatchObject({
+        local: queued.item,
+        remote: latest,
+        version: 4,
+      });
+      expect(await currentDb().queue.toArray()).toEqual([queued]);
+      expect(uploaded).toEqual([]);
+    }
+
+    remoteWorkspaces = [personal, shared];
+    await syncNow();
+    if (concurrent) await resolve(page.id, "local");
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]?.baseVersion).toBe(expectedBase);
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await currentDb().conflicts.get(page.id)).toBeUndefined();
+    expect(useVault.getState().items[0]?.title).toBe("Offline edit");
+  },
+);
+
+it.each([
+  { operation: "edit", keyVersion: 1, title: "Edited after restore" },
+  { operation: "rotation", keyVersion: 2, title: "Offline edit" },
+])(
+  "preserves a restored pending base version through $operation and sends against the unchanged server",
+  async ({ operation, keyVersion, title }) => {
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const page = { ...createItem(), title: "Confirmed" };
+    const confirmed = await encryptItem(key, vault.id, 1, page.id, page);
+    await currentDb().apply(syncEvent(confirmed, 3));
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    await updatePage(page.id, { title: "Offline edit" });
+    const queued = requireValue((await currentDb().queue.toArray())[0]);
+    expect(queued.baseVersion).toBe(3);
+    const { text } = await backup(initial.recoveryKey);
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+    expect(await currentDb().queue.toArray()).toEqual([queued]);
+    expect((await currentDb().items.get(page.id))?.version).toBe(0);
+    expect((await currentDb().revisions.get(queued.id))?.baseVersion).toBe(3);
+
+    let bundle = initial.bundle;
+    if (operation === "edit") {
+      await updatePage(page.id, { title: "Edited after restore" });
+      const next = requireValue((await currentDb().queue.toArray())[0]);
+      expect(next.baseVersion).toBe(3);
+      expect((await currentDb().revisions.get(next.id))?.baseVersion).toBe(3);
+      expect((await currentDb().items.get(page.id))?.version).toBe(0);
+    } else {
+      const rotated = await rotateVaultWithNewAccessKey(bundle, vault.id, initial.recoveryKey);
+      rotated.vakBytes.fill(0);
+      bundle = rotated.bundle;
+      await currentDb().meta.bulkPut([
+        { key: "bundle", value: bundle },
+        { key: "keyVersion", value: 2 },
+      ]);
+      await lockVault();
+      await openVault(initial.recoveryKey);
+    }
+
+    const events = [syncEvent(confirmed, 3)];
+    const sent: Mutation[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle, version: keyVersion });
+        if (path === "/api/workspaces")
+          return Response.json([{ id: vault.id, ownerId: bundle.id, metadata: null }]);
+        if (path === "/api/sync" && init?.method === "POST") {
+          const mutation = parse(mutationSchema, jsonBody(init));
+          sent.push(mutation);
+          const current = requireValue(events.at(-1));
+          if (mutation.baseVersion !== current.version)
+            return Response.json({ item: current.item, version: current.version }, { status: 409 });
+          const ack = syncEvent(mutation.item, current.version + 1);
+          events.push(ack);
+          return Response.json(ack);
+        }
+        return syncPullResponse(path, events);
+      }),
+    );
+    onlineSpy.mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect(sent).toHaveLength(1);
+    const mutation = requireValue(sent[0]);
+    expect(mutation.baseVersion).toBe(3);
+    expect(mutation.item.keyVersion).toBe(keyVersion);
+    expect(mutation.id).not.toBe(queued.id);
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await currentDb().conflicts.count()).toBe(0);
+    expect((await currentDb().items.get(page.id))?.version).toBe(4);
+    expect((await currentDb().revisions.get(mutation.id))?.baseVersion).toBe(3);
+    expect(useVault.getState().items[0]?.title).toBe(title);
+  },
+);
+
+it.each([
+  { choice: "local", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "remote", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "both", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "automatic", version: 2, received: 0, error: "巻き戻し" },
+  { choice: "local", version: 3, received: 3, error: "差し替え" },
+  { choice: "remote", version: 3, received: 3, error: "差し替え" },
+  { choice: "both", version: 3, received: 3, error: "差し替え" },
+  { choice: "automatic", version: 3, received: 3, error: "差し替え" },
+] as const)(
+  "rejects an inconsistent server head v$version after restore and protects $choice resolution",
+  async ({ choice, version, received, error }) => {
+    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const page = { ...createItem(), title: "Confirmed" };
+    const confirmed = await encryptItem(key, vault.id, 1, page.id, page);
+    const older = await encryptItem(key, vault.id, 1, page.id, { ...page, title: "Older" });
+    await currentDb().apply(syncEvent(confirmed, 3));
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    await updatePage(page.id, { title: "Offline edit" });
+    const { text } = await backup(initial.recoveryKey);
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+
+    const db = currentDb();
+    const events = received ? [syncEvent(confirmed, 3)] : [];
+    for (const event of events) await db.apply(event);
+    const row = requireValue(await db.items.get(page.id));
+    const queue = await db.queue.toArray();
+    const revisions = await db.revisions.toArray();
+    expect(row.version).toBe(received);
+    expect(queue[0]?.baseVersion).toBe(3);
+    const conflict = { id: page.id, local: row.item, remote: older, version };
+    const push = vi.fn(() => Response.json({ item: older, version }, { status: 409 }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces")
+          return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
+        if (path === "/api/sync" && init?.method === "POST") return push();
+        return syncPullResponse(path, events);
+      }),
+    );
+    onlineSpy.mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    await expect(syncNow()).rejects.toThrow(error);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(await db.conflicts.count()).toBe(0);
+    expect(await db.items.get(page.id)).toEqual(row);
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+
+    // Exercise the persistence boundary even if a stale conflict already exists locally.
+    await db.conflicts.put(conflict);
+    if (choice === "automatic") {
+      await expect(syncNow()).rejects.toThrow(error);
+    } else {
+      onlineSpy.mockReturnValue(false);
+      await expect(resolve(page.id, choice)).rejects.toThrow(error);
+    }
+    expect(await db.conflicts.get(page.id)).toEqual(conflict);
+    expect(await db.items.get(page.id)).toEqual(row);
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+  },
+);
+
+it("restores a viewer's confirmed snapshot offline without displaying new unsent pages", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const shared = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
+    role: "editor" as const,
+  };
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [shared]);
+  const key = requireValue(keys.get(shared.id));
+  const page = { ...createItem(), title: "Confirmed" };
+  const confirmed = await encryptItem(key, shared.id, 1, page.id, page);
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
+  await currentDb().apply(syncEvent(confirmed, 3));
+  await switchWorkspace(shared.id);
+  await updatePage(page.id, { title: "Offline edit" });
+  await save({ ...createItem(), title: "Unsent new page" });
+  const queue = await currentDb().queue.toArray();
+  const viewer = { ...shared, role: "viewer" as const };
+  await currentDb().meta.put({ key: "workspaces", value: [viewer] });
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([page]);
+  const { text } = await backup(initial.recoveryKey);
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  const fetch = vi.fn(() => Promise.reject(new Error("offline")));
+  vi.stubGlobal("fetch", fetch);
+  await restore(text, initial.recoveryKey);
+  await switchWorkspace(shared.id);
+  expect(useVault.getState().items).toEqual([page]);
+  expect(await currentDb().queue.toArray()).toEqual(queue);
+  expect(await currentDb().revisions.get(confirmed.revisionId)).toMatchObject({
+    item: confirmed,
+    version: 3,
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["current", "legacy"] as const)(
+  "syncs a confirmed version-three page restored from a %s backup",
+  async (format) => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const page = createItem();
+    const confirmed = await encryptItem(key, vault.id, 1, page.id, page);
+    const event = syncEvent(confirmed, 3);
+    await currentDb().apply(event);
+    const text =
+      format === "current"
+        ? (await backup(initial.recoveryKey)).text
+        : JSON.stringify(await createBackup(initial.bundle, initial.keys, [confirmed], []));
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+    expect((await currentDb().revisions.get(confirmed.revisionId))?.version).toBe(
+      format === "current" ? 3 : undefined,
+    );
+    const pushes: Mutation[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces")
+          return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
+        if (path === "/api/sync" && init?.method === "POST") {
+          pushes.push(parse(mutationSchema, jsonBody(init)));
+          return Response.json(event);
+        }
+        return syncPullResponse(path, [event]);
+      }),
+    );
+    online.mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]?.baseVersion).toBe(format === "current" ? 3 : 0);
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await currentDb().conflicts.count()).toBe(0);
+    expect((await currentDb().items.get(page.id))?.version).toBe(3);
+    expect((await currentDb().revisions.get(confirmed.revisionId))?.version).toBe(3);
+    expect(useVault.getState().items).toEqual([page]);
+  },
+);

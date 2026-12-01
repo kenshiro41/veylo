@@ -4,6 +4,13 @@ import * as v from "valibot";
 import { idSchema } from "@veylo/shared";
 import { type AppEnv, accounts, currentSession, recent } from "../context";
 import { handleApprove } from "./device-approval";
+import {
+  approvalOptions,
+  registerApproval,
+  cancelApproval,
+  readApproval,
+  readApprovalReceipt,
+} from "./device-approval-requests";
 import { grantOptions, claimGrant, selfGrant } from "./device-grant-routes";
 import { connectDeviceNotifications, deviceNotificationContext } from "./device-notification";
 import {
@@ -21,6 +28,12 @@ deviceRoutes.get("/api/devices", async (c) =>
 );
 
 deviceRoutes.get("/api/devices/socket", connectDeviceNotifications);
+
+deviceRoutes.post("/api/devices/approval/options", approvalOptions);
+deviceRoutes.post("/api/devices/approval/register", registerApproval);
+deviceRoutes.post("/api/devices/approval/cancel", cancelApproval);
+deviceRoutes.get("/api/devices/approval/:requestId", readApproval);
+deviceRoutes.get("/api/devices/approval/:requestId/receipt", readApprovalReceipt);
 
 deviceRoutes.post("/api/devices/grant/options", grantOptions);
 deviceRoutes.post("/api/devices/grant/claim", claimGrant);

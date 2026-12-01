@@ -1,6 +1,13 @@
 import { sql } from "drizzle-orm";
 import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
-import type { Workspace, Envelope, KeyBundle, EncryptedItem } from "@veylo/shared";
+import type {
+  Workspace,
+  Envelope,
+  KeyBundle,
+  EncryptedItem,
+  OobApprovalRequest,
+  OobApprovalReceipt,
+} from "@veylo/shared";
 
 export const users = sqliteTable("users", {
   id: text().primaryKey(),
@@ -125,6 +132,7 @@ export const challenges = sqliteTable("auth_challenges", {
       "reauth",
       "add-passkey",
       "device-grant",
+      "device-approval-request",
       "device-recover",
       "device-enroll",
       "register-recovery",
@@ -159,6 +167,21 @@ export const deviceKeyGrants = sqliteTable(
     uniqueIndex("device_key_grants_target").on(t.targetDeviceId),
     index("device_key_grants_user").on(t.userId),
   ],
+);
+export const deviceApprovalRequests = sqliteTable(
+  "device_approval_requests",
+  {
+    targetDeviceId: text().primaryKey(),
+    userId: text().notNull(),
+    sessionId: text().notNull(),
+    requestId: text().notNull().unique(),
+    request: text({ mode: "json" }).$type<OobApprovalRequest>().notNull(),
+    requestMac: text().notNull(),
+    expiresAt: integer().notNull(),
+    previousGrantId: text(),
+    receipt: text({ mode: "json" }).$type<OobApprovalReceipt>(),
+  },
+  (t) => [index("device_approval_requests_expiry").on(t.expiresAt)],
 );
 export const attachments = sqliteTable("attachments", {
   id: text().primaryKey(),

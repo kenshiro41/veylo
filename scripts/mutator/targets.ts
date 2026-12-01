@@ -270,11 +270,11 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 40,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "conflict.version < local.version",
+    file: "packages/storage/src/conflicts.ts",
+    legacyFrom: "version < floor",
     match: {
       mutator: "ConditionalExpression",
-      original: "local && conflict.version < local.version",
+      original: "version < floor",
       replacement: "false",
       enclosing: true,
     },
@@ -632,9 +632,9 @@ export const mutationTargets: MutationTargetSpec[] = [
   },
   {
     id: 94,
-    file: "apps/web/src/application/backup/backup.client.ts",
-    legacyFrom: "if (!(await db.items.get(item.id)))",
-    match: { mutator: "ConditionalExpression", original: "!(await db.items.get(item.id))", replacement: "true" },
+    file: "apps/web/src/application/backup/backup-pages.client.ts",
+    legacyFrom: "if (await db.items.get(item.id)) continue;",
+    match: { mutator: "ConditionalExpression", original: "await db.items.get(item.id)", replacement: "false" },
   },
   {
     id: 95,

@@ -86,7 +86,10 @@ it("validates attachment ownership, path identity and stored JSON before returni
     expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(404);
   }
   expect(files.put).not.toHaveBeenCalled();
-  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+    status: 404,
+    body: { error: "ATTACHMENT_NOT_FOUND" },
+  });
   accounts.attachment.mockResolvedValue({
     vaultId: asset.vaultId,
     objectKey: `${userId}/${asset.id}`,
@@ -95,9 +98,15 @@ it("validates attachment ownership, path identity and stored JSON before returni
   expect(await result(await call(`/files/${asset.id}`))).toEqual({ status: 200, body: asset });
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
   accounts.vault.mockImplementationOnce(async () => {});
-  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+    status: 404,
+    body: { error: "ATTACHMENT_NOT_FOUND" },
+  });
   files.get.mockResolvedValueOnce(null);
-  expect((await call(`/files/${asset.id}`)).status).toBe(404);
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+    status: 502,
+    body: { error: "ATTACHMENT_STORAGE_MISSING" },
+  });
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
   files.get.mockResolvedValueOnce({ text: async () => "{" });
   expect((await call(`/files/${asset.id}`)).status).toBe(400);

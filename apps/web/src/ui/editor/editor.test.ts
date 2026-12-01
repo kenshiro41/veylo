@@ -244,3 +244,48 @@ it("does not carry a late save failure into a different page", async () => {
     nextPage.doc.destroy();
   }
 });
+
+it("persists local Y.UndoManager undo/redo edits and ignores remote or readOnly transactions", () => {
+  vi.useFakeTimers();
+  const fragment = page.doc.getXmlFragment("body");
+  const undoManager = new Y.UndoManager(fragment, { trackedOrigins: new Set(["local-edit"]) });
+
+  try {
+    render(false);
+    page.doc.transact(() => {
+      const el = new Y.XmlElement("paragraph");
+      el.insert(0, [new Y.XmlText("hello")]);
+      fragment.insert(0, [el]);
+    }, "local-edit");
+    expect(lifecycle.markPageDirty).not.toHaveBeenCalled();
+
+    undoManager.undo();
+    expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(450);
+    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+
+    undoManager.redo();
+    expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(450);
+    expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+
+    const remote = new Y.Doc();
+    try {
+      remote.getXmlFragment("body").insert(0, [new Y.XmlElement("paragraph")]);
+      Y.applyUpdate(page.doc, Y.encodeStateAsUpdate(remote), "remote");
+      vi.advanceTimersByTime(450);
+      expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
+      expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+    } finally {
+      remote.destroy();
+    }
+
+    render(false, true);
+    undoManager.undo();
+    vi.advanceTimersByTime(450);
+    expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
+    expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  } finally {
+    undoManager.destroy();
+  }
+});

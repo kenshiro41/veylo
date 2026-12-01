@@ -456,7 +456,7 @@ it("handles explicit deleteLocalData, local-only account switching, and backup r
   const localId = requireValue(useVault.getState().accountId);
   const localItem = { ...createItem(), title: "Local Vault Secret" };
   await save(localItem);
-  const localBackup = await backup(recLocal);
+  const { text: localBackup } = await backup(recLocal);
 
   await closeLocalAccount();
   expect(useVault.getState()).toMatchObject({

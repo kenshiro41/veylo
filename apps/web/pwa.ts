@@ -27,7 +27,7 @@ export function prerenderHeaders(html: string, origin: string, posthogHost?: str
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
-  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Permissions-Policy: camera=(self), microphone=(), geolocation=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cache-Control: no-cache
 /assets/*
@@ -84,6 +84,8 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
+  // An approval URL must never boot the generic cached application shell.
+  if (url.pathname === '/device-approval') return;
   if (event.request.mode === 'navigate') {
     event.respondWith(fetch(event.request).catch(async () => (await (await caches.open(CACHE)).match('/', {ignoreVary: true})) ?? Response.error()));
   } else if (ASSETS.includes(url.pathname)) {

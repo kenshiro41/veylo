@@ -59,7 +59,7 @@ async function prepareInterruptTarget(
     return () => createLocalVault(generateRecoveryKey());
   }
   if (operation === "restore") {
-    const text = await backup(recovery);
+    const { text } = await backup(recovery);
     await lockVault();
     return () => restore(text, recovery);
   }

@@ -14,9 +14,11 @@ import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } f
 import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
+  assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
   nextAppliedLocalOrder,
   queryRevisionsPage,
+  rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
   withHistoryOrder,
   writeConfirmedRevisionRecord,
@@ -25,7 +27,13 @@ import {
   type RevisionPage,
 } from "./revisions";
 export * from "./accounts";
-export { withHistoryOrder, type HistoryCursor, type LocalRevision } from "./revisions";
+export { assertConflictVersion } from "./conflicts";
+export {
+  latestConfirmedRevision,
+  withHistoryOrder,
+  type HistoryCursor,
+  type LocalRevision,
+} from "./revisions";
 
 export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
 
@@ -77,9 +85,6 @@ export interface Conflict {
 interface Meta {
   key: string;
   value: unknown;
-}
-function assertRevisionVersion(known: number | undefined, incoming: number) {
-  if (known && known !== incoming) throw new Error("過去の暗号文の再送を検出しました");
 }
 function latestVersion(...records: ({ version: number } | undefined)[]) {
   return Math.max(...records.map((record) => record?.version ?? 0));
@@ -136,6 +141,7 @@ export class LocalStore extends Dexie {
         attachments: "id, uploaded",
       })
       .upgrade(upgradeRevisionsToV3);
+    this.version(4).stores({ attachments: "id, uploaded, [asset.vaultId+uploaded]" });
   }
   itemsByVault(vaultId: string): Promise<LocalItem[]> {
     return this.items.where("item.vaultId").equals(vaultId).toArray();
@@ -148,6 +154,25 @@ export class LocalStore extends Dexie {
   }
   queueByVault(vaultId: string): Promise<Mutation[]> {
     return this.queue.where("item.vaultId").equals(vaultId).toArray();
+  }
+  async pendingCount(): Promise<number> {
+    const [queued, attachments] = await Promise.all([
+      this.queue.count(),
+      this.attachments.where("uploaded").equals(0).count(),
+    ]);
+    return queued + attachments;
+  }
+  async hasPendingForVaults(vaultIds: string[]): Promise<boolean> {
+    const pending = await Promise.all(
+      vaultIds.map(async (id) => {
+        const [queued, attachments] = await Promise.all([
+          this.queue.where("item.vaultId").equals(id).count(),
+          this.attachments.where("[asset.vaultId+uploaded]").equals([id, 0]).count(),
+        ]);
+        return queued > 0 || attachments > 0;
+      }),
+    );
+    return pending.some(Boolean);
   }
   conflictsByVault(vaultId: string): Promise<Conflict[]> {
     return this.conflicts.where("local.vaultId").equals(vaultId).toArray();
@@ -180,38 +205,57 @@ export class LocalStore extends Dexie {
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
+      const pending = previous && (await this.queue.get(previous.item.revisionId));
+      const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
       const localOrder = (previous?.localOrder ?? 0) + 1;
       await this.revisions.put(
         withHistoryOrder({
           id: item.revisionId,
           itemId: item.id,
           item,
-          baseVersion: previous?.version ?? 0,
+          baseVersion,
+          initialBaseVersion: baseVersion,
           localOrder,
         }),
       );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
-      await this.queue.put({ id: item.revisionId, baseVersion: previous?.version ?? 0, item });
+      await this.queue.put({ id: item.revisionId, baseVersion, item });
     });
   }
   async quarantine(item: EncryptedItem, version: number, cursor?: number) {
-    await this.transaction("rw", [this.items, this.queue, this.conflicts, this.meta], async () => {
-      const key = `quarantine:${item.vaultId}:${item.id}`;
-      const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
-      const current = await this.items.get(item.id);
-      if (current && current.item.vaultId !== item.vaultId)
-        throw new Error("アイテムの保管庫が一致しません");
-      const conflict = await this.conflicts.get(item.id);
-      if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
-      if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
-      await this.meta.put({ key, value: { item, version } });
-      if (current) {
-        await this.items.update(item.id, { version });
-        await this.queue.where("item.id").equals(item.id).modify({ baseVersion: version });
-        await this.conflicts.delete(item.id);
-      }
-    });
+    await this.transaction(
+      "rw",
+      [this.items, this.queue, this.conflicts, this.revisions, this.meta],
+      async () => {
+        const key = `quarantine:${item.vaultId}:${item.id}`;
+        const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
+        const current = await this.items.get(item.id);
+        if (current && current.item.vaultId !== item.vaultId)
+          throw new Error("アイテムの保管庫が一致しません");
+        const conflict = await this.conflicts.get(item.id);
+        if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
+        if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
+        await this.meta.put({ key, value: { item, version } });
+        if (current) {
+          await this.items.update(item.id, { version });
+          const rebasedIds: string[] = [];
+          await this.queue
+            .where("item.id")
+            .equals(item.id)
+            .filter((mutation) => mutation.baseVersion < version)
+            .modify((mutation) => {
+              mutation.baseVersion = version;
+              rebasedIds.push(mutation.id);
+            });
+          await rebasePendingRevisionRecords(
+            { revisions: this.revisions, meta: this.meta },
+            { itemId: item.id, revisionIds: rebasedIds, version },
+          );
+          await this.conflicts.delete(item.id);
+        }
+      },
+    );
   }
   private async rememberHead(vaultId: string, cursor: number) {
     const key = `sync-head:${vaultId}`;
@@ -224,8 +268,11 @@ export class LocalStore extends Dexie {
       (await this.meta.get(`quarantine:${event.item.vaultId}:${event.item.id}`))?.value,
     );
     if (rejected && event.version <= rejected.version) return false;
-    const known = await this.revisions.get(event.item.revisionId);
-    assertRevisionVersion(known?.version, event.version);
+    const known = await assertConfirmedRevisionIdentity(this.revisions, {
+      itemId: event.item.id,
+      revisionId: event.item.revisionId,
+      version: event.version,
+    });
     const conflict = await this.conflicts.get(event.item.id);
     const remote = conflict && {
       id: conflict.id,
@@ -256,14 +303,19 @@ export class LocalStore extends Dexie {
           .where("item.id")
           .equals(event.item.id)
           .filter((mutation) => mutation.id !== event.mutationId)
-          .count();
+          .first();
         if (current && pending && current.item.revisionId !== event.item.revisionId) {
-          await this.conflicts.put({
-            id: event.item.id,
-            local: current.item,
-            remote: event.item,
-            version: event.version,
-          });
+          if (event.version <= pending.baseVersion) {
+            // A restored draft may not have received its confirmed base snapshot yet.
+            await this.items.update(current.id, { version: event.version });
+          } else {
+            await this.conflicts.put({
+              id: event.item.id,
+              local: current.item,
+              remote: event.item,
+              version: event.version,
+            });
+          }
         } else {
           await this.items.put({
             id: event.item.id,

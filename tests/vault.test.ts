@@ -69,7 +69,7 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   await lockVault();
   await openVault(initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ workspaceId: shared.id, items: [page] });
-  const text = await backup(initial.recoveryKey);
+  const { text } = await backup(initial.recoveryKey);
   expect(text).not.toContain("personal only");
   expect(text).not.toContain("チーム");
   const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey);
@@ -102,7 +102,7 @@ it.each(["personal", "shared"])(
     const attachment = await uploadAttachment(new File(["bytes"], "file.txt"), item);
     await switchWorkspace(destinationId);
     expect(useVault.getState()).toMatchObject({
-      pending: 1,
+      pending: 2,
       items: [],
       workspaceId: destinationId,
     });

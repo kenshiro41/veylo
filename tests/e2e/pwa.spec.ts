@@ -235,7 +235,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByRole("button", { name: "インポート", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("仕事");
   await expect(page.locator(".bn-editor")).toContainText("移行テストの本文");
-  for (const path of ["/api", "/api?probe=1", "/api/health"]) {
+  for (const path of ["/api", "/api?probe=1", "/api/health", "/device-approval#v2.invalid"]) {
     const apiPage = await context.newPage();
     await expect(apiPage.goto(path)).rejects.toThrow("net::ERR_INTERNET_DISCONNECTED");
     await apiPage.close();
@@ -401,6 +401,39 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
       "4px",
     );
     await context.setOffline(false);
+  } finally {
+    await context.close();
+    await server.close();
+    rmSync(previousDir, { recursive: true, force: true });
+  }
+});
+
+test("network-first legacy worker serves the updated approval receipt document online", async ({
+  browser,
+}) => {
+  test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production build");
+  const clientDir = resolvePath("apps/web/dist/client");
+  const { previousDir } = createSyntheticPreviousGeneration(clientDir);
+  const swPath = join(previousDir, "sw.js");
+  const approvalExclusion = "  if (url.pathname === '/device-approval') return;\n";
+  writeFileSync(swPath, readFileSync(swPath, "utf8").replace(approvalExclusion, ""));
+  const server = await startSwitchableStaticServer(previousDir);
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(server.origin);
+    await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await expect
+      .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+      .toBe(true);
+    server.switchTo(clientDir);
+    const token = "A".repeat(43);
+    await page.goto(`${server.origin}/device-approval#v2.${token}.${token}`);
+    await expect(page).toHaveURL(`${server.origin}/`);
+    await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
   } finally {
     await context.close();
     await server.close();

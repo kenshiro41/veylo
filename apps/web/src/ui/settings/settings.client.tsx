@@ -119,8 +119,11 @@ function useGeneralSettingsModel({
     e.preventDefault();
     return perform(
       () => backup(recoveryKey),
-      "暗号化バックアップを保存しました",
-      (text) => {
+      ({ skippedAttachments }) =>
+        skippedAttachments > 0
+          ? `一部の添付ファイル（${skippedAttachments}件）を除き暗号化バックアップを保存しました`
+          : "暗号化バックアップを保存しました",
+      ({ text }) => {
         const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
         const a = document.createElement("a");
         a.href = url;

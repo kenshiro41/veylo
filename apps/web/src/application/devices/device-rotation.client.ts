@@ -51,9 +51,15 @@ export async function listDevicesAndRememberRevocations(
   return devices;
 }
 
+function assertNoUncertainRecipients(trust: Awaited<ReturnType<typeof loadDeviceTrust>>) {
+  if (trust.pendingPins?.some(({ id }) => !trust.revoked.includes(id)))
+    throw new Error("未確定の端末承認を再試行するか、拒否・失効してから鍵を更新してください");
+}
+
 async function localRotationTargets(store: LocalStore, userId: string, deviceId: string) {
   const identity = await loadDeviceIdentity(store);
-  const { pins, revoked } = await loadDeviceTrust(store, userId);
+  const trust = await loadDeviceTrust(store, userId);
+  const { pins, revoked } = trust;
   const { session, approvalRequest } = useVault.getState();
   if (
     approvalRequest ||
@@ -64,6 +70,7 @@ async function localRotationTargets(store: LocalStore, userId: string, deviceId:
     throw new Error(recipientsChanged);
   if (!identity || identity.deviceId !== deviceId || revoked.includes(deviceId))
     throw new Error("この端末の暗号鍵を確認できません");
+  assertNoUncertainRecipients(trust);
   const revokedIds = new Set(revoked);
   const targets = [
     devicePin(identity),

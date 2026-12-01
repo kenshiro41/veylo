@@ -306,7 +306,7 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
   const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
   await rotate(vaultId, recovery);
   expect((await activeStore()?.bundle())?.vaults[0].keyVersion).toBe(2);
-  const exported = await backup(recovery);
+  const { text: exported } = await backup(recovery);
   expect(exported).toBeTruthy();
 
   // Recovery unlock + spare passkey re-registration after clearing local passkey

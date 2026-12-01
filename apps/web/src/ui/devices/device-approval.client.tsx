@@ -10,6 +10,7 @@ import {
   rejectDevice,
   useVault,
 } from "@/application/vault.client";
+import { ApprovalCamera } from "@/ui/devices/approval-camera.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
@@ -187,6 +188,7 @@ export function DeviceApprovalDialog({
 }
 
 function useDevicePairing() {
+  const queryClient = useQueryClient();
   const [peer, setPeer] = useState("");
   const [own, setOwn] = useState("");
   const { busy, message, perform } = useAsyncAction();
@@ -194,7 +196,10 @@ function useDevicePairing() {
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     return perform(
-      () => pinPeerDevice(peer),
+      async () => {
+        await pinPeerDevice(peer);
+        await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot });
+      },
       "相手の端末の公開鍵を保存しました",
       () => setPeer(""),
     );
@@ -208,7 +213,9 @@ export function DevicePairing() {
   const { peer, own, busy, message, show, submit, copy, changePeer } = useDevicePairing();
   return (
     <Disclosure summary="別の端末と公開鍵を照合する">
-      <p>同じアカウントの端末を手元に用意し、両方の端末で相手の照合情報を入力してください。</p>
+      <p>
+        同じアカウントの端末を手元に用意し、両方の端末で相手の照合情報を入力してください。応答が失われた承認も、承認済み端末との直接照合で確定できます。
+      </p>
       <Button label="この端末の照合情報を表示" onClick={show} busy={busy} />
       {own && (
         <>
@@ -323,6 +330,7 @@ export function PendingApprovalModal({
 
   return (
     <Modal title="新しい端末の承認" close={close} finalFocus={finalFocus}>
+      <ApprovalCamera />
       {rejected && !confirmation && <Notice variant="success">端末の承認を拒否しました</Notice>}
       {confirmation ? (
         <DeviceApprovalConfirmation confirmation={confirmation} />

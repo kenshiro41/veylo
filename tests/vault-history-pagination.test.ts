@@ -1,7 +1,9 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
+import { editPage, readPage, snapshotPage, clonePage } from "@/application/pages/page-crdt.client";
 import {
   history,
+  ensurePageDocument,
   lockVault,
   openVault,
   resolve,
@@ -11,7 +13,7 @@ import {
 } from "@/application/vault.client";
 import { ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
-import { encryptItem } from "../packages/crypto/src/index";
+import { decryptItem, encryptItem } from "../packages/crypto/src/index";
 import { mutationSchema, type Mutation, type SyncEvent } from "../packages/shared/src/index";
 import { withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
@@ -22,6 +24,10 @@ import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
+
+const failAutomaticMerge = () => {
+  throw new Error("disk full during automatic merge");
+};
 
 it("paginates mixed confirmed, local, and legacy history in order and decrypts only the requested page", async () => {
   const item = createItem();
@@ -402,3 +408,70 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   expect(reset3.hasMore).toBe(false);
   expect(reset3.items[0].item.title).toBe("draft-B");
 });
+
+it.each(["storage failure", "changed conflict"] as const)(
+  "keeps live CRDT and subsequent saves unchanged on automatic merge %s",
+  async (failure) => {
+    const item = createItem();
+    await save({ ...item, title: "Local" });
+    const live = await ensurePageDocument(item.id);
+    const before = snapshotPage(live);
+    const branch = clonePage(live);
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    let remote;
+    try {
+      const page = readPage(branch);
+      editPage(branch, { ...page, title: "Remote" }, page);
+      remote = await encryptItem(key, vault.id, 1, item.id, snapshotPage(branch));
+    } finally {
+      branch.doc.destroy();
+    }
+    const db = currentDb();
+    const row = requireValue(await db.items.get(item.id));
+    const queue = await db.queue.toArray();
+    const revisions = await db.revisions.toArray();
+    const conflict = { id: item.id, local: row.item, remote, version: 1 };
+    await db.conflicts.put(conflict);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    useVault.setState({ session: testSession() });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json([]);
+        return syncPullResponse(path, []);
+      }),
+    );
+    const newerConflict = { ...conflict, version: 2 };
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    if (failure === "storage failure") db.queue.hook("creating", failAutomaticMerge);
+    else
+      vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
+        await db.conflicts.put(newerConflict);
+        return encrypt(...args);
+      });
+    try {
+      await expect(syncNow()).rejects.toThrow(
+        failure === "storage failure" ? "disk full" : "巻き戻し",
+      );
+    } finally {
+      db.queue.hook("creating").unsubscribe(failAutomaticMerge);
+      online.mockReturnValue(false);
+    }
+    expect(await db.conflicts.get(item.id)).toEqual(
+      failure === "storage failure" ? conflict : newerConflict,
+    );
+    expect(await db.items.get(item.id)).toEqual(row);
+    expect(await db.queue.toArray()).toEqual(queue);
+    expect(await db.revisions.toArray()).toEqual(revisions);
+    expect(await ensurePageDocument(item.id)).toBe(live);
+    expect(snapshotPage(live)).toEqual(before);
+
+    await save({ ...readPage(live), title: "Next local edit" });
+    const saved = requireValue((await db.queue.toArray())[0]);
+    const expected = snapshotPage(live);
+    expect(await decryptItem(key, saved.item)).toEqual(expected);
+    expect(expected.title).toBe("Next local edit");
+  },
+);

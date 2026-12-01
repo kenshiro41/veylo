@@ -291,9 +291,10 @@ export class VaultWorkspaces {
           name,
         ),
       };
-      if (state.session?.approved && !state.pendingKeys && navigator.onLine)
+      if (state.session?.approved && !state.pendingKeys && navigator.onLine) {
         await api.v1.workspaces.update(workspace.id, { metadata: encrypted.metadata });
-      else await store.meta.put({ key: "workspaceNamePending", value: encrypted });
+        if (!workspace.access) await store.meta.delete("workspaceNamePending");
+      } else await store.meta.put({ key: "workspaceNamePending", value: encrypted });
       const list = await this.cachedWorkspaces(store);
       await store.meta.put({
         key: "workspaces",

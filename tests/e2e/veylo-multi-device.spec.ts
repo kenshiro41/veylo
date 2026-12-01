@@ -14,8 +14,10 @@ import {
   approveDeviceFromLink,
   confirmDeviceApproval,
   copyDeviceApprovalLink,
+  copyOobApprovalLink,
   newClientContext,
   openDeviceApprovalLink,
+  openManualApproval,
   human,
   passkey,
   registerFixtureHooks,
@@ -543,6 +545,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
     name: new RegExp(remaining.deviceId.slice(0, 8)),
   });
 
+  await openManualApproval(target.page);
   await target.page.getByText("リンクを開けない場合", { exact: true }).click();
   const request = await target.page
     .getByRole("textbox", { name: "承認リクエスト", exact: true })
@@ -1013,4 +1016,121 @@ test("full total-device-loss 2FA recovery, negative checks, interrupted grant re
   await device2.ctx.close();
   await device3.ctx.close();
   await device4.ctx.close();
+});
+
+async function supplyApprovalCamera(page: Page, imageUrl: string) {
+  await page.evaluate((src) => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: async () => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 480;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Camera fixture canvas unavailable");
+        const draw = () => {
+          context.fillStyle = "white";
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.imageSmoothingEnabled = false;
+          context.drawImage(image, 100, 20, 440, 440);
+        };
+        draw();
+        const stream = canvas.captureStream(10);
+        const timer = setInterval(() => {
+          if (!stream.active) clearInterval(timer);
+          else draw();
+        }, 100);
+        return stream;
+      },
+    });
+  }, imageUrl);
+}
+
+test("approves and unlocks a new device through the real QR decoder and a virtual camera", async ({
+  page,
+  browser,
+}) => {
+  const { auth } = await createSyncedAccount(page, true);
+  const peer = await openNewDeviceContext(browser, auth, false);
+  try {
+    await peer.page.getByRole("button", { name: "承認QRコードを表示", exact: true }).click();
+    const qr = peer.page.getByRole("img", { name: "新しい端末の承認QRコード" });
+    await expect(qr).toBeVisible();
+    await supplyApprovalCamera(page, requireValue(await qr.getAttribute("src")));
+    await copyCredentials(peer.auth, auth);
+    await openDeviceSettings(page);
+    await page.getByRole("button", { name: "承認QRコードを読み取る", exact: true }).click();
+    const approve = page.getByRole("button", { name: "この端末を承認", exact: true });
+    await expect(approve).toBeEnabled();
+    await approve.click();
+    await expect
+      .poll(async () => v.parse(sessionSchema, (await api(peer.page, "/me")).body).approved)
+      .toBe(true);
+    await copyCredentials(auth, peer.auth);
+    await peer.page.getByRole("button", { name: "承認を確認して解除", exact: true }).click();
+    await expect(peer.page.getByLabel("ページタイトル")).toBeVisible();
+  } finally {
+    await peer.ctx.close();
+  }
+});
+
+test("recovers a lost OOB approval response by direct pairing after the new device has unlocked", async ({
+  page,
+  browser,
+}) => {
+  const { auth, recovery } = await createSyncedAccount(page, true);
+  const peer = await openNewDeviceContext(browser, auth, false);
+  try {
+    await peer.page.getByRole("button", { name: "承認QRコードを表示", exact: true }).click();
+    await expect(peer.page.getByRole("img", { name: "新しい端末の承認QRコード" })).toBeVisible();
+    const link = await copyOobApprovalLink(peer.page);
+    await copyCredentials(peer.auth, auth);
+    const dialog = await openDeviceApprovalLink(page, link);
+    await page.route(
+      `**/api/devices/${peer.deviceId}/approve`,
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
+    await expect
+      .poll(async () => v.parse(sessionSchema, (await api(peer.page, "/me")).body).approved)
+      .toBe(true);
+    await copyCredentials(auth, peer.auth);
+    await peer.page.getByRole("button", { name: "承認を確認して解除", exact: true }).click();
+    await expect(peer.page.getByLabel("ページタイトル")).toBeVisible();
+    await openDeviceSettings(peer.page);
+    await peer.page.getByText("別の端末と公開鍵を照合する", { exact: true }).click();
+    await peer.page.getByRole("button", { name: "この端末の照合情報を表示", exact: true }).click();
+    const code = await peer.page
+      .getByRole("textbox", { name: "この端末の照合情報", exact: true })
+      .inputValue();
+    await dialog.getByRole("button", { name: "閉じる", exact: true }).last().click();
+    await copyCredentials(peer.auth, auth);
+    await openDeviceSettings(page);
+    await page.getByText("別の端末と公開鍵を照合する", { exact: true }).click();
+    await page.getByRole("textbox", { name: "相手の端末の照合情報", exact: true }).fill(code);
+    await page.getByRole("button", { name: "相手の端末を照合", exact: true }).click();
+    await expect(page.getByText("相手の端末の公開鍵を保存しました", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
+    await page.getByText("詳細設定", { exact: true }).click();
+    await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
+    await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: peer.code })).toBeVisible();
+    await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
+    await expect
+      .poll(async () => {
+        const keys = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
+        return keys.bundle.passkeyAccess?.keyVersion;
+      })
+      .toBe(2);
+  } finally {
+    await peer.ctx.close();
+  }
 });
