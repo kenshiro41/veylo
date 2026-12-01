@@ -86,8 +86,8 @@ flowchart TB
   end
 
   ENTRY -- "公開シェル / 静的アセット配信" --> BOOT
-  OOB -. 承認リンク受領・QR 照合 .-> BOOT
-  OOB -. 独立真正性確認（通常初回追加に必須） .-> VAULT
+  OOB -. 承認リンク受領 .-> BOOT
+  OOB -. QR / 手動照合（通常初回追加に必須） .-> VAULT
   SYNC -- "HTTP JSON (Valibot / SameSite=Strict Cookie)" --> HONO
   SYNC <-->|"選択購読 WebSocket (Origin・セッション検証後に Upgrade)"| HONO
   VAULT -- "暗号化添付 PUT/GET" --> HONO
@@ -185,9 +185,9 @@ flowchart TD
   subgraph UNLOCK["解除・認証起点（クライアント内）"]
     PRF["Passkey PRF → HKDF で KEK 導出<br/>（通常初回追加では独立確認が別途必須）"]
     REC["復旧キー（全端末喪失時の別経路復旧<br/>2 要素復旧時は Ed25519 署名鍵も導出）"]
-    OOB_TRUST["独立経路確認（通常初回追加の共通必須条件）<br/>QR/承認リンク（メモリ限定秘密 MAC）または手動双方向照合<br/>→ 鍵束/Grant 検証・ローカル照合確定"]
+    OOB_TRUST["独立経路確認（通常初回追加の共通必須条件）<br/>QR/承認リンク（メモリ限定秘密 MAC）または手動双方向照合"]
     GRANT["DeviceKeyGrant（一時 ECDH + ECDSA 署名）"]
-    OOB_TRUST -. 受取側検証・未照合マーカー消費後に受理 .-> GRANT
+    OOB_TRUST -. 独立照合・Grant 検証 .-> GRANT
   end
 
   VAK["VAK（保管庫アクセス鍵）<br/>生バイトは使用後ゼロ化 / 解除中は extractable: false 一時封印鍵で sealedVak 保持"]
