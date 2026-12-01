@@ -77,13 +77,26 @@ function ManualDeviceApproval() {
   );
 }
 
+function SwitchToManualApproval() {
+  const { busy, perform } = useAsyncAction();
+  return (
+    <Button
+      label="手動の承認情報に切り替える"
+      busy={busy}
+      onClick={() => perform(renewDeviceApproval)}
+    />
+  );
+}
+
 export function PendingDeviceApproval() {
   const session = useVault((state) => state.session);
   const request = useVault((state) => state.approvalRequest);
   return (
     <>
       <OobApprovalRequest />
-      {request?.method !== "oob" && <ManualDeviceApproval />}
+      <Disclosure summary="手動で承認する">
+        {request?.method === "oob" ? <SwitchToManualApproval /> : <ManualDeviceApproval />}
+      </Disclosure>
       {session?.hasRecoveryKey && !session.approved && <PendingDeviceRecovery />}
     </>
   );

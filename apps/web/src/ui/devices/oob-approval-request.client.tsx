@@ -4,7 +4,6 @@ import { formatOobApprovalPayload } from "@/application/devices/device-approval-
 import { runtime } from "@/application/vault-runtime.client";
 import {
   confirmDeviceApproval,
-  renewDeviceApproval,
   startOobApproval,
   useVault,
 } from "@/application/vault.client";
@@ -28,12 +27,11 @@ function useOobRequest() {
     payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
   const start = () => perform(startOobApproval);
   const confirm = () => perform(() => confirmDeviceApproval(""));
-  const cancel = () => perform(renewDeviceApproval);
-  return { active, busy, start, confirm, cancel };
+  return { active, busy, start, confirm };
 }
 
 export function OobApprovalRequest() {
-  const { active, busy, start, confirm, cancel } = useOobRequest();
+  const { active, busy, start, confirm } = useOobRequest();
   return (
     <>
       {active ? (
@@ -50,7 +48,6 @@ export function OobApprovalRequest() {
         busy={busy}
         onClick={start}
       />
-      <Button label="手動の承認情報に切り替える" busy={busy} onClick={cancel} />
     </>
   );
 }

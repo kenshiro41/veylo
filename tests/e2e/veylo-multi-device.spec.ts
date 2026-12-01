@@ -16,6 +16,7 @@ import {
   copyDeviceApprovalLink,
   newClientContext,
   openDeviceApprovalLink,
+  openManualApproval,
   human,
   passkey,
   registerFixtureHooks,
@@ -543,6 +544,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
     name: new RegExp(remaining.deviceId.slice(0, 8)),
   });
 
+  await openManualApproval(target.page);
   await target.page.getByText("リンクを開けない場合", { exact: true }).click();
   const request = await target.page
     .getByRole("textbox", { name: "承認リクエスト", exact: true })
