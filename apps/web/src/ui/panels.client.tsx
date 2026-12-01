@@ -96,11 +96,17 @@ function RevisionPanelContent({
   if (state.status === "ready")
     return <state.Panel panel={panel} close={close} finalFocus={finalFocus} />;
   return (
-    <Modal title={panel === "history" ? "変更履歴" : "編集内容を確認"} close={close} finalFocus={finalFocus}>
+    <Modal
+      title={panel === "history" ? "変更履歴" : "編集内容を確認"}
+      close={close}
+      finalFocus={finalFocus}
+    >
       {state.status === "loading" ? (
         <output>読み込んでいます…</output>
       ) : (
-        <Notice variant="error">画面を読み込めませんでした。接続を確認して、必要に応じてページを再読み込みしてください。</Notice>
+        <Notice variant="error">
+          画面を読み込めませんでした。接続を確認して、必要に応じてページを再読み込みしてください。
+        </Notice>
       )}
     </Modal>
   );

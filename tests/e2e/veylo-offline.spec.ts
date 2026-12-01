@@ -40,7 +40,10 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   // pwa.spec.ts separately covers the first-ever history load after going offline.
   await page.getByRole("button", { name: "変更履歴", exact: true }).click();
   await expect(page.getByTestId("history-list")).toBeVisible();
-  await page.getByRole("dialog", { name: "変更履歴" }).getByRole("button", { name: "閉じる", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "変更履歴" })
+    .getByRole("button", { name: "閉じる", exact: true })
+    .click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
