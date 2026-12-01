@@ -53,9 +53,9 @@
     "test:visual:rebaseline": "bun scripts/visual-rebaseline.ts"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
-    "@cloudflare/workers-types": "5.20261123.1",
-    "@mizchi/mutator": "0.5.3",
+    "@axe-core/playwright": "4.14.1",
+    "@cloudflare/workers-types": "5.20261124.1",
+    "@mizchi/mutator": "0.5.5",
     "@playwright/test": "1.65.1",
     "@simplewebauthn/browser": "14.0.0",
     "@types/bun": "1.4.5",
@@ -74,7 +74,7 @@
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:",
-    "wrangler": "4.166.0",
+    "wrangler": "4.168.0",
     "yjs": "13.6.33"
   },
   "overrides": {
@@ -89,9 +89,9 @@
   },
   "packageManager": "bun@1.4.5",
   "catalog": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8000",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
     "vitest": "5.1.1",
-    "vite-plus": "1.7.0",
+    "vite-plus": "1.8.0",
     "@vitest/browser-playwright": "5.1.1",
     "@vitest/coverage-v8": "5.1.1"
   }
