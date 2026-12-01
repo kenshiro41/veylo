@@ -363,32 +363,34 @@ sequenceDiagram
   end
 
   Note over Edge: 書き込み前検証（承認済みセッション・権限・Vault 鍵世代）
-  alt 鍵世代不一致（API / DO の事前拒否）
-    Edge-->>Web: HTTP 422 / WS error (status: 422, KEY_REFRESH_REQUIRED)
-    Note over Web: 鍵束更新・再解除後に upgradeQueuedItems で再暗号化・再送
-  else 事前検証通過 → D1 CAS 実行
-    Edge->>D1: 単一文 INSERT ... SELECT ... RETURNING（認可・鍵世代・版 CAS）
-    alt 正常確定
-      D1-->>Edge: 確定イベント (version, cursor, 一覧変更フラグ)
-      Edge-->>Web: ACK（選択購読 WS は ID・version・cursor）
-      Web->>IDB: 送信中 mutationId と照合して outbox 削除（後続編集は保持）
-      Edge-->>Peer: 宛先を再認可して選択配信（購読中: 本文+一覧 / 非表示: 一覧のみ）
-    else 版競合
-      D1-->>Edge: 最新リモート暗号文・version
-      Edge-->>Web: HTTP 409 / WS error (status: 409) + リモート暗号文
-      Web->>IDB: 両暗号文を conflicts へ保持
-      alt 共通 CRDT 履歴あり（解除中ブラウザ）
-        Note over Web: Yjs 自動統合 → 再暗号化 → 新 baseVersion で再送
-        Web->>IDB: 統合結果を単一 Tx で保存
-      else 共通履歴なしの旧形式
-        Web-->>User: 手動競合解決 UI（「この端末」「別の端末」「両方」）
-      end
+  Edge->>D1: 単一文 INSERT ... SELECT ... RETURNING（認可・権限・鍵世代・版 CAS）<br/>※0行時は同一 mutationId 再送照合と readConflict で原因を判定
+
+  alt 正常確定 / 同一 mutationId・同一暗号文の冪等再送
+    D1-->>Edge: 確定イベント (version, cursor, 一覧変更の有無)
+    Edge-->>Web: ACK（選択購読 WS は ID・version・cursor）
+    Web->>IDB: 送信中 mutationId と照合して outbox 削除（後続編集は保持）
+    Edge-->>Peer: 宛先を再認可して選択配信<br/>（購読中: 本文+一覧 / 非表示: 一覧変更時のみ一覧配信・本文のみ変更時は非配信）
+  else 認可・権限・鍵世代不一致（事前検証または D1 再検証で拒否）
+    Edge-->>Web: HTTP 401/403/422 または WS error フレーム（status / code）
+    Note over Web: 鍵世代不一致 (422 KEY_REFRESH_REQUIRED) は<br/>鍵束更新・再解除後に upgradeQueuedItems で再暗号化・再送
+  else 版競合（認可・鍵世代一致のうえで baseVersion 不一致）
+    D1-->>Edge: 最新リモート暗号文・version
+    Edge-->>Web: HTTP 409 / WS error (status: 409) + リモート暗号文
+    Web->>IDB: 両暗号文を conflicts へ保持
+    alt 共通 CRDT 履歴あり（解除中ブラウザ）
+      Note over Web: Yjs 自動統合 → 再暗号化 → 新 baseVersion で再送
+      Web->>IDB: 統合結果を単一 Tx で保存
+    else 共通履歴なしの旧形式
+      Web-->>User: 手動競合解決 UI（「この端末」「別の端末」「両方」）
     end
   end
 
   opt 再接続・欠落検出・画面復帰・定期照合
     alt 選択購読 WS 接続中
-      Web->>Edge: WS status（フィンガープリント照合）/ WS read（一覧 cursor または本文 version 指定）
+      Web->>Edge: WS ping
+      Edge-->>Web: WS status（一覧 cursor・ページ version・鍵束/ワークスペースのフィンガープリント）
+      Note over Web: ローカル位置・フィンガープリントと比較し、差異・欠落時のみ差分取得
+      Web->>Edge: WS read（不足分の一覧 cursor または本文 version を指定）
       Edge->>D1: 対象ストリームの差分取得
       D1-->>Edge: 暗号化イベント列
       Edge-->>Web: ストリーム差分返却（GCM・CRDT・単調位置検証後に反映）
