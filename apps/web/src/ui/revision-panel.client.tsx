@@ -252,17 +252,17 @@ type ConflictsState =
   | { status: "ready"; conflicts: Awaited<ReturnType<typeof conflicts>> }
   | { status: "error" };
 function fetchConflictRows(
-  requestSeq: { current: number },
+  request: { sequence: number },
   setState: (state: ConflictsState) => void,
 ) {
-  const seq = ++requestSeq.current;
+  const seq = ++request.sequence;
   conflicts()
     .then((rows) => {
-      if (requestSeq.current === seq) setState({ status: "ready", conflicts: rows });
+      if (request.sequence === seq) setState({ status: "ready", conflicts: rows });
       return;
     })
     .catch((error) => {
-      if (requestSeq.current !== seq) return;
+      if (request.sequence !== seq) return;
       setState({ status: "error" });
       report(error);
     });
@@ -271,12 +271,13 @@ function fetchConflictRows(
 function useConflictChoices(close: () => void) {
   const { busy, perform } = useAsyncAction();
   const scope = useVault(scopeOf);
-  const requestSeq = useRef(0);
+  const requestSeq = useRef({ sequence: 0 });
   const [state, setState] = useState<ConflictsState>({ status: "loading" });
   useEffect(() => {
-    fetchConflictRows(requestSeq, setState);
+    const request = requestSeq.current;
+    fetchConflictRows(request, setState);
     return () => {
-      requestSeq.current++;
+      request.sequence++;
     };
   }, []);
   const applyConflicts = (next: Awaited<ReturnType<typeof conflicts>>) => {
@@ -312,7 +313,7 @@ function useConflictChoices(close: () => void) {
       : [];
   const reload = () => {
     setState({ status: "loading" });
-    fetchConflictRows(requestSeq, setState);
+    fetchConflictRows(requestSeq.current, setState);
   };
   return { status: state.status, rows, busy, reload };
 }
