@@ -47,14 +47,37 @@ check_path() {
   expect "$output" deploy "$expected_deploy"
 }
 
-check_path docs/guide.md false false false
+for path in docs/guide.md README.md AGENTS.md .agents/skills/example/SKILL.md \
+  .serena/project.yml .vscode/settings.json .env.example .ignore knip.json \
+  .jscpd.json .jscpd-tests.json .github/cloudflare-build-watch.json; do
+  check_path "$path" false false false
+  expect "$output" dependencies false
+  expect "$output" workflows false
+  expect "$output" performance false
+done
+for path in tests/e2e/editor.spec.ts tests/e2e/editor.fixture.ts \
+  tests/e2e/ui-visual.spec.ts-snapshots/editor.png apps/web/storybook/button.stories.tsx \
+  apps/web/storybook/main.ts playwright.config.ts scripts/visual-rebaseline.ts \
+  scripts/measure-web-assets.ts packages/db/migrations/meta/_journal.json; do
+  check_path "$path" true false false
+  expect "$output" dependencies false
+  expect "$output" workflows false
+  expect "$output" performance false
+done
+check_path .github/workflows/dependency-audit.yml false false false
+expect "$output" dependencies true
+expect "$output" workflows true
+expect "$output" performance false
+check_path .github/actionlint.yaml false false false
 expect "$output" dependencies false
-expect "$output" workflows false
+expect "$output" workflows true
 expect "$output" performance false
 for path in apps/api/src/index.ts apps/web/src/example.test.ts \
   packages/db/migrations/001.sql apps/web/wrangler.prod.jsonc \
   scripts/deploy-config.ts .oxlintrc.json tests/fixtures/example.ts \
-  scripts/security-audit.test.ts scripts/worker-runtime.test.ts unknown.config; do
+  scripts/security-audit.test.ts scripts/worker-runtime.test.ts tests/e2e/example.test.ts \
+  apps/web/src/application/account/passkey-mock.ts packages/crypto/src/crypto.fixture.ts \
+  apps/web/public/icon.svg scripts/bun-compat.ts unknown.config; do
   check_path "$path" true true true
 done
 check_path scripts/deploy.test.ts true false true
@@ -65,6 +88,14 @@ expect "$output" dependencies true
 expect "$output" performance true
 check_path .github/ci/check-paths.sh true true true
 expect "$output" workflows true
+
+reset_case
+mkdir -p apps/web/storybook
+printf 'story\n' > apps/web/storybook/example.stories.tsx
+printf 'changed\n' > apps/api/src/index.ts
+compare
+expect "$output" runtime true
+expect "$output" deploy true
 
 reset_case
 git mv apps/api/src/index.ts docs/moved.md

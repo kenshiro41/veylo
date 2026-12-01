@@ -33,20 +33,39 @@ non_code=(
   ':(exclude,glob).serena/**'
   ':(exclude,glob).vscode/**'
   ':(exclude).github/cloudflare-build-watch.json'
+  ':(exclude).env.example'
+  ':(exclude).ignore'
+  ':(exclude)knip.json'
+  ':(exclude).jscpd.json'
+  ':(exclude).jscpd-tests.json'
+  ':(exclude).github/workflows/dependency-audit.yml'
+  ':(exclude).github/actionlint.yaml'
+)
+# E2E and Storybook are separate runners. Keep unknown test paths and shared
+# fixtures in the default runtime group; Vitest also discovers tests/**/*.test.ts.
+independent_tools=(
+  ':(exclude,glob)tests/e2e/**/*.spec.ts'
+  ':(exclude,glob)tests/e2e/**/*.fixture.ts'
+  ':(exclude,glob)tests/e2e/**/*.spec.ts-snapshots/**'
+  ':(exclude,glob)apps/web/storybook/**'
+  ':(exclude)playwright.config.ts'
+  ':(exclude)scripts/visual-rebaseline.ts'
+  ':(exclude)scripts/measure-web-assets.ts'
+  ':(exclude,glob)packages/db/migrations/meta/**'
 )
 
 # Keep shared implementation, fixtures, SQL, configuration and unknown
 # paths together. Only independently scoped tooling may skip runtime suites.
 static=$(changed . "${non_code[@]}")
-runtime=$(changed . "${non_code[@]}" \
+runtime=$(changed . "${non_code[@]}" "${independent_tools[@]}" \
   ':(exclude,glob)scripts/performance/**' \
   ':(exclude)scripts/deploy.ts' \
   ':(exclude)scripts/deploy.test.ts')
-deploy=$(changed . "${non_code[@]}" ':(exclude,glob)scripts/performance/**')
+deploy=$(changed . "${non_code[@]}" "${independent_tools[@]}" ':(exclude,glob)scripts/performance/**')
 performance=$(changed scripts/performance package.json bun.lock bunfig.toml \
-  ':(glob)**/package.json' tsconfig.json .oxlintrc.json .github/workflows .github/actions .github/ci)
+  ':(glob)**/package.json' tsconfig.json .oxlintrc.json .github/workflows/pr-tests.yml .github/actions .github/ci)
 dependencies=$(changed bun.lock bunfig.toml ':(glob)**/package.json' \
-  .github/workflows/pr-tests.yml .github/ci)
+  .github/workflows/pr-tests.yml .github/workflows/dependency-audit.yml .github/actions .github/ci)
 workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci)
 
 printf '%s\n' "static=$static" "runtime=$runtime" "deploy=$deploy" \
