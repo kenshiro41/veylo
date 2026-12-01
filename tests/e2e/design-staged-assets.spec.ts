@@ -45,7 +45,10 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     const afterHistory = await waitForSettledAssets(page, tracker);
     const historyDelta = afterHistory.filter((asset) => !afterUnlockEditor.includes(asset));
     expect(historyDelta.some((asset) => asset.includes("revision-panel.client-"))).toBe(true);
-    await page.getByRole("dialog", { name: "変更履歴" }).getByRole("button", { name: "閉じる", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "変更履歴" })
+      .getByRole("button", { name: "閉じる", exact: true })
+      .click();
 
     const block = page.locator(".bn-editor");
     await block.click();
