@@ -559,11 +559,31 @@ it("distinguishes same-named parents by current hierarchy and identity", async (
   const localParent = { ...createItem(firstRoot.id), title: "資料" };
   const remoteParent = { ...createItem(secondRoot.id), title: "資料" };
   const item = createItem(localParent.id);
-  useVault.setState({ items: [firstRoot, secondRoot, localParent, remoteParent, item], selected: item.id });
-  mocks.conflicts.mockResolvedValue([{ id: item.id, version: 2, local: { revisionId: "local" }, remote: { revisionId: "remote" }, localItem: item, remoteItem: { ...item, parentId: remoteParent.id } }]);
-  flushSync(() => root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })));
-  await expect.element(page.getByText(`First root / 資料（ID: ${localParent.id}）`, { exact: true })).toBeVisible();
-  await expect.element(page.getByText(`Second root / 資料（ID: ${remoteParent.id}）`, { exact: true })).toBeVisible();
+  useVault.setState({
+    items: [firstRoot, secondRoot, localParent, remoteParent, item],
+    selected: item.id,
+  });
+  mocks.conflicts.mockResolvedValue([
+    {
+      id: item.id,
+      version: 2,
+      local: { revisionId: "local" },
+      remote: { revisionId: "remote" },
+      localItem: item,
+      remoteItem: { ...item, parentId: remoteParent.id },
+    },
+  ]);
+  flushSync(() =>
+    root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })),
+  );
+  await expect
+    .element(page.getByText(`First root / 資料（ID: ${localParent.id}）`, { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(`Second root / 資料（ID: ${remoteParent.id}）`, { exact: true }))
+    .toBeVisible();
   useVault.setState({ items: [firstRoot, localParent, item] });
-  await expect.element(page.getByText(`現在は確認できません（ID: ${remoteParent.id}）`, { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByText(`現在は確認できません（ID: ${remoteParent.id}）`, { exact: true }))
+    .toBeVisible();
 });

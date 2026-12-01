@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { attachmentUrl, releaseAttachmentUrl, useVault } from "@/application/vault.client";
 import { Button } from "@/ui/primitives/button.client";
+import { createPagePathSelector, describeParentPath } from "@/ui/workspaces/page-breadcrumbs-path";
 import { type Item } from "@veylo/core";
 import { isRecord } from "@veylo/shared";
-import { createPagePathSelector, describeParentPath } from "@/ui/workspaces/page-breadcrumbs-path";
 import editorStyles from "@/ui/editor/editor.module.css";
 import styles from "@/ui/panels.module.css";
 
@@ -185,7 +185,8 @@ const attachmentTypes = new Set(["image", "video", "audio", "file"]);
 
 function HeadingBlock({ block }: { block: Record<string, unknown> }) {
   const props = record(block.props);
-  const Heading = props.level === 2 ? "h5" : typeof props.level === "number" && props.level >= 3 ? "h6" : "h4";
+  const Heading =
+    props.level === 2 ? "h5" : typeof props.level === "number" && props.level >= 3 ? "h6" : "h4";
   return (
     <Heading className={styles.previewHeading}>
       {props.isToggleable === true && <span>▾ 開閉見出し： </span>}
