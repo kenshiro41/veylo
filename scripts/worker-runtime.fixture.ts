@@ -127,15 +127,27 @@ export function registerFixtureHooks() {
 }
 
 async function seedOwnerAndPeer() {
+  const now = Date.now();
   await db.batch([
     db
       .prepare("INSERT INTO users (id, bundle, created_at) VALUES (?, ?, ?)")
-      .bind(legacy.bundle.id, JSON.stringify(legacy.bundle), Date.now()),
+      .bind(legacy.bundle.id, JSON.stringify(legacy.bundle), now),
+    db
+      .prepare(
+        "INSERT INTO passkeys (id, user_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, 0, ?, ?)",
+      )
+      .bind(
+        "runtime-test-credential",
+        legacy.bundle.id,
+        "runtime-test-public-key",
+        '["internal"]',
+        now,
+      ),
     db
       .prepare(
         "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
       )
-      .bind(legacy.bundle.vaults[0].id, legacy.bundle.id, Date.now()),
+      .bind(legacy.bundle.vaults[0].id, legacy.bundle.id, now),
   ]);
   for (const token of ["owner-token", "peer-token"]) {
     const deviceId = crypto.randomUUID();

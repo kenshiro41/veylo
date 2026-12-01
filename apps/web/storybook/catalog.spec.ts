@@ -2,11 +2,30 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function checkAccessibility(page: Page) {
-  const result = await new AxeBuilder({ page })
-    .include(".story-canvas")
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .analyze();
-  expect(result.violations).toEqual([]);
+  const analyze = () =>
+    new AxeBuilder({ page })
+      .include(".story-canvas")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+  // @storybook/addon-a11y may run axe on the same iframe concurrently; serialize on its running flag.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await page.waitForFunction(() => {
+      const axe: unknown = Reflect.get(globalThis, "axe");
+      return typeof axe !== "object" || axe === null || Reflect.get(axe, "_running") !== true;
+    });
+    try {
+      const result = await analyze();
+      expect(result.violations).toEqual([]);
+      return;
+    } catch (error) {
+      if (
+        attempt === 4 ||
+        !(error instanceof Error) ||
+        !error.message.includes("Axe is already running")
+      )
+        throw error;
+    }
+  }
 }
 
 async function themeColors(canvas: Locator) {
