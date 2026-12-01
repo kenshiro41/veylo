@@ -39,6 +39,7 @@ jobs:
             echo "run=true"
             echo "workflows=true"
             echo "dependencies=true"
+            echo "static=true"
             echo "unit=true"
             echo "mutation=true"
             echo "deploy=true"
@@ -60,6 +61,11 @@ jobs:
 
             if unchanged bun.lock bunfig.toml ':(glob)**/package.json' .github/workflows/pr-tests.yml; then
               echo "dependencies=false" >> "$GITHUB_OUTPUT"
+            fi
+            if unchanged apps packages tests scripts .agents .oxlintrc.json tsconfig.json \
+              worker-types.d.ts vite.config.ts drizzle.config.ts mutator.config.ts playwright.config.ts \
+              package.json bun.lock bunfig.toml .github/workflows/pr-tests.yml; then
+              echo "static=false" >> "$GITHUB_OUTPUT"
             fi
             if unchanged apps packages tests scripts/bun-compat.ts scripts/mutator/browser-setup-plugin.ts \
               scripts/css-modules.test.ts scripts/css-modules-build.test.ts scripts/verify-css-build.ts \
@@ -141,16 +147,16 @@ jobs:
       - run: bun install --frozen-lockfile
         id: install
       - run: bun run check:structure
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
       - run: bun run format:check
         id: format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run lint
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
       - run: bun run lint:types
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
       - run: bun run typecheck
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' && steps.changes.outputs.static == 'true' }}
       - name: Validate GitHub Actions workflows
         if: ${{ !cancelled() && steps.changes.outcome == 'success' && steps.changes.outputs.workflows == 'true' }}
         shell: bash
