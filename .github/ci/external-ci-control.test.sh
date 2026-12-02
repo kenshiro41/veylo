@@ -85,12 +85,12 @@ publish() { printf '%s|%s|%s|%s\n' "$@" >> "$tmp/status"; }
 trigger_circle() { printf '%s\n' "$3" >> "$tmp/circle"; echo "circle:$id:b"; }
 trigger_semaphore() { printf '%s\n' "$3" >> "$tmp/semaphore"; echo "semaphore:$id:$pipe"; }
 trusted=true
-dispatch external 1.1 $'e2e=false\ncoverage=false'
+dispatch external 1.1 $'e2e=false\ncoverage=false' circleci semaphore
 [[ ! -e "$tmp/circle" && ! -e "$tmp/semaphore" ]]
 grep -Fq '|veylo/external-circleci|success|No applicable checks' "$tmp/status"
 grep -Fq '|veylo/external-semaphore|success|No applicable checks' "$tmp/status"
 : > "$tmp/status"
-dispatch external 2.1 $'e2e=true\na11y=false\ncoverage=true'
+dispatch external 2.1 $'e2e=true\na11y=false\ncoverage=true' circleci semaphore
 expect "$(cat "$tmp/circle")" e2e
 expect "$(cat "$tmp/semaphore")" coverage
 grep -Fq "|veylo/external-circleci|pending|circle:$id:b" "$tmp/status"
@@ -98,15 +98,79 @@ grep -Fq "|veylo/external-semaphore|pending|semaphore:$id:$pipe" "$tmp/status"
 rm "$tmp/circle" "$tmp/semaphore"
 : > "$tmp/status"
 trusted=false
-if dispatch external 3.1 $'e2e=true\ncoverage=true'; then exit 1; fi
+if dispatch external 3.1 $'e2e=true\ncoverage=true' circleci semaphore; then exit 1; fi
 [[ ! -e "$tmp/circle" && ! -e "$tmp/semaphore" ]]
 grep -Fq '|veylo/external-circleci|failure|External checks require trusted candidate' "$tmp/status"
 grep -Fq '|veylo/external-semaphore|failure|External checks require trusted candidate' "$tmp/status"
 trusted=true
 trigger_circle() { return 1; }
 : > "$tmp/status"
-if dispatch external 4.1 $'e2e=true\ncoverage=false'; then exit 1; fi
-grep -Fq '|veylo/external-circleci|failure|CircleCI dispatch failed' "$tmp/status"
+if dispatch external 4.1 $'e2e=true\ncoverage=false' circleci semaphore; then exit 1; fi
+grep -Fq '|veylo/external-circleci|failure|Dispatch outcome unknown 4.1; verify provider before retry' "$tmp/status"
+# Simulate durable provider status writes and lost replies across controller
+# invocations. A legacy success marker must not hide either unstarted provider.
+(
+  generation=5.1.50
+  selection=$(printf '%s\n' e2e=true coverage=true)
+  ledger="$tmp/dispatch-ledger"
+  mkdir "$ledger"
+  latest() { cat "$ledger/${2##*/}"; }
+  publish() {
+    if [[ "$2" == veylo/external-circleci && "$4" == circle:* && "$lose_id_write" == true ]]; then return 1; fi
+    jq -cn --arg state "$3" --arg description "$4" '{state:$state,description:$description}' > "$ledger/${2##*/}"
+  }
+  trigger_circle() {
+    echo circleci >> "$ledger/launches"
+    [[ "$lose_response" == false ]] || return 1
+    echo "circle:$id:b"
+  }
+  trigger_semaphore() { echo semaphore >> "$ledger/launches"; echo "semaphore:$id:$pipe"; }
+  reset_dispatch() {
+    : > "$ledger/launches"
+    lose_response=false
+    lose_id_write=false
+    publish "$merge" veylo/external-dispatch success "$generation"
+    publish "$merge" veylo/external-circleci pending "Awaiting GitHub $generation"
+    publish "$merge" veylo/external-semaphore pending "Awaiting GitHub $generation"
+  }
+  reset_dispatch
+  expect "$(dispatch_plan external "$generation")" "$(printf '%s\n' circleci semaphore)"
+  # Stop after the first provider ID is recorded, then resume only the other.
+  dispatch external "$generation" "$selection" circleci
+  expect "$(dispatch_plan external "$generation")" semaphore
+  dispatch external "$generation" "$selection" semaphore
+  expect "$(dispatch_plan external "$generation")" ""
+  expect "$(cat "$ledger/launches")" "$(printf '%s\n' circleci semaphore)"
+
+  # Stop after persisting intent (including before the POST): unknown is
+  # deliberately blocked and only the definitely unstarted provider resumes.
+  reset_dispatch
+  publish "$merge" veylo/external-circleci pending "Dispatching $generation"
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" semaphore
+  dispatch external "$generation" "$selection" semaphore
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" ""
+  expect "$(cat "$ledger/launches")" semaphore
+  jq -e '.state == "failure"' "$ledger/external-circleci" >/dev/null
+
+  # Lost POST response: the other provider still starts, and neither is
+  # launched again when the completed GitHub event is delivered twice.
+  reset_dispatch
+  lose_response=true
+  if dispatch external "$generation" "$selection" circleci semaphore; then exit 1; fi
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" ""
+  expect "$(cat "$ledger/launches")" "$(printf '%s\n' circleci semaphore)"
+
+  # Successful POST but failed ID persistence leaves the intent durable.
+  reset_dispatch
+  lose_id_write=true
+  if dispatch external "$generation" "$selection" circleci semaphore; then exit 1; fi
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" ""
+  expect "$(cat "$ledger/launches")" "$(printf '%s\n' circleci semaphore)"
+)
 # Expiry must work even when provider API credentials/quota are unavailable.
 cancel_one() { echo cancel >> "$tmp/cancel"; return 1; }
 circle_state() { echo query >> "$tmp/query"; return 1; }
@@ -282,7 +346,9 @@ if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
       veylo/external-candidate/1) jq -cn --arg merge "$merge" '{description:$merge}' ;;
       veylo/external-generation) echo '{"state":"success","description":"10.1.10"}' ;;
       veylo/release-generation) echo '{"state":"success","description":"20.1.20"}' ;;
-      veylo/release-dispatch) if [[ "$release_dispatched" == true ]]; then echo '{"state":"success","description":"20.1.20"}'; else echo '{}'; fi ;;
+      veylo/release-circleci|veylo/release-semaphore)
+        if [[ "$release_dispatched" == true ]]; then echo '{"state":"success","description":"No applicable checks"}'
+        else echo '{"state":"pending","description":"Awaiting GitHub 20.1.20"}'; fi ;;
       *) echo '{}' ;;
     esac
   }
