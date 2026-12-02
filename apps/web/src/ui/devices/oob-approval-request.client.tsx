@@ -26,6 +26,9 @@ function qrImage(payload: OobApprovalPayload) {
 function useOobRequest() {
   const payload = useSelector(runtime.oobApprovalOwner.store, (value) => value?.payload);
   const request = useVault((state) => state.approvalRequest);
+  const canStartAutomatically = useVault(({ approvalRequest }) =>
+    Boolean(approvalRequest && approvalRequest.method !== "oob" && !approvalRequest.manualSelected),
+  );
 
   const approved = useVault((state) => state.session?.approved);
   const pendingDevice = useVault((state) =>
@@ -36,7 +39,7 @@ function useOobRequest() {
   const { busy, message, perform } = useAsyncAction();
   const active =
     payload?.requestId === request?.nonce && request?.method === "oob" ? payload : undefined;
-  const needsRequest = online && request !== undefined && request.method !== "oob";
+  const needsRequest = online && canStartAutomatically;
   useEffect(() => {
     if (!pendingDevice || !needsRequest || attempted.current === pendingDevice) return;
     attempted.current = pendingDevice;
@@ -53,6 +56,7 @@ function useOobRequest() {
       await navigator.clipboard.writeText(url);
     }, "承認リンクをコピーしました");
   return {
+    request,
     active,
     approved,
     online,
@@ -65,8 +69,21 @@ function useOobRequest() {
 }
 
 export function OobApprovalRequest() {
-  const { active, approved, online, busy, message, start, confirm, copyLink } = useOobRequest();
+  const { request, active, approved, online, busy, message, start, confirm, copyLink } =
+    useOobRequest();
   if (!online) return <Notice>この端末を承認するにはインターネット接続が必要です。</Notice>;
+  if (!active && request?.method === "oob")
+    return (
+      <>
+        {!busy && (
+          <Notice>
+            QRコードを表示したタブで承認を続けてください。そのタブを使えない場合は、ここで作り直せます。
+            作り直すと前のQRコードと承認リンクは無効になります。
+          </Notice>
+        )}
+        <Button label="QRコードを作り直す" busy={busy} onClick={start} />
+      </>
+    );
   if (!active) return <Button label="承認QRコードを表示" busy={busy} onClick={start} />;
   if (approved)
     return <Button label="パスキーで開く" variant="primary" busy={busy} onClick={confirm} />;

@@ -1080,6 +1080,69 @@ test("approves and unlocks a new device through the real QR decoder and a virtua
   }
 });
 
+test("preserves an existing QR across tabs and requires explicit renewal after a fresh login", async ({
+  page,
+  browser,
+}) => {
+  const { auth } = await createSyncedAccount(page, true);
+  const peer = await openNewDeviceContext(browser, auth, false);
+  const target = peer.page;
+  const qrName = "新しい端末の承認QRコード";
+  const renewName = "QRコードを作り直す";
+  const registrations: string[] = [];
+  try {
+    const originalLink = await copyOobApprovalLink(target);
+    const originalId = requireValue(new URL(originalLink).hash.split(".")[1]);
+    const originalQr = requireValue(
+      await target.getByRole("img", { name: qrName }).getAttribute("src"),
+    );
+    const sibling = await peer.ctx.newPage();
+    for (const tab of [target, sibling]) {
+      tab.on("request", (request) => {
+        if (request.url().endsWith("/api/devices/approval/register"))
+          registrations.push(request.url());
+      });
+    }
+    await sibling.goto("/");
+    await expect(sibling.getByRole("button", { name: renewName })).toBeVisible();
+    await expect(sibling.getByRole("img", { name: qrName })).toHaveCount(0);
+    await expect(target.getByRole("img", { name: qrName })).toHaveAttribute("src", originalQr);
+    expect((await api(page, `/devices/approval/${originalId}`)).status).toBe(200);
+    expect(registrations).toHaveLength(0);
+    await sibling.close();
+
+    const signInAgain = async () => {
+      expect((await api(target, "/logout", {})).status).toBe(200);
+      await target.reload();
+      await human(target);
+      await target.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+      await expect(target.getByRole("heading", { name: "この端末を承認する" })).toBeVisible();
+      expect((await api(target, "/me")).body).toMatchObject({
+        deviceId: peer.deviceId,
+        approved: false,
+      });
+    };
+    await signInAgain();
+    await expect(target.getByText(/作り直すと前のQRコードと承認リンクは無効/)).toBeVisible();
+    await expect(target.getByRole("img", { name: qrName })).toHaveCount(0);
+    expect(registrations).toHaveLength(0);
+    await target.getByRole("button", { name: renewName, exact: true }).click();
+    await expect(target.getByRole("img", { name: qrName })).toBeVisible();
+    await expect(target.getByRole("img", { name: qrName })).not.toHaveAttribute("src", originalQr);
+    expect(registrations).toHaveLength(1);
+    expect((await api(page, `/devices/approval/${originalId}`)).status).toBe(404);
+
+    await openManualApproval(target);
+    const manualLink = await copyDeviceApprovalLink(target);
+    await signInAgain();
+    await expect(target.getByRole("img", { name: qrName })).toHaveCount(0);
+    expect(await copyDeviceApprovalLink(target)).toBe(manualLink);
+    expect(registrations).toHaveLength(1);
+  } finally {
+    await peer.ctx.close();
+  }
+});
+
 test("prompts only on an explicit retry when the server requires fresh authentication after QR approval", async ({
   page,
   browser,

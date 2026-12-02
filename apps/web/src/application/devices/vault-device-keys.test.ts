@@ -24,6 +24,7 @@ import {
   loadApprovalRequest,
   loadDeviceTrust,
   persistOobApprovalRequest,
+  prepareApprovalRequest,
   rememberRevokedDevices,
   saveDevicePin,
   stageDeviceApprovalPin,
@@ -1993,6 +1994,21 @@ it.each([false, true])(
   },
 );
 
+it("preserves an explicitly selected manual request even when the automatic nonce matches", async () => {
+  const target = await generateDeviceKeyPair(crypto.randomUUID());
+  const session = { userId: crypto.randomUUID(), deviceId: target.deviceId, approved: false };
+  const store = await openAccountStore(session.userId);
+  const manual = requireValue(await prepareApprovalRequest(store, session, target, "renew"));
+  expect(
+    await persistOobApprovalRequest(
+      store,
+      session,
+      { ...manual, method: "oob", nonce: createOobApprovalPayload().requestId },
+      { nonce: manual.nonce, assertCurrent: vi.fn() },
+    ),
+  ).toBe(false);
+  expect(await loadApprovalRequest(store, session)).toEqual(manual);
+});
 it("rolls back verified OOB approval when its deadline elapses during pin persistence", async () => {
   const target = await generateDeviceKeyPair(crypto.randomUUID());
   const approver = await generateDeviceKeyPair(crypto.randomUUID());

@@ -63,7 +63,11 @@ function targetScope(runtime: VaultRuntime) {
 export async function startOobApproval(runtime: VaultRuntime, automatic = false) {
   const { session, store, assertCurrent } = targetScope(runtime);
   const existing = useVault.getState().approvalRequest;
-  if (automatic && (session.approved || !existing || existing.method === "oob")) return;
+  if (
+    automatic &&
+    (session.approved || !existing || existing.method === "oob" || existing.manualSelected)
+  )
+    return;
   await withSessionChange(async () => {
     assertCurrent();
     const identity = requireValue(await loadDeviceIdentity(store));
