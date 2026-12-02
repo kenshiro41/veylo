@@ -254,6 +254,8 @@ if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
 (
   number=1
   event=workflow_dispatch
+  payload="$tmp/manual-event"
+  printf '%s\n' '{}' > "$payload"
   make_run() {
     jq -cn --arg head "$head" --arg base "$base" --arg path "$1" --argjson id "$2" --arg conclusion "$3" \
       '{id:$id,run_number:$id,run_attempt:1,event:"pull_request",head_sha:$head,path:(".github/workflows/"+$path),status:"completed",conclusion:$conclusion,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}'
@@ -310,5 +312,36 @@ if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
   : > "$tmp/manual"
   if main; then exit 1; fi
   expect "$(cat "$tmp/manual")" "$(printf '%s\n' release-jobs select reconcile)"
+
+  # The controller can prepare the next attempt before a native rerun.
+  # The exact current run and candidate must be verified; preparation
+  # must not call the provider dispatch or candidate selection paths.
+  external_api_failed=false
+  selection_failed=false
+  payload="$tmp/retry-event"
+  jq -cn '{inputs:{prepare_retry:"10.1"}}' > "$payload"
+  : > "$tmp/manual"
+  : > "$tmp/status"
+  main
+  [[ ! -s "$tmp/manual" ]]
+  expect "$(cat "$tmp/status")" "$(printf '%s\n' \
+    "$merge|veylo/external-circleci|pending|Awaiting GitHub 10.2.10" \
+    "$merge|veylo/external-semaphore|pending|Awaiting GitHub 10.2.10" \
+    "$merge|veylo/external-generation|success|10.2.10")"
+
+  # Stale requests do not change statuses.
+  jq -cn '{inputs:{prepare_retry:"10.2"}}' > "$payload"
+  : > "$tmp/status"
+  if main; then exit 1; fi
+  [[ ! -s "$tmp/status" && ! -s "$tmp/manual" ]]
+
+  # Release retries use their independent namespace.
+  jq -cn '{inputs:{prepare_retry:"20.1"}}' > "$payload"
+  main
+  expect "$(cat "$tmp/status")" "$(printf '%s\n' \
+    "$merge|veylo/release-circleci|pending|Awaiting GitHub 20.2.20" \
+    "$merge|veylo/release-semaphore|pending|Awaiting GitHub 20.2.20" \
+    "$merge|veylo/release-generation|success|20.2.20")"
+  [[ ! -s "$tmp/manual" ]]
 )
 echo "External controller contracts passed"

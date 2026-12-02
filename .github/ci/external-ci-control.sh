@@ -448,6 +448,12 @@ main() {
   [[ "$(jq -r '.state' <<< "$pr")" == open ]] || return 0
   [[ "$merge" =~ $sha_pattern ]] || { echo "::warning::No merge candidate"; return 1; }
   if [[ "$event" == workflow_dispatch ]]; then
+    local retry
+    retry=$(jq -r '.inputs.prepare_retry // ""' "$payload") || return 1
+    if [[ -n "$retry" ]]; then
+      prepare_retry "$retry"
+      return
+    fi
     # Recover both prefixes independently, including after an API or dispatch
     # failure. Run the final provider reconciliation even if either failed.
     local failed=0
@@ -467,6 +473,40 @@ main() {
   handle_run "$candidate" || failed=1
   reconcile || failed=1
   return "$failed"
+}
+
+# A trusted operator can invalidate the old results *before* requesting a
+# native rerun. No Actions write token or extra provider dispatch is needed.
+# The expected current run ID and attempt prevent preparing a moving target.
+prepare_retry() {
+  local request=$1 id attempt run sequence prefix workflow generation current
+  [[ "$request" =~ ^[1-9][0-9]*\.[1-9][0-9]*$ ]] || return 1
+  IFS=. read -r id attempt <<< "$request"
+  run=$(github "$repo/actions/runs/$id") || return 1
+  jq -e --arg id "$id" --arg attempt "$attempt" --argjson number "$number" --arg head "$head" --arg base "$base" --arg merge "$merge" '
+    (.id|tostring) == $id and (.run_attempt|tostring) == $attempt and
+    .event == "pull_request" and .status == "completed" and
+    (.head_sha == $head or .head_sha == $merge) and
+    (.pull_requests | length == 1 and .[0].number == $number and .[0].head.sha == $head and .[0].base.sha == $base)
+  ' <<< "$run" >/dev/null || return 1
+  case "$(jq -r '.path' <<< "$run")" in
+    .github/workflows/pr-tests.yml) prefix=external; workflow=pr-tests.yml ;;
+    .github/workflows/release-candidate.yml)
+      jq -e '.labels | any(.name == "release-candidate")' <<< "$pr" >/dev/null || return 1
+      prefix=release; workflow=release-candidate.yml
+      ;;
+    *) return 1 ;;
+  esac
+  sequence=$(jq -er '.run_number' <<< "$run") || return 1
+  [[ "$sequence" =~ ^[1-9][0-9]*$ && ${#attempt} -le 8 ]] || return 1
+  run_is_latest "$workflow" "$id" "$attempt" "$sequence" >/dev/null || return 1
+  current=$(github "$repo/pulls/$number") || return 1
+  jq -e --arg head "$head" --arg base "$base" --arg merge "$merge" '
+    .state == "open" and .head.sha == $head and .base.sha == $base and .merge_commit_sha == $merge
+  ' <<< "$current" >/dev/null || return 1
+  generation="$sequence.$((attempt + 1)).$id"
+  prepare_generation "$prefix" "$generation" || return 1
+  echo "::notice::Prepared $prefix generation $generation. Rerun GitHub run $id only after this controller succeeds."
 }
 
 recover_run() {

@@ -43,5 +43,5 @@ if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] && jq -se --arg prefix "veylo/$prefix-" --ar
     exit 0
   fi
 fi
-echo "::error::External CI generation is not prepared; previous results may exist. Check the controller, then rerun the GitHub validation."
+echo "::error::External CI generation is not prepared; previous results may exist. Prepare the next attempt using External CI controller (PR number and prepare_retry=$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT), then rerun this GitHub workflow."
 exit 1
