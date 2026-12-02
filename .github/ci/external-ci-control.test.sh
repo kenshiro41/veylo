@@ -85,12 +85,13 @@ publish() { printf '%s|%s|%s|%s\n' "$@" >> "$tmp/status"; }
 trigger_circle() { printf '%s\n' "$3" >> "$tmp/circle"; echo "circle:$id:b"; }
 trigger_semaphore() { printf '%s\n' "$3" >> "$tmp/semaphore"; echo "semaphore:$id:$pipe"; }
 trusted=true
-dispatch external 1.1 $'e2e=false\ncoverage=false'
+dispatch_deadline=$(date -d '1 hour' +%s)
+dispatch external 1.1 $'e2e=false\ncoverage=false' "circleci:$dispatch_deadline" "semaphore:$dispatch_deadline"
 [[ ! -e "$tmp/circle" && ! -e "$tmp/semaphore" ]]
 grep -Fq '|veylo/external-circleci|success|No applicable checks' "$tmp/status"
 grep -Fq '|veylo/external-semaphore|success|No applicable checks' "$tmp/status"
 : > "$tmp/status"
-dispatch external 2.1 $'e2e=true\na11y=false\ncoverage=true'
+dispatch external 2.1 $'e2e=true\na11y=false\ncoverage=true' "circleci:$dispatch_deadline" "semaphore:$dispatch_deadline"
 expect "$(cat "$tmp/circle")" e2e
 expect "$(cat "$tmp/semaphore")" coverage
 grep -Fq "|veylo/external-circleci|pending|circle:$id:b" "$tmp/status"
@@ -98,15 +99,82 @@ grep -Fq "|veylo/external-semaphore|pending|semaphore:$id:$pipe" "$tmp/status"
 rm "$tmp/circle" "$tmp/semaphore"
 : > "$tmp/status"
 trusted=false
-if dispatch external 3.1 $'e2e=true\ncoverage=true'; then exit 1; fi
+if dispatch external 3.1 $'e2e=true\ncoverage=true' "circleci:$dispatch_deadline" "semaphore:$dispatch_deadline"; then exit 1; fi
 [[ ! -e "$tmp/circle" && ! -e "$tmp/semaphore" ]]
 grep -Fq '|veylo/external-circleci|failure|External checks require trusted candidate' "$tmp/status"
 grep -Fq '|veylo/external-semaphore|failure|External checks require trusted candidate' "$tmp/status"
 trusted=true
 trigger_circle() { return 1; }
 : > "$tmp/status"
-if dispatch external 4.1 $'e2e=true\ncoverage=false'; then exit 1; fi
-grep -Fq '|veylo/external-circleci|failure|CircleCI dispatch failed' "$tmp/status"
+if dispatch external 4.1 $'e2e=true\ncoverage=false' "circleci:$dispatch_deadline" "semaphore:$dispatch_deadline"; then exit 1; fi
+grep -Fq '|veylo/external-circleci|failure|Dispatch outcome unknown 4.1; verify provider before retry' "$tmp/status"
+# Simulate durable provider status writes and lost replies across controller
+# invocations. A legacy success marker must not hide either unstarted provider.
+(
+  generation=5.1.50
+  selection=$(printf '%s\n' e2e=true coverage=true)
+  ledger="$tmp/dispatch-ledger"
+  mkdir "$ledger"
+  latest() { cat "$ledger/${2##*/}"; }
+  publish() {
+    if [[ "$2" == veylo/external-circleci && "$4" == circle:* && "$lose_id_write" == true ]]; then return 1; fi
+    jq -cn --arg state "$3" --arg description "$4" --arg created "$created" \
+      '{state:$state,description:$description,created_at:$created}' > "$ledger/${2##*/}"
+  }
+  trigger_circle() {
+    echo circleci >> "$ledger/launches"
+    [[ "$lose_response" == false ]] || return 1
+    echo "circle:$id:b"
+  }
+  trigger_semaphore() { echo semaphore >> "$ledger/launches"; echo "semaphore:$id:$pipe"; }
+  created=$(date -u +%FT%TZ)
+  deadline=$(( $(date -d "$created" +%s) + 7200 ))
+  reset_dispatch() {
+    : > "$ledger/launches"
+    lose_response=false
+    lose_id_write=false
+    publish "$merge" veylo/external-dispatch success "$generation"
+    publish "$merge" veylo/external-circleci pending "Awaiting GitHub $generation"
+    publish "$merge" veylo/external-semaphore pending "Awaiting GitHub $generation"
+  }
+  reset_dispatch
+  expect "$(dispatch_plan external "$generation")" "$(printf '%s\n' "circleci:$deadline" "semaphore:$deadline")"
+  # Stop after the first provider ID is recorded, then resume only the other.
+  dispatch external "$generation" "$selection" "circleci:$deadline"
+  expect "$(dispatch_plan external "$generation")" "semaphore:$deadline"
+  dispatch external "$generation" "$selection" "semaphore:$deadline"
+  expect "$(dispatch_plan external "$generation")" ""
+  expect "$(cat "$ledger/launches")" "$(printf '%s\n' circleci semaphore)"
+
+  # Stop after persisting intent (including before the POST): unknown is
+  # deliberately blocked and only the definitely unstarted provider resumes.
+  reset_dispatch
+  publish "$merge" veylo/external-circleci pending "Dispatching $generation"
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" "semaphore:$deadline"
+  dispatch external "$generation" "$selection" "semaphore:$deadline"
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" ""
+  expect "$(cat "$ledger/launches")" semaphore
+  jq -e '.state == "failure"' "$ledger/external-circleci" >/dev/null
+
+  # Lost POST response: the other provider still starts, and neither is
+  # launched again when the completed GitHub event is delivered twice.
+  reset_dispatch
+  lose_response=true
+  if dispatch external "$generation" "$selection" "circleci:$deadline" "semaphore:$deadline"; then exit 1; fi
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" ""
+  expect "$(cat "$ledger/launches")" "$(printf '%s\n' circleci semaphore)"
+
+  # Successful POST but failed ID persistence leaves the intent durable.
+  reset_dispatch
+  lose_id_write=true
+  if dispatch external "$generation" "$selection" "circleci:$deadline" "semaphore:$deadline"; then exit 1; fi
+  if plan=$(dispatch_plan external "$generation"); then exit 1; fi
+  expect "$plan" ""
+  expect "$(cat "$ledger/launches")" "$(printf '%s\n' circleci semaphore)"
+)
 # Expiry must work even when provider API credentials/quota are unavailable.
 cancel_one() { echo cancel >> "$tmp/cancel"; return 1; }
 circle_state() { echo query >> "$tmp/query"; return 1; }
@@ -282,7 +350,9 @@ if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
       veylo/external-candidate/1) jq -cn --arg merge "$merge" '{description:$merge}' ;;
       veylo/external-generation) echo '{"state":"success","description":"10.1.10"}' ;;
       veylo/release-generation) echo '{"state":"success","description":"20.1.20"}' ;;
-      veylo/release-dispatch) if [[ "$release_dispatched" == true ]]; then echo '{"state":"success","description":"20.1.20"}'; else echo '{}'; fi ;;
+      veylo/release-circleci|veylo/release-semaphore)
+        if [[ "$release_dispatched" == true ]]; then echo '{"state":"success","description":"No applicable checks"}'
+        else jq -cn --arg created "$(date -u +%FT%TZ)" '{state:"pending",description:"Awaiting GitHub 20.1.20",created_at:$created}'; fi ;;
       *) echo '{}' ;;
     esac
   }
@@ -343,5 +413,105 @@ if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
     "$merge|veylo/release-semaphore|pending|Awaiting GitHub 20.2.20" \
     "$merge|veylo/release-generation|success|20.2.20")"
   [[ ! -s "$tmp/manual" ]]
+)
+# Both event orders use the original Awaiting GitHub deadline. Exercise
+# the actual main/handle_run/reconcile paths with persistent mock statuses.
+(
+  number=1
+  payload="$tmp/deadline-event"
+  printf '%s\n' '{}' > "$payload"
+  ledger="$tmp/deadline-ledger"
+  mkdir "$ledger"
+  candidate_run=$(jq -cn --arg head "$head" --arg base "$base" \
+    '{id:30,run_number:30,run_attempt:1,event:"pull_request",head_sha:$head,path:".github/workflows/pr-tests.yml",status:"completed",conclusion:"success",pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}')
+  github() {
+    case "$*" in
+      */pulls/1) jq -cn --arg head "$head" --arg base "$base" --arg merge "$merge" \
+        '{state:"open",head:{sha:$head,repo:{full_name:"example/project"}},base:{sha:$base},merge_commit_sha:$merge,user:{login:"owner"},labels:[]}' ;;
+      *pr-tests.yml/runs\?*) jq -cn --argjson run "$candidate_run" '{workflow_runs:[$run]}' ;;
+      */runs/30) printf '%s\n' "$candidate_run" ;;
+      *) return 1 ;;
+    esac
+  }
+  latest() {
+    local file="$ledger/${2##*/}"
+    if [[ -f "$file" ]]; then cat "$file"; else echo '{}'; fi
+  }
+  publish() {
+    jq -cn --arg state "$3" --arg description "$4" --arg created "$created" \
+      '{state:$state,description:$description,created_at:$created}' > "$ledger/${2##*/}"
+  }
+  select_checks() {
+    printf '%s\n' e2e=true coverage=true
+    if [[ "$expire_during_selection" == true ]]; then
+      # The date stub uses a shared clock so selection can advance time
+      # even when called in a command substitution.
+      printf '%s\n' "$((clock + 7201))" > "$ledger/clock"
+    fi
+  }
+  cancel_one() { return 0; }
+  circle_state() { echo pending; }
+  semaphore_state() { echo pending; }
+  provider_id=$id
+  trigger_circle() { echo circleci >> "$ledger/launches"; echo "circle:$provider_id:b"; }
+  trigger_semaphore() { echo semaphore >> "$ledger/launches"; echo "semaphore:$provider_id:$pipe"; }
+  clock=$(date +%s)
+  date() {
+    if [[ "$*" == '+%s' ]]; then cat "$ledger/clock"; else command date "$@"; fi
+  }
+  reset_deadline() {
+    local age=$1
+    printf '%s\n' "$clock" > "$ledger/clock"
+    created=$(command date -u -d "@$clock" +%FT%TZ)
+    publish "$head" veylo/external-candidate/1 success "$merge"
+    publish "$merge" veylo/external-generation success 30.1.30
+    publish "$merge" veylo/external-semaphore success "No applicable checks"
+    created=$(command date -u -d "@$((clock-age))" +%FT%TZ)
+    publish "$merge" veylo/external-circleci pending "Awaiting GitHub 30.1.30"
+    created=$(command date -u -d "@$clock" +%FT%TZ)
+    : > "$ledger/launches"
+    expire_during_selection=false
+  }
+  recover_candidate() {
+    event=workflow_dispatch
+    main
+  }
+  reconcile_candidate() {
+    event=status
+    main
+  }
+
+  for age in 3600 7200 7201 10800; do
+    for order in recover-first reconcile-first; do
+      reset_deadline "$age"
+      if [[ "$order" == reconcile-first ]]; then reconcile_candidate; fi
+      if (( age > 7200 )); then
+        if recover_candidate; then exit 1; fi
+        [[ ! -s "$ledger/launches" ]]
+        jq -e '.state == "failure" and .description == "Timed out: Awaiting GitHub 30.1.30; prepare retry"' "$ledger/external-circleci" >/dev/null
+      else
+        recover_candidate
+        expect "$(cat "$ledger/launches")" circleci
+        jq -e '.state == "pending" and (.description | startswith("circle:"))' "$ledger/external-circleci" >/dev/null
+      fi
+      reconcile_candidate
+      # A repeated notification cannot launch a second provider run.
+      if (( age > 7200 )); then
+        if recover_candidate; then exit 1; fi
+        [[ ! -s "$ledger/launches" ]]
+      else
+        recover_candidate
+        expect "$(cat "$ledger/launches")" circleci
+      fi
+    done
+  done
+
+  # The candidate was eligible at planning time, but expired during
+  # selection. It must not receive a new pending record or a POST.
+  reset_deadline 0
+  expire_during_selection=true
+  if recover_candidate; then exit 1; fi
+  [[ ! -s "$ledger/launches" ]]
+  jq -e '.state == "failure" and .description == "Timed out: Awaiting GitHub 30.1.30; prepare retry"' "$ledger/external-circleci" >/dev/null
 )
 echo "External controller contracts passed"
