@@ -34,7 +34,7 @@ parameters:
 executors:
   vm-x64:
     machine:
-      image: ubuntu-2404:2026.05.1
+      image: ubuntu-2404:2026.11.1
     resource_class: medium
   vm-x64-gen2:
     machine:
@@ -46,11 +46,11 @@ executors:
     resource_class: arm.medium.gen2
   docker-x64-small:
     docker:
-      - image: cimg/node:22.14
+      - image: cimg/node:26.13.1
     resource_class: small
   docker-x64-medium:
     docker:
-      - image: cimg/node:22.14
+      - image: cimg/node:26.13.1
     resource_class: medium
 
 commands:
