@@ -12,7 +12,7 @@ import {
 import { mergeTags } from "@/ui/editor/page-tags";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
-import { type Panel } from "@/ui/panel";
+import { type OpenPanel } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
@@ -59,7 +59,7 @@ export default function Document({
   item: DocumentItem | undefined;
   missing?: boolean;
   dark: boolean;
-  panel: (panel: Panel) => void;
+  panel: OpenPanel;
 }) {
   const changeTitle = usePageTitle(item);
   const workspaceReadOnly = useVault(isWorkspaceReadOnly);
@@ -102,16 +102,11 @@ export default function Document({
     </article>
   );
 }
-function useDocumentActionsModel({
-  item,
-  panel,
-}: {
-  item: DocumentItem;
-  panel: (panel: Panel) => void;
-}) {
+function useDocumentActionsModel({ item, panel }: { item: DocumentItem; panel: OpenPanel }) {
   const favorite = () =>
     run(() => updatePage(item.id, (current) => ({ favorite: !current.favorite })));
-  const history = () => panel("history");
+  const history: NonNullable<ComponentProps<"button">["onClick"]> = (event) =>
+    panel("history", { origin: event.currentTarget });
   const remove = () => panel("delete");
   return { item, favorite, history, remove };
 }
@@ -121,7 +116,7 @@ function DocumentActions({
   readOnly,
 }: {
   item: DocumentItem;
-  panel: (panel: Panel) => void;
+  panel: OpenPanel;
   readOnly: boolean;
 }) {
   const { favorite, history, remove } = useDocumentActionsModel({ item, panel });

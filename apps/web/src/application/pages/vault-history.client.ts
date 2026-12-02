@@ -16,6 +16,20 @@ import {
 
 const DEFAULT_HISTORY_PAGE_SIZE = 30;
 
+function assertPreviewMatches(
+  expected: Pick<Conflict, "version" | "local" | "remote"> | undefined,
+  conflict: Conflict,
+  row: LocalItem,
+) {
+  if (!expected) return;
+  if (
+    expected.version !== conflict.version ||
+    expected.local.revisionId !== row.item.revisionId ||
+    expected.remote.revisionId !== conflict.remote.revisionId
+  )
+    throw new Error("競合が更新されました。内容を確認して再試行してください");
+}
+
 interface HistoryEntry {
   id: string;
   date: number;
@@ -69,17 +83,25 @@ export class VaultHistory {
     const vaultId = this.actions().notesVault()?.id;
     const rows = vaultId ? await store.conflictsByVault(vaultId) : [];
     const result = await Promise.all(
-      rows.map(async (c) => ({
-        ...c,
-        localItem: v.parse(
-          itemSchema,
-          await decryptItem(itemKey(this.runtime.keys, c.local), c.local),
-        ),
-        remoteItem: v.parse(
-          itemSchema,
-          await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote),
-        ),
-      })),
+      rows.map(async (c) => {
+        // Resolution operates on the latest persisted local branch, not the older conflict snapshot.
+        const row = await store.items.get(c.id);
+        const local = requireValue(row).item;
+        if (local.vaultId !== vaultId) throw new Error("競合の保管庫が一致しません");
+        this.actions().assertOpenGeneration(epoch);
+        return {
+          ...c,
+          local,
+          localItem: v.parse(
+            itemSchema,
+            await decryptItem(itemKey(this.runtime.keys, local), local),
+          ),
+          remoteItem: v.parse(
+            itemSchema,
+            await decryptItem(itemKey(this.runtime.keys, c.remote), c.remote),
+          ),
+        };
+      }),
     );
     this.actions().assertOpenGeneration(epoch);
     return result;
@@ -217,7 +239,11 @@ export class VaultHistory {
       remote?.doc.destroy();
     }
   };
-  resolve = async (id: string, choice: "local" | "remote" | "both") => {
+  resolve = async (
+    id: string,
+    choice: "local" | "remote" | "both",
+    expected?: Pick<Conflict, "version" | "local" | "remote">,
+  ) => {
     assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
     const store = this.runtime.requireStore();
@@ -235,6 +261,7 @@ export class VaultHistory {
         throw new Error("競合の保管庫が一致しません");
       const row = await store.items.get(id);
       if (!row) throw new Error("ページが見つかりません");
+      assertPreviewMatches(expected, conflict, row);
       copyId = await this.resolveStoredConflict(row, conflict, choice, {
         vault,
         key,

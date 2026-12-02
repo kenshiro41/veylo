@@ -137,6 +137,7 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     cacheVerifiedNavigation: reading.cacheVerifiedNavigation,
     refresh: reading.refresh,
     save: pages.save,
+    restoreRevision: pages.restoreRevision,
     updatePage: pages.updatePage,
     retryLocalSaves: pages.retryLocalSaves,
     add: pages.add,
@@ -252,6 +253,15 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plai
     expect(runtime.pageDocuments.size).toBe(1);
     expect(runtime.attachmentUrls.has(url)).toBe(true);
 
+    const previewUrl = await actions.attachmentUrl(ref);
+    expect(runtime.attachmentUrls.has(previewUrl)).toBe(true);
+    runtime.releaseAttachmentUrl(previewUrl);
+    runtime.releaseAttachmentUrl(previewUrl);
+    expect(runtime.attachmentUrls.has(previewUrl)).toBe(false);
+    expect(runtime.attachmentUrls.has(url)).toBe(true);
+    expect(revokeSpy.mock.calls.filter(([released]) => released === previewUrl)).toHaveLength(1);
+    await expect(fetch(previewUrl)).rejects.toBeInstanceOf(TypeError);
+
     await actions.lockVault();
     expect(runtime.keys.size).toBe(0);
     expect(runtime.sealedVak).toBeUndefined();
@@ -292,7 +302,7 @@ it("blocks post-lock access to decrypted history, conflicts, saves, and attachme
   await lockVault();
   expect(() => pageDocument(item.id)).toThrow();
   await expect(history(item.id)).rejects.toThrow("鍵の更新");
-  await expect(conflicts()).rejects.toThrow("鍵の更新");
+  await expect(conflicts()).rejects.toThrow("保管庫はロックされています");
   await expect(save(item)).rejects.toThrow("ロック");
   await expect(updatePage(item.id, { title: "Tamper" })).rejects.toThrow("ロック");
   await expect(attachmentUrl(ref)).rejects.toThrow("ロック");

@@ -67,6 +67,7 @@ const actions: VaultActions = {
   cacheVerifiedNavigation: readingActions.cacheVerifiedNavigation,
   refresh: readingActions.refresh,
   save: pagesActions.save,
+  restoreRevision: pagesActions.restoreRevision,
   updatePage: pagesActions.updatePage,
   retryLocalSaves: pagesActions.retryLocalSaves,
   add: pagesActions.add,
@@ -192,6 +193,7 @@ export const {
   openVault,
   lockVault,
   save,
+  restoreRevision,
   updatePage,
   retryLocalSaves,
   add,
@@ -249,6 +251,7 @@ export const estimateLocalBackupSize = () => {
 export const rotationRecipients = () => getRotationRecipients(runtime.requireStore());
 export const listDevicesAndRememberRevocations = (userId?: string, signal?: AbortSignal) =>
   listAccountDevices(runtime.requireStore(userId), userId, signal);
+export const releaseAttachmentUrl = runtime.releaseAttachmentUrl;
 export const activeStore = () => runtime.store;
 export const openAccountStore = (accountId: string) => runtime.openStore(accountId);
 export const closeAccountStore = () => runtime.closeStore();

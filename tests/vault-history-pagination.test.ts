@@ -1,18 +1,28 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
-import { editPage, readPage, snapshotPage, clonePage } from "@/application/pages/page-crdt.client";
+import {
+  editPage,
+  readPage,
+  snapshotPage,
+  clonePage,
+  prepareBody,
+} from "@/application/pages/page-crdt.client";
 import {
   history,
   ensurePageDocument,
   lockVault,
   openVault,
   resolve,
+  restoreRevision,
+  retryLocalSaves,
+  markPageDirty,
+  updatePage,
   save,
   syncNow,
   useVault,
 } from "@/application/vault.client";
 import { ApiError } from "../packages/api-client/src/index";
-import { createItem } from "../packages/core/src/index";
+import { createItem, itemSchema } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
 import { mutationSchema, type Mutation, type SyncEvent } from "../packages/shared/src/index";
 import { withHistoryOrder } from "../packages/storage/src/index";
@@ -473,5 +483,189 @@ it.each(["storage failure", "changed conflict"] as const)(
     const expected = snapshotPage(live);
     expect(await decryptItem(key, saved.item)).toEqual(expected);
     expect(expected.title).toBe("Next local edit");
+  },
+);
+
+it.each(["pending autosave", "diverged document"] as const)(
+  "restores the selected revision into the live CRDT and encrypted storage with %s",
+  async (scenario) => {
+    const parent = createItem();
+    await save(parent);
+    const item = {
+      ...createItem(parent.id),
+      title: "Selected version",
+      tags: ["仕事、個人"],
+      favorite: true,
+      order: 3,
+      blocks: [{ id: "paragraph", type: "paragraph", content: "Selected body" }],
+    };
+    await save(item);
+    const document = await ensurePageDocument(item.id);
+    prepareBody(document);
+    await updatePage(item.id, { blocks: readPage(document).blocks });
+    const selected = requireValue((await history(item.id)).items[0]).item;
+    // An editor changes the shared Y.Doc before its debounced submission updates useVault.
+    const changed = {
+      ...selected,
+      ...(scenario === "diverged document"
+        ? {
+            title: "Different title",
+            icon: "X",
+            tags: [],
+            favorite: false,
+            parentId: null,
+            order: 1,
+          }
+        : {}),
+      blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }],
+    };
+    editPage(document, changed);
+    if (scenario === "pending autosave") markPageDirty(item.id);
+    expect(readPage(document).blocks).not.toEqual(selected.blocks);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+
+    let submitted: Promise<void> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+      submitted = updatePage(item.id, { blocks: readPage(document).blocks });
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      if (scenario === "pending autosave") {
+        timer = setTimeout(flush, 450);
+        window.addEventListener("veylo:flush", flush);
+      }
+      const restored = restoreRevision(selected);
+      vi.advanceTimersByTime(450);
+      vi.useRealTimers();
+      await restored;
+      if (scenario === "pending autosave") {
+        expect(submitted).toBeDefined();
+        await submitted;
+        expect(
+          (await history(item.id)).items.some((entry) =>
+            JSON.stringify(entry.item.blocks).includes("Unsubmitted body"),
+          ),
+        ).toBe(true);
+      }
+      expect(readPage(document)).toEqual(selected);
+      expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+      const encrypted = requireValue(await currentDb().items.get(item.id)).item;
+      const key = requireValue(initial.keys.get(encrypted.vaultId));
+      expect(v.parse(itemSchema, await decryptItem(key, encrypted))).toEqual(selected);
+      expect(useVault.getState().unsaved).toBe(0);
+      await lockVault();
+      await openVault(initial.recoveryKey);
+      expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+      expect(readPage(await ensurePageDocument(item.id))).toEqual(selected);
+    } finally {
+      window.removeEventListener("veylo:flush", flush);
+      if (timer !== undefined) clearTimeout(timer);
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("rejects restoration after a failed preceding autosave and preserves the edit through retry", async () => {
+  const item = {
+    ...createItem(),
+    blocks: [{ id: "paragraph", type: "paragraph", content: "Saved body" }],
+  };
+  await save(item);
+  const live = await ensurePageDocument(item.id);
+  prepareBody(live);
+  await updatePage(item.id, { blocks: readPage(live).blocks });
+  const selected = requireValue((await history(item.id)).items[0]).item;
+  editPage(live, {
+    ...selected,
+    blocks: [{ id: "paragraph", type: "paragraph", content: "Pending edit" }],
+  });
+  const pending = readPage(live);
+  markPageDirty(item.id);
+  const db = currentDb();
+  const original = requireValue(await db.items.get(item.id));
+  const saveSpy = vi.spyOn(db, "save").mockRejectedValueOnce(new Error("disk full"));
+  const flush = () => {
+    updatePage(item.id, { blocks: pending.blocks }).catch(() => {});
+  };
+  window.addEventListener("veylo:flush", flush, { once: true });
+  try {
+    await expect(restoreRevision(selected)).rejects.toThrow("disk full");
+    expect(saveSpy).toHaveBeenCalledOnce();
+    expect(readPage(live)).toEqual(pending);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(pending);
+    expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
+    expect(await db.items.get(item.id)).toEqual(original);
+    await expect(restoreRevision(selected)).rejects.toThrow("disk full");
+    await retryLocalSaves();
+    expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
+    expect(
+      (await history(item.id)).items.some((entry) =>
+        JSON.stringify(entry.item.blocks).includes("Pending edit"),
+      ),
+    ).toBe(true);
+    await restoreRevision(selected);
+    expect(readPage(live)).toEqual(selected);
+    const row = requireValue(await db.items.get(item.id)).item;
+    expect(
+      v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row)),
+    ).toEqual(selected);
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+  } finally {
+    window.removeEventListener("veylo:flush", flush);
+    saveSpy.mockRestore();
+  }
+});
+
+it.each(["page", "permission", "lock", "dirty"] as const)(
+  "rejects a waiting restore when its %s precondition changes",
+  async (change) => {
+    const item = createItem();
+    await save(item);
+    useVault.setState({ selected: item.id });
+    const selected = requireValue((await history(item.id)).items[0]).item;
+    const db = currentDb();
+    const persist = db.save.bind(db);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const spy = vi.spyOn(db, "save").mockImplementationOnce(async (encrypted) => {
+      started.resolve();
+      await release.promise;
+      return persist(encrypted);
+    });
+    const write = updatePage(item.id, { title: "Pending save" });
+    await started.promise;
+    const restore = restoreRevision(selected);
+    const rejected = expect(restore).rejects.toThrow();
+    const before = useVault.getState();
+    let locking: Promise<void> | undefined;
+    try {
+      if (change === "page") useVault.setState({ selected: null });
+      if (change === "permission")
+        useVault.setState({
+          workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
+        });
+      if (change === "lock") locking = lockVault();
+      if (change === "dirty") markPageDirty(item.id);
+      release.resolve();
+      await write;
+      await rejected;
+      if (locking) await locking;
+      expect(spy).toHaveBeenCalledOnce();
+      const row = requireValue(await db.items.get(item.id)).item;
+      expect(
+        v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row))
+          .title,
+      ).toBe("Pending save");
+    } finally {
+      release.resolve();
+      if (change === "permission") useVault.setState({ workspaces: before.workspaces });
+      spy.mockRestore();
+    }
   },
 );

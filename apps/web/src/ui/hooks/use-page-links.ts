@@ -1,7 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { type MouseEvent, type MouseEventHandler, useEffect, useState } from "react";
 import * as v from "valibot";
-import { attachmentUrl, report, useVault } from "@/application/vault.client";
+import { attachmentUrl, releaseAttachmentUrl, report, useVault } from "@/application/vault.client";
 import { type getRouter } from "@/router";
 import { run } from "@/ui/hooks/use-async-action";
 import { type Item } from "@veylo/core";
@@ -31,7 +31,7 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
       resources.generation++;
       for (const [url, timer] of resources.downloads) {
         clearTimeout(timer);
-        URL.revokeObjectURL(url);
+        releaseAttachmentUrl(url);
       }
       resources.downloads.clear();
     },
@@ -90,7 +90,7 @@ function downloadAttachment(id: string, name: string, resources: DownloadResourc
   run(async () => {
     const url = await attachmentUrl(`veylo-file:${id}`);
     if (epoch !== resources.generation) {
-      URL.revokeObjectURL(url);
+      releaseAttachmentUrl(url);
       return;
     }
     const download = document.createElement("a");
@@ -100,7 +100,7 @@ function downloadAttachment(id: string, name: string, resources: DownloadResourc
     resources.downloads.set(
       url,
       setTimeout(() => {
-        URL.revokeObjectURL(url);
+        releaseAttachmentUrl(url);
         resources.downloads.delete(url);
       }, 1000),
     );

@@ -124,7 +124,7 @@ it.each(["local", "remote", "both"] as const)(
     const listed = await conflicts();
     expect(listed[0].localItem).toEqual(item);
     expect(listed[0].remoteItem.title).toBe("remote title");
-    await resolve(item.id, choice);
+    await resolve(item.id, choice, listed[0]);
     expect(await currentDb().conflicts.count()).toBe(0);
     const pages = useVault.getState().items;
     expect(pages.map((page) => page.title).toSorted()).toEqual(
@@ -895,3 +895,22 @@ it.each(["current", "legacy"] as const)(
     expect(useVault.getState().items).toEqual([page]);
   },
 );
+
+it("rejects a displayed conflict when the persisted local revision has changed", async () => {
+  const item = { ...createItem(), title: "local before" };
+  await save(item);
+  const local = requireValue(await currentDb().items.get(item.id)).item;
+  const vault = initial.bundle.vaults[0];
+  const remote = await encryptItem(requireValue(initial.keys.get(vault.id)), vault.id, 1, item.id, {
+    ...item,
+    title: "remote",
+  });
+  await currentDb().conflicts.put({ id: item.id, local, remote, version: 2 });
+  const previous = requireValue((await conflicts())[0]);
+  await save({ ...item, title: "local after" });
+  const latest = requireValue(await currentDb().items.get(item.id));
+  await expect(resolve(item.id, "remote", previous)).rejects.toThrow("競合が更新されました");
+  expect(await currentDb().conflicts.get(item.id)).toBeDefined();
+  expect(await currentDb().items.get(item.id)).toEqual(latest);
+  expect(requireValue((await conflicts())[0]).localItem.title).toBe("local after");
+});

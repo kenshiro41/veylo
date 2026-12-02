@@ -1,6 +1,17 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { lockVault, openVault, save, useVault } from "@/application/vault.client";
+import * as Y from "yjs";
+import { editPage, readPage } from "@/application/pages/page-crdt.client";
+import {
+  history,
+  lockVault,
+  openVault,
+  pageDocument,
+  restoreRevision,
+  save,
+  updatePage,
+  useVault,
+} from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { encryptAttachment } from "@veylo/crypto";
 import { requireValue } from "../../../../tests/fixtures/required";
@@ -161,4 +172,53 @@ it("releases an attachment URL that finishes loading after its editor is closed"
   release(Response.json(asset));
   await expect.poll(() => created.mock.results.length).toBe(1);
   await expect.poll(() => revoked.mock.calls).toContainEqual([created.mock.results[0].value]);
+});
+
+it("flushes the mounted editor's pending Undo/Redo changes before restoring a revision", async () => {
+  const { a } = await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  const live = pageDocument(a.id);
+  await expect.poll(() => live.doc.getMap("page").get("richText")).toBe(true);
+  await updatePage(a.id, { blocks: readPage(live).blocks });
+  const selected = requireValue((await history(a.id)).items[0]).item;
+  const origin = "test-editor-edit";
+  const undo = new Y.UndoManager(live.doc.getXmlFragment("body"), {
+    trackedOrigins: new Set([origin]),
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    live.doc.transact(
+      () =>
+        editPage(live, {
+          ...selected,
+          blocks: [{ id: "pending", type: "paragraph", content: "Pending editor body" }],
+        }),
+      origin,
+    );
+    undo.undo();
+    undo.redo();
+    expect(useVault.getState().unsaved).toBeGreaterThan(0);
+    expect(useVault.getState().items.find((item) => item.id === a.id)).toEqual(selected);
+    expect(JSON.stringify(readPage(live).blocks)).toContain("Pending editor body");
+    const restored = restoreRevision(selected);
+    vi.advanceTimersByTime(450);
+    vi.useRealTimers();
+    await restored;
+    expect(readPage(live)).toEqual(selected);
+    expect(
+      (await history(a.id)).items.some((entry) =>
+        JSON.stringify(entry.item.blocks).includes("Pending editor body"),
+      ),
+    ).toBe(true);
+    await expect
+      .poll(() => document.querySelector(".bn-editor")?.textContent)
+      .not.toContain("Pending editor body");
+    expect(useVault.getState().unsaved).toBe(0);
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    expect(useVault.getState().items.find((item) => item.id === a.id)).toEqual(selected);
+  } finally {
+    vi.useRealTimers();
+    undo.destroy();
+  }
 });

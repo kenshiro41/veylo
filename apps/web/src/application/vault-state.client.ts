@@ -195,6 +195,9 @@ export class VaultRuntime {
   lockGeneration = 0;
   sessionGeneration = 0;
   attachmentUrls = new Set<string>();
+  releaseAttachmentUrl = (url: string) => {
+    if (this.attachmentUrls.delete(url)) URL.revokeObjectURL(url);
+  };
   lockChannel =
     typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel("veylo-vault")

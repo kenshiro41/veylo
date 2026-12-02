@@ -1,4 +1,5 @@
-.root:global(.bn-root[data-color-scheme]) {
+.root:global(.bn-root[data-color-scheme]),
+.preview {
   --editor-font-family:
     Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", sans-serif;
   --editor-mono-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -38,7 +39,8 @@
   font-size: var(--text-sm);
 }
 
-.root:global(.bn-root[data-color-scheme="dark"]) {
+.root:global(.bn-root[data-color-scheme="dark"]),
+:global(html[data-mode="dark"]) .preview {
   --editor-shadow: 0 8px 24px #00000066;
   --bn-colors-highlights-gray-text: #d4d4d4;
   --bn-colors-highlights-gray-background: #303030;
@@ -768,110 +770,110 @@
 }
 
 /* Highlight colors */
-.root :global([data-style-type="textColor"][data-value="gray"]),
-.root :global([data-text-color="gray"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="gray"]),
+:is(.root, .preview) :global([data-text-color="gray"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="gray"])) {
   color: var(--bn-colors-highlights-gray-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="brown"]),
-.root :global([data-text-color="brown"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="brown"]),
+:is(.root, .preview) :global([data-text-color="brown"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="brown"])) {
   color: var(--bn-colors-highlights-brown-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="red"]),
-.root :global([data-text-color="red"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="red"]),
+:is(.root, .preview) :global([data-text-color="red"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="red"])) {
   color: var(--bn-colors-highlights-red-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="orange"]),
-.root :global([data-text-color="orange"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="orange"]),
+:is(.root, .preview) :global([data-text-color="orange"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="orange"])) {
   color: var(--bn-colors-highlights-orange-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="yellow"]),
-.root :global([data-text-color="yellow"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="yellow"]),
+:is(.root, .preview) :global([data-text-color="yellow"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="yellow"])) {
   color: var(--bn-colors-highlights-yellow-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="green"]),
-.root :global([data-text-color="green"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="green"]),
+:is(.root, .preview) :global([data-text-color="green"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="green"])) {
   color: var(--bn-colors-highlights-green-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="blue"]),
-.root :global([data-text-color="blue"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="blue"]),
+:is(.root, .preview) :global([data-text-color="blue"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="blue"])) {
   color: var(--bn-colors-highlights-blue-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="purple"]),
-.root :global([data-text-color="purple"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="purple"]),
+:is(.root, .preview) :global([data-text-color="purple"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="purple"])) {
   color: var(--bn-colors-highlights-purple-text);
 }
 
-.root :global([data-style-type="textColor"][data-value="pink"]),
-.root :global([data-text-color="pink"]),
+:is(.root, .preview) :global([data-style-type="textColor"][data-value="pink"]),
+:is(.root, .preview) :global([data-text-color="pink"]),
 .root :global(.bn-block:has(> .bn-block-content[data-text-color="pink"])) {
   color: var(--bn-colors-highlights-pink-text);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="gray"]),
-.root :global([data-background-color="gray"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="gray"]),
+:is(.root, .preview) :global([data-background-color="gray"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="gray"])) {
   background-color: var(--bn-colors-highlights-gray-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="brown"]),
-.root :global([data-background-color="brown"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="brown"]),
+:is(.root, .preview) :global([data-background-color="brown"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="brown"])) {
   background-color: var(--bn-colors-highlights-brown-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="red"]),
-.root :global([data-background-color="red"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="red"]),
+:is(.root, .preview) :global([data-background-color="red"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="red"])) {
   background-color: var(--bn-colors-highlights-red-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="orange"]),
-.root :global([data-background-color="orange"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="orange"]),
+:is(.root, .preview) :global([data-background-color="orange"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="orange"])) {
   background-color: var(--bn-colors-highlights-orange-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="yellow"]),
-.root :global([data-background-color="yellow"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="yellow"]),
+:is(.root, .preview) :global([data-background-color="yellow"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="yellow"])) {
   background-color: var(--bn-colors-highlights-yellow-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="green"]),
-.root :global([data-background-color="green"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="green"]),
+:is(.root, .preview) :global([data-background-color="green"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="green"])) {
   background-color: var(--bn-colors-highlights-green-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="blue"]),
-.root :global([data-background-color="blue"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="blue"]),
+:is(.root, .preview) :global([data-background-color="blue"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="blue"])) {
   background-color: var(--bn-colors-highlights-blue-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="purple"]),
-.root :global([data-background-color="purple"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="purple"]),
+:is(.root, .preview) :global([data-background-color="purple"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="purple"])) {
   background-color: var(--bn-colors-highlights-purple-background);
 }
 
-.root :global([data-style-type="backgroundColor"][data-value="pink"]),
-.root :global([data-background-color="pink"]),
+:is(.root, .preview) :global([data-style-type="backgroundColor"][data-value="pink"]),
+:is(.root, .preview) :global([data-background-color="pink"]),
 .root :global(.bn-block:has(> .bn-block-content[data-background-color="pink"])) {
   background-color: var(--bn-colors-highlights-pink-background);
 }
