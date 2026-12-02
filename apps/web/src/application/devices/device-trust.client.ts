@@ -16,13 +16,7 @@ export type DevicePin = {
   keyFingerprint: string;
 };
 
-export type ApprovalRequest = {
-  userId: string;
-  deviceId: string;
-  fingerprint: string;
-  nonce: string;
-  method?: "oob";
-};
+export type ApprovalRequest = v.InferOutput<typeof approvalRequestSchema>;
 
 export type DeviceTrust = { pins: DevicePin[]; pendingPins?: DevicePin[]; revoked: string[] };
 
@@ -197,6 +191,7 @@ export function prepareApprovalRequest(
       fingerprint: pair.fingerprint,
       nonce: encode(crypto.getRandomValues(new Uint8Array(32))),
     };
+    if (action === "renew") request.manualSelected = true;
     await store.meta.put({ key: requestKey(request), value: request });
     return request;
   });
@@ -228,15 +223,20 @@ export async function persistOobApprovalRequest(
   store: LocalStore,
   session: Session,
   request: ApprovalRequest,
+  automatic?: { nonce: string; assertCurrent: () => void },
 ) {
-  await store.transaction("rw", store.meta, async () => {
-    if (
-      !(await loadApprovalRequest(store, session)) ||
-      session.userId !== request.userId ||
-      session.deviceId !== request.deviceId
-    )
+  return store.transaction("rw", store.meta, async () => {
+    const existing = await loadApprovalRequest(store, session);
+    if (!existing || session.userId !== request.userId || session.deviceId !== request.deviceId)
       throw new Error("端末の承認リクエストが変更されました");
+    if (
+      automatic &&
+      (existing.method === "oob" || existing.manualSelected || existing.nonce !== automatic.nonce)
+    )
+      return false;
+    automatic?.assertCurrent();
     await store.meta.put({ key: requestKey(request), value: request });
+    return true;
   });
 }
 

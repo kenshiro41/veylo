@@ -60,6 +60,7 @@ export const approvalRequestSchema = checkedObject({
   fingerprint: fingerprintSchema,
   nonce: fingerprintSchema,
   method: v.optional(v.literal("oob")),
+  manualSelected: v.optional(v.literal(true)),
 });
 
 const devicePinSchema = checkedObject({

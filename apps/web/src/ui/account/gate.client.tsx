@@ -4,7 +4,6 @@ import {
   generateRecoveryKey,
   connect,
   unlockWithPasskey,
-  checkApproval,
   disconnect,
   isCloudAccount as selectIsCloudAccount,
   logout,
@@ -110,7 +109,6 @@ function useGateModel(focusInitialHeading: boolean) {
   const signOut = () => action.perform(logout, "", back);
   const switchAccount = () => action.perform(closeLocalAccount, "", back);
   const openLocal = () => action.perform(() => openLocalAccount(), "", back);
-  const confirmApproval = () => action.perform(checkApproval);
   return {
     step,
     hasBundle,
@@ -136,7 +134,6 @@ function useGateModel(focusInitialHeading: boolean) {
     signOut,
     switchAccount,
     openLocal,
-    confirmApproval,
   };
 }
 
@@ -220,7 +217,6 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
     online,
     action,
     signIn,
-    confirmApproval,
     choose,
     chooseSync,
     chooseLocal,
@@ -266,7 +262,6 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
       <>
         <GateHeading focusOnMount={focusOnMount}>この端末を承認する</GateHeading>
         <PendingDeviceApproval />
-        <Button label="承認状態を確認" onClick={confirmApproval} busy={busy} width="100%" />
       </>
     );
   if (step === "new")

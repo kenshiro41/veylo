@@ -1,5 +1,4 @@
 import {
-  checkApproval,
   closeLocalAccount,
   connect,
   disconnect,
@@ -24,7 +23,6 @@ function useDeviceSettingsModel(close: () => void) {
   const pending = useVault((state) => state.pending);
   const { busy, message, perform } = useAsyncAction();
   const login = () => perform(() => connect("login"));
-  const verifyApproval = () => perform(checkApproval);
   const endSession = () => perform(disconnect);
   const signOut = () => perform(logout, "", close);
   const switchLocalAccount = () => perform(closeLocalAccount, "", close);
@@ -36,7 +34,6 @@ function useDeviceSettingsModel(close: () => void) {
     message,
     perform,
     login,
-    verifyApproval,
     endSession,
     signOut,
     switchLocalAccount,
@@ -84,7 +81,6 @@ export default function DeviceSettings({ close }: { close: () => void }) {
     message,
     perform,
     login,
-    verifyApproval,
     endSession,
     signOut,
     switchLocalAccount,
@@ -120,7 +116,6 @@ export default function DeviceSettings({ close }: { close: () => void }) {
         <>
           <PendingDeviceApproval />
           <div className={styles.actions}>
-            <Button label="承認状態を確認" busy={busy} onClick={verifyApproval} />
             <Button label="クラウド同期を停止" busy={busy} onClick={endSession} />
             <Button label="ログアウト（別アカウントへ切り替え）" busy={busy} onClick={signOut} />
           </div>

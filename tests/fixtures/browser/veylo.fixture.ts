@@ -157,14 +157,27 @@ export async function openManualApproval(page: Page) {
   const disclosure = page.getByText("手動で承認する", { exact: true });
   const expanded = await disclosure.evaluate((summary) => summary.closest("details")?.open);
   if (!expanded) await disclosure.click();
+  const switchMethod = page.getByRole("button", {
+    name: "手動の承認情報に切り替える",
+    exact: true,
+  });
+  const manual = page.getByRole("textbox", { name: "承認確認情報", exact: true });
+  await expect(switchMethod.or(manual)).toBeVisible();
+  if (await switchMethod.isVisible()) await switchMethod.click();
+  await expect(manual).toBeVisible();
 }
 
 export async function copyDeviceApprovalLink(page: Page) {
   await openManualApproval(page);
-  return copyOobApprovalLink(page);
+  return copyApprovalLink(page);
 }
 
 export async function copyOobApprovalLink(page: Page) {
+  await page.getByText("QRコードを読み取れない場合", { exact: true }).click();
+  return copyApprovalLink(page);
+}
+
+async function copyApprovalLink(page: Page) {
   const origin = new URL(page.url()).origin;
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();

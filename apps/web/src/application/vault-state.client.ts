@@ -190,6 +190,8 @@ export class VaultRuntime {
     credential?: PasskeyKey;
     session: Session;
     epoch: number;
+    deadline: number;
+    approvalStarted?: boolean;
     timer: ReturnType<typeof setTimeout>;
   };
   generation = 0;

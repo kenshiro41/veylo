@@ -24,6 +24,7 @@ import {
   loadApprovalRequest,
   loadDeviceTrust,
   persistOobApprovalRequest,
+  prepareApprovalRequest,
   rememberRevokedDevices,
   saveDevicePin,
   stageDeviceApprovalPin,
@@ -58,6 +59,7 @@ import {
   rotate,
   rotationRecipients,
   save,
+  startOobApproval,
   switchWorkspace,
   syncNow,
   unlockWithPasskey,
@@ -1925,6 +1927,88 @@ it.each(["closed", "expired"] as const)(
   },
 );
 
+it.each([false, true])(
+  "automatically issues only one QR request when the response is lost: %s",
+  async (loseResponse) => {
+    const target = await generateDeviceKeyPair(crypto.randomUUID());
+    const session = { userId: crypto.randomUUID(), deviceId: target.deviceId, approved: false };
+    const store = await openAccountStore(session.userId);
+    await store.meta.bulkPut([
+      { key: "deviceIdentity", value: target },
+      { key: "userId", value: session.userId },
+    ]);
+    const registrations: unknown[] = [];
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/auth/login/options")
+        return Response.json({ challenge: "login-ch", deviceId: target.deviceId });
+      if (path === "/api/auth/login/verify") return Response.json(session);
+      if (path === "/api/devices/approval/options")
+        return Response.json({
+          challenge: "approval-ch",
+          deviceId: target.deviceId,
+          previousRequestId: null,
+        });
+      if (path === "/api/devices/approval/register") {
+        registrations.push(await new Response(init?.body).text());
+        if (loseResponse && registrations.length === 1)
+          return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
+        return Response.json({ ok: true });
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", request);
+
+    await connect("login");
+    const original = requireValue(await loadApprovalRequest(store, session));
+    const first = startOobApproval(true);
+    await startOobApproval(true);
+    if (loseResponse) await expect(first).rejects.toThrow();
+    else await first;
+
+    const marker = requireValue(await loadApprovalRequest(store, session));
+    expect(marker.method).toBe("oob");
+    expect(marker.nonce).not.toBe(original.nonce);
+    expect(registrations).toHaveLength(1);
+    const replacement = { ...marker, nonce: createOobApprovalPayload().requestId };
+    await expect(
+      persistOobApprovalRequest(store, session, replacement, {
+        nonce: original.nonce,
+        assertCurrent: () => {
+          throw new Error("A stale request reached the commit");
+        },
+      }),
+    ).resolves.toBe(false);
+    expect(await loadApprovalRequest(store, session)).toEqual(marker);
+
+    if (loseResponse) {
+      expect(runtime.oobApproval).toBeUndefined();
+      await startOobApproval(true);
+      expect(registrations).toHaveLength(1);
+      await startOobApproval();
+      expect(registrations).toHaveLength(2);
+    }
+    const active = requireValue(runtime.oobApproval);
+    expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
+    expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
+    expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
+  },
+);
+
+it("preserves an explicitly selected manual request even when the automatic nonce matches", async () => {
+  const target = await generateDeviceKeyPair(crypto.randomUUID());
+  const session = { userId: crypto.randomUUID(), deviceId: target.deviceId, approved: false };
+  const store = await openAccountStore(session.userId);
+  const manual = requireValue(await prepareApprovalRequest(store, session, target, "renew"));
+  expect(
+    await persistOobApprovalRequest(
+      store,
+      session,
+      { ...manual, method: "oob", nonce: createOobApprovalPayload().requestId },
+      { nonce: manual.nonce, assertCurrent: vi.fn() },
+    ),
+  ).toBe(false);
+  expect(await loadApprovalRequest(store, session)).toEqual(manual);
+});
 it("rolls back verified OOB approval when its deadline elapses during pin persistence", async () => {
   const target = await generateDeviceKeyPair(crypto.randomUUID());
   const approver = await generateDeviceKeyPair(crypto.randomUUID());

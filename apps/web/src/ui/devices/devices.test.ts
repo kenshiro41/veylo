@@ -115,7 +115,7 @@ it("requests no device data before login and device approval", async () => {
   mount();
   await expect.element(page.getByRole("button", { name: "パスキーを設定して同期" })).toBeVisible();
   flushSync(() => useVault.setState({ session: testSession(false) }));
-  await expect.element(page.getByRole("button", { name: "承認状態を確認" })).toBeVisible();
+  await expect.element(page.getByText("承認が反映されない場合")).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
 });
 

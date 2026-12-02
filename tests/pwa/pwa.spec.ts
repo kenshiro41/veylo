@@ -407,6 +407,11 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
       "border-radius",
       "4px",
     );
+    const approvalPage = await context.newPage();
+    await expect(approvalPage.goto(`${server.origin}/device-approval`)).rejects.toThrow(
+      /net::ERR_/,
+    );
+    await approvalPage.close();
     await context.setOffline(false);
   } finally {
     await context.close();

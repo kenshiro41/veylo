@@ -2,6 +2,7 @@ import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { deviceApprovalHashPrefix } from "@/application/app-link.client";
 import { formatApprovalRequest } from "@/application/devices/device-trust.client";
 import {
+  checkApproval,
   confirmDeviceApproval,
   recoverDevice,
   renewDeviceApproval,
@@ -9,6 +10,7 @@ import {
 } from "@/application/vault.client";
 import { OobApprovalRequest } from "@/ui/devices/oob-approval-request.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { useOnlineStatus } from "@/ui/hooks/use-online-status";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
@@ -92,7 +94,23 @@ export function PendingDeviceApproval() {
         {request?.method === "oob" ? <SwitchToManualApproval /> : <ManualDeviceApproval />}
       </Disclosure>
       {session?.hasRecoveryKey && !session.approved && <PendingDeviceRecovery />}
+      <ApprovalStatusCheck />
     </>
+  );
+}
+
+function useApprovalStatusCheck() {
+  const { busy, perform } = useAsyncAction();
+  const online = useOnlineStatus();
+  return { busy, online, check: () => perform(checkApproval) };
+}
+
+function ApprovalStatusCheck() {
+  const { busy, online, check } = useApprovalStatusCheck();
+  return (
+    <Disclosure summary="承認が反映されない場合">
+      <Button label="承認状態を確認" busy={busy} disabled={!online} onClick={check} />
+    </Disclosure>
   );
 }
 

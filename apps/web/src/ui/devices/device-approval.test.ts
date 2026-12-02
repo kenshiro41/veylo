@@ -523,6 +523,7 @@ it("keeps pending approval screen without rejection notice on valid manual check
     .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
 
   renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
+  await page.getByText("承認が反映されない場合", { exact: true }).click();
   await page.getByRole("button", { name: "承認状態を確認", exact: true }).click();
   await expect.poll(() => fetch.mock.calls.length).toBe(1);
   await expect
