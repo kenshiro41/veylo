@@ -66,7 +66,7 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
     newPage.getByText("この端末は失効されたため保管庫をロックしました", { exact: false }),
   ).toBeVisible();
   await copyPasskey(auth, otherAuth);
-  await newPage.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await newPage.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(
     newPage.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
@@ -224,7 +224,7 @@ async function approveSecondDevice(
   await human(newPage);
   const otherAuth = await passkey(newPage); // The emulated security key moves between browsers; keep its signature counter in sync.
   await copyPasskey(auth, otherAuth);
-  await newPage.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
+  await newPage.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(
     newPage.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
@@ -263,7 +263,7 @@ async function approveFromLink(page: Page, pendingPage: Page, deviceId: string, 
   const dialog = await openDeviceApprovalLink(page, link, false);
   await expect(page).toHaveURL(`${origin}/`);
   await expect(page.getByText("保管庫を開くと承認する端末を確認できます。")).toBeVisible();
-  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(
     dialog.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"),
   ).toBeVisible();

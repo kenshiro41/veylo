@@ -80,7 +80,7 @@ export async function runSyncStatusAction(page: Page) {
 }
 
 export async function unlockPasskey(page: Page) {
-  await page.getByRole("button", { name: /^パスキーで解除/ }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
 }
 export async function unlockWithRecovery(page: Page, recoveryKey: string) {
   await page.getByText("別の方法を使用", { exact: true }).click();
@@ -176,7 +176,7 @@ export async function openDeviceApprovalLink(page: Page, link: string, unlock = 
   await page.goto(link);
   const dialog = page.getByRole("dialog", { name: "新しい端末の承認" });
   if (unlock) {
-    const unlockButton = page.getByRole("button", { name: "パスキーで解除", exact: true });
+    const unlockButton = page.getByRole("button", { name: "パスキーで開く", exact: true });
     await expect(dialog.or(unlockButton)).toBeVisible();
     if (await unlockButton.isVisible()) await unlockButton.click();
   }

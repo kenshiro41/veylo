@@ -357,7 +357,7 @@ export class VaultWorkspaces {
       const workspace = v.parse(workspaceSchema, preview);
       if (workspace.ownerId === requireValue(useVault.getState().bundle).id)
         throw new Error(
-          "これはあなたが所有するワークスペースの招待リンクです。別端末で開く場合は「既存アカウントでログイン」からログインしてください",
+          "これはあなたが所有するワークスペースの招待リンクです。別端末で開く場合は「パスキーで開く」からログインしてください",
         );
       if (useVault.getState().workspaces.some((w) => w.id === workspace.id))
         throw new Error("このワークスペースには既に参加しています");

@@ -56,7 +56,7 @@ export function GateStart({
           disabled={busy}
         />
         <Button
-          label="既存アカウントでログイン"
+          label="パスキーで開く"
           icon={<Icon name="key" />}
           width="100%"
           onClick={signIn}
@@ -64,6 +64,7 @@ export function GateStart({
           disabled={!online}
         />
       </div>
+      {!online && <Notice>同期する保管庫を開くにはインターネット接続が必要です。</Notice>}
     </>
   );
 }
@@ -145,7 +146,7 @@ export function GateOptions({
         <div className={styles.optionList}>
           {signIn && (
             <button type="button" className={styles.textAction} disabled={busy} onClick={signIn}>
-              パスキーでログイン
+              パスキーで開く
             </button>
           )}
           {openLocal && (

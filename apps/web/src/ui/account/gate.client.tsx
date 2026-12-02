@@ -58,8 +58,9 @@ function canOfflinePasskeyUnlock(
   );
 }
 
-function useGateSetupModel() {
+function useGateSetupModel(pendingLogout: boolean) {
   const [setup, setSetup] = useState<Setup | null>(null);
+  if (pendingLogout && setup) setSetup(null);
   const openSetup = (kind: Setup["kind"]) => {
     useVault.setState({ error: "" });
     setSetup({ kind, recoveryKey: generateRecoveryKey() });
@@ -67,7 +68,7 @@ function useGateSetupModel() {
   const chooseLocal = () => openSetup("local");
   const chooseSync = () => openSetup("sync");
   const closeSetup = () => setSetup(null);
-  return { setup, chooseLocal, chooseSync, closeSetup };
+  return { setup: pendingLogout ? null : setup, chooseLocal, chooseSync, closeSetup };
 }
 
 function useGateModel(focusInitialHeading: boolean) {
@@ -79,18 +80,22 @@ function useGateModel(focusInitialHeading: boolean) {
   const offlinePasskeyReady = useVault((state) =>
     canOfflinePasskeyUnlock(state, selectIsCloudAccount(state)),
   );
-  const keyUpdate = useVault((state) => !!state.pendingKeys && !!state.bundle);
+  const keyUpdate = useVault((state) => !!state.pendingKeys);
+  const deviceRevoked = useVault((state) => state.deviceRevoked);
   const online = useOnlineStatus();
-  const [view, setView] = useState<"main" | "choose" | "recover">("main");
+  const [requestedView, setView] = useState<"main" | "choose" | "recover">("main");
+  const pendingLogout = step === "pending-logout";
+  const view = pendingLogout ? "main" : requestedView;
   const viewKey = view === "main" ? step : view;
   const [lastViewKey, setLastViewKey] = useState(viewKey);
   const [focusOnMount, setFocusOnMount] = useState(focusInitialHeading);
   if (viewKey !== lastViewKey) {
     setLastViewKey(viewKey);
     setFocusOnMount(true);
+    if (pendingLogout) setView("main");
   }
   const action = useAsyncAction();
-  const setup = useGateSetupModel();
+  const setup = useGateSetupModel(pendingLogout);
   const navigate = (next: "main" | "choose" | "recover") => setView(next);
   const back = () => navigate("main");
   const leaveIncomplete = () => {
@@ -114,6 +119,7 @@ function useGateModel(focusInitialHeading: boolean) {
     isCloudAccount: cloudAccount,
     offlinePasskeyReady,
     keyUpdate,
+    deviceRevoked,
     online,
     view,
     focusOnMount,
@@ -123,10 +129,7 @@ function useGateModel(focusInitialHeading: boolean) {
     back,
     signIn,
     unlockPasskey,
-    alternateSignIn:
-      !session && step !== "passkey" && step !== "new" && step !== "pending-logout" && online
-        ? signIn
-        : undefined,
+    migrationSignIn: step === "migrate" && !session && online ? signIn : undefined,
     choose,
     recover,
     endSession,
@@ -143,7 +146,7 @@ function gateOptionProps(model: ReturnType<typeof useGateModel>, onRestore: () =
     view,
     action,
     back,
-    alternateSignIn,
+    migrationSignIn,
     recover,
     endSession,
     signOut,
@@ -160,11 +163,10 @@ function gateOptionProps(model: ReturnType<typeof useGateModel>, onRestore: () =
     hasBundle,
     recover,
     onRestore,
-    signIn: alternateSignIn,
+    signIn: migrationSignIn,
     endSession: session ? endSession : undefined,
     signOut: step !== "new" && isCloudAccount ? signOut : undefined,
-    switchAccount:
-      !isCloudAccount && step !== "new" && step !== "pending-logout" ? switchAccount : undefined,
+    switchAccount: !isCloudAccount && step !== "new" ? switchAccount : undefined,
     openLocal: step === "new" && hasLocalVault ? openLocal : undefined,
   };
 }
@@ -280,77 +282,61 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
   return <PasskeyGate model={model} />;
 }
 
-function passkeyGatePresentation(model: ReturnType<typeof useGateModel>) {
-  const { session, isCloudAccount, offlinePasskeyReady, online, signIn, unlockPasskey } = model;
-  const signedIn = Boolean(session?.approved);
-  const localOnly = !isCloudAccount;
-  if (localOnly) {
+function passkeyAccess(model: ReturnType<typeof useGateModel>) {
+  const { online, isCloudAccount, offlinePasskeyReady, deviceRevoked, session } = model;
+  const signedIn = session?.approved === true;
+  if (!isCloudAccount) return { signedIn, heading: "保管庫のロックを解除" };
+  if (!online)
     return {
       signedIn,
-      localOnly,
-      canOffline: true,
       heading: "保管庫のロックを解除",
-      description: "この端末専用の保管庫です。パスキーでロックを解除します。",
-      label: "パスキーで解除",
-      disabled: false,
-      onClick: unlockPasskey,
+      notice: offlineAccessHelp(model),
+      disabled: !offlinePasskeyReady,
     };
-  }
-  const canOffline = !online && offlinePasskeyReady;
-  if (canOffline) {
-    return {
-      signedIn,
-      localOnly,
-      canOffline,
-      heading: "保管庫のロックを解除",
-      description: undefined,
-      label: "パスキーで解除（オフライン）",
-      disabled: false,
-      onClick: unlockPasskey,
-    };
-  }
+  if (signedIn) return { signedIn, heading: "保管庫のロックを解除" };
   return {
     signedIn,
-    localOnly,
-    canOffline,
-    heading: signedIn ? "保管庫のロックを解除" : "保管庫にログイン",
-    description: !online
-      ? undefined
-      : signedIn
-        ? "クラウド同期に接続中です。この保管庫のパスキーでロックを解除します。"
-        : "クラウド同期は停止中です。この保管庫のパスキーで再接続して開きます。",
-    label: signedIn ? "パスキーで解除" : "パスキーでログイン",
-    disabled: !online,
-    onClick: signedIn ? unlockPasskey : signIn,
+    heading: "保管庫にログイン",
+    reconnect: true,
+    description: deviceRevoked
+      ? "この端末は失効済みです。同じアカウントのパスキーで開き、端末の再承認に進んでください。"
+      : "クラウド同期は停止中です。同じアカウントで保管庫を開くと再接続します。",
   };
 }
 
 function PasskeyGate({ model }: { model: ReturnType<typeof useGateModel> }) {
-  const { keyUpdate, online, action, focusOnMount } = model;
-  const { signedIn, localOnly, canOffline, heading, description, label, disabled, onClick } =
-    passkeyGatePresentation(model);
+  const { keyUpdate, online, action, focusOnMount, signIn, unlockPasskey } = model;
+  const { signedIn, heading, notice, disabled, reconnect, description } = passkeyAccess(model);
   return (
     <>
       <GateHeading focusOnMount={focusOnMount}>{heading}</GateHeading>
       {description && <p className={styles.description}>{description}</p>}
-      {keyUpdate && <Notice>新しい鍵で解除すると同期を再開できます。</Notice>}
+      {keyUpdate && online && <Notice>新しい鍵で開くと同期を再開できます。</Notice>}
+      {notice && <Notice>{notice}</Notice>}
       <Button
-        label={label}
+        label="パスキーで開く"
         variant="primary"
         icon={<Icon name="key" />}
         width="100%"
         busy={action.busy}
         disabled={disabled}
-        onClick={onClick}
+        onClick={reconnect ? signIn : unlockPasskey}
       />
       {signedIn && <DevicePairing />}
-      {!localOnly && !online && (
-        <Notice>
-          {canOffline
-            ? "オフラインです。パスキーで保存済みの保管庫を開けます（オンライン復帰後に同期）。"
-            : "オフラインです。保存済みの保管庫は復旧キーで開けます。"}
-        </Notice>
-      )}
     </>
   );
+}
+
+function offlineAccessHelp({
+  deviceRevoked,
+  keyUpdate,
+  hasBundle,
+  offlinePasskeyReady,
+}: ReturnType<typeof useGateModel>) {
+  if (offlinePasskeyReady)
+    return "オフラインで開きます。クラウド同期はオンライン復帰後に利用できます。";
+  if (deviceRevoked) return "この端末は失効済みです。オンラインに戻って再承認してください。";
+  if (!hasBundle) return "この端末に保管庫がありません。オンラインに戻って開いてください。";
+  if (keyUpdate) return "鍵が更新されています。オンラインに戻るか、復旧キーを使ってください。";
+  return "この端末ではオフラインでパスキーを使えません。オンラインに戻るか、復旧キーを使ってください。";
 }

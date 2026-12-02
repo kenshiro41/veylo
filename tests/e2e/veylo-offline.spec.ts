@@ -147,10 +147,8 @@ test("同期有効化後はオフラインでもPRFパスキーで保管庫を�
   await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await context.setOffline(true);
-  await expect(
-    page.getByRole("button", { name: "パスキーで解除（オフライン）", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "パスキーで解除（オフライン）", exact: true }).click();
+  await expect(page.getByText(/オフラインで開きます/)).toBeVisible();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("Offline Synced Passkey Note");
   await context.setOffline(false);
 });
@@ -195,6 +193,6 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   }
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
 });

@@ -107,7 +107,7 @@ function DialogFromLocation() {
 it("surfaces existing-account login cleanly at top level on new setup gate", async () => {
   renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
   await expect
-    .element(page.getByRole("button", { name: "既存アカウントでログイン", exact: true }))
+    .element(page.getByRole("button", { name: "パスキーで開く", exact: true }))
     .toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "新しく始める", exact: true }))
