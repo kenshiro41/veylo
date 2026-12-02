@@ -16,6 +16,12 @@ actual=$merge
 workflow_status=success
 job_status=success
 pipeline_result=passed
+pipeline_state=done
+pipeline_file=external-pr.yml
+pipeline_branch=main
+pipeline_created_at=""
+pipeline_done_at=""
+semaphore_unavailable=false
 circle() {
   case "$endpoint" in
     "pipeline/$id") jq -n --arg sha "$actual" '{vcs:{revision:$sha},project_slug:"gh/example/project",errors:[]}' ;;
@@ -25,9 +31,13 @@ circle() {
   esac
 }
 semaphore() {
+  [[ "$semaphore_unavailable" == false ]] || return 1
   case "$endpoint" in
     "plumber-workflows/$id") jq -n --arg sha "$actual" --arg project "$project" --arg pipe "$pipe" '{workflow:{commit_sha:$sha,project_id:$project,initial_ppl_id:$pipe}}' ;;
-    "pipelines/$pipe") jq -n --arg sha "$actual" --arg project "$project" --arg id "$id" --arg result "$pipeline_result" '{pipeline:{commit_sha:$sha,project_id:$project,wf_id:$id,yaml_file_name:"external-pr.yml",state:"done",result:$result}}' ;;
+    "pipelines/$pipe") jq -n --arg sha "$actual" --arg project "$project" --arg id "$id" --arg result "$pipeline_result" \
+      --arg file "$pipeline_file" --arg state "$pipeline_state" --arg branch "$pipeline_branch" \
+      --arg created "$pipeline_created_at" --arg done "$pipeline_done_at" \
+      '{pipeline:{commit_sha:$sha,project_id:$project,wf_id:$id,yaml_file_name:$file,state:$state,result:$result,branch_name:$branch,created_at:$created,done_at:$done}}' ;;
     "pipelines/$pipe?detailed=true") jq -n '{blocks:[{name:"Quality",jobs:[{name:"quality-checks",result:"PASSED"}]}]}' ;;
     *) return 1 ;;
   esac
@@ -128,11 +138,73 @@ result=0
 prepare_generation external 1.1.10 || result=$?
 expect "$result" 2
 [[ ! -s "$tmp/status" ]]
-# Weekly results and timeout use the same API verification path.
-latest() { printf '%s\n' "$expired"; }
-: > "$tmp/status"
-if weekly_reconcile "$merge"; then exit 1; fi
-grep -Fq '|veylo/weekly-semaphore|failure|' "$tmp/status"
+# A 40-minute weekly run is pending at the 30-minute observation, but
+# must succeed if a missing notification is recovered the next day.
+(
+  now=$(date +%s)
+  weekly_record() {
+    jq -n --arg id "$id" --arg pipe "$pipe" --arg created "$(date -u -d "@$1" +%FT%TZ)" \
+      '{description:("semaphore:"+$id+":"+$pipe),state:"pending",created_at:$created}'
+  }
+  weekly_started=$((now - 30*60))
+  weekly=$(weekly_record "$weekly_started")
+  pipeline_file=external-release.yml
+  pipeline_state=running
+  pipeline_created_at=$(date -u -d "@$weekly_started" +%FT%TZ)
+  latest() { printf '%s\n' "$weekly"; }
+  : > "$tmp/status"
+  weekly_reconcile "$merge"
+  [[ ! -s "$tmp/status" ]]
+
+  weekly_started=$((now - 24*60*60))
+  weekly=$(weekly_record "$weekly_started")
+  # Match Semaphore's documented fractional-second UTC timestamps.
+  pipeline_created_at=$(date -u -d "@$weekly_started" '+%F %T.000000Z')
+  pipeline_done_at=$(date -u -d "@$((weekly_started + 40*60))" '+%F %T.000000Z')
+  pipeline_state=done
+  : > "$tmp/status"
+  rm -f "$tmp/cancel"
+  weekly_reconcile "$merge"
+  grep -Fq '|veylo/weekly-semaphore|success|semaphore:' "$tmp/status"
+  [[ ! -e "$tmp/cancel" ]]
+
+  # An on-time terminal failure stays failure, and a late success cannot pass.
+  pipeline_result=failed
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_result=passed
+  good_done_at=$pipeline_done_at
+  pipeline_done_at=$(date -u -d "@$((weekly_started + 121*60))" +%FT%TZ)
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_done_at=""
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_done_at=$good_done_at
+  pipeline_branch=other
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_branch=main
+  actual=$head
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  actual=$merge
+  pipeline_file=external-pr.yml
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_file=external-release.yml
+
+  # Still running or unavailable after deadline is fail-closed, even
+  # if cancellation itself fails. Never extend a PR candidate deadline.
+  pipeline_state=running
+  rm -f "$tmp/cancel"
+  : > "$tmp/status"
+  if weekly_reconcile "$merge"; then exit 1; fi
+  grep -Fq '|veylo/weekly-semaphore|failure|' "$tmp/status"
+  [[ -f "$tmp/cancel" ]]
+  pipeline_state=done
+  semaphore_unavailable=true
+  rm -f "$tmp/cancel"
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  [[ -f "$tmp/cancel" ]]
+  semaphore_unavailable=false
+  expect "$(record_state "$weekly" "$merge" external-pr.yml)" failure
+)
+
 # A native required check must reject a delayed controller and a prior attempt.
 gate="$root/.github/ci/require-external-generation.sh"
 if [[ ! -f "$gate" ]]; then

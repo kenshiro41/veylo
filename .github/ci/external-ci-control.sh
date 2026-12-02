@@ -170,7 +170,8 @@ circle_state() {
 }
 
 semaphore_state() {
-  local description=$1 expected=$2 file=${3:-external-pr.yml} endpoint wf pipe workflow pipeline detail
+  local description=$1 expected=$2 file=${3:-external-pr.yml} deadline=${4:-} endpoint wf pipe workflow pipeline detail
+  local completed created observed created_at done_at
   IFS=: read -r _ wf pipe <<< "$description"
   [[ "$wf" =~ $uuid && "$pipe" =~ $uuid ]] || { echo failure; return; }
   endpoint="plumber-workflows/$wf"
@@ -191,6 +192,22 @@ semaphore_state() {
   if [[ "$(jq -r '.pipeline.result | ascii_downcase' <<< "$pipeline")" != passed ]]; then
     echo failure; return
   fi
+  # Weekly recovery may observe a valid terminal result long after the
+  # deadline. Require provider timestamps, not notification arrival time.
+  if [[ -n "$deadline" ]]; then
+    [[ "$deadline" =~ ^[0-9]+$ ]] || return 1
+    if ! jq -e '.pipeline.branch_name == "main"' <<< "$pipeline" >/dev/null; then
+      echo failure; return
+    fi
+    created_at=$(jq -er '.pipeline.created_at | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"))' <<< "$pipeline") || { echo failure; return; }
+    done_at=$(jq -er '.pipeline.done_at | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"))' <<< "$pipeline") || { echo failure; return; }
+    created=$(date -u -d "$created_at" +%s) || { echo failure; return; }
+    completed=$(date -u -d "$done_at" +%s) || { echo failure; return; }
+    observed=$(date +%s)
+    if (( created <= 0 || completed < created || completed > observed || completed > deadline )); then
+      echo failure; return
+    fi
+  fi
   endpoint="pipelines/$pipe?detailed=true"
   detail=$(semaphore) || return 1
   if jq -e '(.blocks | length) == 1 and .blocks[0].name == "Quality" and (.blocks[0].jobs | length) == 1 and .blocks[0].jobs[0].name == "quality-checks" and .blocks[0].jobs[0].result == "PASSED"' <<< "$detail" >/dev/null; then
@@ -201,15 +218,34 @@ semaphore_state() {
 }
 
 record_state() {
-  local record=$1 expected=$2 file=$3 started now description state
+  local record=$1 expected=$2 file=$3 started now description state deadline
   started=$(date -d "$(jq -er '.created_at' <<< "$record")" +%s) || return 1
   now=$(date +%s)
-  if (( now - started > 7200 )); then
+  deadline=$((started + 7200))
+  description=$(jq -r '.description // ""' <<< "$record")
+
+  # A weekly check is not a PR merge gate. Even after its deadline,
+  # recover a verified result that actually completed on time.
+  # PR/release candidates retain their strict observation deadline.
+  if [[ "$file" == external-release.yml && "$description" == semaphore:* ]]; then
+    state=$(semaphore_state "$description" "$expected" "$file" "$deadline") || {
+      echo "::warning::Weekly Semaphore result unavailable" >&2
+      state=pending
+    }
+    if [[ "$state" != pending ]]; then
+      echo "$state"
+      return
+    fi
+  fi
+  if (( now > deadline )); then
     cancel_one "$record" >&2 || echo "::warning::Timeout cancellation failed" >&2
     echo failure
     return
   fi
-  description=$(jq -r '.description // ""' <<< "$record")
+  if [[ "$file" == external-release.yml ]]; then
+    echo pending
+    return
+  fi
   case "$description" in
     circle:*) state=$(circle_state "$description" "$expected") || { echo "::warning::CircleCI result unavailable" >&2; echo pending; return; } ;;
     semaphore:*) state=$(semaphore_state "$description" "$expected" "$file") || { echo "::warning::Semaphore result unavailable" >&2; echo pending; return; } ;;

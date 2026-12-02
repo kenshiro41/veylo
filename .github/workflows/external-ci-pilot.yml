@@ -18,7 +18,8 @@ on:
         type: string
   schedule:
     - cron: "43 20 * * 0"
-    - cron: "13 21 * * *"
+    # One daily fallback, after the weekly two-hour deadline (UTC).
+    - cron: "13 23 * * *"
 
 permissions:
   contents: read
@@ -66,8 +67,8 @@ jobs:
           pending_weekly() {
             local sha=$1 status
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-            status=$(gh api "$repo/commits/$sha/status") || return 1
-            if jq -e '.statuses | any(.context == "veylo/weekly-semaphore" and .state == "pending" and .creator.login == "github-actions[bot]")' <<< "$status" >/dev/null; then
+            status=$(gh api --paginate "$repo/commits/$sha/statuses?per_page=100") || return 1
+            if jq -se 'add | map(select(.context == "veylo/weekly-semaphore" and .creator.login == "github-actions[bot]")) | first | .state == "pending"' <<< "$status" >/dev/null; then
               echo "weekly:$sha"
             fi
           }
