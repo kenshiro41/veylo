@@ -102,13 +102,7 @@ export default function Document({
     </article>
   );
 }
-function useDocumentActionsModel({
-  item,
-  panel,
-}: {
-  item: DocumentItem;
-  panel: OpenPanel;
-}) {
+function useDocumentActionsModel({ item, panel }: { item: DocumentItem; panel: OpenPanel }) {
   const favorite = () =>
     run(() => updatePage(item.id, (current) => ({ favorite: !current.favorite })));
   const history: NonNullable<ComponentProps<"button">["onClick"]> = (event) =>

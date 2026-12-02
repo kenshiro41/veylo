@@ -128,7 +128,11 @@ function useHistoryPages(itemId: string | null) {
   };
 }
 
-function useHistoryDialogModel({ itemId, close, action }: RevisionContentProps & { itemId: string | null }) {
+function useHistoryDialogModel({
+  itemId,
+  close,
+  action,
+}: RevisionContentProps & { itemId: string | null }) {
   const data = useHistoryPages(itemId);
   const { busy, perform } = action;
   const scope = useVault(revisionScope);
@@ -156,7 +160,11 @@ function useHistoryDialogModel({ itemId, close, action }: RevisionContentProps &
     },
   };
 }
-function HistoryContent({ itemId, close, action }: RevisionContentProps & { itemId: string | null }) {
+function HistoryContent({
+  itemId,
+  close,
+  action,
+}: RevisionContentProps & { itemId: string | null }) {
   const model = useHistoryDialogModel({ itemId, close, action });
   const readOnly = useVault(isWorkspaceReadOnly);
   return (

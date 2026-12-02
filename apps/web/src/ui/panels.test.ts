@@ -364,8 +364,12 @@ it("requires a fresh conflict preview after resolution fails", async () => {
     root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })),
   );
   await page.getByRole("button", { name: "この端末を残す" }).click();
-  await expect.element(page.getByRole("alert")).toHaveTextContent("競合を確認できませんでした。最新の内容を読み込んでください。");
-  await expect.element(page.getByRole("heading", { name: /Remote before/ })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("競合を確認できませんでした。最新の内容を読み込んでください。");
+  await expect
+    .element(page.getByRole("heading", { name: /Remote before/ }))
+    .not.toBeInTheDocument();
   await expect
     .element(page.getByRole("button", { name: "この端末を残す" }))
     .not.toBeInTheDocument();
@@ -522,7 +526,11 @@ it("prevents duplicate restoration and permits retry after failure", async () =>
   await expect.element(button).toBeDisabled();
   expect(mocks.restoreRevision).toHaveBeenCalledOnce();
   pending.reject(new Error("save failed"));
-  await expect.element(page.getByRole("alert")).toHaveTextContent("復元できませんでした。未保存の変更がある場合は、閉じて保存を再試行してください。");
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent(
+      "復元できませんでした。未保存の変更がある場合は、閉じて保存を再試行してください。",
+    );
   expect(close).not.toHaveBeenCalled();
   await button.click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
