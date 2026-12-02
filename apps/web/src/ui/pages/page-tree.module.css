@@ -11,6 +11,12 @@
   gap: 1px;
 }
 
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
 .entry {
   --tree-depth-offset: min(
     calc(var(--page-depth) * var(--tree-indent)),

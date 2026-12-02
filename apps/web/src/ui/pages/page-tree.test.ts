@@ -1,0 +1,412 @@
+import { type ComponentProps, createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { runtime } from "@/application/vault-runtime.client";
+import {
+  closeAccountStore,
+  lockVault,
+  matchesVaultPageSearch,
+  openAccountStore,
+  openVault,
+  remove,
+  save,
+  useVault,
+} from "@/application/vault.client";
+import { sortedTags } from "@/ui/hooks/use-vault-selector";
+import { VIRTUALIZE_THRESHOLD } from "@/ui/pages/page-tree-window";
+import Sidebar from "@/ui/pages/sidebar.client";
+import { createItem, type Item } from "@veylo/core";
+import { generateRecoveryKey, setupVault } from "@veylo/crypto";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
+import css from "@/styles.css?inline";
+
+let stylesheet: HTMLStyleElement;
+let root: Root;
+let container: HTMLDivElement;
+let initial: Awaited<ReturnType<typeof setupVault>>;
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const flushFrames = async () => {
+  await nextFrame();
+  await nextFrame();
+};
+
+function makeHierarchy(groupCount: number): Item[] {
+  const items: Item[] = [];
+  for (let group = 0; group < groupCount; group++) {
+    const label = String(group).padStart(2, "0");
+    const rootPage = {
+      ...createItem(),
+      title: `Group ${label}`,
+      order: group,
+      tags: [`group-${group % 5}`],
+      favorite: group % 10 === 0,
+      blocks: [{ type: "paragraph", content: `Root body token ${label}` }],
+    };
+    const child = {
+      ...createItem(rootPage.id),
+      title: `Child ${label}`,
+      order: 0,
+      tags: ["shared-tag"],
+      blocks: [{ type: "paragraph", content: `Child body token ${label}` }],
+    };
+    const grand = {
+      ...createItem(child.id),
+      title: `Leaf ${label}`,
+      order: 0,
+      blocks: [{ type: "paragraph", content: `Deep search token ${label}` }],
+    };
+    items.push(rootPage, child, grand);
+  }
+  return items;
+}
+
+const sidebarSlot: Pick<ComponentProps<typeof Sidebar>, "children"> = { children: null };
+
+function mountSidebar(choose = vi.fn<(item: Item) => void>()) {
+  flushSync(() =>
+    root.render(
+      createElement(
+        "div",
+        {
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            width: "272px",
+            height: "640px",
+          },
+        },
+        createElement(Sidebar, {
+          ...sidebarSlot,
+          choose,
+          panel: vi.fn(),
+          dark: false,
+          toggleDark: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  return choose;
+}
+
+async function seedUnlockedVault(items: Item[], workspaceId = initial.bundle.vaults[0].id) {
+  const store = await openAccountStore(initial.bundle.id);
+  registerAccount(initial.bundle.id, "local", true);
+  useVault.setState({ accountId: initial.bundle.id, hasLocalVault: true });
+  await store.meta.put({ key: "bundle", value: initial.bundle });
+  await openVault(initial.recoveryKey);
+  for (const item of items) {
+    await save(item);
+  }
+  useVault.setState({ workspaceId, selected: items[0]?.id ?? null });
+}
+
+beforeAll(async () => {
+  initial = await setupVault(generateRecoveryKey());
+  initial.vakBytes.fill(0);
+});
+
+afterAll(() => {
+  initial.keys.clear();
+});
+
+beforeEach(async () => {
+  stylesheet = document.createElement("style");
+  stylesheet.textContent = css;
+  document.head.append(stylesheet);
+  localStorage.clear();
+  await deleteAllAccountStores();
+  runtime.pageSearchIndex.clear();
+  useVault.reset();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(Response.json({ error: "AUTH_REQUIRED" }, { status: 401 })),
+  );
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  try {
+    flushSync(() => root.unmount());
+    await lockVault();
+  } finally {
+    runtime.pageSearchIndex.clear();
+    closeAccountStore();
+    try {
+      await deleteAllAccountStores();
+    } finally {
+      container.remove();
+      stylesheet.remove();
+      useVault.reset();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  }
+});
+
+it("virtualizes large trees, scrolls rows, reveals off-screen selection, and resets on search", async () => {
+  const items = makeHierarchy(90); // 270 pages > VIRTUALIZE_THRESHOLD (100)
+  expect(items.length).toBeGreaterThan(VIRTUALIZE_THRESHOLD);
+  const workspaceId = crypto.randomUUID();
+  useVault.setState({
+    phase: "open",
+    accountId: "local-test-acc",
+    workspaceId,
+    workspaces: [
+      { id: workspaceId, ownerId: "local-test-acc", metadata: null, name: "Large Vault" },
+    ],
+    items,
+    selected: items[0].id,
+  });
+
+  mountSidebar();
+  await flushFrames();
+
+  const links = () => container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
+  const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
+  if (!scrollEl) throw new Error("sidebar-scroll missing");
+
+  expect(links().length).toBeGreaterThan(20);
+  expect(links().length).toBeLessThan(VIRTUALIZE_THRESHOLD);
+  expect(scrollEl.scrollHeight).toBeGreaterThan(5000);
+  expect(container.textContent).toContain("Group 00");
+  expect(container.textContent).not.toContain("Leaf 89");
+
+  // Scroll to middle
+  scrollEl.scrollTop = Math.floor(scrollEl.scrollHeight * 0.48);
+  scrollEl.dispatchEvent(new Event("scroll"));
+  await flushFrames();
+  expect(links().length).toBeLessThan(VIRTUALIZE_THRESHOLD);
+  expect(container.textContent).toContain("Group 43");
+
+  // Scroll to bottom
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+  scrollEl.dispatchEvent(new Event("scroll"));
+  await flushFrames();
+  expect(container.textContent).toContain("Leaf 89");
+  expect(links().length).toBeLessThan(VIRTUALIZE_THRESHOLD);
+
+  // Off-screen selection inside a collapsed ancestor (scroll up & reveal)
+  scrollEl.scrollTop = 0;
+  scrollEl.dispatchEvent(new Event("scroll"));
+  await flushFrames();
+  await page.getByRole("button", { name: "Group 00の子ページを折りたたむ", exact: true }).click();
+  await flushFrames();
+  expect(container.textContent).not.toContain("Child 00");
+
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+  scrollEl.dispatchEvent(new Event("scroll"));
+  await flushFrames();
+
+  const collapsedGrand = items[2];
+  flushSync(() => useVault.setState({ selected: collapsedGrand.id }));
+  await flushFrames();
+  expect(container.textContent).toContain("Child 00");
+  const currentButton = container.querySelector<HTMLButtonElement>('[aria-current="page"]');
+  expect(currentButton?.value).toBe(collapsedGrand.id);
+  expect(scrollEl.scrollTop).toBeLessThan(400);
+
+  // Search while scrolled deep resets scrollTop to top and updates <output>
+  scrollEl.scrollTop = Math.floor(scrollEl.scrollHeight * 0.8);
+  scrollEl.dispatchEvent(new Event("scroll"));
+  await flushFrames();
+
+  const search = page.getByLabelText("ページを検索");
+  await search.fill("Deep search token 89");
+  await flushFrames();
+  expect(scrollEl.scrollTop).toBe(0);
+  expect(container.textContent).toContain("Leaf 89");
+
+  await search.fill("no-such-page-999");
+  await flushFrames();
+  const status = page.getByRole("navigation", { name: "ページ一覧" }).getByRole("status");
+  await expect.element(status).toHaveTextContent("見つかりませんでした");
+
+  await search.fill("");
+  await flushFrames();
+  await expect.element(status).toHaveTextContent("");
+  expect(links().length).toBeLessThan(VIRTUALIZE_THRESHOLD);
+  expect(scrollEl.scrollHeight).toBeGreaterThan(5000);
+});
+
+it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragend cleanup", async () => {
+  const roots = Array.from({ length: 120 }, (_, index) => ({
+    ...createItem(),
+    title: `Order Page ${String(index).padStart(3, "0")}`,
+    order: index,
+  }));
+  await seedUnlockedVault(roots);
+  mountSidebar();
+  await flushFrames();
+
+  const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
+  if (!scrollEl) throw new Error("sidebar-scroll missing");
+
+  // Scroll selected first row off-screen; #157 controls stay mounted & functional
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+  scrollEl.dispatchEvent(new Event("scroll"));
+  await flushFrames();
+  expect(container.querySelector('[aria-current="page"]')).toBeNull();
+
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  const up = nav.getByRole("button", { name: "上へ移動", exact: true });
+  const down = nav.getByRole("button", { name: "下へ移動", exact: true });
+  await expect.element(up).toHaveAttribute("aria-disabled", "true");
+  await expect.element(down).toHaveAttribute("aria-disabled", "false");
+
+  await down.click();
+  await flushFrames();
+  const afterClick = useVault.getState().items.find((item) => item.id === roots[0].id);
+  const displaced = useVault.getState().items.find((item) => item.id === roots[1].id);
+  expect(afterClick && displaced && afterClick.order > displaced.order).toBe(true);
+
+  // Scroll back to bottom so the bottom virtualized row mounts, then test Alt+ArrowUp reorder
+  scrollEl.scrollTop = scrollEl.scrollHeight;
+  scrollEl.dispatchEvent(new Event("scroll"));
+  await flushFrames();
+  const bottomLink = container.querySelector<HTMLButtonElement>(
+    `button[data-testid="page-link"][value="${roots[119].id}"]`,
+  );
+  if (!bottomLink) throw new Error("bottom link missing");
+  bottomLink.focus();
+  await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+  await expect
+    .poll(() => {
+      const moved = useVault.getState().items.find((item) => item.id === roots[119].id);
+      const prev = useVault.getState().items.find((item) => item.id === roots[118].id);
+      return Boolean(moved && prev && moved.order < prev.order);
+    })
+    .toBe(true);
+
+  // Window dragend clears dragging state even if drop does not fire on row
+  const dragLink = container.querySelector<HTMLButtonElement>('[data-testid="page-link"]');
+  if (!dragLink) throw new Error("drag link missing");
+  const transfer = new DataTransfer();
+  flushSync(() =>
+    dragLink.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: transfer })),
+  );
+  expect(dragLink.dataset.dragging).toBe("true");
+  flushSync(() => window.dispatchEvent(new Event("dragend")));
+  expect(dragLink.dataset.dragging).toBeUndefined();
+
+  // Viewer permission (readOnly) hides order controls, disables dragging and Alt+Arrow
+  const workspaceId = useVault.getState().workspaceId ?? "viewer-ws";
+  flushSync(() =>
+    useVault.setState({
+      workspaceId,
+      workspaces: [
+        {
+          id: workspaceId,
+          ownerId: "owner-1",
+          metadata: null,
+          name: "Shared Viewer",
+          role: "viewer",
+        },
+      ],
+    }),
+  );
+  await flushFrames();
+  expect(container.querySelector("fieldset")).toBeNull();
+  const readOnlyLink = container.querySelector<HTMLButtonElement>(
+    `button[data-testid="page-link"][value="${roots[119].id}"]`,
+  );
+  if (!readOnlyLink) throw new Error("readonly link missing");
+  expect(readOnlyLink.draggable).toBe(false);
+  const orderBefore = useVault.getState().items.find((item) => item.id === roots[119].id)?.order;
+  readOnlyLink.focus();
+  await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+  await flushFrames();
+  expect(useVault.getState().items.find((item) => item.id === roots[119].id)?.order).toBe(
+    orderBefore,
+  );
+});
+
+it("updates search index on local edits, sync body hydration, and deletes, and clears on scope/lock", async () => {
+  const first = {
+    ...createItem(),
+    title: "Initial Alpha",
+    order: 0,
+    tags: ["keep"],
+    blocks: [{ type: "paragraph", content: "Old local body" }],
+  };
+  const uncached = {
+    ...createItem(),
+    title: "Uncached Page",
+    order: 1,
+    blocks: [],
+  };
+  await seedUnlockedVault([first, uncached]);
+  useVault.setState({ uncachedPages: new Set([uncached.id]) });
+  mountSidebar();
+  await flushFrames();
+
+  const search = page.getByLabelText("ページを検索");
+  await search.fill("local-edit-token");
+  await flushFrames();
+  const status = page.getByRole("navigation", { name: "ページ一覧" }).getByRole("status");
+  await expect.element(status).toHaveTextContent("見つかりませんでした");
+
+  // Local edit updates Item reference and immediately matches search
+  await save({
+    ...first,
+    title: "Edited Alpha",
+    tags: ["edited-tag"],
+    blocks: [{ type: "paragraph", content: "Contains local-edit-token" }],
+  });
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .toMatchTextContent(/Edited Alpha/);
+  expect(runtime.pageSearchIndex.size).toBeGreaterThan(0);
+
+  // Sync / uncached body arrival replaces Item ref and matches immediately
+  await search.fill("hydrated-sync-body");
+  await expect.element(status).toHaveTextContent("見つかりませんでした");
+  flushSync(() =>
+    useVault.setState({
+      items: useVault
+        .getState()
+        .items.map((item) =>
+          item.id === uncached.id
+            ? { ...item, blocks: [{ type: "paragraph", content: "Contains hydrated-sync-body" }] }
+            : item,
+        ),
+      uncachedPages: new Set(),
+    }),
+  );
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .toMatchTextContent(/Uncached Page/);
+  expect(runtime.pageSearchIndex.size).toBe(2);
+
+  // Removing a page drops it from search results and evicts it from PageSearchIndex
+  const hydratedUncached = useVault.getState().items.find((item) => item.id === uncached.id);
+  if (!hydratedUncached) throw new Error("uncached page missing");
+  await remove(hydratedUncached);
+  await expect.element(status).toHaveTextContent("見つかりませんでした");
+  expect(runtime.pageSearchIndex.size).toBe(1);
+
+  // Workspace switch clears PageSearchIndex
+  const nextWorkspace = crypto.randomUUID();
+  flushSync(() => useVault.setState({ workspaceId: nextWorkspace }));
+  expect(runtime.pageSearchIndex.size).toBe(0);
+
+  // Repopulate then account switch clears PageSearchIndex
+  const edited = useVault.getState().items.find((item) => item.id === first.id);
+  if (!edited) throw new Error("edited page missing");
+  expect(matchesVaultPageSearch(edited, "edited alpha")).toBe(true);
+  expect(runtime.pageSearchIndex.size).toBe(1);
+  flushSync(() => useVault.setState({ accountId: "another-account" }));
+  expect(runtime.pageSearchIndex.size).toBe(0);
+
+  // Repopulate then lockVault clears PageSearchIndex, clears DOM plaintext, and sortedTags([]) is []
+  expect(matchesVaultPageSearch(edited, "edited alpha")).toBe(true);
+  expect(runtime.pageSearchIndex.size).toBe(1);
+  await lockVault();
+  expect(runtime.pageSearchIndex.size).toBe(0);
+  expect(container.textContent).not.toContain("Edited Alpha");
+  expect(sortedTags(useVault.getState().items)).toEqual([]);
+});

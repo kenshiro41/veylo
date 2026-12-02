@@ -152,6 +152,7 @@ export async function runFullRefresh(
   );
   if (deps.isStaleRead(scope.epoch, scope.accountEpoch)) return;
   deps.runtime.displayedItems = new Map(displayed.items.map((item) => [item.id, item]));
+  deps.runtime.pageSearchIndex.prune(deps.runtime.displayedItems);
   deps.runtime.loadedVaultId = vaultId ?? null;
   deps.runtime.loadedGeneration = scope.epoch;
   deps.runtime.loadedAccountGeneration = scope.accountEpoch;
@@ -249,7 +250,10 @@ async function applyIncrementalIds(
       if (projected.item) updatedMap.set(id, projected.item);
     }
     if (projected.item) deps.runtime.displayedItems.set(id, projected.item);
-    else deps.runtime.displayedItems.delete(id);
+    else {
+      deps.runtime.displayedItems.delete(id);
+      deps.runtime.pageSearchIndex.delete(id);
+    }
     uncachedChanges.set(id, projected.uncached);
   }
   return { itemsChanged, hierarchyChanged, updatedMap, uncachedChanges };

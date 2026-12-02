@@ -3,8 +3,10 @@ import {
   listDevicesAndRememberRevocations as listAccountDevices,
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
+import { matchesPageSearch } from "@/application/pages/page-search.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { runtime } from "@/application/vault-runtime.client";
+import { useVault } from "@/application/vault-state.client";
 export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
 export { reauthenticate } from "@/application/account/passkeys.client";
 export { generateRecoveryKey } from "@veylo/crypto";
@@ -18,6 +20,7 @@ import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
+import { type Item } from "@veylo/core";
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
 const workspacesActions = new VaultWorkspaces(runtime, () => actions);
 const readingActions = new VaultReading(runtime, () => actions);
@@ -243,6 +246,19 @@ export const {
   openLocalAccount,
   closeLocalAccount,
 } = actions;
+
+export function matchesVaultPageSearch(item: Item, search: string): boolean {
+  if (!search) return true;
+  return useVault.getState().phase === "open"
+    ? runtime.pageSearchIndex.matches(item, search)
+    : matchesPageSearch(item, search);
+}
+
+export function pruneVaultPageSearch(
+  validIds: ReadonlyMap<string, unknown> | ReadonlySet<string>,
+): void {
+  runtime.pageSearchIndex.prune(validIds);
+}
 
 export const estimateLocalBackupSize = () => {
   const store = runtime.requireStore();

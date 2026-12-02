@@ -23,7 +23,7 @@ import {
   type HttpSample,
   type Result,
 } from "./report";
-import { buildWorker, createRuntime, type Metric, origin, password, seed } from "./runtime";
+import { buildWorker, createRuntime, type Metric, origin, seed } from "./runtime";
 
 const options = v.object({
   items: v.optional(v.picklist([10, 100, 1000, 10000]), 1000),
@@ -217,7 +217,7 @@ async function loadAndEdit(
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
   });
-  results.push(await measure("unlock", [page], () => unlock(page)));
+  results.push(await measure("unlock", [page], () => unlock(page, fixture.recoveryKey)));
   const initialSync = await measure("initialSync", [page], async () => {
     await page.evaluate(() => {
       Reflect.deleteProperty(navigator, "onLine");
@@ -362,7 +362,7 @@ async function collaboration(
   await peer.goto(origin);
   await initial(peer);
   await loadDevice(peer, fixture, 1);
-  await unlock(peer);
+  await unlock(peer, fixture.recoveryKey);
   await synced(peer, syncTimeout);
   await menu(peer).getByText("Performance note saved", { exact: true }).click();
   await peer.locator(".bn-editor").waitFor();
@@ -387,6 +387,7 @@ async function collaboration(
 
 async function secondTab(
   page: Page,
+  recoveryKey: string,
   http: Promise<HttpSample>[],
   pulledCursors: Set<number>,
   measure: Measure,
@@ -396,8 +397,10 @@ async function secondTab(
   try {
     return await measure("secondTab", [page, tab], async () => {
       await tab.goto(origin);
-      await expect(tab.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
-      await tab.getByLabel("マスターパスワード", { exact: true }).fill(password);
+      await expect(tab.getByRole("heading", { name: "保管庫のロックを解除", exact: true })).toBeVisible();
+      await tab.getByText("別の方法を使用", { exact: true }).click();
+      await tab.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+      await tab.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
       await tab.getByRole("button", { name: "保管庫を解除", exact: true }).click();
       await expect(tab.getByRole("alert")).toContainText("別のタブ");
       await expect(menu(page)).toBeVisible();
@@ -415,7 +418,7 @@ async function longIdle(page: Page, measure: Measure) {
       await page.clock.fastForward(25000);
       await Bun.sleep(200);
     }
-    await expect(page.getByRole("heading", { name: "保管庫を開く", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "保管庫のロックを解除", exact: true })).toBeVisible();
     await page.clock.fastForward(25 * 60000);
   });
   const second = await measure("idleNext30Minutes", [page], () =>
@@ -449,7 +452,7 @@ async function run(browser: Browser, worker: string, results: Result[]) {
       observeHttp(peer, http, pulledCursors);
       results.push(await collaboration(page, peer, fixture, measure, pulledCursors));
     }
-    results.push(await secondTab(page, http, pulledCursors, measure));
+    results.push(await secondTab(page, fixture.recoveryKey, http, pulledCursors, measure));
     if (config.longIdle) results.push(...(await longIdle(page, measure)));
   } finally {
     await Promise.all(pages.map((page) => page.context().close()));

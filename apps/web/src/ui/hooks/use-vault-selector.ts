@@ -1,8 +1,20 @@
 import { type VaultState, useVault } from "@/application/vault-state.client";
 import { type Item } from "@veylo/core";
 
+const EMPTY_TAGS: string[] = [];
+const sortedTagsCache = new WeakMap<Item[], string[]>();
+
 export function sortedTags(items: Item[]): string[] {
-  return Array.from(new Set(items.flatMap((page) => page.tags))).toSorted();
+  if (items.length === 0) return EMPTY_TAGS;
+  const cached = sortedTagsCache.get(items);
+  if (cached) return cached;
+  const unique = new Set<string>();
+  for (const page of items) {
+    for (const tag of page.tags) unique.add(tag);
+  }
+  const sorted = Array.from(unique).toSorted();
+  sortedTagsCache.set(items, sorted);
+  return sorted;
 }
 
 export function useVaultSelector<T>(

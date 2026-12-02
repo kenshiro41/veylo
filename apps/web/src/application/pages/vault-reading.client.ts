@@ -314,8 +314,10 @@ export class VaultReading {
       deleted,
       localSequence,
     });
-    if (deleted) this.runtime.displayedItems.delete(item.id);
-    else this.runtime.displayedItems.set(item.id, item);
+    if (deleted) {
+      this.runtime.displayedItems.delete(item.id);
+      this.runtime.pageSearchIndex.delete(item.id);
+    } else this.runtime.displayedItems.set(item.id, item);
   };
 
   recordLoadedVault = (
@@ -328,6 +330,7 @@ export class VaultReading {
     this.runtime.loadedPages.clear();
     this.runtime.loadedNavigation.clear();
     this.runtime.displayedItems.clear();
+    this.runtime.pageSearchIndex.clear();
     for (const entry of entries) {
       this.runtime.loadedPages.set(entry.item.id, entry);
       if (!entry.deleted) this.runtime.displayedItems.set(entry.item.id, entry.item);

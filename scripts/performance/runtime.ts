@@ -203,7 +203,8 @@ export function seedRevision(db: D1Database, userId: string, item: EncryptedItem
 
 export async function seed(db: D1Database, devices: number, migrations?: URL) {
   await applyMigrations(db, migrations);
-  const { bundle, keys, vakBytes } = await setupVault(generateRecoveryKey());
+  const recoveryKey = generateRecoveryKey();
+  const { bundle, keys, vakBytes } = await setupVault(recoveryKey);
   vakBytes.fill(0);
   const vault = requireValue(bundle.vaults[0]);
   const key = itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion });
@@ -269,6 +270,7 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
   }
   return {
     bundle,
+    recoveryKey,
     ...authentication,
     insert,
     updateBytes,

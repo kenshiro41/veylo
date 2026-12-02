@@ -240,9 +240,7 @@ export class VaultCore {
       this.runtime.selfRevokedPending = true;
       return;
     }
-    this.actions()
-      .lockRevokedDevice(true)
-      .catch((error: unknown) => reportFrontendException(error));
+    this.actions().lockRevokedDevice(true).catch(reportFrontendException);
   }
 
   watchDevices = (onDevicesChanged?: (event: { hasPending: boolean; live: boolean }) => void) => {
@@ -278,15 +276,15 @@ export class VaultCore {
   clearPages = (closeConnection = true) => {
     if (closeConnection) {
       this.runtime.stopWatching?.();
-      this.runtime.stopWatching = undefined;
       this.runtime.socket?.close();
-      this.runtime.socket = undefined;
+      this.runtime.stopWatching = this.runtime.socket = undefined;
     }
     for (const page of this.runtime.pageDocuments.values()) page.doc.destroy();
     this.runtime.pageDocuments.clear();
     this.runtime.loadedPages.clear();
     this.runtime.loadedNavigation.clear();
     this.runtime.displayedItems.clear();
+    this.runtime.pageSearchIndex.clear();
     this.runtime.loadedVaultId = null;
     this.runtime.loadedGeneration = -1;
     this.runtime.loadedAccountGeneration = -1;
@@ -372,11 +370,8 @@ export class VaultCore {
   report = (e: unknown, options?: { notify?: boolean }) => {
     if (isDeviceRevokedError(e)) {
       reportFrontendException(e);
-      if (useVault.getState().session) {
-        this.actions()
-          .lockRevokedDevice(true)
-          .catch((error: unknown) => reportFrontendException(error));
-      }
+      if (useVault.getState().session)
+        this.actions().lockRevokedDevice(true).catch(reportFrontendException);
       return;
     }
     if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();

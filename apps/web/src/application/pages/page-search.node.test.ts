@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { matchesPageSearch } from "@/application/pages/page-search.client";
+import { matchesPageSearch, PageSearchIndex } from "@/application/pages/page-search.client";
 import { createItem } from "@veylo/core";
 
 it("matches titles, tags and literal body text without indexing block metadata", () => {
@@ -118,3 +118,56 @@ const searchSample = [
   },
   { type: "video", props: { url: "veylo-file:video", name: "動画.mp4", showPreview: false } },
 ];
+
+it("caches search text by Item identity and invalidates on update, delete, prune, and clear", () => {
+  const index = new PageSearchIndex();
+  const a = {
+    ...createItem(),
+    title: "Alpha",
+    tags: ["tag-a"],
+    blocks: searchSample,
+  };
+  const b = {
+    ...createItem(),
+    title: "Beta",
+    tags: ["tag-b"],
+    blocks: [{ type: "paragraph", content: "Second body" }],
+  };
+
+  expect(index.matches(a, "")).toBe(true);
+  expect(index.size).toBe(0);
+
+  for (const query of ["alpha", "tag-a", "添付資料.pdf", "画像の説明", "nested sentence"]) {
+    expect(index.matches(a, query)).toBe(matchesPageSearch(a, query));
+  }
+  expect(index.matches(a, "hidden-image-name")).toBe(false);
+  expect(index.matches(a, "unknown")).toBe(false);
+  expect(index.size).toBe(1);
+
+  expect(index.matches(b, "second body")).toBe(true);
+  expect(index.size).toBe(2);
+
+  // Same Item reference keeps existing cache entry; updated Item reference recomputes
+  const updatedA = {
+    ...a,
+    title: "Alpha Renamed",
+    tags: ["tag-updated"],
+    blocks: [{ type: "paragraph", content: "Refreshed body content" }],
+  };
+  expect(index.matches(updatedA, "refreshed body")).toBe(true);
+  expect(index.matches(updatedA, "tag-updated")).toBe(true);
+  expect(index.matches(updatedA, "nested sentence")).toBe(false);
+  expect(index.size).toBe(2);
+
+  index.delete(a.id);
+  expect(index.size).toBe(1);
+  expect(index.matches(b, "beta")).toBe(true);
+  expect(index.matches(updatedA, "alpha")).toBe(true);
+  expect(index.size).toBe(2);
+
+  index.prune(new Set([b.id]));
+  expect(index.size).toBe(1);
+
+  index.clear();
+  expect(index.size).toBe(0);
+});

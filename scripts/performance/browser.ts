@@ -1,7 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import type { KeyBundle } from "../../packages/shared/src/index";
-import { origin, password } from "./runtime";
+import { origin } from "./runtime";
 
 export type Sample = { metric: string; ms: number; at: number; bytes?: number };
 declare global {
@@ -71,6 +71,39 @@ function installProbe() {
 
 export async function openBrowser(browsers: Browser, details: boolean, latency: number) {
   const context = await browsers.newContext({ serviceWorkers: "block" });
+  const probe = await context.newPage();
+  const osOnline = await probe.evaluate(() => navigator.onLine);
+  await probe.close();
+  if (!osOnline) {
+    await context.addInitScript(() => {
+      let simulatedOnline = true;
+      window.addEventListener("offline", () => {
+        simulatedOnline = false;
+      });
+      window.addEventListener("online", () => {
+        simulatedOnline = true;
+      });
+      Object.defineProperty(Navigator.prototype, "onLine", {
+        configurable: true,
+        get() {
+          return simulatedOnline;
+        },
+      });
+    });
+    const originalSetOffline = context.setOffline.bind(context);
+    context.setOffline = async (offline: boolean) => {
+      await originalSetOffline(offline);
+      await Promise.all(
+        context.pages().map((target) =>
+          target
+            .evaluate((isOffline) => {
+              window.dispatchEvent(new Event(isOffline ? "offline" : "online"));
+            }, offline)
+            .catch(() => {}),
+        ),
+      );
+    };
+  }
   const page = await context.newPage();
   if (details) await page.addInitScript(installProbe);
   if (latency) {
@@ -178,8 +211,10 @@ export async function authorizeBrowser(
 export const synced = (page: Page, timeout = 120_000) =>
   expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み", { timeout });
 
-export async function unlock(page: Page) {
-  await page.getByLabel("マスターパスワード", { exact: true }).fill(password);
+export async function unlock(page: Page, recoveryKey: string) {
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await page.getByLabel("復旧キー", { exact: true }).fill(recoveryKey);
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await page.getByRole("navigation", { name: "ページ一覧" }).waitFor();
 }

@@ -14,6 +14,7 @@
         "scripts/performance/local-refresh.ts",
         "scripts/performance/local-revisions-harness.ts",
         "scripts/performance/local-revisions.ts",
+        "scripts/performance/page-tree.ts",
         "scripts/performance/revision-layout.ts",
         "scripts/performance/selective-sync.ts",
         "scripts/performance/sync-pull.ts",
@@ -22,7 +23,7 @@
       ],
       "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"],
       "ignoreBinaries": ["fc-match"],
-      "ignoreDependencies": ["undici"]
+      "ignoreDependencies": ["undici", "@vitejs/plugin-react"]
     },
     "apps/web": {
       "storybook": {
