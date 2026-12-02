@@ -12,7 +12,11 @@ const script = fileURLToPath(new URL("./external-ci-control.ts", import.meta.url
 const detector = fileURLToPath(new URL("./check-paths.sh", import.meta.url));
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
 }
 
 function setupGit(root: string) {
@@ -30,7 +34,10 @@ function setupGit(root: string) {
   git(origin, "switch", "-c", "feature");
   writeFileSync(join(origin, "docs", "feature.md"), "feature\n");
   git(origin, "add", ".");
-  const head = (() => { git(origin, "commit", "-m", "feature"); return git(origin, "rev-parse", "HEAD"); })();
+  const head = (() => {
+    git(origin, "commit", "-m", "feature");
+    return git(origin, "rev-parse", "HEAD");
+  })();
   git(origin, "switch", "main");
   writeFileSync(join(origin, "docs", "advance.md"), "advance\n");
   git(origin, "add", ".");
@@ -43,7 +50,11 @@ function setupGit(root: string) {
   git(origin, "switch", "main");
   const checkout = join(root, "trusted");
   git(root, "clone", "-b", "main", origin, checkout);
-  return { origin, checkout, candidate: { number: 1, head, base, merge, trusted: true, release: false } satisfies Candidate };
+  return {
+    origin,
+    checkout,
+    candidate: { number: 1, head, base, merge, trusted: true, release: false } satisfies Candidate,
+  };
 }
 
 // Only GitHub transport is replaced. The CLI, event parsing, gh arguments,
@@ -57,53 +68,85 @@ test("CLI completed event uses real merge parents and paginated GitHub evidence 
     const bin = join(root, "bin");
     mkdirSync(bin);
     const native = {
-      id: 100, run_number: 10, run_attempt: 1, event: "pull_request", head_sha: candidate.head,
-      path: ".github/workflows/pr-tests.yml", display_title: "PR tests [" + candidate.merge + "]",
-      status: "completed", conclusion: "success", updated_at: new Date().toISOString(),
+      id: 100,
+      run_number: 10,
+      run_attempt: 1,
+      event: "pull_request",
+      head_sha: candidate.head,
+      path: ".github/workflows/pr-tests.yml",
+      display_title: "PR tests [" + candidate.merge + "]",
+      status: "completed",
+      conclusion: "success",
+      updated_at: new Date().toISOString(),
       pull_requests: [{ number: 1, head: { sha: candidate.head }, base: { sha: candidate.base } }],
     };
     writeFileSync(stateFile, JSON.stringify({ candidate, native, statuses: {}, sequence: 0 }));
     writeFileSync(eventFile, JSON.stringify({ workflow_run: native }));
-    writeFileSync(join(bin, "gh"), [
-      "#!" + process.execPath,
-      'const fs = require("node:fs");',
-      'const file = process.env.FAKE_GH_STATE;',
-      'const state = JSON.parse(fs.readFileSync(file, "utf8"));',
-      'const args = process.argv.slice(2);',
-      'if (args[0] !== "api") process.exit(2);',
-      'const path = args.find((value) => value.startsWith("repos/example/project/"))?.slice("repos/example/project/".length);',
-      'const paged = args.includes("--paginate") && args.includes("--slurp");',
-      'const c = state.candidate;',
-      'let result;',
-      'if (path === "pulls/1") result = {state:"open", head:{sha:c.head,repo:{full_name:"example/project"}},base:{sha:c.base},merge_commit_sha:c.merge,user:{login:"owner"},labels:[]};',
-      'else if (path === "actions/runs/100") result = state.native;',
-      'else if (path.includes("/attempts/1/jobs?") && paged) result = [{jobs:[]},{jobs:[{name:"unit-tests",conclusion:"success"}]}];',
-      'else if (path.includes("pr-tests.yml/runs?") && paged) result = [{workflow_runs:[]},{workflow_runs:[state.native]}];',
-      'else if (path.startsWith("commits/") && paged) result = [[], state.statuses[path.split("/")[1]] ?? []];',
-      'else if (path.startsWith("statuses/") && args.includes("POST") && args.includes("--input")) {',
-      '  const body = JSON.parse(fs.readFileSync(0, "utf8"));',
-      '  result = {...body,id:++state.sequence,creator:{login:"github-actions[bot]"},created_at:new Date().toISOString()};',
-      '  const sha = path.split("/")[1];',
-      '  state.statuses[sha] = [result,...(state.statuses[sha] ?? [])];',
-      '  fs.writeFileSync(file,JSON.stringify(state));',
-      '} else process.exit(3);',
-      'process.stdout.write(JSON.stringify(result));',
-      "",
-    ].join("\n"), { mode: 0o755 });
+    writeFileSync(
+      join(bin, "gh"),
+      [
+        "#!" + process.execPath,
+        'const fs = require("node:fs");',
+        "const file = process.env.FAKE_GH_STATE;",
+        'const state = JSON.parse(fs.readFileSync(file, "utf8"));',
+        "const args = process.argv.slice(2);",
+        'if (args[0] !== "api") process.exit(2);',
+        'const path = args.find((value) => value.startsWith("repos/example/project/"))?.slice("repos/example/project/".length);',
+        'const paged = args.includes("--paginate") && args.includes("--slurp");',
+        "const c = state.candidate;",
+        "let result;",
+        'if (path === "pulls/1") result = {state:"open", head:{sha:c.head,repo:{full_name:"example/project"}},base:{sha:c.base},merge_commit_sha:c.merge,user:{login:"owner"},labels:[]};',
+        'else if (path === "actions/runs/100") result = state.native;',
+        'else if (path.includes("/attempts/1/jobs?") && paged) result = [{jobs:[]},{jobs:[{name:"unit-tests",conclusion:"success"}]}];',
+        'else if (path.includes("pr-tests.yml/runs?") && paged) result = [{workflow_runs:[]},{workflow_runs:[state.native]}];',
+        'else if (path.startsWith("commits/") && paged) result = [[], state.statuses[path.split("/")[1]] ?? []];',
+        'else if (path.startsWith("statuses/") && args.includes("POST") && args.includes("--input")) {',
+        '  const body = JSON.parse(fs.readFileSync(0, "utf8"));',
+        '  result = {...body,id:++state.sequence,creator:{login:"github-actions[bot]"},created_at:new Date().toISOString()};',
+        '  const sha = path.split("/")[1];',
+        "  state.statuses[sha] = [result,...(state.statuses[sha] ?? [])];",
+        "  fs.writeFileSync(file,JSON.stringify(state));",
+        "} else process.exit(3);",
+        "process.stdout.write(JSON.stringify(result));",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
     const env = {
-      ...process.env, PATH: bin + ":" + process.env.PATH, FAKE_GH_STATE: stateFile,
-      GITHUB_REPOSITORY: "example/project", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "101",
-      GITHUB_EVENT_PATH: eventFile, GITHUB_EVENT_NAME: "workflow_run", GH_TOKEN: "fake",
-      EXTERNAL_CIRCLE_TOKEN: "", EXTERNAL_SEMAPHORE_TOKEN: "", EXTERNAL_SEMAPHORE_PROJECT: "",
+      ...process.env,
+      PATH: bin + ":" + process.env.PATH,
+      FAKE_GH_STATE: stateFile,
+      GITHUB_REPOSITORY: "example/project",
+      GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_RUN_ID: "101",
+      GITHUB_EVENT_PATH: eventFile,
+      GITHUB_EVENT_NAME: "workflow_run",
+      GH_TOKEN: "fake",
+      EXTERNAL_CIRCLE_TOKEN: "",
+      EXTERNAL_SEMAPHORE_TOKEN: "",
+      EXTERNAL_SEMAPHORE_PROJECT: "",
     };
-    const run = () => spawnSync(process.execPath, ["--experimental-strip-types", script, "1"], { cwd: checkout, env, encoding: "utf8", timeout: 30000 });
+    const run = () =>
+      spawnSync(process.execPath, ["--experimental-strip-types", script, "1"], {
+        cwd: checkout,
+        env,
+        encoding: "utf8",
+        timeout: 30000,
+      });
     const first = run();
     assert.equal(first.status, 0, first.stderr);
     const stored = JSON.parse(readFileSync(stateFile, "utf8"));
-    const statuses: { context: string; state: string; description: string }[] = stored.statuses[candidate.merge];
-    assert.equal(statuses.find((entry) => entry.context === "veylo/candidate-v1-external-native")?.state, "success");
+    const statuses: { context: string; state: string; description: string }[] =
+      stored.statuses[candidate.merge];
+    assert.equal(
+      statuses.find((entry) => entry.context === "veylo/candidate-v1-external-native")?.state,
+      "success",
+    );
     for (const provider of ["circleci", "semaphore"] as const) {
-      assert.equal(statuses.find((entry) => entry.context === context("external", provider))?.description, "No applicable checks");
+      assert.equal(
+        statuses.find((entry) => entry.context === context("external", provider))?.description,
+        "No applicable checks",
+      );
     }
     assert.equal(git(checkout, "rev-parse", "HEAD"), candidate.base);
     const second = run();
@@ -112,13 +155,22 @@ test("CLI completed event uses real merge parents and paginated GitHub evidence 
 
     // The latest native evidence points to a different merge SHA while the
     // PR API lies about its parents. Real git must reject this candidate.
-    const bad = { ...stored, candidate: { ...candidate, merge: candidate.head }, native: { ...native, display_title: "PR tests [" + candidate.head + "]" } };
+    const bad = {
+      ...stored,
+      candidate: { ...candidate, merge: candidate.head },
+      native: { ...native, display_title: "PR tests [" + candidate.head + "]" },
+    };
     writeFileSync(stateFile, JSON.stringify(bad));
     writeFileSync(eventFile, JSON.stringify({ workflow_run: bad.native }));
     const third = run();
     assert.notEqual(third.status, 0);
     const after = JSON.parse(readFileSync(stateFile, "utf8"));
-    assert.ok(!after.statuses[candidate.head]?.some((entry: { context: string; state: string }) => entry.context === context("external", "circleci") && entry.state === "success"));
+    assert.ok(
+      !after.statuses[candidate.head]?.some(
+        (entry: { context: string; state: string }) =>
+          entry.context === context("external", "circleci") && entry.state === "success",
+      ),
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -129,7 +181,10 @@ test("selection uses the trusted detector, never the candidate's modified script
   try {
     const { origin, checkout, candidate } = setupGit(root);
     git(origin, "switch", "feature");
-    writeFileSync(join(origin, ".github", "ci", "check-paths.sh"), "#!/usr/bin/env bash\nexit 99\n");
+    writeFileSync(
+      join(origin, ".github", "ci", "check-paths.sh"),
+      "#!/usr/bin/env bash\nexit 99\n",
+    );
     git(origin, "add", ".");
     git(origin, "commit", "-m", "candidate changes detector");
     const head = git(origin, "rev-parse", "HEAD");
@@ -138,7 +193,15 @@ test("selection uses the trusted detector, never the candidate's modified script
     git(origin, "merge", "--no-ff", "feature", "-m", "new synthetic candidate");
     const merge = git(origin, "rev-parse", "HEAD");
     git(origin, "update-ref", "refs/pull/1/merge", merge);
-    const api = createApi({ ...process.env, GITHUB_REPOSITORY: "example/project", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" }, checkout);
+    const api = createApi(
+      {
+        ...process.env,
+        GITHUB_REPOSITORY: "example/project",
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_RUN_ID: "1",
+      },
+      checkout,
+    );
     const selected = api.select({ ...candidate, head, merge });
     assert.ok(selected.has("e2e") && selected.has("coverage"));
     assert.throws(() => api.select({ ...candidate, head: candidate.head, merge }));
