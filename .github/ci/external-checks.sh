@@ -15,6 +15,7 @@ fi
 case "$provider" in
   circleci) allowed="e2e a11y visual pwa preview" ;;
   storybook) allowed="storybook" ;;
+  semaphore) allowed="coverage mutation perf code_analysis" ;;
   *) exit 1 ;;
 esac
 [[ -n "$checks" && "$checks" != ,* && "$checks" != *, && "$checks" != *,,* ]]
@@ -57,8 +58,29 @@ circle_checks() {
   fi
 }
 
+semaphore_checks() {
+  if selected coverage || selected mutation || selected perf; then
+    install_browser
+  fi
+  if selected coverage; then
+    bun run test:coverage
+  fi
+  if selected mutation; then
+    bun run test:mutation:targets
+  fi
+  if selected perf; then
+    bun run perf
+  fi
+  if selected code_analysis; then
+    bun run check:unused
+    bun run check:duplicates
+    bun run check:duplicates:tests
+  fi
+}
+
 case "$provider" in
   circleci) circle_checks ;;
+  semaphore) semaphore_checks ;;
   storybook)
     install_browser
     bun run build:storybook

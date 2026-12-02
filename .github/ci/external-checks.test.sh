@@ -66,4 +66,19 @@ absent 'run test:preview'
 absent 'sudo '
 if bash "$runner" circleci "$sha" storybook; then exit 1; fi
 if bash "$runner" storybook "$sha" e2e; then exit 1; fi
+# Analysis-only changes need neither a browser nor coverage/mutation.
+: > "$LOG"
+bash "$runner" semaphore "$sha" code_analysis
+expect 'run check:unused'
+expect 'run check:duplicates:tests'
+absent 'install --with-deps'
+absent 'run test:coverage'
+: > "$LOG"
+bash "$runner" semaphore "$sha" coverage,mutation
+expect 'run test:coverage'
+expect 'run test:mutation:targets'
+absent 'run perf'
+if bash "$runner" semaphore "$sha" e2e; then exit 1; fi
 echo "External check selection passed"
+
+
