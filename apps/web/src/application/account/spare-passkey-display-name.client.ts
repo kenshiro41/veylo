@@ -73,7 +73,7 @@ function maybeSignalChangedSpareName(params: {
   });
 }
 
-export async function resolveDisplayNameForSparePasskey(params: {
+async function resolveDisplayNameForSparePasskey(params: {
   runtime: VaultRuntime;
   actions: VaultActions;
   store: LocalStore;

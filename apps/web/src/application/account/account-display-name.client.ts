@@ -63,7 +63,7 @@ function isCachedDisplayName(bundle: KeyBundle, envelope: Envelope): boolean {
   );
 }
 
-export function rememberResolvedDisplayName(bundle: KeyBundle, envelope: Envelope): void {
+function rememberResolvedDisplayName(bundle: KeyBundle, envelope: Envelope): void {
   lastResolved = {
     bundleId: bundle.id,
     keyVersion: notesKeyVersion(bundle),
