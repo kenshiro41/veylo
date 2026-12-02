@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { prepareSavedSample } from "../fixtures/browser/ui-regression.fixture";
-import { verifyVisualEnvironment } from "./ui-visual-environment.fixture";
 import { createVaultOnPage } from "../fixtures/browser/veylo.fixture";
+import { verifyVisualEnvironment } from "./ui-visual-environment.fixture";
 
 test.describe.configure({ mode: "serial" });
 

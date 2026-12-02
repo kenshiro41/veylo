@@ -7,7 +7,6 @@ const approvalPath = `/device-approval#v2.${requestId}.${secret}`;
 test("scrubs approval links on document navigation from an already running application and through browser history", async ({
   page,
 }) => {
-
   const leaked: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes(secret) || request.postData()?.includes(secret))
@@ -32,7 +31,6 @@ test("scrubs approval links on document navigation from an already running appli
 });
 
 test("scrubs the fragment on a cold approval navigation", async ({ page }) => {
-
   await page.goto(approvalPath);
   await expect(page).toHaveURL(/\/$/u);
   await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();

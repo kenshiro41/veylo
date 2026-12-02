@@ -11,7 +11,6 @@ import {
   attachmentSchema,
   pageSocketMessageSchema,
 } from "../../packages/shared/src/index";
-import { requireValue } from "../fixtures/required";
 import {
   api,
   apiHeaders,
@@ -27,6 +26,7 @@ import {
   registerFixtureHooks,
   runSyncStatusAction,
 } from "../fixtures/browser/veylo.fixture";
+import { requireValue } from "../fixtures/required";
 registerFixtureHooks();
 async function copyPasskey(
   source: { cdp: CDPSession; authenticatorId: string },
