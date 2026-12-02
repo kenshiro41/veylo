@@ -101,4 +101,15 @@
 
 ## PR CI 計測結果
 
-（PR 作成・CI 実行後に実測値を追記予定）
+PR [#216](https://github.com/kenshiro41/veylo/pull/216)（コミット `718d3e5`、[`pr-tests.yml` run #46875919590](https://github.com/kenshiro41/veylo/actions/runs/46875919590) / [unit-tests job #143442245850](https://github.com/kenshiro41/veylo/actions/runs/46875919590/job/143442245850)、`ubuntu-26.04` 2 vCPU ランナー）での実測結果と基準 CI（run #46853502266）との比較:
+
+| 指標                            |                      基準 CI (run #46853502266, PR #158) |                        変更後 CI (run #46875919590, PR #216) |                 増減 |
+| ------------------------------- | -------------------------------------------------------: | -----------------------------------------------------------: | -------------------: |
+| テスト対象件数                  |                  124 files / 1,292 tests (Node 38 / 434) |                      127 files / 1,302 tests (Node 40 / 441) | +3 files / +10 tests |
+| `unit-tests` job 全体 wall time |                           267s (`09:52:01Z`–`09:56:28Z`) |                           **234s** (`11:55:41Z`–`11:59:35Z`) |    **-33s (-12.4%)** |
+| `bun run test` ステップ時間     |                    133.14s (`09:54:10.97`–`09:56:24.11`) |                    **109.47s** (`11:57:33.10`–`11:59:22.56`) | **-23.67s (-17.8%)** |
+| Vitest Duration                 | 131.86s (tests 83%, import 10%, worker 4%, transform 2%) | **108.16s** (tests 81%, import 11%, worker 4%, transform 4%) | **-23.70s (-18.0%)** |
+| Node project 完了スパン         |           48.51s (`09:54:17.17`–`09:55:05.68`, 38 files) |           **32.02s** (`11:57:40.41`–`11:58:12.44`, 40 files) | **-16.49s (-34.0%)** |
+
+- Node project の追加 2 ファイル（`d1.node.test.ts` 3.30s を含む）を抱えたまま Node 完了スパンは 48.51s から 32.02s（-34.0%）へ短縮し、全 Vitest ステップも 133.14s から 109.47s（-23.67s）へ短縮した。
+- ※ 単一試行の PR CI 比較であり、基準 PR #158 との間に `main` 側のテスト件数差（+2 ファイル・+7 テスト、および新規 `d1.node.test.ts` +1 ファイル・+3 テスト）を含む。また `ci/semaphoreci/push: Pipeline` 外部ステータスは `main` 未導入の `.semaphore/semaphore.yml` を参照するため対象外（`mergeable: MERGEABLE`）。
