@@ -290,8 +290,7 @@ if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
   reconcile() { echo reconcile >> "$tmp/manual"; }
   : > "$tmp/manual"
   if main; then exit 1; fi
-  expect "$(cat "$tmp/manual")" 
-release-jobs\nselect\ndispatch:release:20.1.20\nreconcile'
+  expect "$(cat "$tmp/manual")" "$(printf '%s\n' release-jobs select dispatch:release:20.1.20 reconcile)"
 
   # A previously dispatched generation only needs the final reconciliation.
   release_dispatched=true
@@ -304,14 +303,12 @@ release-jobs\nselect\ndispatch:release:20.1.20\nreconcile'
   release_dispatched=false
   : > "$tmp/manual"
   if main; then exit 1; fi
-  expect "$(cat "$tmp/manual")" 
-release-jobs\nselect\ndispatch:release:20.1.20\nreconcile'
+  expect "$(cat "$tmp/manual")" "$(printf '%s\n' release-jobs select dispatch:release:20.1.20 reconcile)"
 
   # Explicit error propagation is required even under an if/|| caller.
   selection_failed=true
   : > "$tmp/manual"
   if main; then exit 1; fi
-  expect "$(cat "$tmp/manual")" 
-release-jobs\nselect\nreconcile'
+  expect "$(cat "$tmp/manual")" "$(printf '%s\n' release-jobs select reconcile)"
 )
 echo "External controller contracts passed"
