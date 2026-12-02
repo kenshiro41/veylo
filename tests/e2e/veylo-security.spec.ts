@@ -89,12 +89,15 @@ test("ローカルパスキー管理・復旧キー解除・メモの鍵更新",
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await page.getByText("この端末のパスキーを管理", { exact: true }).click();
+  await page.getByText("パスキーに名前を付ける（任意）", { exact: true }).click();
   await page.getByLabel("パスキー名（任意）", { exact: true }).fill("予備のパスキー");
   await page.getByLabel("復旧キー（パスキー紛失後の再登録時のみ）", { exact: true }).fill(recovery);
   await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
-  await expect(page.getByText("予備のパスキー · 保管庫を開けます", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("予備のパスキー · オフライン解除に対応", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await unlockPasskey(page);
@@ -104,7 +107,7 @@ test("ローカルパスキー管理・復旧キー解除・メモの鍵更新",
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  await page.getByText("詳細設定", { exact: true }).click();
+  await page.getByText("暗号鍵の更新", { exact: true }).click();
   await page.getByRole("dialog").getByLabel("復旧キー", { exact: true }).fill(recovery);
   await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);

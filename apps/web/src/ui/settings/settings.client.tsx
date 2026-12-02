@@ -14,6 +14,7 @@ import {
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
 import DeviceSettings from "@/ui/devices/devices.client";
+import { RecoverySettings } from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
 import { type Panel, type PanelFocus } from "@/ui/panel";
@@ -255,8 +256,10 @@ function SecuritySettings() {
           </select>
         </Field>
       </Banner>
-      <p>復旧キーと暗号化バックアップは安全な場所に保管してください。</p>
-      <Disclosure summary="詳細設定">
+      <SectionHeading>アクセスの復旧</SectionHeading>
+      <p>復旧キーは安全な場所に保管してください。</p>
+      <RecoverySettings />
+      <Disclosure summary="暗号鍵の更新">
         <RotationSettings {...action} />
       </Disclosure>
       {action.message && <Notice variant="success">{action.message}</Notice>}

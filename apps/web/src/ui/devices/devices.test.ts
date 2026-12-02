@@ -489,7 +489,7 @@ it("loads registered passkeys on demand and retries after a failure", async () =
   useVault.setState({ error: "" });
   await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
   await expect
-    .element(page.getByText("rimary-1 · 保管庫を開けます", { exact: false }))
+    .element(page.getByText("rimary-1 · オフライン解除に対応", { exact: false }))
     .toBeVisible();
   await expect.element(page.getByText("-spare-2 · ログイン用", { exact: false })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeEnabled();
@@ -553,6 +553,10 @@ it("distinguishes sync stop, all-device stop, and account-switching logout while
   await expect
     .element(page.getByRole("button", { name: "クラウド同期を停止", exact: true }))
     .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "全端末の同期を停止", exact: true }))
+    .not.toBeInTheDocument();
+  await page.getByText("全端末のセッション", { exact: true }).click();
   await expect
     .element(page.getByRole("button", { name: "全端末の同期を停止", exact: true }))
     .toBeVisible();

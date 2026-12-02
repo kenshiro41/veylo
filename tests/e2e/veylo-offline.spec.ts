@@ -181,6 +181,12 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
       approved: true,
       deviceId: devices[0].id,
     });
+    if (attempt === 0) {
+      await expect(
+        page.getByTestId("device-row").getByRole("button", { name: "失効" }),
+      ).toBeDisabled();
+      await page.getByText("全端末のセッション", { exact: true }).click();
+    }
     await page
       .getByRole("button", {
         name: attempt === 0 ? "全端末の同期を停止" : "クラウド同期を停止",

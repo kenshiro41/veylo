@@ -374,7 +374,7 @@ async function checkSettingsInShortViewport(page: Page, width: number) {
     await expectContentFits(dialog);
   }
   await dialog.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  await dialog.getByText("詳細設定", { exact: true }).click();
+  await dialog.getByText("暗号鍵の更新", { exact: true }).click();
   await page.setViewportSize({ width, height: 420 });
   await expectContentFits(dialog);
   await expect(dialog).toHaveCSS("overflow-y", "auto");

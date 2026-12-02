@@ -130,6 +130,7 @@ async function addLocalPasskey(page: Page, auth: AuthHandle, name: string, hasPr
   );
   await openDeviceSettings(page);
   await openPasskeyManager(page);
+  await page.getByText("パスキーに名前を付ける（任意）", { exact: true }).click();
   await page.getByLabel("パスキー名（任意）").fill(name);
   await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
@@ -382,6 +383,7 @@ async function addNativePrfPasskey(
   );
   await openDeviceSettings(page);
   await openPasskeyManager(page);
+  await page.getByText("パスキーに名前を付ける（任意）", { exact: true }).click();
   await page.getByLabel("パスキー名（任意）").fill(name);
   await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
@@ -418,7 +420,7 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   // Device 1 rotates keys (dropping Device 2's PRF key from passkeyAccess.credentials).
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  await page.getByText("詳細設定", { exact: true }).click();
+  await page.getByText("暗号鍵の更新", { exact: true }).click();
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
   await expect(page.getByRole("button", { name: "メモの鍵を更新", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
@@ -1231,7 +1233,7 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
     await page.getByRole("button", { name: "相手の端末を照合", exact: true }).click();
     await expect(page.getByText("相手の端末の公開鍵を保存しました", { exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-    await page.getByText("詳細設定", { exact: true }).click();
+    await page.getByText("暗号鍵の更新", { exact: true }).click();
     await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
     await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
     await expect(page.getByRole("listitem").filter({ hasText: peer.code })).toBeVisible();

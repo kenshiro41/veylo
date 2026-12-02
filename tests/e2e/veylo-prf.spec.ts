@@ -257,6 +257,8 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
 
   for (const action of ["クラウド同期を停止", "全端末の同期を停止"]) {
     await settings(page);
+    if (action === "全端末の同期を停止")
+      await page.getByText("全端末のセッション", { exact: true }).click();
     await page.getByRole("button", { name: action, exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect((await api(page, "/me")).status).toBe(401);
@@ -376,7 +378,7 @@ test("enabling sync migrates local password vaults to VAK and refuses password d
   await expect(
     page.getByRole("status").filter({ hasText: "パスキーを登録しました" }),
   ).toBeVisible();
-  await expect(page.getByText("パスキーでログインすると、保管庫も開きます。")).toBeVisible();
+  await expect(page.getByText("パスキーを管理", { exact: true })).toBeVisible();
 
   const migrated = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(migrated.bundle.kdf).toBeNull();
