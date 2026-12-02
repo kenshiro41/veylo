@@ -249,4 +249,69 @@ github() { printf '%s\n' "$MOCK_RUNS"; }
 run_is_latest pr-tests.yml 10 1 1 >/dev/null
 if run_is_latest pr-tests.yml 9 1 0 >/dev/null; then exit 1; fi
 if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
+# Exercise the actual manual entry point with both workflows on one PR.
+# External failure must not suppress release recovery or final reconciliation.
+(
+  number=1
+  event=workflow_dispatch
+  make_run() {
+    jq -cn --arg head "$head" --arg base "$base" --arg path "$1" --argjson id "$2" --arg conclusion "$3" \
+      '{id:$id,run_number:$id,run_attempt:1,event:"pull_request",head_sha:$head,path:(".github/workflows/"+$path),status:"completed",conclusion:$conclusion,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}'
+  }
+  external_run=$(make_run pr-tests.yml 10 failure)
+  release_run=$(make_run release-candidate.yml 20 success)
+  external_api_failed=false
+  release_dispatched=false
+  selection_failed=false
+  github() {
+    case "$*" in
+      */pulls/1) jq -cn --arg head "$head" --arg base "$base" --arg merge "$merge" \
+        '{state:"open",head:{sha:$head,repo:{full_name:"example/project"}},base:{sha:$base},merge_commit_sha:$merge,user:{login:"owner"},labels:[{name:"release-candidate"}]}' ;;
+      *pr-tests.yml/runs\?*) [[ "$external_api_failed" == false ]] || return 1; jq -cn --argjson run "$external_run" '{workflow_runs:[$run]}' ;;
+      *release-candidate.yml/runs\?*) jq -cn --argjson run "$release_run" '{workflow_runs:[$run]}' ;;
+      */runs/10) printf '%s\n' "$external_run" ;;
+      */runs/20) printf '%s\n' "$release_run" ;;
+      */runs/20/attempts/1/jobs\?*) echo release-jobs >> "$tmp/manual"; echo '{"jobs":[{"name":"release-github","conclusion":"success"}]}' ;;
+      *) return 1 ;;
+    esac
+  }
+  latest() {
+    case "$2" in
+      veylo/external-candidate/1) jq -cn --arg merge "$merge" '{description:$merge}' ;;
+      veylo/external-generation) echo '{"state":"success","description":"10.1.10"}' ;;
+      veylo/release-generation) echo '{"state":"success","description":"20.1.20"}' ;;
+      veylo/release-dispatch) if [[ "$release_dispatched" == true ]]; then echo '{"state":"success","description":"20.1.20"}'; else echo '{}'; fi ;;
+      *) echo '{}' ;;
+    esac
+  }
+  cancel_one() { return 0; }
+  select_checks() { echo select >> "$tmp/manual"; [[ "$selection_failed" == false ]]; }
+  dispatch() { echo "dispatch:$1:$2" >> "$tmp/manual"; }
+  reconcile() { echo reconcile >> "$tmp/manual"; }
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" 
+release-jobs\nselect\ndispatch:release:20.1.20\nreconcile'
+
+  # A previously dispatched generation only needs the final reconciliation.
+  release_dispatched=true
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" reconcile
+
+  # A failed run-list request must not stop another prefix or reconciliation.
+  external_api_failed=true
+  release_dispatched=false
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" 
+release-jobs\nselect\ndispatch:release:20.1.20\nreconcile'
+
+  # Explicit error propagation is required even under an if/|| caller.
+  selection_failed=true
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" 
+release-jobs\nselect\nreconcile'
+)
 echo "External controller contracts passed"

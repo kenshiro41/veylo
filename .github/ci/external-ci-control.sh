@@ -301,25 +301,32 @@ generation_current() {
 }
 
 reconcile() {
-  local context record description state current prefix generation
+  local context failed=0
   for context in veylo/external-circleci veylo/external-semaphore veylo/release-circleci veylo/release-semaphore; do
-    record=$(latest "$merge" "$context")
-    [[ "$(jq -r '.state' <<< "$record")" == pending ]] || continue
-    description=$(jq -r '.description // ""' <<< "$record")
-    state=$(record_state "$record" "$merge" external-pr.yml) || return 1
-    [[ "$state" != pending ]] || continue
-    current=$(github "$repo/pulls/$number")
-    [[ "$(jq -r '.state' <<< "$current")" == open && "$(jq -r '.merge_commit_sha' <<< "$current")" == "$merge" ]] || return 0
-    prefix=${context#veylo/}
-    prefix=${prefix%-*}
-    generation=$(latest "$merge" "veylo/$prefix-generation" | jq -r '.description // ""')
-    if [[ "$state" == success ]] && ! generation_current "$prefix" "$generation" >/dev/null; then
-      echo "::warning::Current GitHub generation could not be verified"
-      continue
-    fi
-    [[ "$(latest "$merge" "$context" | jq -r '.id')" == "$(jq -r '.id' <<< "$record")" ]] || continue
-    publish "$merge" "$context" "$state" "$description"
+    reconcile_provider "$context" || failed=1
   done
+  return "$failed"
+}
+
+reconcile_provider() {
+  local context=$1 record description state current prefix generation newest
+  record=$(latest "$merge" "$context") || return 1
+  [[ "$(jq -r '.state' <<< "$record")" == pending ]] || return 0
+  description=$(jq -r '.description // ""' <<< "$record") || return 1
+  state=$(record_state "$record" "$merge" external-pr.yml) || return 1
+  [[ "$state" != pending ]] || return 0
+  current=$(github "$repo/pulls/$number") || return 1
+  [[ "$(jq -r '.state' <<< "$current")" == open && "$(jq -r '.merge_commit_sha' <<< "$current")" == "$merge" ]] || return 0
+  prefix=${context#veylo/}
+  prefix=${prefix%-*}
+  generation=$(latest "$merge" "veylo/$prefix-generation" | jq -r '.description // ""') || return 1
+  if [[ "$state" == success ]] && ! generation_current "$prefix" "$generation" >/dev/null; then
+    echo "::warning::Current GitHub generation could not be verified"
+    return 1
+  fi
+  newest=$(latest "$merge" "$context") || return 1
+  [[ "$(jq -r '.id' <<< "$newest")" == "$(jq -r '.id' <<< "$record")" ]] || return 0
+  publish "$merge" "$context" "$state" "$description"
 }
 
 weekly_reconcile() {
@@ -353,18 +360,18 @@ weekly_dispatch() {
 }
 
 select_checks() {
-  local directory selection
-  git fetch --no-tags origin "+refs/pull/$number/merge:refs/veylo/external/$number"
-  [[ "$(git rev-parse "refs/veylo/external/$number")" == "$merge" ]]
-  [[ "$(git rev-parse "$merge^1")" == "$base" && "$(git rev-parse "$merge^2")" == "$head" ]]
-  directory=$(mktemp -d)
+  local directory selection key
+  git fetch --no-tags origin "+refs/pull/$number/merge:refs/veylo/external/$number" || return 1
+  [[ "$(git rev-parse "refs/veylo/external/$number")" == "$merge" ]] || return 1
+  [[ "$(git rev-parse "$merge^1")" == "$base" && "$(git rev-parse "$merge^2")" == "$head" ]] || return 1
+  directory=$(mktemp -d) || return 1
   # No candidate files are checked out, and no PR code or hooks are run.
-  git -c core.hooksPath=/dev/null worktree add --no-checkout --detach "$directory" "$merge"
+  git -c core.hooksPath=/dev/null worktree add --no-checkout --detach "$directory" "$merge" || { rmdir "$directory"; return 1; }
   selection=$(cd "$directory" && GITHUB_RUN_ATTEMPT="$attempt" bash "$root/.github/ci/check-paths.sh" "$base" "$head") || {
     git worktree remove --force "$directory"
     return 1
   }
-  git worktree remove --force "$directory"
+  git worktree remove --force "$directory" || return 1
   for key in e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
     [[ "$(grep -Ec "^${key}=(true|false)$" <<< "$selection")" == 1 ]] || return 1
   done
@@ -379,7 +386,7 @@ dispatch() {
     if [[ "$provider" == circleci ]]; then key=$circle_keys; else key=$semaphore_keys; fi
     requested=$(tr ',' '\n' <<< "$key" | while IFS= read -r key; do
       if grep -Fxq "$key=true" <<< "$selection"; then echo "$key"; fi
-    done | paste -sd, -)
+    done | paste -sd, -) || return 1
     if [[ -z "$requested" ]]; then
       publish "$merge" "$context" success "No applicable checks" || return 1
       continue
@@ -441,38 +448,48 @@ main() {
   [[ "$(jq -r '.state' <<< "$pr")" == open ]] || return 0
   [[ "$merge" =~ $sha_pattern ]] || { echo "::warning::No merge candidate"; return 1; }
   if [[ "$event" == workflow_dispatch ]]; then
-    # Recover a missing completion notification using the same trusted path.
-    # A manual reconciliation must never start a new GitHub validation run.
-    run=$(latest_candidate_run pr-tests.yml)
-    if [[ "$run" != null ]]; then handle_run "$run"; fi
+    # Recover both prefixes independently, including after an API or dispatch
+    # failure. Run the final provider reconciliation even if either failed.
+    local failed=0
+    recover_run pr-tests.yml || failed=1
     if jq -e '.labels | any(.name == "release-candidate")' <<< "$pr" >/dev/null; then
-      run=$(latest_candidate_run release-candidate.yml)
-      if [[ "$run" != null ]]; then handle_run "$run"; fi
+      recover_run release-candidate.yml || failed=1
     fi
-    reconcile
-    return
+    reconcile || failed=1
+    return "$failed"
   fi
   if [[ "$event" != workflow_run ]]; then
     reconcile
     return
   fi
-  handle_run "$(jq -ce '.workflow_run' "$payload")"
+  local candidate failed=0
+  candidate=$(jq -ce '.workflow_run' "$payload") || return 1
+  handle_run "$candidate" || failed=1
+  reconcile || failed=1
+  return "$failed"
+}
+
+recover_run() {
+  local workflow=$1 candidate
+  candidate=$(latest_candidate_run "$workflow") || return 1
+  [[ "$candidate" != null ]] || return 0
+  handle_run "$candidate"
 }
 
 handle_run() {
-  run=$1
-  [[ "$(jq -r '.event' <<< "$run")" == pull_request ]]
+  local run=$1 live attempt run_number id trusted prefix generation workflow previous result context provider record selection dispatch_record
+  [[ "$(jq -r '.event' <<< "$run")" == pull_request ]] || return 1
   [[ "$(jq -r '.head_sha' <<< "$run")" == "$head" || "$(jq -r '.head_sha' <<< "$run")" == "$merge" ]] || return 0
   jq -e --argjson number "$number" --arg head "$head" --arg base "$base" \
     '.pull_requests | length == 1 and .[0].number == $number and .[0].head.sha == $head and .[0].base.sha == $base' <<< "$run" >/dev/null || return 0
-  attempt=$(jq -er '.run_attempt' <<< "$run")
-  run_number=$(jq -er '.run_number' <<< "$run")
-  id=$(jq -er '.id' <<< "$run")
-  [[ "$attempt" =~ ^[1-9][0-9]*$ && "$run_number" =~ ^[1-9][0-9]*$ && "$id" =~ ^[1-9][0-9]*$ ]]
-  live=$(github "$repo/actions/runs/$id")
+  attempt=$(jq -er '.run_attempt' <<< "$run") || return 1
+  run_number=$(jq -er '.run_number' <<< "$run") || return 1
+  id=$(jq -er '.id' <<< "$run") || return 1
+  [[ "$attempt" =~ ^[1-9][0-9]*$ && "$run_number" =~ ^[1-9][0-9]*$ && "$id" =~ ^[1-9][0-9]*$ ]] || return 1
+  live=$(github "$repo/actions/runs/$id") || return 1
   [[ "$(jq -r '.run_attempt' <<< "$live")" == "$attempt" ]] || return 0
-  [[ "$(jq -r '.run_number' <<< "$live")" == "$run_number" && "$(jq -r '.path' <<< "$live")" == "$(jq -r '.path' <<< "$run")" ]]
-  trusted=$(jq -r --arg repo "$GITHUB_REPOSITORY" '.head.repo.full_name == $repo and .user.login != "dependabot[bot]"' <<< "$pr")
+  [[ "$(jq -r '.run_number' <<< "$live")" == "$run_number" && "$(jq -r '.path' <<< "$live")" == "$(jq -r '.path' <<< "$run")" ]] || return 1
+  trusted=$(jq -er --arg repo "$GITHUB_REPOSITORY" '(.head.repo.full_name == $repo and .user.login != "dependabot[bot]") | tostring' <<< "$pr") || return 1
   prefix=external
   case "$(jq -r '.path' <<< "$run")" in
     ".github/workflows/pr-tests.yml") ;;
@@ -483,7 +500,7 @@ handle_run() {
     *) return 1 ;;
   esac
   generation="$run_number.$attempt.$id"
-  workflow=$(jq -r '.path | split("/") | last' <<< "$run")
+  workflow=$(jq -er '.path | split("/") | last' <<< "$run") || return 1
   # Out-of-order events must not invalidate the latest run's statuses, even
   # when its preparation has not yet published a generation marker.
   run_is_latest "$workflow" "$id" "$attempt" "$run_number" >/dev/null || {
@@ -491,10 +508,10 @@ handle_run() {
     return 1
   }
   if [[ "$trusted" == true ]]; then
-    previous=$(latest "$head" "$tracker" | jq -r '.description // ""')
+    previous=$(latest "$head" "$tracker" | jq -r '.description // ""') || return 1
     if [[ "$previous" != "$merge" ]]; then
       cancel_candidate "$previous" || echo "::warning::Could not locate or cancel previous candidate"
-      publish "$head" "$tracker" success "$merge"
+      publish "$head" "$tracker" success "$merge" || return 1
     fi
   fi
   result=0
@@ -505,29 +522,32 @@ handle_run() {
   if [[ "$(jq -r '.conclusion' <<< "$live")" != success ]]; then
     for provider in circleci semaphore; do
       context="veylo/$prefix-$provider"
-      record=$(latest "$merge" "$context")
-      cancel_one "$record" || echo "::warning::Could not cancel failed generation"
-      publish "$merge" "$context" failure "GitHub generation failed or cancelled"
+      if record=$(latest "$merge" "$context"); then
+        cancel_one "$record" || echo "::warning::Could not cancel failed generation"
+      else
+        echo "::warning::Could not read $context"
+      fi
+      publish "$merge" "$context" failure "GitHub generation failed or cancelled" || echo "::warning::Could not invalidate $context"
     done
     return 1
   fi
+  # Check the durable dispatch marker before any candidate fetch, worktree
+  # creation or release job lookup. Manual recovery reconciles both prefixes
+  # once after handle_run returns.
+  dispatch_record=$(latest "$merge" "veylo/$prefix-dispatch") || return 1
+  if jq -e --arg generation "$generation" '.state == "success" and .description == $generation' <<< "$dispatch_record" >/dev/null; then
+    return 0
+  fi
   if [[ "$prefix" == release ]]; then
     github "$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100" |
-      jq -e '.jobs | any(.name == "release-github" and .conclusion == "success")' >/dev/null
-    select_checks >/dev/null
-    selection=$(printf '%s=true\n' e2e a11y visual storybook pwa preview coverage mutation perf code_analysis)
+      jq -e '.jobs | any(.name == "release-github" and .conclusion == "success")' >/dev/null || return 1
+    select_checks >/dev/null || return 1
+    selection=$(printf '%s=true\n' e2e a11y visual storybook pwa preview coverage mutation perf code_analysis) || return 1
   else
-    selection=$(select_checks)
+    selection=$(select_checks) || return 1
   fi
   generation_current "$prefix" "$generation" >/dev/null || return 1
-  if [[ "$(latest "$merge" "veylo/$prefix-dispatch" | jq -r '.description // ""')" == "$generation" ]]; then
-    reconcile
-    return
-  fi
-  result=0
-  dispatch "$prefix" "$generation" "$selection" || result=$?
-  reconcile
-  return "$result"
+  dispatch "$prefix" "$generation" "$selection"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
