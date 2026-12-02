@@ -180,4 +180,4 @@ jobs:
           EXTERNAL_SEMAPHORE_ORG: ${{ vars.EXTERNAL_SEMAPHORE_ORG }}
           EXTERNAL_SEMAPHORE_PROJECT: ${{ vars.EXTERNAL_SEMAPHORE_PROJECT }}
           CANDIDATE: ${{ matrix.candidate }}
-        run: bash .github/ci/external-ci-control.sh "$CANDIDATE"
+        run: node --experimental-strip-types .github/ci/external-ci-control.ts "$CANDIDATE"

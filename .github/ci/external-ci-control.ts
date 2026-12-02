@@ -83,7 +83,7 @@ async function readCandidate(api: Api, number: number): Promise<Candidate | unde
 
 async function current(api: Api, candidate: Candidate): Promise<void> {
   const actual = await readCandidate(api, candidate.number);
-  requireCondition(actual && actual.head === candidate.head && actual.base === candidate.base && actual.merge === candidate.merge, "Candidate changed");
+  requireCondition(actual && actual.head === candidate.head && actual.base === candidate.base && actual.merge === candidate.merge && actual.trusted === candidate.trusted, "Candidate changed");
 }
 
 async function independent(tasks: (() => Promise<void>)[]): Promise<void> {
@@ -122,7 +122,12 @@ async function state(api: Api, project: string, status: Status, expected: string
   const run = decodeRun(status.description);
   const awaiting = /^Awaiting dispatch (\d+)$/.exec(status.description);
   const deadline = awaiting ? Number(awaiting[1]) : status.createdAt + timeout;
+  requireCondition(Number.isSafeInteger(deadline) && deadline > 0, "Invalid dispatch deadline");
   // Weekly completion uses provider timestamps even when notification is late.
+  if (weekly && status.description === "Dispatching weekly checks") {
+    // A previous invocation may have submitted the non-idempotent POST.
+    return "failure";
+  }
   if (weekly && run?.provider === "semaphore") {
     try {
       const result = await semaphoreState(api, project, run, expected, deadline);
@@ -137,7 +142,12 @@ async function state(api: Api, project: string, status: Status, expected: string
   }
   if (!weekly && run) {
     try {
-      return run.provider === "circleci" ? await circleState(api, run, expected) : await semaphoreState(api, project, run, expected);
+      const result = run.provider === "circleci" ? await circleState(api, run, expected) : await semaphoreState(api, project, run, expected);
+      if (api.now() > deadline) {
+        await bestEffortCancel(api, status);
+        return "failure";
+      }
+      return result;
     } catch {
       console.warn("::warning::Provider result unavailable");
     }
@@ -298,15 +308,22 @@ async function weeklyReconcile(api: Api, project: string, expected: string): Pro
   if (status?.state !== "pending") return;
   const result = await state(api, project, status, expected, true);
   if (result === "pending") return;
-  await publish(api, expected, weeklyContext, result, status.description);
+  await publish(api, expected, weeklyContext, result, status.description, status.targetUrl);
   requireCondition(result === "success", "Weekly validation failed");
 }
 
 async function weeklyDispatch(api: Api, project: string): Promise<void> {
   const expected = sha(api.git(["rev-parse", "HEAD"]));
-  if ((await latest(api, expected, weeklyContext))?.state === "pending") {
+  const previous = await latest(api, expected, weeklyContext);
+  if (previous?.state === "pending") {
     await weeklyReconcile(api, project, expected);
-    if ((await latest(api, expected, weeklyContext))?.state === "pending") return;
+    return;
+  }
+  // A native rerun of the same weekly controller cannot launch another job.
+  // A later scheduled run on an unchanged main SHA is a new weekly check.
+  if (previous?.targetUrl === api.targetUrl) {
+    requireCondition(previous.state === "success", "Weekly retry requires investigation");
+    return;
   }
   await publish(api, expected, weeklyContext, "pending", "Dispatching weekly checks");
   let run: ProviderRun;

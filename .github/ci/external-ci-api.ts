@@ -8,7 +8,7 @@ export type State = "pending" | "success" | "failure" | "error";
 export type Provider = "circleci" | "semaphore";
 export type Profile = "external" | "release";
 export type Candidate = { number: number; head: string; base: string; merge: string; trusted: boolean; release: boolean };
-export type Status = { id: number; state: State; description: string; createdAt: number };
+export type Status = { id: number; state: State; description: string; createdAt: number; targetUrl: string };
 export type ProviderRun =
   | { provider: "circleci"; id: string; mask: "b" | "s" | "bs" }
   | { provider: "semaphore"; workflow: string; pipeline: string };
@@ -172,13 +172,13 @@ export async function latest(api: Api, candidateSha: string, name: string): Prom
     if (entry.context !== name || object(entry.creator).login !== "github-actions[bot]") continue;
     const state = entry.state;
     requireCondition(state === "pending" || state === "success" || state === "failure" || state === "error", "Invalid status state");
-    return { id: integer(entry.id), state, description: string(entry.description), createdAt: timestamp(entry.created_at) };
+    return { id: integer(entry.id), state, description: string(entry.description), createdAt: timestamp(entry.created_at), targetUrl: string(entry.target_url ?? "") };
   }
   return undefined;
 }
 
-export async function publish(api: Api, candidateSha: string, name: string, state: State, description: string): Promise<void> {
-  await api.github("statuses/" + sha(candidateSha), { context: name, state, description, target_url: api.targetUrl });
+export async function publish(api: Api, candidateSha: string, name: string, state: State, description: string, targetUrl = api.targetUrl): Promise<void> {
+  await api.github("statuses/" + sha(candidateSha), { context: name, state, description, target_url: targetUrl });
 }
 
 export async function triggerCircle(api: Api, candidate: Candidate, checks: string[]): Promise<ProviderRun> {
