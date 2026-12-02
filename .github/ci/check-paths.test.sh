@@ -11,6 +11,7 @@ git config commit.gpgsign false
 mkdir -p apps/api/src docs
 echo old > apps/api/src/index.ts
 echo old > docs/guide.md
+printf '26.14.0\n' > .node-version
 git add .
 git commit -qm initial
 base=$(git rev-parse HEAD)
@@ -44,6 +45,8 @@ check_path() {
   echo changed > "$path"
   compare
   expect "$head_output" static "$expected_static"
+  expect "$head_output" runtime "$expected_runtime"
+  expect "$head_output" deploy "$expected_deploy"
   expect "$output" static "$expected_static"
   expect "$output" runtime "$expected_runtime"
   expect "$output" deploy "$expected_deploy"
@@ -154,6 +157,44 @@ expect_external() {
 }
 check_path docs/guide.md false false false
 expect_external
+
+# Node is used only by the Cloudflare build-watch workflow, not by the
+# Bun-based application or external suites. Keep fallbacks conservative.
+reset_case
+printf '26.14.1\n' > .node-version
+compare
+for key in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
+  expect "$head_output" "$key" false
+  expect "$output" "$key" false
+done
+merge_failure=$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head")
+merge_rerun=$(GITHUB_RUN_ATTEMPT=2 bash "$detector" "$base" "$head")
+git checkout -q --detach "$head"
+head_failure=$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head" head)
+head_rerun=$(GITHUB_RUN_ATTEMPT=2 bash "$detector" "$base" "$head" head)
+for fallback in "$merge_failure" "$merge_rerun" "$head_failure" "$head_rerun"; do
+  for key in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
+    expect "$fallback" "$key" true
+  done
+done
+
+for path in apps/api/src/index.ts unknown.config; do
+  reset_case
+  printf '26.14.1\n' > .node-version
+  printf 'changed\n' > "$path"
+  compare
+  for key in static runtime deploy; do
+    expect "$head_output" "$key" true
+    expect "$output" "$key" true
+  done
+  expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+done
+
+reset_case
+git rm -q .node-version
+compare
+expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+
 check_path apps/api/src/index.ts true true true
 expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
 check_path packages/db/migrations/001.sql true true true

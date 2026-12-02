@@ -47,6 +47,7 @@ non_code=(
   ':(exclude,glob).serena/**'
   ':(exclude,glob).vscode/**'
   ':(exclude).github/cloudflare-build-watch.json'
+  ':(exclude).node-version'
   ':(exclude).env.example'
   ':(exclude).ignore'
   ':(exclude)knip.json'
