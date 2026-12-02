@@ -53,6 +53,5 @@ jobs:
         env:
           CLOUDFLARE_BUILDS_ACCOUNT_ID: ${{ vars.CLOUDFLARE_BUILDS_ACCOUNT_ID }}
           CLOUDFLARE_BUILDS_WORKER_TAG: ${{ vars.CLOUDFLARE_BUILDS_WORKER_TAG }}
-          CLOUDFLARE_BUILDS_TRIGGER_UUID: ${{ vars.CLOUDFLARE_BUILDS_TRIGGER_UUID }}
           CLOUDFLARE_BUILDS_API_TOKEN: ${{ secrets.CLOUDFLARE_BUILDS_API_TOKEN }}
         run: node --experimental-strip-types .github/ci/sync-cloudflare-build-watch.ts
