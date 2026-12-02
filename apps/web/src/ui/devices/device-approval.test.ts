@@ -161,7 +161,15 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
   );
   await page.getByText("承認済み端末が使えない場合", { exact: true }).click();
   await page.getByLabelText("復旧キー", { exact: true }).fill(recovery);
-  await page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+  const recover = page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true });
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(recover).toBeDisabled();
+  await expect.element(page.getByText(/この端末を復旧するにはインターネット接続/)).toBeVisible();
+  expect(fetch.mock.calls.some(([path]) => path === "/api/devices/recover/options")).toBe(false);
+  online.mockReturnValue(true);
+  window.dispatchEvent(new Event("online"));
+  await recover.click();
   expect(recoveryAction.task).toBeDefined();
   await recoveryAction.task;
   await runtime.syncDone;
