@@ -642,7 +642,7 @@ it.each(["page", "permission", "lock", "dirty"] as const)(
       release.resolve();
       await write;
       await rejected;
-      await locking;
+      if (locking) await locking;
       expect(spy).toHaveBeenCalledOnce();
       const row = requireValue(await db.items.get(item.id)).item;
       expect(v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row)).title).toBe("Pending save");
