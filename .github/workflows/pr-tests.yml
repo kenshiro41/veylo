@@ -135,7 +135,7 @@ jobs:
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
           bash .github/ci/external-checks.test.sh
-          node --experimental-strip-types --test .github/ci/external-ci-control.test.ts
+          node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
           ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
       - uses: oven-sh/setup-bun@v2
         id: bun

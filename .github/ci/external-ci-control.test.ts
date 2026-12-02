@@ -467,3 +467,16 @@ test("PR and release provider records use independent pipeline IDs and reconcile
   }
   assert.equal(f.launches.length, 4);
 });
+
+test("publication verification explicitly requires the release label and all release evidence", async () => {
+  const f = fixture();
+  await f.run();
+  const inputs = { verify_only: true, verify_release: true };
+  await assert.rejects(f.run("workflow_dispatch", { inputs }));
+  f.setRelease(true);
+  f.setRuns(f.makeRun(), f.makeRun("release", 20));
+  await f.run();
+  await f.run("workflow_dispatch", { inputs });
+  f.setRelease(false);
+  await assert.rejects(f.run("workflow_dispatch", { inputs }));
+});

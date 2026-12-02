@@ -368,7 +368,8 @@ async function weeklyDispatch(api: Api, project: string): Promise<void> {
   await weeklyReconcile(api, project, expected);
 }
 
-async function verifyGate(api: Api, candidate: Candidate): Promise<void> {
+async function verifyGate(api: Api, candidate: Candidate, requireRelease: boolean): Promise<void> {
+  requireCondition(!requireRelease || candidate.release, "Release candidate label is missing");
   const activeProfiles: Profile[] = candidate.release ? ["external", "release"] : ["external"];
   const checked: Run[] = [];
   for (const profile of activeProfiles) {
@@ -418,9 +419,10 @@ export async function runController(api: Api, project: string, argument: string,
     const request = inputs.retry_external ?? "";
     if (inputs.verify_only === true || inputs.verify_only === "true") {
       requireCondition(request === "", "Verification cannot retry external checks");
-      await verifyGate(api, candidate);
+      await verifyGate(api, candidate, inputs.verify_release === true || inputs.verify_release === "true");
       return;
     }
+    requireCondition(inputs.verify_release !== true && inputs.verify_release !== "true", "Release verification requires verify_only");
     if (request !== "") {
       const profile = await retry(api, candidate, string(request));
       tasks.push(() => recover(api, project, candidate, profile));

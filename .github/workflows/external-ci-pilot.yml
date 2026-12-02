@@ -20,6 +20,10 @@ on:
         description: "Read-only live gate verification (PR number required; does not merge)"
         type: boolean
         default: false
+      verify_release:
+        description: "Require release profile and label with verify_only (for publication verification)"
+        type: boolean
+        default: false
       retry_external:
         description: "Explicit retry: PROFILE-PROVIDER:MERGE_SHA:STATUS_ID (terminal record; confirm previous execution ended)"
         type: string
@@ -97,7 +101,7 @@ jobs:
               fi
               ;;
             workflow_dispatch)
-              candidates=$(jq -ce 'if (.inputs.weekly_sha // "") != "" then select((.inputs.retry_external // "") == "" and (.inputs.verify_only // "false") == "false") | .inputs.weekly_sha | select(test("^[0-9a-f]{40}$")) | ["weekly:"+.] else .inputs.pr | tostring | select(test("^[1-9][0-9]*$")) | [.] end' "$GITHUB_EVENT_PATH")
+              candidates=$(jq -ce 'if (.inputs.weekly_sha // "") != "" then select((.inputs.retry_external // "") == "" and (.inputs.verify_only // "false") == "false" and (.inputs.verify_release // "false") == "false") | .inputs.weekly_sha | select(test("^[0-9a-f]{40}$")) | ["weekly:"+.] else .inputs.pr | tostring | select(test("^[1-9][0-9]*$")) | [.] end' "$GITHUB_EVENT_PATH")
               ;;
             schedule)
               if [[ "$(jq -r '.schedule' "$GITHUB_EVENT_PATH")" == '43 20 * * 0' ]]; then
