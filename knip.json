@@ -21,25 +21,56 @@
         "scripts/performance/sync-push.ts",
         "scripts/verify-css-build.ts"
       ],
-      "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"],
-      "ignoreBinaries": ["fc-match"],
-      "ignoreDependencies": ["undici", "@vitejs/plugin-react"]
+      "project": [
+        "scripts/**/*.ts",
+        "tests/**/*.ts",
+        "*.ts"
+      ],
+      "ignoreBinaries": [
+        "fc-match"
+      ],
+      "ignoreDependencies": [
+        "undici",
+        "@vitejs/plugin-react"
+      ],
+      "playwright": {
+        "config": [
+          "playwright.config.ts",
+          "playwright.preview.config.ts"
+        ]
+      }
     },
     "apps/web": {
       "storybook": {
-        "config": ["storybook/main.ts"]
+        "config": [
+          "storybook/main.ts"
+        ]
       },
-      "entry": ["storybook/preview.tsx", "storybook/*.stories.tsx", "storybook/*.spec.ts"],
-      "project": ["src/**/*.{ts,tsx,mdx}", "*.ts", "storybook/*.{ts,tsx,mdx}"],
-      "ignoreUnresolved": ["^\\./scripts/bun-compat\\.ts$"]
+      "entry": [
+        "storybook/preview.tsx",
+        "storybook/*.stories.tsx",
+        "storybook/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,mdx}",
+        "*.ts",
+        "storybook/*.{ts,tsx,mdx}"
+      ],
+      "ignoreUnresolved": [
+        "^\\./scripts/bun-compat\\.ts$"
+      ]
     },
     "packages/*": {
       "includeEntryExports": true,
       "includeSubpathExports": true,
-      "ignoreUnresolved": ["^\\./scripts/bun-compat\\.ts$"]
+      "ignoreUnresolved": [
+        "^\\./scripts/bun-compat\\.ts$"
+      ]
     },
     "apps/api": {
-      "ignoreUnresolved": ["^\\./scripts/bun-compat\\.ts$"]
+      "ignoreUnresolved": [
+        "^\\./scripts/bun-compat\\.ts$"
+      ]
     }
   }
 }

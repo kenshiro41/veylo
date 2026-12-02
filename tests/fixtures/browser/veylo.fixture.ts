@@ -8,7 +8,7 @@ import {
   test,
   expect,
 } from "@playwright/test";
-import { humanCookie } from "../fixtures/human";
+import { humanCookie } from "../human";
 
 const authenticators = new WeakMap<Page, { cdp: CDPSession; authenticatorId: string }>();
 

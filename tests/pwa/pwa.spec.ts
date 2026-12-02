@@ -15,7 +15,7 @@ import { test, expect } from "@playwright/test";
 import { renderServiceWorker } from "../../apps/web/pwa";
 import { notionZip } from "../fixtures/notion-export";
 import { requireValue } from "../fixtures/required";
-import { chooseLocalVault, passkey, unlockPasskey } from "./veylo.fixture";
+import { chooseLocalVault, passkey, unlockPasskey } from "../fixtures/browser/veylo.fixture";
 
 const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -98,7 +98,7 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
   page,
   request,
 }) => {
-  test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
+
   const response = await page.goto("/");
   const csp = requireValue(response).headers()["content-security-policy"];
   expect(csp).toContain("'sha256-");
@@ -174,7 +174,7 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
   expect(root.headers()["content-type"]).not.toContain("text/html");
 });
 test("PWA shell reloads offline without caching API responses", async ({ page, context }) => {
-  test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
+
   await page.goto("/");
   const asset = requireValue(
     await page.locator('link[href^="/assets/"]').first().getAttribute("href"),
@@ -256,7 +256,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
 test("PWA cache generation update evicts old synthetic cache, switches controller, applies new CSS, and unlocks offline", async ({
   browser,
 }) => {
-  test.skip(!process.env.VEYLO_PWA_TEST, "Run bun run test:pwa against the production preview");
+
   const currentClientDir = resolvePath("apps/web/dist/client");
   const { previousDir, currentStylesPath, legacyStylesPath } =
     createSyntheticPreviousGeneration(currentClientDir);
@@ -421,7 +421,7 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
 test("network-first legacy worker serves the updated approval receipt document online", async ({
   browser,
 }) => {
-  test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production build");
+
   const clientDir = resolvePath("apps/web/dist/client");
   const { previousDir } = createSyntheticPreviousGeneration(clientDir);
   const swPath = join(previousDir, "sw.js");
