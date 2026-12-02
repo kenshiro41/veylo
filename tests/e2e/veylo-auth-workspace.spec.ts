@@ -75,20 +75,18 @@ test("another open tab can create a workspace after passkey login and sees logou
   await page.reload();
   const second = await context.newPage();
   await second.goto("/");
-  await expect(
-    second.getByRole("button", { name: "パスキーでログイン", exact: true }),
-  ).toBeVisible();
+  await expect(second.getByRole("heading", { name: "保管庫にログイン" })).toBeVisible();
   await verifyHumanForLocalTest(page);
   expect(await api(second, "/workspaces", {})).toEqual({
     status: 401,
     body: { error: "AUTH_REQUIRED" },
   });
-  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
-  await expect(second.getByRole("button", { name: "パスキーで解除", exact: true })).toBeVisible();
+  await expect(second.getByRole("heading", { name: "保管庫のロックを解除" })).toBeVisible();
   await sharePasskey(auth, second);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
-  await second.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await second.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await createWorkspace(second, "パスキーで接続したワークスペース");
   await page.getByText("別の方法を使用", { exact: true }).click();
   await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
@@ -223,21 +221,21 @@ async function verifyMultiTabLockHandoff(
   const tab2 = await context.newPage();
   const tab2Auth = await sharePasskey(authA, tab2);
   await tab2.goto("/");
-  await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await tab2.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(tab2.getByRole("alert")).toContainText("別のタブ");
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
   ).toBeVisible();
-  await tab2.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await tab2.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(tab2.getByLabel("ページタイトル")).toHaveValue("Tab1 synced note");
   await tab2.getByLabel("ページタイトル").fill("Tab2 continuation");
   await expect(tab2.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await copyPasskey(tab2Auth, authA);
   await tab2.close();
 
-  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("Tab2 continuation");
 }
 

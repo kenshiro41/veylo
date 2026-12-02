@@ -144,7 +144,7 @@ test("switches accounts A -> logout -> B -> logout -> A in one browser with sepa
 
   // 3. Log back into Account A -> reuses approved device and unlocks A's preserved data + syncs offline edit
   await human(page);
-  await page.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("アカウントAのオフライン編集");
   await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
   await expect(page.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(

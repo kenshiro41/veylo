@@ -66,7 +66,7 @@ async function openNewDeviceContext(
   await human(page);
   const auth = await passkey(page, hasPrf);
   await copyCredentials(sourceAuth, auth);
-  await page.getByRole("button", { name: "既存アカウントでログイン", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
@@ -222,7 +222,7 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await copyCredentials(device2.auth, auth1);
   await page.reload();
   await human(page);
-  await page.getByRole("button", { name: "パスキーでログイン", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toBeVisible();
@@ -261,7 +261,7 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   await expect(
     userB.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
   ).toBeVisible();
-  await userB.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await userB.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   expect(loginRequests).toEqual([]);
   await userB.getByRole("button", { name: "ワークスペースに参加", exact: true }).click();
   await expect(userB.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
@@ -356,8 +356,8 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
 async function syncAndUnlockWithPasskey(page: Page, expectedTitle: string) {
   if (await page.locator('[data-testid="sync-status-button"]').isVisible())
     await runSyncStatusAction(page);
-  await expect(page.getByRole("button", { name: "パスキーで解除", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue(expectedTitle);
 }
 
@@ -676,7 +676,7 @@ test("in-app WebSocket approval notification, multi-pending distinction, and exp
   // Lock device4 and verify lock screen clears notification state and unlocks with Passkey
   await device4.page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect(
-    device4.page.getByRole("button", { name: "パスキーで解除", exact: true }),
+    device4.page.getByRole("button", { name: "パスキーで開く", exact: true }),
   ).toBeVisible();
 
   await target.ctx.close();
@@ -713,7 +713,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   await device2Sibling.goto("/");
   await human(device2Sibling);
   await expect(
-    device2Sibling.getByRole("button", { name: "パスキーで解除", exact: true }),
+    device2Sibling.getByRole("button", { name: "パスキーで開く", exact: true }),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
@@ -771,7 +771,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
     device2.page.getByText("この端末は失効されたため保管庫をロックしました", { exact: false }),
   ).toBeVisible();
   await expect(
-    device2Sibling.getByRole("button", { name: "パスキーでログイン", exact: true }),
+    device2Sibling.getByRole("button", { name: "パスキーで開く", exact: true }),
   ).toBeVisible();
 
   // Revoked Device 2 can still unlock offline with the recovery key
@@ -852,7 +852,7 @@ test("recovers cleanly from pending manual check, transient /api/me 503 after ap
     device3Tab2.getByRole("heading", { name: "この端末を承認する", exact: true }),
   ).toHaveCount(0);
   await expect(
-    device3Tab2.getByRole("button", { name: "パスキーで解除", exact: true }),
+    device3Tab2.getByRole("button", { name: "パスキーで開く", exact: true }),
   ).toBeVisible();
   expect((await api(device2.page, "/me")).status).toBe(401);
 
@@ -941,7 +941,7 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   await device3Page.reload();
   await human(device3Page);
   expect(v.parse(sessionSchema, (await api(device3Page, "/me")).body).hasGrant).toBe(false);
-  await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await device3Page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(device3Page.getByRole("alert")).toContainText("この端末の鍵共有データがありません");
   await device3Page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
 
@@ -956,7 +956,7 @@ async function verifyInterruptedRecoveryAndReissue(params: {
     .toBe(true);
 
   await device3Page.getByRole("button", { name: "ロック", exact: true }).click();
-  await device3Page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await device3Page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(device3Page.getByLabel("ページタイトル")).toHaveValue("全端末喪失E2Eメモ");
   await device3Page.getByLabel("ページタイトル").fill("復旧後更新メモ");
   await expect(device3Page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(

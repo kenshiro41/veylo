@@ -115,7 +115,7 @@ async function acceptInvitation(page: Page, link: string) {
     await expect(
       page.getByText("保管庫を開くとワークスペースへの参加を確認できます。"),
     ).toBeVisible();
-    await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+    await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "ワークスペースへの招待" });
     await expect(dialog).toBeVisible();
     expect(requests.filter((request) => request.postData()?.includes(token))).toHaveLength(0);
@@ -220,7 +220,7 @@ async function revokeAndRenewWorkspaceInvitation({
   sharedId: string;
 }) {
   await page.goto(sharedURL);
-  await page.getByRole("button", { name: "パスキーで解除", exact: true }).click();
+  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
     "チームA",
   );
