@@ -141,7 +141,7 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 | -------- | ------------------------------ | ------------------------------------------------------------------ |
 | Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`  | 対象アカウントに限定した専用 API トークン（Workers CI Write のみ） |
 | Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID` | Cloudflare アカウント ID                                           |
-| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の script_tag（Worker 名ではなくタグ）             |
+| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の script_tag（Worker 名ではなくタグ）              |
 
 専用トークンには D1・Workers Scripts の編集権限を付与せず、既存デプロイ用トークンとも分離します。Worker タグは [Workers Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) と Cloudflare の本番設定で確認します。Worker 単位のビルド設定 API で Worker タグ・GitHub リポジトリ ID・所有者・名前・本番ブランチが main であることを照合し、production_settings の監視パスだけを更新します。
 

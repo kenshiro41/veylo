@@ -115,7 +115,10 @@ await test("refuses missing, unrelated or malformed production configurations", 
       ...configuration,
       git_repository: { ...configuration.git_repository, provider_account_name: "other" },
     },
-    { ...configuration, git_repository: { ...configuration.git_repository, provider_type: "gitlab" } },
+    {
+      ...configuration,
+      git_repository: { ...configuration.git_repository, provider_type: "gitlab" },
+    },
     { ...configuration, production_settings: null },
     { ...configuration, production_settings: { path_includes: null, path_excludes: [] } },
   ]) {
