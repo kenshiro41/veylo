@@ -45,6 +45,14 @@ export class VaultPages {
     this.runtime.pageDocuments.set(item.id, page);
     return true;
   }
+  private prepareSaveItem(item: Item, deleted: boolean, items: Item[]) {
+    const parsed = v.safeParse(itemSchema, structuredClone(item));
+    if (!parsed.success)
+      throw new Error(this.actions().errorMessage(new v.ValiError(parsed.issues)));
+    if (!deleted) assertParent(parsed.output, items);
+    return parsed.output;
+  }
+
   private saveItem = (
     item: Item,
     deleted: boolean,
@@ -52,26 +60,20 @@ export class VaultPages {
     mode: "edit" | "restore" = "edit",
   ) => {
     assertWorkspaceWritable();
-    let currentItem = item;
-    currentItem = structuredClone(currentItem);
     const state = useVault.getState();
-    if (state.uncachedPages.has(currentItem.id))
+    if (state.uncachedPages.has(item.id))
       return this.rejectBeforeWrite(
-        currentItem.id,
+        item.id,
         new Error("ページ本文を読み込んでから編集してください"),
       );
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
     if (!key || state.phase !== "open")
-      return this.rejectBeforeWrite(currentItem.id, new Error("保管庫はロックされています"));
+      return this.rejectBeforeWrite(item.id, new Error("保管庫はロックされています"));
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
-    const parsed = v.safeParse(itemSchema, currentItem);
-    if (!parsed.success)
-      throw new Error(this.actions().errorMessage(new v.ValiError(parsed.issues)));
-    currentItem = parsed.output;
-    if (!deleted) assertParent(currentItem, state.items);
+    const currentItem = this.prepareSaveItem(item, deleted, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
     const sequence = this.actions().markPageDirty(currentItem.id);
     const created = this.ensureNewPageDocument(currentItem, previous, deleted);
@@ -128,13 +130,31 @@ export class VaultPages {
     return write;
   };
   save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
-  restoreRevision = (item: Item) => {
+  restoreRevision = async (item: Item) => {
     assertWorkspaceWritable();
     const state = useVault.getState();
+    const { generation, accountGeneration, lockGeneration } = this.runtime;
     if (state.phase !== "open" || !state.items.some((page) => page.id === item.id))
       throw new Error("ページが見つかりません");
-    // Submit any debounced editor write before the full replacement enters the same queue.
+    // A destructive replacement must not erase an edit whose snapshot failed to persist.
     window.dispatchEvent(new Event("veylo:flush"));
+    let pendingWrites: Promise<void>;
+    do {
+      pendingWrites = this.runtime.writes;
+      await pendingWrites;
+    } while (pendingWrites !== this.runtime.writes);
+    this.assertWriteGeneration(generation, accountGeneration);
+    this.actions().assertNotLocked(lockGeneration);
+    assertWorkspaceWritable();
+    const current = useVault.getState();
+    if (
+      current.accountId !== state.accountId ||
+      current.workspaceId !== state.workspaceId ||
+      current.selected !== state.selected ||
+      !current.items.some((page) => page.id === item.id)
+    )
+      throw new Error("対象のページが変更されました");
+    this.actions().assertSaved();
     return this.saveItem(item, false, false, "restore");
   };
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {

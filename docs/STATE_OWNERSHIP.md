@@ -94,4 +94,4 @@
 bun run test apps/web/src/ui/workspaces/workspace-render.test.ts apps/web/src/ui/state-ownership.test.ts apps/web/src/ui/workspaces/workspace-settings.test.ts tests/vault-state-isolation.test.ts
 ```
 
-変更履歴からの復元は `VaultPages.restoreRevision` が担当する。既存の編集フラッシュで保留中の編集を先に書き込み列へ投入し、同じ列で選択版の全フィールドを現在の Y.Doc に適用して暗号化保存する。通常編集の差分適用とは区別し、表示ストアとの比較だけで復元対象フィールドを省略しない。
+変更履歴からの復元は `VaultPages.restoreRevision` が担当する。既存の編集フラッシュで保留中の編集を書き込み列へ投入し、先行書き込みの成功と未保存状態の解消を確認する。待機後に保管庫・アカウントの世代、対象ページおよび書き込み権限を再照合し、同じ列で選択版の全フィールドを現在の Y.Doc に適用して暗号化保存する。先行保存が失敗した場合は復元を中断し、既存の保存再試行経路で編集を保持する。通常編集の差分適用とは区別し、表示ストアとの比較だけで復元対象フィールドを省略しない。

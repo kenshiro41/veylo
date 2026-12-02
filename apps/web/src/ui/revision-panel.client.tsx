@@ -207,7 +207,7 @@ function HistoryDialog({
           <PagePreview key={model.selected.id} item={model.selected.item} />
           {model.restoreFailed && (
             <Notice variant="error">
-              復元できませんでした。内容を確認して再試行してください。
+              復元できませんでした。未保存の変更がある場合は、閉じて保存を再試行してください。
             </Notice>
           )}
           {model.busy && <output>復元しています…</output>}
