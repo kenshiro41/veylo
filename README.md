@@ -129,7 +129,27 @@ bun run deploy
 
 Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生成トークン使用時は **D1: Edit** を追加。ビルド用認証情報はランタイム Variables & Secrets に設定しない）。Bun バージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) · [ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
 
-設定後は `main` への push / マージで型チェック → lint → デプロイテスト → 実 workerd テスト → 本番ビルド → D1 移行 → 公開が自動実行されます（検証・ビルド失敗時は移行と公開を行わない）。Browser Mode テストは GitHub PR workflow、E2E・PWA・カバレッジ等は [docs/VERIFICATION.md](docs/VERIFICATION.md) に従い別途実行します。
+#### ビルド対象の変更パス
+
+本番ビルド設定の Build watch paths に [.github/cloudflare-build-watch.json](.github/cloudflare-build-watch.json) の `path_includes` / `path_excludes` を設定します。Cloudflare の `*` はディレクトリ区切りも含めて一致し、除外が優先されます。アプリ・共有パッケージ・SQL マイグレーション・依存・本番ビルドおよびデプロイの入力を監視します。テスト・専用 fixture / mock・Storybook・開発用 Wrangler 設定・Drizzle の移行メタデータ・ドキュメント・CI のみの変更は監視対象外です。公開用の静的アセットと SQL マイグレーションは監視対象に含めます。除外するファイル名規約はテスト専用とし、本番コードやビルド入力を追加・移動する場合は監視パスも確認します。
+
+監視パスの正本は上記 JSON です。GitHub Actions の [Cloudflare build watch paths](.github/workflows/cloudflare-build-watch.yml) が JSON・同期コード・Workflow の変更を `main` への push 時に同期します。Cloudflare のビルドとは独立しており、既存のビルド・デプロイコマンドは変更しません。
+
+初回のみ GitHub リポジトリの **Settings → Secrets and variables → Actions** で次を登録します。
+
+| 種別     | 名前                           | 値                                                      |
+| -------- | ------------------------------ | ------------------------------------------------------- |
+| Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`  | 対象アカウントに限定したユーザー所有の専用 API トークン |
+| Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID` | Cloudflare アカウント ID                                |
+| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の script_tag（Worker 名ではなくタグ）   |
+
+専用トークンは Cloudflare の [My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) で発行するユーザー所有の API トークンとします。Permissions は Account → Workers Builds Configuration → Edit（API 権限名 Workers CI Write）のみ、Account Resources は Worker が所属するアカウントに限定します。[Workers Builds API の認証要件](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#create-an-api-token) により、アカウント所有の API トークンは権限が正しくても Invalid token となります。既存デプロイ用トークンとは分離し、D1 や Workers Scripts の編集権限は付与しません。Worker タグの取得には Workers Scripts の Read 権限が必要ですが、タグを登録済みの同期処理には不要です。Worker 単位のビルド設定 API で Worker タグ・GitHub リポジトリ ID・所有者・名前・本番ブランチが main であることを照合し、production_settings の監視パスだけを更新します。
+
+登録後、GitHub の Actions → Cloudflare build watch paths → Run workflow で `main` を選択して初回同期します（`gh workflow run cloudflare-build-watch.yml --ref main` でも実行可能）。以降は JSON を `main` にマージすれば自動同期します。同期は直列化し、実行時の最新 `main` を取得して、変更がある場合だけ API で path_includes / path_excludes を更新し、再取得で照合します。認証情報が未登録の場合や API・対象照合に失敗した場合は Workflow が失敗します。原因を解消後、同じ `main` 限定の手動実行で復旧してください。PR の検証はモック API で行い、書き込み用トークンを使用しません。
+
+設定変更と同じ push に対する Cloudflare ビルド起動可否は、同期前の旧設定で判断される場合があります。手動ビルド、空の push、20 コミット以上または 3,000 ファイル以上を含む push など、[Cloudflare の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/) による例外ではビルドが起動します。
+
+設定後は監視対象を変更する `main` への push / マージで型チェック → lint → デプロイテスト → 実 workerd テスト → 本番ビルド → D1 移行 → 公開が自動実行されます（検証・ビルド失敗時は移行と公開を行わない）。Browser Mode テストは GitHub PR workflow、E2E・PWA・カバレッジ等は [docs/VERIFICATION.md](docs/VERIFICATION.md) に従い別途実行します。
 
 ### 同期基盤・マイグレーション上の運用事項
 

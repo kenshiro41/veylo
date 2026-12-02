@@ -5,6 +5,7 @@ import {
   registerFixtureHooks,
   origin,
   pageId,
+  ownerCredentialId,
   runtime,
   db,
   peerDevice,
@@ -145,6 +146,12 @@ test.each(["register", "login", "reauth"])(
       body: JSON.stringify(purpose === "register" ? { bundleId: crypto.randomUUID() } : {}),
     });
     expect(options.status).toBe(200);
+    if (purpose === "reauth") {
+      expect(await options.json()).toMatchObject({
+        allowCredentials: [{ id: ownerCredentialId, type: "public-key", transports: ["internal"] }],
+        userVerification: "required",
+      });
+    }
     const challenge = requireValue(options.headers.get("Set-Cookie")).split(";")[0];
     const init = {
       method: "POST",
