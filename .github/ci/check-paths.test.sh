@@ -27,6 +27,7 @@ compare() {
   git add -A
   git commit -qm change
   head=$(git rev-parse HEAD)
+  head_output=$(GITHUB_RUN_ATTEMPT=1 bash "$detector" "$base" "$head" head)
   git checkout -q --detach "$base"
   git merge -q --no-ff --no-edit "$head"
   output=$(GITHUB_RUN_ATTEMPT=1 bash "$detector" "$base" "$head")
@@ -42,6 +43,7 @@ check_path() {
   mkdir -p "$(dirname "$path")"
   echo changed > "$path"
   compare
+  expect "$head_output" static "$expected_static"
   expect "$output" static "$expected_static"
   expect "$output" runtime "$expected_runtime"
   expect "$output" deploy "$expected_deploy"
@@ -105,6 +107,20 @@ reset_case
 git rm -q apps/api/src/index.ts
 compare
 expect "$output" runtime true
+
+# The head detector uses the common ancestor, even if main advanced.
+reset_case
+echo main > apps/api/src/index.ts
+git commit -qam main
+advanced_base=$(git rev-parse HEAD)
+reset_case
+echo docs > docs/guide.md
+git commit -qam docs
+head=$(git rev-parse HEAD)
+expect "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" "$advanced_base" "$head" head)" static false
+expect "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head" head)" static true
+expect "$(GITHUB_RUN_ATTEMPT=2 bash "$detector" "$base" "$head" head)" static true
+expect "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" "$base" "$advanced_base" head)" static true
 
 # Comparison failure and explicit reruns must enable every check.
 for output in "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head")" \
