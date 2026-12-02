@@ -5,7 +5,7 @@ base=$1
 head=$2
 # Refuse to narrow checks when the event or comparison cannot be verified.
 all_checks() {
-  for check in static runtime deploy performance dependencies workflows browser; do
+  for check in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
     echo "$check=true"
   done
   exit 0
@@ -90,7 +90,7 @@ performance=$(changed scripts/performance package.json bun.lock bunfig.toml \
   ':(glob)**/package.json' tsconfig.json .oxlintrc.json .github/workflows/pr-tests.yml .github/actions .github/ci)
 dependencies=$(changed bun.lock bunfig.toml ':(glob)**/package.json' \
   .github/workflows/pr-tests.yml .github/workflows/dependency-audit.yml .github/actions .github/ci)
-workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci)
+workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci .circleci .semaphore)
 
 browser=$(changed tests/e2e tests/accessibility tests/visual tests/pwa tests/production \
   tests/fixtures/browser playwright.config.ts playwright.preview.config.ts package.json bun.lock bunfig.toml \
@@ -99,3 +99,52 @@ printf '%s\n' "browser=$browser"
 
 printf '%s\n' "static=$static" "runtime=$runtime" "deploy=$deploy" \
   "performance=$performance" "dependencies=$dependencies" "workflows=$workflows"
+
+# A narrow classification is allowed only for paths with an established
+# independent contract. Shared API/DB/crypto/UI code and unknown paths can
+# affect displayed data, errors or interaction and therefore enable all.
+external_scoped=(
+  ":(exclude,glob)tests/**/*.test.ts"
+  ":(exclude,glob)apps/**/src/**/*.test.ts"
+  ":(exclude,glob)packages/**/src/**/*.test.ts"
+  ":(exclude,glob)apps/web/src/**/*.css"
+  ":(exclude)apps/api/src/observability/log-failure.ts"
+  ":(exclude,glob)scripts/mutator/**"
+  ":(exclude)mutator.config.ts"
+  ":(exclude)mutator.accepted.json"
+  ":(exclude,glob)scripts/performance/**"
+  ":(exclude)scripts/deploy.ts"
+  ":(exclude)scripts/deploy.test.ts"
+  ":(exclude)scripts/deploy-config.ts"
+  ":(exclude)playwright.config.ts"
+)
+if [[ "$(changed . "${non_code[@]}" "${independent_tools[@]}" "${external_scoped[@]}")" == true ]] ||
+   ! git diff --quiet --no-renames --diff-filter=D "$base" HEAD --; then
+  for key in e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
+    echo "$key=true"
+  done
+  exit 0
+fi
+
+# Suite-specific paths select only that suite; shared Playwright fixtures
+# and base configuration select all five Playwright projects.
+browser_common=(playwright.config.ts tests/fixtures/browser ':(glob)apps/web/src/**/*.css')
+preview_common=("${browser_common[@]}" playwright.preview.config.ts)
+e2e=$(changed tests/e2e "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
+a11y=$(changed tests/accessibility "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
+visual=$(changed tests/visual "${preview_common[@]}" scripts/visual-rebaseline.ts ':(exclude,glob)**/*.test.ts')
+storybook=$(changed apps/web/storybook ':(glob)apps/web/src/**/*.css')
+pwa=$(changed tests/pwa "${preview_common[@]}" ':(exclude,glob)**/*.test.ts')
+preview=$(changed tests/production "${preview_common[@]}" scripts/measure-web-assets.ts \
+  scripts/deploy.ts scripts/deploy.test.ts scripts/deploy-config.ts ':(glob)packages/db/migrations/meta/**' \
+  ':(exclude,glob)tests/production/**/*.test.ts')
+coverage=$(changed ':(glob)apps/**/src/**/*.test.ts' ':(glob)packages/**/src/**/*.test.ts' \
+  ':(glob)tests/**/*.test.ts' apps/api/src/observability/log-failure.ts)
+mutation=$(changed ':(glob)apps/**/src/**/*.test.ts' ':(glob)packages/**/src/**/*.test.ts' \
+  ':(glob)tests/**/*.test.ts' apps/api/src/observability/log-failure.ts \
+  scripts/mutator mutator.config.ts mutator.accepted.json)
+perf=$(changed scripts/performance ':(glob)apps/web/src/**/*.css')
+code_analysis=$(changed knip.json .jscpd.json .jscpd-tests.json)
+printf '%s\n' "e2e=$e2e" "a11y=$a11y" "visual=$visual" "storybook=$storybook" \
+  "pwa=$pwa" "preview=$preview" "coverage=$coverage" "mutation=$mutation" \
+  "perf=$perf" "code_analysis=$code_analysis"
