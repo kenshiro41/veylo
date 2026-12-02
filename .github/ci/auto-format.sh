@@ -2,6 +2,19 @@
 set -euo pipefail
 
 case "$1" in
+  checkout-head)
+    workflow_sha=$2
+    head_sha=$3
+    [[ "$(git rev-parse HEAD)" == "$workflow_sha" ]]
+    # Keep the workflow's control scripts outside the head being formatted.
+    directory=$(mktemp -d "$RUNNER_TEMP/veylo-ci.XXXXXX")
+    for script in auto-format.sh check-paths.sh; do
+      git show "$workflow_sha:.github/ci/$script" > "$directory/$script"
+    done
+    git checkout --detach "$head_sha"
+    [[ "$(git rev-parse HEAD)" == "$head_sha" ]]
+    echo "directory=$directory" >> "$GITHUB_OUTPUT"
+    ;;
   prepare)
     expected_sha=$2
     static_changed=$3

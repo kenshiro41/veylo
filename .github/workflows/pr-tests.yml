@@ -29,16 +29,24 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Preserve CI scripts and check out PR head
+        id: control
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/ci/auto-format.sh checkout-head "$WORKFLOW_SHA" "$HEAD_SHA"
       - name: Detect changes on PR head
         id: changes
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" head >> "$GITHUB_OUTPUT"
+          CONTROL_DIR: ${{ steps.control.outputs.directory }}
+        run: bash "$CONTROL_DIR/check-paths.sh" "$BASE_SHA" "$HEAD_SHA" head >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
@@ -53,7 +61,8 @@ jobs:
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           STATIC_CHANGED: ${{ steps.changes.outputs.static }}
-        run: bash .github/ci/auto-format.sh prepare "$EXPECTED_SHA" "$STATIC_CHANGED"
+          CONTROL_DIR: ${{ steps.control.outputs.directory }}
+        run: bash "$CONTROL_DIR/auto-format.sh" prepare "$EXPECTED_SHA" "$STATIC_CHANGED"
       - name: Create formatter App token
         id: app-token
         if: steps.commit.outputs.changed == 'true' && vars.FORMAT_APP_CLIENT_ID != ''
@@ -70,9 +79,10 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           APP_TOKEN: ${{ steps.app-token.outputs.token != '' }}
+          CONTROL_DIR: ${{ steps.control.outputs.directory }}
         run: |
           gh auth setup-git
-          bash .github/ci/auto-format.sh push "$EXPECTED_SHA" "$HEAD_REF"
+          bash "$CONTROL_DIR/auto-format.sh" push "$EXPECTED_SHA" "$HEAD_REF"
           if [[ "$APP_TOKEN" != true ]]; then
             echo "::notice::Approve the new PR workflow run, or configure the formatter GitHub App for unattended CI."
           fi
