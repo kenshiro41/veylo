@@ -82,13 +82,19 @@ async function readCandidate(api: Api, number: number): Promise<Candidate | unde
   };
 }
 
-async function isCurrent(api: Api, candidate: Candidate): Promise<boolean> {
-  const actual = await readCandidate(api, candidate.number);
-  return !!actual && actual.head === candidate.head && actual.base === candidate.base && actual.merge === candidate.merge && actual.trusted === candidate.trusted && actual.release === candidate.release;
+// The label activates a profile; it is not part of the shared candidate identity.
+function sameCandidate(actual: Candidate | undefined, expected: Candidate): actual is Candidate {
+  return !!actual && actual.number === expected.number && actual.head === expected.head && actual.base === expected.base && actual.merge === expected.merge && actual.trusted === expected.trusted;
 }
 
-async function current(api: Api, candidate: Candidate): Promise<void> {
-  requireCondition(await isCurrent(api, candidate), "Candidate changed");
+function profileActive(candidate: Candidate, profile: Profile): boolean {
+  return profile === "external" || candidate.release;
+}
+
+async function current(api: Api, candidate: Candidate): Promise<Candidate> {
+  const actual = await readCandidate(api, candidate.number);
+  requireCondition(sameCandidate(actual, candidate), "Candidate changed");
+  return actual;
 }
 
 async function independent(tasks: (() => Promise<void>)[]): Promise<void> {
@@ -214,9 +220,9 @@ async function plan(api: Api, candidate: Candidate, profile: Profile, provider: 
 
 // Only a completed launch attempt can be ambiguous. A known-unsent attempt
 // retains its original deadline on retryable preflight errors.
-type LaunchReadiness = "ready" | "expired" | "superseded" | "native-changed" | "read-unavailable";
+type LaunchReadiness = "ready" | "expired" | "superseded" | "profile-inactive" | "native-changed" | "read-unavailable";
 
-async function launchReadiness(api: Api, candidate: Candidate, deadline: number, native?: Run): Promise<LaunchReadiness> {
+async function launchReadiness(api: Api, candidate: Candidate, deadline: number, profile: Profile, native?: Run): Promise<LaunchReadiness> {
   if (api.now() > deadline) return "expired";
   let nativeCurrent = true;
   if (native) {
@@ -225,9 +231,10 @@ async function launchReadiness(api: Api, candidate: Candidate, deadline: number,
   }
   // Candidate read is the last awaited operation before dispatch. Even if
   // the native run disappeared, distinguish a superseded candidate.
-  const unchanged = await isCurrent(api, candidate);
+  const actual = await readCandidate(api, candidate.number);
   if (api.now() > deadline) return "expired";
-  if (!unchanged) return "superseded";
+  if (!sameCandidate(actual, candidate)) return "superseded";
+  if (!profileActive(actual, profile)) return "profile-inactive";
   return nativeCurrent ? "ready" : "native-changed";
 }
 
@@ -240,8 +247,8 @@ async function rejectUnsent(api: Api, candidate: Candidate, name: string, deadli
     await publish(api, candidate.merge, name, "failure", "Candidate changed before dispatch");
     throw new Error("Candidate changed before dispatch");
   }
-  // Native rerun or transient read failure: the POST was not sent, so this
-  // provider may recover on the next successful native notification.
+  // A disabled release profile, native rerun or transient read failure is
+  // known-unsent. Re-enabling the profile may recover within the same deadline.
   await publish(api, candidate.merge, name, "pending", "Awaiting dispatch " + deadline);
   throw new Error("Dispatch not sent; recheck intent and candidate evidence");
 }
@@ -249,7 +256,7 @@ async function rejectUnsent(api: Api, candidate: Candidate, name: string, deadli
 async function dispatch(api: Api, project: string, candidate: Candidate, native: Run, provider: Provider, deadline: number, selection: Set<string>): Promise<void> {
   const name = context(native.profile, provider);
   const requested = keys[provider].filter((key) => selection.has(key));
-  const initial = await launchReadiness(api, candidate, deadline);
+  const initial = await launchReadiness(api, candidate, deadline, native.profile);
   if (initial !== "ready") await rejectUnsent(api, candidate, name, deadline, initial);
   if (!requested.length) {
     await publish(api, candidate.merge, name, "success", noChecks);
@@ -265,14 +272,14 @@ async function dispatch(api: Api, project: string, candidate: Candidate, native:
   const launch = provider === "circleci"
     ? prepareCircle(api, candidate, requested)
     : await prepareSemaphore(api, project, candidate.merge, requested, candidate);
-  const prepared = await launchReadiness(api, candidate, deadline, native);
+  const prepared = await launchReadiness(api, candidate, deadline, native.profile, native);
   if (prepared !== "ready") await rejectUnsent(api, candidate, name, deadline, prepared);
 
   // No execution POST is allowed until the intent write succeeds.
   let readiness: LaunchReadiness;
   try {
     await publish(api, candidate.merge, name, "pending", "Dispatching");
-    readiness = await launchReadiness(api, candidate, deadline, native);
+    readiness = await launchReadiness(api, candidate, deadline, native.profile, native);
   } catch {
     // Even if the intent write committed before its response was lost,
     // this invocation has not invoked the execution POST. Restore the
@@ -311,9 +318,9 @@ async function recordNative(api: Api, candidate: Candidate, run: Run, result: Ve
   const description = "GitHub " + run.id + "." + run.attempt + " " + result;
   const name = nativeContext(run.profile);
   const previous = await latest(api, candidate.merge, name);
-  await current(api, candidate);
   const newest = await latestRun(api, candidate, run.profile);
   if (!newest || !sameRun(newest, run) || newest.status !== run.status || newest.conclusion !== run.conclusion || newest.title !== run.title) return false;
+  if (!profileActive(await current(api, candidate), run.profile)) return false;
   if (previous?.state !== result || previous.description !== description) {
     await publish(api, candidate.merge, name, result, description);
   }
@@ -321,12 +328,12 @@ async function recordNative(api: Api, candidate: Candidate, run: Run, result: Ve
 }
 
 async function handleRun(api: Api, project: string, candidate: Candidate, eventRun: Run): Promise<void> {
-  if (!matches(eventRun, candidate) || (eventRun.profile === "release" && !candidate.release)) return;
+  if (!matches(eventRun, candidate)) return;
   const live = runInfo(await api.github("actions/runs/" + eventRun.id));
   if (!sameRun(live, eventRun) || !matches(live, candidate)) return;
   const newest = await latestRun(api, candidate, live.profile);
   if (!newest || !sameRun(newest, live)) return;
-  await current(api, candidate);
+  if (!profileActive(await current(api, candidate), live.profile)) return;
   if (candidate.trusted) {
     const previous = await latest(api, candidate.head, tracker(candidate.number));
     if (previous?.description !== candidate.merge) {
@@ -382,12 +389,12 @@ async function retry(api: Api, candidate: Candidate, request: string): Promise<P
   requireCondition(match && match[3] === candidate.merge, "Invalid retry candidate");
   const profile: Profile = match[1] === "release" ? "release" : "external";
   const provider: Provider = match[2] === "circleci" ? "circleci" : "semaphore";
-  requireCondition(profile !== "release" || candidate.release, "Release profile not active");
+  requireCondition(profileActive(await current(api, candidate), profile), "Release profile not active");
   const name = context(profile, provider);
   const status = await latest(api, candidate.merge, name);
   requireCondition(status && String(status.id) === match[4] && status.state !== "pending", "Stale or nonterminal retry");
   // The operator must confirm any possibly started execution has ended.
-  await current(api, candidate);
+  requireCondition(profileActive(await current(api, candidate), profile), "Release profile not active");
   await publish(api, candidate.merge, name, "pending", "Awaiting dispatch " + (api.now() + timeout));
   return profile;
 }
@@ -445,11 +452,14 @@ async function verifyGate(api: Api, candidate: Candidate, requireRelease: boolea
     }
     checked.push(run);
   }
-  await current(api, candidate);
   for (const run of checked) {
     const newest = await latestRun(api, candidate, run.profile);
     requireCondition(newest && sameRun(newest, run) && newest.status === "completed" && newest.conclusion === "success", "Native validation changed during verification");
   }
+  // Verification covers the active profile set, so a changed label requires
+  // a fresh verification, not invalidation of either profile's provider evidence.
+  const actual = await current(api, candidate);
+  requireCondition(actual.release === candidate.release && (!requireRelease || actual.release), "Release eligibility changed during verification");
   console.log("Verified candidate " + candidate.merge + " (point-in-time evidence; no merge authorization)");
 }
 
@@ -493,7 +503,9 @@ export async function runController(api: Api, project: string, argument: string,
       tasks.push(() => recover(api, project, candidate, profile));
     } else {
       tasks.push(() => recover(api, project, candidate, "external"));
-      if (candidate.release) tasks.push(() => recover(api, project, candidate, "release"));
+      tasks.push(async () => {
+        if (profileActive(await current(api, candidate), "release")) await recover(api, project, candidate, "release");
+      });
     }
   } else if (event === "workflow_run") {
     tasks.push(() => handleRun(api, project, candidate, runInfo(payload.workflow_run)));

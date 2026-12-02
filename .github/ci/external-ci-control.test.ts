@@ -587,7 +587,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
     assert.equal(f.launches.length, 0);
   });
 
-  for (const dimension of ["head", "base", "closed", "label"] as const) {
+  for (const dimension of ["head", "base", "closed", "trust"] as const) {
     test(provider + ": " + dimension + " changed during intent save prevents old candidate POST", async () => {
       const f = fixture();
       f.setSelection(provider === "circleci" ? "e2e" : "coverage");
@@ -596,7 +596,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
         if (dimension === "head") f.setCandidate("d".repeat(40), base, "e".repeat(40));
         else if (dimension === "base") f.setCandidate("d".repeat(40), "f".repeat(40), head);
         else if (dimension === "closed") f.setClosed();
-        else f.setRelease(true);
+        else f.setTrusted(false);
       });
       await assert.rejects(f.run());
       assert.equal(f.launches.length, 0);
@@ -734,4 +734,109 @@ test("failed restoration after lost intent response remains fail-closed", async 
   f.setFailUnsentRestore(false);
   await assert.rejects(f.run());
   assert.equal(f.launches.length, 1);
+});
+
+
+for (const provider of ["circleci", "semaphore"] as const) {
+  for (const initiallyLabeled of [false, true]) {
+    test(provider + ": ordinary PR launch is independent of " + (initiallyLabeled ? "removing" : "adding") + " release label during intent save", async () => {
+      const f = fixture();
+      f.setRelease(initiallyLabeled);
+      f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+      const native = f.makeRun();
+      f.setRuns(native);
+      f.onIntent((actual) => {
+        if (actual === provider) f.setRelease(!initiallyLabeled);
+      });
+      await f.run("workflow_run", { workflow_run: native });
+      assert.deepEqual(f.launches.map((entry) => entry.provider), [provider]);
+      const result = f.status(context("external", provider));
+      assert.equal(result?.state, "success");
+      assert.equal(f.status(externalNative)?.state, "success");
+      f.onIntent();
+      await f.run("workflow_run", { workflow_run: native });
+      assert.deepEqual(f.status(context("external", provider)), result);
+      assert.equal(f.launches.length, 1);
+    });
+  }
+  test(provider + ": release label removed during intent save defers only release launch", async () => {
+    const f = fixture();
+    const pr = f.makeRun();
+    f.setRuns(pr);
+    await f.run("workflow_run", { workflow_run: pr });
+    const prCircle = f.status(externalCircle);
+    const prSemaphore = f.status(externalSemaphore);
+    f.setRelease(true);
+    const release = f.makeRun("release", 20);
+    f.setRuns(pr, release);
+    f.onIntent((actual) => {
+      if (actual === provider) f.setRelease(false);
+    });
+    await assert.rejects(f.run("workflow_run", { workflow_run: release }));
+    assert.equal(f.launches.length, provider === "circleci" ? 2 : 3);
+    assert.equal(f.status(context("release", provider))?.state, "pending");
+    assert.equal(f.status(context("release", provider))?.description, "Awaiting dispatch " + (epoch + 7200));
+    assert.deepEqual(f.status(externalCircle), prCircle);
+    assert.deepEqual(f.status(externalSemaphore), prSemaphore);
+    await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: true, verify_release: true } }));
+    f.onIntent();
+    await f.run("workflow_run", { workflow_run: release });
+    assert.equal(f.launches.length, provider === "circleci" ? 2 : 3);
+    f.setRelease(true);
+    const nextRelease = f.makeRun("release", 21);
+    f.setRuns(pr, nextRelease);
+    await f.run("workflow_run", { workflow_run: nextRelease });
+    assert.equal(f.launches.length, 4);
+    assert.deepEqual(f.status(externalCircle), prCircle);
+    assert.deepEqual(f.status(externalSemaphore), prSemaphore);
+    for (const item of ["circleci", "semaphore"] as const) {
+      assert.equal(f.status(context("release", item))?.state, "success");
+    }
+    await f.run("workflow_dispatch", { inputs: { verify_only: true, verify_release: true } });
+  });
+}
+
+for (const initiallyLabeled of [false, true]) {
+  test("ordinary Semaphore launch is independent of release label change during YAML validation", async () => {
+    const f = fixture();
+    f.setRelease(initiallyLabeled);
+    f.setSelection("coverage");
+    const native = f.makeRun();
+    f.setRuns(native);
+    f.onYaml(() => f.setRelease(!initiallyLabeled));
+    await f.run("workflow_run", { workflow_run: native });
+    assert.equal(f.launches.length, 1);
+    assert.equal(f.status(externalSemaphore)?.state, "success");
+  });
+}
+
+test("release label removed during YAML validation blocks only release Semaphore execution", async () => {
+  const f = fixture();
+  f.setRelease(true);
+  const pr = f.makeRun();
+  const release = f.makeRun("release", 20);
+  f.setRuns(pr, release);
+  await f.run("workflow_run", { workflow_run: pr });
+  const normal = f.status(externalSemaphore);
+  f.onYaml(() => f.setRelease(false));
+  await assert.rejects(f.run("workflow_run", { workflow_run: release }));
+  assert.equal(f.launches.length, 3);
+  assert.equal(f.status(context("release", "semaphore"))?.description, "Awaiting dispatch " + (epoch + 7200));
+  assert.deepEqual(f.status(externalSemaphore), normal);
+});
+
+test("publication verification rechecks release eligibility after reading all evidence", async () => {
+  const f = fixture();
+  f.setRelease(true);
+  f.setRuns(f.makeRun(), f.makeRun("release", 20));
+  await f.run();
+  let reads = 0;
+  f.onPull(() => {
+    if (++reads === 2) f.setRelease(false);
+  });
+  await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: true, verify_release: true } }));
+  f.onPull();
+  assert.equal(f.status(context("release", "circleci"))?.state, "success");
+  await f.run("workflow_dispatch", { inputs: { verify_only: true } });
+  assert.equal(f.launches.length, 4);
 });
