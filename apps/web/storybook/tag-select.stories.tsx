@@ -55,5 +55,15 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
+export const LongOptions: Story = {
+  args: {
+    options: [
+      "仕事",
+      "長い日本語のタグ名でも折り返して全文を確認できる検証用ラベル・設計見直し",
+      "長い日本語のタグ名でも折り返して全文を確認できる検証用ラベル・実装確認",
+    ],
+    value: ["長い日本語のタグ名でも折り返して全文を確認できる検証用ラベル・設計見直し"],
+  },
+};
 export const Empty: Story = { args: { options: [], value: [] } };
 export const Disabled: Story = { args: { disabled: true } };

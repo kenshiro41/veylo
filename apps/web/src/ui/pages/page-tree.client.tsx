@@ -315,7 +315,7 @@ export function PageTree(props: PageTreeProps) {
                 </span>
                 {item.favorite && (
                   <span className={styles.favoriteIcon} aria-hidden="true">
-                    <Icon name="star" size={12} />
+                    <Icon name="star" size={14} />
                   </span>
                 )}
               </button>
@@ -328,7 +328,7 @@ export function PageTree(props: PageTreeProps) {
                   aria-expanded={expanded}
                   onClick={toggle}
                 >
-                  <Icon name="chevron" size={12} />
+                  <Icon name="chevron" size={14} />
                 </button>
               )}
             </div>

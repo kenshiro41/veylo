@@ -18,8 +18,8 @@
 .iconButton {
   font-size: 2rem;
   line-height: 1;
-  width: 44px;
-  height: 44px;
+  width: var(--control-touch);
+  height: var(--control-touch);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -37,17 +37,7 @@
 .actions {
   display: flex;
   align-items: center;
-  gap: 2px;
-}
-
-.actions .actionButton {
-  width: 32px;
-  height: 32px;
-}
-
-.actions .actionButton svg {
-  width: 15px;
-  height: 15px;
+  gap: var(--space-0-5);
 }
 
 .title {
@@ -74,17 +64,24 @@
   grid-template-columns: 88px minmax(0, 1fr);
   align-items: center;
   gap: var(--space-3);
-  min-height: 36px;
+  min-height: var(--control-row);
   font-size: var(--text-sm);
 }
 
 .propertyLabel {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   color: var(--muted);
   font-size: var(--text-sm);
   flex-shrink: 0;
+}
+
+.propertyGlyph {
+  width: var(--icon-sm);
+  text-align: center;
+  flex-shrink: 0;
+  color: var(--faint);
 }
 
 .tagsSelect {
@@ -189,13 +186,8 @@
 }
 
 @media (pointer: coarse) {
-  .actions .actionButton {
-    width: 44px;
-    height: 44px;
-  }
-
   .propertyRow {
-    min-height: 44px;
+    min-height: var(--control-touch);
   }
 }
 

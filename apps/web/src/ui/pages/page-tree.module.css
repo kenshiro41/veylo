@@ -1,20 +1,20 @@
 .tree {
   --tree-indent: 16px;
   --tree-toggle-width: 20px;
-  --tree-toggle-offset: 2px;
+  --tree-toggle-offset: 4px;
   --tree-min-content-width: 88px;
   --tree-guide-offset: calc(var(--tree-toggle-offset) + var(--tree-toggle-width) / 2);
   container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
-  gap: 1px;
+  gap: var(--space-0-5);
 }
 
 .rows {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-0-5);
 }
 
 .entry {
@@ -45,13 +45,17 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 5px var(--space-2) 5px
-    calc(var(--tree-toggle-offset) + var(--tree-toggle-width) + 2px + var(--tree-depth-offset));
+  padding: var(--space-1) var(--space-2) var(--space-1)
+    calc(
+      var(--tree-toggle-offset) + var(--tree-toggle-width) + var(--space-0-5) +
+        var(--tree-depth-offset)
+    );
   width: 100%;
-  min-height: 30px;
+  min-height: var(--control-row);
   border-radius: var(--radius-sm);
   text-align: left;
   font-size: var(--text-sm);
+  line-height: 1.35;
   color: var(--muted);
 }
 
@@ -85,7 +89,7 @@
 
 .icon {
   font-size: var(--text-sm);
-  width: 18px;
+  width: var(--icon-md);
   text-align: center;
   flex-shrink: 0;
   line-height: 1;
@@ -134,11 +138,11 @@
 @media (pointer: coarse) {
   .tree {
     --tree-indent: 12px;
-    --tree-toggle-width: 44px;
+    --tree-toggle-width: var(--control-touch);
   }
 
   .link {
-    min-height: 44px;
+    min-height: var(--control-touch);
   }
 }
 
@@ -149,13 +153,15 @@
   min-width: 0;
   border: 0;
   margin: 0;
-  padding: var(--space-1) 0;
+  padding: var(--space-1) var(--space-2) var(--space-2);
 }
 
 .orderControls legend {
   font-size: var(--text-xs);
+  line-height: 1.3;
   color: var(--muted);
   padding: 0;
+  margin-bottom: var(--space-1);
 }
 
 .orderControls button[aria-disabled="true"] {

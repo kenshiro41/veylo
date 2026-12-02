@@ -11,7 +11,7 @@ import {
 export const VIRTUALIZE_THRESHOLD = 100;
 const OVERSCAN = 15;
 const WINDOW_STEP = 5;
-const DEFAULT_ROW_PITCH = 31;
+const DEFAULT_ROW_PITCH = 34;
 const INITIAL_WINDOW_COUNT = 60;
 
 type WindowState = {

@@ -84,7 +84,7 @@ export default function Workspace({ dark, toggleDark, panel, navigationFocus }: 
     <DialogDisclosure
       store={store}
       ref={navigationFocus}
-      render={<IconButton name="menu" label="メニュー" />}
+      render={<IconButton name="menu" size="row" label="メニュー" />}
     />
   );
   return (
@@ -123,7 +123,7 @@ export default function Workspace({ dark, toggleDark, panel, navigationFocus }: 
               {compact && (
                 <DialogDismiss
                   ref={closeButton}
-                  render={<IconButton name="close" label="メニューを閉じる" />}
+                  render={<IconButton name="close" size="row" label="メニューを閉じる" />}
                 />
               )}
             </Sidebar>
@@ -175,6 +175,7 @@ function WorkspaceDocument({
           {menuTrigger}
           <IconTooltip
             name="lock"
+            size="row"
             label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
           />
           <PageBreadcrumbs choose={choose} />

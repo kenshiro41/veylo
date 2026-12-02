@@ -1,18 +1,40 @@
 .iconButton {
-  width: 36px;
-  height: 36px;
+  width: var(--control-md);
+  height: var(--control-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   flex-shrink: 0;
   color: var(--muted);
 }
 
-.iconButton:hover,
-.iconButton.active {
+.iconButton[data-size="row"] {
+  width: var(--control-row);
+  height: var(--control-row);
+  border-radius: var(--radius-sm);
+}
+
+.iconButton[data-size="sm"] {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-sm);
+}
+
+.iconButton:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.iconButton.active,
+.iconButton.active:hover:not(:disabled) {
   background: var(--wash);
   color: var(--accent);
+}
+
+.iconButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .iconButton.active svg {
@@ -20,8 +42,10 @@
 }
 
 @media (pointer: coarse) {
-  .iconButton {
-    width: 44px;
-    height: 44px;
+  .iconButton,
+  .iconButton[data-size="row"],
+  .iconButton[data-size="sm"] {
+    width: var(--control-touch);
+    height: var(--control-touch);
   }
 }

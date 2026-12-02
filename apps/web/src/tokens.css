@@ -4,6 +4,7 @@
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
+  --space-0-5: 2px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -11,6 +12,12 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
+  --control-sm: 28px;
+  --control-row: 32px;
+  --control-md: 36px;
+  --control-touch: 44px;
+  --icon-sm: 14px;
+  --icon-md: 16px;
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;

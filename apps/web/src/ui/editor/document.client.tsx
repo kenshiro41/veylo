@@ -95,7 +95,7 @@ export default function Document({
       )}
       {readOnly && (
         <div className={styles.footer}>
-          <Icon name="lock" size={12} />
+          <Icon name="lock" size={14} />
           <span>閲覧のみ</span>
         </div>
       )}
@@ -125,22 +125,15 @@ function DocumentActions({
       {!readOnly && (
         <IconButton
           name="star"
+          size="row"
           label="お気に入りに切り替え"
           active={item.favorite}
           aria-pressed={item.favorite}
-          className={styles.actionButton}
           onClick={favorite}
         />
       )}
-      <IconButton
-        name="history"
-        label="変更履歴"
-        className={styles.actionButton}
-        onClick={history}
-      />
-      {!readOnly && (
-        <IconButton name="trash" label="削除" className={styles.actionButton} onClick={remove} />
-      )}
+      <IconButton name="history" size="row" label="変更履歴" onClick={history} />
+      {!readOnly && <IconButton name="trash" size="row" label="削除" onClick={remove} />}
     </div>
   );
 }
@@ -192,7 +185,10 @@ function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
   return (
     <div className={styles.propertyRow} data-testid="property-row">
       <span className={styles.propertyLabel} data-testid="property-label">
-        # タグ
+        <span className={styles.propertyGlyph} aria-hidden="true">
+          #
+        </span>
+        タグ
       </span>
       <TagSelect
         key={itemId}
@@ -257,7 +253,7 @@ function PageParent({
   return (
     <div className={styles.propertyRow} data-testid="property-row">
       <span className={styles.propertyLabel} data-testid="property-label">
-        <Icon name="note" size={13} />
+        <Icon name="note" size={14} />
         親ページ
       </span>
       <SearchSelect

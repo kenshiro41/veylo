@@ -26,7 +26,7 @@ const paths: Record<string, string> = {
 };
 export function Icon({
   name,
-  size = 18,
+  size = 16,
   style,
 }: {
   name: string;

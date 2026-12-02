@@ -90,7 +90,7 @@ function SidebarNav({
         aria-pressed={!favorites}
         onClick={showAll}
       >
-        <Icon name="note" size={15} />
+        <Icon name="note" />
         <span>すべてのメモ</span>
         <PageCount />
       </button>
@@ -100,7 +100,7 @@ function SidebarNav({
         aria-pressed={favorites}
         onClick={toggleFavorites}
       >
-        <Icon name="star" size={15} />
+        <Icon name="star" />
         <span>お気に入り</span>
       </button>
     </nav>
@@ -120,24 +120,18 @@ function SidebarPageHeading({
   return (
     <div className={styles.sectionHeader} data-testid="sidebar-section-title">
       {favorites ? (
-        <span>お気に入り</span>
+        <span className={styles.sectionLabel}>お気に入り</span>
       ) : (
-        <IconTooltip name="lock" label={shared ? "ワークスペースの参加者に共有" : "プライベート"} />
+        <IconTooltip
+          name="lock"
+          size="sm"
+          label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
+        />
       )}
       {!readOnly && (
         <div className={styles.sectionActions}>
-          <IconButton
-            name="download"
-            label="Notionからインポート"
-            className={styles.sectionActionButton}
-            onClick={openImport}
-          />
-          <IconButton
-            name="plus"
-            label="ページを追加"
-            className={styles.sectionActionButton}
-            onClick={createPage}
-          />
+          <IconButton name="download" size="sm" label="Notionからインポート" onClick={openImport} />
+          <IconButton name="plus" size="sm" label="ページを追加" onClick={createPage} />
         </div>
       )}
     </div>
@@ -193,7 +187,7 @@ function Sidebar({
         />
         {!readOnly && (
           <button type="button" className={styles.newPage} onClick={createPage}>
-            <Icon name="plus" size={15} />
+            <Icon name="plus" />
             新しいページ
           </button>
         )}
@@ -288,7 +282,12 @@ function WorkspacePicker({
         searchLabel="ワークスペースを検索"
         onChange={changeWorkspace}
       />
-      <IconButton name="settings" label="ワークスペースの設定" onClick={openWorkspaces} />
+      <IconButton
+        name="settings"
+        size="row"
+        label="ワークスペースの設定"
+        onClick={openWorkspaces}
+      />
       {children}
     </div>
   );
@@ -308,7 +307,7 @@ function SidebarHeader({
     <div className={styles.header} data-testid="sidebar-header">
       <WorkspacePicker openWorkspaces={openWorkspaces}>{children}</WorkspacePicker>
       <label className={styles.search} data-testid="sidebar-search">
-        <Icon name="search" size={15} />
+        <Icon name="search" />
         <input
           aria-label="ページを検索"
           value={query}
@@ -340,16 +339,21 @@ function SidebarFooter({
         className={styles.footerAction}
         onClick={openSettings}
       >
-        <Icon name="settings" size={15} />
+        <Icon name="settings" />
         設定とセキュリティ
       </button>
       <div className={styles.footerActions}>
         <button type="button" className={styles.footerAction} onClick={lock}>
-          <Icon name="lock" size={15} />
+          <Icon name="lock" />
           ロック
         </button>
         {resizeControl}
-        <IconButton name={dark ? "sun" : "moon"} label="テーマ切り替え" onClick={toggleDark} />
+        <IconButton
+          name={dark ? "sun" : "moon"}
+          size="row"
+          label="テーマ切り替え"
+          onClick={toggleDark}
+        />
       </div>
       <div className={styles.foot}>
         <CloudStatus />

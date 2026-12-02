@@ -54,7 +54,9 @@ export function SidebarWidthControl({
   if (compact) return null;
   return (
     <PopoverProvider placement="top-start">
-      <PopoverDisclosure render={<IconButton name="settings" label="サイドバー幅を調整" />} />
+      <PopoverDisclosure
+        render={<IconButton name="settings" size="row" label="サイドバー幅を調整" />}
+      />
       <Popover
         aria-label="サイドバー幅を調整"
         className={styles.widthPopup}

@@ -80,7 +80,9 @@ function SelectResults({
         onCompositionEnd={endComposition}
         onBlur={endComposition}
       />
-      <ComboboxList aria-label={label}>{children}</ComboboxList>
+      <ComboboxList aria-label={label} className={styles.list}>
+        {children}
+      </ComboboxList>
       <output className={styles.empty} aria-label="検索結果">
         {composing ? "" : empty}
       </output>
@@ -125,7 +127,7 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
           disabled={props.disabled}
         >
           <span className={styles.selectText}>{selectedLabel}</span>
-          <Icon name="chevron" size={13} />
+          <Icon name="chevron" size={14} />
         </ComboboxSelect>
         <SelectResults
           label={props.label}
@@ -157,7 +159,7 @@ export function TagSelect(props: TagProps) {
           disabled={props.disabled}
         >
           <span className={styles.selectText}>{selectedText}</span>
-          <Icon name="chevron" size={13} />
+          <Icon name="chevron" size={14} />
         </ComboboxSelect>
         <SelectResults
           label={props.label}

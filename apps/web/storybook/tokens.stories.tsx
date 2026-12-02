@@ -17,7 +17,18 @@ const colors = [
   "hover",
 ];
 const typography = ["text-xs", "text-sm", "text-base"];
-const spacing = ["space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7"];
+const spacing = [
+  "space-0-5",
+  "space-1",
+  "space-2",
+  "space-3",
+  "space-4",
+  "space-5",
+  "space-6",
+  "space-7",
+];
+const controls = ["control-sm", "control-row", "control-md", "control-touch"];
+const icons = ["icon-sm", "icon-md"];
 const radii = ["radius-sm", "radius-md", "radius-lg"];
 const varName = (name: string) => `var(--${name})`;
 const colorSamples = colors.map((name) => ({ name, style: { background: varName(name) } }));
@@ -25,6 +36,19 @@ const typographySamples = typography.map((name) => ({ name, style: { fontSize: v
 const spacingSamples = spacing.map((name) => ({
   name,
   style: { width: varName(name), height: "var(--space-5)", background: "var(--accent)" },
+}));
+const controlSamples = controls.map((name) => ({
+  name,
+  style: { height: varName(name), background: "var(--wash)", borderRadius: "var(--radius-sm)" },
+}));
+const iconSamples = icons.map((name) => ({
+  name,
+  style: {
+    width: varName(name),
+    height: varName(name),
+    background: "var(--accent)",
+    borderRadius: "var(--radius-sm)",
+  },
 }));
 const radiusSamples = radii.map((name) => ({
   name,
@@ -70,6 +94,32 @@ function Spacing() {
   );
 }
 
+function ControlSizes() {
+  return (
+    <ul className="token-grid">
+      {controlSamples.map(({ name, style }) => (
+        <li key={name} className="token-card">
+          <span style={style} />
+          <code>--{name}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function IconSizes() {
+  return (
+    <ul className="token-grid">
+      {iconSamples.map(({ name, style }) => (
+        <li key={name} className="token-card">
+          <span style={style} />
+          <code>--{name}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Radii() {
   return (
     <ul className="token-grid">
@@ -93,6 +143,10 @@ function Tokens() {
       <Typography />
       <h2>余白</h2>
       <Spacing />
+      <h2>操作サイズ</h2>
+      <ControlSizes />
+      <h2>アイコンサイズ</h2>
+      <IconSizes />
       <h2>角丸</h2>
       <Radii />
       <h2>境界線・フォーカス</h2>

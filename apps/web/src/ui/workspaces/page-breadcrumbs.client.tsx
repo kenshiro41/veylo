@@ -65,7 +65,7 @@ function usePathLayout(path: Crumb[]) {
 function Separator() {
   return (
     <span className={styles.separator} aria-hidden="true">
-      <Icon name="chevron" size={13} />
+      <Icon name="chevron" size={14} />
     </span>
   );
 }

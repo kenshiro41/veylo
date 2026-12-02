@@ -6,20 +6,29 @@ type IconButtonProps = Omit<ComponentProps<"button">, "children" | "type"> & {
   name: string;
   label: string;
   active?: boolean;
+  size?: "sm" | "row";
 };
 
-export function IconButton({ name, label, active = false, className, ...props }: IconButtonProps) {
+export function IconButton({
+  name,
+  label,
+  active = false,
+  size,
+  className,
+  ...props
+}: IconButtonProps) {
   return (
     <button
       {...props}
       type="button"
+      data-size={size}
       className={[styles.iconButton, active ? styles.active : "", className]
         .filter(Boolean)
         .join(" ")}
       aria-label={label}
       title={label}
     >
-      <Icon name={name} />
+      <Icon name={name} size={size === "sm" ? 14 : undefined} />
     </button>
   );
 }

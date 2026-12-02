@@ -410,3 +410,80 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
   expect(container.textContent).not.toContain("Edited Alpha");
   expect(sortedTags(useVault.getState().items)).toEqual([]);
 });
+
+it("keeps consistent control heights and avoids horizontal overflow on narrow sidebars with deep Japanese pages", async () => {
+  const deepItems: Item[] = [];
+  let parentId: string | null = null;
+  const longTitle =
+    "とても長い日本語のページタイトルで狭幅サイドバーでも横溢れせず全文へアクセスできること".repeat(
+      2,
+    );
+  for (let depth = 0; depth < 6; depth++) {
+    const item: Item = {
+      ...createItem(parentId),
+      title: depth === 5 ? longTitle : `階層ページ ${depth + 1} ${"詳細".repeat(8)}`,
+      order: 0,
+      tags: depth === 0 ? ["とても長い日本語のタグ名でも折り返して収まる確認用タグ"] : [],
+    };
+    deepItems.push(item);
+    parentId = item.id;
+  }
+  await seedUnlockedVault(deepItems);
+  flushSync(() =>
+    root.render(
+      createElement(
+        "div",
+        {
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            width: "200px",
+            height: "640px",
+          },
+        },
+        createElement(Sidebar, {
+          ...sidebarSlot,
+          choose: vi.fn(),
+          panel: vi.fn(),
+          dark: false,
+          toggleDark: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  await flushFrames();
+
+  const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
+  if (!scrollEl) throw new Error("sidebar-scroll missing");
+  expect(scrollEl.scrollWidth).toBeLessThanOrEqual(scrollEl.clientWidth + 1);
+
+  const sectionLock = page.getByRole("button", { name: "プライベート", exact: true });
+  const importButton = page.getByRole("button", { name: "Notionからインポート", exact: true });
+  const addButton = page.getByRole("button", { name: "ページを追加", exact: true });
+  for (const locator of [sectionLock, importButton, addButton]) {
+    expect(locator.element().getBoundingClientRect().height).toBe(28);
+  }
+
+  const allNotes = page.getByRole("button", { name: /すべてのメモ/ });
+  const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
+  const newPage = page.getByRole("button", { name: "新しいページ", exact: true });
+  const settings = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+  const lock = page.getByRole("button", { name: "ロック", exact: true });
+  for (const locator of [allNotes, favorites, newPage, settings, lock]) {
+    expect(locator.element().getBoundingClientRect().height).toBe(32);
+  }
+
+  const pageLinks = container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
+  expect(pageLinks.length).toBe(6);
+  for (const link of pageLinks) {
+    expect(link.getBoundingClientRect().height).toBe(32);
+    expect(link.scrollWidth).toBeLessThanOrEqual(link.clientWidth + 1);
+  }
+  const deepest = pageLinks[5];
+  expect(deepest.textContent).toContain(longTitle);
+  expect(deepest.title).toContain(longTitle);
+
+  const tagsEl = container.querySelector<HTMLElement>('[data-testid="sidebar-tags"]');
+  if (!tagsEl) throw new Error("sidebar-tags missing");
+  expect(tagsEl.scrollWidth).toBeLessThanOrEqual(tagsEl.clientWidth + 1);
+});

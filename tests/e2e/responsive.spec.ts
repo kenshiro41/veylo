@@ -55,6 +55,21 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         await page.getByRole("button", { name: "メニュー", exact: true }).click();
       }
       await expect(page.locator('[data-testid="sidebar"]')).toBeVisible();
+      if (width === 390) {
+        const sidebar = page.locator('[data-testid="sidebar"]');
+        for (const locator of [
+          sidebar.getByRole("button", { name: /すべてのメモ/ }),
+          sidebar.getByRole("button", { name: "お気に入り", exact: true }),
+          sidebar.locator('[data-testid="page-link"]').first(),
+          sidebar.getByRole("button", { name: "新しいページ", exact: true }),
+          sidebar.getByRole("button", { name: "設定とセキュリティ", exact: true }),
+          sidebar.getByRole("button", { name: "ロック", exact: true }),
+          sidebar.getByRole("button", { name: "ページを追加", exact: true }),
+          sidebar.locator('[data-testid="sidebar-search"]'),
+        ]) {
+          expect(requireValue(await locator.boundingBox()).height).toBeGreaterThanOrEqual(44);
+        }
+      }
       await checkSettingsInShortViewport(page, width);
       if (width <= 960) await page.getByRole("button", { name: "メニュー", exact: true }).click();
       await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();

@@ -38,14 +38,14 @@
   align-items: center;
   justify-content: center;
   padding-inline: var(--space-1);
-  min-height: 36px;
+  min-height: var(--control-row);
   border-radius: var(--radius-sm);
   white-space: nowrap;
   color: var(--muted);
 }
 
 .overflow {
-  min-width: 36px;
+  min-width: var(--control-row);
 }
 
 .parent:hover,
@@ -102,20 +102,28 @@
   overflow: auto;
 }
 
+.popupList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
 .popupPage,
 .popupCurrent {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 36px;
+  min-height: var(--control-row);
+  line-height: 1.35;
   text-align: left;
   overflow-wrap: anywhere;
-  padding: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
 }
 
 .popupCurrent {
   font-weight: 500;
+  color: var(--accent);
   background: var(--wash);
 }
 
@@ -123,10 +131,10 @@
   .parent,
   .overflow,
   .popupPage {
-    min-height: 44px;
+    min-height: var(--control-touch);
   }
 
   .overflow {
-    min-width: 44px;
+    min-width: var(--control-touch);
   }
 }

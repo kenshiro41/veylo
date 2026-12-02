@@ -8,9 +8,13 @@
 }
 
 .tab {
-  font-size: 0.8125rem;
-  padding: var(--space-2) 10px;
-  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-row);
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
   color: var(--muted);
   line-height: 1.35;
 }
@@ -87,6 +91,12 @@
   }
 
   .tab {
-    min-height: 44px;
+    min-height: var(--control-touch);
+  }
+}
+
+@media (pointer: coarse) {
+  .tab {
+    min-height: var(--control-touch);
   }
 }

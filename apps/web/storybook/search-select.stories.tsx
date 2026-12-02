@@ -48,5 +48,21 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
+export const LongOptions: Story = {
+  args: {
+    options: [
+      { value: "short", label: "短い選択肢" },
+      {
+        value: "long-1",
+        label: "長い日本語の選択肢が狭いトリガーでも省略されず折り返して判別できる表示例・甲",
+      },
+      {
+        value: "long-2",
+        label: "長い日本語の選択肢が狭いトリガーでも省略されず折り返して判別できる表示例・乙",
+      },
+    ],
+    value: "long-1",
+  },
+};
 export const Empty: Story = { args: { options: [], value: "" } };
 export const Disabled: Story = { args: { disabled: true } };

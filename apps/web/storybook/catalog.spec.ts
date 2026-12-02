@@ -228,6 +228,27 @@ test("empty select exposes its initial empty result", async ({ page }) => {
 });
 
 for (const theme of ["light", "dark"] as const) {
+  test(`tokens catalog and icon button sizes render consistently: ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(storyUrl("foundations-tokens--catalog", theme));
+    await expect(page.getByRole("heading", { name: "操作サイズ" })).toBeVisible();
+    await checkAccessibility(page);
+
+    for (const [story, expected] of [
+      ["primitives-iconbutton--small", 28],
+      ["primitives-iconbutton--row", 32],
+      ["primitives-iconbutton--default", 36],
+    ] as const) {
+      await page.goto(storyUrl(story, theme));
+      const button = page.getByRole("button", { name: "お気に入り", exact: true });
+      await expect(button).toBeVisible();
+      const box = await button.boundingBox();
+      expect(box?.width).toBe(expected);
+      expect(box?.height).toBe(expected);
+      await checkAccessibility(page);
+    }
+  });
+
   test(`recovery key field preserves native input contracts: ${theme}`, async ({ page }) => {
     await page.goto(storyUrl("forms-recoverykeyfield--default", theme));
     const field = page.getByLabel("復旧キー", { exact: true });

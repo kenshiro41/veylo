@@ -12,6 +12,7 @@ import type * as Selectors from "@/ui/primitives/select.client";
 import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
+import css from "@/styles.css?inline";
 const { useVault } = VaultModule;
 const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
 vi.mock("@/application/vault.client", async (importOriginal) => {
@@ -60,9 +61,13 @@ vi.mock("@/ui/pages/sidebar.client", async (importOriginal) => {
     },
   };
 });
+let stylesheet: HTMLStyleElement;
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
+  stylesheet = document.createElement("style");
+  stylesheet.textContent = css;
+  document.head.append(stylesheet);
   useVault.reset();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -71,6 +76,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
+  stylesheet.remove();
   useVault.reset();
   vi.clearAllMocks();
 });
@@ -315,7 +321,7 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     await expect.element(rootButton).toHaveFocus();
     flushSync(() => useVault.setState({ items: chain }));
     await expect.element(rootButton).toHaveFocus();
-    await page.viewport(320, 844);
+    await page.viewport(420, 844);
     const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
     await expect.element(overflow).toBeVisible();
     await expect.element(rootButton).toBeVisible();

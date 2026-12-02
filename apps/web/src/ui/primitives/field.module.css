@@ -11,10 +11,10 @@
 .field select,
 .field textarea {
   background: var(--paper);
-  border: 1px solid var(--control-line);
-  border-radius: 7px;
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: var(--space-3);
-  min-height: 44px;
+  min-height: var(--control-touch);
   font-size: var(--text-base);
   color: var(--ink);
   width: 100%;

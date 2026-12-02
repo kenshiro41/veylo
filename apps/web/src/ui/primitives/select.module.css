@@ -4,8 +4,8 @@
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  min-height: 32px;
-  padding: 5px var(--space-2);
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
   border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-md);
   background: var(--paper);
@@ -13,6 +13,10 @@
   font-size: var(--text-sm);
   line-height: 1.35;
   text-align: start;
+}
+
+.selectTrigger svg {
+  color: var(--muted);
 }
 
 .selectTrigger:hover:not(:disabled) {
@@ -33,6 +37,9 @@
 
 .popup {
   z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   color: var(--ink);
   background: var(--paper);
   border: var(--border-width) solid var(--line);
@@ -46,11 +53,18 @@
   font-size: var(--text-sm);
 }
 
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
 .search {
   display: block;
   width: 100%;
-  min-height: 36px;
-  padding: var(--space-2);
+  height: var(--control-row);
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
   border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-sm);
   background: var(--canvas);
@@ -67,8 +81,8 @@
 .option {
   display: block;
   align-content: center;
-  min-height: 36px;
-  padding: var(--space-2);
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
   border: var(--border-width) solid transparent;
   border-radius: var(--radius-sm);
   line-height: 1.35;
@@ -85,6 +99,7 @@
 .option[aria-selected="true"] {
   color: var(--accent);
   background: var(--wash);
+  font-weight: 500;
 }
 
 .empty {
@@ -95,9 +110,13 @@
 
 @media (pointer: coarse) {
   .selectTrigger,
-  .option,
+  .option {
+    min-height: var(--control-touch);
+  }
+
   .search {
-    min-height: 44px;
+    height: var(--control-touch);
+    min-height: var(--control-touch);
   }
 }
 

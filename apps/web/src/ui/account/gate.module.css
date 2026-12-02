@@ -147,7 +147,7 @@
 
 @media (pointer: coarse) {
   .textAction {
-    min-height: 44px;
+    min-height: var(--control-touch);
     display: inline-flex;
     align-items: center;
   }

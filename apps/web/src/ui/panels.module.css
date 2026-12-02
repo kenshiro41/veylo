@@ -133,6 +133,7 @@
 
 .historyRow button[aria-pressed="true"] {
   border-color: var(--accent);
+  background: var(--wash);
   color: var(--accent);
 }
 

@@ -13,8 +13,8 @@
 }
 
 .icon {
-  width: 32px;
-  height: 32px;
+  width: var(--control-row);
+  height: var(--control-row);
   flex-shrink: 0;
   display: grid;
   place-items: center;
@@ -97,7 +97,7 @@
   border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-md);
   background: var(--canvas);
-  min-height: 44px;
+  min-height: var(--control-touch);
 }
 
 .pendingOption:hover {
@@ -164,6 +164,6 @@
 
 @media (pointer: coarse) {
   .checkbox {
-    min-height: 44px;
+    min-height: var(--control-touch);
   }
 }

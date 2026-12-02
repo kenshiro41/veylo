@@ -1255,7 +1255,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  height: 36px;
+  height: var(--control-row);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
@@ -1301,8 +1301,8 @@
 
 .root :global(.bn-panel .bn-text-input) {
   width: 100%;
-  min-height: 36px;
-  padding: var(--space-2);
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
   border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-sm);
   background: var(--canvas);
@@ -1317,7 +1317,7 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 44px;
+  min-height: var(--control-touch);
   padding-inline: var(--space-3);
   border: 0;
   border-radius: var(--radius-md);
@@ -1362,7 +1362,7 @@
 .root :global(.bn-toolbar) {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   height: fit-content;
   padding: var(--space-1);
   overflow: auto;
@@ -1375,8 +1375,8 @@
   justify-content: center;
   gap: var(--space-1);
   flex-shrink: 0;
-  height: 34px;
-  padding-inline: 10px;
+  height: var(--control-row);
+  padding-inline: var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1415,6 +1415,7 @@
   z-index: var(--layer-popover);
   display: flex;
   flex-direction: column;
+  gap: var(--space-0-5);
   min-width: 180px;
   padding: var(--space-1);
   overscroll-behavior: contain;
@@ -1450,8 +1451,8 @@
 
 .root :global(.bn-ak-input) {
   width: 100%;
-  min-height: 36px;
-  padding: var(--space-2);
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
   border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-sm);
   background: var(--canvas);
@@ -1473,7 +1474,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px var(--space-2);
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   color: var(--ink);
   scroll-margin: var(--space-2);
@@ -1707,8 +1709,16 @@
 
 @media (pointer: coarse) {
   .root :global(.bn-toolbar .bn-ak-button) {
-    min-width: 44px;
-    height: 44px;
+    min-width: var(--control-touch);
+    height: var(--control-touch);
+  }
+
+  .root :global(.bn-panel .bn-ak-tab),
+  .root :global(.bn-panel .bn-text-input),
+  .root :global(.bn-ak-input),
+  .root :global(.bn-ak-menu-item),
+  .root :global(.bn-ak-select-item) {
+    min-height: var(--control-touch);
   }
 
   .root :global(.bn-panel .bn-text-input),
