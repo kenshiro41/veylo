@@ -54,6 +54,22 @@ expect "$(semaphore_state "semaphore:$id:$pipe" "$merge")" failure
 actual=$merge
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# The controller defaults to ARM for non-visual jobs, preserves the
+# established Visual baseline, and honors explicit executor overrides.
+(
+  unset EXTERNAL_CIRCLE_BROWSER_EXECUTOR EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR
+  circle() {
+    cat > "$tmp/circle-request"
+    printf '%s\n' '{"id":"22222222-2222-2222-2222-222222222222"}'
+  }
+  expect "$(trigger_circle pull/1/merge "$merge" e2e,storybook "$base" "$head")" "circle:$id:bs"
+  jq -e '.parameters | .browser_executor == "vm-arm-gen2" and .storybook_executor == "vm-arm-gen2" and .checks == "e2e" and .run_storybook' "$tmp/circle-request" >/dev/null
+  expect "$(trigger_circle pull/1/merge "$merge" visual,storybook "$base" "$head")" "circle:$id:bs"
+  jq -e '.parameters | .browser_executor == "vm-x64" and .storybook_executor == "vm-arm-gen2"' "$tmp/circle-request" >/dev/null
+  export EXTERNAL_CIRCLE_BROWSER_EXECUTOR=vm-x64-gen2 EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR=docker-x64-small
+  expect "$(trigger_circle pull/1/merge "$merge" a11y,storybook "$base" "$head")" "circle:$id:bs"
+  jq -e '.parameters | .browser_executor == "vm-x64-gen2" and .storybook_executor == "docker-x64-small"' "$tmp/circle-request" >/dev/null
+)
 latest() { echo '{}'; }
 publish() { printf '%s|%s|%s|%s\n' "$@" >> "$tmp/status"; }
 trigger_circle() { printf '%s\n' "$3" >> "$tmp/circle"; echo "circle:$id:b"; }
