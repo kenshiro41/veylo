@@ -16,8 +16,16 @@ on:
       weekly_sha:
         description: Optional weekly candidate SHA to reconcile
         type: string
-      prepare_retry:
-        description: "Optional completed run ID and attempt (RUN_ID.ATTEMPT) to prepare before rerunning"
+      verify_only:
+        description: "Read-only live gate verification (PR number required; does not merge)"
+        type: boolean
+        default: false
+      verify_release:
+        description: "Require release profile and label with verify_only (for publication verification)"
+        type: boolean
+        default: false
+      retry_external:
+        description: "Explicit retry: PROFILE-PROVIDER:MERGE_SHA:STATUS_ID (terminal record; confirm previous execution ended)"
         type: string
   schedule:
     - cron: "43 20 * * 0"
@@ -93,7 +101,7 @@ jobs:
               fi
               ;;
             workflow_dispatch)
-              candidates=$(jq -ce 'if (.inputs.weekly_sha // "") != "" then select((.inputs.prepare_retry // "") == "") | .inputs.weekly_sha | select(test("^[0-9a-f]{40}$")) | ["weekly:"+.] else .inputs.pr | tostring | select(test("^[1-9][0-9]*$")) | [.] end' "$GITHUB_EVENT_PATH")
+              candidates=$(jq -ce 'if (.inputs.weekly_sha // "") != "" then select((.inputs.retry_external // "") == "" and (.inputs.verify_only // "false") == "false" and (.inputs.verify_release // "false") == "false") | .inputs.weekly_sha | select(test("^[0-9a-f]{40}$")) | ["weekly:"+.] else .inputs.pr | tostring | select(test("^[1-9][0-9]*$")) | [.] end' "$GITHUB_EVENT_PATH")
               ;;
             schedule)
               if [[ "$(jq -r '.schedule' "$GITHUB_EVENT_PATH")" == '43 20 * * 0' ]]; then
@@ -114,7 +122,7 @@ jobs:
                       sha=$(jq -er '.sha' <<< "$candidate")
                       [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
                       status=$(gh api "$repo/commits/$sha/status") || exit 1
-                      if jq -e '.statuses | any(.state == "pending" and .creator.login == "github-actions[bot]" and (.context | test("^veylo/(external|release)-(circleci|semaphore)$")))' <<< "$status" >/dev/null; then
+                      if jq -e '.statuses | any(.state == "pending" and .creator.login == "github-actions[bot]" and (.context | test("^veylo/candidate-v1-(external|release)-(circleci|semaphore)$")))' <<< "$status" >/dev/null; then
                         jq -r '.number | tostring' <<< "$candidate"
                       fi
                     done | jq -Rsc 'split("\n") | map(select(length > 0))')
@@ -179,7 +187,5 @@ jobs:
           EXTERNAL_SEMAPHORE_TOKEN: ${{ secrets.EXTERNAL_SEMAPHORE_TOKEN }}
           EXTERNAL_SEMAPHORE_ORG: ${{ vars.EXTERNAL_SEMAPHORE_ORG }}
           EXTERNAL_SEMAPHORE_PROJECT: ${{ vars.EXTERNAL_SEMAPHORE_PROJECT }}
-          EXTERNAL_CIRCLE_BROWSER_EXECUTOR: ${{ vars.EXTERNAL_CIRCLE_BROWSER_EXECUTOR }}
-          EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR: ${{ vars.EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR }}
           CANDIDATE: ${{ matrix.candidate }}
-        run: bash .github/ci/external-ci-control.sh "$CANDIDATE"
+        run: node --experimental-strip-types .github/ci/external-ci-control.ts "$CANDIDATE"
