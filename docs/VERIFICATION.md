@@ -117,3 +117,27 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 - セキュリティとデータ保持の確認結果（失敗時の outbox・暗号文・カーソル・鍵世代を含む。機密情報や復号済み本文はログへ出力しない）
 
 過去の成功件数は現行版の合否を保証しません。実行結果は対応する PR・Issue・commit に記録し、未完了検証は [GitHub Issues](https://github.com/kenshiro41/veylo/issues) を正本とします。
+
+## 外部 CI
+
+`#202` の外部 CI は `.github/ci/check-paths.sh` で一元判定し、通常 PR では PR tests の成功後に必要な provider のみ非同期起動します。GitHub Actions は従来の自動修正・静的検査・全 Vitest・workerd・セキュリティ監査を維持します。Playwright の suite は責務別ディレクトリと project によって選択し、開発サーバー用と本番 Preview 用をそれぞれ一度起動します。CI 設定変更時は既存のパス判定検査 step で外部 CI の runner/controller の回帰テストと YAML 構文検査も実行します。GitHub actionlint は GitHub Actions 専用です。CircleCI は公式 CLI の `circleci config validate .circleci/config.yml --next` で確認し、Semaphore は起動前に公式 `/api/v1alpha/yaml` で検証します（アカウント接続後）。CircleCI は E2E・A11y・Visual・Storybook・PWA・preview・dry-run、Semaphore は Coverage・重要変異・性能・未使用/重複検査を担当します。Storybook は選択時のみ独立した workflow で実行します。Visual は Ubuntu 24.04/x64 の `vm-x64` に固定し、非 Visual と Storybook は `EXTERNAL_CIRCLE_BROWSER_EXECUTOR` / `EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR` で `vm-arm-gen2`（既定）、`vm-x64`、`vm-x64-gen2`、`docker-x64-small`、`docker-x64-medium` を切り替えます。x64 small は machine executor には存在しないため Docker executor で比較します。Gen2 は公式対応タグ `ubuntu-2404:current` を使用します。ARM Gen2 は beta であり互換性・費用対効果は未確認です。Visual を含む browser workflow は従来の固定タグの x64 で実行し、ARM への移行は別環境で基準画像・フォント・再現性を確立してから判断します。Semaphore は Ubuntu 24.04 ARM の `r1-standard-2`（2 vCPU / 4 GB）を既定とし、メモリ不足や費用対効果の実測に応じて `r1-standard-4`（4 vCPU / 8 GB）を検討します。性能測定の比較は同一アーキテクチャ・同一マシン構成で新しい基準を取得してから行います。既存の Coverage 閾値は変更せず、全 Vitest との重複は実測で統合可能と判断するまで維持します。
+
+### 設定
+
+1. [CircleCI](https://circleci.com/pricing/) と [Semaphore](https://semaphore.io/pricing) で Private repository の無料枠、カード不要、machine credits、同時実行、超過時の停止を確認し、課金を許可しない検証用プロジェクトを作成します。CircleCI は GitHub OAuth 連携（`gh/owner/repo` の v2 API）、Semaphore は GitHub 連携を使用します。
+2. 両社で自動 push/PR トリガーを無効化し、GitHub への status 通知を有効にします。Semaphore の status 設定に `.semaphore/external-pr.yml`（pipeline レベル）を追加します。provider 側のプロジェクト・context・組織 secrets には本番・status 書込・API 起動トークンを登録しません。checkout の権限を読み取りに限定します。
+3. GitHub Environment `external-ci-pilot` の deployment branch を `main` のみに限定し、environment secrets `EXTERNAL_CIRCLE_TOKEN`、`EXTERNAL_SEMAPHORE_TOKEN` を登録します。repository vars に `EXTERNAL_SEMAPHORE_ORG`（サブドメイン）、`EXTERNAL_SEMAPHORE_PROJECT`（UUID）を登録します。外部 project の quota、token 権限、status の発行元を確認した後に `EXTERNAL_CI_PILOT_ENABLED=true` に設定します。
+4. 実際のテスト PR で SHA・親・provider の pipeline/job ID・status の対応を確認します。正常、正当な skip、失敗、取消、API 失敗、同時 push、再実行、無料枠枯渇を確認した後に、GitHub ruleset で `veylo/external-circleci` と `veylo/external-semaphore` を GitHub Actions 発行元の必須 status として設定し、既存 PR tests を維持します。Require branches to be up to date を有効にし、古い head の成功を採用しません。merge queue は別途検証するまで有効にしません。
+
+### 実行・障害復旧
+
+- controller は main の固定 checkout から実行し、候補のファイルは checkout せず Git object と親 SHA を確認します。外部 CI は固定 SHA と親を検証し、受領した明示的な検証項目だけを実行します。GitHub Runner は provider の完了待ちを行いません。
+- provider status/check の通知を契機として、GitHub 側から該当する provider pipeline / workflow / job を API 照会します。通知自身の success は信頼せず、記録済み ID・SHA・project・期待する job の成功を照合します。合格・正当な skip だけが success です。古い結果は現行 merge SHA には反映しません。再実行は PR tests の新しい attempt で行います。controller は開始時に前世代の結果を pending に戻し、run number・attempt・run ID の世代を記録します。必須の unit-tests と release-github は同じ世代の準備完了を確認してから成功し、遅延時は待たず失敗します。失敗・取消の完了イベントでも結果を無効化し、外部結果の採用直前に GitHub API で最新世代を照合します。
+- API 失敗は failure または pending のままとし、通知が来ない場合は External CI controller の workflow_dispatch に PR 番号を指定して再照会します。2時間を超過した pending は provider API の可否にかかわらず再照会時に取消を試行して failure にします。古い run は全 base の PR の更新・close と同じ head の merge SHA 更新・再実行時に可能な範囲で取り消します。ライフサイクル relay は識別子のみを引き渡し、既定ブランチの controller が GitHub API で現行 PR と記録済み候補を再確認します。PR 単位の concurrency queue で controller を直列化します。通知が欠落した場合も未確認結果は成功にせず、手動再照会または PR tests 再実行で復旧します。任意の `EXTERNAL_CI_DAILY_RECONCILE=true` で一日一度の未完了候補の再照会を有効化できます（継続 polling は行いません）。無料枠枯渇時は課金せず、必須チェックを安易に解除しません。
+- 週次 Semaphore は重要変異・性能・Knip/jscpd を実行し、`veylo/weekly-semaphore` に対象 SHA と workflow/pipeline ID、終端結果を記録します。日次再照会は週次の通知欠落を回復し、14日より古い SHA は手動 `weekly_sha` で再照会できます。既存週次の重複検査は provider の実動作と結果通知が確認できた後、別 PR で移管します。本 PR では既存の定期検査を常に維持します。機密情報を含む可能性がある raw traces、screenshots、coverage HTML は外部公開せず、固定 SHA・検証名・経過秒・終了コード・coverage 合計のみを artifact として保存します。
+
+### リリース候補
+
+PR に `release-candidate` ラベルを付けると Release candidate checks が全 GitHub 検証を行い、成功後に `veylo/release-circleci` / `veylo/release-semaphore` で全外部検証を実行します。全結果とローカル `check:release` の契約が同一候補で確認できるまでは公開しません。Cloudflare Builds の自動公開はこの PR だけでは機械的に制御できません（#120）。自動公開を停止するか、全 main 宛て PR に release status を必須にする等の運用・ruleset 設定が必要です。
+
+実際のアカウントでの起動、status 発行元・ruleset の挙動、quota、Visual フォント、cold/warm 時間・credits の実測は導入完了前に記録します。未確認の外部設定を完了扱いにしません。

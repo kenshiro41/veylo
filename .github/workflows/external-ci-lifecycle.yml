@@ -1,0 +1,24 @@
+name: External CI lifecycle
+
+on:
+  pull_request_target:
+    types: [synchronize, closed, edited]
+
+permissions: {}
+
+jobs:
+  relay:
+    if: vars.EXTERNAL_CI_PILOT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Record lifecycle event data only
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -ce '{number:.pull_request.number, previous_head:(.before // .pull_request.head.sha)}' "$GITHUB_EVENT_PATH" > lifecycle.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: external-ci-lifecycle
+          path: lifecycle.json
+          retention-days: 1

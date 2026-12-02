@@ -14,11 +14,15 @@ blocks:
       env_vars:
         - name: CI
           value: "true"
+      epilogue:
+        always:
+          commands:
+            - if test -d .external-ci-artifacts; then artifact push job .external-ci-artifacts; fi
       jobs:
         - name: quality-checks
           commands:
             - checkout
-            - test "$(git rev-parse HEAD)" = "$SEMAPHORE_GIT_SHA"
+            - test "$(git rev-parse HEAD)" = "$EXPECTED_SHA" && test "$SEMAPHORE_GIT_SHA" = "$EXPECTED_SHA"
             - if git rev-parse --is-shallow-repository | grep -qx true; then git fetch --unshallow; fi
             - version=$(node -p 'require("./package.json").packageManager.replace(/^bun@/, "")')
             - set -o pipefail
@@ -28,4 +32,4 @@ blocks:
             - cache restore "$cache_key"
             - bun install --frozen-lockfile
             - cache store "$cache_key" ~/.bun/install/cache
-            - bash .github/ci/external-checks.sh semaphore "$SEMAPHORE_GIT_SHA" coverage,mutation,perf,code_analysis
+            - bash .github/ci/external-checks.sh semaphore "$EXPECTED_SHA" "$CHECKS"

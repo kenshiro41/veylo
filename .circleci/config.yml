@@ -94,6 +94,9 @@ commands:
               test "$VERSION_ID" = 24.04
             fi
             bash .github/ci/external-checks.sh "$PROVIDER" "$EXPECTED_SHA" "$CHECKS" "$BASE_SHA" "$HEAD_SHA"
+      - store_artifacts:
+          path: .external-ci-artifacts
+          destination: external-ci-summary
 
 jobs:
   browser-checks:

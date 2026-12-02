@@ -14,6 +14,10 @@ blocks:
       env_vars:
         - name: CI
           value: "true"
+      epilogue:
+        always:
+          commands:
+            - if test -d .external-ci-artifacts; then artifact push job .external-ci-artifacts; fi
       jobs:
         - name: quality-checks
           commands:

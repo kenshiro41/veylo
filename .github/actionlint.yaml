@@ -5,3 +5,7 @@ paths:
     ignore:
       - 'missing input "app-id" which is required by action "actions/create-github-app-token@v3"'
       - 'input "client-id" is not defined in action "actions/create-github-app-token@v3"'
+  # GitHub supports concurrency.queue; actionlint 1.7.12 does not (upstream #657).
+  .github/workflows/external-ci-pilot.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'

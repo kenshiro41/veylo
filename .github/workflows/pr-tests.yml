@@ -88,6 +88,9 @@ jobs:
           fi
 
   unit-tests:
+    permissions:
+      contents: read
+      statuses: read
     needs: auto-format
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -116,6 +119,9 @@ jobs:
         run: |
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
+          bash .github/ci/external-checks.test.sh
+          bash .github/ci/external-ci-control.test.sh
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
       - uses: oven-sh/setup-bun@v2
         id: bun
         with:
@@ -194,3 +200,8 @@ jobs:
         if: steps.changes.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
+      - name: Require prepared external CI generation
+        if: vars.EXTERNAL_CI_PILOT_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/ci/require-external-generation.sh external
