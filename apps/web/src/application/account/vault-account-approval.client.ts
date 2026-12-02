@@ -20,7 +20,7 @@ import {
   loadApprovalRequest,
 } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { isDeviceRevokedError } from "@/application/vault-core.client";
+import { isDeviceRevokedError, isReauthRequiredError } from "@/application/vault-core.client";
 import {
   type ApprovalCheckOutcome,
   type VaultRuntime,
@@ -53,36 +53,117 @@ export class VaultAccountApproval {
   ) {}
 
   renewDeviceApproval = () => switchToManualApproval(this.runtime);
-  startOobApproval = () => startOobApproval(this.runtime);
+  startOobApproval = async (automatic = false) => {
+    if (automatic) {
+      const { session, approvalRequest } = useVault.getState();
+      if (!session || session.approved || !approvalRequest) return;
+      const proof = this.related().session.pendingUnlockProof(session, this.runtime.lockGeneration);
+      if (!proof || proof.approvalStarted) return;
+      proof.approvalStarted = true;
+    }
+    await startOobApproval(this.runtime, automatic);
+  };
 
   confirmDeviceApproval = async (confirmation: string) => {
     if (!confirmation.trim() && !this.runtime.oobApproval)
       throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    const { sessionGeneration, lockGeneration } = this.runtime;
     await this.related().session.refreshSession();
+    if (sessionGeneration !== this.runtime.sessionGeneration)
+      throw new Error("端末またはセッションが変更されました");
+    this.actions().assertNotLocked(lockGeneration);
     const { session } = useVault.getState();
     if (!session?.approved) throw new Error("承認済みの端末でこの端末を承認してください");
-    const epoch = this.runtime.lockGeneration;
-    try {
-      await withSessionChange(() => this.openConfirmedDevice(session, confirmation, epoch));
-      this.actions().syncInBackground();
-    } catch (error) {
-      if (isDeviceRevokedError(error)) await this.related().session.lockRevokedDevice(true);
-      throw error;
-    }
+    await this.unlockApprovedDevice(session, confirmation);
   };
 
-  private async openConfirmedDevice(session: Session, confirmation: string, epoch: number) {
-    const store = this.runtime.requireStore();
-    const request = await loadApprovalRequest(store, session);
-    if (!request) throw new Error("この端末の承認リクエストは確認済みか、有効ではありません");
-    const credential = await this.approvalCredential(store, session, epoch);
+  private async unlockApprovedDevice(session: Session, confirmation?: string) {
+    const { accountGeneration, lockGeneration: epoch } = this.runtime;
+    const store = this.runtime.requireStore(session.userId);
+    try {
+      const opened = await withSessionChange(async () => {
+        this.assertApprovalSession(session, epoch);
+        const request = await loadApprovalRequest(store, session);
+        this.assertApprovalSession(session, epoch);
+        const active = this.runtime.oobApproval;
+        const proof = this.related().session.pendingUnlockProof(session, epoch);
+        if (confirmation === undefined && !this.canAutoConfirm(request, active, proof))
+          return false;
+        if (!request) throw new Error("この端末の承認リクエストは確認済みか、有効ではありません");
+        const credential = proof ? proof.credential : await assertPasskey(true, store);
+        await this.openConfirmedDevice({
+          store,
+          session,
+          request,
+          epoch,
+          active,
+          credential,
+          confirmation,
+          assertProof:
+            confirmation === undefined
+              ? () => {
+                  if (this.related().session.pendingUnlockProof(session, epoch) !== proof)
+                    throw new Error("承認されました。パスキーで開いてください。");
+                }
+              : undefined,
+        });
+        return true;
+      });
+      if (opened) this.actions().syncInBackground();
+    } catch (error) {
+      if (
+        useVault.getState().session !== session ||
+        this.runtime.accountGeneration !== accountGeneration ||
+        this.runtime.store !== store
+      )
+        throw error;
+      if (isDeviceRevokedError(error)) await this.related().session.lockRevokedDevice(true);
+      if (isReauthRequiredError(error)) {
+        this.related().session.clearPendingPasskey();
+        if (confirmation === undefined) return;
+      }
+      throw error;
+    }
+  }
+
+  private canAutoConfirm(
+    request: ApprovalRequest | undefined,
+    active: VaultRuntime["oobApproval"],
+    proof: VaultRuntime["pendingPasskey"],
+  ) {
+    return Boolean(
+      proof &&
+      request?.method === "oob" &&
+      active?.payload.requestId === request.nonce &&
+      useVault.getState().phase !== "open",
+    );
+  }
+
+  private async openConfirmedDevice({
+    store,
+    session,
+    request,
+    epoch,
+    active,
+    credential,
+    confirmation,
+    assertProof,
+  }: {
+    store: LocalStore;
+    session: Session;
+    request: ApprovalRequest;
+    epoch: number;
+    active: VaultRuntime["oobApproval"];
+    credential?: PasskeyKey;
+    confirmation?: string;
+    assertProof?: () => void;
+  }) {
     this.actions().assertNotLocked(epoch);
     await this.actions().connectKeys();
     this.actions().assertNotLocked(epoch);
     const { keys, identity } = await this.confirmationTarget(store, session, request);
     const keyVersion = requireValue(keys.bundle.passkeyAccess).keyVersion ?? 1;
     const claimed = await claimDeviceGrant(identity, keyVersion);
-    const active = this.runtime.oobApproval;
     const pin =
       request.method === "oob"
         ? await verifyOobConfirmation({
@@ -92,8 +173,18 @@ export class VaultAccountApproval {
             claimed,
             keys,
           })
-        : await verifyApprovalConfirmation({ store, request, confirmation, claimed, keys });
-    const assertCurrent = () => this.assertCurrentApproval(request, active);
+        : await verifyApprovalConfirmation({
+            store,
+            request,
+            confirmation: requireValue(confirmation),
+            claimed,
+            keys,
+          });
+    const assertCurrent = () => {
+      this.assertApprovalSession(session, epoch);
+      this.assertCurrentApproval(request, active);
+      assertProof?.();
+    };
     assertCurrent();
     const vakBytes = await unwrapVaultAccessKeyForDevice({
       grant: claimed.grant,
@@ -121,22 +212,17 @@ export class VaultAccountApproval {
     }
   }
 
+  private assertApprovalSession(session: Session, epoch: number) {
+    this.actions().assertNotLocked(epoch);
+    if (useVault.getState().session !== session)
+      throw new Error("端末の承認リクエストまたは鍵が変更されました");
+  }
+
   private assertCurrentApproval(request: ApprovalRequest, active: VaultRuntime["oobApproval"]) {
     if (request.method !== "oob") return;
     if (!active || this.runtime.oobApproval !== active)
       throw new Error("端末の承認リクエストが変更されました");
     assertApprovalFresh(active.request, active.deadline);
-  }
-
-  private async approvalCredential(store: LocalStore, session: Session, epoch: number) {
-    const proof = this.runtime.pendingPasskey;
-    if (
-      proof?.epoch === epoch &&
-      proof.session.deviceId === session.deviceId &&
-      proof.session.userId === session.userId
-    )
-      return proof.credential;
-    return assertPasskey(true, store);
   }
 
   private async confirmationTarget(store: LocalStore, session: Session, request: ApprovalRequest) {
@@ -170,7 +256,10 @@ export class VaultAccountApproval {
       return;
     }
     if (state.approvalRequest) {
-      set({ approvalNotice: APPROVAL_CONFIRMATION_REQUIRED });
+      set({
+        approvalNotice:
+          state.approvalRequest.method === "oob" ? undefined : APPROVAL_CONFIRMATION_REQUIRED,
+      });
       return;
     }
     if (wasPending) {
@@ -190,14 +279,22 @@ export class VaultAccountApproval {
     session: Session,
     reportUnlockError: boolean,
   ) {
-    await this.actions().syncNow();
+    const current = useVault.getState();
     try {
-      await this.related().auth.continuePasskeyOpen();
+      if (current.approvalRequest?.method === "oob") {
+        if (current.session?.approved && this.runtime.oobApproval)
+          await this.unlockApprovedDevice(current.session);
+      } else {
+        await this.actions().syncNow();
+        await this.related().auth.continuePasskeyOpen();
+      }
     } catch (error) {
+      if (useVault.getState().session !== current.session) return;
       if (!reportUnlockError) throw error;
       this.actions().reportSyncFailure(error);
     }
-    this.noticeAfterApproval(wasPending, session);
+    if (useVault.getState().session === current.session)
+      this.noticeAfterApproval(wasPending, session);
   }
 
   private async runCheckApproval(
@@ -205,6 +302,7 @@ export class VaultAccountApproval {
     reportUnlockError: boolean,
   ): Promise<ApprovalCheckOutcome> {
     const wasPending = treatAsPending || useVault.getState().session?.approved === false;
+    const { sessionGeneration, lockGeneration } = this.runtime;
     const result = await this.related().session.refreshSessionStatus();
     if (result.status === "stale") return "stale";
     if (result.status === "pending") {
@@ -215,6 +313,11 @@ export class VaultAccountApproval {
       if (wasPending) set({ approvalNotice: APPROVAL_INVALID_NOTICE });
       return "expired";
     }
+    if (
+      sessionGeneration !== this.runtime.sessionGeneration ||
+      lockGeneration !== this.runtime.lockGeneration
+    )
+      return "stale";
     await this.completeApprovedCheck(wasPending, result.session, reportUnlockError);
     return "confirmed";
   }

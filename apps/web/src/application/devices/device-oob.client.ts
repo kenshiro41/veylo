@@ -60,13 +60,14 @@ function targetScope(runtime: VaultRuntime) {
   return { session, store, assertCurrent };
 }
 
-export function startOobApproval(runtime: VaultRuntime) {
-  return withSessionChange(async () => {
-    const { session, store, assertCurrent } = targetScope(runtime);
+export async function startOobApproval(runtime: VaultRuntime, automatic = false) {
+  const { session, store, assertCurrent } = targetScope(runtime);
+  const existing = useVault.getState().approvalRequest;
+  if (automatic && (session.approved || !existing || existing.method === "oob")) return;
+  await withSessionChange(async () => {
+    assertCurrent();
     const identity = requireValue(await loadDeviceIdentity(store));
-    if (identity.deviceId !== session.deviceId || !(await loadApprovalRequest(store, session)))
-      throw new Error("端末の承認リクエストがありません");
-    runtime.clearOobApproval();
+    if (identity.deviceId !== session.deviceId) throw new Error("端末の暗号鍵が一致しません");
     const payload = createOobApprovalPayload();
     const issuedAt = Date.now();
     const deadline = performance.now() + approvalLifetimeMs;
@@ -89,9 +90,23 @@ export function startOobApproval(runtime: VaultRuntime) {
       nonce: payload.requestId,
       method: "oob",
     };
-    await persistOobApprovalRequest(store, session, marker);
     assertCurrent();
+    const saved = await persistOobApprovalRequest(
+      store,
+      session,
+      marker,
+      automatic && existing ? { nonce: existing.nonce, assertCurrent } : undefined,
+    );
+    if (!saved) return;
+    assertCurrent();
+    runtime.clearOobApproval();
     useVault.setState({ approvalRequest: marker, approvalNotice: undefined });
+    const assertMarkerIsCurrent = async () => {
+      const stored = await loadApprovalRequest(store, session);
+      assertCurrent();
+      if (stored?.nonce !== marker.nonce || stored.method !== "oob")
+        throw new Error("端末の承認リクエストが変更されました");
+    };
     const opts = await api.v1.devices.approval.options();
     if (opts.deviceId !== identity.deviceId) throw new Error("端末が変更されました");
     const input = {
@@ -104,9 +119,9 @@ export function startOobApproval(runtime: VaultRuntime) {
       "device-approval-request",
       approvalRegistrationChallenge(opts.challenge, input),
     );
-    assertCurrent();
+    await assertMarkerIsCurrent();
     await api.v1.devices.approval.register({ ...input, deviceProof });
-    assertCurrent();
+    await assertMarkerIsCurrent();
     assertApprovalFresh(request, deadline);
     runtime.setOobApproval({ payload, request, deadline });
   });

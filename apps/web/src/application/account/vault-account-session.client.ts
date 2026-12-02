@@ -81,6 +81,7 @@ export class VaultAccountSession {
       credential,
       session,
       epoch,
+      deadline: performance.now() + 300_000,
       timer: setTimeout(this.clearPendingPasskey, 300_000),
     };
   }
@@ -89,6 +90,17 @@ export class VaultAccountSession {
     clearTimeout(this.runtime.pendingPasskey?.timer);
     this.runtime.pendingPasskey = undefined;
   };
+
+  pendingUnlockProof(session: Session, epoch: number) {
+    const proof = this.runtime.pendingPasskey;
+    if (
+      proof?.epoch === epoch &&
+      performance.now() < proof.deadline &&
+      proof.session.deviceId === session.deviceId &&
+      proof.session.userId === session.userId
+    )
+      return proof;
+  }
 
   async acceptSession(store: LocalStore, session: Session) {
     if (store.accountId && store.accountId !== session.userId) return false;

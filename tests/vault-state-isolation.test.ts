@@ -243,6 +243,7 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plai
     const ref = await actions.uploadAttachment(new File(["secret payload"], "secret.txt"), item);
     const url = await actions.attachmentUrl(ref);
     runtime.pendingPasskey = {
+      deadline: performance.now() + 300_000,
       session: testSession(),
       epoch: runtime.lockGeneration,
       timer: setTimeout(() => {}, 60_000),
@@ -517,6 +518,7 @@ it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves
     const ref = await actions.uploadAttachment(new File(["secret payload"], "secret.txt"), item);
     const url = await actions.attachmentUrl(ref);
     runtime.pendingPasskey = {
+      deadline: performance.now() + 300_000,
       session: testSession(),
       epoch: runtime.lockGeneration,
       timer: setTimeout(() => {}, 60_000),

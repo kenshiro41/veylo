@@ -813,6 +813,7 @@ test("recovers cleanly from pending manual check, transient /api/me 503 after ap
   // 1. Valid pending manual check must not display rejected/invalid notice
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
+  await device2.page.getByText("承認が反映されない場合", { exact: true }).click();
   await device2.page.getByRole("button", { name: "承認状態を確認", exact: true }).click();
   await expect(
     device2.page.getByRole("heading", { name: "この端末を承認する", exact: true }),
@@ -1056,7 +1057,10 @@ test("approves and unlocks a new device through the real QR decoder and a virtua
   const { auth } = await createSyncedAccount(page, true);
   const peer = await openNewDeviceContext(browser, auth, false);
   try {
-    await peer.page.getByRole("button", { name: "承認QRコードを表示", exact: true }).click();
+    const reauth: string[] = [];
+    peer.page.on("request", (request) => {
+      if (request.url().includes("/api/auth/reauth/")) reauth.push(request.url());
+    });
     const qr = peer.page.getByRole("img", { name: "新しい端末の承認QRコード" });
     await expect(qr).toBeVisible();
     await supplyApprovalCamera(page, requireValue(await qr.getAttribute("src")));
@@ -1069,9 +1073,47 @@ test("approves and unlocks a new device through the real QR decoder and a virtua
     await expect
       .poll(async () => v.parse(sessionSchema, (await api(peer.page, "/me")).body).approved)
       .toBe(true);
-    await copyCredentials(auth, peer.auth);
-    await peer.page.getByRole("button", { name: "承認を確認して解除", exact: true }).click();
     await expect(peer.page.getByLabel("ページタイトル")).toBeVisible();
+    expect(reauth).toEqual([]);
+  } finally {
+    await peer.ctx.close();
+  }
+});
+
+test("prompts only on an explicit retry when the server requires fresh authentication after QR approval", async ({
+  page,
+  browser,
+}) => {
+  const { auth } = await createSyncedAccount(page, true);
+  const peer = await openNewDeviceContext(browser, auth, false);
+  try {
+    let reauth = 0;
+    peer.page.on("request", (request) => {
+      if (request.url().endsWith("/api/auth/reauth/options")) reauth++;
+    });
+    await peer.page.route(
+      "**/api/devices/grant/options",
+      (route) => route.fulfill({ status: 403, json: { error: "REAUTH_REQUIRED" } }),
+      { times: 1 },
+    );
+    const qr = peer.page.getByRole("img", { name: "新しい端末の承認QRコード" });
+    await expect(qr).toBeVisible();
+    await supplyApprovalCamera(page, requireValue(await qr.getAttribute("src")));
+    await copyCredentials(peer.auth, auth);
+    await openDeviceSettings(page);
+    await page.getByRole("button", { name: "承認QRコードを読み取る", exact: true }).click();
+    const grantDenied = peer.page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/devices/grant/options") && response.status() === 403,
+    );
+    await page.getByRole("button", { name: "この端末を承認", exact: true }).click();
+    await grantDenied;
+    expect(reauth).toBe(0);
+    await expect(peer.page.getByLabel("ページタイトル")).toHaveCount(0);
+    await copyCredentials(auth, peer.auth);
+    await peer.page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+    await expect(peer.page.getByLabel("ページタイトル")).toBeVisible();
+    expect(reauth).toBe(1);
   } finally {
     await peer.ctx.close();
   }
@@ -1084,7 +1126,6 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
   const { auth, recovery } = await createSyncedAccount(page, true);
   const peer = await openNewDeviceContext(browser, auth, false);
   try {
-    await peer.page.getByRole("button", { name: "承認QRコードを表示", exact: true }).click();
     await expect(peer.page.getByRole("img", { name: "新しい端末の承認QRコード" })).toBeVisible();
     const link = await copyOobApprovalLink(peer.page);
     await copyCredentials(peer.auth, auth);
@@ -1098,12 +1139,20 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
       },
       { times: 1 },
     );
+    await peer.ctx.setOffline(true);
     await dialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
+    await expect
+      .poll(async () => (await api(page, "/devices")).body)
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: peer.deviceId, status: "approved" }),
+        ]),
+      );
+    await peer.ctx.setOffline(false);
     await expect
       .poll(async () => v.parse(sessionSchema, (await api(peer.page, "/me")).body).approved)
       .toBe(true);
     await copyCredentials(auth, peer.auth);
-    await peer.page.getByRole("button", { name: "承認を確認して解除", exact: true }).click();
     await expect(peer.page.getByLabel("ページタイトル")).toBeVisible();
     await openDeviceSettings(peer.page);
     await peer.page.getByText("別の端末と公開鍵を照合する", { exact: true }).click();
