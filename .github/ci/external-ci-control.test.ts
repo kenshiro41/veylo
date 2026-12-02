@@ -12,6 +12,7 @@ const circleId = "22222222-2222-2222-2222-222222222222";
 const workflowId = "33333333-3333-3333-3333-333333333333";
 const pipelineId = "44444444-4444-4444-4444-444444444444";
 const epoch = 1800000000;
+const externalNative = "veylo/candidate-v1-external-native";
 const externalCircle = context("external", "circleci");
 const externalSemaphore = context("external", "semaphore");
 const iso = (time: number) => new Date(time * 1000).toISOString();
@@ -43,6 +44,9 @@ function fixture() {
   const statuses = new Map<string, JsonObject[]>();
   const launches: { provider: Provider; body: JsonObject }[] = [];
   const cancellations: string[] = [];
+  const circleRuns = new Map<string, JsonObject>();
+  const semaphoreRuns = new Map<string, { workflow: string; body: JsonObject }>();
+  const idFor = (n: number) => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
   function setStatus(candidateSha: string, name: string, state: string, description: string, creator = "github-actions[bot]", created = clock, targetUrl = api.targetUrl) {
     const value = { id: ++nextId, context: name, state, description, created_at: iso(created), creator: { login: creator }, target_url: targetUrl };
     statuses.set(candidateSha, [value, ...(statuses.get(candidateSha) ?? [])]);
@@ -80,6 +84,7 @@ function fixture() {
     },
     pages: async (path) => {
       if (path.startsWith("commits/")) return [statuses.get(path.split("/")[1]) ?? []];
+      if (path.includes("/jobs?")) return [{ jobs: [{ name: "unit-tests", conclusion: jobConclusion }, { name: "release-github", conclusion: jobConclusion }] }];
       if (path.includes("/runs?")) {
         if (failRunList && path.includes("pr-tests.yml")) throw new Error("List unavailable");
         return [{ workflow_runs: nativeRuns.filter((run) => path.includes(String(run.path).split("/").at(-1) ?? "")) }];
@@ -90,16 +95,23 @@ function fixture() {
       if (path.startsWith("project/") && body) {
         launches.push({ provider: "circleci", body });
         if (failCircleResponse) throw new Error("Response lost");
-        return { id: circleId };
+        const id = idFor(launches.length);
+        circleRuns.set(id, body);
+        return { id };
       }
       if (path.endsWith("/cancel")) {
         cancellations.push(path);
         return {};
       }
-      if (path === "pipeline/" + circleId) return { vcs: { revision: providerSha }, project_slug: "gh/example/project", errors: [] };
+      const pipeline = path.split("/")[1];
+      if (path.startsWith("pipeline/") && !path.endsWith("/workflow")) {
+        if (pipeline !== circleId && !circleRuns.has(pipeline)) throw new Error("Unknown Circle pipeline");
+        return { vcs: { revision: providerSha }, project_slug: "gh/example/project", errors: [] };
+      }
       if (path.endsWith("/workflow")) {
-        const latest = launches.findLast((entry) => entry.provider === "circleci");
-        const params = latest?.body.parameters as JsonObject | undefined;
+        const body = circleRuns.get(pipeline);
+        if (!body && pipeline !== circleId) throw new Error("Unknown Circle pipeline");
+        const params = body?.parameters as JsonObject | undefined;
         const items = [
           ...(params?.run_browser !== false ? [{ id: circleId, name: "external-browser", status: outcome === "pending" ? "running" : outcome }] : []),
           ...(params?.run_storybook === true ? [{ id: workflowId, name: "external-storybook", status: outcome === "pending" ? "running" : outcome }] : []),
@@ -113,15 +125,23 @@ function fixture() {
       if (path === "yaml") return {};
       if (path === "plumber-workflows" && body) {
         launches.push({ provider: "semaphore", body });
-        return { workflow_id: workflowId, pipeline_id: pipelineId };
+        const workflow = idFor(launches.length * 2 + 100);
+        const pipeline = idFor(launches.length * 2 + 101);
+        semaphoreRuns.set(pipeline, { workflow, body });
+        return { workflow_id: workflow, pipeline_id: pipeline };
       }
       if (path.endsWith("/terminate")) {
         cancellations.push(path);
         return {};
       }
-      if (path === "plumber-workflows/" + workflowId) return { workflow: { commit_sha: providerSha, project_id: providerProject, initial_ppl_id: pipelineId } };
-      if (path === "pipelines/" + pipelineId) return { pipeline: {
-        commit_sha: providerSha, project_id: providerProject, wf_id: workflowId, yaml_file_name: providerFile,
+      const id = path.split("/")[1];
+      if (path.startsWith("plumber-workflows/")) {
+        const pair = [...semaphoreRuns.entries()].find(([, run]) => run.workflow === id);
+        if (!pair && id !== workflowId) throw new Error("Unknown Semaphore workflow");
+        return { workflow: { commit_sha: providerSha, project_id: providerProject, initial_ppl_id: pair?.[0] ?? pipelineId } };
+      }
+      if (path.startsWith("pipelines/") && !path.includes("?")) return { pipeline: {
+        commit_sha: providerSha, project_id: providerProject, wf_id: semaphoreRuns.get(id)?.workflow ?? workflowId, yaml_file_name: providerFile,
         state: outcome === "pending" ? "running" : "done", result: outcome === "success" ? "passed" : "failed",
         branch_name: "main", created_at: iso(weeklyCreated), done_at: iso(weeklyDone),
       } };
@@ -166,10 +186,12 @@ test("GitHub failure, cancellation, skipped job and controller delay never launc
     await f.run();
     assert.equal(f.launches.length, 0);
     assert.equal(f.status(externalCircle), undefined);
+    assert.equal(f.status(externalNative)?.state, "failure");
   }
   f.setRuns(f.makeRun("external", 10, 2, "success", epoch, "in_progress"));
   await f.run();
   assert.equal(f.launches.length, 0);
+  assert.equal(f.status(externalNative)?.state, "pending");
   f.setRuns(f.makeRun("external", 10, 3));
   f.setJobConclusion("skipped");
   await assert.rejects(f.run());
@@ -188,6 +210,7 @@ test("native reruns and another run on the same candidate reuse success without 
     f.setRuns(f.makeRun("external", id, attempt, conclusion));
     await f.run();
     assert.deepEqual(f.status(externalCircle), success);
+    assert.equal(f.status(externalNative)?.state, conclusion === "success" ? "success" : "failure");
   }
   await f.run("workflow_run", { workflow_run: f.makeRun("external", 11, 1) });
   assert.equal(f.launches.length, 2);
@@ -386,4 +409,61 @@ test("weekly rerun does not launch again, but a different scheduled run may veri
   f.api.targetUrl = "https://github.com/example/project/actions/runs/2";
   await f.run("schedule", {}, "weekly");
   assert.equal(f.launches.length, 2);
+});
+
+test("cached providers cannot authorize a native skip, neutral, cancellation or pending rerun", async () => {
+  const f = fixture();
+  await f.run();
+  const external = f.status(externalCircle);
+  await f.run("workflow_dispatch", { inputs: { verify_only: "true" } });
+  for (const conclusion of ["skipped", "neutral", "cancelled"]) {
+    f.setRuns(f.makeRun("external", 10, 2));
+    f.setJobConclusion(conclusion);
+    await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: "true" } }));
+    await assert.rejects(f.run());
+    assert.equal(f.status(externalNative)?.state, "failure");
+    assert.deepEqual(f.status(externalCircle), external);
+  }
+  const running = f.makeRun("external", 10, 3, "success", epoch, "in_progress");
+  f.setRuns(running);
+  await f.run("workflow_run", { workflow_run: running });
+  assert.equal(f.status(externalNative)?.state, "pending");
+  await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: "true" } }));
+  assert.equal(f.launches.length, 2);
+});
+
+test("release native skip is not a release success even with cached provider evidence", async () => {
+  const f = fixture();
+  f.setRelease(true);
+  f.setRuns(f.makeRun(), f.makeRun("release", 20));
+  await f.run();
+  const release = f.status(context("release", "circleci"));
+  f.setRuns(f.makeRun(), f.makeRun("release", 20, 2));
+  f.setJobConclusion("skipped");
+  await assert.rejects(f.run());
+  assert.equal(f.status("veylo/candidate-v1-release-native")?.state, "failure");
+  assert.deepEqual(f.status(context("release", "circleci")), release);
+  await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: "true" } }));
+});
+
+test("PR and release provider records use independent pipeline IDs and reconcile each profile", async () => {
+  const f = fixture();
+  f.setRelease(true);
+  f.setRuns(f.makeRun(), f.makeRun("release", 20));
+  f.setOutcome("pending");
+  await f.run();
+  assert.equal(f.launches.length, 4);
+  for (const provider of ["circleci", "semaphore"] as const) {
+    const pr = f.status(context("external", provider));
+    const release = f.status(context("release", provider));
+    assert.equal(pr?.state, "pending");
+    assert.equal(release?.state, "pending");
+    assert.notEqual(pr?.description, release?.description);
+  }
+  f.setOutcome("success");
+  await f.run("status");
+  for (const profile of ["external", "release"] as const) {
+    for (const provider of ["circleci", "semaphore"] as const) assert.equal(f.status(context(profile, provider))?.state, "success");
+  }
+  assert.equal(f.launches.length, 4);
 });

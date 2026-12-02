@@ -94,10 +94,23 @@ jobs:
       statuses: read
       actions: read
     needs: auto-format
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Reject cancelled or unexpectedly skipped formatter
+        if: always()
+        env:
+          CANCELLED: ${{ cancelled() }}
+          FORMAT_RESULT: ${{ needs.auto-format.result }}
+          FORMAT_EXPECTED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref != 'main' && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: |
+          test "$CANCELLED" = false
+          if [[ "$FORMAT_EXPECTED" == true ]]; then
+            test "$FORMAT_RESULT" = success
+          else
+            test "$FORMAT_RESULT" = skipped
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -202,3 +215,9 @@ jobs:
         if: steps.changes.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
+      - name: Require successful native verification
+        if: always()
+        env:
+          CANCELLED: ${{ cancelled() }}
+          JOB_STATUS: ${{ job.status }}
+        run: test "$CANCELLED" = false && test "$JOB_STATUS" = success

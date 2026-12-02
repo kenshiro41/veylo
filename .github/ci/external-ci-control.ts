@@ -11,6 +11,7 @@ const noChecks = "No applicable checks";
 const unknownDispatch = "Dispatch outcome unknown; verify provider before retry";
 const expired = "Timed out: Awaiting dispatch";
 const workflows = { external: "pr-tests.yml", release: "release-candidate.yml" } as const;
+const nativeContext = (profile: Profile) => "veylo/candidate-v1-" + profile + "-native";
 
 type DispatchRecord =
   | { kind: "missing" }
@@ -83,7 +84,7 @@ async function readCandidate(api: Api, number: number): Promise<Candidate | unde
 
 async function current(api: Api, candidate: Candidate): Promise<void> {
   const actual = await readCandidate(api, candidate.number);
-  requireCondition(actual && actual.head === candidate.head && actual.base === candidate.base && actual.merge === candidate.merge && actual.trusted === candidate.trusted, "Candidate changed");
+  requireCondition(actual && actual.head === candidate.head && actual.base === candidate.base && actual.merge === candidate.merge && actual.trusted === candidate.trusted && actual.release === candidate.release, "Candidate changed");
 }
 
 async function independent(tasks: (() => Promise<void>)[]): Promise<void> {
@@ -236,6 +237,31 @@ async function dispatch(api: Api, project: string, candidate: Candidate, profile
   await publish(api, candidate.merge, name, "pending", encodeRun(run));
 }
 
+// Native evidence is attempt-specific. Provider evidence is not.
+// No success is emitted for a skipped/neutral job or missing attempt record.
+async function nativeResult(api: Api, candidate: Candidate, run: Run): Promise<Verification> {
+  if (run.title !== title(candidate, run.profile)) return "failure";
+  if (run.status !== "completed") return "pending";
+  if (run.conclusion !== "success") return "failure";
+  const name = run.profile === "external" ? "unit-tests" : "release-github";
+  const pages = await api.pages("actions/runs/" + run.id + "/attempts/" + run.attempt + "/jobs?per_page=100");
+  const jobs = pages.flatMap((page) => array(object(page).jobs)).map(object).filter((job) => job.name === name);
+  return jobs.length === 1 && jobs[0].conclusion === "success" ? "success" : "failure";
+}
+
+async function recordNative(api: Api, candidate: Candidate, run: Run, result: Verification): Promise<boolean> {
+  const description = "GitHub " + run.id + "." + run.attempt + " " + result;
+  const name = nativeContext(run.profile);
+  const previous = await latest(api, candidate.merge, name);
+  await current(api, candidate);
+  const newest = await latestRun(api, candidate, run.profile);
+  if (!newest || !sameRun(newest, run) || newest.status !== run.status || newest.conclusion !== run.conclusion || newest.title !== run.title) return false;
+  if (previous?.state !== result || previous.description !== description) {
+    await publish(api, candidate.merge, name, result, description);
+  }
+  return true;
+}
+
 async function handleRun(api: Api, project: string, candidate: Candidate, eventRun: Run): Promise<void> {
   if (!matches(eventRun, candidate) || (eventRun.profile === "release" && !candidate.release)) return;
   const live = runInfo(await api.github("actions/runs/" + eventRun.id));
@@ -254,8 +280,19 @@ async function handleRun(api: Api, project: string, candidate: Candidate, eventR
       await publish(api, candidate.head, tracker(candidate.number), "success", candidate.merge);
     }
   }
-  if (live.status !== "completed" || live.conclusion !== "success") return;
-  requireCondition(live.title === title(candidate, live.profile), "Native run does not identify current merge SHA");
+  let native: Verification;
+  try {
+    native = await nativeResult(api, candidate, live);
+  } catch {
+    // An unavailable jobs API must not leave a previous attempt's success.
+    await recordNative(api, candidate, live, "failure");
+    throw new Error("Native job evidence unavailable");
+  }
+  if (!await recordNative(api, candidate, live, native)) return;
+  if (native !== "success") {
+    requireCondition(live.status !== "completed" || live.conclusion !== "success", "Native required job not successful");
+    return;
+  }
   const ready: { provider: Provider; deadline: number }[] = [];
   let planningFailed = false;
   try {
@@ -267,12 +304,6 @@ async function handleRun(api: Api, project: string, candidate: Candidate, eventR
     planningFailed = true;
   }
   if (ready.length) {
-    const job = live.profile === "external" ? "unit-tests" : "release-github";
-    const jobs = object(await api.github("actions/runs/" + live.id + "/attempts/" + live.attempt + "/jobs?per_page=100"));
-    requireCondition(array(jobs.jobs).some((entry) => {
-      const value = object(entry);
-      return value.name === job && value.conclusion === "success";
-    }), "Native required job not successful");
     const selected = api.select(candidate);
     const selection = live.profile === "release" ? new Set<string>([...keys.circleci, ...keys.semaphore]) : selected;
     await current(api, candidate);
@@ -337,6 +368,29 @@ async function weeklyDispatch(api: Api, project: string): Promise<void> {
   await weeklyReconcile(api, project, expected);
 }
 
+async function verifyGate(api: Api, candidate: Candidate): Promise<void> {
+  const activeProfiles: Profile[] = candidate.release ? ["external", "release"] : ["external"];
+  const checked: Run[] = [];
+  for (const profile of activeProfiles) {
+    const run = await latestRun(api, candidate, profile);
+    requireCondition(run && await nativeResult(api, candidate, run) === "success", "Latest native validation not successful");
+    const native = await latest(api, candidate.merge, nativeContext(profile));
+    requireCondition(native?.state === "success" && native.description === "GitHub " + run.id + "." + run.attempt + " success", "Native status is stale or absent");
+    for (const provider of providers) {
+      const status = await latest(api, candidate.merge, context(profile, provider));
+      const record = decodeStatus(status, provider);
+      requireCondition(status?.state === "success" && (record.kind === "recorded" || record.kind === "skipped"), "Provider validation not successful");
+    }
+    checked.push(run);
+  }
+  await current(api, candidate);
+  for (const run of checked) {
+    const newest = await latestRun(api, candidate, run.profile);
+    requireCondition(newest && sameRun(newest, run) && newest.status === "completed" && newest.conclusion === "success", "Native validation changed during verification");
+  }
+  console.log("Verified candidate " + candidate.merge + " (point-in-time evidence; no merge authorization)");
+}
+
 export async function runController(api: Api, project: string, argument: string, event: string, payload: JsonObject): Promise<void> {
   if (argument === "weekly") {
     requireCondition(event === "schedule", "Invalid weekly event");
@@ -360,7 +414,13 @@ export async function runController(api: Api, project: string, argument: string,
   if (!candidate) return;
   const tasks: (() => Promise<void>)[] = [];
   if (event === "workflow_dispatch") {
-    const request = object(payload.inputs ?? {}).retry_external ?? "";
+    const inputs = object(payload.inputs ?? {});
+    const request = inputs.retry_external ?? "";
+    if (inputs.verify_only === true || inputs.verify_only === "true") {
+      requireCondition(request === "", "Verification cannot retry external checks");
+      await verifyGate(api, candidate);
+      return;
+    }
     if (request !== "") {
       const profile = await retry(api, candidate, string(request));
       tasks.push(() => recover(api, project, candidate, profile));
