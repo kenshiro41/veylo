@@ -126,6 +126,14 @@ jobs:
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
       - run: bun install --frozen-lockfile
         id: install
+      - name: Verify Playwright suite discovery
+        if: steps.changes.outputs.browser == 'true'
+        run: |
+          bun run test:e2e --list
+          bun run test:ui:a11y --list
+          bun run test:preview --project=pwa --list
+          bun run test:preview --project=visual --list
+          bun run test:preview --project=production --list
       - run: bun run format:check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run check:structure

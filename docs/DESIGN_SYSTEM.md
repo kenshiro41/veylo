@@ -49,7 +49,7 @@ bun run check:static
 bun run test --project node scripts/css-modules.test.ts scripts/css-modules-build.test.ts
 bun run build
 bun scripts/measure-web-assets.ts
-VEYLO_PWA_TEST=1 bun run test:e2e tests/e2e/design-baseline.spec.ts --reporter=html
+bun run test:preview --project=production tests/production/design-baseline.spec.ts --reporter=html
 ```
 
 初期画面と保管庫作成から編集可能になるまでの操作は独立したブラウザコンテキストで実行する。各 viewport の 2 つの `loaded-assets` 添付を HTML レポートから保存し、同じビルドの成果物と照合する。
@@ -76,7 +76,7 @@ bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-clien
 
 ### 段階別ロード・遅延読み込みと PWA プリキャッシュ契約
 
-- **遅延読み込み契約（SW 無効時）**: ロック画面初期表示（`lockedGate`）、解除後のエディタ初回表示（`editorDelta`）、絵文字ピッカー起動（`emojiDelta`: 必要なロケールのみ読み込み）、履歴・競合の初回起動（`historyDelta`）、Notion インポート起動（`notionDelta`）の各段階で必要なチャンクを分割ロードする。検証は `tests/e2e/design-staged-assets.spec.ts` で行う。
+- **遅延読み込み契約（SW 無効時）**: ロック画面初期表示（`lockedGate`）、解除後のエディタ初回表示（`editorDelta`）、絵文字ピッカー起動（`emojiDelta`: 必要なロケールのみ読み込み）、履歴・競合の初回起動（`historyDelta`）、Notion インポート起動（`notionDelta`）の各段階で必要なチャンクを分割ロードする。検証は `tests/production/design-staged-assets.spec.ts` で行う。
 - **PWA precache 契約（SW 有効時）**: `apps/web/pwa.ts` はオフライン動作要件を満たすため、Service Worker `install` 時に `dist/client` の全 JS/CSS と静的シェル（`/`, `/icon.svg`, `/manifest.webmanifest`）を `veylo-shell-<version>` キャッシュへ precache する。したがって、絵文字ロケールや Notion インポートが利用時のみネットワーク取得となるのは SW 無効時の通常ロードに限られる。更新時は変更のない immutable `/assets/*` で HTTP キャッシュが再利用され得る。
 - **SW 更新回帰**: `tests/e2e/pwa.spec.ts` では合成世代（CSS ファイル名・マーカーを変更し `renderServiceWorker` で生成）を用いて SW 更新・controller 切り替え・旧 `veylo-shell-*` キャッシュ削除・新 CSS 適用・オフライン解除の回帰を検証する。実リリース成果物間の互換更新確認はベースブランチと対象コミットの各本番ビルドを用いて別途検証する。
 - **過去の実測値**: CSS Modules 移行時の基準比較結果・段階別チャンク実測値・precache 総量は [アセットサイズ比較記録](performance-history/2026-11-30-design-system-assets.md) を参照する。

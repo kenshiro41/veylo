@@ -5,7 +5,7 @@ base=$1
 head=$2
 # Refuse to narrow checks when the event or comparison cannot be verified.
 all_checks() {
-  for check in static runtime deploy performance dependencies workflows; do
+  for check in static runtime deploy performance dependencies workflows browser; do
     echo "$check=true"
   done
   exit 0
@@ -60,9 +60,19 @@ non_code=(
 independent_tools=(
   ':(exclude,glob)tests/e2e/**/*.spec.ts'
   ':(exclude,glob)tests/e2e/**/*.fixture.ts'
-  ':(exclude,glob)tests/e2e/**/*.spec.ts-snapshots/**'
+  ':(exclude,glob)tests/accessibility/**/*.spec.ts'
+  ':(exclude,glob)tests/accessibility/**/*.fixture.ts'
+  ':(exclude,glob)tests/visual/**/*.spec.ts'
+  ':(exclude,glob)tests/visual/**/*.fixture.ts'
+  ':(exclude,glob)tests/pwa/**/*.spec.ts'
+  ':(exclude,glob)tests/pwa/**/*.fixture.ts'
+  ':(exclude,glob)tests/production/**/*.spec.ts'
+  ':(exclude,glob)tests/production/**/*.fixture.ts'
+  ':(exclude,glob)tests/fixtures/browser/**/*.fixture.ts'
+  ':(exclude,glob)tests/visual/**/*.spec.ts-snapshots/**'
   ':(exclude,glob)apps/web/storybook/**'
   ':(exclude)playwright.config.ts'
+  ':(exclude)playwright.preview.config.ts'
   ':(exclude)scripts/visual-rebaseline.ts'
   ':(exclude)scripts/measure-web-assets.ts'
   ':(exclude,glob)packages/db/migrations/meta/**'
@@ -81,6 +91,11 @@ performance=$(changed scripts/performance package.json bun.lock bunfig.toml \
 dependencies=$(changed bun.lock bunfig.toml ':(glob)**/package.json' \
   .github/workflows/pr-tests.yml .github/workflows/dependency-audit.yml .github/actions .github/ci)
 workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci)
+
+browser=$(changed tests/e2e tests/accessibility tests/visual tests/pwa tests/production \
+  tests/fixtures/browser playwright.config.ts playwright.preview.config.ts package.json bun.lock bunfig.toml \
+  .github/workflows/pr-tests.yml .github/ci)
+printf '%s\n' "browser=$browser"
 
 printf '%s\n' "static=$static" "runtime=$runtime" "deploy=$deploy" \
   "performance=$performance" "dependencies=$dependencies" "workflows=$workflows"
