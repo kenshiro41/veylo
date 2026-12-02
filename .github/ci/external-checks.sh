@@ -52,10 +52,10 @@ selected() {
 # runtime only if it matches the repository pin; otherwise download the
 # official Linux distribution for this architecture for this job only.
 prepare_node() {
-  local version arch archive url
+  local version arch archive url actual
   version=$(cat .node-version)
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-  if [[ "$(node --version 2>/dev/null || true)" == "v$version" ]]; then
+  if actual=$(node --version 2>/dev/null) && [[ "$actual" == "v$version" ]]; then
     return
   fi
   case "$(uname -m)" in
@@ -76,7 +76,8 @@ prepare_node() {
     rm -- "$archive" SHASUMS256.txt
   )
   export PATH="$node_dir/node-v$version-linux-$arch/bin:$PATH"
-  [[ "$(node --version)" == "v$version" ]]
+  actual=$(node --version)
+  [[ "$actual" == "v$version" ]]
 }
 
 install_browser() {
