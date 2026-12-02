@@ -217,11 +217,17 @@ semaphore_state() {
   fi
 }
 
+record_deadline() {
+  local record=$1 created started
+  created=$(jq -er '.created_at | strings | select(length > 0)' <<< "$record") || return 1
+  started=$(date -d "$created" +%s) || return 1
+  printf '%s\n' "$((started + 7200))"
+}
+
 record_state() {
-  local record=$1 expected=$2 file=$3 started now description state deadline
-  started=$(date -d "$(jq -er '.created_at' <<< "$record")" +%s) || return 1
-  now=$(date +%s)
-  deadline=$((started + 7200))
+  local record=$1 expected=$2 file=$3 now description state deadline
+  deadline=$(record_deadline "$record") || return 1
+  now=$(date +%s) || return 1
   description=$(jq -r '.description // ""' <<< "$record")
 
   # A weekly check is not a PR merge gate. Even after its deadline,
@@ -326,7 +332,11 @@ reconcile_provider() {
   fi
   newest=$(latest "$merge" "$context") || return 1
   [[ "$(jq -r '.id' <<< "$newest")" == "$(jq -r '.id' <<< "$record")" ]] || return 0
-  publish "$merge" "$context" "$state" "$description"
+  if [[ "$state" == failure && "$description" == "Awaiting GitHub "* ]]; then
+    publish_awaiting_timeout "$context" "$description"
+  else
+    publish "$merge" "$context" "$state" "$description"
+  fi
 }
 
 weekly_reconcile() {
@@ -391,8 +401,14 @@ provider_record_valid() {
   esac
 }
 
+publish_awaiting_timeout() {
+  local context=$1 description=$2
+  echo "::error::$context expired before dispatch; prepare the next GitHub attempt" >&2
+  publish "$merge" "$context" failure "Timed out: $description; prepare retry"
+}
+
 dispatch_plan() {
-  local prefix=$1 generation=$2 provider context record state description failed=0
+  local prefix=$1 generation=$2 provider context record state description deadline now failed=0
   for provider in circleci semaphore; do
     context="veylo/$prefix-$provider"
     if ! record=$(latest "$merge" "$context"); then
@@ -402,7 +418,16 @@ dispatch_plan() {
     state=$(jq -r '.state // ""' <<< "$record") || return 1
     description=$(jq -r '.description // ""' <<< "$record") || return 1
     if [[ "$state" == pending && "$description" == "Awaiting GitHub $generation" ]]; then
-      printf '%s\n' "$provider"
+      deadline=$(record_deadline "$record") || { failed=1; continue; }
+      now=$(date +%s) || { failed=1; continue; }
+      if (( now > deadline )); then
+        publish_awaiting_timeout "$context" "$description" || failed=1
+        failed=1
+        continue
+      fi
+      # Carry the original deadline through candidate selection; never renew
+      # it merely because the controller is handling a later event.
+      printf '%s:%s\n' "$provider" "$deadline"
     elif [[ "$state" == pending && "$description" == "Dispatching $generation" ]]; then
       # A POST may already have reached the provider. Never repeat it merely
       # because its response or the subsequent status write was lost.
@@ -411,7 +436,9 @@ dispatch_plan() {
       failed=1
     elif [[ "$state" == failure || "$state" == error ]]; then
       if [[ "$description" == "Dispatch outcome unknown $generation; verify provider before retry" ||
-            "$description" == "Dispatching $generation" ]]; then failed=1; fi
+            "$description" == "Dispatching $generation" ||
+            "$description" == "Timed out: Awaiting GitHub $generation; prepare retry" ||
+            "$description" == "Awaiting GitHub $generation" ]]; then failed=1; fi
     elif [[ "$state" == success && "$description" == "No applicable checks" ]] ||
          { [[ "$state" == pending || "$state" == success ]] && provider_record_valid "$provider" "$description"; }; then
       continue
@@ -428,7 +455,7 @@ dispatch_plan() {
 }
 
 dispatch_one() {
-  local prefix=$1 generation=$2 selection=$3 provider=$4 context key record requested
+  local prefix=$1 generation=$2 selection=$3 provider=$4 deadline=$5 context key record requested now
   context="veylo/$prefix-$provider"
   case "$provider" in
     circleci) key=$circle_keys ;;
@@ -438,6 +465,12 @@ dispatch_one() {
   requested=$(tr ',' '\n' <<< "$key" | while IFS= read -r key; do
     if grep -Fxq "$key=true" <<< "$selection"; then echo "$key"; fi
   done | paste -sd, -) || return 1
+  [[ "$deadline" =~ ^[0-9]+$ ]] || return 1
+  now=$(date +%s) || return 1
+  if (( now > deadline )); then
+    publish_awaiting_timeout "$context" "Awaiting GitHub $generation" || return 1
+    return 1
+  fi
   if [[ -z "$requested" ]]; then
     publish "$merge" "$context" success "No applicable checks"
     return
@@ -463,10 +496,11 @@ dispatch_one() {
 }
 
 dispatch() {
-  local prefix=$1 generation=$2 selection=$3 provider failed=0
+  local prefix=$1 generation=$2 selection=$3 entry provider deadline failed=0
   shift 3
-  for provider in "$@"; do
-    dispatch_one "$prefix" "$generation" "$selection" "$provider" || failed=1
+  for entry in "$@"; do
+    IFS=: read -r provider deadline <<< "$entry"
+    dispatch_one "$prefix" "$generation" "$selection" "$provider" "$deadline" || failed=1
   done
   return "$failed"
 }
