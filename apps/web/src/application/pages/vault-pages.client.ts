@@ -145,8 +145,7 @@ export class VaultPages {
     } while (pendingWrites !== this.runtime.writes);
     this.assertWriteGeneration(generation, accountGeneration);
     this.actions().assertNotLocked(lockGeneration);
-    if (this.runtime.changingWorkspace)
-      throw new Error("ワークスペースの処理中です");
+    if (this.runtime.changingWorkspace) throw new Error("ワークスペースの処理中です");
     assertWorkspaceWritable();
     const current = useVault.getState();
     if (

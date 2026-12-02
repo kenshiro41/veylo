@@ -570,13 +570,19 @@ it.each(["pending autosave", "diverged document"] as const)(
 );
 
 it("rejects restoration after a failed preceding autosave and preserves the edit through retry", async () => {
-  const item = { ...createItem(), blocks: [{ id: "paragraph", type: "paragraph", content: "Saved body" }] };
+  const item = {
+    ...createItem(),
+    blocks: [{ id: "paragraph", type: "paragraph", content: "Saved body" }],
+  };
   await save(item);
   const live = await ensurePageDocument(item.id);
   prepareBody(live);
   await updatePage(item.id, { blocks: readPage(live).blocks });
   const selected = requireValue((await history(item.id)).items[0]).item;
-  editPage(live, { ...selected, blocks: [{ id: "paragraph", type: "paragraph", content: "Pending edit" }] });
+  editPage(live, {
+    ...selected,
+    blocks: [{ id: "paragraph", type: "paragraph", content: "Pending edit" }],
+  });
   const pending = readPage(live);
   markPageDirty(item.id);
   const db = currentDb();
@@ -596,11 +602,17 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
     await expect(restoreRevision(selected)).rejects.toThrow("disk full");
     await retryLocalSaves();
     expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
-    expect((await history(item.id)).items.some((entry) => JSON.stringify(entry.item.blocks).includes("Pending edit"))).toBe(true);
+    expect(
+      (await history(item.id)).items.some((entry) =>
+        JSON.stringify(entry.item.blocks).includes("Pending edit"),
+      ),
+    ).toBe(true);
     await restoreRevision(selected);
     expect(readPage(live)).toEqual(selected);
     const row = requireValue(await db.items.get(item.id)).item;
-    expect(v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row))).toEqual(selected);
+    expect(
+      v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row)),
+    ).toEqual(selected);
     await lockVault();
     await openVault(initial.recoveryKey);
     expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
@@ -634,9 +646,10 @@ it.each(["page", "permission", "lock", "dirty"] as const)(
     let locking: Promise<void> | undefined;
     try {
       if (change === "page") useVault.setState({ selected: null });
-      if (change === "permission") useVault.setState({
-        workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
-      });
+      if (change === "permission")
+        useVault.setState({
+          workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
+        });
       if (change === "lock") locking = lockVault();
       if (change === "dirty") markPageDirty(item.id);
       release.resolve();
@@ -645,7 +658,10 @@ it.each(["page", "permission", "lock", "dirty"] as const)(
       if (locking) await locking;
       expect(spy).toHaveBeenCalledOnce();
       const row = requireValue(await db.items.get(item.id)).item;
-      expect(v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row)).title).toBe("Pending save");
+      expect(
+        v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row))
+          .title,
+      ).toBe("Pending save");
     } finally {
       release.resolve();
       if (change === "permission") useVault.setState({ workspaces: before.workspaces });
