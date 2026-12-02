@@ -83,13 +83,14 @@ it("authenticates a complete backup including encrypted attachments", async () =
     pendingPages,
     confirmedVersions,
   );
-  await expect(
-    verifyBackup(JSON.parse(JSON.stringify(backup)), initial.recoveryKey),
-  ).resolves.toHaveProperty("keys");
+  const verified = await verifyBackup(JSON.parse(JSON.stringify(backup)), initial.recoveryKey);
+  expect(verified.keys).toBeInstanceOf(Map);
+  expect(verified.backup.pendingPages).toEqual(pendingPages);
+  expect(verified.backup.confirmedVersions).toEqual(confirmedVersions);
   await expect(verifyBackup({ ...backup, items: [] }, initial.recoveryKey)).rejects.toThrow();
   await expect(
     verifyBackup(
-      { ...backup, pendingPages: [{ id: item.revisionId, baseVersion: 3 }] },
+      { ...backup, pendingPages: [{ id: item.revisionId, baseVersion: 3 }, pendingPages[1]] },
       initial.recoveryKey,
     ),
   ).rejects.toThrow("改ざん");
@@ -97,7 +98,10 @@ it("authenticates a complete backup including encrypted attachments", async () =
     verifyBackup(
       {
         ...backup,
-        pendingPages: [{ ...pendingPages[0], confirmed: { item: confirmed, version: 2 } }],
+        pendingPages: [
+          { ...pendingPages[0], confirmed: { item: confirmed, version: 2 } },
+          pendingPages[1],
+        ],
       },
       initial.recoveryKey,
     ),
@@ -107,9 +111,18 @@ it("authenticates a complete backup including encrypted attachments", async () =
   );
   await expect(
     verifyBackup(
-      { ...backup, pendingPages: [{ ...pendingPages[0], baseVersion: 0 }] },
+      { ...backup, pendingPages: [{ ...pendingPages[0], baseVersion: 0 }, pendingPages[1]] },
       initial.recoveryKey,
     ),
+  ).rejects.toThrow("改ざん");
+  await expect(
+    verifyBackup(
+      { ...backup, confirmedVersions: [{ id: synced.revisionId, version: 3 }] },
+      initial.recoveryKey,
+    ),
+  ).rejects.toThrow("改ざん");
+  await expect(
+    verifyBackup({ ...backup, confirmedVersions: [] }, initial.recoveryKey),
   ).rejects.toThrow("改ざん");
   await expect(
     createBackup(
@@ -125,10 +138,10 @@ it("authenticates a complete backup including encrypted attachments", async () =
     createBackup(
       initial.bundle,
       initial.keys,
-      [item],
+      [item, synced, unsynced],
       [asset],
       [],
-      [...pendingPages, ...pendingPages],
+      [...pendingPages, pendingPages[0]],
     ),
   ).rejects.toThrow("未送信ページ情報");
   await expect(

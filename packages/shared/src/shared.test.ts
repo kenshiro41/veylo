@@ -498,4 +498,15 @@ it("computes an order-independent workspaceFingerprint while ignoring revoked wo
   };
   const expected = await workspaceFingerprint([first, second]);
   expect(await workspaceFingerprint([second, first, revoked])).toBe(expected);
+  expect(await workspaceFingerprint([first])).not.toBe(expected);
+  expect(await workspaceFingerprint([first, second, { ...revoked, revoked: false }])).not.toBe(
+    expected,
+  );
+  const changedMetadata = {
+    ...metadata,
+    data: `${metadata.data[0] === "A" ? "B" : "A"}${metadata.data.slice(1)}`,
+  };
+  expect(await workspaceFingerprint([first, { ...second, metadata: changedMetadata }])).not.toBe(
+    expected,
+  );
 });

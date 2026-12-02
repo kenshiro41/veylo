@@ -370,17 +370,90 @@ it("preserves client wire payloads without applying server defaults or transform
   const f = createEndpointFixtures();
   stubApiRoutes(f);
   const fetch = vi.mocked(globalThis.fetch);
+  const signal = new AbortController().signal;
 
   await api.v1.auth.login.options({ knownDeviceId: null });
   await api.v1.auth.passkeys.verify({ response: f.passkeyResponse, passkeyName: " Browser " });
   const approval = { targetKeyFingerprint: f.fp, grant: f.grant };
   await api.v1.devices.approve(f.deviceId, approval);
+  const displayName = { expectedUserId: f.userId, encryptedDisplayName: legacy.manifest };
+  await api.v1.account.displayName.update(displayName);
+  await api.v1.keys.fence({ baseVersion: 1 }, signal);
+  await api.v1.devices.approval.options();
+  const registration = {
+    previousRequestId: null,
+    request: f.approvalRequest,
+    requestMac: f.approvalMac,
+    deviceProof: f.deviceProof,
+  };
+  await api.v1.devices.approval.register(registration);
+  const cancellation = { requestId: f.approvalRequestId, deviceProof: f.deviceProof };
+  await api.v1.devices.approval.cancel(cancellation);
+  await api.v1.devices.approval.read(f.approvalRequestId);
+  await api.v1.devices.approval.receipt(f.approvalRequestId);
 
-  expect(fetch.mock.calls.map(([, init]) => init?.body)).toEqual([
-    JSON.stringify({ knownDeviceId: null }),
-    JSON.stringify({ response: f.passkeyResponse, passkeyName: " Browser " }),
-    JSON.stringify(approval),
+  expect(
+    fetch.mock.calls.map(([url, init]) => ({
+      url,
+      method: init?.method ?? "GET",
+      body: init?.body,
+    })),
+  ).toEqual([
+    {
+      url: "/api/auth/login/options",
+      method: "POST",
+      body: JSON.stringify({ knownDeviceId: null }),
+    },
+    {
+      url: "/api/auth/passkeys/verify",
+      method: "POST",
+      body: JSON.stringify({ response: f.passkeyResponse, passkeyName: " Browser " }),
+    },
+    {
+      url: `/api/devices/${f.deviceId}/approve`,
+      method: "POST",
+      body: JSON.stringify(approval),
+    },
+    {
+      url: "/api/account/display-name",
+      method: "POST",
+      body: JSON.stringify(displayName),
+    },
+    {
+      url: "/api/keys/fence",
+      method: "POST",
+      body: JSON.stringify({ baseVersion: 1 }),
+    },
+    {
+      url: "/api/devices/approval/options",
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+    {
+      url: "/api/devices/approval/register",
+      method: "POST",
+      body: JSON.stringify(registration),
+    },
+    {
+      url: "/api/devices/approval/cancel",
+      method: "POST",
+      body: JSON.stringify(cancellation),
+    },
+    {
+      url: `/api/devices/approval/${f.approvalRequestId}`,
+      method: "GET",
+      body: undefined,
+    },
+    {
+      url: `/api/devices/approval/${f.approvalRequestId}/receipt`,
+      method: "GET",
+      body: undefined,
+    },
   ]);
+  expect(fetch.mock.calls[4]?.[1]?.signal).toBeDefined();
+  await expect(api.v1.keys.fence({ baseVersion: 1 }, AbortSignal.abort())).rejects.toMatchObject({
+    name: "AbortError",
+  });
 });
 
 it.each([
