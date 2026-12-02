@@ -125,7 +125,7 @@ expect "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" "$base" "$advanced_base" head)" 
 # Comparison failure and explicit reruns must enable every check.
 for output in "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head")" \
   "$(GITHUB_RUN_ATTEMPT=2 bash "$detector" "$base" "$head")"; do
-  for key in static runtime deploy performance dependencies workflows browser; do
+  for key in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
     expect "$output" "$key" true
   done
 done
@@ -142,4 +142,62 @@ check_path tests/visual/example.test.ts true true true
 expect "$output" browser true
 check_path docs/guide.md false false false
 expect "$output" browser false
+# Verify all external flags, in both merge and head modes.
+expect_external() {
+  local key
+  for key in e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
+    case " $* " in
+      *" $key "*) expect "$output" "$key" true; expect "$head_output" "$key" true ;;
+      *) expect "$output" "$key" false; expect "$head_output" "$key" false ;;
+    esac
+  done
+}
+check_path docs/guide.md false false false
+expect_external
+check_path apps/api/src/index.ts true true true
+expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+check_path packages/db/migrations/001.sql true true true
+expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+check_path apps/api/src/observability/log-failure.ts true true true
+expect_external coverage mutation
+check_path apps/web/src/example.test.ts true true true
+expect_external coverage mutation
+check_path tests/e2e/example.test.ts true true true
+expect_external coverage mutation
+check_path apps/web/src/ui/example.module.css true true true
+expect_external e2e a11y visual storybook pwa preview perf
+check_path tests/visual/ui-visual.spec.ts true false false
+expect_external visual
+check_path tests/e2e/editor.fixture.ts true false false
+expect_external e2e
+check_path tests/fixtures/browser/veylo.fixture.ts true false false
+expect_external e2e a11y visual pwa preview
+check_path tests/accessibility/ui-accessibility.spec.ts true false false
+expect_external a11y
+check_path tests/pwa/approval-link.spec.ts true false false
+expect_external pwa
+check_path tests/production/design-baseline.spec.ts true false false
+expect_external preview
+check_path tests/visual/ui-visual.spec.ts-snapshots/editor.png true false false
+expect_external visual
+check_path playwright.preview.config.ts true false false
+expect_external visual pwa preview
+check_path playwright.config.ts true false false
+expect_external e2e a11y visual pwa preview
+check_path knip.json false false false
+expect_external code_analysis
+check_path scripts/performance/report.test.ts true false false
+expect_external perf
+check_path mutator.config.ts true true true
+expect_external mutation
+reset_case
+git rm -q docs/guide.md
+compare
+expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+for path in .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml; do
+  check_path "$path" true true true
+  expect "$head_output" workflows true
+  expect "$output" workflows true
+  expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+done
 echo "CI path selection passed"
