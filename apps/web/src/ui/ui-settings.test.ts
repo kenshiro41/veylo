@@ -4,11 +4,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 import {
   estimateLocalBackupSize,
   lockVault,
+  openAccountStore,
   openVault,
   save,
   useVault,
 } from "@/application/vault.client";
-import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
+import { currentDb, registerFixtureHooks, initial, mount, workspace } from "@/ui/ui.fixture";
+import { setupSyncedVault } from "@veylo/crypto";
+import { registerAccount } from "@veylo/storage";
 import { version as appVersion } from "../../../../package.json";
 import { testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
@@ -137,6 +140,29 @@ it("lets the user adjust the auto-lock timeout between security-focused duration
   await select.selectOptions("30");
   expect(localStorage.getItem("veylo-auto-lock-minutes")).toBe("30");
   localStorage.removeItem("veylo-auto-lock-minutes");
+});
+it("offers cloud recovery setup in the security tab only for an approved device that needs it", async () => {
+  const { bundle, keys, vakBytes } = await setupSyncedVault(initial.recoveryKey);
+  keys.clear();
+  vakBytes.fill(0);
+  const store = await openAccountStore(bundle.id);
+  registerAccount(bundle.id, "cloud", true);
+  await store.meta.put({ key: "bundle", value: bundle });
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await openVault(initial.recoveryKey);
+  mount();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
+
+  const recovery = page.getByText("全端末喪失時の復旧を有効化", { exact: true });
+  const session = { ...testSession(), hasRecoveryKey: false };
+  useVault.setState({ session: { ...session, approved: false } });
+  await expect.element(recovery).not.toBeInTheDocument();
+  useVault.setState({ session });
+  await recovery.click();
+  await expect.element(page.getByRole("button", { name: "復旧用認証鍵を登録" })).toBeVisible();
+  useVault.setState({ session: { ...session, hasRecoveryKey: true } });
+  await expect.element(recovery).not.toBeInTheDocument();
 });
 it("isolates rotation and backup secret inputs and discards secrets when leaving a settings section", async () => {
   await workspace();
