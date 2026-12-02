@@ -8,7 +8,6 @@ import {
   sessionSchema,
   workspaceSchema,
 } from "../../packages/shared/src/index";
-import { requireValue } from "../fixtures/required";
 import {
   api,
   approveDeviceFromLink,
@@ -22,7 +21,8 @@ import {
   passkey,
   registerFixtureHooks,
   runSyncStatusAction,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
+import { requireValue } from "../fixtures/required";
 
 registerFixtureHooks();
 

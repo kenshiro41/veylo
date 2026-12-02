@@ -1,6 +1,6 @@
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { createVault } from "../fixtures/browser/veylo.fixture";
 import { trackAssets, waitForSettledAssets } from "./design-assets.fixture";
-import { createVault } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
 
@@ -32,7 +32,6 @@ for (const viewport of [
     test.use({ viewport });
 
     test("capture initial assets and synthetic UI screenshots", async ({ page, baseURL }, info) => {
-      test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
       const tracker = trackAssets(page, baseURL);
       await page.goto("/");
       await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
@@ -53,7 +52,6 @@ for (const viewport of [
       page,
       baseURL,
     }, info) => {
-      test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
       const tracker = trackAssets(page, baseURL);
       await createVault(page);
       const closeMenu = page.getByRole("button", { name: "メニューを閉じる", exact: true });

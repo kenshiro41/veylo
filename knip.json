@@ -23,7 +23,10 @@
       ],
       "project": ["scripts/**/*.ts", "tests/**/*.ts", "*.ts"],
       "ignoreBinaries": ["fc-match"],
-      "ignoreDependencies": ["undici", "@vitejs/plugin-react"]
+      "ignoreDependencies": ["undici", "@vitejs/plugin-react"],
+      "playwright": {
+        "config": ["playwright.config.ts", "playwright.preview.config.ts"]
+      }
     },
     "apps/web": {
       "storybook": {

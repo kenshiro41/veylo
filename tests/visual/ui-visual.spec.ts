@@ -1,10 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
-import { prepareSavedSample } from "./ui-regression.fixture";
+import { prepareSavedSample } from "../fixtures/browser/ui-regression.fixture";
+import { createVaultOnPage } from "../fixtures/browser/veylo.fixture";
 import { verifyVisualEnvironment } from "./ui-visual-environment.fixture";
-import { createVaultOnPage } from "./veylo.fixture";
 
 test.describe.configure({ mode: "serial" });
-test.skip(!process.env.VEYLO_UI_VISUAL, "Run with bun run test:visual");
+
 test.use({
   serviceWorkers: "block",
   reducedMotion: "reduce",

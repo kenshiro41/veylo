@@ -2,7 +2,6 @@ import type { Page, BrowserContext, Request } from "@playwright/test";
 import { test, expect } from "@playwright/test";
 import * as v from "valibot";
 import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
-import { requireValue } from "../fixtures/required";
 import {
   registerFixtureHooks,
   createVault,
@@ -11,7 +10,8 @@ import {
   passkey,
   register,
   runSyncStatusAction,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
+import { requireValue } from "../fixtures/required";
 registerFixtureHooks();
 test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
   page,

@@ -12,7 +12,7 @@ import {
   register,
   unlockPasskey,
   runSyncStatusAction,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
 test("メモ編集・階層・検索・暗号化保存・オフライン解除・履歴", async ({ page, context }) => {
   await page.goto("/");

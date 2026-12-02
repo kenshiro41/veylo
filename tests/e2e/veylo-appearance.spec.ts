@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createVault, unlockPasskey } from "./veylo.fixture";
+import { createVault, unlockPasskey } from "../fixtures/browser/veylo.fixture";
 
 for (const touch of [false, true]) {
   test.describe(touch ? "セキュリティアイコン（タッチ）" : "セキュリティアイコン（マウス）", () => {

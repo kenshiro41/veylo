@@ -9,7 +9,7 @@ import {
   passkey,
   unlockPasskey,
   unlockWithRecovery,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
 test("API は未認証・不正 Origin・不正 JSON を拒否する", async ({ page }) => {
   await page.goto("/");

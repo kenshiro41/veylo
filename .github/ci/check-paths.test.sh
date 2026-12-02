@@ -58,8 +58,8 @@ for path in docs/guide.md README.md AGENTS.md .agents/skills/example/SKILL.md \
   expect "$output" performance false
 done
 for path in tests/e2e/editor.spec.ts tests/e2e/editor.fixture.ts \
-  tests/e2e/ui-visual.spec.ts-snapshots/editor.png apps/web/storybook/button.stories.tsx \
-  apps/web/storybook/main.ts playwright.config.ts scripts/visual-rebaseline.ts \
+  tests/visual/ui-visual.spec.ts-snapshots/editor.png apps/web/storybook/button.stories.tsx \
+  apps/web/storybook/main.ts playwright.config.ts playwright.preview.config.ts scripts/visual-rebaseline.ts \
   scripts/measure-web-assets.ts packages/db/migrations/meta/_journal.json; do
   check_path "$path" true false false
   expect "$output" dependencies false
@@ -125,8 +125,21 @@ expect "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" "$base" "$advanced_base" head)" 
 # Comparison failure and explicit reruns must enable every check.
 for output in "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head")" \
   "$(GITHUB_RUN_ATTEMPT=2 bash "$detector" "$base" "$head")"; do
-  for key in static runtime deploy performance dependencies workflows; do
+  for key in static runtime deploy performance dependencies workflows browser; do
     expect "$output" "$key" true
   done
 done
+for path in tests/accessibility/ui-accessibility.spec.ts tests/visual/ui-visual.spec.ts \
+  tests/pwa/pwa.spec.ts tests/production/design-baseline.spec.ts \
+  tests/fixtures/browser/veylo.fixture.ts playwright.config.ts playwright.preview.config.ts; do
+  check_path "$path" true false false
+  expect "$output" browser true
+  expect "$head_output" browser true
+done
+check_path tests/fixtures/example.ts true true true
+expect "$output" browser false
+check_path tests/visual/example.test.ts true true true
+expect "$output" browser true
+check_path docs/guide.md false false false
+expect "$output" browser false
 echo "CI path selection passed"

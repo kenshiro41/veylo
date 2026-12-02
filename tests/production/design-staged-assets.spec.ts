@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { createVault, unlockPasskey } from "../fixtures/browser/veylo.fixture";
 import { trackAssets, waitForSettledAssets } from "./design-assets.fixture";
-import { createVault, unlockPasskey } from "./veylo.fixture";
 
 test.use({ serviceWorkers: "block", reducedMotion: "reduce" });
 
@@ -11,7 +11,6 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     page,
     baseURL,
   }, info) => {
-    test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
     await createVault(page);
     await expect(page.locator(".bn-editor")).toBeVisible();
     await page.getByRole("button", { name: "ロック", exact: true }).click();
@@ -92,7 +91,6 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
 
 for (const outcome of ["success", "close", "lock", "failure"] as const) {
   test(`isolates revision chunk ${outcome} from the open workspace`, async ({ page }) => {
-    test.skip(!process.env.VEYLO_PWA_TEST, "Run against the production preview");
     await createVault(page);
     const title = page.getByLabel("ページタイトル");
     await expect(title).toBeVisible();

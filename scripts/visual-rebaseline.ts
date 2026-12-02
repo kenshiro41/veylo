@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:f
 import { dirname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
-const baseline = join(root, "tests/e2e/ui-visual.spec.ts-snapshots");
+const baseline = join(root, "tests/visual/ui-visual.spec.ts-snapshots");
 const staging = mkdtempSync(join(dirname(baseline), ".visual-baselines-"));
 const next = join(staging, "next");
 const previous = join(staging, "previous");
@@ -35,11 +35,9 @@ function verifyBaselines() {
 try {
   run(["bun", "run", "build"]);
   run(
-    ["bun", "run", "test:e2e", "tests/e2e/ui-visual.spec.ts", "--update-snapshots=all"],
+    ["bun", "run", "test:preview", "--project=visual", "--update-snapshots=all"],
     {
       ...process.env,
-      VEYLO_PWA_TEST: "1",
-      VEYLO_UI_VISUAL: "1",
       VEYLO_VISUAL_BASELINE_DIR: next,
     },
   );

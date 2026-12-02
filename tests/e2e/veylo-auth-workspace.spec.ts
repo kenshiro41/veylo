@@ -1,7 +1,6 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import * as v from "valibot";
 import { recordSchema } from "../../packages/shared/src/index";
-import { humanCookie } from "../fixtures/human";
 import {
   api,
   createVault,
@@ -10,7 +9,8 @@ import {
   register,
   registerFixtureHooks,
   runSyncStatusAction,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
+import { humanCookie } from "../fixtures/human";
 
 registerFixtureHooks();
 

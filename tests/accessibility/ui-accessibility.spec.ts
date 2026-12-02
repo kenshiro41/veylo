@@ -1,7 +1,11 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { type Page, type TestInfo, expect, test } from "@playwright/test";
-import { openSettings } from "./ui-regression.fixture";
-import { createVault, createVaultOnPage, unlockWithRecovery } from "./veylo.fixture";
+import { openSettings } from "../fixtures/browser/ui-regression.fixture";
+import {
+  createVault,
+  createVaultOnPage,
+  unlockWithRecovery,
+} from "../fixtures/browser/veylo.fixture";
 
 async function checkAccessibility(
   page: Page,
