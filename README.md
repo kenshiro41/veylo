@@ -139,11 +139,11 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 
 | 種別     | 名前                           | 値                                                                 |
 | -------- | ------------------------------ | ------------------------------------------------------------------ |
-| Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`  | 対象アカウントに限定した専用 API トークン（Workers CI Write のみ） |
+| Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`  | 対象アカウントに限定したユーザー所有の専用 API トークン                                     |
 | Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID` | Cloudflare アカウント ID                                           |
 | Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の script_tag（Worker 名ではなくタグ）              |
 
-専用トークンには D1・Workers Scripts の編集権限を付与せず、既存デプロイ用トークンとも分離します。Worker タグは [Workers Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) と Cloudflare の本番設定で確認します。Worker 単位のビルド設定 API で Worker タグ・GitHub リポジトリ ID・所有者・名前・本番ブランチが main であることを照合し、production_settings の監視パスだけを更新します。
+専用トークンは Cloudflare の [My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) で発行するユーザー所有の API トークンとします。Permissions は Account → Workers Builds Configuration → Edit（API 権限名 Workers CI Write）のみ、Account Resources は Worker が所属するアカウントに限定します。[Workers Builds API の認証要件](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#create-an-api-token) により、アカウント所有の API トークンは権限が正しくても Invalid token となります。既存デプロイ用トークンとは分離し、D1 や Workers Scripts の編集権限は付与しません。Worker タグの取得には Workers Scripts の Read 権限が必要ですが、タグを登録済みの同期処理には不要です。Worker 単位のビルド設定 API で Worker タグ・GitHub リポジトリ ID・所有者・名前・本番ブランチが main であることを照合し、production_settings の監視パスだけを更新します。
 
 登録後、GitHub の Actions → Cloudflare build watch paths → Run workflow で `main` を選択して初回同期します（`gh workflow run cloudflare-build-watch.yml --ref main` でも実行可能）。以降は JSON を `main` にマージすれば自動同期します。同期は直列化し、実行時の最新 `main` を取得して、変更がある場合だけ API で path_includes / path_excludes を更新し、再取得で照合します。認証情報が未登録の場合や API・対象照合に失敗した場合は Workflow が失敗します。原因を解消後、同じ `main` 限定の手動実行で復旧してください。PR の検証はモック API で行い、書き込み用トークンを使用しません。
 
