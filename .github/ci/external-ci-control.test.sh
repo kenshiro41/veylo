@@ -205,7 +205,7 @@ expect "$result" 2
   expect "$(record_state "$weekly" "$merge" external-pr.yml)" failure
 )
 
-# A native required check must reject a delayed controller and a prior attempt.
+# A native required check must reject an unprepared retry or prior success.
 gate="$root/.github/ci/require-external-generation.sh"
 if [[ ! -f "$gate" ]]; then
   gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/require-external-generation.sh"
@@ -213,7 +213,11 @@ fi
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$MOCK_STATUSES"
+case "$*" in
+  *'/statuses?'*) printf '%s\n' "$MOCK_STATUSES" ;;
+  *'/runs?'*) printf '%s\n' "$MOCK_RUNS" ;;
+  *) exit 1 ;;
+esac
 STUB
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
@@ -224,4 +228,25 @@ export MOCK_STATUSES='[{"context":"veylo/external-generation","creator":{"login"
 bash "$gate" external
 export MOCK_STATUSES='[{"context":"veylo/external-generation","creator":{"login":"github-actions[bot]"},"state":"pending","description":"1.2.10"}]'
 if bash "$gate" external; then exit 1; fi
+# Fresh first run can finish while the controller is queued. A previous
+# run or any previous provider result must instead keep the native gate closed.
+export GITHUB_RUN_ATTEMPT=1
+export GITHUB_EVENT_PATH="$tmp/event"
+jq -n --arg head "$head" --arg base "$base" '{pull_request:{number:1,head:{sha:$head},base:{sha:$base}}}' > "$GITHUB_EVENT_PATH"
+export MOCK_RUNS
+MOCK_RUNS=$(jq -n --arg head "$head" --arg base "$base" '{workflow_runs:[{id:10,run_number:1,run_attempt:1,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}]}')
+export MOCK_STATUSES='[]'
+bash "$gate" external
+bash "$gate" release
+export MOCK_STATUSES='[{"context":"veylo/external-circleci","creator":{"login":"github-actions[bot]"},"state":"success","description":"No applicable checks"}]'
+if bash "$gate" external; then exit 1; fi
+export MOCK_STATUSES='[{"context":"veylo/external-circleci","creator":{"login":"github-actions[bot]"},"state":"pending","description":"Awaiting GitHub 1.1.10"}]'
+bash "$gate" external
+export MOCK_STATUSES='[]'
+MOCK_RUNS=$(jq '.workflow_runs += [.workflow_runs[0] | .id=9 | .run_number=0]' <<< "$MOCK_RUNS")
+if bash "$gate" external; then exit 1; fi
+github() { printf '%s\n' "$MOCK_RUNS"; }
+run_is_latest pr-tests.yml 10 1 1 >/dev/null
+if run_is_latest pr-tests.yml 9 1 0 >/dev/null; then exit 1; fi
+if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
 echo "External controller contracts passed"

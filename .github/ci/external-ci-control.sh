@@ -256,9 +256,13 @@ record_state() {
 
 prepare_generation() {
   local prefix=$1 generation=$2 context record prior
-  prior=$(latest "$merge" "veylo/$prefix-generation" | jq -r '.description // ""') || return 1
+  record=$(latest "$merge" "veylo/$prefix-generation") || return 1
+  prior=$(jq -r '.description // ""' <<< "$record") || return 1
   if [[ "$prior" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    if [[ "$prior" == "$generation" ]]; then return 0; fi
+    if [[ "$prior" == "$generation" ]]; then
+      [[ "$(jq -r '.state' <<< "$record")" == success ]] && return 0
+      return 1
+    fi
     if [[ "$(printf '%s\n' "$prior" "$generation" | sort -V | tail -1)" == "$prior" ]]; then return 2; fi
   fi
   for context in "veylo/$prefix-circleci" "veylo/$prefix-semaphore"; do
@@ -267,6 +271,20 @@ prepare_generation() {
     publish "$merge" "$context" pending "Awaiting GitHub $generation" || return 1
   done
   publish "$merge" "veylo/$prefix-generation" success "$generation"
+}
+
+latest_candidate_run() {
+  local workflow=$1
+  github --paginate "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" |
+    jq -sc --argjson number "$number" --arg base "$base" --arg head "$head" \
+      '[.[].workflow_runs[] | select(any(.pull_requests[]?; .number == $number and .base.sha == $base and .head.sha == $head))] | sort_by(.run_number,.run_attempt) | last // null'
+}
+
+run_is_latest() {
+  local workflow=$1 run_id=$2 run_attempt=$3 sequence=$4 candidate
+  candidate=$(latest_candidate_run "$workflow") || return 1
+  jq -e --arg id "$run_id" --arg attempt "$run_attempt" --arg sequence "$sequence" \
+    '(.id|tostring) == $id and (.run_attempt|tostring) == $attempt and (.run_number|tostring) == $sequence' <<< "$candidate"
 }
 
 generation_current() {
@@ -279,9 +297,7 @@ generation_current() {
   if [[ "$prefix" == external ]]; then workflow=pr-tests.yml; else workflow=release-candidate.yml; fi
   [[ "$(jq -r '.path' <<< "$run")" == ".github/workflows/$workflow" ]] || return 1
   [[ "$(jq -r '.status' <<< "$run")" == completed && "$(jq -r '.conclusion' <<< "$run")" == success ]] || return 1
-  github --paginate "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" |
-    jq -sce --argjson number "$number" --arg base "$base" --arg head "$head" --argjson id "$run_id" \
-      '[.[].workflow_runs[] | select(any(.pull_requests[]?; .number == $number and .base.sha == $base and .head.sha == $head))] | sort_by(.run_number,.run_attempt) | last | .id == $id'
+  run_is_latest "$workflow" "$run_id" "$attempt" "$sequence"
 }
 
 reconcile() {
@@ -424,12 +440,27 @@ main() {
   tracker="veylo/external-candidate/$number"
   [[ "$(jq -r '.state' <<< "$pr")" == open ]] || return 0
   [[ "$merge" =~ $sha_pattern ]] || { echo "::warning::No merge candidate"; return 1; }
+  if [[ "$event" == workflow_dispatch ]]; then
+    # Recover a missing completion notification using the same trusted path.
+    # A manual reconciliation must never start a new GitHub validation run.
+    run=$(latest_candidate_run pr-tests.yml)
+    if [[ "$run" != null ]]; then handle_run "$run"; fi
+    if jq -e '.labels | any(.name == "release-candidate")' <<< "$pr" >/dev/null; then
+      run=$(latest_candidate_run release-candidate.yml)
+      if [[ "$run" != null ]]; then handle_run "$run"; fi
+    fi
+    reconcile
+    return
+  fi
   if [[ "$event" != workflow_run ]]; then
     reconcile
     return
   fi
+  handle_run "$(jq -ce '.workflow_run' "$payload")"
+}
 
-  run=$(jq -ce '.workflow_run' "$payload")
+handle_run() {
+  run=$1
   [[ "$(jq -r '.event' <<< "$run")" == pull_request ]]
   [[ "$(jq -r '.head_sha' <<< "$run")" == "$head" || "$(jq -r '.head_sha' <<< "$run")" == "$merge" ]] || return 0
   jq -e --argjson number "$number" --arg head "$head" --arg base "$base" \
@@ -452,6 +483,13 @@ main() {
     *) return 1 ;;
   esac
   generation="$run_number.$attempt.$id"
+  workflow=$(jq -r '.path | split("/") | last' <<< "$run")
+  # Out-of-order events must not invalidate the latest run's statuses, even
+  # when its preparation has not yet published a generation marker.
+  run_is_latest "$workflow" "$id" "$attempt" "$run_number" >/dev/null || {
+    echo "::warning::Workflow run is stale or could not be verified"
+    return 1
+  }
   if [[ "$trusted" == true ]]; then
     previous=$(latest "$head" "$tracker" | jq -r '.description // ""')
     if [[ "$previous" != "$merge" ]]; then
