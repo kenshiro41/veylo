@@ -8,7 +8,10 @@ export async function applyMigrations(
   const files = (await readdir(directory)).filter((name) => name.endsWith(".sql")).toSorted();
   for (const file of files) {
     const migration = await readFile(new URL(file, directory), "utf8");
-    for (const statement of migration.split("--> statement-breakpoint"))
-      if (statement.trim()) await db.prepare(statement).run();
+    const statements = migration
+      .split("--> statement-breakpoint")
+      .map((statement) => statement.trim())
+      .filter((statement) => statement.length > 0);
+    if (statements.length > 0) await db.batch(statements.map((statement) => db.prepare(statement)));
   }
 }

@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
@@ -30,6 +31,7 @@ export default defineConfig({
     include: ["fast-check"],
   },
   test: {
+    maxWorkers: Math.min(12, availableParallelism()),
     testTimeout: 30000,
     coverage: {
       provider: "v8",
@@ -70,6 +72,7 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
+          pool: "threads",
           testTimeout: 30000,
           include: [
             "apps/api/src/**/*.test.ts",
