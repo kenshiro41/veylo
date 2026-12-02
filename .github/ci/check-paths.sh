@@ -3,16 +3,30 @@ set -euo pipefail
 
 base=$1
 head=$2
-# GitHub checks out the synthetic merge commit. Refuse to narrow checks
-# unless both parents match the event and this is the initial attempt.
-if [[ "$(git rev-parse HEAD^1 2>/dev/null)" != "$base" ||
-      "$(git rev-parse HEAD^2 2>/dev/null)" != "$head" ||
-      "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]]; then
+# Refuse to narrow checks when the event or comparison cannot be verified.
+all_checks() {
   for check in static runtime deploy performance dependencies workflows; do
     echo "$check=true"
   done
   exit 0
-fi
+}
+
+[[ "${GITHUB_RUN_ATTEMPT:-1}" == 1 ]] || all_checks
+case "${3:-merge}" in
+  head)
+    # The formatter edits the actual head, not the synthetic merge commit.
+    [[ "$(git rev-parse HEAD)" == "$head" ]] || all_checks
+    base=$(git merge-base --all "$base" "$head") || all_checks
+    [[ "$base" =~ ^[0-9a-f]{40}$ ]] || all_checks
+    ;;
+  merge)
+    [[ "$(git rev-parse HEAD^1 2>/dev/null)" == "$base" &&
+       "$(git rev-parse HEAD^2 2>/dev/null)" == "$head" ]] || all_checks
+    ;;
+  *)
+    exit 1
+    ;;
+esac
 
 changed() {
   local result=0

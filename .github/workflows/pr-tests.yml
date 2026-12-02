@@ -25,40 +25,35 @@ jobs:
     timeout-minutes: 10
     outputs:
       changed: ${{ steps.commit.outputs.changed }}
-      lint: ${{ steps.lint-fix.outcome }}
+      lint: ${{ steps.commit.outputs.lint }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Detect changes on PR head
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" head >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
       - run: bun install --frozen-lockfile
-      - name: Verify clean checkout
-        run: test -z "$(git status --porcelain)"
-      # Non-fixable lint errors are validated by unit-tests on the final revision.
-      - name: Apply safe lint fixes
-        id: lint-fix
-        continue-on-error: true
-        run: bun run lint:fix
-      - run: bun run format
-      - run: bun run format:check
       - name: Commit automatic fixes
         id: commit
         shell: bash
-        run: |
-          git add -u
-          git diff --cached --quiet -- bun.lock
-          if git diff --cached --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git diff --cached --check
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'style: apply automatic formatting and safe lint fixes'
-          echo "changed=true" >> "$GITHUB_OUTPUT"
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          STATIC_CHANGED: ${{ steps.changes.outputs.static }}
+        run: bash .github/ci/auto-format.sh prepare "$EXPECTED_SHA" "$STATIC_CHANGED"
       - name: Create formatter App token
         id: app-token
         if: steps.commit.outputs.changed == 'true' && vars.FORMAT_APP_CLIENT_ID != ''
@@ -77,12 +72,7 @@ jobs:
           APP_TOKEN: ${{ steps.app-token.outputs.token != '' }}
         run: |
           gh auth setup-git
-          remote_sha=$(git ls-remote --exit-code origin "refs/heads/$HEAD_REF" | cut -f1)
-          if [[ "$remote_sha" != "$EXPECTED_SHA" ]]; then
-            echo "::notice::PR head changed; leaving the newer revision untouched."
-            exit 0
-          fi
-          git push origin "HEAD:refs/heads/$HEAD_REF"
+          bash .github/ci/auto-format.sh push "$EXPECTED_SHA" "$HEAD_REF"
           if [[ "$APP_TOKEN" != true ]]; then
             echo "::notice::Approve the new PR workflow run, or configure the formatter GitHub App for unattended CI."
           fi
@@ -93,22 +83,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      # Keep the required check present and failing on an obsolete or failed revision.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Validate the synthetic merge commit only when the original head remains eligible.
       - name: Require current revision to pass auto-format
         shell: bash
         env:
           FORMAT_RESULT: ${{ needs.auto-format.result }}
           FORMAT_CHANGED: ${{ needs.auto-format.outputs.changed }}
-        run: |
-          if [[ "$FORMAT_RESULT" == skipped || ( "$FORMAT_RESULT" == success && "$FORMAT_CHANGED" == false ) ]]; then
-            exit 0
-          fi
-          echo "::error::Automatic fixes changed this revision or failed; validate the current PR head instead."
-          exit 1
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+        run: bash .github/ci/auto-format.sh require-current "$FORMAT_RESULT" "$FORMAT_CHANGED"
       - name: Detect changes requiring checks
         id: changes
         shell: bash
@@ -118,11 +103,17 @@ jobs:
         run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
       - name: Verify CI path selection
         if: steps.changes.outputs.workflows == 'true'
-        run: bash .github/ci/check-paths.test.sh
+        run: |
+          bash .github/ci/check-paths.test.sh
+          bash .github/ci/auto-format.test.sh
       - uses: oven-sh/setup-bun@v2
         id: bun
         with:
           bun-version-file: package.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
       - run: bun install --frozen-lockfile
         id: install
       - run: bun run format:check
