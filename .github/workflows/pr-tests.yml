@@ -87,11 +87,15 @@ jobs:
             echo "::notice::Approve the new PR workflow run, or configure the formatter GitHub App for unattended CI."
           fi
 
-  unit-tests:
+  static-checks:
     needs: auto-format
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      runtime: ${{ steps.changes.outputs.runtime }}
+      deploy: ${{ steps.changes.outputs.deploy }}
+      performance: ${{ steps.changes.outputs.performance }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -130,12 +134,6 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run check:structure
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
-      - run: bun run lint
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.changes.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
-      - run: bun run lint:types
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.changes.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
-      - run: bun run typecheck
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - name: Validate GitHub Actions workflows
         if: ${{ !cancelled() && steps.changes.outcome == 'success' && steps.changes.outputs.workflows == 'true' }}
         shell: bash
@@ -167,22 +165,113 @@ jobs:
       - name: Audit dependencies
         if: ${{ !cancelled() && steps.bun.outcome == 'success' && steps.changes.outputs.dependencies == 'true' }}
         run: bun audit
+
+  lint-and-types:
+    needs: auto-format
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Validate the synthetic merge commit only when the original head remains eligible.
+      - name: Require current revision to pass auto-format
+        shell: bash
+        env:
+          FORMAT_RESULT: ${{ needs.auto-format.result }}
+          FORMAT_CHANGED: ${{ needs.auto-format.outputs.changed }}
+        run: bash .github/ci/auto-format.sh require-current "$FORMAT_RESULT" "$FORMAT_CHANGED"
+      - name: Detect changes requiring checks
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        id: bun
+        with:
+          bun-version-file: package.json
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
+      - run: bun install --frozen-lockfile
+        id: install
+      - run: bun run lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.changes.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
+      - run: bun run lint:types
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.changes.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
+      - run: bun run typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
+
+  unit-tests:
+    needs: [static-checks, lint-and-types]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require all static checks and valid path selection
+        id: selection
+        if: ${{ always() }}
+        shell: bash
+        env:
+          WORKFLOW_CANCELLED: ${{ cancelled() }}
+          STATIC_RESULT: ${{ needs.static-checks.result }}
+          LINT_RESULT: ${{ needs.lint-and-types.result }}
+          RUNTIME: ${{ needs.static-checks.outputs.runtime }}
+          DEPLOY: ${{ needs.static-checks.outputs.deploy }}
+          PERFORMANCE: ${{ needs.static-checks.outputs.performance }}
+        run: |
+          if [[ "$WORKFLOW_CANCELLED" == true || "$STATIC_RESULT" != success || "$LINT_RESULT" != success ]]; then
+            echo "::error::All static checks must succeed before tests."
+            exit 1
+          fi
+          for selection in "$RUNTIME" "$DEPLOY" "$PERFORMANCE"; do
+            case "$selection" in
+              true|false) ;;
+              *) echo "::error::Invalid test path selection"; exit 1 ;;
+            esac
+          done
+          if [[ "$RUNTIME" == true || "$DEPLOY" == true || "$PERFORMANCE" == true ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v5
+        if: steps.selection.outputs.run == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        if: steps.selection.outputs.run == 'true'
+        with:
+          bun-version-file: package.json
+      - uses: actions/cache@v4
+        if: steps.selection.outputs.run == 'true'
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
+      - run: bun install --frozen-lockfile
+        if: steps.selection.outputs.run == 'true'
       - run: bun run test:mutation:runner
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.static-checks.outputs.runtime == 'true'
       - run: bun run test:deploy
-        if: steps.changes.outputs.deploy == 'true'
+        if: needs.static-checks.outputs.deploy == 'true'
       - run: bun run test:cloudflare
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.static-checks.outputs.runtime == 'true'
       - run: bun run test:security-audit
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.static-checks.outputs.runtime == 'true'
       - run: bun run test:performance:report
-        if: steps.changes.outputs.performance == 'true'
+        if: needs.static-checks.outputs.performance == 'true'
       - name: Install Chromium headless shell
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.static-checks.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
         run: bun --bun node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
       - run: bun run test
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.static-checks.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
