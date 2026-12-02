@@ -205,7 +205,7 @@ expect "$result" 2
   expect "$(record_state "$weekly" "$merge" external-pr.yml)" failure
 )
 
-# A native required check must reject a delayed controller and a prior attempt.
+# A native required check must reject an unprepared retry or prior success.
 gate="$root/.github/ci/require-external-generation.sh"
 if [[ ! -f "$gate" ]]; then
   gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/require-external-generation.sh"
@@ -213,7 +213,11 @@ fi
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$MOCK_STATUSES"
+case "$*" in
+  *'/statuses?'*) printf '%s\n' "$MOCK_STATUSES" ;;
+  *'/runs?'*) printf '%s\n' "$MOCK_RUNS" ;;
+  *) exit 1 ;;
+esac
 STUB
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
@@ -224,4 +228,120 @@ export MOCK_STATUSES='[{"context":"veylo/external-generation","creator":{"login"
 bash "$gate" external
 export MOCK_STATUSES='[{"context":"veylo/external-generation","creator":{"login":"github-actions[bot]"},"state":"pending","description":"1.2.10"}]'
 if bash "$gate" external; then exit 1; fi
+# Fresh first run can finish while the controller is queued. A previous
+# run or any previous provider result must instead keep the native gate closed.
+export GITHUB_RUN_ATTEMPT=1
+export GITHUB_EVENT_PATH="$tmp/event"
+jq -n --arg head "$head" --arg base "$base" '{pull_request:{number:1,head:{sha:$head},base:{sha:$base}}}' > "$GITHUB_EVENT_PATH"
+export MOCK_RUNS
+MOCK_RUNS=$(jq -n --arg head "$head" --arg base "$base" '{workflow_runs:[{id:10,run_number:1,run_attempt:1,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}]}')
+export MOCK_STATUSES='[]'
+bash "$gate" external
+bash "$gate" release
+export MOCK_STATUSES='[{"context":"veylo/external-circleci","creator":{"login":"github-actions[bot]"},"state":"success","description":"No applicable checks"}]'
+if bash "$gate" external; then exit 1; fi
+export MOCK_STATUSES='[{"context":"veylo/external-circleci","creator":{"login":"github-actions[bot]"},"state":"pending","description":"Awaiting GitHub 1.1.10"}]'
+bash "$gate" external
+export MOCK_STATUSES='[]'
+MOCK_RUNS=$(jq '.workflow_runs += [.workflow_runs[0] | .id=9 | .run_number=0]' <<< "$MOCK_RUNS")
+if bash "$gate" external; then exit 1; fi
+github() { printf '%s\n' "$MOCK_RUNS"; }
+run_is_latest pr-tests.yml 10 1 1 >/dev/null
+if run_is_latest pr-tests.yml 9 1 0 >/dev/null; then exit 1; fi
+if run_is_latest pr-tests.yml 10 2 1 >/dev/null; then exit 1; fi
+# Exercise the actual manual entry point with both workflows on one PR.
+# External failure must not suppress release recovery or final reconciliation.
+(
+  number=1
+  event=workflow_dispatch
+  payload="$tmp/manual-event"
+  printf '%s\n' '{}' > "$payload"
+  make_run() {
+    jq -cn --arg head "$head" --arg base "$base" --arg path "$1" --argjson id "$2" --arg conclusion "$3" \
+      '{id:$id,run_number:$id,run_attempt:1,event:"pull_request",head_sha:$head,path:(".github/workflows/"+$path),status:"completed",conclusion:$conclusion,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}'
+  }
+  external_run=$(make_run pr-tests.yml 10 failure)
+  release_run=$(make_run release-candidate.yml 20 success)
+  external_api_failed=false
+  release_dispatched=false
+  selection_failed=false
+  github() {
+    case "$*" in
+      */pulls/1) jq -cn --arg head "$head" --arg base "$base" --arg merge "$merge" \
+        '{state:"open",head:{sha:$head,repo:{full_name:"example/project"}},base:{sha:$base},merge_commit_sha:$merge,user:{login:"owner"},labels:[{name:"release-candidate"}]}' ;;
+      *pr-tests.yml/runs\?*) [[ "$external_api_failed" == false ]] || return 1; jq -cn --argjson run "$external_run" '{workflow_runs:[$run]}' ;;
+      *release-candidate.yml/runs\?*) jq -cn --argjson run "$release_run" '{workflow_runs:[$run]}' ;;
+      */runs/10) printf '%s\n' "$external_run" ;;
+      */runs/20) printf '%s\n' "$release_run" ;;
+      */runs/20/attempts/1/jobs\?*) echo release-jobs >> "$tmp/manual"; echo '{"jobs":[{"name":"release-github","conclusion":"success"}]}' ;;
+      *) return 1 ;;
+    esac
+  }
+  latest() {
+    case "$2" in
+      veylo/external-candidate/1) jq -cn --arg merge "$merge" '{description:$merge}' ;;
+      veylo/external-generation) echo '{"state":"success","description":"10.1.10"}' ;;
+      veylo/release-generation) echo '{"state":"success","description":"20.1.20"}' ;;
+      veylo/release-dispatch) if [[ "$release_dispatched" == true ]]; then echo '{"state":"success","description":"20.1.20"}'; else echo '{}'; fi ;;
+      *) echo '{}' ;;
+    esac
+  }
+  cancel_one() { return 0; }
+  select_checks() { echo select >> "$tmp/manual"; [[ "$selection_failed" == false ]]; }
+  dispatch() { echo "dispatch:$1:$2" >> "$tmp/manual"; }
+  reconcile() { echo reconcile >> "$tmp/manual"; }
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" "$(printf '%s\n' release-jobs select dispatch:release:20.1.20 reconcile)"
+
+  # A previously dispatched generation only needs the final reconciliation.
+  release_dispatched=true
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" reconcile
+
+  # A failed run-list request must not stop another prefix or reconciliation.
+  external_api_failed=true
+  release_dispatched=false
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" "$(printf '%s\n' release-jobs select dispatch:release:20.1.20 reconcile)"
+
+  # Explicit error propagation is required even under an if/|| caller.
+  selection_failed=true
+  : > "$tmp/manual"
+  if main; then exit 1; fi
+  expect "$(cat "$tmp/manual")" "$(printf '%s\n' release-jobs select reconcile)"
+
+  # The controller can prepare the next attempt before a native rerun.
+  # The exact current run and candidate must be verified; preparation
+  # must not call the provider dispatch or candidate selection paths.
+  external_api_failed=false
+  selection_failed=false
+  payload="$tmp/retry-event"
+  jq -cn '{inputs:{prepare_retry:"10.1"}}' > "$payload"
+  : > "$tmp/manual"
+  : > "$tmp/status"
+  main
+  [[ ! -s "$tmp/manual" ]]
+  expect "$(cat "$tmp/status")" "$(printf '%s\n' \
+    "$merge|veylo/external-circleci|pending|Awaiting GitHub 10.2.10" \
+    "$merge|veylo/external-semaphore|pending|Awaiting GitHub 10.2.10" \
+    "$merge|veylo/external-generation|success|10.2.10")"
+
+  # Stale requests do not change statuses.
+  jq -cn '{inputs:{prepare_retry:"10.2"}}' > "$payload"
+  : > "$tmp/status"
+  if main; then exit 1; fi
+  [[ ! -s "$tmp/status" && ! -s "$tmp/manual" ]]
+
+  # Release retries use their independent namespace.
+  jq -cn '{inputs:{prepare_retry:"20.1"}}' > "$payload"
+  main
+  expect "$(cat "$tmp/status")" "$(printf '%s\n' \
+    "$merge|veylo/release-circleci|pending|Awaiting GitHub 20.2.20" \
+    "$merge|veylo/release-semaphore|pending|Awaiting GitHub 20.2.20" \
+    "$merge|veylo/release-generation|success|20.2.20")"
+  [[ ! -s "$tmp/manual" ]]
+)
 echo "External controller contracts passed"

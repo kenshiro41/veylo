@@ -91,6 +91,7 @@ jobs:
     permissions:
       contents: read
       statuses: read
+      actions: read
     needs: auto-format
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
