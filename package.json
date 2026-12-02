@@ -69,7 +69,7 @@
     "fflate": "0.8.3",
     "jscpd": "5.4.3",
     "knip": "6.48.0",
-    "miniflare": "5.20261103.0-beta",
+    "miniflare": "5.20261123.1-beta",
     "valibot": "1.5.0",
     "vite": "catalog:",
     "vite-plus": "catalog:",
@@ -78,8 +78,10 @@
     "yjs": "13.6.33"
   },
   "overrides": {
+    "@cloudflare/vite-plugin@1.70.1>ws": "8.23.0",
     "@storybook/react-vite@10.6.8>@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1",
     "esbuild": "0.28.2",
+    "miniflare>ws": "8.23.0",
     "prosemirror-view": "1.42.9",
     "vite": "catalog:",
     "vitest": "catalog:"

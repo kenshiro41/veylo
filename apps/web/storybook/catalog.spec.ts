@@ -1,6 +1,11 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+function storyUrl(id: string, theme?: "light" | "dark") {
+  const globals = theme ? `theme:${theme};a11y.manual:!true` : "a11y.manual:!true";
+  return `/iframe.html?id=${id}&globals=${globals}`;
+}
+
 async function checkAccessibility(page: Page) {
   const result = await new AxeBuilder({ page })
     .include(".story-canvas")
@@ -57,7 +62,7 @@ async function checkControlContrast(
 }
 
 async function checkSelection(page: Page, theme: "light" | "dark") {
-  await page.goto(`/iframe.html?id=primitives-searchselect--default&globals=theme:${theme}`);
+  await page.goto(storyUrl("primitives-searchselect--default", theme));
   const trigger = page.getByRole("button", { name: "表示順 タイトル順" });
   await expect(trigger).toBeVisible();
   const canvas = page.locator(".story-canvas");
@@ -114,7 +119,7 @@ for (const viewport of [
       { story: "field--default", role: "textbox", name: "タイトル" },
       { story: "button--default", role: "button", name: "保存" },
     ] as const) {
-      await page.goto(`/iframe.html?id=primitives-${story}&globals=theme:dark`);
+      await page.goto(storyUrl(`primitives-${story}`, "dark"));
       const control = page.getByRole(role, { name });
       await expect(control).toBeVisible();
       const { paper } = await themeColors(page.locator(".story-canvas"));
@@ -129,7 +134,7 @@ for (const viewport of [
 }
 
 test("dialog opens and closes from the catalog", async ({ page }) => {
-  await page.goto("/iframe.html?id=primitives-dialog--default");
+  await page.goto(storyUrl("primitives-dialog--default"));
   const trigger = page.getByRole("button", { name: "確認を開く" });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "確認" });
@@ -142,7 +147,7 @@ test("dialog opens and closes from the catalog", async ({ page }) => {
 test("tag catalog adds comma-separated tags and retains options when selection changes", async ({
   page,
 }) => {
-  await page.goto("/iframe.html?id=primitives-tagselect--default");
+  await page.goto(storyUrl("primitives-tagselect--default"));
   const trigger = page.getByRole("button", { name: /^タグ /u });
   const search = page.getByRole("combobox", { name: "タグを検索", exact: true });
   await trigger.click();
@@ -174,19 +179,19 @@ test("tag catalog adds comma-separated tags and retains options when selection c
 });
 
 test("notice variants preserve announcement semantics", async ({ page }) => {
-  await page.goto("/iframe.html?id=primitives-notice--error");
+  await page.goto(storyUrl("primitives-notice--error"));
   await expect(page.getByRole("alert")).toHaveText("処理に失敗しました。");
   await checkAccessibility(page);
-  await page.goto("/iframe.html?id=primitives-notice--success");
+  await page.goto(storyUrl("primitives-notice--success"));
   await expect(page.getByRole("status")).toHaveText("保存しました。");
   await checkAccessibility(page);
-  await page.goto("/iframe.html?id=primitives-notice--default");
+  await page.goto(storyUrl("primitives-notice--default"));
   await expect(page.getByText("接続状態を確認してください。")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("disclosure opens and closes with the keyboard", async ({ page }) => {
-  await page.goto("/iframe.html?id=primitives-disclosure--default");
+  await page.goto(storyUrl("primitives-disclosure--default"));
   const summary = page.getByText("詳細設定", { exact: true });
   const content = page.getByText("詳細情報の例");
   await expect(content).toBeHidden();
@@ -200,7 +205,7 @@ test("disclosure opens and closes with the keyboard", async ({ page }) => {
 });
 
 test("search announces the committed IME result and repeated empty searches", async ({ page }) => {
-  await page.goto("/iframe.html?id=primitives-searchselect--default");
+  await page.goto(storyUrl("primitives-searchselect--default"));
   await page.getByRole("button", { name: "表示順 タイトル順" }).click();
   const search = page.getByRole("combobox", { name: "表示順を検索" });
   const result = page.getByRole("status", { name: "検索結果" });
@@ -217,14 +222,14 @@ test("search announces the committed IME result and repeated empty searches", as
 });
 
 test("empty select exposes its initial empty result", async ({ page }) => {
-  await page.goto("/iframe.html?id=primitives-searchselect--empty");
+  await page.goto(storyUrl("primitives-searchselect--empty"));
   await page.getByRole("button", { name: "表示順" }).click();
   await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("結果が見つかりません");
 });
 
-for (const theme of ["light", "dark"]) {
+for (const theme of ["light", "dark"] as const) {
   test(`recovery key field preserves native input contracts: ${theme}`, async ({ page }) => {
-    await page.goto(`/iframe.html?id=forms-recoverykeyfield--default&globals=theme:${theme}`);
+    await page.goto(storyUrl("forms-recoverykeyfield--default", theme));
     const field = page.getByLabel("復旧キー", { exact: true });
     await expect(field).toHaveAttribute("type", "password");
     await expect(field).toHaveAttribute("autocomplete", "off");
@@ -232,10 +237,10 @@ for (const theme of ["light", "dark"]) {
     await field.fill("fake-example");
     await expect(field).toHaveValue("fake-example");
     await checkAccessibility(page);
-    await page.goto(`/iframe.html?id=forms-recoverykeyfield--optional&globals=theme:${theme}`);
+    await page.goto(storyUrl("forms-recoverykeyfield--optional", theme));
     const optional = page.getByLabel("復旧キー（任意）", { exact: true });
     await expect(optional).not.toHaveAttribute("required");
-    await page.goto(`/iframe.html?id=forms-recoverykeyfield--disabled&globals=theme:${theme}`);
+    await page.goto(storyUrl("forms-recoverykeyfield--disabled", theme));
     await expect(page.getByLabel("復旧キー", { exact: true })).toBeDisabled();
   });
 }
