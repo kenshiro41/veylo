@@ -118,8 +118,10 @@ function usePendingDeviceRecovery() {
   const [recoveryKey, setRecoveryKey] = useState("");
   const [revokeOthers, setRevokeOthers] = useState(true);
   const { busy, perform } = useAsyncAction();
+  const online = useOnlineStatus();
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!navigator.onLine) return;
     return perform(
       () => recoverDevice(recoveryKey, revokeOthers),
       "",
@@ -130,14 +132,18 @@ function usePendingDeviceRecovery() {
     setRecoveryKey(event.target.value);
   const changeRevokeOthers = (event: ChangeEvent<HTMLInputElement>) =>
     setRevokeOthers(event.target.checked);
-  return { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, submit };
+  return { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, online, submit };
 }
 
 function PendingDeviceRecovery() {
-  const { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, submit } =
+  const { recoveryKey, changeRecoveryKey, revokeOthers, changeRevokeOthers, busy, online, submit } =
     usePendingDeviceRecovery();
   return (
     <Disclosure summary="承認済み端末が使えない場合">
+      <p>
+        承認済みの端末を使えない場合は、同じアカウントのパスキーと復旧キーでこの端末を承認できます。
+      </p>
+      {!online && <Notice>この端末を復旧するにはインターネット接続が必要です。</Notice>}
       <form onSubmit={submit}>
         <RecoveryKeyField
           required
@@ -154,7 +160,13 @@ function PendingDeviceRecovery() {
           />
           他の端末をすべて失効させる
         </label>
-        <Button label="復旧キーでこの端末を承認" type="submit" variant="primary" busy={busy} />
+        <Button
+          label="復旧キーでこの端末を承認"
+          type="submit"
+          variant="primary"
+          busy={busy}
+          disabled={!online}
+        />
       </form>
     </Disclosure>
   );

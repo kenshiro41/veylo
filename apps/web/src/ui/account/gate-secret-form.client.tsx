@@ -1,5 +1,10 @@
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
-import { migrateLegacyLocalVault, openVault } from "@/application/vault.client";
+import {
+  isCloudAccount,
+  migrateLegacyLocalVault,
+  openVault,
+  useVault,
+} from "@/application/vault.client";
 import { GateHeading } from "@/ui/account/gate-views.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
@@ -59,6 +64,7 @@ export function SecretForm({
   focusOnMount: boolean;
 }) {
   const labels = secretLabels[mode];
+  const cloud = useVault(isCloudAccount);
   const { migrating, secret, passkeyName, busy, submit, changeSecret, changePasskeyName } =
     useSecretForm(mode, action);
   return (
@@ -70,7 +76,9 @@ export function SecretForm({
         </p>
       ) : (
         <p className={styles.description}>
-          この端末にあるデータを開きます。同期にはパスキーでログインしてください。
+          {cloud
+            ? "この端末に保存済みのデータを開きます。クラウド同期を再開するには、オンラインで同じアカウントのパスキーが必要です。"
+            : "復旧キーで、この端末に保存済みの保管庫を開きます。"}
         </p>
       )}
       {keyUpdate && <Notice>新しい鍵で解除すると同期を再開できます。</Notice>}
