@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH=/dev/null
+export GITHUB_REPOSITORY=example/project GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=1
+export EXTERNAL_SEMAPHORE_PROJECT=11111111-1111-1111-1111-111111111111
+set -- 1
+# Source trusted controller functions without making network requests.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/external-ci-control.sh"
+merge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+base=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+head=cccccccccccccccccccccccccccccccccccccccc
+id=22222222-2222-2222-2222-222222222222
+pipe=33333333-3333-3333-3333-333333333333
+project=$EXTERNAL_SEMAPHORE_PROJECT
+actual=$merge
+workflow_status=success
+job_status=success
+pipeline_result=passed
+pipeline_state=done
+pipeline_file=external-pr.yml
+pipeline_branch=main
+pipeline_created_at=""
+pipeline_done_at=""
+semaphore_unavailable=false
+circle() {
+  case "$endpoint" in
+    "pipeline/$id") jq -n --arg sha "$actual" '{vcs:{revision:$sha},project_slug:"gh/example/project",errors:[]}' ;;
+    "pipeline/$id/workflow") jq -n --arg id "$id" --arg state "$workflow_status" '{items:[{id:$id,name:"external-browser",status:$state}],next_page_token:null}' ;;
+    "workflow/$id/job") jq -n --arg state "$job_status" '{items:[{name:"browser-checks",status:$state}],next_page_token:null}' ;;
+    *) return 1 ;;
+  esac
+}
+semaphore() {
+  [[ "$semaphore_unavailable" == false ]] || return 1
+  case "$endpoint" in
+    "plumber-workflows/$id") jq -n --arg sha "$actual" --arg project "$project" --arg pipe "$pipe" '{workflow:{commit_sha:$sha,project_id:$project,initial_ppl_id:$pipe}}' ;;
+    "pipelines/$pipe") jq -n --arg sha "$actual" --arg project "$project" --arg id "$id" --arg result "$pipeline_result" \
+      --arg file "$pipeline_file" --arg state "$pipeline_state" --arg branch "$pipeline_branch" \
+      --arg created "$pipeline_created_at" --arg done "$pipeline_done_at" \
+      '{pipeline:{commit_sha:$sha,project_id:$project,wf_id:$id,yaml_file_name:$file,state:$state,result:$result,branch_name:$branch,created_at:$created,done_at:$done}}' ;;
+    "pipelines/$pipe?detailed=true") jq -n '{blocks:[{name:"Quality",jobs:[{name:"quality-checks",result:"PASSED"}]}]}' ;;
+    *) return 1 ;;
+  esac
+}
+expect() {
+  [[ "$1" == "$2" ]] || { printf 'expected %s, got %s\n' "$2" "$1" >&2; exit 1; }
+}
+expect "$(circle_state "circle:$id:b" "$merge")" success
+workflow_status=running
+expect "$(circle_state "circle:$id:b" "$merge")" pending
+workflow_status=canceled
+expect "$(circle_state "circle:$id:b" "$merge")" failure
+workflow_status=success
+job_status=failed
+expect "$(circle_state "circle:$id:b" "$merge")" failure
+job_status=success
+expect "$(semaphore_state "semaphore:$id:$pipe" "$merge")" success
+pipeline_result=failed
+expect "$(semaphore_state "semaphore:$id:$pipe" "$merge")" failure
+pipeline_result=passed
+actual=$head
+expect "$(circle_state "circle:$id:b" "$merge")" failure
+expect "$(semaphore_state "semaphore:$id:$pipe" "$merge")" failure
+actual=$merge
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# The controller defaults to ARM for non-visual jobs, preserves the
+# established Visual baseline, and honors explicit executor overrides.
+(
+  unset EXTERNAL_CIRCLE_BROWSER_EXECUTOR EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR
+  circle() {
+    cat > "$tmp/circle-request"
+    printf '%s\n' '{"id":"22222222-2222-2222-2222-222222222222"}'
+  }
+  expect "$(trigger_circle pull/1/merge "$merge" e2e,storybook "$base" "$head")" "circle:$id:bs"
+  jq -e '.parameters | .browser_executor == "vm-arm-gen2" and .storybook_executor == "vm-arm-gen2" and .checks == "e2e" and .run_storybook' "$tmp/circle-request" >/dev/null
+  expect "$(trigger_circle pull/1/merge "$merge" visual,storybook "$base" "$head")" "circle:$id:bs"
+  jq -e '.parameters | .browser_executor == "vm-x64" and .storybook_executor == "vm-arm-gen2"' "$tmp/circle-request" >/dev/null
+  export EXTERNAL_CIRCLE_BROWSER_EXECUTOR=vm-x64-gen2 EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR=docker-x64-small
+  expect "$(trigger_circle pull/1/merge "$merge" a11y,storybook "$base" "$head")" "circle:$id:bs"
+  jq -e '.parameters | .browser_executor == "vm-x64-gen2" and .storybook_executor == "docker-x64-small"' "$tmp/circle-request" >/dev/null
+)
+latest() { echo '{}'; }
+publish() { printf '%s|%s|%s|%s\n' "$@" >> "$tmp/status"; }
+trigger_circle() { printf '%s\n' "$3" >> "$tmp/circle"; echo "circle:$id:b"; }
+trigger_semaphore() { printf '%s\n' "$3" >> "$tmp/semaphore"; echo "semaphore:$id:$pipe"; }
+trusted=true
+dispatch external 1.1 $'e2e=false\ncoverage=false'
+[[ ! -e "$tmp/circle" && ! -e "$tmp/semaphore" ]]
+grep -Fq '|veylo/external-circleci|success|No applicable checks' "$tmp/status"
+grep -Fq '|veylo/external-semaphore|success|No applicable checks' "$tmp/status"
+: > "$tmp/status"
+dispatch external 2.1 $'e2e=true\na11y=false\ncoverage=true'
+expect "$(cat "$tmp/circle")" e2e
+expect "$(cat "$tmp/semaphore")" coverage
+grep -Fq "|veylo/external-circleci|pending|circle:$id:b" "$tmp/status"
+grep -Fq "|veylo/external-semaphore|pending|semaphore:$id:$pipe" "$tmp/status"
+rm "$tmp/circle" "$tmp/semaphore"
+: > "$tmp/status"
+trusted=false
+if dispatch external 3.1 $'e2e=true\ncoverage=true'; then exit 1; fi
+[[ ! -e "$tmp/circle" && ! -e "$tmp/semaphore" ]]
+grep -Fq '|veylo/external-circleci|failure|External checks require trusted candidate' "$tmp/status"
+grep -Fq '|veylo/external-semaphore|failure|External checks require trusted candidate' "$tmp/status"
+trusted=true
+trigger_circle() { return 1; }
+: > "$tmp/status"
+if dispatch external 4.1 $'e2e=true\ncoverage=false'; then exit 1; fi
+grep -Fq '|veylo/external-circleci|failure|CircleCI dispatch failed' "$tmp/status"
+# Expiry must work even when provider API credentials/quota are unavailable.
+cancel_one() { echo cancel >> "$tmp/cancel"; return 1; }
+circle_state() { echo query >> "$tmp/query"; return 1; }
+expired=$(jq -n --arg id "$id" --arg created "$(date -u -d '3 hours ago' +%FT%TZ)" '{description:("circle:"+$id+":b"),state:"pending",created_at:$created}')
+fresh=$(jq -n --arg id "$id" --arg created "$(date -u +%FT%TZ)" '{description:("circle:"+$id+":b"),state:"pending",created_at:$created}')
+expect "$(record_state "$expired" "$merge" external-pr.yml)" failure
+[[ -f "$tmp/cancel" && ! -e "$tmp/query" ]]
+expect "$(record_state "$fresh" "$merge" external-pr.yml)" pending
+[[ -f "$tmp/query" ]]
+# Same-SHA attempt invalidation precedes the prepared marker and rejects old events.
+prior_generation=1.1.10
+latest() {
+  if [[ "$2" == veylo/external-generation ]]; then
+    jq -n --arg generation "$prior_generation" '{state:"success",description:$generation}'
+  else
+    echo '{}'
+  fi
+}
+: > "$tmp/status"
+prepare_generation external 1.2.10
+expect "$(sed -n '1p' "$tmp/status")" "$merge|veylo/external-circleci|pending|Awaiting GitHub 1.2.10"
+expect "$(sed -n '2p' "$tmp/status")" "$merge|veylo/external-semaphore|pending|Awaiting GitHub 1.2.10"
+expect "$(sed -n '3p' "$tmp/status")" "$merge|veylo/external-generation|success|1.2.10"
+prior_generation=1.2.10
+: > "$tmp/status"
+prepare_generation external 1.2.10
+[[ ! -s "$tmp/status" ]]
+result=0
+prepare_generation external 1.1.10 || result=$?
+expect "$result" 2
+[[ ! -s "$tmp/status" ]]
+# A 40-minute weekly run is pending at the 30-minute observation, but
+# must succeed if a missing notification is recovered the next day.
+(
+  now=$(date +%s)
+  weekly_record() {
+    jq -n --arg id "$id" --arg pipe "$pipe" --arg created "$(date -u -d "@$1" +%FT%TZ)" \
+      '{description:("semaphore:"+$id+":"+$pipe),state:"pending",created_at:$created}'
+  }
+  weekly_started=$((now - 30*60))
+  weekly=$(weekly_record "$weekly_started")
+  pipeline_file=external-release.yml
+  pipeline_state=running
+  pipeline_created_at=$(date -u -d "@$weekly_started" +%FT%TZ)
+  latest() { printf '%s\n' "$weekly"; }
+  : > "$tmp/status"
+  weekly_reconcile "$merge"
+  [[ ! -s "$tmp/status" ]]
+
+  weekly_started=$((now - 24*60*60))
+  weekly=$(weekly_record "$weekly_started")
+  # Match Semaphore's documented fractional-second UTC timestamps.
+  pipeline_created_at=$(date -u -d "@$weekly_started" '+%F %T.000000Z')
+  pipeline_done_at=$(date -u -d "@$((weekly_started + 40*60))" '+%F %T.000000Z')
+  pipeline_state=done
+  : > "$tmp/status"
+  rm -f "$tmp/cancel"
+  weekly_reconcile "$merge"
+  grep -Fq '|veylo/weekly-semaphore|success|semaphore:' "$tmp/status"
+  [[ ! -e "$tmp/cancel" ]]
+
+  # An on-time terminal failure stays failure, and a late success cannot pass.
+  pipeline_result=failed
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_result=passed
+  good_done_at=$pipeline_done_at
+  pipeline_done_at=$(date -u -d "@$((weekly_started + 121*60))" +%FT%TZ)
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_done_at=""
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_done_at=$good_done_at
+  pipeline_branch=other
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_branch=main
+  actual=$head
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  actual=$merge
+  pipeline_file=external-pr.yml
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  pipeline_file=external-release.yml
+
+  # Still running or unavailable after deadline is fail-closed, even
+  # if cancellation itself fails. Never extend a PR candidate deadline.
+  pipeline_state=running
+  rm -f "$tmp/cancel"
+  : > "$tmp/status"
+  if weekly_reconcile "$merge"; then exit 1; fi
+  grep -Fq '|veylo/weekly-semaphore|failure|' "$tmp/status"
+  [[ -f "$tmp/cancel" ]]
+  pipeline_state=done
+  semaphore_unavailable=true
+  rm -f "$tmp/cancel"
+  expect "$(record_state "$weekly" "$merge" external-release.yml)" failure
+  [[ -f "$tmp/cancel" ]]
+  semaphore_unavailable=false
+  expect "$(record_state "$weekly" "$merge" external-pr.yml)" failure
+)
+
+# A native required check must reject a delayed controller and a prior attempt.
+gate="$root/.github/ci/require-external-generation.sh"
+if [[ ! -f "$gate" ]]; then
+  gate="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/require-external-generation.sh"
+fi
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$MOCK_STATUSES"
+STUB
+chmod +x "$tmp/bin/gh"
+export PATH="$tmp/bin:$PATH"
+export GITHUB_SHA="$merge" GITHUB_RUN_NUMBER=1 GITHUB_RUN_ATTEMPT=2 GITHUB_RUN_ID=10
+export MOCK_STATUSES='[{"context":"veylo/external-generation","creator":{"login":"github-actions[bot]"},"state":"success","description":"1.1.10"}]'
+if bash "$gate" external; then exit 1; fi
+export MOCK_STATUSES='[{"context":"veylo/external-generation","creator":{"login":"github-actions[bot]"},"state":"success","description":"1.2.10"}]'
+bash "$gate" external
+export MOCK_STATUSES='[{"context":"veylo/external-generation","creator":{"login":"github-actions[bot]"},"state":"pending","description":"1.2.10"}]'
+if bash "$gate" external; then exit 1; fi
+echo "External controller contracts passed"

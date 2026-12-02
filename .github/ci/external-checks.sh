@@ -24,6 +24,24 @@ for key in "${requested[@]}"; do
   [[ " $allowed " == *" $key "* && -n "$key" ]]
 done
 
+start_seconds=$SECONDS
+# Publish only numeric timing/coverage and fixed check identifiers, not test
+# logs, screenshots, storage state or recovery data.
+record_summary() {
+  local result=$?
+  trap - EXIT
+  rm -rf -- .external-ci-artifacts
+  mkdir -p .external-ci-artifacts
+  printf '{"sha":"%s","provider":"%s","checks":"%s","elapsed_seconds":%s,"exit_code":%s}\n' \
+    "$expected" "$provider" "$checks" "$((SECONDS - start_seconds))" "$result" > .external-ci-artifacts/summary.json
+  if [[ "$provider" == semaphore ]] && selected coverage && [[ -f coverage/coverage-summary.json ]]; then
+    jq -e '.total | {lines,statements,functions,branches} | map_values({total,covered,skipped,pct})' \
+      coverage/coverage-summary.json > .external-ci-artifacts/coverage-totals.json || rm -f .external-ci-artifacts/coverage-totals.json
+  fi
+  exit "$result"
+}
+trap record_summary EXIT
+
 selected() {
   [[ ",$checks," == *",$1,"* ]]
 }
