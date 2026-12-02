@@ -137,11 +137,11 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 
 初回のみ GitHub リポジトリの **Settings → Secrets and variables → Actions** で次を登録します。
 
-| 種別     | 名前                           | 値                                                                 |
-| -------- | ------------------------------ | ------------------------------------------------------------------ |
-| Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`  | 対象アカウントに限定したユーザー所有の専用 API トークン                                     |
-| Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID` | Cloudflare アカウント ID                                           |
-| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の script_tag（Worker 名ではなくタグ）              |
+| 種別     | 名前                           | 値                                                      |
+| -------- | ------------------------------ | ------------------------------------------------------- |
+| Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`  | 対象アカウントに限定したユーザー所有の専用 API トークン |
+| Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID` | Cloudflare アカウント ID                                |
+| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の script_tag（Worker 名ではなくタグ）   |
 
 専用トークンは Cloudflare の [My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) で発行するユーザー所有の API トークンとします。Permissions は Account → Workers Builds Configuration → Edit（API 権限名 Workers CI Write）のみ、Account Resources は Worker が所属するアカウントに限定します。[Workers Builds API の認証要件](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#create-an-api-token) により、アカウント所有の API トークンは権限が正しくても Invalid token となります。既存デプロイ用トークンとは分離し、D1 や Workers Scripts の編集権限は付与しません。Worker タグの取得には Workers Scripts の Read 権限が必要ですが、タグを登録済みの同期処理には不要です。Worker 単位のビルド設定 API で Worker タグ・GitHub リポジトリ ID・所有者・名前・本番ブランチが main であることを照合し、production_settings の監視パスだけを更新します。
 
