@@ -1,4 +1,5 @@
 name: Release candidate checks
+run-name: Release candidate checks [${{ github.sha }}]
 
 on:
   pull_request:

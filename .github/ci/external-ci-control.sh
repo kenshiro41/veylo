@@ -395,6 +395,7 @@ dispatch_plan() {
     if [[ "$record" == '{}' ]]; then
       now=$(date +%s) || return 1
       if (( now > initial_deadline )); then
+        candidate_current || { failed=1; continue; }
         publish_awaiting_timeout "$context" || failed=1
         failed=1
         continue
@@ -446,6 +447,12 @@ dispatch_one() {
     return 1
   fi
   candidate_current || return 1
+  # The PR queue serializes writes; recheck the deadline after API work.
+  now=$(date +%s) || return 1
+  if (( now > deadline )); then
+    publish_awaiting_timeout "$context" || return 1
+    return 1
+  fi
   if [[ -z "$requested" ]]; then
     publish "$merge" "$context" success "No applicable checks"
     return
@@ -575,7 +582,7 @@ recover_run() {
 }
 
 handle_run() {
-  local run=$1 live attempt run_number id trusted prefix workflow previous result selection providers initial_deadline job
+  local run=$1 live attempt run_number id trusted prefix workflow previous result selection providers initial_deadline job title
   local -a ready_providers
   [[ "$(jq -r '.event' <<< "$run")" == pull_request ]] || return 1
   [[ "$(jq -r '.head_sha' <<< "$run")" == "$head" || "$(jq -r '.head_sha' <<< "$run")" == "$merge" ]] || return 0
@@ -587,14 +594,17 @@ handle_run() {
   [[ "$attempt" =~ ^[1-9][0-9]*$ && "$run_number" =~ ^[1-9][0-9]*$ && "$id" =~ ^[1-9][0-9]*$ ]] || return 1
   live=$(github "$repo/actions/runs/$id") || return 1
   [[ "$(jq -r '.run_attempt' <<< "$live")" == "$attempt" ]] || return 0
-  [[ "$(jq -r '.run_number' <<< "$live")" == "$run_number" && "$(jq -r '.path' <<< "$live")" == "$(jq -r '.path' <<< "$run")" ]] || return 1
+  [[ "$(jq -r '.id' <<< "$live")" == "$id" && "$(jq -r '.run_number' <<< "$live")" == "$run_number" && "$(jq -r '.path' <<< "$live")" == "$(jq -r '.path' <<< "$run")" ]] || return 1
+  jq -e --argjson number "$number" --arg head "$head" --arg base "$base" --arg merge "$merge" ' .event == "pull_request" and (.head_sha == $head or .head_sha == $merge) and (.pull_requests | length == 1 and .[0].number == $number and .[0].head.sha == $head and .[0].base.sha == $base)' <<< "$live" >/dev/null || return 1
   trusted=$(jq -er --arg repo "$GITHUB_REPOSITORY" '(.head.repo.full_name == $repo and .user.login != "dependabot[bot]") | tostring' <<< "$pr") || return 1
   prefix=external
+  title="PR tests [$merge]"
   case "$(jq -r '.path' <<< "$run")" in
     ".github/workflows/pr-tests.yml") ;;
     ".github/workflows/release-candidate.yml")
       jq -e '.labels | any(.name == "release-candidate")' <<< "$pr" >/dev/null || return 0
       prefix=release
+      title="Release candidate checks [$merge]"
       ;;
     *) return 1 ;;
   esac
@@ -611,6 +621,9 @@ handle_run() {
   fi
   [[ "$(jq -r '.status' <<< "$live")" == completed ]] || return 0
   [[ "$(jq -r '.conclusion' <<< "$live")" == success ]] || return 0
+  # The API reports the PR head SHA, not the checkout merge SHA. Require
+  # the workflow run-name evaluated from github.sha as an additional binding.
+  [[ "$(jq -r '.display_title' <<< "$live")" == "$title" ]] || { echo "::warning::Run does not identify the current merge candidate"; return 1; }
   # Missing records may be initialized only after a verified successful run.
   # Native reruns never invalidate an existing candidate result.
   initial_deadline=$(record_deadline "$(jq -ce '{created_at:.updated_at}' <<< "$live")") || return 1

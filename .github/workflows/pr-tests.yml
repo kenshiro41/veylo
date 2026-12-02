@@ -1,4 +1,5 @@
 name: PR tests
+run-name: PR tests [${{ github.sha }}]
 
 on:
   pull_request:

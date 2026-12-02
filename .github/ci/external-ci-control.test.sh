@@ -259,9 +259,10 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/external-ci-control.sh"
   printf '%s\n' '{}' > "$payload"
   ledger="$tmp/candidate-ledger"
   mkdir "$ledger"
+  provider_id=$id
   make_run() {
-    jq -cn --arg head "$head" --arg base "$base" --arg path "$1" --argjson id "$2" --argjson attempt "$3" --arg conclusion "$4" --arg updated "$(date -u +%FT%TZ)" '
-      {id:$id,run_number:$id,run_attempt:$attempt,event:"pull_request",head_sha:$head,path:(".github/workflows/"+$path),status:"completed",conclusion:$conclusion,updated_at:$updated,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}'
+    jq -cn --arg head "$head" --arg base "$base" --arg merge "$merge" --arg path "$1" --argjson id "$2" --argjson attempt "$3" --arg conclusion "$4" --arg updated "$(date -u +%FT%TZ)" '
+      {id:$id,run_number:$id,run_attempt:$attempt,event:"pull_request",head_sha:$head,path:(".github/workflows/"+$path),display_title:((if $path == "pr-tests.yml" then "PR tests" else "Release candidate checks" end)+" ["+$merge+"]"),status:"completed",conclusion:$conclusion,updated_at:$updated,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}'
   }
   external_run=$(make_run pr-tests.yml 10 1 success)
   release_run=$(make_run release-candidate.yml 20 1 success)
@@ -290,8 +291,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/external-ci-control.sh"
   cancel_one() { return 0; }
   circle_state() { echo success; }
   semaphore_state() { echo success; }
-  trigger_circle() { echo circle >> "$ledger/launches"; echo "circle:$id:b"; }
-  trigger_semaphore() { echo semaphore >> "$ledger/launches"; echo "semaphore:$id:$pipe"; }
+  trigger_circle() { echo circle >> "$ledger/launches"; echo "circle:$provider_id:b"; }
+  trigger_semaphore() { echo semaphore >> "$ledger/launches"; echo "semaphore:$provider_id:$pipe"; }
   # Legacy success cannot satisfy a versioned candidate context.
   publish "$merge" veylo/external-circleci success "No applicable checks"
   main
@@ -309,8 +310,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/external-ci-control.sh"
   expect "$(wc -l < "$ledger/launches" | tr -d ' ')" 4
   expect "$(latest "$merge" veylo/candidate-v1-external-circleci)" "$old"
   event=workflow_run
-  jq -cn --argjson run "$(make_run pr-tests.yml 10 1 success)" '{workflow_run:$run}' > "$payload"
-  if main; then exit 1; fi
+  jq -cn --argjson run "$(make_run pr-tests.yml 11 1 success)" '{workflow_run:$run}' > "$payload"
+  main
   expect "$(wc -l < "$ledger/launches" | tr -d ' ')" 4
   event=workflow_dispatch
   retry="external-circleci:$merge:$(jq -r '.id' <<< "$old")"
@@ -325,10 +326,15 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/external-ci-control.sh"
   expect "$(wc -l < "$ledger/launches" | tr -d ' ')" 5
   jq -e '.state == "success"' <<< "$(latest "$merge" veylo/candidate-v1-external-circleci)" >/dev/null
   merge=dddddddddddddddddddddddddddddddddddddddd
+  # Old native runs do not identify the new synthetic SHA, even if parents match.
+  if main; then exit 1; fi
+  expect "$(wc -l < "$ledger/launches" | tr -d ' ')" 5
+  external_run=$(make_run pr-tests.yml 11 5 success)
+  release_run=$(make_run release-candidate.yml 20 2 success)
   main
   expect "$(wc -l < "$ledger/launches" | tr -d ' ')" 9
 )
-# Both event orders use the original Awaiting GitHub deadline. Exercise
+# Both event orders use the original candidate dispatch deadline. Exercise
 # the actual main/handle_run/reconcile paths with persistent mock statuses.
 (
   number=1
@@ -336,8 +342,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/external-ci-control.sh"
   printf '%s\n' '{}' > "$payload"
   ledger="$tmp/deadline-ledger"
   mkdir "$ledger"
-  candidate_run=$(jq -cn --arg head "$head" --arg base "$base" --arg updated "$(date -u +%FT%TZ)" \
-    '{id:30,run_number:30,run_attempt:1,event:"pull_request",head_sha:$head,path:".github/workflows/pr-tests.yml",status:"completed",conclusion:"success",updated_at:$updated,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}')
+  candidate_run=$(jq -cn --arg head "$head" --arg base "$base" --arg merge "$merge" --arg updated "$(date -u +%FT%TZ)" \
+    '{id:30,run_number:30,run_attempt:1,event:"pull_request",head_sha:$head,path:".github/workflows/pr-tests.yml",display_title:("PR tests ["+$merge+"]"),status:"completed",conclusion:"success",updated_at:$updated,pull_requests:[{number:1,head:{sha:$head},base:{sha:$base}}]}')
   github() {
     case "$*" in
       */pulls/1) jq -cn --arg head "$head" --arg base "$base" --arg merge "$merge" \
